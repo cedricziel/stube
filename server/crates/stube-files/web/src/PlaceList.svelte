@@ -122,12 +122,11 @@
         if (!signal.aborted) may = { ...may, [entry.id]: yes ? "yes" : "no" };
       },
       signal,
-    ).then((failures) => {
-      for (const { item } of failures) {
-        pending.delete(item.id);
-        if (!signal.aborted) may = { ...may, [item.id]: "failed" };
-      }
-    });
+      (entry) => {
+        pending.delete(entry.id);
+        if (!signal.aborted) may = { ...may, [entry.id]: "failed" };
+      },
+    );
   }
 
   function retryPermission(items: readonly Entry[]): void {

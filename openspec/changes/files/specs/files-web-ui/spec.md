@@ -45,8 +45,8 @@ The Trash list SHALL let a member select one or several items and restore them f
 
 #### Scenario: Restore selected items visibly
 
-- **WHEN** a member selects one or two trashed items and activates the visible **Restore** action
-- **THEN** the items leave the trash and the window shows the returned name and its destination for each, or the count when both were ordinary
+- **WHEN** a member selects one or several trashed items and activates the visible **Restore** action
+- **THEN** the items leave the trash and the window shows each returned name and only its known destination, including a renamed item, a fallback to the main folder, and an item whose parent is unknown with no location claim; a single item keeps the single-item wording, and only a batch where every item kept its name and returned to its previous folder shows the count
 
 #### Scenario: Restore a selection from the keyboard menu
 
@@ -137,6 +137,11 @@ The window SHALL check `delete` only for selected rows and intentional menu targ
 
 - **WHEN** the selected item is already known to lack `delete` before its menu is asked for
 - **THEN** no application menu opens and the system menu is not suppressed
+
+#### Scenario: Failed check beside a waiting lookup
+
+- **WHEN** one selected row's permission lookup fails terminally while another selected row's lookup is still waiting, including on a 429 pause
+- **THEN** **Try again** appears immediately, retrying sends only the failed row's lookup, and the waiting row's later answer does not overwrite the retry result
 
 #### Scenario: Mixed denied selection
 

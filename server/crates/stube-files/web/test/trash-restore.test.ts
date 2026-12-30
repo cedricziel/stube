@@ -398,6 +398,91 @@ describe("Restoring one item from the trash", () => {
     expect(ctx.calls.toast.at(-1)?.message).toBe("2 items restored.");
   });
 
+  it("reports_each_mixed_restored_name_and_known_location_in_a_batch", async () => {
+    const renamed = item(fileId(190), "report.pdf");
+    const fallback = item(fileId(191), "move.txt");
+    const renamedBack = item(fileId(192), "old.txt");
+    const unknown = item(fileId(193), "noparent.txt", null);
+    const ordinary = item(fileId(194), "ok.txt");
+    const { el, ctx } = open({
+      [TRASH]: page(renamed, fallback, renamedBack, unknown, ordinary),
+      [restoreKey(renamed.id)]: () => restored(renamed, "report (1).pdf", HOME),
+      [restoreKey(fallback.id)]: () => restored(fallback, fallback.name, HOME),
+      [restoreKey(renamedBack.id)]: () =>
+        restored(renamedBack, "old (1).txt", OLD),
+      [restoreKey(unknown.id)]: () => restored(unknown),
+      [restoreKey(ordinary.id)]: () => restored(ordinary),
+    });
+    await waitFor(() => row(el, "report.pdf"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      const message = ctx.calls.toast.at(-1)?.message ?? "";
+      for (const sentence of [
+        "report.pdf restored as report (1).pdf in the main folder instead of its previous folder.",
+        "move.txt restored to the main folder instead of its previous folder.",
+        "old.txt restored as old (1).txt in its previous folder.",
+        "noparent.txt restored.",
+        "ok.txt restored to its previous folder.",
+      ])
+        expect(message).toContain(sentence);
+      expect(message).not.toContain("5 items restored.");
+      expect(message).not.toContain("New names:");
+    });
+  });
+
+  it("shows_try_again_for_a_failed_check_while_a_sibling_lookup_is_pending", async () => {
+    const blocked = item(fileId(196), "blocked-check.txt");
+    const paused = item(fileId(197), "paused-check.txt");
+    let blockedTries = 0;
+    let pausedTries = 0;
+    let finishPaused: ((response: Response) => void) | undefined;
+    const { el } = open({
+      [TRASH]: page(blocked, paused),
+      "POST /api/v1/authz/check": async (request: Request) => {
+        const body = (await request.json()) as { object: string };
+        if (body.object === blocked.id) {
+          blockedTries += 1;
+          return blockedTries === 1
+            ? problem(503, "urn:stube:problem:unavailable", "Not now")
+            : Response.json({ allowed: true });
+        }
+        pausedTries += 1;
+        return new Promise<Response>((resolve) => {
+          finishPaused = resolve;
+        });
+      },
+    });
+    await waitFor(() => row(el, "blocked-check.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await waitFor(() => {
+      expect(pausedTries).toBe(1);
+      expect(finishPaused).toBeDefined();
+      expect(
+        within(el).getByRole("button", { name: "Try again" }),
+      ).toBeTruthy();
+    });
+    const retry = within(el).getByRole("button", { name: "Try again" });
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(blockedTries).toBe(2);
+    });
+    expect(pausedTries).toBe(1);
+    expect(within(el).queryByRole("button", { name: "Try again" })).toBeNull();
+    finishPaused?.(Response.json({ allowed: true }));
+    await waitFor(() => {
+      expect(within(el).getByRole("button", { name: "Restore" })).toBeTruthy();
+    });
+    expect(pausedTries).toBe(1);
+    expect(blockedTries).toBe(2);
+    expect(within(el).queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("reports_a_partial_batch_and_removes_an_item_that_is_gone", async () => {
     const ok = item(fileId(68), "ok.txt");
     const refused = item(fileId(69), "no.txt");
