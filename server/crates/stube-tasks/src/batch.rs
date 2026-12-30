@@ -45,7 +45,7 @@ pub(super) async fn add(store: &mut Store, input: &AddMany) -> Result<Added, Pro
         let error = FieldError::new("/labels", format!("Send 1 to {MOST} items."));
         return Err(Problem::validation([error]));
     }
-    let list = store.list(input.list_id, Kind::Item).await?;
+    let list = store.list_to_change(input.list_id, Kind::Item).await?;
     let mut errors = Vec::new();
     let mut items = Vec::new();
     for (index, label) in input.labels.iter().enumerate() {

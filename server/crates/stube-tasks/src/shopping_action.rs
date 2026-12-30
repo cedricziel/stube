@@ -60,7 +60,7 @@ pub(crate) async fn execute(
     store.household()?;
 
     let list_id = input.list_id.uuid();
-    if store.only_mine(list_id) {
+    if store.is_own(list_id) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     let _ = store.list(Some(list_id), Kind::Item).await?;

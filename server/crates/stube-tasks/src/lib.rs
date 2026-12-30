@@ -1,6 +1,9 @@
 //! Shared household tasks.
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, OnceLock},
+};
 
 use futures_util::TryStreamExt as _;
 use serde_json::json;
@@ -32,7 +35,7 @@ mod shopping_action;
 mod store;
 
 pub use store::Store;
-use store::{ADDED, HOUSEHOLD, PRIVATE};
+use store::{ADDED, HOUSEHOLD, PRIVATE, added_editors};
 
 #[cfg(test)]
 mod tests;
@@ -104,8 +107,12 @@ impl Module for Tasks {
     ) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
             let (ctx, p) = (self.0.get()?, call.principal());
-            if action == "delete_list" {
-                return Some(lists::question(ctx, p, args).await);
+            match action {
+                "delete_list" => return Some(lists::question(ctx, p, args).await),
+                "core_share" | "core_update_share" => {
+                    return Some(lists::gained(ctx, p, args).await);
+                }
+                _ => {}
             }
             moves::question(ctx, p, action, args).await
         })
@@ -178,7 +185,7 @@ impl Module for Tasks {
         contributions.add(lists::list_type());
         contributions.add(PRIVATE.authz_type());
         PRIVATE.contribute(contributions, self.0.clone());
-        contributions.add(store::added_type());
+        contributions.add(ADDED.authz_type());
         ADDED.contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
         contributions.add(chores::chore_type());
@@ -278,9 +285,12 @@ impl Exporter for Tasks {
                 ExportTarget::Account(account) => {
                     let private = PRIVATE.private_of(ctx, &mut tx, account).await?;
                     let mut own = Vec::from_iter(private.map(|id| format!("'{id}'")));
+                    // Who else does a weekly task there is part of it.
+                    let mut people = BTreeSet::from([account.uuid()]);
                     for row in ADDED.owned_by(ctx, &mut tx, account).await? {
                         if ADDED.may_export(ctx, &mut tx, account, row.id).await? {
                             own.push(format!("'{}'", row.id));
+                            people.extend(added_editors(ctx, &mut tx, row.id).await?);
                         }
                     }
                     if own.is_empty() {
@@ -288,7 +298,7 @@ impl Exporter for Tasks {
                     }
                     let own = own.join(",");
                     (
-                        Some(account),
+                        Some(people),
                         format!("list_id IN ({own})"),
                         format!("id IN ({own})"),
                     )

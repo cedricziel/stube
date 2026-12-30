@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 use stube_sdk::{
     AccountId, CoreProblem, HouseholdTx, ModuleCtx, Principal, Problem, TxScope,
-    authz::{AuthzTypeDef, ObjectRef},
+    authz::ObjectRef,
     collections::{
         Collections,
         added::{Added, Row},
@@ -22,16 +22,8 @@ use crate::deletions::Kind;
 /// The private list of each member. The household's part is all lists in `household_lists`.
 pub(crate) const PRIVATE: Collections =
     Collections::new("tasks", "private", "private_lists").private_only();
-/// The lists that people add. Only the person who adds one uses it.
+/// The lists that people add. Its owner decides who else sees or changes one.
 pub(crate) const ADDED: Added = Added::new("tasks", "added", "lists");
-
-/// Without roles nobody can share one: every check here takes who finds a list for someone who
-/// can change it.
-pub(crate) fn added_type() -> AuthzTypeDef {
-    let mut added = ADDED.authz_type();
-    added.share_roles.clear();
-    added
-}
 
 /// Limits a query over tasks to those of the household. For what has no caller, or answers
 /// everyone alike: search, exports and links.
@@ -46,8 +38,11 @@ pub struct Store {
     /// Whether the household's lists are among them. A guest has no part in those.
     pub(crate) household: bool,
     pub(crate) private: Option<Uuid>,
-    /// Those that the caller added and has not deleted.
+    /// Those that a person added and the caller can see.
     pub(crate) added: Vec<Row>,
+    /// Whether the token may change anything. The host refuses a write before it comes here,
+    /// so only what a list says about itself needs it.
+    pub(crate) writes: bool,
     /// Also the household's deleted ones, whose tasks an undo brings back.
     lists: Vec<Uuid>,
 }
@@ -74,6 +69,17 @@ pub(crate) struct Task {
 #[expect(clippy::needless_pass_by_value, reason = "passed to map_err")]
 pub(crate) fn failed(error: sqlx::Error) -> Problem {
     Problem::internal(&error)
+}
+
+/// Who can change what is in an added list now.
+pub(crate) async fn added_editors(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    list: Uuid,
+) -> Result<BTreeSet<Uuid>, Problem> {
+    let object = ADDED.object(list);
+    let editors = ctx.authz()?.list_subjects(tx, &object, "edit").await?;
+    Ok(editors.into_iter().map(|person| person.id).collect())
 }
 
 fn missing() -> Problem {
@@ -118,14 +124,33 @@ impl Store {
             household,
             private,
             added,
+            writes: principal.scopes().has("tasks:write"),
             lists,
         })
     }
 
-    /// Whether the caller may use the list that a task names. The original lists have no ID
+    /// Whether the caller can see the list that a task names. The original lists have no ID
     /// there.
     fn reaches(&self, list: Option<Uuid>) -> bool {
         list.map_or(self.household, |id| self.lists.contains(&id))
+    }
+
+    /// Whether the caller can change what is in a list that they can see. Only who somebody
+    /// lets see an added one cannot.
+    pub(crate) fn changes(&self, list: Option<Uuid>) -> bool {
+        let row = self.added.iter().find(|row| Some(row.id) == list);
+        row.is_none_or(|row| row.edits)
+    }
+
+    /// Refuses a list that the caller cannot see like an unknown one, and then one that they
+    /// can only see. Every change goes through here, also one that is repeated.
+    pub(crate) fn changeable(&self, list: Option<Uuid>) -> Result<(), Problem> {
+        if !self.reaches(list) {
+            return Err(missing());
+        }
+        self.changes(list)
+            .then_some(())
+            .ok_or_else(|| Problem::core(CoreProblem::Forbidden))
     }
 
     /// The household's lists are for its editors alone.
@@ -148,9 +173,32 @@ impl Store {
         self.added.iter().any(|row| row.id == list)
     }
 
-    /// Whether nobody but the caller uses this list.
-    pub(crate) fn only_mine(&self, list: Uuid) -> bool {
+    /// Lets the rest of this request use a list that it made or brought back.
+    pub(crate) fn adopt(&mut self, mut row: Row) {
+        (row.edits, row.deleted_at) = (true, None);
+        self.lists.push(row.id);
+        self.added.push(row);
+    }
+
+    /// Whether it is no list of the household, so that search knows nothing about it.
+    pub(crate) fn is_own(&self, list: Uuid) -> bool {
         self.is_private(list) || self.is_added(list)
+    }
+
+    /// Who can see what is in this list now.
+    pub(crate) async fn audience(
+        &mut self,
+        ctx: &ModuleCtx,
+        list: Option<Uuid>,
+    ) -> Result<BTreeSet<Uuid>, Problem> {
+        match list {
+            Some(id) if self.is_private(id) => Ok(BTreeSet::from([self.caller.uuid()])),
+            Some(id) if self.is_added(id) => {
+                let seen = ADDED.audience(ctx, &mut self.tx, id).await?;
+                Ok(seen.accounts.into_iter().collect())
+            }
+            _ => crate::chores::editors(ctx, &mut self.tx).await,
+        }
     }
 
     /// Those that the caller deleted and can bring back.
@@ -170,7 +218,14 @@ impl Store {
         list: Option<Uuid>,
     ) -> Result<BTreeSet<Uuid>, Problem> {
         let caller = self.caller.uuid();
-        if !self.household || list.is_some_and(|id| self.only_mine(id)) {
+        if let Some(id) = list.filter(|id| self.is_added(*id)) {
+            let people = added_editors(ctx, &mut self.tx, id).await?;
+            if self.changes(list) && !people.contains(&caller) {
+                return Err(Problem::core(CoreProblem::Forbidden));
+            }
+            return Ok(people);
+        }
+        if !self.household || list.is_some_and(|id| self.is_private(id)) {
             return Ok(BTreeSet::from([caller]));
         }
         let editors = crate::chores::editors(ctx, &mut self.tx).await?;
@@ -221,16 +276,26 @@ impl Store {
         };
         // Of what is gone for good nobody can say whose it was. Only the household's answers
         // are repeated then, as they always were.
-        let known = lists.iter().all(|list| self.reaches(*list));
-        if !known || (lists.is_empty() && !self.household) {
+        if lists.is_empty() && !self.household {
             return Err(missing());
         }
-        Ok(())
+        lists.into_iter().try_for_each(|list| self.changeable(list))
     }
 
     /// Refuses a list that the caller may not use like one that does not exist.
     pub(crate) fn known(&self, list: Uuid) -> Result<(), Problem> {
         self.reaches(Some(list)).then_some(()).ok_or_else(missing)
+    }
+
+    /// As [`Self::list`], for a change of what is in it.
+    pub(crate) async fn list_to_change(
+        &mut self,
+        id: Option<Uuid>,
+        kind: Kind,
+    ) -> Result<Option<Uuid>, Problem> {
+        let list = self.list(id, kind).await?;
+        self.changeable(list)?;
+        Ok(list)
     }
 
     /// How tasks name this list, `None` for the original one of this kind. Only the native
@@ -275,19 +340,18 @@ impl Store {
             .fetch_optional(self.tx.conn())
             .await
             .map_err(failed)?;
-        found
-            .map(|(revision, list)| Task { revision, list })
-            .filter(|task| self.reaches(task.list))
-            .ok_or_else(missing)
+        let (revision, list) = found.ok_or_else(missing)?;
+        self.changeable(list)?;
+        Ok(Task { revision, list })
     }
 
     /// Refuses a deletion with a task in a list that the caller may not use, or none left.
     pub(crate) async fn deletion(&mut self, id: Uuid) -> Result<(), Problem> {
         let lists = self.lists_of(id).await?;
-        if lists.is_empty() || !lists.into_iter().all(|list| self.reaches(list)) {
+        if lists.is_empty() {
             return Err(missing());
         }
-        Ok(())
+        lists.into_iter().try_for_each(|list| self.changeable(list))
     }
 
     async fn lists_of(&mut self, deletion: Uuid) -> Result<Vec<Option<Uuid>>, Problem> {

@@ -14,6 +14,7 @@ use stube_sdk::{
     AllContributions, ContributionError, ContributionValidator, HouseholdTx, ModulesConfig,
     Registry, Validators,
     actions::{ActionCall, ActionError, ActionHandler},
+    authz::{SubjectRef, TupleKey, TupleWrite},
     contributions::collect,
     mcp::ToolSpec,
     search::{IndexDocument, Search, SearchError, SearchPage, SearchQuery},
@@ -458,4 +459,50 @@ async fn registered_handler_checks_scope_and_returns_global_item_id() {
         json!({"item_id": GlobalId::from_parts("tasks", "item", *id).unwrap()})
     );
     assert_eq!(counts(&ctx, &a).await, (1, 1));
+}
+
+/// A list for some people is no destination, neither for its owner nor for who can change it.
+#[tokio::test]
+async fn shopping_action_refuses_a_shared_list() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let mut people = Vec::new();
+    for _ in 0..3 {
+        let id = member(&db, &a, "member").await;
+        people.push(shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(id).unwrap()));
+    }
+    let [owner, editor, other] = &people[..] else {
+        unreachable!()
+    };
+    let list = create_added_list(&ctx, owner, "Move house").await;
+    let share = |subject| {
+        let object = ObjectRef::new("tasks/added", list);
+        [TupleWrite::permanent(TupleKey::new(
+            object, "editor", subject,
+        ))]
+    };
+    let grant = async |subject| {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let authz = ctx.authz().unwrap();
+        authz
+            .write(&mut tx, owner, &share(subject), &[])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    };
+    let refused = async |who: &Principal, status, kind| {
+        let error = purchase(&ctx, who, "run-1", list, "Milk").await;
+        assert_problem(&error.unwrap_err(), status, kind);
+    };
+
+    let account = editor.account_id().unwrap().uuid();
+    grant(SubjectRef::new("core/account", account)).await;
+    refused(owner, 403, "urn:stube:problem:forbidden").await;
+    refused(editor, 403, "urn:stube:problem:forbidden").await;
+    refused(other, 404, "urn:stube:problem:not-found").await;
+
+    let home = SubjectRef::new("core/household", a.household().uuid());
+    grant(home.with_relation("edit")).await;
+    refused(other, 403, "urn:stube:problem:forbidden").await;
+    assert_eq!(counts(&ctx, &a).await, (0, 0));
 }

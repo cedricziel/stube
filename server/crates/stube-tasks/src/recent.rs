@@ -43,7 +43,8 @@ pub(super) struct Recent {
 
 /// The deletions of a list, the newest first. A phone moves a task by deleting it here and
 /// adding it there, so one is left out while its tasks live in lists that the caller can use.
-/// Lists of others are not looked at: that would tell what is in them.
+/// Lists of others are not looked at: that would tell what is in them. Who can only see a list
+/// brings nothing back, and does not learn what was in it before.
 pub(super) async fn page(
     ctx: &ModuleCtx,
     p: &Principal,
@@ -52,8 +53,8 @@ pub(super) async fn page(
 ) -> Result<Page<Recent>, Problem> {
     const OP: &str = "tasks_list_deletions";
     let mut store = Store::open(ctx, p).await?;
-    let items = store.list(Some(list), Kind::Item).await?;
-    let chores = store.list(Some(list), Kind::Chore).await?;
+    let items = store.list_to_change(Some(list), Kind::Item).await?;
+    let chores = store.list_to_change(Some(list), Kind::Chore).await?;
     let fingerprint = query_fingerprint(&json!({"list": list}))?;
     let before: Option<Uuid> = match &request.cursor {
         None => None,

@@ -109,7 +109,7 @@ fn context_with_search(db: &TestDb, search: Arc<dyn Search>) -> ModuleCtx {
         ("tasks", &super::item_type()),
         ("tasks", &super::chores::chore_type()),
         ("tasks", &super::PRIVATE.authz_type()),
-        ("tasks", &super::store::added_type()),
+        ("tasks", &super::ADDED.authz_type()),
     ]))
     .unwrap();
     ModuleCtxBuilder::new(
@@ -565,3 +565,23 @@ async fn shopping_cursor_is_personal() {
 mod chores;
 mod private;
 mod shopping_action;
+
+/// An archive of one person names who else does the weekly tasks of their shared list.
+#[tokio::test]
+async fn export_names_who_does_a_weekly_task() {
+    use std::collections::BTreeSet;
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let person = Uuid::now_v7();
+    chores::bins(&ctx, &a, person).await;
+    for (people, named) in [([person], json!(person)), ([Uuid::now_v7()], Value::Null)] {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let mut archive = Archive::default();
+        let people = Some(BTreeSet::from(people));
+        super::chores::export(&ctx, &mut tx, people, "true", &mut archive)
+            .await
+            .unwrap();
+        let tasks: Value = serde_json::from_slice(&archive.1).unwrap();
+        assert_eq!(tasks[0]["assignee"], named);
+    }
+}

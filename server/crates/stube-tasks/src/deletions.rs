@@ -89,7 +89,7 @@ pub(super) async fn clear_completed(
     store: &mut Store,
     list_id: Option<Uuid>,
 ) -> Result<Deletion, Problem> {
-    let list_id = store.list(list_id, Kind::Item).await?;
+    let list_id = store.list_to_change(list_id, Kind::Item).await?;
     let deletion_id = Uuid::now_v7();
     let count = sqlx::query(
         "UPDATE shopping_items SET deleted_at=now(), deletion_id=$1,

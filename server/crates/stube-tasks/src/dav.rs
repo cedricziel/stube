@@ -58,7 +58,7 @@ struct Folder {
     /// Which tasks name no list and belong to this one: `shopping` or `chores`.
     legacy: Option<String>,
     path: String,
-    /// Whether the phone's password allows changes. Whoever finds a list can change it.
+    /// Whether this person and the phone's password may change it.
     writes: bool,
 }
 
@@ -157,7 +157,7 @@ impl Store {
             id,
             name,
             legacy,
-            writes,
+            writes: writes && self.changes(Some(id)),
         };
         Ok(rows.into_iter().map(folder).collect())
     }
@@ -326,6 +326,10 @@ async fn answer(
             .position(|folder| path.starts_with(&folder.path));
         Some(folders.swap_remove(at.ok_or(Status::NOT_FOUND)?))
     };
+    let only_seen = folder.as_ref().is_some_and(|folder| !folder.writes);
+    if matches!(method, "PUT" | "DELETE") && only_seen {
+        return Err(Status::FORBIDDEN);
+    }
     let response = match (method, &folder) {
         ("OPTIONS", _) => options(),
         ("PROPFIND", None) => above_lists(&mut store, &request, &folders, &body).await?,

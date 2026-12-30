@@ -290,7 +290,7 @@ impl Store {
     ) -> Result<(Uuid, i64), Problem> {
         let kind = entry.kind();
         let people = self.people(ctx, Some(folder.id)).await?;
-        let list = self.list(Some(folder.id), kind).await?;
+        let list = self.list_to_change(Some(folder.id), kind).await?;
         let id = before.map_or_else(Uuid::now_v7, |file| file.id);
         let mut assignee = self.caller.uuid();
         if let Some(file) = before

@@ -192,7 +192,7 @@ impl Write {
                 json!(list)
             }
             Self::Rename(id, input) => {
-                let list = lists::rename(store, id, &input.name, input.revision).await?;
+                let list = lists::rename(ctx, store, id, &input.name, input.revision).await?;
                 search::sync(ctx, &mut store.tx, Indexed::List, id).await?;
                 json!(list)
             }
@@ -696,7 +696,11 @@ pub(super) fn list_schema() -> Value {
         "revision":{"type":"integer","format":"int64"},"legacy":{"type":["string","null"]},
         // Optional: older servers send none of these.
         "deletable":{"type":"boolean"},
-        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: the caller added it, and only they use it. Treat others as unknown."},
+        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: a person added it, and seen_by says who sees it. Treat others as unknown."},
+        "can_change":{"type":"boolean","description":"Whether the caller can change the tasks in it."},
+        "seen_by":{"type":"string","description":"Who sees the list now. you: only the caller. household: everyone in the household except guests, also who joins later. people: the caller and others that its owner chose."},
+        "owner":{"type":"string","description":"Only for an added list: the account whose it is. Missing once that is gone."},
+        "people":{"type":"array","items":{"type":"string"},"description":"The other accounts that see it. Only when seen_by is people, and only for a caller who can change it."},
         "tasks":{"type":"integer","format":"int64","description":"Number of tasks in the list, completed ones too."},
         "restorable_until":{"type":"string","format":"date-time","description":"Only for a deleted list: until when it can be restored."}}})
 }
@@ -722,7 +726,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
     query["properties"]["deleted"] = deleted.clone();
     let list = list_schema();
     let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name,
-        "kind":{"type":"string","enum":["shared","added"],"description":"added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it."}}});
+        "kind":{"type":"string","enum":["shared","added"],"description":"added: only the caller sees the list, until they share it. shared, also when left out: everyone in the household except guests reads and changes it."}}});
     let mut rename = json!({"type":"object","additionalProperties":false,"required":["name","revision"],"properties":{"name":name,"revision":revision}});
     let mut page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TaskList"}},"next_cursor":{"type":["string","null"]}}});
     let (made, kind) = with_named_kind(create.clone());
@@ -746,7 +750,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         ToolSpec::builder(
             "list_lists",
             "Task lists",
-            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones; nobody else sees the private and the added ones. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
+            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones, and nobody else sees the private one. For an added one, seen_by says who sees it and can_change whether the person can change its tasks. Its owner shares it with core_share, as stube:tasks:added:ID. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
         )
         .input_schema(query)
         .output_schema(page)
@@ -780,7 +784,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
             "RenameTaskList",
             "200",
             "rename_list",
-            "Rename a task list using its current revision",
+            "Rename a task list using its current revision. An added one is renamed only by its owner",
             rename,
         ),
     ] {
