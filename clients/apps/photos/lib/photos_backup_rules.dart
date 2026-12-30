@@ -262,7 +262,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
             title: words.savesTo,
             children: <Widget>[
               // What was set up: a folder moved in Files since is not followed here.
-              ListTile(title: Text(words.setUpToSave(folder))),
+              ListTile(title: Text('Photos/$folder')),
             ],
           ),
         if (_unreadable) ...<Widget>[

@@ -165,6 +165,12 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
     final picked = widget.picked;
     final changed = widget.onChanged;
     final words = widget.words;
+    final theme = Theme.of(context);
+    // A choice reads as its name; what it takes in is said quietly below.
+    final name = theme.textTheme.titleMedium;
+    final note = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -183,16 +189,19 @@ class _PhotosBackupAlbumChoiceState extends State<PhotosBackupAlbumChoice> {
                 key: const ValueKey('photos-backup-albums-all'),
                 value: false,
                 enabled: changed != null,
-                title: Text(words.allPhotos),
+                title: Text(words.allPhotos, style: name),
                 subtitle: widget.albums.shared == null
                     ? null
-                    : Text(words.allPhotosNote),
+                    : Text(words.allPhotosNote, style: note),
               ),
               RadioListTile<bool>(
                 key: const ValueKey('photos-backup-albums-selected'),
                 value: true,
                 enabled: changed != null,
-                title: Text(words.selected(folders: widget.folders)),
+                title: Text(
+                  words.selected(folders: widget.folders),
+                  style: name,
+                ),
               ),
             ],
           ),

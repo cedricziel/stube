@@ -12,8 +12,6 @@ import 'package:stube_ui/stube_ui.dart';
 const _camera = LibraryAlbum(id: 'camera', name: 'Camera', count: 12);
 const _trips = LibraryAlbum(id: 'trips', name: 'Trips', count: 0);
 
-final _save = find.byKey(const ValueKey('photos-backup-settings-save'));
-
 void main() {
   final saves = <Set<String>?>[];
   final choices = <PhotosBackupChoices>[];
@@ -35,6 +33,8 @@ void main() {
     ScheduleFailure? scheduleFailure,
     Future<List<SharedPhoneAlbum>> Function()? sharedWith,
     bool off = false,
+    Future<List<SharedPhoneAlbum>> Function()? wouldShare,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = const Size(800, 2000);
     tester.view.devicePixelRatio = 1;
@@ -42,6 +42,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: Scaffold(
           body: PhotosBackupSettingsPage(
             settings: PhotosBackupSettings(
@@ -65,6 +67,7 @@ void main() {
                   },
               scheduleFailure: () => scheduleFailure,
               sharedWith: sharedWith,
+              sharedWithPhoneAlbums: wouldShare,
               saveRules: ({
                 required cellular,
                 required onlyWhileCharging,
@@ -83,9 +86,6 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
-
-  VoidCallback? saveAction(WidgetTester tester) =>
-      tester.widget<FilledButton>(_save).onPressed;
 
   final phoneAlbumSwitch = find.widgetWithText(
     SwitchListTile,
@@ -132,8 +132,6 @@ void main() {
 
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
     expect(find.textContaining('“Trips” is shared'), findsOneWidget);
   });
 
@@ -179,8 +177,6 @@ void main() {
     await show(tester, saved: {'camera'});
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
 
     expect(choices.single.phoneAlbums, isFalse);
     expect(switchedOn(tester), isFalse);
@@ -194,15 +190,12 @@ void main() {
     );
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
 
     expect(
       find.textContaining('couldn’t schedule automatic backup'),
       findsOneWidget,
     );
     expect(find.textContaining('may still finish'), findsNothing);
-    expect(saveAction(tester), isNull);
   });
 
   testWidgets('settings_name_a_refused_cancel_with_backup_still_on', (
@@ -214,8 +207,6 @@ void main() {
       scheduleFailure: ScheduleFailure.cancel,
     );
     await tester.tap(phoneAlbumSwitch);
-    await tester.pumpAndSettle();
-    await tester.tap(_save);
     await tester.pumpAndSettle();
 
     expect(
@@ -241,24 +232,20 @@ void main() {
 
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
     expect(find.textContaining('may still finish'), findsOneWidget);
 
     fail = true;
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();
-    await tester.tap(_save);
-    await tester.pumpAndSettle();
     expect(find.textContaining('could not be saved'), findsOneWidget);
-    expect(saveAction(tester), isNotNull);
+    // The switch goes back to what is stored.
+    expect(switchedOn(tester), isFalse);
   });
 
   testWidgets('backup is turned off and on again', (tester) async {
     await show(tester);
 
-    await tester.tap(find.text('Turn off backup'));
-    await tester.pumpAndSettle();
+    await turnOff(tester);
     expect(find.textContaining('Backup is off'), findsOneWidget);
     expect(find.text('Albums in Stube'), findsNothing);
     // One sentence says it; a second about the save would repeat it.
@@ -270,29 +257,101 @@ void main() {
     expect(find.text('Albums in Stube'), findsOneWidget);
   });
 
-  testWidgets('turning backup on shows the saved values, not dropped edits', (
-    tester,
-  ) async {
+  testWidgets('turning_off_asks_and_cancel_keeps_backup_on', (tester) async {
     await show(tester);
-    await tester.tap(find.text('Create my phone albums in Stube'));
-    await tester.pump();
 
     await tester.tap(find.text('Turn off backup'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Turn backup on'));
+    expect(find.text('Turn off backup?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
 
-    expect(
-      tester
-          .widget<SwitchListTile>(
-            find.widgetWithText(
-              SwitchListTile,
-              'Create my phone albums in Stube',
-            ),
-          )
-          .value,
-      isFalse,
-    );
-    expect(saveAction(tester), isNull);
+    expect(turned, isEmpty);
+    expect(find.text('Albums in Stube'), findsOneWidget);
   });
+
+  testWidgets('turning_phone_albums_on_asks_before_a_shared_album_is_filled', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      phoneAlbums: false,
+      wouldShare: () async => const [
+        (title: 'Holiday', people: 0, household: true),
+      ],
+    );
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+    expect(find.text('Share new photos too?'), findsOneWidget);
+    expect(find.textContaining('“Holiday” is shared'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(switchedOn(tester), isFalse);
+    expect(choices, isEmpty);
+
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turn on'));
+    await tester.pumpAndSettle();
+    expect(choices.single.phoneAlbums, isTrue);
+    expect(switchedOn(tester), isTrue);
+  });
+
+  testWidgets('phone_albums_on_that_cannot_be_checked_asks', (tester) async {
+    await show(
+      tester,
+      phoneAlbums: false,
+      wouldShare: () async => throw StateError('offline'),
+    );
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('couldn’t check'), findsOneWidget);
+    expect(choices, isEmpty);
+  });
+
+  testWidgets('the_settings_and_their_questions_are_in_german', (tester) async {
+    await show(
+      tester,
+      phoneAlbums: false,
+      language: StubeLanguage.german,
+      wouldShare: () async => const [
+        (title: 'Holiday', people: 0, household: true),
+      ],
+    );
+    for (final words in [
+      'Alben in Stube',
+      'Meine Telefonalben in Stube anlegen',
+      'Sicherung ausschalten',
+      'Was schon gesichert ist, bleibt',
+    ]) {
+      expect(find.text(words), findsOneWidget, reason: words);
+    }
+
+    await tester.tap(find.byType(SwitchListTile));
+    await tester.pumpAndSettle();
+    expect(find.text('Auch neue Fotos teilen?'), findsOneWidget);
+    expect(
+      find.textContaining('„Holiday“ ist mit deinem Haushalt geteilt.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Abbrechen'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Sicherung ausschalten'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sicherung ausschalten?'), findsOneWidget);
+    await tester.tap(find.text('Ausschalten'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Die Sicherung ist aus.'), findsOneWidget);
+    expect(find.text('Sicherung einschalten'), findsOneWidget);
+  });
+}
+
+/// Chooses the row and answers its question with yes.
+Future<void> turnOff(WidgetTester tester) async {
+  await tester.tap(find.text('Turn off backup'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Turn off'));
+  await tester.pumpAndSettle();
 }

@@ -16,9 +16,6 @@ abstract class BackupRulesWords {
   /// The heading of the folder backup saves to.
   String get savesTo;
 
-  /// The folder that was set up.
-  String setUpToSave(String folder);
-
   /// The settings cannot be read.
   String get unreadable;
 

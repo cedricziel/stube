@@ -165,4 +165,37 @@ void main() {
       expect(find.byType(StubeIcon), findsNothing);
     },
   );
+
+  testWidgets('the_switch_goes_under_the_words_at_large_text', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final chosen = <bool>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: Scaffold(
+            body: StubeSwitchTile(
+              title: 'Phone albums',
+              subtitle: 'Only added.',
+              value: false,
+              onChanged: chosen.add,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      tester.getTopLeft(find.byType(Switch)).dy,
+      greaterThanOrEqualTo(tester.getBottomLeft(find.text('Only added.')).dy),
+    );
+    expect(
+      tester.getSemantics(find.byType(StubeSwitchTile)),
+      isSemantics(hasToggledState: true, isToggled: false),
+    );
+    await tester.tap(find.text('Phone albums'));
+    expect(chosen, [true]);
+    semantics.dispose();
+  });
 }

@@ -267,4 +267,54 @@ class EnglishPhotosTexts extends PhotosTexts {
   String signOutWaiting(int count) => count == 1
       ? '1 item isn’t backed up yet. Signing out doesn’t delete it, and nothing is backed up while you’re signed out.'
       : '$count items aren’t backed up yet. Signing out doesn’t delete them, and nothing is backed up while you’re signed out.';
+
+  @override
+  String get shareNewPhotosQuestion => 'Share new photos too?';
+
+  @override
+  String get sharingUnknown =>
+      'Stube couldn’t check whether this fills a shared album. New photos in a shared album are shared automatically, with the location they carry.';
+
+  @override
+  String get newPhoneAlbumPhotosShared =>
+      'New photos from your phone albums will be shared automatically, with the location they carry.';
+
+  @override
+  String get turnOff => 'Turn off';
+
+  @override
+  String get turnOffBackupQuestion => 'Turn off backup?';
+
+  @override
+  String get turnOffBackupMeaning =>
+      'Nothing new is backed up from this ${deviceWord()}. What is on Stube and on this ${deviceWord()} stays.';
+
+  @override
+  String get readingSettings => 'Reading your backup settings';
+
+  @override
+  String get saved => 'Saved.';
+
+  @override
+  String get backupOff =>
+      'Backup is off. What is on Stube and on this ${deviceWord()} stays.';
+
+  @override
+  String get turnBackupOn => 'Turn backup on';
+
+  @override
+  String get albumsInStube => 'Albums in Stube';
+
+  @override
+  String get createPhoneAlbums => 'Create my phone albums in Stube';
+
+  @override
+  String get onlyAdded =>
+      'Photos and videos are only added. Nothing in Stube is deleted.';
+
+  @override
+  String get turnOffBackup => 'Turn off backup';
+
+  @override
+  String get backedUpStays => 'What is already backed up stays';
 }

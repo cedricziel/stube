@@ -699,7 +699,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (backup == null) return;
     await _openOver(
       name: 'photos.backup.setup',
-      title: _words.page.setUpTitle,
+      title: (_) => _words.page.setUpTitle,
       body: (leave) => PhotosBackupOnboarding(
         scope: backup.scope,
         ports: backup.ports,
@@ -711,22 +711,28 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
 
   Future<void> _openOver({
     required String name,
-    required String title,
+    required String Function(BuildContext context) title,
     required Widget Function(VoidCallback leave) body,
+    bool translated = false,
   }) async {
     final navigator = Navigator.of(context);
     if (_setupRoute != null) return;
     late final Route<void> route;
     route = MaterialPageRoute<void>(
       settings: RouteSettings(name: name),
-      builder: (context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: SafeArea(
-          child: body(() {
-            if (route.isActive) navigator.pop();
-          }),
-        ),
-      ),
+      builder: (context) {
+        final page = Builder(
+          builder: (context) => Scaffold(
+            appBar: AppBar(title: Text(title(context))),
+            body: SafeArea(
+              child: body(() {
+                if (route.isActive) navigator.pop();
+              }),
+            ),
+          ),
+        );
+        return translated ? StubeTranslated(child: page) : page;
+      },
     );
     _setupRoute = route;
     _setupNavigator = navigator;
@@ -744,7 +750,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (settings == null) return;
     await _openOver(
       name: 'photos.backup.settings',
-      title: _words.page.settingsTitle,
+      title: (_) => _words.page.settingsTitle,
+      translated: true,
       body: (_) => PhotosBackupSettingsPage(settings: settings),
     );
     if (mounted) setState(() => _settingsVisits++);
@@ -799,7 +806,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         TextButton(
           onPressed: () => _openOver(
             name: 'photos.backup.reports',
-            title: _words.page.phoneBackups,
+            title: (_) => _words.page.phoneBackups,
             body: (_) =>
                 PhoneReports(read: read, now: widget.now, localId: _deviceId),
           ),
