@@ -51,12 +51,38 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 
 ### Requirement: Restore items from the trash
 
-The Trash list SHALL let a member select one or several items and restore them from a visible control. On a computer, Ctrl, Cmd or Shift selects several items; touch restores one item at a time. The server decides permission. Restore uses default `rename` and shows the returned name and only a known location. A failed parent folder SHALL skip its selected descendants and keep them selected.
+The Trash list SHALL let a member select one or several items and restore them from a visible control and the shared item menu. On a computer, Ctrl, Cmd or Shift selects several items; touch restores one item at a time. The server decides permission. Restore uses default `rename` and shows the returned name and only a known location. A failed parent folder SHALL skip its selected descendants and keep them selected.
 
 #### Scenario: Restore selected items visibly
 
 - **WHEN** a member selects one or several trashed items and activates the visible **Restore** action
 - **THEN** the items leave the trash and the window shows each returned name and only its known destination, including a renamed item, a fallback to the main folder, and an item whose parent is unknown with no location claim; a single item keeps the single-item wording, and only a batch where every item kept its name and returned to its previous folder shows the count
+
+#### Scenario: Restore a selection from the keyboard menu
+
+- **WHEN** a member selects two trashed items and presses Shift+F10 and chooses **Restore**
+- **THEN** both are restored, the menu is named for two items, and focus returns to the list, or its container when the list is empty
+
+#### Scenario: Long press on a selected row
+
+- **WHEN** a member presses and holds a selected trashed item on a touch screen
+- **THEN** the whole selection stays selected and the menu acts on all of it with the same authorized **Restore** action as right click and keyboard
+
+#### Scenario: On-demand menu target with a slow check
+
+- **WHEN** a member asks for the menu of an unselected trashed item and its permission check is slow
+- **THEN** only that target is checked, the menu opens immediately with a disabled `Checking…` item, and the selection stays as it was
+- **AND** it becomes **Restore** on true, a disabled singular or plural denial on false, a disabled `Some selected items can’t be restored.` for a mixed answer, or **Try again** after a failed check
+
+#### Scenario: Menu closes before a slow answer
+
+- **WHEN** a member closes the trash menu with Escape, an outside click or scrolling before its slow permission answer arrives
+- **THEN** the menu stays closed when the answer arrives, and Escape returns keyboard focus to the list
+
+#### Scenario: Hover and touch scroll
+
+- **WHEN** a pointer moves across trash rows or a finger scrolls them without asking for the menu
+- **THEN** no permission check is sent
 
 #### Scenario: Denied restore
 
@@ -129,7 +155,7 @@ Restore toasts SHALL stay within 500 UTF-16 code units. They SHALL keep every it
 
 ### Requirement: Restore permission checks
 
-The window SHALL check `delete` only for selected rows, never every loaded row. It SHALL offer **Restore** only after a true answer. A false answer SHALL show `You can’t restore this item.` for one item, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection without dropping rows. A failed check SHALL immediately offer **Try again** for it and ignore late failures after retry or unmount; a 429 check waits and retries before failing.
+The window SHALL check `delete` only for selected rows and intentional menu targets, never all rows, hover or scroll. It SHALL offer **Restore** only on yes. A false answer SHALL show `You can’t restore this item.` for one, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection, keeping rows. A failed check SHALL immediately offer **Try again** and ignore late failures after retry/unmount; a 429 check waits and retries before failing.
 
 #### Scenario: Permission pending or false
 
@@ -141,10 +167,15 @@ The window SHALL check `delete` only for selected rows, never every loaded row. 
 - **WHEN** the permission check fails without an answer
 - **THEN** no **Restore** action is offered and **Try again** repeats the check
 
+#### Scenario: Known denied menu target
+
+- **WHEN** the selected item is already known to lack `delete` before its menu is asked for
+- **THEN** no application menu opens and the system menu is not suppressed
+
 #### Scenario: Failed check beside a waiting lookup
 
 - **WHEN** one selected row's permission lookup fails terminally while another selected row's lookup is still waiting, including on a 429 pause
-- **THEN** **Try again** appears immediately, retrying sends only the failed row's lookup, and the waiting row's later answer does not overwrite the retry result
+- **THEN** **Try again** appears immediately in the selection or asked menu, retrying sends only the failed row's lookup, and the waiting row's later answer does not overwrite the retry result
 
 #### Scenario: Mixed denied selection
 
