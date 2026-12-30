@@ -3,6 +3,7 @@
 // phone with large text too.
 
 import 'package:flutter/gestures.dart' show kSecondaryButton;
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -16,7 +17,7 @@ import 'support/german_screen.dart';
 import 'support/library_capture_fixture.dart';
 
 final _english = RegExp(
-  r'\b(select|selected|deselect|retry|items?|photos?|open|share|add|save|next|all|favourites?|motion|minutes?|month|actions|library|loading|sign|yet)\b',
+  r'\b(select|selected|deselect|retry|items?|photos?|open|share|add|save|next|all|favourites?|motion|minutes|month|actions|library|loading|sign|yet)\b',
   caseSensitive: false,
 );
 
@@ -87,8 +88,28 @@ void main() {
       expect(find.text('8 Objekte'), findsOneWidget);
       check(tester);
 
-      // The menu of one photo, then choosing it.
       final tile = find.byType(StubeMediaTile).first;
+      // The first screen shows the whole title and a part of the first photos.
+      final title = find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Mediathek'),
+      );
+      expect(
+        tester.renderObject<RenderParagraph>(title).didExceedMaxLines,
+        isFalse,
+      );
+      final bottom = tester.getRect(find.byType(NavigationBar)).top;
+      expect(tester.getRect(tile).top, lessThan(bottom - 48));
+
+      // The chips start where the title does.
+      expect(
+        tester.getRect(find.widgetWithText(ChoiceChip, 'Alle')).left,
+        tester.getRect(title).left,
+      );
+
+      // The menu of one photo, then choosing it.
+      await tester.ensureVisible(tile);
+      await tester.pump(const Duration(seconds: 1));
       await tester.tap(tile, buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       expect(find.text('Öffnen'), findsOneWidget);

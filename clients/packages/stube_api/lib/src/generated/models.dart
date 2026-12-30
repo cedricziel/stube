@@ -713,19 +713,28 @@ class AdminMounts {
 
 /// An album reference embedded in track responses.
 class AlbumCredit {
-  const AlbumCredit({required this.id, required this.title});
+  const AlbumCredit({this.artwork, required this.id, required this.title});
 
-  factory AlbumCredit.fromJson(Map<String, dynamic> json) =>
-      AlbumCredit(id: json['id'] as String, title: json['title'] as String);
+  factory AlbumCredit.fromJson(Map<String, dynamic> json) => AlbumCredit(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
+    id: json['id'] as String,
+    title: json['title'] as String,
+  );
 
+  final String? artwork;
   final String id;
   final String title;
-  Map<String, dynamic> toJson() => {'id': id, 'title': title};
+  Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
+    'id': id,
+    'title': title,
+  };
 }
 
 /// A caller-visible album with tracks grouped by disc.
 class AlbumDetail {
   const AlbumDetail({
+    this.artwork,
     required this.compilation,
     required this.discs,
     required this.durationMs,
@@ -736,6 +745,7 @@ class AlbumDetail {
   });
 
   factory AlbumDetail.fromJson(Map<String, dynamic> json) => AlbumDetail(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     compilation: json['compilation'] as bool,
     discs: (json['discs'] as List<dynamic>)
         .map((item) => Disc.fromJson(item as Map<String, dynamic>))
@@ -747,6 +757,7 @@ class AlbumDetail {
     year: json['year'] == null ? null : json['year'] as int,
   );
 
+  final String? artwork;
   final bool compilation;
   final List<Disc> discs;
   final int durationMs;
@@ -755,6 +766,7 @@ class AlbumDetail {
   final int trackCount;
   final int? year;
   Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
     'compilation': compilation,
     'discs': discs.map((item) => item.toJson()).toList(),
     'duration_ms': durationMs,
@@ -789,6 +801,7 @@ class AlbumPage {
 /// One album in a paginated album response.
 class AlbumSummary {
   const AlbumSummary({
+    this.artwork,
     required this.compilation,
     required this.durationMs,
     required this.id,
@@ -798,6 +811,7 @@ class AlbumSummary {
   });
 
   factory AlbumSummary.fromJson(Map<String, dynamic> json) => AlbumSummary(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     compilation: json['compilation'] as bool,
     durationMs: json['duration_ms'] as int,
     id: json['id'] as String,
@@ -806,6 +820,7 @@ class AlbumSummary {
     year: json['year'] == null ? null : json['year'] as int,
   );
 
+  final String? artwork;
   final bool compilation;
   final int durationMs;
   final String id;
@@ -813,6 +828,7 @@ class AlbumSummary {
   final int trackCount;
   final int? year;
   Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
     'compilation': compilation,
     'duration_ms': durationMs,
     'id': id,
@@ -969,6 +985,7 @@ class AppPasswords {
 /// An album associated with a caller-visible artist.
 class ArtistAlbum {
   const ArtistAlbum({
+    this.artwork,
     required this.id,
     required this.title,
     required this.trackCount,
@@ -976,17 +993,20 @@ class ArtistAlbum {
   });
 
   factory ArtistAlbum.fromJson(Map<String, dynamic> json) => ArtistAlbum(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     id: json['id'] as String,
     title: json['title'] as String,
     trackCount: json['track_count'] as int,
     year: json['year'] == null ? null : json['year'] as int,
   );
 
+  final String? artwork;
   final String id;
   final String title;
   final int trackCount;
   final int? year;
   Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
     'id': id,
     'title': title,
     'track_count': trackCount,
@@ -1012,6 +1032,7 @@ class ArtistDetail {
     required this.albumCount,
     required this.albums,
     required this.appearsOn,
+    this.artwork,
     required this.id,
     required this.name,
     required this.trackCount,
@@ -1025,6 +1046,7 @@ class ArtistDetail {
     appearsOn: (json['appears_on'] as List<dynamic>)
         .map((item) => ArtistAlbum.fromJson(item as Map<String, dynamic>))
         .toList(),
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     id: json['id'] as String,
     name: json['name'] as String,
     trackCount: json['track_count'] as int,
@@ -1033,6 +1055,7 @@ class ArtistDetail {
   final int albumCount;
   final List<ArtistAlbum> albums;
   final List<ArtistAlbum> appearsOn;
+  final String? artwork;
   final String id;
   final String name;
   final int trackCount;
@@ -1040,6 +1063,7 @@ class ArtistDetail {
     'album_count': albumCount,
     'albums': albums.map((item) => item.toJson()).toList(),
     'appears_on': appearsOn.map((item) => item.toJson()).toList(),
+    if (artwork != null) 'artwork': artwork!,
     'id': id,
     'name': name,
     'track_count': trackCount,
@@ -1071,6 +1095,7 @@ class ArtistPage {
 class ArtistSummary {
   const ArtistSummary({
     required this.albumCount,
+    this.artwork,
     required this.id,
     required this.name,
     required this.trackCount,
@@ -1078,17 +1103,20 @@ class ArtistSummary {
 
   factory ArtistSummary.fromJson(Map<String, dynamic> json) => ArtistSummary(
     albumCount: json['album_count'] as int,
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     id: json['id'] as String,
     name: json['name'] as String,
     trackCount: json['track_count'] as int,
   );
 
   final int albumCount;
+  final String? artwork;
   final String id;
   final String name;
   final int trackCount;
   Map<String, dynamic> toJson() => {
     'album_count': albumCount,
+    if (artwork != null) 'artwork': artwork!,
     'id': id,
     'name': name,
     'track_count': trackCount,

@@ -9,6 +9,8 @@ pub mod music_test_common;
 
 /// Artwork candidate selection and derived image storage.
 pub mod artwork;
+/// `GET /artwork/{id}`: covers and artist pictures (design D10).
+pub mod artwork_http;
 /// Deterministic album and artist assembly from indexed tracks.
 pub mod assemble;
 pub mod authz;
@@ -87,7 +89,11 @@ impl Module for Music {
         for tool in mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
         }
-        for route in http::routes().into_iter().chain(stream::routes()) {
+        for route in http::routes()
+            .into_iter()
+            .chain(stream::routes())
+            .chain(artwork_http::routes())
+        {
             contributions.add(route);
         }
         Ok(())

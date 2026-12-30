@@ -321,6 +321,25 @@ An album's artwork SHALL be the front-cover picture of its lowest-numbered track
 - **WHEN** no track of an album embeds a picture and its folder holds `Folder.PNG`
 - **THEN** the album's artwork is derived from `Folder.PNG`
 
+### Requirement: Artwork in library reads
+
+Albums, artists and the album a track names SHALL carry `artwork`, the global ID of a picture or null, with the same value over REST and MCP. They SHALL name only a picture that the caller may see under "Artwork visibility". An artist without such an `artist.*` image SHALL carry the artwork of the most recent of the artist's albums that names one, else null.
+
+#### Scenario: Folder cover out of reach
+
+- **WHEN** an album's cover is an image in A's private folder and member B can view only another copy of the album
+- **THEN** the album has `artwork` null for B, the artist shows B the cover of an older album, and A sees the image on both
+
+#### Scenario: Newest album is private
+
+- **WHEN** an artist's newest album lies in A's private folder and member B can view two older albums with covers
+- **THEN** B sees the cover of the newer of those two on the artist, and A the cover of the newest album
+
+#### Scenario: Album without a picture
+
+- **WHEN** a member lists albums and one has no picture
+- **THEN** its `artwork` is null
+
 ### Requirement: Pictures from an upload link
 
 A picture that came through an upload link SHALL count only for an album or artist whose tracks came through that link. One that also has tracks through no link SHALL take pictures only from those tracks and from images through no link; one with tracks from several links only SHALL take them from the oldest link. A file with an unknown writer SHALL count as one through no link. A move, rename, copy, trash, restore or repeated snapshot SHALL keep the link; new content SHALL set it.

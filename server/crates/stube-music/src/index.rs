@@ -1092,7 +1092,10 @@ mod tests {
         .tx_source(Arc::new(
             ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
         ))
-        .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(common::NoBlobs))
+        .service::<dyn stube_sdk::Blobs>(
+            Capability::Blobs,
+            Arc::new(common::MemoryBlobs::default()),
+        )
         .service::<dyn stube_sdk::jobs::Jobs>(
             Capability::Jobs,
             Arc::new(common::RecordedJobs::default()),

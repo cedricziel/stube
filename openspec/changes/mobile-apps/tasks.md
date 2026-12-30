@@ -676,6 +676,8 @@ Requires: photos-album-leave-household group 1
 - [x] 63.1 Let buttons follow the words at large text, give wrapped button labels room, and head the photo access page like the others. Failing tests in `clients/packages/stube_ui/test/large_text_test.dart` and `clients/apps/photos/test/large_text_test.dart`.
 - [x] 63.2 Name the server on the sign-in step without `https://` and break it only at dots. Failing test `a server that was just found` in `clients/packages/stube_ui/test/large_text_test.dart`.
 - [x] 63.3 Spell the server the same way everywhere else: the moved and failed server sentences, the switch question, the saved servers, account rows and Settings. Failing tests in `clients/packages/stube_ui/test/shown_addresses_test.dart` and `clients/apps/photos/test/shown_addresses_test.dart`.
+- [x] 63.4 Keep the Library's title and the backup's words whole on a narrow phone at large text, and wrap the filter chips. Failing tests `the Library header` in `clients/apps/photos/test/large_text_test.dart` and `large_text_wraps_every_pill_into_view` in `clients/packages/stube_photos/test/photos_choice_pills_test.dart`.
+- [x] 63.5 Give the photo date its own line below the viewer's bar at large text. Failing test `the_date_is_no_smaller_than_the_position_at_large_text` in `clients/apps/photos/test/photos_library_still_navigation_chrome_test.dart`.
 
 ## 64. Photos app: a locked account at app start (scope `app-photos`)
 

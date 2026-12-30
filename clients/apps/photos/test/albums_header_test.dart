@@ -247,7 +247,19 @@ void main() {
           );
 
           expect(tester.takeException(), isNull);
-          expect(inBar(find.bySemanticsLabel(spoken)), findsOneWidget);
+          final said = find.bySemanticsLabel(spoken);
+          expect(said, findsOneWidget);
+          // On a narrow phone at large text the pill has a line below the bar.
+          final below = textScale >= 1.5 && size.width < 400;
+          expect(inBar(said), below ? findsNothing : findsOneWidget);
+          if (below) {
+            expect(
+              tester.getRect(find.byType(BackupPill)).top,
+              greaterThanOrEqualTo(
+                tester.getRect(find.byType(AppBar).first).bottom,
+              ),
+            );
+          }
           final title = tester.renderObject<RenderParagraph>(
             inBar(find.text('Albums')),
           );
@@ -273,22 +285,24 @@ void main() {
             expect(add.right, lessThanOrEqualTo(size.width));
           }
           expect(button('Account').width, greaterThanOrEqualTo(48));
-          final pill = tester.getRect(find.byType(BackupPill));
-          final add = tester.getRect(
-            inBar(
-              size.width < 600
-                  ? find.ancestor(
-                      of: find.byTooltip('New album'),
-                      matching: find.byType(IconButton),
-                    )
-                  : find.byType(FilledButton),
-            ),
-          );
-          expect(add.left - pill.right, greaterThanOrEqualTo(8));
-          expect(
-            pill.left,
-            greaterThanOrEqualTo(title.localToGlobal(Offset.zero).dx),
-          );
+          if (!below) {
+            final pill = tester.getRect(find.byType(BackupPill));
+            final add = tester.getRect(
+              inBar(
+                size.width < 600
+                    ? find.ancestor(
+                        of: find.byTooltip('New album'),
+                        matching: find.byType(IconButton),
+                      )
+                    : find.byType(FilledButton),
+              ),
+            );
+            expect(add.left - pill.right, greaterThanOrEqualTo(8));
+            expect(
+              pill.left,
+              greaterThanOrEqualTo(title.localToGlobal(Offset.zero).dx),
+            );
+          }
           semantics.dispose();
         });
       }
