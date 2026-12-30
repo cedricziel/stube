@@ -1,9 +1,15 @@
-import { cleanup } from "@testing-library/svelte";
-import { afterEach, expect, test } from "vitest";
+import { cleanup, waitFor } from "@testing-library/svelte";
+import { afterEach, expect, test, vi } from "vitest";
+import { page } from "vitest/browser";
+import { iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
 import { ada, entry, Fake, own, person, route, shop, show, sound } from "./fake.ts";
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  vi.restoreAllMocks();
+  document.body.removeAttribute("style");
+  window.scrollTo(0, 0);
+  await page.viewport(360, 740);
   document.body.replaceChildren();
   document.documentElement.removeAttribute("style");
 });
@@ -105,4 +111,45 @@ test("the_list_says_in_one_short_line_who_sees_it", async () => {
   document.body.replaceChildren();
   const wide = show(people(), 900);
   await wide.view.findByText(/Everyone in your household except guests sees the others/);
+});
+
+/** A new contact, with the keyboard open for `name`, after Safari moved the page by `moved`. */
+async function typing(name: string, width: number, height: number, left: number, moved: number) {
+  await page.viewport(width, height);
+  document.body.style.margin = "0";
+  touchScreen();
+  const { container, view, press } = show(people(), width);
+  const { keyboard } = await iPhone(container, 41);
+  await press("New contact");
+  const field = await view.findByLabelText(name);
+  field.focus();
+  // The desktop keeps its title bar unless the phone is held sideways.
+  keyboard(left, moved, width < height);
+  return { field, save: view.getByRole("button", { name: "Save" }) };
+}
+
+test.each([
+  ["First name", 390, 635, 384, 0],
+  ["Job title", 390, 635, 384, 180],
+  ["Job title", 390, 635, 384, 330],
+  // The page zoom of Safari at 150 percent.
+  ["First name", 268, 397, 256, 0],
+  ["Job title", 268, 397, 256, 186],
+])("a_keyboard_leaves_%s_and_save_in_view: %s by %s, %s left", async (name, width, height, left, moved) => {
+  const { field, save } = await typing(name, width, height, left, moved);
+  await waitFor(() => {
+    expect(box(save).bottom).toBeLessThanOrEqual(left);
+    expect(box(field).bottom).toBeLessThanOrEqual(box(save).top);
+    expect(box(field).top).toBeGreaterThanOrEqual(0);
+  });
+});
+
+test("the_line_with_save_does_not_take_the_few_lines_of_a_phone_held_sideways", async () => {
+  const { field } = await typing("Job title", 750, 219, 50, 119);
+  await waitFor(() => {
+    expect(box(field).top).toBeGreaterThanOrEqual(0);
+    expect(box(field).bottom).toBeLessThanOrEqual(50);
+  });
+  const { left, top, width, height } = box(field);
+  expect(document.elementFromPoint(left + width / 2, top + height / 2)).toBe(field);
 });

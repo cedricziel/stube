@@ -1,10 +1,10 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
-    aboveKeyboard,
     Button,
     Checkbox,
     Dialog,
+    formAboveKeyboard,
     MenuButton,
     Select,
     TextField,
@@ -181,26 +181,18 @@
   /** In a narrow window Save stays in view, unless large text makes it take the page. */
   const pinned = $derived(bar * 3 <= room);
 
-  async function measure(page: HTMLElement) {
-    const before = room;
-    room = page.getBoundingClientRect().height;
-    // A title bar that gives up its room for the keyboard moves the field too.
-    if (room >= before && !page.closest("[data-low]")) return;
-    await tick();
-    const inside = form?.getRootNode() as Document | ShadowRoot | undefined;
-    const field = inside?.activeElement;
-    if (field && form?.contains(field)) field.scrollIntoView({ block: "nearest" });
-  }
   onMount(() => {
     const page = form?.parentElement;
     if (!page) return;
-    const size = new ResizeObserver(() => void measure(page));
+    const measure = () => (room = page.getBoundingClientRect().height);
+    // Before the one that brings the field into view, which depends on the line with Save.
+    const size = new ResizeObserver(measure);
     size.observe(page);
-    void measure(page);
-    const release = aboveKeyboard(page);
+    measure();
+    const release = formAboveKeyboard(page);
     return () => {
       size.disconnect();
-      release?.();
+      release();
     };
   });
 
