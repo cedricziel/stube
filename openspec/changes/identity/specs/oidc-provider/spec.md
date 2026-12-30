@@ -198,7 +198,7 @@ Grants in a Client ID Metadata Document that the server does not offer SHALL be 
 
 ### Requirement: Household selection at authorization
 
-The authorization request SHALL bind the grant to exactly one household: the `household` request parameter if given, otherwise the only membership, otherwise the household the person picks on the consent page. The account must hold an active membership in an active household. A request whose scope includes `instance:admin` binds no household.
+The authorization request SHALL bind the grant to exactly one household: the `household` parameter if given, otherwise the only membership, otherwise the household chosen on the consent page. The account must hold an active membership in an active household. A request whose scope includes `instance:admin` binds no household. A household refusal SHALL redirect with `error=access_denied`, except after interactive sign-in without `prompt=none`, when a 403 page SHALL link to that redirect.
 
 #### Scenario: Member of two households
 
@@ -207,8 +207,28 @@ The authorization request SHALL bind the grant to exactly one household: the `ho
 
 #### Scenario: Requested household without membership
 
-- **WHEN** `household` names a household the account is not a member of
+- **WHEN** an already signed-in account requests a `household` it is not a member of
 - **THEN** the redirect carries `error=access_denied`
+
+#### Scenario: Refusal after interactive sign-in
+
+- **WHEN** an account with no active household membership finishes interactive sign-in for a validated authorization request without `prompt=none`
+- **THEN** Stube answers 403 with its default CSP and one link to the validated redirect URI carrying `error=access_denied`, the original `state` and `iss`, with no `code` in the link and no stored code
+
+#### Scenario: Named household refusal after interactive sign-in
+
+- **WHEN** an account finishes interactive sign-in for a request naming a `household` it is not a member of
+- **THEN** Stube answers 403 with the same one link to the validated redirect URI carrying `error=access_denied`, `state` and `iss`, and stores no code
+
+#### Scenario: Household refusal without sign-in return
+
+- **WHEN** an already signed-in account with no active household membership requests authorization without a `stube_login` parameter
+- **THEN** the client is redirected with `error=access_denied`, `state` and `iss`, and no code is issued
+
+#### Scenario: Household refusal with prompt=none
+
+- **WHEN** an already signed-in account with no active household membership sends `prompt=none`, even with a forged `stube_login` parameter
+- **THEN** the client is redirected with `error=access_denied`, `state` and `iss`, and no code is issued
 
 #### Scenario: Instance-admin authorization
 

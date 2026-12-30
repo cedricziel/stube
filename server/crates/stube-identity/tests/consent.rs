@@ -14,7 +14,8 @@ use common::consent::{
     Answering, CHOICE, CHOICE_LABEL, READ_TITLE, READ_TOOL, Spy, WRITE_TITLE, WRITE_TOOL, approvals,
 };
 use common::oauth::{
-    Browser, ISSUER, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client,
+    Answer, Browser, ISSUER, TOOL, TOOL_REDIRECT, app_client, codes, dynamic_client, insert_client,
+    params, web_client,
 };
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 
@@ -760,7 +761,7 @@ async fn legacy_grant_authorizes_neither_resource_and_is_kept() {
 }
 
 /// The authorization request a redirect to the sign-in page resumes, as its path and query.
-fn resumed(answer: &common::oauth::Answer) -> String {
+fn resumed(answer: &Answer) -> String {
     let location = answer.location.as_deref().unwrap();
     assert!(location.starts_with("/login?next="), "{location}");
     let next = answer.param("next").unwrap();
@@ -770,12 +771,8 @@ fn resumed(answer: &common::oauth::Answer) -> String {
 
 const PASSWORD: &str = "correct horse battery";
 
-/// `alice` in "Home", with a password and TOTP; the clock has moved to the step after setup.
-async fn member_with_password(fx: &Fixture) -> (AccountId, TotpSecret) {
-    dynamic_client(fx).await;
-    let household = fx.household("Home").await;
-    let account = fx.account("alice").await;
-    fx.member(household, account, "member").await;
+/// Sets a password and TOTP on `account` and moves the clock to the step after setup.
+async fn set_password(fx: &Fixture, account: AccountId) -> TotpSecret {
     let secret = TotpSecret::generate().unwrap();
     let code = secret.code_at(fx.clock.now_unix());
     fx.passwords()
@@ -783,6 +780,23 @@ async fn member_with_password(fx: &Fixture) -> (AccountId, TotpSecret) {
         .await
         .unwrap();
     fx.clock.advance_secs(30);
+    secret
+}
+
+/// `alice` with a password and TOTP and no household.
+async fn account_with_password(fx: &Fixture) -> (AccountId, TotpSecret) {
+    let account = fx.account("alice").await;
+    let secret = set_password(fx, account).await;
+    (account, secret)
+}
+
+/// `alice` in "Home", with a password and TOTP; the clock has moved to the step after setup.
+async fn member_with_password(fx: &Fixture) -> (AccountId, TotpSecret) {
+    dynamic_client(fx).await;
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, "member").await;
+    let secret = set_password(fx, account).await;
     (account, secret)
 }
 
@@ -804,7 +818,7 @@ async fn resume_with_password(
     fx: &Fixture,
     request: &[(&str, &str)],
     secret: &TotpSecret,
-) -> (Browser, common::oauth::Answer) {
+) -> (Browser, Answer) {
     resume_with_password_after(fx, request, secret, 1).await
 }
 
@@ -815,7 +829,7 @@ async fn resume_with_password_after(
     request: &[(&str, &str)],
     secret: &TotpSecret,
     wait_secs: i64,
-) -> (Browser, common::oauth::Answer) {
+) -> (Browser, Answer) {
     let mut fresh = Browser::new(fx);
     let login = fresh.authorize(request).await;
     let next = resumed(&login);
@@ -958,6 +972,143 @@ async fn resumed_sign_in_deny_redirects_access_denied() {
     assert!(answer.param("code").is_none());
     assert_eq!(codes(&fx).await.len(), 1);
     assert_eq!(grants(&fx).await, [vec!["files:read".to_owned()]]);
+}
+
+/// Decodes the HTML entities Askama escapes in an attribute value.
+fn decode_html(value: &str) -> String {
+    value
+        .replace("&#38;", "&")
+        .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#60;", "<")
+        .replace("&#62;", ">")
+}
+
+/// The one link on a household refusal page, HTML-decoded.
+fn back_link(page: &Answer) -> String {
+    let marker = r#"<a class="button primary" href=""#;
+    let start = page.body.find(marker).unwrap() + marker.len();
+    let end = page.body[start..].find('"').unwrap();
+    decode_html(&page.body[start..start + end])
+}
+
+/// Checks the 403 page shown when a household refusal comes back from sign-in.
+fn assert_household_refusal_page(page: &Answer, redirect: &str, state: &str) {
+    assert_eq!(page.status, StatusCode::FORBIDDEN, "{}", page.body);
+    assert_eq!(page.location, None, "{:?}", page.location);
+    assert_eq!(page.csp, stube_identity::pages::CSP);
+    assert_eq!(page.body.matches("<a ").count(), 1, "{}", page.body);
+    assert!(
+        page.body.contains(">Return to the app</a>"),
+        "{}",
+        page.body
+    );
+    let href = back_link(page);
+    let (target, query) = href.split_once('?').unwrap();
+    assert_eq!(target, redirect);
+    let query: std::collections::BTreeMap<String, String> =
+        url::form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+    let value = |name: &str| query.get(name).map(String::as_str);
+    assert_eq!(value("error"), Some("access_denied"), "{href}");
+    assert_eq!(value("state"), Some(state), "{href}");
+    assert_eq!(value("iss"), Some(ISSUER), "{href}");
+    assert!(!query.contains_key("code"), "{href}");
+}
+
+#[tokio::test]
+async fn resumed_sign_in_without_household_links_back_with_access_denied() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    app_client(&fx).await;
+    insert_client(&fx, "loopback-tool", "dynamic", "http://127.0.0.1:5000/cb").await;
+    let (_, secret) = account_with_password(&fx).await;
+
+    let https = params(TOOL, TOOL_REDIRECT, "files:read");
+    let (_, page) = resume_with_password(&fx, &https, &secret).await;
+    assert_household_refusal_page(&page, TOOL_REDIRECT, "xyz");
+
+    let loopback_redirect = "http://127.0.0.1:61234/cb";
+    let loopback = params("loopback-tool", loopback_redirect, "files:read");
+    let (_, page) = resume_with_password_after(&fx, &loopback, &secret, 30).await;
+    assert_household_refusal_page(&page, loopback_redirect, "xyz");
+
+    let app = params(APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT, "openid");
+    let (_, page) = resume_with_password_after(&fx, &app, &secret, 30).await;
+    assert_household_refusal_page(&page, APP_PRIVATE_USE_REDIRECT, "xyz");
+
+    let (_, page) = resume_with_password_after(&fx, &https, &secret, 11 * 60).await;
+    assert_household_refusal_page(&page, TOOL_REDIRECT, "xyz");
+
+    assert!(codes(&fx).await.is_empty());
+}
+
+#[tokio::test]
+async fn household_refusal_link_escapes_state() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let (_, secret) = account_with_password(&fx).await;
+    let state = "a\"b&c<script>alert(1)</script>";
+    let mut request = params(TOOL, TOOL_REDIRECT, "files:read");
+    request.retain(|(k, _)| *k != "state");
+    request.push(("state", state));
+
+    let (_, page) = resume_with_password(&fx, &request, &secret).await;
+
+    assert_household_refusal_page(&page, TOOL_REDIRECT, state);
+    assert!(!page.body.contains(state), "{}", page.body);
+    assert!(!page.body.contains("<script>"), "{}", page.body);
+}
+
+#[tokio::test]
+async fn household_refusal_still_redirects_without_sign_in() {
+    let fx = Fixture::new().await;
+    dynamic_client(&fx).await;
+    let account = fx.account("alice").await;
+    let mut browser = Browser::new(&fx);
+    browser.sign_in(&fx, account).await;
+
+    let answer = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "files:read"))
+        .await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert!(
+        answer
+            .location
+            .as_deref()
+            .unwrap()
+            .starts_with(TOOL_REDIRECT)
+    );
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert!(answer.param("code").is_none());
+
+    let mut silent = params(TOOL, TOOL_REDIRECT, "files:read");
+    silent.push(("prompt", "none"));
+    silent.push(("stube_login", "forged.unsigned"));
+    let answer = browser.authorize(&silent).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert!(answer.param("code").is_none());
+    assert!(codes(&fx).await.is_empty());
+}
+
+#[tokio::test]
+async fn resumed_sign_in_with_unknown_household_links_back() {
+    let fx = Fixture::new().await;
+    let (_, secret) = member_with_password(&fx).await;
+    let elsewhere = fx.household("Elsewhere").await.to_string();
+    let mut request = params(TOOL, TOOL_REDIRECT, "files:read");
+    request.push(("household", &elsewhere));
+
+    let (_, page) = resume_with_password(&fx, &request, &secret).await;
+
+    assert_household_refusal_page(&page, TOOL_REDIRECT, "xyz");
+    assert!(codes(&fx).await.is_empty());
 }
 
 #[tokio::test]
