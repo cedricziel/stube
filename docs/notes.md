@@ -66,6 +66,17 @@ If several notes share a name, a link leads to the one in the same folder first.
 
 The links work in Files too, when you open the note there.
 
+Ordinary links, as other apps write them, work as well. They name a file by its place, seen from the folder of the note:
+
+| You write | You get |
+| --- | --- |
+| `[the recipe](Bread.md)` | A link to the note Bread in the same folder |
+| `[the recipe](../Recipes/Bread.md#Oven)` | A link to the heading Oven in that note |
+| `[the oven](#Oven)` | A link to a heading in the same note |
+| `[the tickets](Trips/Tickets.pdf)` | A link to another file of the notebook, which opens in Files |
+
+The ending is part of the name here, so `[the recipe](Bread)` opens nothing. A link that leads out of the notebook does not open, and Notes says so.
+
 **Linked from**, below a note, lists the notes that link to it. It names only notes you can open. A link you just wrote shows there within a few seconds.
 
 ![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)

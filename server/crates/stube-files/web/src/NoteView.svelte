@@ -1,6 +1,7 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { Checkbox, Icon } from "@stube/ui";
+  import type { PathLink } from "./address.ts";
   import type { NoteLink } from "./note-marks.ts";
   import { itemWords } from "./note-parts.ts";
   import type { Ticks } from "./note-tick.ts";
@@ -21,8 +22,8 @@
     titled = false,
   }: {
     tree: readonly NotePart[];
-    /** Opens what a link between notes names; without it, such a link is only its words. */
-    onfollow?: ((link: NoteLink) => void) | undefined;
+    /** Opens what a link inside the notebook names; without it, such a link is only its words. */
+    onfollow?: ((link: NoteLink | PathLink) => void) | undefined;
     /** Whether a link leads to a note the reader may open. */
     known?: ((link: NoteLink) => boolean) | undefined;
     /** Lists the notes with a tag; without it, a tag is only its words. */
@@ -108,7 +109,14 @@
           onclick={() => {
             onfollow(part.link);
           }}>{words(part.link)}</button
-        >{:else}{words(part.link)}{/if}{:else if part.is === "tag"}{#if ontag}<button
+        >{:else}{words(part.link)}{/if}{:else if part.is === "path"}{#if onfollow}<button
+          type="button"
+          role="link"
+          class="note"
+          onclick={() => {
+            onfollow(part.to);
+          }}>{@render show(part.parts)}</button
+        >{:else}{@render show(part.parts)}{/if}{:else if part.is === "tag"}{#if ontag}<button
           type="button"
           class="tag"
           onclick={() => {

@@ -46,6 +46,8 @@ export function notesServer() {
     earlier: new Map<string, { text: string; version: number }[]>(),
     /** Whether the person may see them. */
     history: true,
+    /** Files that are there and that the person may not see. */
+    hidden: new Set<string>(),
     /** What was deleted, as it was. */
     trash: new Map<string, Stored>(),
     /** The keys of the requests that delete and bring back. */
@@ -65,7 +67,7 @@ export function notesServer() {
       kind: "folder" as const,
       modified_at: "2026-12-01T10:00:00Z",
     })),
-    ...[...files].map(([id, { name, parent, version }]) => ({
+    ...[...files].filter(([id]) => !server.hidden.has(id)).map(([id, { name, parent, version }]) => ({
       id,
       name,
       parent,
@@ -146,7 +148,14 @@ export function notesServer() {
         ...folder,
       }));
       if (node[2]) {
-        const items = all.filter((one) => one.parent === id);
+        const items: { id: string; name: string; kind: string }[] = all.filter((one) => one.parent === id);
+        const wanted = url.searchParams.get("name");
+        if (wanted !== null) {
+          for (const [one, { name, parent }] of files)
+            if (parent === id && !server.hidden.has(one)) items.push({ id: one, kind: "file", name });
+          const key = (name: string): string => name.normalize("NFC").toLowerCase();
+          return Response.json({ items: items.filter(({ name }) => key(name) === key(wanted)), next_cursor: null, state: "1" });
+        }
         return Response.json({ items, next_cursor: null, state: "1" });
       }
       const file = `stube:files:file:${node[1] ?? ""}`;

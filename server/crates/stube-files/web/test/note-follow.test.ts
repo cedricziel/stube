@@ -8,6 +8,7 @@ import { SPACES, fileId, filesContext, folderId, node, nodePath, pathPath, probl
 const NOTE = fileId(80);
 const PLAN = fileId(81);
 const TICKETS = fileId(82);
+const MAP = fileId(83);
 const BOOK = folderId(80);
 const TRIPS = folderId(81);
 const cleanup: (() => unknown)[] = [];
@@ -40,6 +41,15 @@ const entry = (id: string, name: string, parent: string, kind = "file") => ({
   modified_at: "2026-12-01T10:00:00Z",
 });
 
+/** The answer for the one file of a folder with this name. */
+const listed = (folder: string, name: string, file: unknown) => ({
+  [`GET /api/files/v1/folders/${pathId(folder)}/children?sort=name&order=asc&name=${name}&limit=200`]: {
+    items: [file],
+    next_cursor: null,
+    state: "1",
+  },
+});
+
 /** The page of the note Trips/Start.md, which links to a plan and to a note that is not there. */
 async function open(books: readonly string[] | "guest", seen: readonly string[] = [BOOK, TRIPS]) {
   const el = document.createElement("div");
@@ -54,7 +64,7 @@ async function open(books: readonly string[] | "guest", seen: readonly string[] 
         items: [...seen.map((id) => ({ id, name: "", kind: "folder" })), { id: NOTE, name: "Start.md", kind: "file" }],
       },
       [`GET /api/files/v1/files/${pathId(NOTE)}/content?disposition=inline`]: () =>
-        new Response("[[Plan]], [[Tickets]] and [[Hidden]]", { headers: { etag: '"1"' } }),
+        new Response("[[Plan]], [[Tickets]] and [[Hidden]], [map](Map.pdf), [up](../Plan.md)", { headers: { etag: '"1"' } }),
       "POST /api/v1/authz/check": { allowed: false },
       "GET /api/files/v1/notebooks": () =>
         books === "guest"
@@ -75,6 +85,8 @@ async function open(books: readonly string[] | "guest", seen: readonly string[] 
         next_cursor: null,
         state: "1",
       },
+      ...listed(TRIPS, "Map.pdf", node(MAP, "Map.pdf", { parent: TRIPS })),
+      ...listed(BOOK, "Plan.md", node(PLAN, "Plan.md", { parent: BOOK })),
     },
   });
   const handle = mount(el, ctx);
@@ -133,5 +145,28 @@ describe("A link in a note, in Files", () => {
       expect(calls.toast.at(-1)?.message).toBe("There is no note called Plan here.");
     });
     expect(calls.navigate).toEqual([]);
+  });
+
+  it("an_ordinary_link_opens_its_file", async () => {
+    const { el, calls } = await open([BOOK]);
+    fireEvent.click(within(el).getByRole("link", { name: "map" }));
+    await waitFor(() => {
+      expect(calls.navigate.at(-1)?.path).toBe(`/file/${MAP}`);
+    });
+  });
+
+  it("an_ordinary_link_stays_in_the_notebook_or_the_folder", async () => {
+    const inside = await open([BOOK]);
+    fireEvent.click(within(inside.el).getByRole("link", { name: "up" }));
+    await waitFor(() => {
+      expect(inside.calls.navigate.at(-1)?.path).toBe(`/file/${PLAN}`);
+    });
+    const alone = await open([]);
+    fireEvent.click(within(alone.el).getByRole("link", { name: "up" }));
+    await waitFor(() => {
+      expect(alone.calls.toast.at(-1)?.message).toBe("This link leads out of the folder, so it does not open.");
+    });
+    expect(alone.calls.navigate).toEqual([]);
+    expect(alone.calls.api.some((call) => call.includes(`${pathId(BOOK)}/children`))).toBe(false);
   });
 });
