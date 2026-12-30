@@ -25,6 +25,7 @@ class PullRequestJobs(unittest.TestCase):
             "website/index.html": "",
             "web/shell/test/pwa.test.ts": "web",
             "docs/design/stube-mark.svg": "web image",
+            "docs/operations/photo-worker.md": "architecture ml-image",
             "docs/design/stube-mark-candidate.svg": "web image",
             "clients/apps/general/test/app_test.dart": "dart",
             "server/crates/stube-files/tests/upload.rs": "rust machete",

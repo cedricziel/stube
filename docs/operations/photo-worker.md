@@ -62,8 +62,12 @@ services:
     entrypoint: [/bin/sh, -c]
     command:
       - >-
+        set -e;
         umask 077;
-        [ -s /run/ml/token ] || od -An -vtx1 -N32 /dev/urandom | tr -d ' \n' > /run/ml/token;
+        chown 0:0 /run/ml;
+        [ -s /run/ml/token ] || {
+        od -An -vtx1 -N32 /dev/urandom | tr -d ' \n' > /run/ml/new;
+        mv -f /run/ml/new /run/ml/token; };
         chown -R 10001:10001 /run/ml;
         chown 10001:10001 /models
     healthcheck: { disable: true }

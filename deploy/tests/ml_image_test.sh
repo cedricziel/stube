@@ -17,11 +17,14 @@ HARDENED=(--read-only --cap-drop ALL --security-opt no-new-privileges:true)
 FAILED=()
 ANSWER=$(mktemp)
 SEARCHES=$(mktemp)
+PLAIN=$(mktemp)
 
 cleanup() {
   rm -f "$ANSWER" "$SEARCHES"
   docker ps -aq --filter "label=$LABEL" --filter "name=$RUN_ID" | xargs -r docker rm -f >/dev/null
   docker volume ls -q --filter "label=$LABEL" | grep "^$RUN_ID" | xargs -r docker volume rm >/dev/null || true
+  [ ! -s "$PLAIN" ] || docker compose -p "$RUN_ID-plain" -f "$PLAIN" down -v >/dev/null 2>&1 || true
+  rm -f "$PLAIN"
   docker network rm "$RUN_ID" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -124,9 +127,35 @@ reads_500_photos_within_the_limits() {
     fail "ran out of memory"
 }
 
+# The guide's plain Compose example, run as written but with this image.
+the_plain_example_creates_a_token_and_keeps_it() {
+  local guide volume=$RUN_ID-plain_ml_token first
+  guide=$(cd "$(dirname "$0")/../.." && pwd)/docs/operations/photo-worker.md
+  sed -n '/^```yaml$/,/^```$/p' "$guide" | sed '1d;$d' |
+    sed "s|# Your own lines stay here.|image: $IMAGE|;s|ghcr.io/cedricziel/stube-ml:edge|$IMAGE|" >"$PLAIN"
+  start() { docker compose -p "$RUN_ID-plain" -f "$PLAIN" run --rm -T ml-token || fail "ml-token failed $1"; }
+  # As the worker and the server read it.
+  token() { docker run --rm --label "$LABEL" -v "$volume:/run/ml:ro" --entrypoint cat "$IMAGE" /run/ml/token; }
+  change() { docker run --rm --label "$LABEL" -v "$volume:/run/ml" --user 0 --entrypoint sh "$IMAGE" -c "$1"; }
+
+  start "at first"
+  first=$(token)
+  [ ${#first} = 64 ] || fail "the token has ${#first} characters"
+  [ "$(change 'stat -c "%u %a" /run/ml/token')" = "10001 600" ] || fail "others may read the token"
+  start "again"
+  [ "$(token)" = "$first" ] || fail "a good token was replaced"
+  change 'rm /run/ml/token'
+  start "without its token"
+  [ "$(token | wc -c)" = 64 ] || fail "a deleted token was not replaced"
+  change ': > /run/ml/token'
+  start "with an empty token"
+  [ "$(token | wc -c)" = 64 ] || fail "an empty token was kept"
+}
+
 ALL_TESTS=(
   runs_non_root_with_read_only_root
   has_no_model_files
+  the_plain_example_creates_a_token_and_keeps_it
   fetch_models_writes_only_models_dir
   serve_reaches_ready_without_egress
   reads_500_photos_within_the_limits
