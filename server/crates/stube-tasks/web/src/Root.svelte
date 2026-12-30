@@ -18,6 +18,7 @@
   } from "@stube/ui";
   import { completeWord, onPhone, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
+  import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { pastedItems, refusal } from "./pasted.ts";
 
@@ -99,6 +100,8 @@
   /** What the person can restore, and whether they are choosing from it. */
   let deleted = $state.raw<List[]>([]);
   let restoring = $state(false);
+  /** Whether the person looks at what was deleted from the open list. */
+  let recent = $state(false);
   let edited = $state.raw<Row>();
   /** The group the open task was in: it stays there, so its form isn't rebuilt. */
   let editedDone = false;
@@ -135,6 +138,7 @@
     editing = undefined;
     deleting = undefined;
     restoring = false;
+    recent = false;
     edited = undefined;
     moving = undefined;
     changed = "";
@@ -657,6 +661,23 @@
         },
       },
     );
+  }
+  function closeRecent(restored?: string) {
+    recent = false;
+    if (restored === undefined) return;
+    notice = { text: "Restored “" + restored + "”.", list: selected?.id };
+    focusNext = "[data-recent]";
+    void refresh();
+  }
+  function lostRecent({ status }: ProblemError) {
+    if (status !== 404) {
+      clear();
+      return;
+    }
+    recent = false;
+    notice = undefined;
+    message = "That list was removed.";
+    void refresh();
   }
   function deleteList(list: List) {
     const { id, revision } = list;
@@ -1279,6 +1300,17 @@
             </ul>
           {/if}
         {/each}
+        {#if selected && rows && !editing && !edited}
+          <Button
+            variant="quiet"
+            size="sm"
+            data-recent
+            disabled={blocked}
+            onclick={() => (recent = true)}
+          >
+            Recently deleted
+          </Button>
+        {/if}
       </article>
     </div>
     {#if moving}
@@ -1366,6 +1398,9 @@
         onrestore={restoreList}
         onclose={() => (restoring = false)}
       />
+    {/if}
+    {#if recent && selected}
+      <Recent {ctx} list={selected.id} {mine} done={closeRecent} lost={lostRecent} />
     {/if}
     <ItemMenus
       bind:this={menus}
