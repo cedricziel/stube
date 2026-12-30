@@ -220,6 +220,12 @@ The setup SHALL add Tasks as an account of its own beside Calendar and Contacts.
 - **THEN** the new file has the identifiers of the old one and one more account, so the device replaces the old one
 - **AND** what is installed keeps syncing until the new file is used, and gets 401 after that
 
+#### Scenario: An app left out on an Apple device
+
+- **WHEN** a person sets up an Apple device, also one that was set up before
+- **THEN** every app that is on is selected
+- **AND** when the person deselects one, a line says that it is removed from the device if a setup added it before
+
 #### Scenario: Tasks is off in the household
 
 - **WHEN** a member sets up a device

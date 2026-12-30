@@ -187,6 +187,10 @@ export const deFormal: Texts = {
     nameAdvice: "Sie finden ihn in der Liste der verbundenen Handys.",
     replaces: (name) =>
       `${name} ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät geben Sie einen anderen Namen ein.`,
+    leftOut:
+      "Eine App, die Sie weglassen, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
+    leftOutOther:
+      "Auf iPhone, iPad und Mac wird eine App, die Sie weglassen, entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
     keeps: (name) =>
       `Eine Verbindung namens ${name} öffnet eine App, die Sie hier nicht ausgewählt haben, und bleibt deshalb bestehen. Sie können sie in der Liste der verbundenen Handys trennen.`,
   },

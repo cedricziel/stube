@@ -314,6 +314,10 @@ export const de: Texts = {
     nameAdvice: "Du findest ihn in der Liste der verbundenen Handys.",
     replaces: (name) =>
       `${name} ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät gib einen anderen Namen ein.`,
+    leftOut:
+      "Eine App, die du weglässt, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
+    leftOutOther:
+      "Auf iPhone, iPad und Mac wird eine App, die du weglässt, entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
     keeps: (name) =>
       `Eine Verbindung namens ${name} öffnet eine App, die du hier nicht ausgewählt hast, und bleibt deshalb bestehen. Du kannst sie in der Liste der verbundenen Handys trennen.`,
     newCode: "Neuen Code erstellen",

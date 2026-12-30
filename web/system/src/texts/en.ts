@@ -300,6 +300,11 @@ export const en = {
     nameAdvice: "You see it in the list of connected phones.",
     replaces: (name: string) =>
       `${name} is already connected. This setup replaces that connection once the device uses it. For another device, enter another name.`,
+    /** A new file replaces the one that an Apple device has. */
+    leftOut:
+      "An app that you leave out is removed from this device if a setup added it before.",
+    leftOutOther:
+      "On an iPhone, iPad or Mac, an app that you leave out is removed if a setup added it before.",
     keeps: (name: string) =>
       `A connection called ${name} opens an app that you did not choose here, so it stays. You can disconnect it in the list of connected phones.`,
     newCode: "Make a new code",
