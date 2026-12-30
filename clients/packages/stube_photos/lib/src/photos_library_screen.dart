@@ -2145,24 +2145,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         current() &&
         _canAdd(selection) &&
         listEquals(ids, selection.photos.keys.toList());
-    return StubeUntranslated(
-      child: PhotosArchiveSave(
-        title: const EnglishLibraryWords().selected(ids.length),
-        assets: ids,
-        dialog: dialog,
-        isCurrent: accepted,
-        close: _closeSelection,
-        fills: true,
-        client: OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget
-              .createPreviewClient!(session: session, isCurrent: current)
-              .httpClient,
-          isCurrent: current,
-          onAuthenticationFailure: (_) async {
-            if (current()) _clearForSessionLoss();
-          },
-        ),
+    return PhotosArchiveSave(
+      title: _says.selected(ids.length),
+      assets: ids,
+      dialog: dialog,
+      isCurrent: accepted,
+      close: _closeSelection,
+      fills: true,
+      client: OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget
+            .createPreviewClient!(session: session, isCurrent: current)
+            .httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {
+          if (current()) _clearForSessionLoss();
+        },
       ),
     );
   }

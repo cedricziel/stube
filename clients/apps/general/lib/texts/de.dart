@@ -171,7 +171,7 @@ class GermanHubTexts extends HubTexts {
   String get checkedCopy => 'Geprüfte Kopie eines Ordners';
   @override
   String get checkedCopyMeaning =>
-      'Eine neue Kopie vom Server sichern und prüfen';
+      'Eine neue Kopie vom Server speichern und prüfen';
   @override
   String get openLink => 'Link öffnen';
   @override

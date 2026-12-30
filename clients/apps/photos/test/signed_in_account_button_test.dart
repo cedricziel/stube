@@ -75,7 +75,7 @@ void main() {
 
   final picker = find.byKey(const ValueKey<String>('photos-settings'));
   final accountButton = find.ancestor(
-    of: find.byTooltip('Account'),
+    of: find.byTooltip(RegExp(r'^(Account|Konto)$')),
     matching: find.byType(IconButton),
   );
 

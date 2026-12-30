@@ -2021,7 +2021,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         assets: chosen,
         title: chosen == null
             ? widget.album.title
-            : '${chosen.length} selected',
+            : LibraryWords.of(context).selected(chosen.length),
         dialog: dialog,
         client: OwnerAlbumContentsClient(
           session: widget.session,
