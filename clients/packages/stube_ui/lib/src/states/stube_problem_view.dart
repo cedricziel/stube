@@ -118,10 +118,10 @@ class _StubeProblemViewState extends State<StubeProblemView> {
             : (title: unanswered, detail: null));
     final trace = problem.extensions['trace_id'];
     final canRetry = _canRetry(problem.type) && widget.onRetry != null;
-    final message = Padding(
+    return Padding(
       padding: EdgeInsets.all(tokens?.space6 ?? 0),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
           StubeIcon(
@@ -161,8 +161,6 @@ class _StubeProblemViewState extends State<StubeProblemView> {
         ],
       ),
     );
-    // Centred while it fits; a short region or large text scrolls it.
-    return Center(child: SingleChildScrollView(child: message));
   }
 
   /// The icon and the retry answer for a type, from the problem catalogue.
