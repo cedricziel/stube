@@ -77,7 +77,7 @@ class GermanBackupSetupWords extends BackupSetupWords {
   String explanation(String device) =>
       'Stube Photos liest ${_say('deine', 'Ihre')} Fotos und Videos, um sie '
       'bei Stube zu sichern, und ändert oder löscht sie nie. Gleich fragt '
-      '${_say('dein', 'Ihr')} ${_noun(device)}, welche es lesen darf.';
+      '${_say('dein', 'Ihr')} ${_noun(device)}, welche Stube Photos lesen darf.';
 
   @override
   String get allPhotos => 'Alle Fotos';

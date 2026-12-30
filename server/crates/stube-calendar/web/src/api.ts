@@ -1,9 +1,9 @@
 import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
 import { swatches } from "@stube/ui";
 import { clientOf, limited, local, type Schemas } from "./client.ts";
-import { BIRTHDAYS } from "./birthdays.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
+import { texts } from "./texts/index.ts";
 
 const EVENT = "stube:calendar:event:";
 /** The route while the form or an import is open, so that Back has a step to close it. */
@@ -41,7 +41,7 @@ export type Calendar = Omit<Schemas["CalendarInfo"], "hidden"> & {
 };
 /** How many events are in it, in words. */
 export const count = ({ events }: Calendar, locale: string) =>
-  `${events.toLocaleString(locale)} ${events === 1 ? "event" : "events"}`;
+  texts().events(events, events.toLocaleString(locale));
 /** The people who see a calendar that its owner shares with chosen ones. */
 export function people({ people, named = [] }: Calendar) {
   if (!people) return "You and other people";
@@ -122,7 +122,7 @@ export async function calendars(
   return data.items
     .map((one) => ({
       ...one,
-      ...(one.birthdays ? { name: BIRTHDAYS } : {}),
+      ...(one.birthdays ? { name: texts().birthdays.name } : {}),
       mine: Boolean(one.owner) && one.owner === ctx.session.accountId,
     }))
     .sort((a, b) => rank(a) - rank(b));
@@ -240,5 +240,5 @@ export const asked = (row: Occurrence, days: Days): Asked => ({
   following: days === "following",
   repeats: row.repeats,
   day: row.start.slice(0, 10),
-  title: row.title || "Untitled",
+  title: row.title || texts().untitled,
 });

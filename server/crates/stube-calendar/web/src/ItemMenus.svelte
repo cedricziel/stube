@@ -2,7 +2,6 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Menu, type MenuItem, type Point } from "@stube/ui";
   import type { Calendar, Days, Opened, Outcome } from "./api.ts";
-  import { OPEN_CONTACT } from "./birthdays.ts";
   import Delete from "./Delete.svelte";
   import {
     calendarActions,
@@ -12,6 +11,7 @@
   } from "./item-actions.ts";
   import { dateFormat, type Occurrence } from "./month.ts";
   import Move from "./Move.svelte";
+  import { texts } from "./texts/index.ts";
 
   /**
    * The menus of an event, a day and a calendar, for every view. The owner puts `itemMenu` with
@@ -50,6 +50,7 @@
     ) => Promise<void>;
   } = $props();
 
+  const t = texts();
   const id = $props.id();
   let asked = $state.raw<{ label: string; items: MenuItem[]; at: Point }>();
   /** The question before an event moves to a calendar, or before it is deleted. */
@@ -101,7 +102,7 @@
     if (row) asked = { ...ofEvent(row), at };
     else if (place)
       asked = {
-        label: `Actions for ${place.name}`,
+        label: t.menu.of(place.name),
         items: calendarActions(place, calendar),
         at,
       };
@@ -123,11 +124,11 @@
   }
 
   const ofDay = (day: string, start?: string) => ({
-    label: `Actions for ${inFull(day)}${start ? ", " + clock(day, start) : ""}`,
+    label: t.menu.of(inFull(day) + (start ? ", " + clock(day, start) : "")),
     items: [
       {
         id: "new",
-        label: "New event here",
+        label: t.menu.newHere,
         onselect: () => {
           add(day, start);
         },
@@ -136,12 +137,12 @@
   });
 
   const ofEvent = (row: Occurrence) => ({
-    label: `Actions for ${row.title || "Untitled"}`,
+    label: t.menu.of(row.title || t.untitled),
     items: row.birthday
       ? [
           {
             id: "open",
-            label: OPEN_CONTACT,
+            label: t.birthdays.openContact,
             hint: "Enter",
             onselect: () => {
               open(row, "one");
