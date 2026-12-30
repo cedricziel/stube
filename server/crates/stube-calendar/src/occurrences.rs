@@ -1,5 +1,9 @@
 //! Which events happen in a time range, and on which days.
-use crate::{Place, Store, database_error, postgres_seconds};
+use crate::{
+    Place, Store,
+    birthdays::{self, CalendarBirthday},
+    database_error, postgres_seconds,
+};
 use axum::{
     Json,
     extract::{Query, State, rejection::QueryRejection},
@@ -12,7 +16,7 @@ use serde_json::{Value, json};
 use std::time::Duration;
 use stube_ical::{Budget, Occurrence, Window};
 use stube_sdk::{
-    CoreProblem, FieldError, ModuleCtx, Principal, Problem, RouteSpec,
+    CoreProblem, DatedObject, FieldError, ModuleCtx, Principal, Problem, RouteSpec,
     db::sqlx,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
@@ -130,18 +134,18 @@ impl Store {
     }
 }
 
-/// One day on which an event happens.
+/// One day on which an event happens, or a birthday.
 #[derive(Debug, Serialize, ToSchema)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "independent facts about one day, as the API names them"
 )]
 struct CalendarOccurrence {
-    /// The event's global ID. All days of a series share it.
+    /// The event's global ID. All days of a series share it. For a birthday, the contact's.
     id: String,
     /// The global ID of its calendar.
     calendar: String,
-    /// The revision to send in `If-Match`.
+    /// The revision to send in `If-Match`. For a birthday, the one of the contact.
     etag: String,
     title: String,
     #[schema(required)]
@@ -164,6 +168,9 @@ struct CalendarOccurrence {
     /// The event repeats too often to list its days. This is its first one, which can be
     /// before the range.
     too_often: bool,
+    /// Only for the birthday of a contact, which is no event: it changes in the contact.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    birthday: Option<CalendarBirthday>,
 }
 
 /// The days in a time range, in order of start.
@@ -172,7 +179,8 @@ struct CalendarOccurrences {
     items: Vec<CalendarOccurrence>,
     #[schema(required)]
     next_cursor: Option<String>,
-    /// Some events are missing: the range needs too much work, or an event cannot be read.
+    /// Some events or birthdays are missing: the range needs too much work, or one cannot be
+    /// read.
     incomplete: bool,
 }
 
@@ -246,8 +254,37 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> Day {
         changed: day.changed,
         recurrence_id: day.recurrence_id,
         too_often: day.too_often,
+        birthday: None,
     };
     (key, event.calendar_id, occurrence)
+}
+
+/// A birthday between the events.
+fn birthday(
+    day: &DatedObject,
+    calendar: &str,
+    window: &Window,
+) -> Option<(Key, CalendarOccurrence)> {
+    let date = day.date.to_string();
+    let at = window.midnight(&date)?.as_millisecond();
+    let key = (at, false, day.object.uuid(), Some(date.clone()));
+    let occurrence = CalendarOccurrence {
+        id: day.object.to_string(),
+        calendar: calendar.to_owned(),
+        etag: format!("\"{}\"", day.etag),
+        title: day.title.clone(),
+        place: None,
+        start: date.clone(),
+        end: day.date.next_day()?.to_string(),
+        all_day: true,
+        repeats: true,
+        first: day.since == Some(day.date),
+        changed: false,
+        recurrence_id: Some(date),
+        too_often: false,
+        birthday: Some(CalendarBirthday::of(day)),
+    };
+    Some((key, occurrence))
 }
 
 fn invalid(error: &impl ToString) -> Problem {
@@ -263,12 +300,20 @@ async fn occurrences(
     let window = Window::days(&query.from, &query.to, &query.time_zone).ok_or_else(|| {
         invalid(&"from and to are dates, at most 400 days apart, and time_zone is an IANA name")
     })?;
+    let mut entry = store.birthdays().await?;
+    let only_birthdays = entry.is_some_and(|entry| query.calendar == Some(entry.global()));
     let mut places: Vec<_> = match &query.calendar {
-        Some(calendar) => vec![store.named(calendar)?],
+        Some(_) if only_birthdays => Vec::new(),
+        Some(calendar) => {
+            entry = None;
+            vec![store.named(calendar)?]
+        }
         None => store.places().collect(),
     };
     if query.shown {
         let displays = store.displays().await?;
+        // Named alone, it still has to be one that the caller has.
+        entry = entry.filter(|entry| only_birthdays || !entry.display.hidden);
         places.retain(|place| !displays.get(&place.id()).is_some_and(|d| d.hidden));
     }
     let names: Vec<_> = places
@@ -291,9 +336,31 @@ async fn occurrences(
         .into_iter()
         .filter_map(|day| {
             incomplete |= day.is_none();
-            day
+            let (key, calendar, mut day) = day?;
+            if let Some((_, name)) = names.iter().find(|(column, _)| *column == calendar) {
+                day.calendar.clone_from(name);
+            }
+            Some((key, day))
         })
         .collect();
+    if let Some(entry) = entry {
+        let (from, to) = (birthdays::day(&query.from), birthdays::day(&query.to));
+        let range = from
+            .zip(to)
+            .ok_or_else(|| invalid(&"from and to are dates"))?;
+        let left = MAX_FOUND.saturating_sub(days.len());
+        match birthdays::read(ctx, principal, range.0..range.1, left).await? {
+            Some(_) if query.shown && entry.display.hidden => {}
+            Some(found) => {
+                incomplete |= found.incomplete;
+                let name = entry.global();
+                let found = found.items.iter();
+                days.extend(found.filter_map(|day| birthday(day, &name, &window)));
+            }
+            None if only_birthdays => return Err(Problem::core(CoreProblem::NotFound)),
+            None => {}
+        }
+    }
     days.sort_by(|(a, ..), (b, ..)| a.cmp(b));
     let mut days = days
         .into_iter()
@@ -303,11 +370,8 @@ async fn occurrences(
     let items: Vec<_> = days
         .by_ref()
         .take(limit)
-        .map(|(key, calendar, mut day)| {
+        .map(|(key, day)| {
             last = Some(key);
-            if let Some((_, name)) = names.iter().find(|(column, _)| *column == calendar) {
-                day.calendar.clone_from(name);
-            }
             day
         })
         .collect();
@@ -356,6 +420,7 @@ pub(super) fn route() -> RouteSpec {
     let schemas = crate::api::components([
         ("CalendarOccurrence", CalendarOccurrence::schema()),
         ("CalendarOccurrences", CalendarOccurrences::schema()),
+        ("CalendarBirthday", CalendarBirthday::schema()),
     ]);
     let mut response = ApiResponse::new("The days in order of start");
     response.content.insert(
@@ -366,7 +431,7 @@ pub(super) fn route() -> RouteSpec {
         .operation_id(Some("listCalendarOccurrences"))
         .tag("calendar")
         .description(Some(
-            "Each day on which an event of the caller's calendars happens",
+            "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well",
         ))
         .response("200", response);
     for (name, required, description) in [
@@ -420,7 +485,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_occurrences",
         "List events by day",
-        "List each day on which an event of the household or of the person's own calendars happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. When incomplete is true, some events are missing.",
+        "List each day on which an event of the household or of the person's own calendars happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. It also lists the birthdays of the contacts that the person can see, with birthday and the age when it is known. They change in Contacts, not here, and are missing when Contacts is off or you may not read contacts. When incomplete is true, some are missing.",
     )
     .input_schema(json!({"type":"object","properties":{
         "from":{"type":"string","description":"The first day, as in 2027-03-01"},
@@ -436,6 +501,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         &[
             ("CalendarOccurrences", CalendarOccurrences::schema()),
             ("CalendarOccurrence", CalendarOccurrence::schema()),
+            ("CalendarBirthday", CalendarBirthday::schema()),
         ],
     ))
     .output_trust(OutputTrust::UserControlled)

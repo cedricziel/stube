@@ -27,11 +27,11 @@ About 400 lines. Unblocks group 3.
 
 About 490 lines. An assistant can answer "whose birthday is it this week?".
 
-- [ ] 3.1 Start with `birthdays_parity` over REST and MCP, `birthdays_come_between_events_and_pages`, `calendar_works_without_contacts` and `failing_contacts_leave_the_events`. Add the migration, the entry in the list and the fields `birthday` and `birthdays`. Run `make api-client`.
-- [ ] 3.1a Start with `connected_assistant_accepts_birthdays`: keep the output schemas of `calendar_list_calendars`, `calendar_list_occurrences` and `calendar_set_display` as they were published before this change, and hold answers with birthdays to them. Prove that it fails for a new value of `kind`.
-- [ ] 3.2 Start with `others_never_get_a_private_birthday` for a member, an owner, an admin, a guest and another household, and `birthday_follows_the_contact`, which moves, deletes and restores, shares and ends a share, removes a member and makes one a guest, and asks as each person after every step.
-- [ ] 3.3 Start with `calendar_scope_alone_shows_no_birthdays` and `birthdays_leave_no_trace`, which looks for the name and the date in every table outside Contacts and search, and in the log.
-- [ ] 3.4 Start with `no_write_reaches_the_birthdays`, which tries every route, tool and CalDAV address that takes a calendar or an event.
+- [x] 3.1 Start with `birthdays_parity` over REST and MCP, `birthdays_come_between_events_and_pages`, `calendar_works_without_contacts` and `failing_contacts_leave_the_events`. Add the migration, the entry in the list and the fields `birthday` and `birthdays`. Run `make api-client`.
+- [x] 3.1a Start with `connected_assistant_accepts_birthdays`: keep the output schemas of `calendar_list_calendars`, `calendar_list_occurrences` and `calendar_set_display` as they were published before this change, and hold answers with birthdays to them. Prove that it fails for a new value of `kind`.
+- [x] 3.2 Start with `others_never_get_a_private_birthday` for a member, an owner, an admin, a guest and another household, and `birthday_follows_the_contact`, which moves, deletes and restores, shares and ends a share, removes a member and makes one a guest, and asks as each person after every step.
+- [x] 3.3 Start with `calendar_scope_alone_shows_no_birthdays` and `birthdays_leave_no_trace`, which looks for the name and the date in every table outside Contacts and search, and in the log.
+- [x] 3.4 Start with `no_write_reaches_the_birthdays`, which tries every route, tool and CalDAV address that takes a calendar or an event.
 
 ## 4. Hide them and choose the colour
 
