@@ -318,6 +318,14 @@ class FilesApi {
     item: (json) => FilesTrashItem.fromJson(json as Map<String, dynamic>),
   );
 
+  /// moveNote
+  Future<MovedNote> moveNote({required String id, required MoveNote body}) =>
+      _client.post<MovedNote>(
+        '/api/files/v1/files/${id}/note-move',
+        body: body.toJson(),
+        decode: (json) => MovedNote.fromJson(json as Map<String, dynamic>),
+      );
+
   /// nodePath
   Future<FilesPath> nodePath({required String id}) => _client.get<FilesPath>(
     '/api/files/v1/nodes/${id}/path',

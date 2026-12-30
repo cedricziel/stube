@@ -725,6 +725,7 @@ fn server(db: &stube_db::Db, tokens: Tokens, setup: &Setup) -> Server {
     let purge_handle = stube::module_purge::ApiHandle::default();
     let jobs_handle = stube::household_jobs::InstanceApiHandle::default();
     jobs_handle.set(db.clone());
+    jobs_handle.show_kinds(["core.module-purge"]);
     let mut registry = Registry::default();
     registry.provide(Capability::Db);
     registry.provide(Capability::Authz);

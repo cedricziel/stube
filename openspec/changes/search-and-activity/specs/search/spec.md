@@ -437,12 +437,12 @@ Search settings and reindex SHALL NOT be exposed as MCP tools. They are househol
 
 #### Scenario: Concurrent reindex
 
-- **WHEN** a run of the same scope is queued or running and another `POST` arrives with a new key
+- **WHEN** a run of the same scope that a person started is queued or running and another `POST` arrives with a new key
 - **THEN** the response is 409 with problem type `urn:stube:problem:search:reindex-in-progress`
 
 ### Requirement: Reindex runs can be inspected by owners and admins
 
-`GET /api/v1/search/reindex/{id}` SHALL report `queued`, `running`, `completed` or `failed` to principals with `manage` on the household.
+`GET /api/v1/search/reindex/{id}` SHALL report `queued`, `running`, `completed` or `failed` of a run that a person started to principals with `manage` on the household.
 
 #### Scenario: Admin reads run
 

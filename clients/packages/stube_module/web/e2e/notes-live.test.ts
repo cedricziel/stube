@@ -177,6 +177,65 @@ it.skipIf(!live)("one_notebook_on_every_surface", async () => {
   await desk.getByText("then rest.").waitFor();
 }, 120_000);
 
+it.skipIf(!live)("a_note_moves_and_comes_back_on_every_surface", async () => {
+  const home = (await rest("GET", "/spaces")).items[0].root as string;
+  const folder = async (parent: string, name: string): Promise<string> => (await rest("POST", "/folders", { parent, name })).id as string;
+  const book = await folder(home, "Kitchen");
+  const baking = await folder(book, "Baking");
+  await rest("POST", "/notebooks", { folder: book });
+  const write = async (name: string, content: string): Promise<string> =>
+    (await tool("files_write", { parent: book, name, content, idempotency_key: randomUUID() })).id as string;
+  const bread = await write("Bread.md", "Rye, see [yeast](Yeast.md).");
+  await write("Yeast.md", "Dry");
+  const plan = await write("Plan.md", "Bake [the bread](Bread.md) and [[Bread]].");
+  const texts = (): Promise<string[]> => Promise.all([bread, plan].map((id) => rest("GET", `/files/${local(id)}/content`) as Promise<string>));
+  const before = await texts();
+  const after = ["Rye, see [yeast](../Yeast.md).", "Bake [the bread](Baking/Bread.md) and [[Bread]]."];
+
+  // On the desktop and in Hub, the person moves the note and takes it back.
+  const desk = await openDesktop(`/app/notes/book/${book}/note/${bread}`);
+  const pages = await startBackend({ hostPage: filesHostPage({ app: "notes", route: `/book/${book}/note/${bread}` }), api: forward(live) });
+  try {
+    const { page: hub, errors } = await openFilesHost(browser, pages, { width: 390, height: 760, hasTouch: true });
+    for (const page of [desk, hub]) {
+      await page.getByRole("button", { name: "More" }).click();
+      await page.getByRole("menuitem", { name: "Move" }).click();
+      await page.getByRole("combobox", { name: "Folder" }).click();
+      await page.getByRole("option", { name: "Baking" }).click();
+      await page.getByText("Links in 2 notes will change, so that they still work.").waitFor();
+      expect(await texts()).toEqual(before);
+      await page.getByRole("button", { name: "Move", exact: true }).click();
+      await page.getByText("Bread is in Baking now.").waitFor();
+      expect(await texts()).toEqual(after);
+      await page.getByRole("button", { name: "Undo" }).click();
+      await page.getByRole("button", { name: "Undo" }).waitFor({ state: "detached" });
+      expect(await texts()).toEqual(before);
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await pages.close();
+  }
+
+  // The assistant asks the person each time, and says when it takes a move back.
+  const agreed = async (more: Record<string, unknown>, words: string): Promise<any> => {
+    const args = { id: bread, idempotency_key: randomUUID(), ...more };
+    const asked = await call("files_move_note", { arguments: args });
+    expect(asked.resultType).toBe("input_required");
+    expect(asked.inputRequests.confirm.params.message).toContain(words);
+    const done = await call("files_move_note", {
+      arguments: args,
+      requestState: asked.requestState,
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+    });
+    return done.structuredContent;
+  };
+  const moved = await agreed({ parent: baking }, "This note, and links in it and in other notes");
+  expect(moved).toMatchObject({ changed: 2, not_changed: 0, links_checked: true });
+  expect(await texts()).toEqual(after);
+  await agreed({ parent: book, undo: moved.changes }, "Take a move back");
+  expect(await texts()).toEqual(before);
+}, 120_000);
+
 /** Every item in the folder: its path, ID, version and text. */
 async function copyOf(folder: string, path = ""): Promise<string[]> {
   const all: string[] = [];

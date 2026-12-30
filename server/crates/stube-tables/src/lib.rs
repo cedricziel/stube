@@ -20,7 +20,7 @@ use stube_sdk::{
     http::{HouseholdPrincipal, Json},
     mcp::{ResourceContents, ToolCallCtx, ToolReplay},
     records::{Collection, FieldKind, Records, Role, SchemaChange, Snapshot, Value as Cell},
-    surface::ClientSurface,
+    surface::{ClientSurface, NavEntry},
     time::OffsetDateTime,
 };
 use uuid::Uuid;
@@ -56,7 +56,14 @@ impl Module for Tables {
 
     fn contribute(&self, out: &mut Contributions) -> Result<(), ModuleError> {
         out.add(apps::app_type());
-        out.add(ClientSurface::new().dynamic_apps());
+        out.add(stube_web_embed::bundle!("web/dist"));
+        out.add(
+            ClientSurface::new()
+                .dynamic_apps()
+                .nav_entry(NavEntry::new("Tables", "grid").named("de", "Tabellen"))
+                .route("/tables")
+                .route("/tables/table/{id}"),
+        );
         routes::contribute(out)
     }
 

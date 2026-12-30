@@ -103,6 +103,17 @@ export class Tree {
       .join(" / ");
   }
 
+  /** Every folder with its path, by path. The notebook itself is not among them. */
+  get folders(): readonly { readonly id: string; readonly path: string }[] {
+    const folders = [...this.#byId.values()].filter((entry) => entry.kind === "folder");
+    return folders
+      .map(({ id, name }) => {
+        const above = this.where(id);
+        return { id, path: above ? `${above} / ${name}` : name };
+      })
+      .sort((a, b) => ORDER.compare(a.path, b.path));
+  }
+
   /** The folders above `id`, the nearest first, without the notebook itself. */
   above(id: string): readonly Entry[] {
     const found: Entry[] = [];

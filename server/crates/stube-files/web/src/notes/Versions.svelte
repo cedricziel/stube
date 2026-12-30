@@ -1,0 +1,52 @@
+<script lang="ts">
+  import type { ModuleContext } from "@stube/sdk";
+  import { Button, Dialog, Spinner } from "@stube/ui";
+  import { untrack } from "svelte";
+  import { Formats } from "../format.ts";
+  import type { Entry } from "./api.ts";
+  import { titleOf } from "./tree.ts";
+
+  /** The versions of a note, as Files lists them. */
+  let {
+    ctx,
+    note,
+    open = $bindable(),
+    onrestored,
+  }: {
+    ctx: ModuleContext;
+    note: Entry;
+    open: boolean;
+    onrestored: () => void;
+  } = $props();
+
+  const formats = untrack(() => new Formats(ctx.session.locale, ctx.session.timeZone));
+</script>
+
+<Dialog bind:open title="Versions" description={titleOf(note.name)}>
+  {#if open}
+    {#await import("../SaveHistory.svelte")}
+      <Spinner label="Loading versions" />
+    {:then { default: SaveHistory }}
+      <SaveHistory
+        {ctx}
+        {formats}
+        id={note.id}
+        name={titleOf(note.name)}
+        refresh={onrestored}
+        alone
+      />
+    {:catch}
+      <p role="status">Could not load earlier saves.</p>
+    {/await}
+  {/if}
+  {#snippet actions()}
+    <Button
+      variant="quiet"
+      onclick={() => {
+        open = false;
+      }}
+    >
+      Close
+    </Button>
+  {/snippet}
+</Dialog>

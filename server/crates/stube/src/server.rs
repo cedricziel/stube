@@ -1216,6 +1216,7 @@ pub async fn serve(
     blobs_api.set(services.blobs.clone());
     crate::thumbnails::start(&thumbnails, &services, &sections).await;
     household_jobs.set(services.db.clone());
+    household_jobs.show_kinds(services.kind_registry.household_visible());
     household_jobs.set_update_record(core.server.update_record_file());
     set_household_modules_api(&household_modules, &services);
     set_module_purge_api(

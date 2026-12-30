@@ -1,6 +1,6 @@
 [package]
 name = "stube-ical"
-description = "Bounded reading of iCalendar events for the Stube Calendar module."
+description = "Bounded reading of iCalendar events and tasks for the Stube Calendar and Tasks modules."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

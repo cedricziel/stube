@@ -64,7 +64,7 @@ assistant can add "Club", and its contacts are on the phone.
 
 - [x] 7.1 Start with `default_books_ignore_added_ones` and `existing_contacts_keep_book_and_etag`. Add the migration and the view, and take `Books` from two places to any number.
 - [ ] 7.2 Start with `create_book_parity`, `retried_creation_makes_one_book`, `added_book_is_unknown_to_others` over REST, MCP, CardDAV, import, export and `resolve`, `phone_finds_added_books_with_names`, `moved_contact_stays_on_the_phone`, `foreign_deleted_and_unknown_books_answer_alike` and `phone_cannot_rename_or_add_a_book`. Add creating, renaming, deleting and restoring, their tools and the addresses in one pull request.
-- [ ] 7.3 Start with `account_export_holds_my_added_books` and `household_export_leaves_added_books_out`.
+- [x] 7.3 Start with `account_export_holds_my_added_books` and `household_export_leaves_added_books_out`.
 
 ## 8. Address books on web and in Hub
 
@@ -78,7 +78,7 @@ About 450 lines. A person keeps the club's numbers apart from the family's.
 Two pull requests, about 450 and 450 lines: reading `VTODO`, then the address. A person ticks off
 milk in the shop with the phone's own app.
 
-- [ ] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
+- [x] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
 - [ ] 9.2 Start with `phone_finds_every_list_with_its_name`, `foreign_deleted_and_unknown_lists_answer_alike`, `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `removed_member_gets_nothing` and `phone_cannot_rename_or_add_a_list`. Add `/dav/tasks/`.
 
 ## 10. Connect the reminders

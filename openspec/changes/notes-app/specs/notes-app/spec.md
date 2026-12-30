@@ -255,6 +255,30 @@ A person who may edit a note SHALL be able to delete it in Notes. The note SHALL
 - **WHEN** a person who may only view the notebook opens the note
 - **THEN** it offers no way to delete it, and the server answers `403` to one whose right ended meanwhile
 
+### Requirement: Earlier versions in Notes
+
+A person who may see the versions of a note in Files SHALL be able to see and restore them in Notes, on the web and in Hub. Notes SHALL show the same list as Files and SHALL save everything typed before it opens the list, so that a restore loses no text.
+
+#### Scenario: Back to an earlier text
+
+- **WHEN** a member types a line into Garden, opens **Versions** at once and restores the version from yesterday
+- **THEN** the page shows the text from yesterday, and the text with that line is among the versions
+
+#### Scenario: Not saved
+
+- **WHEN** the text typed last cannot be saved
+- **THEN** the list does not open, and the page says that the text is not saved
+
+#### Scenario: Somebody else saved meanwhile
+
+- **WHEN** another member saves the note while the list is open, and the first restores a version
+- **THEN** nothing changes, and the member is asked to load the list again
+
+#### Scenario: No access to the history
+
+- **WHEN** a person who may edit the note may not see its versions, or the note is gone
+- **THEN** Notes says in the same words for both that there are no versions to see
+
 ### Requirement: Renaming keeps links working
 
 Renaming a note in Notes SHALL change the links to it in the notes of the notebook that the person may edit, and nothing else in them, when the person may view the whole notebook. Otherwise it SHALL rename only the file. REST and MCP SHALL do the same.
@@ -348,6 +372,11 @@ A person SHALL be able to move a note to another folder of its notebook in Notes
 - **WHEN** a member moves a note, another member then saves one of the changed notes, and the first chooses Undo
 - **THEN** in one step the note is in its old folder and the other changed notes have their text from before
 - **AND** the note saved meanwhile keeps every word of the other member, and its links lead where they led
+
+#### Scenario: A list that no move gave
+
+- **WHEN** an Undo lists a note whose last save was an ordinary edit, a note of another notebook or a file that is no note
+- **THEN** its text stays, and in a note of this notebook only links change as in any move
 
 #### Scenario: The old place has changed
 
