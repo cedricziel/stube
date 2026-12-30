@@ -1,13 +1,49 @@
 //! Regression tests for the Tasks shopping action (household-workflows task 2.1).
 //!
 //! They run the service entry `shopping_action::execute(ctx, actor, execution_key, input)`
-//! that the host-bound action handler calls. It returns the receipt's item ID, runs under
-//! the actor's principal, rechecks live membership and destination on every execution and
-//! replay, and commits one item with one household-scoped receipt per execution key.
+//! and the action handler registered through the Tasks SDK contributions. The entry returns
+//! the receipt's item ID, runs under the actor's principal, rechecks live membership and
+//! destination on every execution and replay, and commits one item with one household-scoped
+//! receipt per execution key.
 
 use super::chores::member;
 use super::*;
 use crate::{Store, deletions::Kind, lists};
+use stube_sdk::{
+    AllContributions, ContributionError, ContributionValidator, ModulesConfig, Registry,
+    Validators,
+    actions::{ActionCall, ActionError, ActionHandler},
+    contributions::collect,
+    mcp::ToolSpec,
+    web::WebBundle,
+};
+
+const ACTION: &str = "tasks.add-shopping-item";
+
+struct Accept;
+
+impl ContributionValidator for Accept {
+    fn validate(&self, _all: &AllContributions) -> Result<(), Vec<ContributionError>> {
+        Ok(())
+    }
+}
+
+fn tasks_contributions() -> AllContributions {
+    let mut validators = Validators::new();
+    stube_gateway::register_validators(&mut validators);
+    validators.register::<ToolSpec>(Box::new(Accept)).unwrap();
+    validators.register::<WebBundle>(Box::new(Accept)).unwrap();
+    validators
+        .register::<stube_sdk::authz::AuthzTypeDef>(Box::new(Accept))
+        .unwrap();
+    let mut registry = Registry::default();
+    for &capability in Capability::KNOWN {
+        registry.provide(capability);
+    }
+    registry.register(Box::new(Tasks::default())).unwrap();
+    let order = registry.resolve(&ModulesConfig::default()).unwrap();
+    collect(&order, &validators).unwrap().contributions
+}
 
 async fn create_list(ctx: &ModuleCtx, actor: &Principal, name: &str) -> Uuid {
     create_list_of(ctx, actor, name, None).await
@@ -47,6 +83,13 @@ async fn delete_item(ctx: &ModuleCtx, actor: &Principal, id: Uuid, revision: i64
     store.into_transaction().commit().await.unwrap();
 }
 
+fn action_input(list: Uuid, label: &str) -> Value {
+    json!({
+        "list_id": GlobalId::from_parts("tasks", "list", list).unwrap().to_string(),
+        "label": label,
+    })
+}
+
 async fn purchase(
     ctx: &ModuleCtx,
     actor: &Principal,
@@ -54,10 +97,7 @@ async fn purchase(
     list: Uuid,
     label: &str,
 ) -> Result<Uuid, Problem> {
-    let list_id = GlobalId::from_parts("tasks", "list", list)
-        .unwrap()
-        .to_string();
-    let input = json!({"list_id": list_id, "label": label});
+    let input = action_input(list, label);
     crate::shopping_action::execute(ctx, actor, key, &input).await
 }
 
@@ -146,6 +186,24 @@ async fn shopping_action_rechecks_member_and_list() {
         .unwrap();
     tx.commit().await.unwrap();
     for key in ["run-1", "run-2"] {
+        assert_problem(
+            purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
+            403,
+            "urn:stube:problem:forbidden",
+        );
+    }
+    assert_eq!(counts(&ctx, &a).await, (1, 2));
+
+    // Removed from the membership table while the bound principal still says member.
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
+        .bind(a.household())
+        .bind(alex)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for key in ["run-1", "run-5"] {
         assert_problem(
             purchase(&ctx, &actor, key, trip, "Milk").await.unwrap_err(),
             403,
@@ -253,4 +311,56 @@ async fn lost_ack_after_purchase_never_readds() {
     let (one, two) = (one.unwrap(), two.unwrap());
     assert_eq!(one, two);
     assert_eq!(counts(&ctx, &a).await, (2, 3));
+}
+
+#[tokio::test]
+async fn registered_handler_checks_scope_and_returns_global_item_id() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let account = member(&db, &a, "member").await;
+    let actor = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(account).unwrap());
+    let list = create_list(&ctx, &actor, "Pantry").await;
+    let contributions = tasks_contributions();
+    let handler = contributions
+        .get::<Box<dyn ActionHandler>>()
+        .find_map(|(_, handler)| (handler.descriptor().action == ACTION).then_some(handler))
+        .expect("tasks contributes the shopping action");
+    let input = action_input(list, "Rice");
+
+    let read_only = Principal::mint(
+        PrincipalKind::User,
+        Jti::new("shopping"),
+        ["tasks:read"].into_iter().collect(),
+    )
+    .with_account_id(AccountId::from_uuid(account).unwrap())
+    .with_household_id(a.household())
+    .with_membership_role(Role::Member);
+    let denied = ActionCall::new(read_only, "run-scope", ACTION, input.clone()).unwrap();
+    assert_eq!(
+        handler.invoke(&ctx, &denied).await.unwrap_err(),
+        ActionError::Forbidden
+    );
+    assert_eq!(counts(&ctx, &a).await, (0, 0));
+
+    let call = ActionCall::new(actor, "run-global", ACTION, input).unwrap();
+    let result = handler.invoke(&ctx, &call).await.unwrap();
+    let value: Value = serde_json::from_str(&result).unwrap();
+    let mut tx = ctx.begin(&a).await.unwrap();
+    let rows: Vec<(Uuid, String, bool, Option<Uuid>)> = sqlx::query_as(
+        "SELECT id,label,checked,list_id FROM shopping_items WHERE deleted_at IS NULL",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let (id, label, checked, destination) = &rows[0];
+    assert_eq!(label, "Rice");
+    assert!(!*checked);
+    assert_eq!(*destination, Some(list));
+    assert_eq!(
+        value,
+        json!({"item_id": GlobalId::from_parts("tasks", "item", *id).unwrap()})
+    );
+    assert_eq!(counts(&ctx, &a).await, (1, 1));
 }

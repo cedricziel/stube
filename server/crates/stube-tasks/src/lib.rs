@@ -27,6 +27,7 @@ mod moves;
 pub mod phone;
 mod search;
 pub mod shopping;
+mod shopping_action;
 mod store;
 
 pub use store::Store;
@@ -53,10 +54,11 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.44")
+            .contract("^1.47")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
+                Capability::Actions,
                 Capability::Jobs,
                 Capability::Events,
                 Capability::Mcp,
@@ -154,6 +156,11 @@ impl Module for Tasks {
                 name: "phone_tasks",
                 sql: include_str!("../migrations/0009_phone_tasks.sql"),
             },
+            Migration {
+                version: 10,
+                name: "action_receipts",
+                sql: include_str!("../migrations/0010_action_receipts.sql"),
+            },
         ]
     }
 
@@ -164,6 +171,7 @@ impl Module for Tasks {
         }
         deletions::contribute(contributions, self.0.clone());
         search::contribute(contributions, &self.0);
+        shopping_action::contribute(contributions);
         contributions.add(item_type());
         contributions.add(lists::list_type());
         contributions.add(PRIVATE.authz_type());

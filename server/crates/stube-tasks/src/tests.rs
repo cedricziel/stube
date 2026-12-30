@@ -117,6 +117,7 @@ fn context(db: &TestDb) -> ModuleCtx {
         ModuleTxSource::new(db.db().clone(), "tasks").unwrap(),
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
+    .service::<()>(Capability::Actions, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
     .service::<()>(Capability::Events, Arc::new(()))
     .service::<()>(Capability::Search, Arc::new(()))
