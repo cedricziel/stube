@@ -8,7 +8,7 @@ const CARDS = "/api/contacts/v1/cards";
 /** Every request names the address book in its query. */
 const bare = (path: string) => path.split("?", 1)[0] ?? "";
 const shared = "stube:contacts:book:0000";
-const books = { body: { items: [{ id: shared, kind: "shared" }] } };
+const books = { body: { items: [{ id: shared, kind: "shared", seen_by: "household", can_change: true }] } };
 const entry = (id: number, value: string, label: string | null) => ({ id, value, label, readable: true });
 const contact = {
   name: "Ada Example", prefix: "", first_name: "Ada", middle_name: "", last_name: "Example", suffix: "",
@@ -138,7 +138,7 @@ test.skipIf(!contactsBuilt)("corrects an address and chooses a photo inside Hub"
 });
 
 const own = "stube:contacts:book:1111";
-const both = { body: { items: [{ id: shared, kind: "shared" }, { id: own, kind: "private" }] } };
+const both = { body: { items: [{ id: shared, kind: "shared", seen_by: "household", can_change: true }, { id: own, kind: "private", seen_by: "you", can_change: true }] } };
 
 test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", async () => {
   let now = { book: shared, href: "ada.vcf", revision: "one", contact };
@@ -181,7 +181,7 @@ test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", as
   }
 });
 
-const club = { id: "stube:contacts:added:2222", kind: "added", name: "Sailing club", contacts: 0 };
+const club = { id: "stube:contacts:added:2222", kind: "added", name: "Sailing club", contacts: 0, seen_by: "you", can_change: true };
 
 test.skipIf(!contactsBuilt)("adds a contact to an added book inside Hub", async () => {
   const items = [...both.body.items] as object[];
