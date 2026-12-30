@@ -175,36 +175,31 @@ export function destinationOf(
   return entry.parent === parent ? "previous" : "main";
 }
 
+function itemRestoredMessage({ entry, name, parent }: RestoredItem): string {
+  const renamed = name !== entry.name;
+  const where = destinationOf(entry, parent);
+  const subject = renamed
+    ? `${entry.name} restored as ${name}`
+    : `${entry.name} restored`;
+  if (where === "previous")
+    return `${subject} ${renamed ? "in" : "to"} its previous folder.`;
+  if (where === "main")
+    return `${subject} ${renamed ? "in" : "to"} the main folder instead of its previous folder.`;
+  return `${subject}.`;
+}
+
 export function restoredMessage(
   restored: readonly RestoredItem[],
 ): string | undefined {
   const first = restored[0];
   if (!first) return undefined;
-  if (restored.length === 1) {
-    const { entry, name, parent } = first;
-    const renamed = name !== entry.name;
-    const where = destinationOf(entry, parent);
-    const subject = renamed
-      ? `${entry.name} restored as ${name}`
-      : `${entry.name} restored`;
-    if (where === "previous")
-      return `${subject} ${renamed ? "in" : "to"} its previous folder.`;
-    if (where === "main")
-      return `${subject} ${renamed ? "in" : "to"} the main folder instead of its previous folder.`;
-    return `${subject}.`;
-  }
-  let message = `${String(restored.length)} items restored.`;
-  const renamed = restored.filter(({ entry, name }) => name !== entry.name);
-  if (renamed.length > 0)
-    message += ` New names: ${renamed
-      .map(({ entry, name }) => `${entry.name} as ${name}`)
-      .join(", ")}.`;
-  const main = restored.filter(
-    ({ entry, parent }) => destinationOf(entry, parent) === "main",
-  ).length;
-  if (main > 0)
-    message += ` ${main === restored.length ? "All went" : `${String(main)} went`} to the main folder instead of the previous folder.`;
-  return message;
+  if (restored.length === 1) return itemRestoredMessage(first);
+  const ordinary = restored.every(
+    ({ entry, name, parent }) =>
+      name === entry.name && destinationOf(entry, parent) === "previous",
+  );
+  if (ordinary) return `${String(restored.length)} items restored.`;
+  return restored.map(itemRestoredMessage).join(" ");
 }
 
 const sentence = (text: string): string =>

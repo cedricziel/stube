@@ -45,8 +45,8 @@ The Trash list SHALL let a member select one or several items and restore them f
 
 #### Scenario: Restore selected items visibly
 
-- **WHEN** a member selects one or two trashed items and activates the visible **Restore** action
-- **THEN** the items leave the trash and the window shows the returned name and its destination for each, or the count when both were ordinary
+- **WHEN** a member selects one or several trashed items and activates the visible **Restore** action
+- **THEN** the items leave the trash and the window shows each returned name and only its known destination, including a renamed item, a fallback to the main folder, and an item whose parent is unknown with no location claim; a single item keeps the single-item wording, and only a batch where every item kept its name and returned to its previous folder shows the count
 
 #### Scenario: Denied restore
 
@@ -95,7 +95,7 @@ The Trash list SHALL let a member select one or several items and restore them f
 
 ### Requirement: Restore permission checks
 
-The window SHALL check `delete` only for selected rows, never every loaded row. It SHALL offer **Restore** only after a true answer. A false answer SHALL show `You can’t restore this item.` for one item, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection without dropping rows. A failed check SHALL offer **Try again**, and a 429 check waits and retries before failing.
+The window SHALL check `delete` only for selected rows, never every loaded row. It SHALL offer **Restore** only after a true answer. A false answer SHALL show `You can’t restore this item.` for one item, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection without dropping rows. A failed check SHALL immediately offer **Try again** for it and ignore late failures after retry or unmount; a 429 check waits and retries before failing.
 
 #### Scenario: Permission pending or false
 
@@ -106,6 +106,11 @@ The window SHALL check `delete` only for selected rows, never every loaded row. 
 
 - **WHEN** the permission check fails without an answer
 - **THEN** no **Restore** action is offered and **Try again** repeats the check
+
+#### Scenario: Failed check beside a waiting lookup
+
+- **WHEN** one selected row's permission lookup fails terminally while another selected row's lookup is still waiting, including on a 429 pause
+- **THEN** **Try again** appears immediately, retrying sends only the failed row's lookup, and the waiting row's later answer does not overwrite the retry result
 
 #### Scenario: Mixed denied selection
 
