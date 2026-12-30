@@ -13,7 +13,7 @@ If you are new to Stube, start with [Join a household](join-a-household.md).
 
 This applies to Stube Photos.
 
-**When.** When you set up backup and choose **Allow access**. The app offers the setup the first time you sign in on a phone, or you start it from the Backup screen.
+**When.** When you set up backup and choose **Allow access**. The app offers the setup when you first sign in on a phone, or you start it from the Backup screen.
 
 **Why.** The app reads your photos and videos to back them up to your Stube server. You can allow only some of them. Then only those are backed up.
 

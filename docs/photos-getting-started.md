@@ -171,7 +171,7 @@ If no report arrived, the last check stopped early or the phone was not fully ch
 
 ## Set up backup
 
-The first time you sign in on a phone, Stube Photos offers to set up backup before it shows your photos. Choose **Not now** to go straight to them. The app offers this once; you can set up backup later from the Backup screen.
+The first time you sign in on a phone, Stube Photos offers to set up backup before it shows your photos. Choose **Not now** to go straight to them. Once you have chosen **Not now** or set backup up, it does not ask again. You can set up backup later from the Backup screen.
 
 [What the apps ask for, and why](app-permissions.md) explains the questions your phone may ask.
 

@@ -697,8 +697,8 @@ Requires: photos-album-leave-household group 1
 - [x] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length. Failing test `people_come_before_the_explanations_at_large_text` in `clients/apps/photos/test/album_share_view_test.dart`.
 - [x] 66.5 Box every field through the theme, keeping the line on search and filter fields. Failing tests `text_fields_are_boxed_and_filter_fields_are_not_light` and `_dark` in `clients/packages/stube_ui/test/theme_test.dart`.
 
-## 67. Photos app: backup is offered after the first sign-in (scope `app-photos`)
+## 68. Photos app: backup is offered after the first sign-in (scope `app-photos`)
 
 Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).
 
-- [x] 67.1 After a sign-in, offer the setup page once per account and phone, in the person's language, with "Not now"; never for an account that was on the phone at app start or has a backup there. Failing tests `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.
+- [x] 68.1 After a sign-in, offer the setup page in the person's language, with "Not now", until the account answers it ("Not now" or a backup set up); never for an account that was on the phone at app start without being offered it, or has a backup there. Failing tests `a_step_the_app_was_killed_on_is_shown_again`, `the_system_back_is_no_answer`, `a_backup_set_up_from_the_step_is_an_answer`, `the_iphone_is_not_told_about_photo_places`, `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.

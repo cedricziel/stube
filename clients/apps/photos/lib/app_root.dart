@@ -486,7 +486,7 @@ class AppRoot extends StatefulWidget {
   /// Arms the App Group snapshot the iPhone Share extension reads; none means the app writes none.
   final ShareSnapshotSetup? shareSnapshot;
 
-  /// What the backup setup offered after a sign-in calls (mobile-apps 67); none means the ports
+  /// What the backup setup offered after a sign-in calls (mobile-apps 68); none means the ports
   /// of the Backup screen.
   final PhotosBackupOnboardingPorts? backupOnboarding;
 
@@ -3356,12 +3356,16 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// backup setup, and while the step shows.
   ({String account, bool offered})? _backupStep;
 
+  /// Accounts the last start found with an offered step that nobody answered: each is offered it
+  /// again when it is on screen.
+  final Set<String> _backupStepOwed = <String>{};
+
   bool get _offersBackupStep =>
       widget.backupOnboarding != null ||
       (widget.offerBackupAfterSignIn && _backupAllowed);
 
-  /// Marks the accounts a start found on this phone: none of them is new to it, so a later
-  /// sign-in of theirs is not their first.
+  /// Takes the accounts a start found on this phone: none of them is new to it, so a later
+  /// sign-in of theirs is not their first. One whose step was not answered still owes it.
   Future<void> _markKnownAccounts(
     _Services services,
     RestoreResult result,
@@ -3374,9 +3378,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     ]) {
       // A sign-in that is still being decided is new, whoever restores it meanwhile.
       if (record.accountKey == _backupStep?.account) continue;
-      await markBackupStepSeen(
+      final owes = await knownAccountOwesBackupStep(
         services.directories.durableFor(record.server, record.accountId),
       );
+      if (owes) _backupStepOwed.add(record.accountKey);
     }
   }
 
@@ -3399,6 +3404,22 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
+  void _askBackupStep(AccountSession session) {
+    _backupStepOwed.remove(session.record.accountKey);
+    _backupStep = (account: session.record.accountKey, offered: false);
+    unawaited(_decideBackupStep(session));
+  }
+
+  void _answerBackupStep(AccountSession session) {
+    answerBackupStep(
+      _services!.directories.durableFor(
+        session.record.server,
+        session.record.accountId,
+      ),
+    );
+    setState(() => _backupStep = null);
+  }
+
   Widget _backupStepPage(AccountSession session) => StubeTranslated(
     child: Builder(
       builder: (context) => Scaffold(
@@ -3419,7 +3440,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                 widget.backupOnboarding ??
                 _backupFor(session, _services!.directories).ports,
             now: widget.now ?? DateTime.now,
-            onFinished: (_) => setState(() => _backupStep = null),
+            onFinished: (_) => _answerBackupStep(session),
           ),
         ),
       ),
@@ -4312,10 +4333,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     onDecline: onDecline,
     onSignedIn: (session) {
       if (!mounted) return;
-      if (_offersBackupStep) {
-        _backupStep = (account: session.record.accountKey, offered: false);
-        unawaited(_decideBackupStep(session));
-      }
+      if (_offersBackupStep) _askBackupStep(session);
       unawaited(_openAccount(session, reauthenticated: true));
     },
     onUseAnotherAddress: useAnotherAddress,
@@ -4428,10 +4446,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
-    // Another account on screen: the step of the one that signed in is over.
-    if (page is _SignedIn &&
-        _backupStep?.account != page.session.record.accountKey) {
-      _backupStep = null;
+    if (page is _SignedIn) {
+      final account = page.session.record.accountKey;
+      // Another account on screen: the other's step waits, unanswered, until it is shown again.
+      if (_backupStep case final step? when step.account != account) {
+        if (step.offered) _backupStepOwed.add(step.account);
+        _backupStep = null;
+      }
+      if (_backupStepOwed.contains(account)) _askBackupStep(page.session);
     }
     _keepSchedule(page);
     _backUpAfterFirstFrame(page);

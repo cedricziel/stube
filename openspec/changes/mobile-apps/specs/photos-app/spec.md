@@ -308,12 +308,17 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 ### Requirement: Backup setup is offered after the first sign-in
 
-After a sign-in in Photos, the app SHALL offer backup setup before the library, with "Not now", once per account and phone, across restarts and sign-outs. It SHALL NOT offer it to an account that was on the phone when the app started, so an update shows it to nobody who is signed in, or to an account with a backup set up there. The system's photo permission is asked only after the person chooses to allow access under the app's explanation.
+After a sign-in in Photos, the app SHALL offer backup setup before the library, with "Not now", until that account on that phone answers it, by "Not now" or by setting a backup up. It SHALL NOT offer it to an account that was on the phone at app start and was never offered it, or that has a backup there. It SHALL ask for the photo permission only after the person allows access under its explanation.
 
-#### Scenario: The first sign-in offers backup once
+#### Scenario: The first sign-in offers backup
 
 - **WHEN** a person signs in for the first time on a phone and chooses "Not now"
-- **THEN** the library is shown, nothing is registered and no permission is asked, and neither a restart nor signing in again offers the step
+- **THEN** the library is shown, nothing is registered and no permission is asked, and neither a restart nor signing in again offers the step, so an update of the app shows it to nobody who answered
+
+#### Scenario: The app goes while the step shows
+
+- **WHEN** the system ends the app, or the person leaves it with the system's Back, before the step is answered
+- **THEN** the next start offers the step again
 
 #### Scenario: A session from before the update
 

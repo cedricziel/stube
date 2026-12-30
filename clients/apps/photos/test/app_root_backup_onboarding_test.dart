@@ -1,5 +1,5 @@
-// The backup step after a sign-in (mobile-apps 67): offered once per account and phone, before the
-// Library, never to an account that was on the phone at app start or has a backup there.
+// The backup step after a sign-in (mobile-apps 68): offered before the Library until it is answered,
+// never to an account that was on the phone at app start or has a backup there.
 
 import 'dart:convert';
 import 'dart:io';
@@ -46,8 +46,17 @@ void main() {
   );
 
   /// A phone on which the person follows [home] and has not signed in to it.
-  Future<void> arrange(WidgetTester tester) async {
-    platform(TargetPlatform.android);
+  Future<void> arrange(
+    WidgetTester tester, {
+    TargetPlatform on = TargetPlatform.android,
+  }) async {
+    if (on == TargetPlatform.iOS) {
+      ExclusionRunner()
+        ..install()
+        ..answer = true;
+    } else {
+      platform(on);
+    }
     phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
     await real(tester, () => phone.seed(signIn: false));
@@ -213,6 +222,66 @@ void main() {
       expect(fake.starts, isEmpty);
     },
   );
+
+  testWidgets('a_step_the_app_was_killed_on_is_shown_again', (tester) async {
+    await arrange(tester);
+    await start(tester);
+    await answerRead(tester, LibraryAccess.notDetermined);
+    await tester.tap(
+      find.byKey(const ValueKey('photos-backup-onboarding-allow')),
+    );
+    await tester.pump();
+
+    // The app goes while the system is asking: nothing was answered.
+    await launch(tester);
+    expect(step, findsOneWidget);
+    expect(library, findsNothing);
+
+    await answerRead(tester, LibraryAccess.notDetermined);
+    await skipToLibrary(tester);
+    await launch(tester);
+    expect(library, findsOneWidget);
+    expect(step, findsNothing);
+  });
+
+  testWidgets('the_system_back_is_no_answer', (tester) async {
+    await arrange(tester);
+    await start(tester);
+
+    await tester.binding.handlePopRoute();
+    await elapse(tester);
+
+    await launch(tester);
+    expect(step, findsOneWidget);
+  });
+
+  testWidgets('a_backup_set_up_from_the_step_is_an_answer', (tester) async {
+    await arrange(tester);
+    await start(tester);
+    await answerRead(tester, LibraryAccess.full);
+    fake.countReplies.single.complete(3);
+    await tester.pump();
+    await tester.tap(submit);
+    await tester.pump();
+    fake.registerReplies.single.complete();
+    await tester.pump();
+    fake.startReplies.single.complete();
+    await settle(tester, done: () => library.evaluate().isNotEmpty);
+
+    await launch(tester);
+    expect(library, findsOneWidget);
+    expect(step, findsNothing);
+  });
+
+  testWidgets('the_iphone_is_not_told_about_photo_places', (tester) async {
+    final places = find.textContaining('where photos were taken');
+    await arrange(tester, on: TargetPlatform.iOS);
+    await start(tester);
+    await answerRead(tester, LibraryAccess.notDetermined);
+
+    expect(find.textContaining('Stube Photos reads'), findsOneWidget);
+    expect(places, findsNothing);
+  });
 
   testWidgets('the_first_sign_in_offers_backup_once', (tester) async {
     await arrange(tester);
