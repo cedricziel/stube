@@ -14,6 +14,8 @@ interface List {
   id: string;
   name: string;
   kind: string;
+  seen_by: string;
+  owner: string | undefined;
   legacy: string | null;
   revision: number;
   deletable: boolean;
@@ -24,6 +26,8 @@ const list = (id: string, name: string, kind: string, tasks = 0): List => ({
   id,
   name,
   kind,
+  seen_by: kind === "shared" ? "household" : "you",
+  owner: createTestContext().session.accountId ?? undefined,
   legacy: id === "shopping" ? id : null,
   revision: 0,
   deletable: kind === "added",

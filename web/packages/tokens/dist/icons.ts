@@ -38,6 +38,7 @@ export const ICON_NAMES = [
   "music",
   "next",
   "pause",
+  "people",
   "photos",
   "play",
   "plus",

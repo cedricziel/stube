@@ -41,6 +41,7 @@ pub const NAMES: &[&str] = &[
     "music",
     "next",
     "pause",
+    "people",
     "photos",
     "play",
     "plus",

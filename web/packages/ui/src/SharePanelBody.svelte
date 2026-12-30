@@ -7,9 +7,11 @@
 
 <script lang="ts">
   import type { AccessGained, AccessKept } from "./sharing.ts";
+  import { gains, loses, type SharedCollection } from "./share-questions.ts";
   import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { tick, untrack } from "svelte";
   import Button from "./Button.svelte";
+  import { uiTexts } from "./texts/index.ts";
   import IconButton from "./IconButton.svelte";
   import Select from "./Select.svelte";
   import Spinner from "./Spinner.svelte";
@@ -38,8 +40,10 @@
     changeRoles = false,
     onchange,
     heading = true,
-    confirmRemove,
-    confirmShare,
+    collection,
+    onasking,
+    confirmRemove: askRemove,
+    confirmShare: askShare,
   }: {
     ctx: ModuleContext;
     object: string;
@@ -69,6 +73,13 @@
     /** Shows the "Sharing" heading; a dialog that already has a title leaves it out. The section keeps its name. */
     heading?: boolean;
     /**
+     * Asks both questions below in the words for a collection, such as an address book. Nobody is
+     * chosen from the start then.
+     */
+    collection?: SharedCollection | undefined;
+    /** Tells whether a question is open, so that a dialog around the panel hides its own button. */
+    onasking?: ((open: boolean) => void) | undefined;
+    /**
      * The question asked before a share is removed, naming who loses it. Without one it is removed
      * at once.
      */
@@ -79,6 +90,16 @@
      */
     confirmShare?: ((gained: AccessGained) => string) | undefined;
   } = $props();
+  const texts = uiTexts();
+  const confirmRemove = $derived(
+    askRemove ??
+      (collection &&
+        ((who: string, kept: AccessKept) => loses(who, kept, collection))),
+  );
+  const confirmShare = $derived(
+    askShare ??
+      (collection && ((gained: AccessGained) => gains(gained, collection))),
+  );
 
   type Asked =
     | { readonly about: "remove"; readonly id: string }
@@ -90,6 +111,9 @@
       };
   /** The one question that is open. What a yes does is kept here, whatever is chosen since. */
   let asking = $state.raw<Asked | null>(null);
+  $effect(() => {
+    onasking?.(asking !== null);
+  });
   let list: HTMLElement | undefined = $state();
   let picker: HTMLElement | undefined = $state();
 
@@ -183,7 +207,11 @@
   ]);
   /** The household is only ever picked on purpose: one click must not share with everyone. */
   const person = $derived(
-    choices.some((c) => c.value === picked) ? picked : candidates[0]?.id,
+    choices.some((c) => c.value === picked)
+      ? picked
+      : collection
+        ? undefined
+        : candidates[0]?.id,
   );
   let role = $state(untrack(() => Object.keys(roles)[0] ?? "viewer"));
   let sharing = $state(false);
@@ -724,6 +752,7 @@
               label={everyone ? "Share with" : "Person"}
               options={choices}
               value={person}
+              placeholder={texts.share.choose}
               onchange={(id: string) => {
                 picked = id;
               }}
@@ -745,7 +774,7 @@
             </Button>
           </div>
         {/if}
-        {#if everyone}
+        {#if everyone && !asking}
           <p class="note">
             “{EVERYONE}” also includes people who join later. Guests cannot see
             it.

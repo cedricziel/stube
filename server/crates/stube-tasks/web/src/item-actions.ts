@@ -15,7 +15,14 @@ export interface List {
   name: string;
   deletable?: boolean;
   kind?: string;
+  /** Who sees it: `you`, `household` or `people`. */
+  seen_by?: string;
+  /** False for a list that somebody else only lets this person see. */
+  can_change?: boolean;
+  owner?: string;
 }
+/** Whether the person can change what is in it. */
+export const changes = (list?: List): boolean => list?.can_change !== false;
 
 /** What completing this task is called, on its row and in its menu. */
 export const completeWord = ({ checked, assignee }: Task): string =>

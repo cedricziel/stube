@@ -8,11 +8,12 @@ slug: tasks
 Open **Tasks** on the web. The sidebar groups your lists by who sees them:
 
 - **Only you**: your list **Private**. Nobody else in the household can find it, not even a household owner. Use it for a present or a doctor’s appointment. Lists that you add for yourself appear here too. Whoever runs the server can reach the stored data.
-- **Shared with the household**: everyone except guests can read and edit these lists.
+- **Shared with some people**: lists that you or somebody else shared with chosen people. The line under the name says with whom, and whether you can only look at the tasks.
+- **Shared with the household**: everyone except guests can read these lists. Everyone can also edit them, unless somebody shared their own list with **Can see**.
 
 The line under the name of a list says who sees it. Shopping and Chores keep their existing tasks. You can rename either one.
 
-1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You cannot change this later, but you can move tasks to another list.
+1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You can [share a list of your own](#share-a-list-with-chosen-people) later. A list for everyone stays that way, but you can move its tasks to another list.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
 3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in a list that only you see is always yours, so it asks for no member.
 4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
@@ -32,6 +33,18 @@ You can have 20 lists of your own besides **Private**. The names Private and Hou
 After you press Enter, the field is ready for the next task. To add many at once, copy a list from a note or a message and paste it into **Task**. Each line becomes a task, and marks such as **-** or **[ ]** at the start are left out, so a line that was already ticked becomes an open task. Correct the lines if you need to, then select **Add 12 tasks**. You can add up to 100 at once. If one line is too long, nothing is added and the page names the line.
 
 ![Five pasted lines, and the button Add 5 tasks](images/tasks/paste.png)
+
+## Share a list with chosen people
+
+A new list for **Only you** can be shared later, for example for a trip with a friend. **Private** always stays only yours.
+
+1. On the web, open the list and select **Share** beside its name.
+2. Under **Share with**, choose a person or **Everyone in the household**. That is everyone except guests, also people who join later.
+3. Choose **Can see** to let them look at the tasks, or **Can change** to also let them add, change, complete and delete tasks. Then select **Share**. Stube asks first and says how many tasks they will see.
+
+The same window changes what somebody can do, or stops the sharing. It works at once in Stube, and connected phones follow at their next refresh. People see in **Recently deleted** only what was deleted while they could see the list.
+
+Only you can share, rename or delete the list. Someone you shared it with by name can select **Leave list**. To get it back, they ask you.
 
 ## Finish a task
 
