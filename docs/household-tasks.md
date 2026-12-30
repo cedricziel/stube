@@ -74,7 +74,7 @@ Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in the app
 
 No one has tried this on a real device yet. The words on your device can differ.
 
-1. On the device itself, open **Tasks** on the web, in Safari on an Apple device. Select **Connect a phone** below the tasks, then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
+1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Select **Connect a phone** below the tasks, then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
 2. Check the device name and the apps. Every app that is on in your household is selected, and each one gets its own account on the device.
 3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
 
@@ -142,6 +142,7 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
   ![Deleted lists in Hub with Move house, its 5 tasks, the last day and Restore](images/tasks/hub-deleted.png)
 
+- To see your lists in the app for reminders, tap **Connect a phone** below the tasks. [Use your lists in the app for reminders](#use-your-lists-in-the-app-for-reminders) has the steps. An older server cannot do this, and Hub says so.
 - To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. The list **Private** has no menu, as its name stays.
 - A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.

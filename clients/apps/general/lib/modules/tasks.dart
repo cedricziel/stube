@@ -899,6 +899,17 @@ class _TasksState extends State<_Tasks> {
       : says.completedTasks(row.count);
 
   /// Offers what was deleted from the open list, also on a phone.
+  Future<void> connectPhone() async {
+    try {
+      await widget.ctx.openModule(
+        'system:settings',
+        path: '/app-passwords?connect=tasks',
+      );
+    } on UnsupportedError {
+      if (mounted) setState(() => notice = says.connectUnknown);
+    }
+  }
+
   Future<void> restoreRecent() async {
     final list = selected;
     if (list == null) return;
@@ -1545,6 +1556,13 @@ class _TasksState extends State<_Tasks> {
                 child: Text(says.recentlyDeleted),
               ),
             ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: idle ? () => unawaited(connectPhone()) : null,
+              child: Text(says.connectPhone),
+            ),
+          ),
         ],
       ],
     );

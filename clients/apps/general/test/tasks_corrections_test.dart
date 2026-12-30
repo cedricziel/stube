@@ -1205,6 +1205,61 @@ void main() {
       .widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first)
       .value;
 
+  /// Taps the button below the tasks of a server that offers Tasks to a phone, or not.
+  Future<void> connect(
+    WidgetTester t, {
+    bool offered = true,
+    StubeLanguage language = StubeLanguage.english,
+    double textScale = 1,
+  }) async {
+    server.households.modules[homeId]!.single['protocols'] = [
+      if (offered) 'caldav',
+    ];
+    await open(t, language: language, textScale: textScale);
+    await tap(
+      t,
+      language == StubeLanguage.english ? 'Connect a phone' : 'Handy verbinden',
+    );
+  }
+
+  testWidgets('connects_a_phone_to_the_reminders', (t) async {
+    await connect(t);
+    expect(find.text('Connect a phone to Tasks'), findsOneWidget);
+    expect(find.textContaining('/dav/tasks/'), findsOneWidget);
+    await tap(t, 'iPhone');
+    expect(find.textContaining('Reminders and Reminders Accounts'), findsOne);
+    expect(find.textContaining('names they have in Stube'), findsOneWidget);
+    await tap(t, 'Mac');
+    expect(find.textContaining('Turn on Reminders'), findsOneWidget);
+    await tap(t, 'Android');
+    expect(find.textContaining('an app for tasks that works'), findsOneWidget);
+    // Its lists have names of their own.
+    expect(find.textContaining('Household'), findsNothing);
+
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  testWidgets('an_older_server_cannot_connect_a_phone', (t) async {
+    await connect(t, offered: false);
+    expect(find.textContaining('This server needs an update'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('connects_a_phone_in_${language.name}', (t) async {
+      await connect(t, language: language, textScale: scale);
+      for (final system in ['iPhone', 'Mac', 'Android']) {
+        await tap(t, system);
+        expectGerman(t, formal: language == StubeLanguage.germanFormal);
+      }
+    });
+  }
+
   testWidgets('a task result opens its list', (t) async {
     server.hits = [
       _hit('list', 'Trip', _trip),
