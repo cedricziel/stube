@@ -569,7 +569,7 @@ pub(super) async fn gained(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Stri
     };
     let can = match args["new_role"].as_str().or(args["role"].as_str()) {
         Some("viewer") => " can be seen",
-        _ => ", and recently deleted ones, can be seen and changed",
+        _ => " can be seen and changed",
     };
     let subject = args["subject"].as_str().unwrap_or_default();
     let later = if subject.starts_with("stube:core:household:") {

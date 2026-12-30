@@ -255,7 +255,7 @@ impl Store {
         id: Uuid,
         revision: i64,
     ) -> Result<Deletion, Problem> {
-        let deleted = deletions::delete(self, Kind::Chore, id, revision).await;
+        let deleted = deletions::delete(ctx, self, (Kind::Chore, id), revision).await;
         self.people(ctx, None).await?;
         deleted
     }

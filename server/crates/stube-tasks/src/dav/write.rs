@@ -221,7 +221,7 @@ pub(super) async fn remove(
     store.unchanged(&file, request).await?;
     let people = store.people(ctx, Some(folder.id)).await;
     people.map_err(status)?;
-    deletions::delete(store, file.kind, file.id, file.revision)
+    deletions::delete(ctx, store, (file.kind, file.id), file.revision)
         .await
         .map_err(status)?;
     search::sync(ctx, &mut store.tx, indexed(file.kind), file.id)

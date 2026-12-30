@@ -21,7 +21,9 @@ use parity::{Fixture, Reply};
 use people::{API, Person, setup, text};
 use phone::Phone;
 use serde_json::{Value, json};
+use std::time::Duration;
 use stube_sdk::db::sqlx;
+use tokio::time::{Instant, sleep};
 use ways::{add, asked, key, lists, member, shape, ways};
 
 const SHARES: &str = "/api/v1/shares";
@@ -267,6 +269,8 @@ async fn viewer_changes_nothing() {
             }
             // Of a list that is not deleted, nobody learns more here.
             "restore_list" => refused(&answers, NOT_FOUND, route),
+            // It was deleted before they could see the list.
+            _ if of == "deletion" => refused(&answers, NOT_FOUND, route),
             _ => refused(&answers, FORBIDDEN, route),
         }
     }
@@ -276,7 +280,7 @@ async fn viewer_changes_nothing() {
         ben.rest(&f, "GET", &recent, Value::Null).problem(),
         FORBIDDEN
     );
-    let tool = ben.tool(&f, "list_deletions", &json!({"list_id": club}));
+    let tool = ben.tool(&f, "list_deletions", &json!({"id": club}));
     assert_eq!(tool.tool_problem()["type"], FORBIDDEN, "{}", tool.text);
     let share = give(club, &account(&ben), "editor");
     let denied = f.rest(&ben.user, "POST", SHARES, Some(share));
@@ -320,20 +324,97 @@ async fn editor_changes_tasks_and_not_the_list() {
 
     let path = format!("/shopping/{}/checked", text(&things.item["id"]));
     ben.send(&f, "PUT", &path, json!({"checked": true, "revision": 0}));
-    // They see what was deleted there and bring it back.
-    let recent = format!("/lists/{}/deletions", text(club));
-    let recent = ben.send(&f, "GET", &recent, Value::Null);
-    assert_eq!(recent["items"][0]["id"], things.deletion, "{recent}");
-    let undo = format!("/deletions/{}/restore", text(&things.deletion));
-    ben.send(&f, "POST", &undo, json!({}));
     let text = ("Content-Type", "text/calendar; charset=utf-8");
     let new = format!("{}new.ics", folder(club));
     let headers = [text, ("If-None-Match", "*")];
     let made = phone(&f, &ben).await.send("PUT", &new, &headers, TODO);
     assert_eq!(made.status, 201, "{}", made.text);
     let found = anna.found(&f, club);
-    assert_eq!(found.len(), 4, "{found:?}");
+    assert_eq!(found.len(), 3, "{found:?}");
     assert!(found.iter().any(|task| task["checked"] == true));
+    f.stop().await;
+}
+
+/// The deletions of a list, which REST and MCP show alike, the newest first.
+fn deletions(f: &Fixture, who: &Person, list: &Value) -> Vec<Value> {
+    let path = format!("/lists/{}/deletions", text(list));
+    let page = who.send(f, "GET", &path, Value::Null);
+    let tool = who.tool(f, "list_deletions", &json!({"id": list}));
+    assert_eq!(tool.structured(), &page);
+    let items = page["items"].as_array().unwrap().iter();
+    items.map(|row| row["id"].clone()).collect()
+}
+
+fn delete(f: &Fixture, who: &Person, list: &Value, name: &str) -> Value {
+    let id = who.item(f, name, list)["id"].clone();
+    let path = format!("/shopping/{}?revision=0", text(&id));
+    who.send(f, "DELETE", &path, Value::Null)["deletion_id"].clone()
+}
+
+/// Brings it back over REST and MCP.
+fn undo(f: &Fixture, who: &Person, deletion: &Value) -> [Reply; 2] {
+    let path = format!("/deletions/{}/restore", text(deletion));
+    let tool = json!({"id": deletion, "idempotency_key": key()});
+    [
+        who.rest(f, "POST", &path, json!({})),
+        who.tool(f, "undo_delete", &tool),
+    ]
+}
+
+/// Sharing "Move house" does not show Anna's deleted "Gift for Ben" to Ben.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleted_before_the_share_stays_with_the_owner() {
+    let f = setup().await;
+    let (anna, ben, cleo) = (member(&f).await, member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let gift = delete(&f, &anna, &club, "Gift");
+    let share = let_in(&f, &anna, &club, &account(&ben), "editor");
+    assert_eq!(deletions(&f, &ben, &club), NONE);
+    refused(&undo(&f, &ben, &gift), NOT_FOUND, "undo");
+
+    // What is deleted afterwards is for everyone who can change the list then.
+    let rope = delete(&f, &anna, &club, "Rope");
+    let lamp = delete(&f, &ben, &club, "Lamp");
+    assert_eq!(deletions(&f, &ben, &club), [lamp.clone(), rope.clone()]);
+    let_in(&f, &anna, &club, &home(&f), "editor");
+    assert_eq!(deletions(&f, &cleo, &club), NONE);
+    refused(&undo(&f, &cleo, &rope), NOT_FOUND, "undo");
+    assert_eq!(deletions(&f, &ben, &club), [lamp.clone(), rope.clone()]);
+    let all = [lamp, rope.clone(), gift.clone()];
+    assert_eq!(deletions(&f, &anna, &club), all);
+    for back in undo(&f, &ben, &rope) {
+        assert_eq!(back.status, 200, "{}", back.text);
+    }
+    end(&f, &anna, &share);
+    let back = &undo(&f, &anna, &gift)[0];
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(deletions(&f, &anna, &club), all[..1]);
+    f.stop().await;
+}
+
+/// Whose access ended does not get back what was deleted before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn access_given_back_shows_no_older_deletion() {
+    let f = setup().await;
+    let (anna, ben, cleo) = (member(&f).await, member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let_in(&f, &anna, &club, &account(&cleo), "editor");
+    let share = let_in(&f, &anna, &club, &account(&ben), "editor");
+    let rope = delete(&f, &ben, &club, "Rope");
+    assert_eq!(deletions(&f, &ben, &club), [rope.clone()]);
+    end(&f, &anna, &share);
+    let_in(&f, &anna, &club, &account(&ben), "editor");
+    // The event of the share arrives a moment later.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while deletions(&f, &ben, &club) != NONE {
+        assert!(Instant::now() < deadline, "the old deletion stays");
+        sleep(Duration::from_millis(100)).await;
+    }
+    refused(&undo(&f, &ben, &rope), NOT_FOUND, "undo");
+    assert_eq!(deletions(&f, &cleo, &club), [rope.clone()]);
+    let lamp = delete(&f, &cleo, &club, "Lamp");
+    assert_eq!(deletions(&f, &ben, &club), [lamp.clone()]);
+    assert_eq!(deletions(&f, &anna, &club), [lamp, rope]);
     f.stop().await;
 }
 
@@ -463,8 +544,7 @@ async fn share_question_says_how_much_becomes_visible() {
     anna.item(&f, "Tent", &club);
     assert!(gained(&anna, &one, "viewer").starts_with("Its 1 task can be seen. Give"));
     anna.item(&f, "Rope", &club);
-    let said = "All 2 tasks, and recently deleted ones, can be seen and changed, also by people \
-                who join later. Give";
+    let said = "All 2 tasks can be seen and changed, also by people who join later. Give";
     assert!(gained(&anna, &all, "editor").starts_with(said));
     // Somebody else's says no more than one that does not exist.
     assert!(gained(&ben, &one, "viewer").starts_with("All its tasks can be seen. Give"));

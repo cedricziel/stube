@@ -75,7 +75,9 @@ SHALL rename, delete and restore it.
 `GET /api/tasks/v1/lists/{id}/deletions` and `tasks_list_deletions` SHALL show what was deleted
 from a list in the last 30 days, the newest first, to whoever can use that list. One deletion
 SHALL be one row with the names of up to three of its tasks, their number and the end of its
-30 days. Web and Hub SHALL offer to restore each row.
+30 days. Web and Hub SHALL offer to restore each row. In an added list only its owner and those
+who could see the list at that moment and since SHALL see a deletion. To others it SHALL be
+unknown.
 
 #### Scenario: Deleted on the phone
 
@@ -91,6 +93,17 @@ SHALL be one row with the names of up to three of its tasks, their number and th
 
 - **WHEN** a member asks for the deletions of a private or added list of someone else, or of a deleted list
 - **THEN** the answer is 404 `urn:stube:problem:not-found`, as for an unknown list
+
+#### Scenario: Deleted before the list was shared
+
+- **WHEN** the owner deletes "Gift" and then lets Ben change the list
+- **THEN** Ben does not see it under "Recently deleted", and restoring it answers 404 `urn:stube:problem:not-found`
+- **AND** what is deleted from then on, both see and can restore
+
+#### Scenario: Access that ended and was given back
+
+- **WHEN** Ben's share ends and the owner shares the list with Ben again
+- **THEN** Ben does not see what was deleted before
 
 #### Scenario: A moved task
 

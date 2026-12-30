@@ -170,6 +170,11 @@ impl Module for Tasks {
                 name: "action_receipts",
                 sql: include_str!("../migrations/0010_action_receipts.sql"),
             },
+            Migration {
+                version: 11,
+                name: "deletion_seen_by",
+                sql: include_str!("../migrations/0011_deletion_seen_by.sql"),
+            },
         ]
     }
 

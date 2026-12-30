@@ -169,6 +169,12 @@ impl Store {
         self.private == Some(list)
     }
 
+    /// Whether somebody else added it.
+    pub(crate) fn is_others(&self, list: Option<Uuid>) -> bool {
+        let row = self.added.iter().find(|row| Some(row.id) == list);
+        row.is_some_and(|row| row.owner != Some(self.caller.uuid()))
+    }
+
     pub(crate) fn is_added(&self, list: Uuid) -> bool {
         self.added.iter().any(|row| row.id == list)
     }
@@ -345,7 +351,8 @@ impl Store {
         Ok(Task { revision, list })
     }
 
-    /// Refuses a deletion with a task in a list that the caller may not use, or none left.
+    /// Refuses a deletion with a task in a list that the caller may not use, or none left. One
+    /// made before they could see the list is unknown to them.
     pub(crate) async fn deletion(&mut self, id: Uuid) -> Result<(), Problem> {
         let lists = self.lists_of(id).await?;
         if lists.is_empty() {
@@ -355,16 +362,24 @@ impl Store {
     }
 
     async fn lists_of(&mut self, deletion: Uuid) -> Result<Vec<Option<Uuid>>, Problem> {
-        sqlx::query_scalar(
-            "SELECT list_id FROM shopping_items WHERE deletion_id=$1
+        let found: Vec<(Option<Uuid>, bool)> = sqlx::query_as(
+            "SELECT list_id,coalesce($2=ANY(deletion_seen_by),false)
+             FROM shopping_items WHERE deletion_id=$1
                AND (deleted_at IS NULL OR deleted_at > now() - interval '30 days')
-             UNION SELECT list_id FROM chores WHERE deletion_id=$1
+             UNION SELECT list_id,coalesce($2=ANY(deletion_seen_by),false)
+             FROM chores WHERE deletion_id=$1
                AND (deleted_at IS NULL OR deleted_at > now() - interval '30 days')",
         )
         .bind(deletion)
+        .bind(self.caller)
         .fetch_all(self.tx.conn())
         .await
-        .map_err(failed)
+        .map_err(failed)?;
+        let unseen = |(list, seen): &(_, bool)| !seen && self.is_others(*list);
+        if found.iter().any(unseen) {
+            return Err(missing());
+        }
+        Ok(found.into_iter().map(|(list, _)| list).collect())
     }
 
     /// Returns the transaction for atomic reply storage and commit.

@@ -254,12 +254,13 @@ impl Write {
                 json!(deleted)
             }
             Self::Delete(Kind::Item, id, input) => {
-                let deleted = deletions::delete(store, Kind::Item, id, input.revision).await?;
+                let deleted =
+                    deletions::delete(ctx, store, (Kind::Item, id), input.revision).await?;
                 search::sync(ctx, &mut store.tx, Indexed::Item, id).await?;
                 json!(deleted)
             }
             Self::Clear(input) => {
-                let cleared = deletions::clear_completed(store, input.list_id).await?;
+                let cleared = deletions::clear_completed(ctx, store, input.list_id).await?;
                 search::sync_deletion(ctx, &mut store.tx, cleared.deletion_id).await?;
                 json!(cleared)
             }
