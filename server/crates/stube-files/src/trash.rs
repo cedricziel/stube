@@ -7,9 +7,11 @@ use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use http::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
 use stube_sdk::openapi::ToSchema;
 use stube_sdk::openapi::openapi::Response as ApiResponse;
 use stube_sdk::openapi::openapi::path::OperationBuilder;
@@ -27,7 +29,7 @@ use crate::items::NodeItem;
 use crate::names::Name;
 use crate::nodes::{allow, item_in, node_id, row, subtree_height};
 use crate::scan::problem_response;
-use crate::spaces::root_of;
+use crate::spaces::{home_space, root_of};
 use crate::tree::{
     AuthzView, Chain, Kind, OnConflict, Resolved, ViewCheck, global_id, resolve_name,
 };
@@ -251,6 +253,16 @@ pub async fn list(
     space: Uuid,
     page: &PageRequest,
 ) -> Result<Page<TrashItem>, Problem> {
+    list_for(ctx, principal, Some(space), page).await
+}
+
+/// [`list`] for a space, or the caller's own Home when `space` is omitted.
+pub(crate) async fn list_for(
+    ctx: &ModuleCtx,
+    principal: &stube_sdk::Principal,
+    space: Option<Uuid>,
+    page: &PageRequest,
+) -> Result<Page<TrashItem>, Problem> {
     if principal.kind() == stube_sdk::PrincipalKind::Link {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
@@ -259,6 +271,12 @@ pub async fn list(
     // opens its own, and holding two connections per request would exhaust the pool.
     let retention = crate::settings::retention_days_or_default(ctx, &scope).await;
     let mut tx = ctx.begin(&scope).await?;
+    let space = match space {
+        Some(space) => space,
+        None => home_space(ctx, &mut tx, principal)
+            .await?
+            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?,
+    };
     let page = list_in(ctx, &mut tx, principal, space, page, retention).await?;
     tx.commit().await?;
     Ok(page)
@@ -689,6 +707,101 @@ async fn restore_route(
     let request: RestoreNode = serde_json::from_slice(&body)
         .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
     Ok(Json(restore(&ctx, &principal, id, request).await?))
+}
+
+/// A trashed node as `files_list_trash` answers it.
+fn trash_item_schema() -> Value {
+    let mut item = crate::mcp::node_schema();
+    if let Some(required) = item["required"].as_array_mut() {
+        for field in [
+            "original_path",
+            "original_ancestor_ids",
+            "trashed_at",
+            "trashed_by",
+            "purge_at",
+        ] {
+            required.push(Value::from(field));
+        }
+    }
+    item["properties"]["original_path"] = json!({
+        "type": "string",
+        "description": "The visible path it was trashed from; `…/` where ancestors are invisible"
+    });
+    item["properties"]["original_ancestor_ids"] = json!({
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Visible folder ancestors of the original parent, root first, as global folder IDs; empty when the immediate parent is not visible"
+    });
+    item["properties"]["trashed_at"] =
+        json!({"type": "string", "description": "When it was trashed"});
+    item["properties"]["trashed_by"] = json!({
+        "type": ["string", "null"],
+        "description": "The account that trashed it"
+    });
+    item["properties"]["purge_at"] = json!({
+        "type": "string",
+        "description": "When the retention job may purge it"
+    });
+    item
+}
+
+pub(crate) fn tools() -> Result<[ToolSpec; 1], IncompleteTool> {
+    Ok([ToolSpec::builder(
+        "list_trash",
+        "Trash",
+        "Lists what is in a space's trash that the caller may view, newest first, with its original path, when and by whom it was trashed and when it may be purged. Give a space UUID from files_list, or omit space for your own Home, even when its only file is trashed. Pass next_cursor as cursor to continue.",
+    )
+    .input_schema(json!({
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+            "space": {"type": ["string", "null"], "description": "The space UUID from the space field of a Files item returned by files_list; omit to list your own Home"},
+            "cursor": {"type": "string"},
+            "limit": {"type": "integer", "description": "At most 200; 50 without it"}
+        }
+    }))
+    .output_schema(json!({
+        "type": "object",
+        "required": ["items", "next_cursor"],
+        "properties": {
+            "items": {"type": "array", "items": trash_item_schema()},
+            "next_cursor": {"type": ["string", "null"]}
+        }
+    }))
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", "/spaces/{id}/trash")
+    .build()?])
+}
+
+pub(crate) async fn call(
+    ctx: &ModuleCtx,
+    call: &dyn ToolCallCtx,
+    action: &str,
+    args: Value,
+) -> Result<Value, Problem> {
+    if action != "list_trash" {
+        return Err(Problem::core(CoreProblem::NotFound));
+    }
+    let space = match args.get("space") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .and_then(|raw| raw.parse::<Uuid>().ok())
+                .ok_or_else(|| {
+                    Problem::validation([FieldError::new("/space", "expected a space UUID")])
+                })?,
+        ),
+    };
+    let mut rest = args;
+    if let Some(fields) = rest.as_object_mut() {
+        fields.remove("space");
+    }
+    let page: PageRequest = serde_json::from_value(rest)
+        .map_err(|e| Problem::validation([FieldError::new("", e.to_string())]))?;
+    let page = list_for(ctx, call.principal(), space, &page).await?;
+    serde_json::to_value(page).map_err(|e| Problem::internal(&e))
 }
 
 /// One page of the trash: a `Page<TrashItem>` for the API document.

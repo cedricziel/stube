@@ -261,6 +261,9 @@ impl Module for Files {
         for route in trash::routes() {
             contributions.add(path_ids::describe(route));
         }
+        for tool in trash::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
         for route in purge::routes() {
             contributions.add(path_ids::describe(route));
         }
@@ -398,6 +401,7 @@ impl Module for Files {
                 "move_note" => note_move::call(module, ctx, args).await,
                 "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
+                "list_trash" => trash::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
         })
