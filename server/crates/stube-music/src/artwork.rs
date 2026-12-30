@@ -2054,7 +2054,7 @@ enum ImageError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::music_test_common as common;
     use image::GenericImageView as _;
@@ -2995,12 +2995,20 @@ mod tests {
     fn metadata_is_stripped() {
         let bytes = jpeg_with_orientation(1);
         let processed = process_image(&bytes).unwrap();
-        assert!(
-            processed.variants[0]
-                .1
-                .windows(4)
-                .all(|window| window != b"Exif")
-        );
+        for (size, jpeg) in processed.variants {
+            assert_eq!(metadata_segments(&jpeg), 0, "{size}");
+        }
+        assert_eq!(metadata_segments(&bytes), 1);
+    }
+
+    /// The APP1 to APP15 and comment segments of a JPEG: EXIF, XMP, IPTC and free text.
+    fn metadata_segments(jpeg: &[u8]) -> usize {
+        let (mut at, mut found) = (2, 0);
+        while jpeg[at + 1] != 0xda {
+            found += usize::from(matches!(jpeg[at + 1], 0xe1..=0xef | 0xfe));
+            at += 2 + usize::from(u16::from_be_bytes([jpeg[at + 2], jpeg[at + 3]]));
+        }
+        found
     }
 
     #[test]
@@ -3076,7 +3084,7 @@ mod tests {
 
     /// Where a file came from: from the household, or through one of two links.
     #[derive(Clone, Copy)]
-    enum Origin {
+    pub(crate) enum Origin {
         Home,
         Link(u128),
     }
@@ -3093,16 +3101,16 @@ mod tests {
     }
 
     /// A library whose pictures all have another width, so the width names the picture.
-    struct Library {
-        db: stube_db::testing::TestDb,
-        household: stube_sdk::HouseholdId,
+    pub(crate) struct Library {
+        pub(crate) db: stube_db::testing::TestDb,
+        pub(crate) household: stube_sdk::HouseholdId,
         space: Uuid,
-        files: common::Files,
-        world: common::World,
+        pub(crate) files: common::Files,
+        pub(crate) world: common::World,
     }
 
     impl Library {
-        async fn new() -> Self {
+        pub(crate) async fn new() -> Self {
             let db = common::migrated().await;
             let household = common::household(db.db(), "Artwork origins").await;
             let files = common::Files::default();
@@ -3117,7 +3125,13 @@ mod tests {
         }
 
         /// A track of `album` by `Band` in `folder`, with a front cover when `cover` has a width.
-        async fn track(&self, folder: &str, album: (&str, &str), from: Origin, cover: Option<u32>) {
+        pub(crate) async fn track(
+            &self,
+            folder: &str,
+            album: (&str, &str),
+            from: Origin,
+            cover: Option<u32>,
+        ) {
             let bytes = cover.map_or_else(test_wav, |width| flac_with_cover(&png(width, 1)));
             let file = self.files.managed(self.household, &bytes);
             let (title, year) = album;
@@ -3158,7 +3172,7 @@ mod tests {
             tx.commit().await.unwrap();
         }
 
-        async fn image(&self, folder: &str, name: &str, from: Origin, width: u32) {
+        pub(crate) async fn image(&self, folder: &str, name: &str, from: Origin, width: u32) {
             let bytes = png(width, 1);
             let file = self.files.managed(self.household, &bytes);
             let (role, priority) = classify_folder_image(name).unwrap();
@@ -3208,6 +3222,12 @@ mod tests {
             .unwrap();
             tx.commit().await.unwrap();
             (albums.into_iter().collect(), band)
+        }
+
+        /// Makes the pictures while no other test decodes one; the width of the one of `Band`.
+        pub(crate) async fn draw(&self) -> Option<i32> {
+            let _test_lock = IMAGE_SELECTION_TEST_LOCK.lock().await;
+            self.shown().await.1
         }
 
         async fn cover(&self) -> Option<i32> {

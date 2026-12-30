@@ -205,7 +205,7 @@ fn attachment(name: &str) -> Result<HeaderValue, Problem> {
 
 /// The headers that keep a stored file out of the shell's origin, as Files sends them, and
 /// revalidation on every use so that a revoked caller's cache asks again.
-fn safety(headers: &mut HeaderMap) {
+pub(crate) fn safety(headers: &mut HeaderMap) {
     headers.insert(
         HeaderName::from_static("x-content-type-options"),
         HeaderValue::from_static("nosniff"),
@@ -323,7 +323,7 @@ fn operation(operation_id: &str) -> stube_sdk::openapi::openapi::path::Operation
         .build()
 }
 
-fn binary() -> Schema {
+pub(crate) fn binary() -> Schema {
     Schema::Object(
         ObjectBuilder::new()
             .schema_type(Type::String)
