@@ -511,6 +511,7 @@
   function follow(read: string): void {
     forgetTicks();
     if (!entry || !canEdit || base?.text !== read) return;
+    let apart = false;
     const now: Ticks = new Ticks(
       ctx.api,
       title,
@@ -519,7 +520,9 @@
       {
         show: (next, other) => {
           // Text of one's own is not put over what somebody else wrote: its save finds that out.
-          if (other !== undefined && own) return;
+          // The version stays the one it was typed over, also when the ticks are saved after that.
+          if (other !== undefined && own) apart = true;
+          if (apart && own) return;
           base = next;
           if (other !== undefined) text = now.text;
           if (!gone) onsaved();
