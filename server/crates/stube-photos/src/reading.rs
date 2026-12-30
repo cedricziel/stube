@@ -1,0 +1,218 @@
+//! Reading photos so that they are found by what they show (photo-intelligence design D9).
+//!
+//! `photos.derive` leaves a row for each photo with a new preview, in its own transaction.
+//! `photos.ml-kick` looks for such rows every minute and starts `photos.ml-process`
+//! , which asks the photo worker about them. Without a worker nothing is read, and
+//! the rows wait.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use stube_sdk::db::sqlx;
+use stube_sdk::jobs::{
+    EnqueueRequest, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
+};
+use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
+use tokio::sync::OnceCell;
+use uuid::Uuid;
+
+use crate::PhotosConfig;
+use crate::extract::{permanent, retry};
+use crate::intelligence::{AssetRef, PhotoIntelligence, PhotosStore, Wants};
+use crate::ml::Worker;
+use crate::timeline::AssetKind;
+
+const KICK: &str = "photos.ml-kick";
+const PROCESS: &str = "photos.ml-process";
+
+/// The rows of `ml_asset_state` that can be read now; no claim of a running batch holds them.
+const DUE: &str = "s.clip_needed AND s.next_attempt_at <= now() \
+                   AND (s.claimed_until IS NULL OR s.claimed_until < now())";
+
+/// Reads photos through the photo worker that the configuration names.
+#[derive(Debug, Clone)]
+pub struct Reading {
+    store: PhotosStore,
+    worker: Arc<OnceCell<Option<Worker>>>,
+}
+
+impl Reading {
+    /// The implementation for [`crate::Photos::with_intelligence`].
+    #[must_use]
+    pub fn build(store: PhotosStore) -> Arc<dyn PhotoIntelligence> {
+        Arc::new(Self::new(store))
+    }
+
+    fn new(store: PhotosStore) -> Self {
+        Self {
+            store,
+            worker: Arc::default(),
+        }
+    }
+
+    fn ctx(&self) -> Result<&ModuleCtx, JobOutcome> {
+        self.store.ctx().map_err(|_| retry("not-ready"))
+    }
+
+    /// The configured worker; `None` when photos are not to be read.
+    async fn worker(&self) -> Result<Option<&Worker>, JobOutcome> {
+        let ctx = self.ctx()?;
+        let worker = self.worker.get_or_try_init(|| async {
+            let config: PhotosConfig = ctx.config().map_err(|e| ModuleError(e.to_string()))?;
+            Worker::from_config(&config)
+        });
+        match worker.await {
+            Ok(worker) => Ok(worker.as_ref()),
+            Err(error) => {
+                tracing::error!(%error, "the photo worker cannot be used");
+                Err(permanent("ml-config"))
+            }
+        }
+    }
+
+    /// Notes whether the household lets its photos be read, and starts the reading when
+    /// photos wait for it.
+    async fn kick(&self, job: &JobCtx) -> Result<(), JobOutcome> {
+        let ctx = self.ctx()?;
+        let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
+        let wants = crate::settings::wants(ctx, &scope).await;
+        let on = wants.map_err(|_| retry("settings"))?.embedding;
+        let has_worker = self.worker().await?.is_some();
+        let mut tx = ctx.begin(&scope).await.map_err(|_| database())?;
+        sqlx::query(
+            "INSERT INTO m_photos.ml_household_state AS h (household_id, semantic_on) \
+             VALUES ($1, $2) \
+             ON CONFLICT (household_id) DO UPDATE \
+               SET semantic_on = excluded.semantic_on, updated_at = now() \
+             WHERE h.semantic_on <> excluded.semantic_on",
+        )
+        .bind(tx.household())
+        .bind(on)
+        .execute(tx.conn())
+        .await
+        .map_err(|_| database())?;
+        if on && has_worker {
+            start_if_due(ctx, &mut tx).await?;
+        }
+        job.complete_in(&mut tx)
+            .await
+            .map_err(|_| retry("lease-lost"))?;
+        tx.commit().await.map_err(|_| database())
+    }
+}
+
+/// Queues `photos.ml-process` when a photo can be read now. One that already waits is enough.
+async fn start_if_due(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), JobOutcome> {
+    let due: bool = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT FROM m_photos.ml_asset_state s WHERE s.household_id = $1 AND {DUE})"
+    )))
+    .bind(tx.household())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|_| database())?;
+    if !due {
+        return Ok(());
+    }
+    let request = EnqueueRequest::typed(&Process {}).map_err(|_| permanent("payload"))?;
+    ctx.jobs()
+        .map_err(|_| retry("jobs-unavailable"))?
+        .enqueue(tx, request.dedup_key("process"))
+        .await
+        .map_err(|_| retry("ml-enqueue"))?;
+    Ok(())
+}
+
+fn database() -> JobOutcome {
+    retry("database")
+}
+
+impl PhotoIntelligence for Reading {
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(
+            JobKind::new(KICK, Arc::new(Kick(self.clone())))
+                .lease(Duration::from_secs(60))
+                .max_attempts(1),
+        );
+        contributions.add(RecurringJob::new(KICK, KICK, "* * * * *").per_household());
+        Ok(())
+    }
+
+    fn preview_ready<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        asset: AssetRef,
+        wants: Wants,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move {
+            if asset.kind != AssetKind::Photo {
+                return Ok(());
+            }
+            // A photo without a row is one the library's reading adds when the search is on.
+            let statement = if wants.embedding {
+                "INSERT INTO m_photos.ml_asset_state AS s (household_id, asset_id, asset_revision) \
+                 VALUES ($1, $2, $3) \
+                 ON CONFLICT (household_id, asset_id) DO UPDATE SET \
+                   asset_revision = excluded.asset_revision, clip_needed = true, \
+                   clip_failures = 0, last_error = NULL, from_library = false, \
+                   next_attempt_at = now(), claimed_until = NULL, claim_token = NULL \
+                 WHERE s.asset_revision <> excluded.asset_revision"
+            } else {
+                "DELETE FROM m_photos.ml_asset_state \
+                 WHERE household_id = $1 AND asset_id = $2 AND asset_revision <> $3"
+            };
+            sqlx::query(statement)
+                .bind(tx.household())
+                .bind(asset.id)
+                .bind(asset.revision)
+                .execute(tx.conn())
+                .await
+                .map_err(|error| Problem::internal(&error))?;
+            Ok(())
+        })
+    }
+
+    /// The vector and the row go with the photo by their foreign keys, its search document,
+    /// which holds the vector too, by this. No later submission can bring that back.
+    fn asset_deleted<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        asset: Uuid,
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move {
+            let id = GlobalId::from_parts(crate::MODULE_ID, "asset", asset)
+                .map_err(|error| Problem::internal(&error))?;
+            let search = self.store.ctx()?.search();
+            search
+                .map_err(|error| Problem::internal(&error))?
+                .remove(tx, &id, i64::MAX)
+                .await
+                .map_err(|error| Problem::internal(&error))
+        })
+    }
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct Process {}
+
+impl JobPayload for Process {
+    const KIND: &'static str = PROCESS;
+}
+
+struct Kick(Reading);
+
+impl JobHandler for Kick {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let reading = self.0.clone();
+        Box::pin(async move {
+            match reading.kick(&job).await {
+                Ok(()) => JobOutcome::Done,
+                Err(outcome) => outcome,
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

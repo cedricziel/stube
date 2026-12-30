@@ -90,7 +90,7 @@ impl PhotosStore {
         Self(context)
     }
 
-    fn ctx(&self) -> Result<&ModuleCtx, Problem> {
+    pub(crate) fn ctx(&self) -> Result<&ModuleCtx, Problem> {
         self.0
             .get()
             .ok_or_else(|| Problem::core(CoreProblem::Internal))

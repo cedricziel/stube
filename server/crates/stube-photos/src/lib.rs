@@ -48,6 +48,7 @@ mod pairing_plan;
 mod pairing_sweep;
 mod phone_backups;
 mod place;
+pub mod reading;
 mod resolver;
 mod search;
 pub mod settings;
