@@ -279,9 +279,28 @@ The system SHALL let principals with `manage` on their household and scope `core
 - **WHEN** a household member with role `member` calls `GET /api/v1/jobs/{id}` for a job of their household
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` because the member token lacks `core:admin`
 
+### Requirement: Household jobs are those that people asked for
+
+The household's job list and single-job routes SHALL cover only kinds that declare themselves visible to the household: work that a person starts as such. Every other kind is absent in every state, and a job of it answers like one that does not exist. The list does not tell others about private entries. A server administrator's list covers all kinds.
+
+#### Scenario: Work that people asked for is listed
+
+- **WHEN** a household admin lists jobs after somebody started a scan of the music library and somebody else saved a private note
+- **THEN** the scan is in the list and no job for the note is, in any state or with any filter
+
+#### Scenario: Job of a kind that is not visible
+
+- **WHEN** a household admin reads, retries or cancels a job of their household whose kind does not declare itself visible
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, the same as for an ID that does not exist
+
+#### Scenario: Server administrator sees every kind
+
+- **WHEN** a server administrator lists the jobs of a household and retries a dead one of a kind that the household does not see
+- **THEN** the job is in the list and the retry answers 200
+
 ### Requirement: Retry and cancel over REST
 
-The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job. Other transitions fail with 409. Both accept `Idempotency-Key`.
+The system SHALL let household admins retry a `dead` or `cancelled` job (attempts reset, state `scheduled` for immediate fair promotion) and cancel a `scheduled`, `pending` or `running` job. Other transitions fail with 409. A retry keeps the job's ID and kind. Both accept `Idempotency-Key`.
 
 #### Scenario: Retry dead job
 

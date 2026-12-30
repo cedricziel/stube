@@ -162,6 +162,7 @@ fn api(db: &stube_db::Db, tokens: Tokens) -> Router {
     let handle = stube::household_modules::ApiHandle::default();
     let jobs_handle = stube::household_jobs::InstanceApiHandle::default();
     jobs_handle.set(db.clone());
+    jobs_handle.show_kinds(["files.thumbnail"]);
     let mut registry = Registry::default();
     registry.provide(stube_sdk::Capability::Db);
     registry.provide(stube_sdk::Capability::Authz);

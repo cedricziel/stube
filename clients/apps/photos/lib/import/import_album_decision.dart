@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/import_words.dart';
+import '../texts/share_words.dart';
 import 'album_guard.dart';
 import 'album_picker.dart';
 import 'destination_rules.dart';
@@ -46,31 +48,32 @@ Future<AlbumListing?> askAddAnyway(
     working?.call(false);
   }
   if (!context.mounted) return null;
+  final says = ImportWords.of(context);
   final chosen = offer?.choose(hold.albumId);
   if (chosen == null) {
     return _unavailable(context, switch (offer?.listState) {
-      AlbumListState.listed =>
-        "This album isn't available any more. Choose another album or skip "
-            'the album.',
-      AlbumListState.denied => "Albums can't be listed for this account.",
-      _ => "Albums can't be listed right now.",
+      AlbumListState.listed => says.albumGone,
+      AlbumListState.denied => ShareWords.of(context).albumsDenied,
+      _ => ShareWords.of(context).albumsUnavailable,
     });
   }
   return showDialog<AlbumListing>(
     context: context,
     builder: (dialog) => AlertDialog(
-      title: Text('Add to ${chosen.listing.name ?? 'this album'} anyway?'),
-      content: AudienceMessage(offer: offer!, destination: chosen),
+      title: Text(says.addAnywayTitle(chosen.listing.name)),
+      content: StubeTranslated(
+        child: AudienceMessage(offer: offer!, destination: chosen),
+      ),
       actions: <Widget>[
         TextButton(
           style: touchTarget(),
           onPressed: () => Navigator.of(dialog).pop(),
-          child: const Text('Cancel'),
+          child: Text(says.cancel),
         ),
         TextButton(
           style: touchTarget(),
           onPressed: () => Navigator.of(dialog).pop(chosen.listing),
-          child: const Text('Add anyway'),
+          child: Text(says.addAnyway),
         ),
       ],
     ),
@@ -86,7 +89,7 @@ Future<AlbumListing?> _unavailable(BuildContext context, String words) =>
           TextButton(
             style: touchTarget(),
             onPressed: () => Navigator.of(dialog).pop(),
-            child: const Text('Close'),
+            child: Text(ImportWords.of(context).close),
           ),
         ],
       ),
@@ -100,7 +103,9 @@ Future<AlbumListing?> askAnotherAlbum(
   AlbumHold hold,
 ) => showDialog<AlbumListing>(
   context: context,
-  builder: (dialog) => _AnotherAlbum(source: source, failed: hold.albumId),
+  builder: (dialog) => StubeTranslated(
+    child: _AnotherAlbum(source: source, failed: hold.albumId),
+  ),
 );
 
 class _AnotherAlbum extends StatefulWidget {
@@ -143,15 +148,16 @@ class _AnotherAlbumState extends State<_AnotherAlbum> {
   Widget build(BuildContext context) {
     final chosen = _chosen;
     final offer = _offer;
+    final says = ImportWords.of(context);
     final noOther =
         offer != null &&
         offer.listState == AlbumListState.listed &&
         offer.albums.every((a) => a.id == widget.failed);
     return AlertDialog(
-      title: const Text('Choose another album'),
+      title: Text(says.anotherAlbum),
       content: SingleChildScrollView(
         child: noOther
-            ? const Text('There is no other album to add to.')
+            ? Text(says.noOtherAlbum)
             : AlbumPicker(
                 offer: _offer,
                 broken: _broken,
@@ -169,14 +175,14 @@ class _AnotherAlbumState extends State<_AnotherAlbum> {
         TextButton(
           style: touchTarget(),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: Text(says.cancel),
         ),
         TextButton(
           style: touchTarget(),
           onPressed: chosen is AlbumDestination && _acknowledged
               ? () => Navigator.of(context).pop(chosen.listing)
               : null,
-          child: const Text('Use this album'),
+          child: Text(says.useAlbum),
         ),
       ],
     );
@@ -185,24 +191,22 @@ class _AnotherAlbumState extends State<_AnotherAlbum> {
 
 /// "Skip the album": asks once, and says the photos stay in the library.
 Future<bool> askSkipAlbum(BuildContext context) async {
+  final says = ImportWords.of(context);
   final sure = await showDialog<bool>(
     context: context,
     builder: (dialog) => AlertDialog(
-      title: const Text('Skip the album?'),
-      content: const Text(
-        'The photos stay in your library. Photos of this share that are '
-        'already in the album stay there; the others are not added to an album.',
-      ),
+      title: Text(says.skipAlbumTitle),
+      content: Text(says.skipAlbumNote),
       actions: <Widget>[
         TextButton(
           style: touchTarget(),
           onPressed: () => Navigator.of(dialog).pop(false),
-          child: const Text('Cancel'),
+          child: Text(says.cancel),
         ),
         TextButton(
           style: touchTarget(),
           onPressed: () => Navigator.of(dialog).pop(true),
-          child: const Text('Skip the album'),
+          child: Text(says.skipAlbum),
         ),
       ],
     ),

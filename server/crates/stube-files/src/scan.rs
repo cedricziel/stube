@@ -307,7 +307,7 @@ type MountRow = (
 /// The answer of an accepted rescan.
 #[derive(Debug, Serialize, stube_sdk::openapi::ToSchema)]
 pub struct RescanAccepted {
-    /// The scan job the attachment runs.
+    /// The scan job the attachment runs. It cannot be looked up; the mount shows the state.
     pub job: String,
 }
 

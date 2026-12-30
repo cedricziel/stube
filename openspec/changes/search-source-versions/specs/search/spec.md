@@ -40,6 +40,30 @@ A search source SHALL declare the version of its documents. When a household has
 - **WHEN** one household's documents are rebuilt
 - **THEN** another household's index, records and runs are untouched
 
+### Requirement: Runs of the core are its own work
+
+The end of a run that a person started SHALL publish `dev.stube.core.reindex.completed` with the run and its type. The core SHALL NOT announce the runs it starts itself, and SHALL answer a request for the state of one as for a run that does not exist. A person SHALL be able to start a run while one of the core is active for the same scope; only another active run that a person started is a conflict.
+
+#### Scenario: A run that the core starts
+
+- **WHEN** the core rebuilds the types of a household whose contacts and events are private
+- **THEN** no event exists, the activity and search answers of a member who manages the household stay the same, and `GET /api/v1/search/reindex/{id}` answers 404 `urn:stube:problem:not-found` for its runs
+
+#### Scenario: A run that a manager starts
+
+- **WHEN** a manager starts a run of one type and it ends
+- **THEN** one event names the run and the type, and its state is `completed`
+
+#### Scenario: Side by side
+
+- **WHEN** a manager starts a run of a type while the core rebuilds that type
+- **THEN** both runs complete and the current documents are found, and a second run that a person starts for the type meanwhile is refused with `reindex-in-progress`
+
+#### Scenario: A run from before the update
+
+- **WHEN** a person's run was queued by a server that had one kind of job for all runs
+- **THEN** it completes, and it is failed only when its job ended
+
 ### Requirement: A rebuild that gave up starts again, later each time
 
 When a run the core started for a version bump failed, or its job ended without finishing it, the core SHALL start the rebuild again once an hour has passed since it failed, doubling the wait for each failure in a row up to a day. A run a manager started SHALL be left to the manager, and runs of two types that finish together SHALL both complete.
