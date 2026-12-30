@@ -5978,6 +5978,7 @@ dependencies = [
  "serde",
  "serde_json",
  "stube-sdk",
+ "stube-web-embed",
  "stube-zip-stream",
  "uuid",
 ]
