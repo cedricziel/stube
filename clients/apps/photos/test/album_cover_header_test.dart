@@ -13,6 +13,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
+import 'support/app_fixture.dart' show settleOrFail;
 import 'support/bundled_font.dart';
 import 'support/jpeg_fixtures.dart';
 
@@ -315,10 +316,13 @@ void main() {
       coverRefused: true,
       signedOut: signedOut,
     );
-    // Refreshing the session takes several turns of real file access.
-    for (var i = 0; i < 10 && signedOut.isEmpty; i++) {
-      await settle(tester);
-    }
+    // Refreshing the session takes real file access, so the number of turns it
+    // needs depends on the disk: wait for the sign-out itself.
+    await settleOrFail(
+      tester,
+      done: () => signedOut.isNotEmpty,
+      what: 'the sign-out',
+    );
     expect(signedOut, contains('stube:identity:account:alex'));
   });
 
