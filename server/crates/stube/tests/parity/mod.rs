@@ -1372,17 +1372,25 @@ impl stube_sdk::Module for SearchNotesWithStoppedWorker {
         &self,
         contributions: &mut stube_sdk::Contributions,
     ) -> Result<(), stube_sdk::ModuleError> {
-        use stube_sdk::search::{QueryEmbedder, SearchSource};
-
-        let embedder: Box<dyn QueryEmbedder> = Box::new(StoppedWorker);
-        contributions
-            .add(SearchSource::new("notes/note", Arc::new(EmptyNotes)).space(embedder.space()));
-        contributions.add(note_type(false));
-        let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
-        contributions.add(resolver);
-        contributions.add(embedder);
+        contribute_notes_with_vectors(contributions, Box::new(StoppedWorker));
         Ok(())
     }
+}
+
+/// [`SearchNotes`] whose notes have vectors in the space of `embedder`. The source declares
+/// the space, as a module must before it can index a vector.
+pub fn contribute_notes_with_vectors(
+    contributions: &mut stube_sdk::Contributions,
+    embedder: Box<dyn stube_sdk::search::QueryEmbedder>,
+) {
+    use stube_sdk::search::SearchSource;
+
+    contributions.add(note_type(false));
+    contributions
+        .add(SearchSource::new("notes/note", Arc::new(EmptyNotes)).space(embedder.space()));
+    let resolver: Box<dyn stube_sdk::ObjectResolver> = Box::new(NoteResolver);
+    contributions.add(resolver);
+    contributions.add(embedder);
 }
 
 struct StoppedWorker;
