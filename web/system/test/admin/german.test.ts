@@ -7,7 +7,7 @@ import { adminTexts, loadAdminTexts } from "../../src/texts/admin/index.ts";
 import { loadTexts } from "../../src/texts/index.ts";
 import { axeViolations } from "../axe.ts";
 import { sayingDu } from "../german.ts";
-import { json, members, openAdmin, problem, storage } from "./fixtures.ts";
+import { members, openAdmin, problem, storage } from "./fixtures.ts";
 
 let handle: MountHandle | undefined;
 afterEach(async () => {
@@ -56,16 +56,16 @@ describe("Admin in German", () => {
   it("follows a person who chose Sie", async () => {
     await openGerman(
       {
-        route: "/overview",
+        route: "/invitations",
         session: { role: "owner" },
-        api: {
-          "GET /api/v1/household": json({ id: "h", name: "Zuhause" }),
-        },
+        api: { "GET /api/v1/household/invitations": { items: [] } },
       },
       "de-x-formal",
     );
     expect(
-      await screen.findByText("Ihre Rolle: Haushaltsleitung"),
+      await screen.findByText(
+        "Laden Sie jemanden mit einem Link in diesen Haushalt ein.",
+      ),
     ).toBeTruthy();
   });
 

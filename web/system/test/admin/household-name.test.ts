@@ -80,7 +80,7 @@ describe("Admin: the household's name, on Members", () => {
     expect(await screen.findByText("Too long")).toBeTruthy();
   });
 
-  it("sits_above_the_list_with_your_role", async () => {
+  it("sits_below_the_people_in_its_own_card", async () => {
     openAdmin({
       route: "/members",
       api: {
@@ -92,9 +92,42 @@ describe("Admin: the household's name, on Members", () => {
     const person = await screen.findByText("Grace Hopper");
 
     expect(name.compareDocumentPosition(person)).toBe(
-      Node.DOCUMENT_POSITION_FOLLOWING,
+      Node.DOCUMENT_POSITION_PRECEDING,
     );
-    expect(screen.getByText(/^Your role:/)).toBeTruthy();
+    expect(name.closest(".card")).not.toBe(person.closest(".card"));
+    expect(person.closest(".card")).not.toBeNull();
+    // The list already says the person's own role.
+    expect(screen.queryByText(/^Your role:/)).toBeNull();
+  });
+
+  it("save_shows_only_while_the_name_differs", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/members",
+      api: {
+        "GET /api/v1/household/members": members,
+        "GET /api/v1/household": json(household, 200, { etag: '"3"' }),
+        "PATCH /api/v1/household": json({ ...household, name: "Homes" }, 200, {
+          etag: '"4"',
+        }),
+      },
+    });
+    const name = await screen.findByRole("textbox", { name: "Household name" });
+    const save = () => screen.queryByRole("button", { name: "Save" });
+    expect(save()).toBeNull();
+
+    await user.type(name, "s");
+    expect(save()).not.toBeNull();
+    await user.type(name, "{Backspace}");
+    expect(save()).toBeNull();
+
+    await user.type(name, "s");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => {
+      expect(save()).toBeNull();
+    });
+    // The button is gone; focus stays with the name.
+    expect(document.activeElement).toBe(name);
   });
 
   it("axe_clean", async () => {

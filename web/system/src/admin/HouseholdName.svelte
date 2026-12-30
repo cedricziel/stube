@@ -3,7 +3,6 @@
   import { Button, TextField } from "@stube/ui";
   import { apiClient, asProblem, formMessage } from "../api.ts";
   import Loaded from "../Loaded.svelte";
-  import { roleName } from "./roles.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
   const t = adminTexts();
@@ -14,7 +13,7 @@
   }: { ctx: ModuleContext; onrenamed: (name: string) => void } = $props();
 
   let etag = "";
-  let saved = "";
+  let saved = $state("");
   let name = $state("");
   let problem: ProblemError | null = $state(null);
   let saving = $state(false);
@@ -34,6 +33,7 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    const form = event.currentTarget as HTMLFormElement;
     if (saving || name === saved) return;
     saving = true;
     problem = null;
@@ -48,6 +48,9 @@
       if (name === sent) name = reply.data.name;
       saved = reply.data.name;
       etag = reply.response.headers.get("ETag") ?? "";
+      // The button goes away with the difference; keep the focus it had.
+      if (name === saved && form.contains(document.activeElement))
+        form.querySelector("input")?.focus();
       ctx.toast(t.overview.renamed);
       onrenamed(saved);
     } catch (error) {
@@ -61,7 +64,7 @@
 </script>
 
 <Loaded {load}>
-  <form class="form" onsubmit={save}>
+  <form class="card form" onsubmit={save}>
     <TextField
       label={t.overview.name}
       bind:value={name}
@@ -69,17 +72,16 @@
       {problem}
       required
     />
-    <p class="type-meta muted">
-      {t.overview.yourRole(roleName(ctx.session.role, t.roles))}
-    </p>
     {#if general}
       <p class="error" role="alert">{general}</p>
     {/if}
-    <div>
-      <Button type="submit" variant="primary" loading={saving}>
-        {t.common.save}
-      </Button>
-    </div>
+    {#if saving || name !== saved}
+      <div>
+        <Button type="submit" variant="primary" loading={saving}>
+          {t.common.save}
+        </Button>
+      </div>
+    {/if}
   </form>
 </Loaded>
 
@@ -87,16 +89,10 @@
   .form {
     display: grid;
     gap: var(--space-4);
-    max-inline-size: 28rem;
-    margin-block-end: var(--space-6);
   }
 
   p {
     margin: 0;
-  }
-
-  .muted {
-    color: var(--ink-muted);
   }
 
   .error {

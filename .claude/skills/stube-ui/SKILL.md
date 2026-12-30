@@ -91,6 +91,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.         |
+| `Initial`     | A person's initial in a round tile beside their name. Decoration only; the name carries the meaning.              |
 | `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name and the tooltip; `tip` is for a tooltip that says more or less than the label. `caption` names it under the icon on a touch bar; `label` must contain it. |
 | `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
 | `Switch`      | An on/off setting that applies at once.                                                                            |
