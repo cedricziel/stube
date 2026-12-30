@@ -863,6 +863,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _selectDestination(String next) {
+    _clearFailedPrivatePendingPath(next);
     _refreshOnEntry(next);
     if (next != _open) _tabChoices++;
     setState(() => _open = next);
@@ -871,6 +872,29 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       // What was seen in Photos since is gone from the card.
       _countPhotos(throttled: false);
       if (_modules.value case final modules?) _refreshDynamicApps(modules);
+    }
+  }
+
+  /// An explicit ordinary choice of a native module replaces a failed private app route with the
+  /// module root. A ready page and a static deep link keep theirs.
+  void _clearFailedPrivatePendingPath(String id) {
+    final mount = _nativeMounts[id];
+    if (mount == null ||
+        mount.retired ||
+        !isDynamicAppPath(mount.pendingPath)) {
+      return;
+    }
+    switch (mount.phase) {
+      case NativeMountPhase.idle:
+      case NativeMountPhase.preparing:
+      case NativeMountPhase.ready:
+        return;
+      case NativeMountPhase.browser:
+      case NativeMountPhase.unavailable:
+      case NativeMountPhase.denied:
+      case NativeMountPhase.signInAgain:
+      case NativeMountPhase.mismatch:
+        mount.openRoute('');
     }
   }
 
@@ -2032,21 +2056,29 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (_switching != null || _signingOut) return;
     _dropDynamicApps();
     final generation = ++_generation;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        !_ended &&
+        !_signingOut &&
+        _switching == null &&
+        identical(widget.session, session) &&
+        generation == _generation;
     final client = HouseholdModulesClient(
-      session: widget.session,
+      session: session,
       httpClient: widget.httpClient,
-      isCurrent: () => mounted && generation == _generation,
+      isCurrent: current,
       onAuthenticationFailure: _endSession,
     );
     List<ModuleItem> found;
     try {
       found = withApps(await client.listModules());
     } on StubeProblem catch (problem) {
-      if (!mounted || generation != _generation) return;
+      if (!current()) return;
       _failed(problem);
       return;
     } on Object {
-      if (!mounted || generation != _generation) return;
+      if (!current()) return;
       _failed(
         const StubeProblem(
           type: 'urn:stube:problem:unavailable',
@@ -2061,7 +2093,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         _resumePendingCheck();
       }
     }
-    if (!mounted || generation != _generation) return;
+    if (!current()) return;
     _modulesFresh = true;
     _loaded(found);
   }
@@ -2073,6 +2105,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// leave the switching screen in place until the exchange settles.
   Future<HouseholdSwitch> _switchHousehold(MyHousehold target) async {
     if (_switching != null) return HouseholdSwitch.failed;
+    final session = widget.session;
     _stopChecks(keepPending: true);
     _dropAccountWork();
     _generation++;
@@ -2080,7 +2113,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     setState(() => _switching = target);
     HouseholdSwitch outcome;
     try {
-      outcome = await widget.session.tokens.switchHousehold(target.id);
+      outcome = await session.tokens.switchHousehold(target.id);
     } on Object {
       outcome = HouseholdSwitch.failed;
     }
@@ -2129,8 +2162,24 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       }
     }
     _resumePendingCheck();
-    // Resume any missed foreground refresh against the household that is active now.
-    if (outcome == HouseholdSwitch.switched || _refreshPending.value) {
+    // A switch that failed left this household active, but its freshness and launcher entries
+    // were dropped for the attempt. Re-read the list for the session that is still valid so its
+    // dynamic apps return; a pending foreground refresh is the same one read.
+    final household = widget.session.tokens.household;
+    final refresh =
+        outcome == HouseholdSwitch.switched ||
+        outcome == HouseholdSwitch.failed ||
+        _refreshPending.value;
+    if (refresh &&
+        mounted &&
+        !_ended &&
+        !_signingOut &&
+        _switching == null &&
+        identical(widget.session, session) &&
+        !widget.session.tokens.serverConfirmedRevocation &&
+        household != null &&
+        widget.session.tokens.accessToken != null &&
+        _isCurrentHousehold(household)) {
       unawaited(_refresh());
     }
     return outcome;
