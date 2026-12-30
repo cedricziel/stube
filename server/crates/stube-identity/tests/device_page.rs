@@ -3,10 +3,12 @@
 pub mod common;
 
 use common::device::{Codes, Tv, poll};
-use common::oauth::{Answer, Browser, claims};
-use http::StatusCode;
+use common::oauth::{Answer, Browser, claims, refresh};
+use http::{Method, StatusCode};
 use stube_identity::accounts::Accounts;
 use stube_identity::oauth::clients::TV_CLIENT_ID as TV;
+use stube_identity::tokens::verify::Resource;
+use stube_sdk::Role;
 use time::Duration;
 
 const QUESTION: &str = "Is this the code on your TV?";
@@ -286,4 +288,35 @@ async fn the_page_speaks_german() {
     ] {
         assert!(page.body.contains(said), "{said}: {}", page.body);
     }
+}
+
+#[tokio::test]
+async fn signing_the_tv_out_ends_its_access() {
+    let tv = Tv::new().await;
+    let codes = tv.start().await;
+    let browser = tv.browser().await;
+    let page = enter(&browser, &codes.user).await;
+    decide(&browser, &page, "allow", &tv.household.to_string()).await;
+    let answer = poll(&tv.router, TV, &codes.device).await;
+    let verifier = tv.fx.token_verifier(Resource::Api);
+    let access = answer.str("access_token");
+    assert!(verifier.verify(&access).await.is_ok());
+
+    let api = tv.fx.api().await;
+    let home = Some((tv.household, Role::Member));
+    let person = tv
+        .fx
+        .principal(tv.account, home, &["core:read", "core:write"]);
+    let listed = api.get(&person, "/me/sessions").await;
+    let items = listed.body["items"].as_array().unwrap();
+    let shown = items.iter().find(|item| item["client_id"] == TV).unwrap();
+    assert_eq!(shown["client"], "Stube TV");
+    assert_eq!(shown["household"], "Home");
+    let path = format!("/me/sessions/{}", shown["id"].as_str().unwrap());
+    let ended = api.send(&person, Method::DELETE, &path, None, &[]).await;
+    assert_eq!(ended.status, StatusCode::NO_CONTENT, "{}", ended.text);
+
+    assert!(verifier.verify(&access).await.is_err());
+    let again = refresh(&tv.router, TV, &answer.str("refresh_token")).await;
+    assert_eq!(again.error(), Some("invalid_grant"));
 }
