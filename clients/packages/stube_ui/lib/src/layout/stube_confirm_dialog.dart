@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/tokens.dart';
+import 'stube_action_page.dart';
 
 /// A question before something happens: a title, a few words, Cancel and the action.
 ///
 /// The words are in the normal body weight and keep their side padding at large text, where
-/// `AlertDialog` on its own would shrink it to almost nothing. The dialog scrolls.
+/// `AlertDialog` on its own would shrink it to almost nothing. The dialog scrolls; at large text
+/// the buttons scroll with the words instead of staying below them.
 class StubeConfirmDialog extends StatelessWidget {
   /// Creates the question.
   const StubeConfirmDialog({
@@ -40,11 +42,20 @@ class StubeConfirmDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
+    final large = stubeLargeText(context);
+    final actions = <Widget>[
+      TextButton(onPressed: onCancel, child: Text(cancelLabel)),
+      FilledButton(onPressed: onConfirm, child: Text(confirmLabel)),
+    ];
+    final words = DefaultTextStyle(
+      style: theme.textTheme.bodyLarge!,
+      child: body,
+    );
     // Padding inside the title and content is not scaled away with the text.
     return AlertDialog(
       scrollable: true,
       // At large text the screen's margin goes to the words, so a long word is not broken.
-      insetPadding: MediaQuery.textScalerOf(context).scale(1) >= 1.5
+      insetPadding: large
           ? EdgeInsets.symmetric(
               horizontal: tokens.space4,
               vertical: tokens.space6,
@@ -67,12 +78,16 @@ class StubeConfirmDialog extends StatelessWidget {
           tokens.space6,
           tokens.space4,
         ),
-        child: DefaultTextStyle(style: theme.textTheme.bodyLarge!, child: body),
+        child: large
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: tokens.space2,
+                children: <Widget>[words, ...actions.reversed],
+              )
+            : words,
       ),
-      actions: <Widget>[
-        TextButton(onPressed: onCancel, child: Text(cancelLabel)),
-        FilledButton(onPressed: onConfirm, child: Text(confirmLabel)),
-      ],
+      actions: large ? null : actions,
     );
   }
 }

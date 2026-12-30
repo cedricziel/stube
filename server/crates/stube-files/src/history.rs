@@ -182,13 +182,14 @@ pub(crate) async fn lock_for_purge(
 }
 
 /// Locks, once and in one order, the permissions and contents that [`follow_rename`] changes
-/// when `incoming` replaces `replaced`.
+/// when `incoming` replaces `replaced`, and `arriving`, read from a disk for the copy.
 pub(crate) async fn lock_for_handover(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
     replaced: Uuid,
     incoming: Uuid,
+    arriving: Option<BlobHash>,
 ) -> Result<(), Problem> {
     lock_permissions(ctx, tx, principal).await?;
     let held = sqlx::query_scalar(
@@ -201,7 +202,7 @@ pub(crate) async fn lock_for_handover(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    lock(ctx, tx, held, None).await
+    lock(ctx, tx, held, arriving).await
 }
 
 /// Holds the household's permissions through the commit: even an empty change locks them.
@@ -399,7 +400,7 @@ pub(crate) async fn follow_rename(
     let note = ObjectRef::new("files/file", replaced);
     let authz = ctx.authz()?;
     // With the permissions held, no grant lands between this comparison and the handover.
-    lock_for_handover(ctx, tx, principal, replaced, incoming).await?;
+    lock_for_handover(ctx, tx, principal, replaced, incoming, None).await?;
     let editors = authz.list_subjects(tx, &note, "edit").await?;
     let arriving = authz
         .list_subjects(tx, &ObjectRef::new("files/file", incoming), "edit")

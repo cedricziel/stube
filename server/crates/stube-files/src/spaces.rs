@@ -730,6 +730,26 @@ pub(crate) async fn home_root(
     Ok(row.map(|(root,)| root))
 }
 
+/// The caller's own Home space, created on first use; `None` for principals that get no home.
+pub(crate) async fn home_space(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<Option<Uuid>, Problem> {
+    let Some(root) = home_root(ctx, tx, principal).await? else {
+        return Ok(None);
+    };
+    let row: Option<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM m_files.spaces \
+         WHERE household_id = core.current_household() AND kind = 'home' AND root_id = $1",
+    )
+    .bind(root)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(row.map(|(id,)| id))
+}
+
 /// The root of space `id` in the transaction's household.
 pub(crate) async fn root_of(tx: &mut HouseholdTx, id: Uuid) -> Result<Uuid, Problem> {
     let row: Option<(Uuid,)> = sqlx::query_as(

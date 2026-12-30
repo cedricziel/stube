@@ -1,6 +1,6 @@
 //! `CardDAV`: the address books as collections of files, with conditional transfers.
 
-use crate::{Books, Card, MAX_CARD_BYTES, Place};
+use crate::{Books, Card, MAX_CARD_BYTES, Place, books::ContactBookKind};
 use axum::{
     Extension,
     body::{Body, to_bytes},
@@ -15,6 +15,8 @@ use http::{
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
 use uuid::Uuid;
 
+const HOME: &str = "/dav/contacts/";
+const ME: &str = "/dav/contacts/me/";
 const HOUSEHOLD: &str = "/dav/contacts/household/";
 /// Everyone's own book has this address. Whose it is depends on who asks.
 const PRIVATE: &str = "/dav/contacts/private/";
@@ -22,35 +24,52 @@ const VCARD: &str = "text/vcard; charset=utf-8";
 
 pub(super) fn routes() -> Vec<ProtocolSpec> {
     vec![
-        ProtocolSpec::new("/dav/contacts/", any(handle)),
+        ProtocolSpec::new(HOME, any(handle)),
         ProtocolSpec::new("/dav/contacts/{*path}", any(handle)),
     ]
 }
 
 /// An address book that the caller may use, at its address.
-#[derive(Clone, Copy)]
 struct Folder {
     place: Place,
-    path: &'static str,
+    path: String,
 }
 
 impl Folder {
-    /// The book that `path` is in. `None` for the pages above the books.
-    fn of(books: &Books, path: &str) -> Result<Option<Self>, Status> {
-        let (path, place) = if path.starts_with(HOUSEHOLD) {
-            (HOUSEHOLD, books.shared)
-        } else if path.starts_with(PRIVATE) {
-            (PRIVATE, books.private)
-        } else {
-            return Ok(None);
+    fn new(place: Place) -> Self {
+        let path = match place.kind() {
+            ContactBookKind::Shared => HOUSEHOLD.to_owned(),
+            ContactBookKind::Private => PRIVATE.to_owned(),
+            ContactBookKind::Added => format!("{HOME}{}/", place.id()),
         };
-        let place = place.ok_or(Status::FORBIDDEN)?;
-        Ok(Some(Self { place, path }))
+        Self { place, path }
+    }
+
+    /// The book that `path` is in. `None` for the pages above the books. An added book that the
+    /// caller cannot use is missing, as if it had never been there.
+    fn of(books: &Books, path: &str) -> Result<Option<Self>, Status> {
+        let place = if path.starts_with(HOUSEHOLD) {
+            books.shared.ok_or(Status::FORBIDDEN)?
+        } else if path.starts_with(PRIVATE) {
+            books.private.ok_or(Status::FORBIDDEN)?
+        } else if matches!(path, HOME | ME) {
+            return Ok(None);
+        } else {
+            let inside = path
+                .strip_prefix(HOME)
+                .and_then(|path| path.split_once('/'));
+            let (id, _) = inside.ok_or(Status::NOT_FOUND)?;
+            let added = |place: &Place| place.kind() == ContactBookKind::Added;
+            let place = books.numbered(id).ok().filter(added);
+            place.ok_or(Status::NOT_FOUND)?
+        };
+        Ok(Some(Self::new(place)))
     }
 
     /// The name of a contact in this book.
-    fn name(self, path: &str) -> Option<&str> {
-        path.strip_prefix(self.path).filter(|name| is_name(name))
+    fn name<'a>(&self, path: &'a str) -> Option<&'a str> {
+        path.strip_prefix(self.path.as_str())
+            .filter(|name| is_name(name))
     }
 }
 
@@ -63,7 +82,10 @@ fn is_name(name: &str) -> bool {
 }
 
 /// The book and the name in it that a request is about.
-fn resource(folder: Option<Folder>, path: &str) -> Result<(Folder, &str), Response> {
+fn resource<'a>(
+    folder: Option<&'a Folder>,
+    path: &'a str,
+) -> Result<(&'a Folder, &'a str), Response> {
     folder
         .and_then(|folder| Some((folder, folder.name(path)?)))
         .ok_or_else(|| Status::NOT_FOUND.into_response())
@@ -74,7 +96,7 @@ fn error(element: &str) -> Response {
         format!(r#"<D:error xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:carddav">{element}</D:error>"#)).into_response()
 }
 
-fn conflict(folder: Folder, href: &str) -> Response {
+fn conflict(folder: &Folder, href: &str) -> Response {
     error(&format!(
         "<C:no-uid-conflict><D:href>{}{href}</D:href></C:no-uid-conflict>",
         folder.path
@@ -137,6 +159,10 @@ async fn handle(
         Ok(books) => books,
         Err(p) => return p.status().into_response(),
     };
+    // The same answer whether the address is taken or not, and by whom.
+    if request.method.as_str() == "MKCOL" {
+        return Status::FORBIDDEN.into_response();
+    }
     let folder = match Folder::of(&books, request.uri.path()) {
         Ok(folder) => folder,
         Err(status) => return status.into_response(),
@@ -150,13 +176,15 @@ async fn handle(
     let result = match request.method.as_str() {
         "OPTIONS" => Ok(discovery::options()),
         "REPORT" => match folder.filter(|folder| folder.path == request.uri.path()) {
-            Some(folder) => report::multiget(&mut books, folder, &bytes).await,
+            Some(folder) => report::multiget(&mut books, &folder, &bytes).await,
             None => Err(Status::METHOD_NOT_ALLOWED.into_response()),
         },
         "PROPFIND" => {
             let account = principal.account_id();
             discovery::find(&mut books, folder, account, &request, &bytes).await
         }
+        // A book gets its name in Stube, and nothing else of it can change.
+        "PROPPATCH" => Err(Status::FORBIDDEN.into_response()),
         _ => transfer(&mut books, folder, &request, &bytes).await,
     };
     match result {
@@ -174,7 +202,7 @@ async fn transfer(
     req: &Request,
     body: &[u8],
 ) -> Result<Response, Response> {
-    let (folder, href) = resource(folder, req.uri.path())?;
+    let (folder, href) = resource(folder.as_ref(), req.uri.path())?;
     let place = folder.place;
     if !matches!(
         req.method,

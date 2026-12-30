@@ -49,3 +49,4 @@ export 'src/photos_timeline_rows.dart';
 export 'src/photos_video_page.dart';
 export 'src/saved_photos_library.dart';
 export 'src/shared_album_leave.dart';
+export 'src/texts/send_copy_words.dart';

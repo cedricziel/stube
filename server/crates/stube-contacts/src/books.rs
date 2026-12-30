@@ -1,13 +1,21 @@
 //! The address books that a person can use.
-use crate::{Books, details};
-use axum::{Json, extract::State, routing::get};
+use crate::{Books, api::write::field, details, storage::database_error};
+use axum::{
+    Json,
+    extract::{Query, State, rejection::QueryRejection},
+    routing::get,
+};
 use http::Method;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use stube_sdk::{
     CoreProblem, ModuleCtx, Principal, Problem, RouteSpec,
     authz::{AuthzTypeDef, ObjectRef},
-    collections::{Collections, added::Added},
+    collections::{
+        Collections,
+        added::{Added, Row},
+    },
+    db::sqlx,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolSpec},
     openapi::{
@@ -18,6 +26,7 @@ use stube_sdk::{
             schema::{ObjectBuilder, Type},
         },
     },
+    time::format_description::well_known::Rfc3339,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -112,10 +121,16 @@ impl ContactBookKind {
 
 /// An address book that the caller can read.
 #[derive(Debug, Serialize, ToSchema)]
-struct ContactBook {
+pub(crate) struct ContactBook {
     /// The book's global ID, to name it in other requests.
     id: String,
     kind: ContactBookKind,
+    name: String,
+    /// How many contacts are in it.
+    pub(crate) contacts: i64,
+    /// Only for a deleted book: until when it can be restored (RFC 3339).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restorable_until: Option<String>,
 }
 
 /// The address books that the caller can read.
@@ -147,11 +162,56 @@ impl Books {
         match place.kind {
             ContactBookKind::Shared => "Household",
             ContactBookKind::Private => "Private",
-            ContactBookKind::Added => {
-                let row = self.added.iter().find(|row| row.id == place.id);
-                row.map_or("", |row| &row.name)
-            }
+            ContactBookKind::Added => self.row(place).map_or("", |row| &row.name),
         }
+    }
+
+    fn row(&self, place: Place) -> Option<&Row> {
+        self.added.iter().find(|row| row.id == place.id)
+    }
+
+    /// Leaves only the books that the caller deleted and can restore.
+    pub(crate) async fn only_deleted(
+        &mut self,
+        ctx: &ModuleCtx,
+        principal: &Principal,
+    ) -> Result<(), Problem> {
+        self.added = ADDED.deleted(ctx, &mut self.tx, principal).await?;
+        (self.shared, self.private) = (None, None);
+        Ok(())
+    }
+
+    /// The books as the list shows them. A card that describes a group is no contact.
+    pub(crate) async fn described(
+        &mut self,
+        places: &[Place],
+    ) -> Result<Vec<ContactBook>, Problem> {
+        let own: Vec<_> = places.iter().filter_map(|place| place.column()).collect();
+        let counts: Vec<(Option<Uuid>, i64)> = sqlx::query_as(
+            "SELECT book_id,count(*) FROM cards
+             WHERE household_id=$1 AND (book_id=ANY($2) OR ($3 AND book_id IS NULL))
+               AND NOT coalesce((summary->>'is_group')::boolean,false)
+             GROUP BY book_id",
+        )
+        .bind(self.tx.household().uuid())
+        .bind(&own)
+        .bind(own.len() < places.len())
+        .fetch_all(self.tx.conn())
+        .await
+        .map_err(database_error)?;
+        let describe = |place: &Place| {
+            let count = counts.iter().find(|(book, _)| *book == place.column());
+            let until = self.row(*place).and_then(Row::kept_until);
+            let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            Ok(ContactBook {
+                id: place.global(),
+                kind: place.kind,
+                name: self.name(*place).to_owned(),
+                contacts: count.map_or(0, |(_, count)| *count),
+                restorable_until: until.map_err(|e| Problem::internal(&e))?,
+            })
+        };
+        places.iter().map(describe).collect()
     }
 
     /// Who sees what is in it, and its name. A name that somebody chose comes last and short, so
@@ -195,7 +255,7 @@ impl Books {
 }
 
 /// A name as a question may show it.
-fn short(name: &str) -> String {
+pub(crate) fn short(name: &str) -> String {
     const MAX: usize = 40;
     let mut text: String = name.chars().take(MAX).collect();
     if text.len() < name.len() {
@@ -204,15 +264,28 @@ fn short(name: &str) -> String {
     text
 }
 
-async fn books(ctx: &ModuleCtx, principal: &Principal) -> Result<ContactBooks, Problem> {
-    let books = Books::open(ctx, principal, false).await?;
-    let items = books
-        .places()
-        .map(|place| ContactBook {
-            id: place.global(),
-            kind: place.kind,
-        })
-        .collect();
+const DELETED: &str = "True for only the address books that the caller deleted in the last 30 days";
+
+/// Which books to list.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Which {
+    #[serde(default)]
+    deleted: bool,
+}
+
+async fn books(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    which: Result<Which, String>,
+) -> Result<ContactBooks, Problem> {
+    let mut books = Books::open(ctx, principal, false).await?;
+    // Access comes before the question.
+    if which.map_err(|error| field("", error))?.deleted {
+        books.only_deleted(ctx, principal).await?;
+    }
+    let places: Vec<_> = books.places().collect();
+    let items = books.described(&places).await?;
     books.commit().await?;
     Ok(ContactBooks { items })
 }
@@ -220,15 +293,23 @@ async fn books(ctx: &ModuleCtx, principal: &Principal) -> Result<ContactBooks, P
 async fn list(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
+    which: Result<Query<Which>, QueryRejection>,
 ) -> Result<Json<ContactBooks>, Problem> {
-    books(&ctx, &p).await.map(Json)
+    let which = which.map(|Query(which)| which);
+    let which = which.map_err(|error| error.to_string());
+    books(&ctx, &p, which).await.map(Json)
 }
 
-pub(crate) async fn call(ctx: &ModuleCtx, principal: &Principal) -> Result<Value, Problem> {
-    Ok(json!(books(ctx, principal).await?))
+pub(crate) async fn call(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    args: Value,
+) -> Result<Value, Problem> {
+    let which = serde_json::from_value(args).map_err(|error| error.to_string());
+    Ok(json!(books(ctx, principal, which).await?))
 }
 
-fn schemas() -> Vec<details::Named> {
+pub(crate) fn schemas() -> Vec<details::Named> {
     vec![
         ("ContactBooks", ContactBooks::schema()),
         ("ContactBook", ContactBook::schema()),
@@ -266,6 +347,13 @@ pub(crate) fn route() -> RouteSpec {
     let operation = OperationBuilder::new()
         .operation_id(Some("listContactBooks"))
         .tag("contacts")
+        .parameter(
+            Parameter::builder()
+                .name("deleted")
+                .parameter_in(ParameterIn::Query)
+                .description(Some(DELETED))
+                .schema(Some(ObjectBuilder::new().schema_type(Type::Boolean))),
+        )
         .response("200", shown);
     RouteSpec::new(1, Method::GET, PATH, get(list), operation.build())
         .with_components(details::components(schemas()))
@@ -275,11 +363,12 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_books",
         "List address books",
-        "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one.",
+        "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one and of those that the person added. With deleted it lists what contacts_restore_book can bring back.",
     )
-    .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
+    .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(details::inline("ContactBooks", &schemas()))
-    .output_trust(OutputTrust::Trusted)
+    // People choose the names.
+    .output_trust(OutputTrust::UserControlled)
     .annotations(ToolAnnotations::new(true, false, true, false))
     .rest_counterpart("GET", PATH)
     .build()

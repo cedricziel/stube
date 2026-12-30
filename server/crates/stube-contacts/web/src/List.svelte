@@ -10,7 +10,7 @@
   const rowHeight = $derived(Math.max(ROW, lines + 16));
   let {
     rows,
-    own,
+    mark,
     selected,
     letters,
     photo,
@@ -19,8 +19,8 @@
     menu,
   }: {
     rows: Row[];
-    /** The person's private book, to mark what is in it. */
-    own: string | undefined;
+    /** What to call the book of a contact that only this person sees. */
+    mark: (contact: Row) => string | undefined;
     selected: Ref | undefined;
     /** Shows where each letter starts. */
     letters: boolean;
@@ -95,8 +95,9 @@
             : (contact.phone ?? contact.emails[0] ?? "")}
         </bdi>
       </span>
-      {#if contact.book === own}
-        <span class="own"><Icon name="lock" size="sm" /> Private</span>
+      {@const book = mark(contact)}
+      {#if book}
+        <span class="own"><Icon name="lock" size="sm" /> <bdi>{book}</bdi></span>
       {/if}
     {/snippet}
   </ListView>
@@ -120,9 +121,11 @@
   }
   .own {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
     align-items: center;
     gap: var(--space-1);
+    max-inline-size: 40%;
+    min-inline-size: 0;
     margin-inline-start: var(--space-2);
     color: var(--ink-muted);
     font: var(--type-meta);
@@ -130,7 +133,8 @@
   .text {
     display: grid;
     flex: 1;
-    min-inline-size: 0;
+    /* A phone number stays whole beside the long name of an address book. */
+    min-inline-size: 7rem;
     margin-inline-start: var(--space-3);
   }
   bdi {

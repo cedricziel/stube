@@ -2,6 +2,7 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:material_ui/material_ui.dart';
 
 import 'photo_zoom_pivot.dart';
+import 'texts/viewer_words.dart';
 
 /// Local zoom and pan for a loaded album or search preview.
 class ZoomableStill extends StatefulWidget {
@@ -94,6 +95,7 @@ class _ZoomableStillState extends State<ZoomableStill> {
         );
       },
     );
+    final says = ViewerWords.of(context);
     return Column(
       children: [
         CallbackShortcuts(
@@ -111,7 +113,7 @@ class _ZoomableStillState extends State<ZoomableStill> {
           },
           child: TextButton(
             onPressed: widget.canZoom ? _toggle : null,
-            child: Text(pivot == null ? 'Zoom in' : 'Reset zoom'),
+            child: Text(pivot == null ? says.zoomIn : says.resetZoom),
           ),
         ),
         if (widget.imageHeight case final height?)

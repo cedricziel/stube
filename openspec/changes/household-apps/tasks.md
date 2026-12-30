@@ -20,12 +20,23 @@ Requires: household-tables group 3
 - [x] 3.1 Fail `publish_list_get_remove_parity` and `disabled_or_unreadable_app_is_missing` before wiring the four route and tool pairs, scopes and discovery declaration. Fail `missing_app_scope_forbids_route_and_hides_tool` and cover owner, editor, reader, absent and revoked grants and foreign households.
 - [x] 3.2 Fail `publication_retry_reauthorizes_and_preserves_replacement` and `publication_conflict_and_validation_parity` before completing safe replay and problem responses. Regenerate clients, update affected apps and add verify coverage.
 
-## 4. Open household apps on web
+## 4. Open authenticated published links on web
 
-Requires: household-tables group 5
+Requires: household-tables group 5; household-apps group 3
 
-- [ ] 4.1 Fail `web_dynamic_apps_clear_on_switch_or_failure` before discovering session entries in the launcher. Check late replies, invalid targets, static navigation and disablement.
-- [ ] 4.2 Fail `web_publish_launch_and_remove_inventory` and `web_reader_cannot_manage_or_edit` before adding owner controls and resolving links into the existing grid. Check keyboard access, labels, compact and wide layouts, revoked links and resync. Update web instructions and stube-ui guidance.
+- [x] 4.1 Fail `web_reader_cannot_manage_or_edit` and `web_app_link_validates_table_id_before_fetching_grid` before registering `/tables/app/{id}` and resolving authenticated links through the app detail route into the existing `/table/<local UUID>` grid. Check editor and reader roles, revoked links, invalid IDs, resync on visibility and focus, compact and wide layouts. Update web instructions and stube-ui guidance.
+
+## 7. Discover household apps in web launchers
+
+Requires: household-apps group 1; household-apps group 4
+
+- [x] 7.1 Fail `web_dynamic_apps_clear_on_switch_or_failure` and `a_household_app_opens_and_reuses_the_tables_window` before discovering authorized session entries in the web launcher and Home, opening them through the declaring bundle. Check late replies, invalid targets, static navigation, disablement and session changes. Update web instructions and stube-ui guidance.
+
+## 8. Manage household apps from the web table
+
+Requires: household-apps group 4; household-apps group 7
+
+- [x] 8.1 Fail `web_publish_launch_and_remove_inventory`, `web_owner_lookup_failure_is_unknown_and_retryable` and `web_publication_changes_use_narrow_invalidation` before adding owner publish and confirmed removal controls beside Share, retryable owner lookup and launcher refresh events. Check keyboard access, labels, compact and wide layouts, reader and editor roles, revoked links and resync. Update web instructions and stube-ui guidance.
 
 ## 5. Open household apps in Hub
 

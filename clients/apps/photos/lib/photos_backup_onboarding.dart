@@ -1159,12 +1159,12 @@ class _Explanation extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Text(words.explanationTitle, style: text.headlineSmall),
+        Text(words.explanationTitle, style: text.titleLarge),
         SizedBox(height: tokens.space4),
-        Text(words.explanation(deviceWord())),
+        Text(words.explanation(deviceWord()), style: text.bodyLarge),
         if (defaultTargetPlatform == TargetPlatform.android) ...<Widget>[
           SizedBox(height: tokens.space2),
-          Text(words.locationExplanation),
+          Text(words.locationExplanation, style: text.bodyLarge),
         ],
       ],
     );

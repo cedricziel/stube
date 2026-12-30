@@ -49,8 +49,21 @@ abstract final class StubeTheme {
       onInverseSurface: Color(colors.surface),
       inversePrimary: Color(colors.accentInk),
     );
+    final tokens = StubeTokens(colors: colors);
+    // Room above and below a label that wraps, which a pill has none of on its own. Flutter
+    // narrows the sides at large text; the height does not shrink.
+    ButtonStyle padded(double sides) => ButtonStyle(
+      padding: WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: sides, vertical: tokens.space2),
+      ),
+    );
     return ThemeData(
       brightness: brightness,
+      filledButtonTheme: FilledButtonThemeData(style: padded(tokens.space6)),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: padded(tokens.space6),
+      ),
+      textButtonTheme: TextButtonThemeData(style: padded(tokens.space3)),
       // The accent is hard to read on a toast's inverse surface.
       snackBarTheme: SnackBarThemeData(
         actionTextColor: scheme.onInverseSurface,
@@ -86,7 +99,7 @@ abstract final class StubeTheme {
         indicatorColor: Color(colors.accentSoft),
         selectedIconTheme: IconThemeData(color: Color(colors.accentInk)),
       ),
-      extensions: <ThemeExtension<dynamic>>[StubeTokens(colors: colors)],
+      extensions: <ThemeExtension<dynamic>>[tokens],
     );
   }
 

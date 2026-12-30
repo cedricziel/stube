@@ -62,7 +62,8 @@ impl Module for Tables {
                 .dynamic_apps()
                 .nav_entry(NavEntry::new("Tables", "grid").named("de", "Tabellen"))
                 .route("/tables")
-                .route("/tables/table/{id}"),
+                .route("/tables/table/{id}")
+                .route("/tables/app/{id}"),
         );
         routes::contribute(out)
     }

@@ -184,7 +184,7 @@
   {#if admin}
     <section class="card">
       <h3 class="type-heading">{t.providers.title}</h3>
-      <p class="type-meta muted">
+      <p class="type-body muted">
         {t.providers.intro}
       </p>
       {#if !managing}
@@ -199,7 +199,7 @@
             <p class="error" role="alert">{failure}</p>
           {/if}
           {#if providers.length === 0}
-            <p class="type-meta">{t.providers.none}</p>
+            <p class="type-body muted">{t.providers.none}</p>
           {:else}
             <ul class="list" aria-label={t.providers.title}>
               {#each providers as provider (provider.id)}
@@ -276,7 +276,7 @@
     {/if}
     {#if editing !== null || slug.trim() !== ""}
       <div class="redirect">
-        <p class="type-meta muted">
+        <p class="type-body muted">
           {t.providers.redirect}
         </p>
         <code class="type-code">{redirect}</code>

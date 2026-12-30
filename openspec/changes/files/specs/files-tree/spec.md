@@ -297,7 +297,7 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 
 ### Requirement: Copy
 
-`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a managed file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without reading or writing blob bytes. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same. External-file copies are specified under External mounts and use the safe opener in task 24.3.
+`POST /api/files/v1/nodes/{id}/copy {parent, name?, on_conflict?}` SHALL copy a managed file or folder the caller can view into a folder where it holds `edit`. Managed file copies SHALL share the source blob without reading or writing blob bytes. Copies SHALL NOT carry the source's shares. `files_copy` SHALL behave the same. External-file copies are specified under External mounts and use the safe opener.
 
 #### Scenario: Copy a file
 
@@ -326,12 +326,26 @@ Moving a node into itself or one of its descendants SHALL fail with 409 and prob
 
 ### Requirement: Folder copies with external descendants
 
-Until task 24.3, copying a managed folder with any external descendant SHALL fail with 403 `urn:stube:problem:files:read-only` without creating a destination. Task 24.3 adds support through the safe opener.
+A folder copy with an external descendant SHALL run as a job, however small it is, and read each external file through the safe opener into a managed blob. A file that cannot be read or does not fit SHALL be left out, and the finished copy SHALL name it in a text file `_stube-skipped.txt`. Before a batch reads a file, the job SHALL check that the requester still may view it. A share link SHALL copy no external file.
 
-#### Scenario: Folder copy with external descendants before safe opener support
+#### Scenario: Folder copy with a file that is gone
 
-- **WHEN** a member copies a managed folder containing an attached mount or external file before task 24.3
-- **THEN** the response is 403 with problem type `urn:stube:problem:files:read-only` and no destination folder is created
+- **WHEN** a member copies a folder holding an attached mount, and one of its files is replaced by a link before the job reads it
+- **THEN** the copy holds the other files as managed files, nothing outside the mount is read, and `_stube-skipped.txt` names the missing file
+
+#### Scenario: Access lost before the files are read
+
+- **WHEN** the requester loses access to the mount after the copy was accepted
+- **THEN** the job stops and reads no file
+
+### Requirement: No room for the list of left out files
+
+When the store has no room for `_stube-skipped.txt` either, the job SHALL end without the list and keep what it copied. The log SHALL hold the number of left out files and none of their names.
+
+#### Scenario: Full store
+
+- **WHEN** a file is left out because the store is full, and the list of left out files does not fit either
+- **THEN** the job ends, the other files stay in the copy, and the log holds no file name
 
 ### Requirement: Large folder copies run as jobs
 

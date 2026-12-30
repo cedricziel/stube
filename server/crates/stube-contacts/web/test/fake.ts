@@ -96,6 +96,7 @@ export const problem = (
 
 export const shared = "stube:contacts:book:0000";
 export const own = "stube:contacts:book:1111";
+export const added = "stube:contacts:added:2222";
 /** The route of a contact in the shared book. */
 export const route = (href: string, end = "") => `/contact/0000/${href}${end}`;
 
@@ -109,9 +110,11 @@ export class Fake {
     key: string | null;
   }[] = [];
   books: Book[] = [
-    { id: shared, kind: "shared" },
-    { id: own, kind: "private" },
+    { id: shared, kind: "shared", name: "Household", contacts: 0 },
+    { id: own, kind: "private", name: "Private", contacts: 0 },
   ];
+  /** The address books that can be restored. */
+  readonly deleted: Book[] = [];
   /** Answers the next requests in its place. */
   readonly next: (() => Response | Promise<Response>)[] = [];
   /** Every answer from now on. */
@@ -123,6 +126,8 @@ export class Fake {
   readonly ctx;
 
   constructor(people: Record<string, Fields>, route = "/") {
+    // Another person in a new browser, where nothing is hidden yet.
+    localStorage.clear();
     for (const [href, contact] of Object.entries(people))
       this.put(href, contact);
     const context = createTestContext({
@@ -171,8 +176,10 @@ export class Fake {
   fetch = async (path: string, init: RequestInit = {}) => {
     const url = new URL(path, "http://stube.test");
     const method = init.method ?? "GET";
-    if (url.pathname.endsWith("/books") && !this.refuses)
-      return Response.json({ items: this.books });
+    if (method === "GET" && url.pathname.endsWith("/books") && !this.refuses)
+      return Response.json({
+        items: url.searchParams.has("deleted") ? this.deleted : this.books,
+      });
     const body =
       typeof init.body === "string"
         ? (JSON.parse(init.body) as unknown)
@@ -183,6 +190,8 @@ export class Fake {
     const answer = this.next.shift();
     if (answer) return answer();
     if (this.refuses) return problem(this.refuses);
+    const place = /\/books(?:\/([^/]+))?(\/restore)?$/.exec(url.pathname);
+    if (place) return this.changeBook(method, place[1], body);
     const name = decodeURIComponent(
       url.pathname.replace(/^\/api\/contacts\/v1\/cards\/?/, ""),
     );
@@ -207,6 +216,31 @@ export class Fake {
     );
   };
 
+  private changeBook(method: string, id: string | undefined, body: unknown) {
+    const { name } = (body ?? {}) as { name: string };
+    const at = (books: Book[]) =>
+      books.findIndex((book) => book.id.endsWith(":" + String(id)));
+    if (method === "DELETE") {
+      const [book] = this.books.splice(at(this.books), 1);
+      if (!book) return problem(404);
+      this.deleted.push({ ...book, restorable_until: "2027-01-28T10:00:00Z" });
+      return new Response(null, { status: 204 });
+    }
+    if (method === "POST") {
+      const [back] = id ? this.deleted.splice(at(this.deleted), 1) : [];
+      if (id && !back) return problem(404);
+      const book: Book = back
+        ? { id: back.id, kind: back.kind, name: back.name, contacts: back.contacts }
+        : { id: added, kind: "added", name, contacts: 0 };
+      this.books.push(book);
+      return Response.json(book, { status: id ? 200 : 201 });
+    }
+    const book = this.books[at(this.books)];
+    if (!book) return problem(404);
+    book.name = name;
+    return Response.json(book);
+  }
+
   private move(name: string, from: string, body: unknown) {
     const card = this.cards.get(name);
     if (card?.book !== from) return problem(404);
@@ -224,7 +258,11 @@ export class Fake {
     const from = Number(query.get("cursor") ?? 0);
     const to = from + Number(query.get("limit"));
     const found = [...this.cards.values()]
-      .filter((card) => book === "all" || card.book === book)
+      .filter((card) =>
+        book === "all"
+          ? !this.deleted.some(({ id }) => id === card.book)
+          : card.book === book,
+      )
       .map((card) => this.row(card))
       .filter((row) => JSON.stringify(row).toLowerCase().includes(q))
       .sort((a, b) => a.sort_name.localeCompare(b.sort_name));

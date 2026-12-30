@@ -490,7 +490,7 @@ test("starts in Private and names the audience", async () => {
 
 test("a guest has only the private book", async () => {
   const fake = new Fake({});
-  fake.books = [{ id: own, kind: "private" }];
+  fake.books = [{ id: own, kind: "private", name: "Private", contacts: 0 }];
   const { view, press } = show(fake);
   await view.findByText("No contacts yet");
   expect(view.queryByRole("group", { name: /Address books/ })).toBeNull();
