@@ -104,7 +104,12 @@ function parseRpc(text: string): any {
 }
 
 /** A tool call of the assistant. Returns the result as it came. */
-async function call(person: Person, name: string, args: Record<string, unknown>): Promise<any> {
+async function call(
+  person: Person,
+  name: string,
+  args: Record<string, unknown>,
+  extra: Record<string, unknown> = {},
+): Promise<any> {
   const response = await fetch(at("/mcp"), {
     method: "POST",
     headers: {
@@ -122,6 +127,7 @@ async function call(person: Person, name: string, args: Record<string, unknown>)
       params: {
         arguments: args,
         name,
+        ...extra,
         _meta: {
           "io.modelcontextprotocol/protocolVersion": "2026-07-28",
           "io.modelcontextprotocol/clientCapabilities": { elicitation: { form: {} } },
@@ -133,6 +139,16 @@ async function call(person: Person, name: string, args: Record<string, unknown>)
   const { result } = parseRpc(text) as { result?: any };
   expect(result, text).toBeDefined();
   return result;
+}
+
+/** Accepts the confirmation a destructive tool asks for before its authorized outcome. */
+async function confirmedCall(person: Person, name: string, args: Record<string, unknown>): Promise<any> {
+  const first = await call(person, name, args);
+  if (first.resultType !== "input_required") return first;
+  return call(person, name, args, {
+    requestState: first.requestState,
+    inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+  });
 }
 
 async function tool(person: Person, name: string, args: Record<string, unknown>): Promise<any> {
@@ -218,7 +234,7 @@ function fieldIds(table: any): Record<string, string> {
 }
 
 async function expectToolProblem(person: Person, name: string, args: Record<string, unknown>, status: number, type: string): Promise<any> {
-  const result = await call(person, name, args);
+  const result = await confirmedCall(person, name, args);
   expect(result.isError, `${name}: ${JSON.stringify(result)}`).toBe(true);
   const problem = toolProblem(result);
   expect(problem).toMatchObject({ status, type });
