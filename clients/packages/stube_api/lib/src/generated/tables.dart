@@ -84,6 +84,14 @@ class TablesApi {
         decode: (json) => TableRow.fromJson(json as Map<String, dynamic>),
       );
 
+  /// listTableMembers
+  Future<TableMemberPage> listTableMembers({required String id}) =>
+      _client.get<TableMemberPage>(
+        '/api/tables/v1/tables/${id}/members',
+        decode: (json) =>
+            TableMemberPage.fromJson(json as Map<String, dynamic>),
+      );
+
   /// listTableRows
   Future<TableRowPage> listTableRows({
     required String id,
@@ -158,6 +166,30 @@ class TablesApi {
     required TableFieldName body,
   }) => _client.patch<HouseholdTable>(
     '/api/tables/v1/tables/${id}/fields/${field}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// revokeTable
+  Future<HouseholdTable> revokeTable({
+    required String id,
+    required String account,
+    String? ifMatch,
+  }) => _client.delete<HouseholdTable>(
+    '/api/tables/v1/tables/${id}/members/${account}',
+    ifMatch: ifMatch,
+    decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// shareTable
+  Future<HouseholdTable> shareTable({
+    required String id,
+    required String account,
+    String? ifMatch,
+    required TableGrant body,
+  }) => _client.put<HouseholdTable>(
+    '/api/tables/v1/tables/${id}/members/${account}',
     body: body.toJson(),
     ifMatch: ifMatch,
     decode: (json) => HouseholdTable.fromJson(json as Map<String, dynamic>),

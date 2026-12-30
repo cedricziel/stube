@@ -13,11 +13,11 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
-    BoxFuture, Capability, Contributions, CoreProblem, IdempotencyCompletion, Manifest, Migration,
-    Module, ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
+    AccountId, BoxFuture, Capability, Contributions, CoreProblem, IdempotencyCompletion, Manifest,
+    Migration, Module, ModuleCtx, ModuleError, Principal, Problem, StoredResponse,
     http::{HouseholdPrincipal, Json},
     mcp::{ToolCallCtx, ToolReplay},
-    records::{Collection, FieldKind, Role, SchemaChange},
+    records::{Collection, FieldKind, Records, Role, SchemaChange},
 };
 use uuid::Uuid;
 
@@ -89,6 +89,12 @@ struct Title {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GrantRole {
+    role: Role,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     List {},
@@ -136,6 +142,20 @@ enum Request {
         field: Uuid,
         name: String,
     },
+    ListMembers {
+        id: Uuid,
+    },
+    Share {
+        id: Uuid,
+        account: AccountId,
+        revision: i64,
+        role: Role,
+    },
+    Revoke {
+        id: Uuid,
+        account: AccountId,
+        revision: i64,
+    },
 }
 
 fn parse(action: &str, args: Value) -> Result<Request, Problem> {
@@ -163,20 +183,7 @@ async fn execute(
     let records = ctx.records().map_err(|e| Problem::internal(&e))?;
     let ticket = match replay {
         Some(ToolReplay::Stored(value)) => {
-            let allowed = match request {
-                Request::AddRow { id, .. }
-                | Request::EditRow { id, .. }
-                | Request::DeleteRow { id, .. } => matches!(
-                    records.open(actor, id).await?.role,
-                    Role::Owner | Role::Editor
-                ),
-                _ => {
-                    let saved: Collection =
-                        serde_json::from_value(value.clone()).map_err(|e| Problem::internal(&e))?;
-                    records.open(actor, saved.id).await?.role == Role::Owner
-                }
-            };
-            if !allowed {
+            if !replay_allowed(records, actor, &request, value).await? {
                 return Err(Problem::core(CoreProblem::Forbidden));
             }
             return Ok(value.clone());
@@ -184,49 +191,74 @@ async fn execute(
         Some(ToolReplay::Execute(ticket)) => Some(ticket),
         None => None,
     };
-    let table = match request {
+    dispatch(records, actor, request, ticket).await
+}
+
+async fn replay_allowed(
+    records: &dyn Records,
+    actor: &Principal,
+    request: &Request,
+    saved: &Value,
+) -> Result<bool, Problem> {
+    Ok(match request {
+        Request::AddRow { id, .. }
+        | Request::EditRow { id, .. }
+        | Request::DeleteRow { id, .. } => matches!(
+            records.open(actor, *id).await?.role,
+            Role::Owner | Role::Editor
+        ),
+        _ => {
+            let collection: Collection =
+                serde_json::from_value(saved.clone()).map_err(|e| Problem::internal(&e))?;
+            records.open(actor, collection.id).await?.role == Role::Owner
+        }
+    })
+}
+
+async fn dispatch(
+    records: &dyn Records,
+    actor: &Principal,
+    request: Request,
+    ticket: Option<&IdempotencyCompletion>,
+) -> Result<Value, Problem> {
+    let value = match request {
+        Request::List {} => json!({"items": records.list(actor).await?}),
         Request::ListRows { id, filters } => {
-            return Ok(json!(records.query(actor, id, filters.query()?).await?));
+            json!(records.query(actor, id, filters.query()?).await?)
         }
-        Request::GetRow { id, row } => return Ok(json!(records.get(actor, id, row).await?)),
-        Request::AddRow { id, cells } => {
-            return Ok(json!(records.insert(actor, ticket, id, cells).await?));
-        }
+        Request::ListMembers { id } => json!({"items": records.grants(actor, id).await?}),
+        Request::Get { id } => json!(records.open(actor, id).await?),
+        Request::GetRow { id, row } => json!(records.get(actor, id, row).await?),
+        Request::AddRow { id, cells } => json!(records.insert(actor, ticket, id, cells).await?),
         Request::EditRow {
             id,
             row,
             revision,
             cells,
-        } => {
-            return Ok(json!(
-                records
-                    .patch(actor, ticket, id, row, revision, cells)
-                    .await?
-            ));
-        }
+        } => json!(
+            records
+                .patch(actor, ticket, id, row, revision, cells)
+                .await?
+        ),
         Request::DeleteRow { id, row, revision } => {
-            return Ok(json!(
-                records.delete(actor, ticket, id, row, revision).await?
-            ));
+            json!(records.delete(actor, ticket, id, row, revision).await?)
         }
-        Request::List {} => return Ok(json!({"items": records.list(actor).await?})),
-        Request::Get { id } => records.open(actor, id).await?,
-        Request::Create(input) => records.create(actor, ticket, &input.title).await?,
+        Request::Create(input) => json!(records.create(actor, ticket, &input.title).await?),
         Request::Rename {
             id,
             revision,
             title,
-        } => {
+        } => json!(
             records
                 .alter(actor, ticket, id, revision, SchemaChange::Rename(title))
                 .await?
-        }
+        ),
         Request::AddField {
             id,
             revision,
             name,
             kind,
-        } => {
+        } => json!(
             records
                 .alter(
                     actor,
@@ -236,13 +268,13 @@ async fn execute(
                     SchemaChange::Add { name, kind },
                 )
                 .await?
-        }
+        ),
         Request::RenameField {
             id,
             revision,
             field,
             name,
-        } => {
+        } => json!(
             records
                 .alter(
                     actor,
@@ -252,9 +284,28 @@ async fn execute(
                     SchemaChange::RenameField { id: field, name },
                 )
                 .await?
-        }
+        ),
+        Request::Share {
+            id,
+            account,
+            revision,
+            role,
+        } => json!(
+            records
+                .grant(actor, ticket, id, revision, account, Some(role))
+                .await?
+        ),
+        Request::Revoke {
+            id,
+            account,
+            revision,
+        } => json!(
+            records
+                .grant(actor, ticket, id, revision, account, None)
+                .await?
+        ),
     };
-    Ok(json!(table))
+    Ok(value)
 }
 
 async fn list(State(ctx): State<ModuleCtx>, p: HouseholdPrincipal) -> Result<Json<Value>, Problem> {
@@ -382,6 +433,75 @@ async fn delete_row(
         Request::DeleteRow {
             id,
             row,
+            revision: revision(&headers)?,
+        },
+        ticket,
+        saved,
+    )
+    .await
+}
+
+fn member_path(
+    path: Result<Path<(Uuid, String)>, axum::extract::rejection::PathRejection>,
+) -> Result<(Uuid, AccountId), Problem> {
+    let Path((id, account)) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    let account: AccountId = account
+        .parse()
+        .map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    Ok((id, account))
+}
+
+async fn list_members(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<Uuid>, axum::extract::rejection::PathRejection>,
+) -> Result<Json<Value>, Problem> {
+    let Path(id) = path.map_err(|_| Problem::core(CoreProblem::NotFound))?;
+    execute(&ctx, &p, Request::ListMembers { id }, None)
+        .await
+        .map(Json)
+}
+
+async fn share(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<(Uuid, String)>, axum::extract::rejection::PathRejection>,
+    headers: HeaderMap,
+    ticket: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+    Json(body): Json<GrantRole>,
+) -> Result<Response, Problem> {
+    let (id, account) = member_path(path)?;
+    rest(
+        &ctx,
+        &p,
+        Request::Share {
+            id,
+            account,
+            revision: revision(&headers)?,
+            role: body.role,
+        },
+        ticket,
+        saved,
+    )
+    .await
+}
+
+async fn revoke(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Result<Path<(Uuid, String)>, axum::extract::rejection::PathRejection>,
+    headers: HeaderMap,
+    ticket: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let (id, account) = member_path(path)?;
+    rest(
+        &ctx,
+        &p,
+        Request::Revoke {
+            id,
+            account,
             revision: revision(&headers)?,
         },
         ticket,
