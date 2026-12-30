@@ -16,7 +16,7 @@ use stube_db::{
     migrate::{MigrationSource, migrate},
     testing::TestDb,
 };
-use stube_sdk::{Module, TxScope, TxSource, db::sqlx, purge::default_purge};
+use stube_sdk::{Module, TxScope, TxSource, db::sqlx, purge::default_purge, search::Search};
 use uuid::Uuid;
 
 async fn fixture() -> (TestDb, TxScope, TxScope) {
@@ -100,6 +100,10 @@ async fn shopping_isolated_by_household() {
 }
 
 fn context(db: &TestDb) -> ModuleCtx {
+    context_with_search(db, Arc::new(NoSearch))
+}
+
+fn context_with_search(db: &TestDb, search: Arc<dyn Search>) -> ModuleCtx {
     let core = stube_authz::builtins::builtins();
     let schema = stube_authz::schema::compile(core.iter().map(|def| ("core", def)).chain([
         ("tasks", &super::item_type()),
@@ -117,6 +121,7 @@ fn context(db: &TestDb) -> ModuleCtx {
         ModuleTxSource::new(db.db().clone(), "tasks").unwrap(),
     ))
     .service::<()>(Capability::Mcp, Arc::new(()))
+    .service::<()>(Capability::Actions, Arc::new(()))
     .service::<()>(Capability::Jobs, Arc::new(()))
     .service::<()>(Capability::Events, Arc::new(()))
     .service::<()>(Capability::Search, Arc::new(()))
@@ -127,7 +132,7 @@ fn context(db: &TestDb) -> ModuleCtx {
             "tasks",
         )),
     )
-    .search(Arc::new(NoSearch))
+    .search(search)
     .sealer(Arc::new(NoSealer))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(stube_gateway::SealedCursors::new(Arc::new(
@@ -559,3 +564,4 @@ async fn shopping_cursor_is_personal() {
 
 mod chores;
 mod private;
+mod shopping_action;
