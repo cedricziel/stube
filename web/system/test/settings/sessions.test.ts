@@ -173,6 +173,7 @@ describe("Settings: sessions", () => {
       account: {
         switchTo: () => Promise.resolve(),
         signOut,
+        unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
         restart: () => Promise.resolve(true),
       },
       api: {
@@ -200,6 +201,46 @@ describe("Settings: sessions", () => {
       { keep_current: false, revoke_app_credentials: true },
     ]);
   });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "says_what_a_sign_out_here_deletes (this device stays: %s)",
+    async (stays, warned) => {
+      const user = userEvent.setup();
+      const signOut = vi.fn(() => Promise.resolve());
+      openSettings({
+        route: "/sessions",
+        account: {
+          switchTo: () => Promise.resolve(),
+          signOut,
+          unsaved: () => Promise.resolve({ here: 1, elsewhere: 1 }),
+          restart: () => Promise.resolve(true),
+        },
+        api: {
+          "GET /api/v1/me/sessions": sessions,
+          "POST /api/v1/me/sign-out": () => json(undefined, 204),
+        },
+      });
+      const dialog = await everywhere(user);
+      if (!stays)
+        await user.click(
+          dialog.getByRole("checkbox", { name: "Keep this device signed in" }),
+        );
+      expect(
+        !!dialog.queryByText(/Text in 2 notes is only on this device/u),
+      ).toBe(warned);
+      await user.click(
+        dialog.getByRole("button", {
+          name: warned ? "Sign out and delete" : "Sign out",
+        }),
+      );
+      await waitFor(() => {
+        expect(signOut.mock.calls).toEqual(warned ? [[{ forget: true }]] : []);
+      });
+    },
+  );
 
   it("refused_sign_out_everywhere_shows_problem_title", async () => {
     const user = userEvent.setup();

@@ -2,6 +2,7 @@
  * The account menu's actions (design D9, D16): the account's households, switching the session
  * to another one, and signing out. Both changes leave the page, so the shell starts afresh.
  */
+import type { Unsaved } from "@stube/kept";
 import type { ApiAccess } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { paths } from "@stube/sdk/openapi";
@@ -27,7 +28,14 @@ export interface Account {
    * nothing when an open window refuses to close, as `signOut` does.
    */
   switchTo(id: string): Promise<void>;
-  signOut(): Promise<void>;
+  /** How many notes have text that only this device has. */
+  unsaved(): Promise<Unsaved>;
+  /**
+   * Text that only this device has stays, unless the person agreed to `forget` it. It goes after
+   * the server ended the session, so that a sign-out that fails, as without a network, costs
+   * nothing.
+   */
+  signOut(options?: { readonly forget?: boolean }): Promise<void>;
   /** Loads the page again; false when an open window refuses to close. */
   restart(): Promise<boolean>;
 }
@@ -37,6 +45,9 @@ export interface AccountEnv {
   readonly reload: () => void;
   readonly assign: (url: string) => void;
   readonly windowStorage: WindowLayoutStorage;
+  readonly unsaved: () => Promise<Unsaved>;
+  /** Deletes the person's unsaved text; false when it could not, which it tells them itself. */
+  readonly forget: () => Promise<boolean>;
   /** Asks the open windows' close guards; false when one keeps its window open. */
   readonly mayLeave: () => Promise<boolean>;
   /** Called after the server accepted a household switch or sign-out. */
@@ -47,6 +58,8 @@ export function createAccount({
   api,
   reload,
   assign,
+  unsaved,
+  forget: forgetTexts,
   mayLeave,
   windowStorage,
   onSessionChange,
@@ -77,7 +90,8 @@ export function createAccount({
       onSessionChange?.();
       reload();
     },
-    async signOut() {
+    unsaved,
+    async signOut({ forget = false } = {}) {
       if (!(await mayLeave())) return;
       await expectOk(
         await api.fetch("/bff/logout", { method: "POST" }),
@@ -86,6 +100,7 @@ export function createAccount({
       sessionChanged();
       onSessionChange?.();
       clearWindowLayouts(windowStorage);
+      if (forget && !(await forgetTexts())) return;
       // Boot finds no session at `/` and sends the browser to sign in.
       assign("/");
     },

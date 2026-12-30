@@ -3,6 +3,7 @@
  * re-authentication, `ctx.objects`, and the context factory the window components use.
  */
 import { places } from "../desktop/places.ts";
+import { forget, unsaved } from "@stube/kept";
 import type { ModuleContext, Unsubscribe } from "@stube/sdk";
 import { type Booted, returnTarget } from "../boot/boot.ts";
 import type { Session } from "../boot/types.ts";
@@ -20,6 +21,7 @@ import { Progress } from "./progress.ts";
 import { createServices, type ShellTheme } from "./services.ts";
 import { Toasts } from "./toasts.ts";
 import { Windows } from "./windows.ts";
+import { texts } from "../texts/index.ts";
 import type { Appearance, AppearanceAccess } from "@stube/system/settings";
 import {
   appearanceOf,
@@ -232,10 +234,21 @@ export function createShell(booted: Booted, env: ShellEnv): Shell {
   };
 
   const sessionListeners = new Set<() => void>();
+  const person = {
+    kind: "user",
+    accountId: booted.session.account_id,
+    householdId: booted.session.household_id,
+  } as const;
   const account = createAccount({
     api,
     reload: env.reload,
     assign: env.assign,
+    unsaved: () => unsaved(person),
+    forget: async () => {
+      const gone = await forget(person);
+      if (!gone) toasts.show(texts().account.notDeleted, { kind: "error" });
+      return gone;
+    },
     mayLeave: () => windows.mayLeave(),
     windowStorage: env.windowStorage,
     onSessionChange: () => {

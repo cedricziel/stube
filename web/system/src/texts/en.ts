@@ -76,6 +76,9 @@ export const en = {
     revokeToo: "Also revoke app passwords and access tokens",
     revokeTooAdvice: "Otherwise they keep working.",
     othersSignedOut: "Your other devices were signed out.",
+    unsaved: (count: number) =>
+      `Text in ${count === 1 ? "1 note" : `${String(count)} notes`} is only on this device. Signing out deletes it. To keep it, cancel and open Notes first.`,
+    signOutAndDelete: "Sign out and delete",
   },
   security: {
     intro: "What proves that it is you when you sign in.",

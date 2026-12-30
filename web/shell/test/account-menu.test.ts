@@ -31,7 +31,15 @@ function account(
     moduleIds: () => [],
   });
   return {
-    account: createAccount({ api, reload, assign, mayLeave, windowStorage }),
+    account: createAccount({
+      api,
+      reload,
+      assign,
+      unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
+      forget: () => Promise.resolve(true),
+      mayLeave,
+      windowStorage,
+    }),
     fetch,
     reload,
     assign,

@@ -11,7 +11,7 @@ The code starts after the follow-up to #3098 is on `main`, since both change how
 
 Requires: files-notes-keep-unsaved group 1
 
-- [ ] 2.1 Ask on the desktop; prove with `web/shell/test/sign-out-unsaved.test.ts` `signing_out_asks_and_deletes`, `it_says_how_many_and_no_title`, `save_first_opens_notes`, `cancel_has_the_focus_and_changes_nothing`, `another_persons_text_stays` and `an_expired_session_keeps_the_text`.
+- [x] 2.1 Ask on the desktop, and in Settings under **Sign out everywhere**; prove with `web/shell/test/browser/sign-out-unsaved.test.ts` `signing_out_asks_and_deletes`, `it_says_how_many_and_no_title`, `save_first_opens_notes`, `cancel_has_the_focus_and_changes_nothing`, `another_persons_text_stays`, `a_sign_out_that_fails_keeps_the_text` and `an_expired_session_keeps_the_text`, and with `web/system/test/settings/sessions.test.ts` `says_what_a_sign_out_here_deletes`.
 - [ ] 2.2 Ask in Hub, also while no page is open; prove with `clients/apps/general/test/sign_out_unsaved_test.dart` `signing_out_asks_and_deletes` and `an_expired_session_keeps_the_text`.
 
 ## 3. New notes (scope `files`)

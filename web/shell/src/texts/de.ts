@@ -122,6 +122,14 @@ export const de: Texts = {
     question: (action) => `${action}?`,
     otherTabs:
       "Andere Tabs mit Stube in diesem Browser starten neu. Sichere dort vorher, was noch nicht gespeichert ist.",
+    unsaved: (count) =>
+      `Text in ${count === 1 ? "1 Notiz" : `${String(count)} Notizen`} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht.`,
+    unsavedElsewhere: (count) =>
+      `${count === 1 ? "1 Notiz ist" : `${String(count)} Notizen sind`} in einem anderen Haushalt. Wechsle zuerst dorthin, um den Text zu speichern.`,
+    saveFirst: "Erst speichern",
+    signOutAndDelete: "Abmelden und löschen",
+    notDeleted:
+      "Du bist abgemeldet, aber der ungespeicherte Text ließ sich nicht löschen. Lösche in diesem Browser die Daten für diese Adresse.",
   },
   launcher: {
     field: "Apps und Inhalte des Haushalts durchsuchen",

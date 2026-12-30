@@ -19,6 +19,8 @@
   let asking = $state(false);
   let keepCurrent = $state(true);
   let revokeCredentials = $state(false);
+  /** Notes with text that only this device has. */
+  let unsaved = $state(0);
   let busy = $state(false);
   let refusal: string | null = $state(null);
 
@@ -62,7 +64,9 @@
     }
   }
 
-  function ask(): void {
+  async function ask(): Promise<void> {
+    const found = await ctx.account?.unsaved();
+    unsaved = found ? found.here + found.elsewhere : 0;
     keepCurrent = true;
     revokeCredentials = false;
     refusal = null;
@@ -82,7 +86,8 @@
       });
       asking = false;
       if (!keepCurrent) {
-        await ctx.account?.signOut();
+        // Only text that the dialog spoke of.
+        await ctx.account?.signOut({ forget: unsaved > 0 });
         return;
       }
       ctx.toast(t.sessions.othersSignedOut);
@@ -132,7 +137,7 @@
       {t.sessions.everywhereAdvice}
     </p>
     <div>
-      <Button onclick={ask}>{t.sessions.everywhere}</Button>
+      <Button onclick={() => void ask()}>{t.sessions.everywhere}</Button>
     </div>
   </div>
 </Loaded>
@@ -174,6 +179,9 @@
       description={t.sessions.revokeTooAdvice}
       bind:checked={revokeCredentials}
     />
+    {#if unsaved && !keepCurrent}
+      <p class="type-body" role="status">{t.sessions.unsaved(unsaved)}</p>
+    {/if}
     {#if refusal}
       <p class="error" role="alert">{refusal}</p>
     {/if}
@@ -187,12 +195,18 @@
       {t.common.cancel}
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void endAll()}>
-      {t.sessions.signOut}
+      {unsaved && !keepCurrent
+        ? t.sessions.signOutAndDelete
+        : t.sessions.signOut}
     </Button>
   {/snippet}
 </Dialog>
 
 <style>
+  .choices p {
+    margin: 0;
+  }
+
   .card p {
     margin: 0;
   }
