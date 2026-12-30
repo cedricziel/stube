@@ -1090,7 +1090,7 @@ pub(crate) mod tests {
         });
         let mut jpeg = Vec::new();
         picture
-            .write_to(&mut std::io::Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
             .unwrap();
         let original = with_private_metadata(&jpeg);
         // The control: the marks are in the original, and the search for them finds them.
