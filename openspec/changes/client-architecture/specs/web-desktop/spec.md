@@ -112,7 +112,7 @@ A window SHALL be maximisable to fill the desktop area and restorable to its pre
 
 ### Requirement: Several windows per app
 
-An app whose bundle allows several windows SHALL open a new window on `Mod`+click or middle click of its dock item. An app that allows one window SHALL focus its existing window instead. A dock item with several windows SHALL list them on click. Following a link to an app that is already open SHALL NOT open another window: the window at that route, else the most recently used one of the app, SHALL show it and take focus.
+An app whose bundle allows several windows SHALL open a new window on `Mod`+click or middle click of its dock item. An app that allows one window SHALL focus its existing window instead. A dock item with several windows SHALL list them on click. Following a link to an app that is already open SHALL NOT open another window: the window at that route, else the most recently used one of the app, SHALL show it and take focus, also when minimised.
 
 #### Scenario: Second Files window
 
@@ -128,6 +128,20 @@ An app whose bundle allows several windows SHALL open a new window on `Mod`+clic
 
 - **WHEN** a member follows `/app/photos/albums` while the Photos window shows the library
 - **THEN** that window shows the albums and no second Photos window opens
+
+### Requirement: A link keeps unfinished input
+
+A link SHALL NOT change the route of a window that holds typed, uncleared text or an open dialog. It SHALL open a new window. Where the app allows only one, the shell SHALL keep that window as it is, focus it and say that the link can be opened again afterwards.
+
+#### Scenario: A link while something is half typed
+
+- **WHEN** a member follows `/app/files/folder/c` while their latest Files window has an open dialog
+- **THEN** a new Files window shows the folder and the other window keeps its route and dialog
+
+#### Scenario: A link while the only window holds input
+
+- **WHEN** a member follows a link into an app with `multi: false` whose window has a half-typed field
+- **THEN** the window keeps its route and text, takes focus and says to open the link again afterwards
 
 ### Requirement: Open windows are limited
 

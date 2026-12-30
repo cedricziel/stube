@@ -103,6 +103,50 @@ describe("deep links", () => {
     expect(windows.focusedEntry()?.id).toBe(latest);
   });
 
+  it("a_link_leaves_a_window_with_unfinished_input_and_opens_another", async () => {
+    const { windows, go } = setup();
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    const busy = windows.open(files, { route: "/files/folder/a" }) ?? "";
+    windows.holder(busy, () => true);
+    await go("/app/files/folder/c");
+    expect(windows.entries().map((e) => e.route)).toEqual([
+      "/files/folder/a",
+      "/files/folder/c",
+    ]);
+  });
+
+  it("a_link_does_not_move_the_only_window_an_app_may_have_from_its_input", async () => {
+    const [files] = manifestFixture.modules;
+    if (!files?.bundle) throw new Error("fixture has no module");
+    const bundle = files.bundle;
+    const single = {
+      ...files,
+      bundle: { ...bundle, windows: { ...bundle.windows, multi: false } },
+    };
+    const { windows, toasts, go } = setup({}, [single]);
+    const busy = windows.open(single, { route: `/${single.id}/a` }) ?? "";
+    windows.holder(busy, () => true);
+    windows.minimise(busy);
+    await go(`/app/${single.id}/b`);
+    expect(windows.entries().map((e) => e.route)).toEqual([`/${single.id}/a`]);
+    expect(windows.focusedEntry()?.id).toBe(busy);
+    expect(toasts.list.map((t) => t.message)).toEqual([
+      "Finish what you are typing in this window, then open the link again.",
+    ]);
+  });
+
+  it("a_link_brings_a_minimised_latest_window_back_into_view", async () => {
+    const { windows, go } = setup();
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    const id = windows.open(files, { route: "/files/folder/a" }) ?? "";
+    windows.minimise(id);
+    await go("/app/files/folder/c");
+    expect(windows.focusedEntry()?.id).toBe(id);
+    expect(windows.focusedEntry()?.route).toBe("/files/folder/c");
+  });
+
   it("the_app_root_with_a_slash_focuses_its_window", async () => {
     const { windows, go } = setup();
     const [files] = manifestFixture.modules;
