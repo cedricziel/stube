@@ -36,7 +36,7 @@ Requires: household-apps group 1; household-apps group 4
 
 Requires: household-apps group 4; household-apps group 7
 
-- [ ] 8.1 Fail `web_publish_launch_and_remove_inventory`, `web_owner_lookup_failure_is_unknown_and_retryable` and `web_publication_changes_use_narrow_invalidation` before adding owner publish and confirmed removal controls beside Share, retryable owner lookup and launcher refresh events. Check keyboard access, labels, compact and wide layouts, reader and editor roles, revoked links and resync. Update web instructions and stube-ui guidance.
+- [x] 8.1 Fail `web_publish_launch_and_remove_inventory`, `web_owner_lookup_failure_is_unknown_and_retryable` and `web_publication_changes_use_narrow_invalidation` before adding owner publish and confirmed removal controls beside Share, retryable owner lookup and launcher refresh events. Check keyboard access, labels, compact and wide layouts, reader and editor roles, revoked links and resync. Update web instructions and stube-ui guidance.
 
 ## 5. Open household apps in Hub
 
