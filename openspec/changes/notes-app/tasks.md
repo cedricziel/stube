@@ -94,6 +94,8 @@ Requires: notes-app group 4
 
 - [x] 9.4 Delete a note and undo it; prove with `web/test/notes-delete.test.ts` `a_deleted_note_comes_back_with_undo`, `text_typed_last_is_saved_before`, `text_that_cannot_be_saved_keeps_the_note`, `a_refusal_is_told_and_the_note_stays` and `who_may_only_view_cannot_delete`, and in the page of Hub with `e2e/notes.test.ts` `a_deleted_note_comes_back_in_hub`.
 
+- [x] 9.5 See and restore the versions of a note in Notes, with the list of Files; prove with `web/test/notes-versions.test.ts` `an_earlier_text_comes_back_to_the_page`, `text_typed_last_is_a_version_too`, `text_that_cannot_be_saved_keeps_the_list_closed`, `a_change_made_meanwhile_is_kept` and `without_access_to_the_history_it_says_so`, and in the page of Hub with `e2e/notes.test.ts` `an_earlier_version_comes_back_in_hub`.
+
 ## 10. Proof
 
 - [x] 10.1 Move an existing folder of linked notes in, make it a notebook, follow links, share one of two notebooks and take the folder out unchanged; prove with `server/crates/stube/tests/files_notebooks.rs` `a_notebook_comes_in_and_goes_out_unchanged` and a cross-client run recorded in #2477.

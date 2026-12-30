@@ -36,6 +36,7 @@
   import { dayOf, firstLine, nameOf } from "./names.ts";
   import { Pace } from "./pace.ts";
   import Rename from "./Rename.svelte";
+  import Versions from "./Versions.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
 
   type Writer = typeof import("../write/Writer.svelte").default;
@@ -746,6 +747,13 @@
     if (!(await settle()) || gone || entry.id !== note.id) return;
     onmove({ ...note, parent: place });
   }
+  let looking = $state(false);
+  /** Shows the versions, once the text on the page is one: a restore then loses nothing. */
+  async function look(): Promise<void> {
+    const note = entry?.id;
+    if (!(await settle()) || gone || entry?.id !== note) return;
+    looking = true;
+  }
   let deleting = $state(false);
   /** Deletes the note once its file has all that was typed, so that Undo brings everything back. */
   async function remove(): Promise<void> {
@@ -815,6 +823,13 @@
                 },
               ]
             : []),
+          {
+            id: "versions",
+            label: "Versions",
+            onselect: () => {
+              void look();
+            },
+          },
         ]
       : []),
     {
@@ -1040,6 +1055,14 @@
     {suggest}
     bind:open={renaming}
     onrenamed={() => {
+      onsaved();
+    }}
+  />
+  <Versions
+    {ctx}
+    note={{ ...entry, parent: place }}
+    bind:open={looking}
+    onrestored={() => {
       onsaved();
     }}
   />
