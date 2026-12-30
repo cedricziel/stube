@@ -8572,6 +8572,28 @@ class PhotosDownloadRequest {
   };
 }
 
+/// What reads the photos, so that they are found by what they show.
+class PhotosIntelligence {
+  const PhotosIntelligence({required this.semantic, this.worker});
+
+  factory PhotosIntelligence.fromJson(Map<String, dynamic> json) =>
+      PhotosIntelligence(
+        semantic: PhotosSemantic.fromJson(
+          json['semantic'] as Map<String, dynamic>,
+        ),
+        worker: json['worker'] == null
+            ? null
+            : PhotosWorker.fromJson(json['worker'] as Map<String, dynamic>),
+      );
+
+  final PhotosSemantic semantic;
+  final PhotosWorker? worker;
+  Map<String, dynamic> toJson() => {
+    'semantic': semantic.toJson(),
+    if (worker != null) 'worker': worker!.toJson(),
+  };
+}
+
 /// A shared album whose owner left, as a household owner sees it.
 class PhotosLeftBehindAlbum {
   const PhotosLeftBehindAlbum({
@@ -8860,6 +8882,20 @@ class PhotosReportPhoneBackup {
   };
 }
 
+/// Finding photos by what they show.
+class PhotosSemantic {
+  const PhotosSemantic({required this.enabled, required this.reading});
+
+  factory PhotosSemantic.fromJson(Map<String, dynamic> json) => PhotosSemantic(
+    enabled: json['enabled'] as bool,
+    reading: json['reading'] as bool,
+  );
+
+  final bool enabled;
+  final bool reading;
+  Map<String, dynamic> toJson() => {'enabled': enabled, 'reading': reading};
+}
+
 /// The flags to set on a list of assets, for the caller's account.
 class PhotosSetStateRequest {
   const PhotosSetStateRequest({
@@ -8976,6 +9012,24 @@ enum PhotosStateStatus {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// How the household's photos are being looked after.
+class PhotosStatus {
+  const PhotosStatus({this.intelligence});
+
+  factory PhotosStatus.fromJson(Map<String, dynamic> json) => PhotosStatus(
+    intelligence: json['intelligence'] == null
+        ? null
+        : PhotosIntelligence.fromJson(
+            json['intelligence'] as Map<String, dynamic>,
+          ),
+  );
+
+  final PhotosIntelligence? intelligence;
+  Map<String, dynamic> toJson() => {
+    if (intelligence != null) 'intelligence': intelligence!.toJson(),
+  };
 }
 
 class PhotosSuggestAlbum {
@@ -9149,6 +9203,39 @@ class PhotosUpdateAlbum {
     if (sort != null) 'sort': sort!,
     if (title != null) 'title': title!,
   };
+}
+
+/// The photo worker.
+class PhotosWorker {
+  const PhotosWorker({required this.state});
+
+  factory PhotosWorker.fromJson(Map<String, dynamic> json) =>
+      PhotosWorker(state: PhotosWorkerState.fromJson(json['state'] as String));
+
+  final PhotosWorkerState state;
+  Map<String, dynamic> toJson() => {'state': state.toJson()};
+}
+
+/// How the photo worker is.
+enum PhotosWorkerState {
+  notConfigured('not-configured'),
+  ready('ready'),
+  degraded('degraded'),
+  unreachable('unreachable');
+
+  const PhotosWorkerState(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosWorkerState fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosWorkerState: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// The channels this server delivers on.

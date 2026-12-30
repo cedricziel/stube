@@ -1,0 +1,187 @@
+//! How photos are being looked after: `GET /status` and `photos_status`. For now that is what
+//! photo intelligence says of itself (photo-intelligence design D0 and D12).
+
+use axum::Json;
+use axum::extract::State;
+use axum::http::Method;
+use axum::routing::get;
+use serde::Serialize;
+use serde_json::{Value, json};
+use stube_sdk::ModuleCtx;
+use stube_sdk::authz::ObjectRef;
+use stube_sdk::http::HouseholdPrincipal;
+use stube_sdk::mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolSpec};
+use stube_sdk::openapi::PartialSchema as _;
+use stube_sdk::openapi::openapi::Components;
+use stube_sdk::openapi::openapi::path::OperationBuilder;
+use stube_sdk::principal::Principal;
+use stube_sdk::problem::{CoreProblem, Problem};
+use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
+use stube_sdk::scope::TxScope;
+use utoipa::ToSchema;
+
+use crate::http::{json_response, problem_response};
+use crate::intelligence::Hook;
+
+const PATH: &str = "/status";
+
+/// How the household's photos are being looked after.
+#[derive(Debug, Serialize, ToSchema)]
+struct PhotosStatus {
+    /// Null on a server that cannot read photos.
+    intelligence: Option<PhotosIntelligence>,
+}
+
+/// What reads the photos, so that they are found by what they show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PhotosIntelligence {
+    /// Finding photos by what they show.
+    pub semantic: PhotosSemantic,
+    /// Only for people who manage the household.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub worker: Option<PhotosWorker>,
+}
+
+/// Finding photos by what they show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PhotosSemantic {
+    /// Whether the household has it switched on.
+    pub enabled: bool,
+    /// Whether the photos that were there before are still being read for the first time, so
+    /// that a search can miss some.
+    pub reading: bool,
+}
+
+/// The photo worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+pub struct PhotosWorker {
+    /// How it is.
+    pub state: PhotosWorkerState,
+}
+
+/// How the photo worker is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PhotosWorkerState {
+    /// The server has none.
+    NotConfigured,
+    /// It can read photos.
+    Ready,
+    /// It cannot read photos now, for example while it starts.
+    Degraded,
+    /// It has not answered for ten minutes.
+    Unreachable,
+}
+
+async fn status(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    hook: &Hook,
+) -> Result<PhotosStatus, Problem> {
+    let household = match (principal.account_id(), principal.membership_role()) {
+        (Some(_), Some(_)) => principal.household_id(),
+        _ => None,
+    };
+    let household = household.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+    let Some(hook) = hook else {
+        return Ok(PhotosStatus { intelligence: None });
+    };
+    let mut tx = ctx.begin(scope).await?;
+    let household = ObjectRef::new("core/household", household.uuid());
+    let authz = ctx.authz()?;
+    let manages = authz
+        .check(&mut tx, principal, "manage", &household)
+        .await?;
+    // Asking the worker takes up to two seconds, so no transaction stays open for it.
+    tx.commit().await?;
+    let intelligence = Some(hook.status(scope, manages).await?);
+    Ok(PhotosStatus { intelligence })
+}
+
+pub(crate) fn route(hook: &Hook) -> RouteSpec {
+    let mut components = Components::new();
+    for (name, schema) in [
+        ("PhotosStatus", PhotosStatus::schema()),
+        ("PhotosIntelligence", PhotosIntelligence::schema()),
+        ("PhotosSemantic", PhotosSemantic::schema()),
+        ("PhotosWorker", PhotosWorker::schema()),
+        ("PhotosWorkerState", PhotosWorkerState::schema()),
+    ] {
+        components.schemas.insert(name.to_owned(), schema);
+    }
+    let operation = OperationBuilder::new()
+        .tag("photos")
+        .operation_id(Some("getPhotosStatus"))
+        .description(Some(
+            "Whether photos are found by what they show, and whether some are still being read. \
+             People who manage the household also learn how the photo worker is.",
+        ))
+        .response("200", json_response("The status", "PhotosStatus"))
+        .response(
+            "403",
+            problem_response("Requires a member or a guest of the household"),
+        )
+        .build();
+    let hook = hook.clone();
+    let read = move |State(ctx): State<ModuleCtx>, principal: HouseholdPrincipal| {
+        let hook = hook.clone();
+        async move {
+            let scope = TxScope::from_principal(&principal)?;
+            status(&ctx, &scope, &principal, &hook).await.map(Json)
+        }
+    };
+    RouteSpec::new(1, Method::GET, PATH, get(read), operation)
+        .with_components(components)
+        .with_meta(RouteMeta::rest(&Method::GET).with_scope(ScopeLevel::Read))
+}
+
+pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
+    let states = ["not-configured", "ready", "degraded", "unreachable"];
+    ToolSpec::builder(
+        "status",
+        "Check how photos are read",
+        "Says whether photos are found by what they show (`semantic.enabled`), and whether the \
+         library is still being read for the first time (`semantic.reading`), so that a search \
+         can miss photos. For people who manage the household `worker.state` says how the photo \
+         worker is.",
+    )
+    .input_schema(json!({"type": "object", "properties": {}, "additionalProperties": false}))
+    .output_schema(json!({
+        "type": "object",
+        "properties": {"intelligence": {
+            "type": ["object", "null"],
+            "properties": {
+                "semantic": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {"type": "boolean"},
+                        "reading": {"type": "boolean"},
+                    },
+                    "required": ["enabled", "reading"],
+                },
+                "worker": {
+                    "type": "object",
+                    "properties": {"state": {"type": "string", "enum": states}},
+                    "required": ["state"],
+                },
+            },
+            "required": ["semantic"],
+        }},
+        "required": ["intelligence"],
+    }))
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::Trusted)
+    .rest_counterpart("GET", PATH)
+    .build()
+}
+
+pub(crate) async fn call_tool(
+    ctx: &ModuleCtx,
+    tool: &dyn ToolCallCtx,
+    hook: &Hook,
+) -> Result<Value, Problem> {
+    let answer = status(ctx, tool.scope(), tool.principal(), hook).await?;
+    serde_json::to_value(answer).map_err(|error| Problem::internal(&error))
+}

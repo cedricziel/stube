@@ -856,6 +856,7 @@ impl Fixture {
                     "photos_remove_from_album".to_owned(),
                     "photos_get_asset".to_owned(),
                     "photos_lookup".to_owned(),
+                    "photos_status".to_owned(),
                     "photos_suggest_album".to_owned(),
                     "photos_get_album_suggestion".to_owned(),
                     "photos_list_phone_backups".to_owned(),

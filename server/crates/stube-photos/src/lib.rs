@@ -54,6 +54,7 @@ mod search;
 pub mod settings;
 mod sidecar;
 mod state;
+pub mod status;
 mod summaries;
 pub mod surface;
 #[cfg(test)]
@@ -101,6 +102,8 @@ impl Module for Photos {
         for route in http::routes() {
             contributions.add(route);
         }
+        contributions.add(status::route(&self.2));
+        contributions.add(status::tool().map_err(|error| ModuleError(error.to_string()))?);
         albums::contribute(contributions);
         for route in handoff::routes(&self.1) {
             contributions.add(route);
@@ -170,6 +173,7 @@ impl Module for Photos {
                     self.1.call(module, ctx, action, args).await
                 }
                 "list_phone_backups" => phone_backups::call_tool(module, ctx).await,
+                "status" => status::call_tool(module, ctx, &self.2).await,
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
                 "create_album" | "list_albums" | "get_album" | "list_album_assets"
