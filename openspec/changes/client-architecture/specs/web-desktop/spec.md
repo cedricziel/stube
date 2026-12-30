@@ -112,7 +112,7 @@ A window SHALL be maximisable to fill the desktop area and restorable to its pre
 
 ### Requirement: Several windows per app
 
-An app whose bundle allows several windows SHALL open a new window on `Mod`+click or middle click of its dock item. An app that allows one window SHALL focus its existing window instead. A dock item with several windows SHALL list them on click.
+An app whose bundle allows several windows SHALL open a new window on `Mod`+click or middle click of its dock item. An app that allows one window SHALL focus its existing window instead. A dock item with several windows SHALL list them on click. Following a link to an app that is already open SHALL NOT open another window: the window at that route, else the most recently used one of the app, SHALL show it and take focus.
 
 #### Scenario: Second Files window
 
@@ -123,6 +123,11 @@ An app whose bundle allows several windows SHALL open a new window on `Mod`+clic
 
 - **WHEN** a member `Mod`-clicks the dock item of an app whose bundle sets `multi: false` while its window is open
 - **THEN** no new window opens and the existing window is focused
+
+#### Scenario: A link to another view of an open app
+
+- **WHEN** a member follows `/app/photos/albums` while the Photos window shows the library
+- **THEN** that window shows the albums and no second Photos window opens
 
 ### Requirement: Open windows are limited
 

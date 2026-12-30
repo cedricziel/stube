@@ -483,7 +483,7 @@ export class Windows {
     this.#emit();
   }
 
-  /** Moves a window back to a module-qualified route it had, such as `/files/folder/x`. */
+  /** Shows a module-qualified route in a window, such as one it had or one a link names. */
   returnTo(id: string, route: string): void {
     const entry = this.#entries.get(id);
     if (entry) this.#setRoute(id, ownRoute(entry.module.id, route));

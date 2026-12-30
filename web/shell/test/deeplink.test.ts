@@ -86,6 +86,23 @@ describe("deep links", () => {
     expect(windows.focusedEntry()?.id).toBe(first);
   });
 
+  it("a_link_to_another_view_moves_the_apps_latest_window", async () => {
+    const { windows, go } = setup();
+    const [files] = manifestFixture.modules;
+    if (!files) throw new Error("fixture has no module");
+    const older = windows.open(files, { route: "/files/folder/a" });
+    const latest = windows.open(files, {
+      route: "/files/folder/b",
+      newWindow: true,
+    });
+    await go("/app/files/folder/c");
+    expect(windows.entries().map((e) => [e.id, e.route])).toEqual([
+      [older, "/files/folder/a"],
+      [latest, "/files/folder/c"],
+    ]);
+    expect(windows.focusedEntry()?.id).toBe(latest);
+  });
+
   it("the_app_root_with_a_slash_focuses_its_window", async () => {
     const { windows, go } = setup();
     const [files] = manifestFixture.modules;
