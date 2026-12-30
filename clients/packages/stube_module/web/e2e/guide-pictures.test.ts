@@ -141,6 +141,7 @@ const MOUNT = {
   problem: null,
   entries: 1204,
   last_scan: { skipped_symlinks: 3, skipped_special: 0, skipped_other_filesystems: 0, skipped_invalid_names: 0, skipped_too_deep: 0 },
+  background_reading: true,
 };
 const MOUNTS = [
   MOUNT,

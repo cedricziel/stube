@@ -32,7 +32,7 @@ use time::{OffsetDateTime, UtcOffset};
 use uuid::Uuid;
 
 use crate::describe::{bytes, query, request_header, with_header};
-use crate::external::{self, Opened};
+use crate::external::{self, Opened, Reader};
 use crate::scan::problem_response;
 use crate::tree::{Chain, Kind, global_id};
 
@@ -349,9 +349,9 @@ pub(crate) async fn bounded_content(
     Ok((media_type, bytes, tag))
 }
 
-/// The files for other modules. A mounted one is read for someone with an account only. A
-/// share link reaches no original on a disk, and jobs would read a whole disk after its scan
-/// (files design D29).
+/// The files for other modules. A mounted one is read for someone with an account, and for jobs
+/// one at a time while its admins allow it. A share link reaches no original on a disk (files
+/// design D29).
 pub(crate) struct FileContent;
 
 impl stube_sdk::ContentSource for FileContent {
@@ -366,7 +366,7 @@ impl stube_sdk::ContentSource for FileContent {
         id: &'a GlobalId,
         range: ByteRange,
     ) -> stube_sdk::BoxFuture<'a, Result<ContentRead, Problem>> {
-        Box::pin(content(ctx, scope, id, range, false))
+        Box::pin(content(ctx, scope, id, range, None))
     }
 
     fn open_for<'a>(
@@ -377,7 +377,11 @@ impl stube_sdk::ContentSource for FileContent {
         range: ByteRange,
         reader: ContentReader,
     ) -> stube_sdk::BoxFuture<'a, Result<ContentRead, Problem>> {
-        let mounted = reader == ContentReader::Account;
+        let mounted = match reader {
+            ContentReader::Account => Some(Reader::Person),
+            ContentReader::Background => Some(Reader::Background),
+            _ => None,
+        };
         Box::pin(content(ctx, scope, id, range, mounted))
     }
 
@@ -417,13 +421,14 @@ impl stube_sdk::ContentSource for FileContent {
     }
 }
 
-/// The bytes of file `id` in `range`; a mounted one is `not-found` unless `mounted`.
+/// The bytes of file `id` in `range`; a mounted one is `not-found` without a reader
+/// for `mounted` ones.
 async fn content(
     ctx: &ModuleCtx,
     scope: &TxScope,
     id: &GlobalId,
     range: ByteRange,
-    mounted: bool,
+    mounted: Option<Reader>,
 ) -> Result<ContentRead, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let node = live_node(&mut tx, id.uuid()).await?;
@@ -432,10 +437,8 @@ async fn content(
         return Err(not_found());
     }
     if node.origin != "managed" {
-        if !mounted {
-            return Err(not_found());
-        }
-        let opened = external::open(ctx, scope, id.uuid()).await?;
+        let reader = mounted.ok_or_else(not_found)?;
+        let opened = external::open_for(ctx, scope, id.uuid(), reader).await?;
         let etag = opened.tag().header_value();
         let etag = etag.to_str().map_err(|error| Problem::internal(&error))?;
         let meta = ContentMeta::new(

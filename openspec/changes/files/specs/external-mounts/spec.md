@@ -72,6 +72,20 @@ A principal holding `core/household#manage` and `edit` on a folder can list the 
 - **WHEN** a member stats the `Media` folder or an admin lists available mounts
 - **THEN** no response contains the host path
 
+### Requirement: Reading in the background can be switched off
+
+Each attached mount SHALL have a switch that lets apps read its files in the background. It SHALL be on for new mounts and for mounts attached before the switch existed. Whoever may manage the household's mounts SHALL be able to change it on the Mounts page, over REST and as an MCP tool. The page SHALL name only the apps that read.
+
+#### Scenario: Switched off
+
+- **WHEN** an admin turns the switch off while Music reads songs from the mount
+- **THEN** no job opens a further file of the mount, no song counts as failed, what Music found stays, and people still open the files
+
+#### Scenario: Not allowed
+
+- **WHEN** a member without `manage`, or an admin of another household, changes the switch
+- **THEN** the first gets `urn:stube:problem:forbidden`, the second `urn:stube:problem:not-found`, and nothing changes
+
 ### Requirement: Scanning
 
 Scans SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows at their relative path (no blob) with `created` events; size, mtime or inode changes yield `updated` events with a higher `content_version`; an inode at a new path yields `moved`, unless the rename's ends are scanned in separate ticks; missing entries are deleted with `deleted` events under the loss rules. Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.

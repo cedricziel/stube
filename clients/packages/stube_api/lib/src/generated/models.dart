@@ -2476,6 +2476,17 @@ class CategoryPreference {
   };
 }
 
+/// The body of `PATCH /mounts/{id}`.
+class ChangeMount {
+  const ChangeMount({required this.backgroundReading});
+
+  factory ChangeMount.fromJson(Map<String, dynamic> json) =>
+      ChangeMount(backgroundReading: json['background_reading'] as bool);
+
+  final bool backgroundReading;
+  Map<String, dynamic> toJson() => {'background_reading': backgroundReading};
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({
@@ -6624,6 +6635,7 @@ class ModulesPage {
 /// An attachment as household admins see it.
 class MountItem {
   const MountItem({
+    required this.backgroundReading,
     required this.configId,
     required this.entries,
     required this.folder,
@@ -6637,6 +6649,7 @@ class MountItem {
   });
 
   factory MountItem.fromJson(Map<String, dynamic> json) => MountItem(
+    backgroundReading: json['background_reading'] as bool,
     configId: json['config_id'] as String,
     entries: json['entries'] as int,
     folder: json['folder'] as String,
@@ -6657,6 +6670,7 @@ class MountItem {
     state: json['state'] as String,
   );
 
+  final bool backgroundReading;
   final String configId;
   final int entries;
   final String folder;
@@ -6668,6 +6682,7 @@ class MountItem {
   final bool rootChanged;
   final String state;
   Map<String, dynamic> toJson() => {
+    'background_reading': backgroundReading,
     'config_id': configId,
     'entries': entries,
     'folder': folder,
