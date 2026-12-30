@@ -1,4 +1,5 @@
 import type { Schemas } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 type Reminder = Schemas["CalendarReminder"];
 
@@ -52,7 +53,7 @@ export function wrongLines(
     const stays = minutes === was && allDay === wasAllDay;
     if (typeof minutes !== "number" || stays) return undefined;
     if (!allDay && minutes < 0)
-      return "This is after the start. Choose another time or no reminder.";
+      return texts().wrong.reminderLate;
     const twice = lines.some(
       (other, at) =>
         at !== n &&
@@ -61,24 +62,25 @@ export function wrongLines(
         (at < n || other.minutes === other.was),
     );
     return twice && minutes !== was
-      ? "There is already a reminder at this time."
+      ? texts().wrong.reminderTwice
       : undefined;
   });
 }
 
-const counted = (count: number, unit: string) =>
-  `${String(count)} ${unit}${count === 1 ? "" : "s"}`;
+/** What a time before the start is counted in. */
+export type Span = "week" | "day" | "hour" | "minute";
 
-function span(minutes: number) {
-  if (minutes % (7 * DAY) === 0) return counted(minutes / (7 * DAY), "week");
-  if (minutes % DAY === 0) return counted(minutes / DAY, "day");
-  if (minutes % 60 === 0) return counted(minutes / 60, "hour");
-  return counted(minutes, "minute");
+function span(minutes: number): [count: number, unit: Span] {
+  if (minutes % (7 * DAY) === 0) return [minutes / (7 * DAY), "week"];
+  if (minutes % DAY === 0) return [minutes / DAY, "day"];
+  if (minutes % 60 === 0) return [minutes / 60, "hour"];
+  return [minutes, "minute"];
 }
 
 /** When a reminder rings. */
 export function inWords(minutes: number | null, allDay: boolean, locale: string) {
-  if (minutes === null) return "Set by another app";
+  const t = texts().reminders;
+  if (minutes === null) return t.otherApp;
   if (allDay) {
     const clock = ((-minutes % DAY) + DAY) % DAY;
     const days = minutes + clock;
@@ -86,14 +88,13 @@ export function inWords(minutes: number | null, allDay: boolean, locale: string)
       timeStyle: "short",
       timeZone: "UTC",
     }).format(clock * 60_000);
-    const day =
-      days === 0
-        ? "On the day"
-        : `${span(Math.abs(days))} ${days < 0 ? "after" : "before"}`;
-    return `${day} at ${time}`;
+    if (days === 0) return t.onDay(time);
+    return days < 0
+      ? t.dayAfter(...span(-days), time)
+      : t.dayBefore(...span(days), time);
   }
-  if (minutes === 0) return "At the start";
+  if (minutes === 0) return t.atStart;
   return minutes < 0
-    ? `${span(-minutes)} after the start`
-    : `${span(minutes)} before`;
+    ? t.after(...span(-minutes))
+    : t.before(...span(minutes));
 }

@@ -1,5 +1,7 @@
 import type { AccessGained, AccessKept, Swatch } from "@stube/ui";
 import type { Calendar } from "../api.ts";
+import type { LeftOut } from "../import.ts";
+import type { Span } from "../reminders.ts";
 
 type SeenBy = Calendar["seen_by"];
 /** One event, or several from a file. */
@@ -56,6 +58,15 @@ function loses(who: string, kept: AccessKept): string {
     return `Stop sharing with everyone in the household? ${kept.named ? "People you chose by name keep the calendar. The others" : "They"} no longer see it. ${refreshed}`;
   return `Stop sharing with ${who}? They no longer see the calendar. ${refreshed}`;
 }
+
+const units = {
+  daily: "days",
+  weekly: "weeks",
+  monthly: "months",
+  yearly: "years",
+};
+const span = (count: number, unit: Span) =>
+  `${String(count)} ${unit}${count === 1 ? "" : "s"}`;
 
 /** Calendar in English. */
 export const en = {
@@ -376,5 +387,262 @@ export const en = {
     done: "Done",
     gains,
     loses,
+  },
+  /** An event, as the form and its details name it. */
+  event: {
+    onlyDay: (day: string) => `Only ${day}`,
+    allDays: "All days of this event. The dates are of the first one.",
+    following: (day: string) =>
+      `This and all following days, from ${day}. The days before it stay as they are.`,
+    unreadable:
+      "Stube cannot show the details of this event. The app that made it can.",
+    unreadableChange:
+      "Stube cannot show the details of this event. Change it in the app that made it. You can delete it here.",
+    readOnly: (calendar: string) =>
+      `You can see events in ${calendar}, but not change them.`,
+    ask: (owner: string) => `Ask ${owner} if you need to.`,
+    askOwner: "Ask the person who shares it.",
+  },
+  /** The fields of an event, and what is in them. */
+  fields: {
+    title: "Title",
+    calendar: "Calendar",
+    allDay: "All day",
+    firstDay: "First day",
+    lastDay: "Last day",
+    startsOn: "Starts on",
+    startsAt: "Starts at",
+    endsOn: "Ends on",
+    endsAt: "Ends at",
+    /** With both the day and the time. */
+    starts: "Starts",
+    ends: "Ends",
+    timeZone: "Time zone",
+    changeTimeZone: "Change time zone",
+    /** The time of a zone, such as "Europe/Berlin". */
+    zoneTime: (zone: string) => `${zone} time`,
+    everywhere: "Local time everywhere",
+    twoZones: (start: string, end: string) =>
+      `Starts in ${start}, ends in ${end}`,
+    repeats: "Repeats",
+    reminders: "Reminders",
+    place: "Place",
+    notes: "Notes",
+    none: "None",
+  },
+  /** What the form asks for before anything is sent. */
+  wrong: {
+    title: "Enter a title.",
+    years: "Choose a date from 1800 to 2200.",
+    start: "Enter when it starts.",
+    end: "Enter when it ends.",
+    endFirst: "End after the start.",
+    interval: "Enter 1 to 999.",
+    until: "Choose a date on or after the start.",
+    count: "Enter 1 to 9,999.",
+    reminderLate:
+      "This is after the start. Choose another time or no reminder.",
+    reminderTwice: "There is already a reminder at this time.",
+  },
+  repeat: {
+    never: "Does not repeat",
+    daily: "Every day",
+    weekly: "Every week",
+    monthly: "Every month",
+    yearly: "Every year",
+    /** A rule that the form cannot show. */
+    custom: "By its own rule",
+    customBefore: "By its own rule, as before",
+    before: "As before",
+    interval: {
+      daily: "Every how many days",
+      weekly: "Every how many weeks",
+      monthly: "Every how many months",
+      yearly: "Every how many years",
+    },
+    every: (interval: string, unit: keyof typeof units) =>
+      `Every ${interval} ${units[unit]}`,
+    on: (days: string) => `on ${days}`,
+    until: (day: string) => `until ${day}`,
+    times: (count: number) => `${String(count)} times`,
+    weekdays: "On these days",
+    stops: "Stops",
+    stopsNever: "Never",
+    stopsUntil: "After a date",
+    stopsCount: "After a number of times",
+    lastDay: "Last possible day",
+    count: "How many times",
+    shortMonths: (day: number) =>
+      `Months without a day ${String(day)} are left out.`,
+    leapYears: "Only leap years have February 29. Other years are left out.",
+  },
+  reminders: {
+    label: "Reminders",
+    /** The line of a reminder, counted from the second one on. */
+    one: (number: number) =>
+      number > 1 ? `Reminder ${String(number)}` : "Reminder",
+    none: "No reminder",
+    add: "Add another reminder",
+    rings: (alone: boolean) =>
+      `Rings on phones and computers that have this calendar${
+        alone ? "" : ", for everyone who has it"
+      }. Stube itself does not ring.`,
+    own: (days: number) =>
+      days === 1
+        ? "1 day was changed on its own. It keeps its own reminders."
+        : `${String(days)} days were changed one by one. They keep their own reminders.`,
+    otherApp: "Set by another app",
+    otherAppStays:
+      "A phone or another app added a reminder. It stays as it is.",
+    atStart: "At the start",
+    before: (count: number, unit: Span) => `${span(count, unit)} before`,
+    after: (count: number, unit: Span) =>
+      `${span(count, unit)} after the start`,
+    /** For whole days, with a time of the day. */
+    onDay: (time: string) => `On the day at ${time}`,
+    dayBefore: (count: number, unit: Span, time: string) =>
+      `${span(count, unit)} before at ${time}`,
+    dayAfter: (count: number, unit: Span, time: string) =>
+      `${span(count, unit)} after at ${time}`,
+  },
+  /** What happens to a form. */
+  form: {
+    save: "Save",
+    keep: "Keep editing",
+    entered: "You had entered:",
+    dayGone: "This event is not on that day any more, so nothing was saved.",
+    gone: "This event is not in the calendar any more, so nothing was saved.",
+    newer: {
+      saved:
+        "Someone else changed this event in the meantime, so nothing was saved. This is the newer version.",
+      moved:
+        "Someone else changed this event in the meantime, so nothing was moved. This is the newer version.",
+      deleted:
+        "Someone else changed this event in the meantime, so nothing was deleted. This is the newer version.",
+    },
+    idle: "Nothing is changed yet. Enter it again and save, or choose Cancel to keep the newer version.",
+    moveSomewhere: "Move to …",
+    saveFirst: "Save your changes before you move it.",
+    nothingSaved: "Nothing was saved.",
+    tooOld:
+      "This save is too old to repeat, and may have worked. Look for the event in the calendar before you save again.",
+    cannotChange: (calendar: string) =>
+      `You cannot change events in ${calendar} any more, so nothing was saved.`,
+    cannotUse: (calendar: string) =>
+      `You cannot use ${calendar} any more, so nothing was moved.`,
+    signedOut:
+      "You are signed out, so nothing can be saved here. What you entered stays on this page. Copy what you need, then reload the page and sign in again.",
+    changeUnknown:
+      "Could not confirm the save. The change may already be in the calendar. Try again: it is made only once.",
+    addUnknown:
+      "Could not confirm the save. The event may already be in the calendar. Try again: it is added only once.",
+    failed: "Could not save. Check your connection and try again.",
+    /** The save would undo changes of single days. */
+    lose: {
+      title: (days: number) =>
+        days === 1
+          ? "Lose 1 changed day?"
+          : `Lose ${String(days)} changed days?`,
+      description: (days: number) =>
+        `${days === 1 ? "This day was" : "These days were"} changed, added or deleted one by one. The new start or repeat replaces that`,
+      save: "Save anyway",
+    },
+    discard: {
+      title: "Discard what you entered?",
+      description: "It is not saved.",
+      do: "Discard",
+    },
+  },
+  /** Importing a file. `count` is a number of events; `shown` is it in words, as `events` says it. */
+  import: {
+    title: "Import a calendar",
+    intro:
+      "In your other calendar, export the calendar as an .ics file. Choose that file here. You see what it would add before anything is saved.",
+    into: "Import into",
+    file: "Calendar file",
+    choose: "Choose file",
+    chooseOther: "Choose another file",
+    reading: "Reading the file",
+    readingNote: "Reading the file. Nothing is saved yet.",
+    importing: "Importing",
+    importingNote: (shown: string) =>
+      `Importing ${shown}. This can take a minute.`,
+    new: (count: number, number: string) =>
+      count
+        ? `${number} new ${count === 1 ? "event" : "events"}`
+        : "No new events",
+    same: (count: number, shown: string) =>
+      `${shown} ${count === 1 ? "is" : "are"} already there`,
+    different: (count: number, shown: string) =>
+      `${shown} ${count === 1 ? "is" : "are"} already there, but the file differs`,
+    keep: "Keep them as in Stube",
+    replace: "Replace them with the file",
+    replaceNote: "Changes made in Stube since then are lost",
+    withPrivate: (shown: string) => `Also import ${shown} marked private`,
+    withPrivateNote: "They are not private any more then.",
+    do: (shown: string) => `Import ${shown}`,
+    nothing: "Nothing to import",
+    finished: "Import finished",
+    added: (shown: string, calendar: string) => `${shown} added to ${calendar}`,
+    replaced: (shown: string) => `${shown} replaced`,
+    wasSame: (count: number, shown: string) =>
+      `${shown} ${count === 1 ? "was" : "were"} already there`,
+    kept: (shown: string) =>
+      `${shown} kept as in Stube, although the file differs`,
+    show: "Show calendar",
+    tooLarge:
+      "This file is larger than 32 MiB. Save a shorter time from the other calendar.",
+    unreadable: "This file could not be read. Choose it again.",
+    signedOut:
+      "You are signed out, so nothing can be imported here. Reload the page, sign in again and choose the file again. Events that are already there are not added twice.",
+    unknown:
+      "No answer arrived, so the events may already be in the calendar. Try again: events that are already there are not added twice.",
+    checkFailed:
+      "Could not check the file. Check your connection and try again. Nothing was imported.",
+    leftOut: "Left out",
+    line: (number: string) => `Line ${number}`,
+    noTitle: "Without a title",
+    more: (number: string) => `and ${number} more`,
+    /** Why something in the file is left out. */
+    reasons: {
+      private: {
+        one: "event marked private",
+        many: "events marked private",
+        why: "They stay out of a calendar that others can see unless you include them.",
+      },
+      task: {
+        one: "task",
+        many: "tasks",
+        why: "A calendar holds only events.",
+      },
+      journal: {
+        one: "journal entry",
+        many: "journal entries",
+        why: "A calendar holds only events.",
+      },
+      repeated: {
+        one: "repeated event",
+        many: "repeated events",
+        why: "The file has the same event before.",
+      },
+      too_large: {
+        one: "event that is too large",
+        many: "events that are too large",
+        why: "They have more text or changed days than Stube can store.",
+      },
+      unreadable: {
+        one: "damaged entry",
+        many: "damaged entries",
+        why: "Stube cannot read them. Look at them in the other calendar.",
+      },
+      other: {
+        one: "other entry",
+        many: "other entries",
+        why: "They are not events.",
+      },
+    } satisfies Record<
+      LeftOut["reason"],
+      { one: string; many: string; why: string }
+    >,
   },
 };

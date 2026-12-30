@@ -99,7 +99,7 @@ screen in German.
 
 - [x] 8.1a Keep the texts of the Calendar page, its day, week and month views, its list of calendars and its menus in one catalogue. The existing tests show that no word changed. German comes with 8.1c, because a window never mixes two languages.
 - [x] 8.1b The same for the questions and dialogs about an event or a calendar: deleting, moving, sharing, naming, leaving, taking over and restoring.
-- [ ] 8.1e The same for the event form, the details of an event and importing a file. It comes before 8.1c.
+- [x] 8.1e The same for the event form, the details of an event and importing a file, with `no-literal-text` turned on for Calendar. It comes before 8.1c.
 - [ ] 8.1c Start with "opens the month in German". Show Calendar in German, on the web and in Hub.
 - [ ] 8.1d Start with "opens a person in German". Translate Contacts after the open changes there have merged.
 - [ ] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
