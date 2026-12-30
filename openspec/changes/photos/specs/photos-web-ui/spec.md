@@ -753,3 +753,17 @@ The single shared photo SHALL be the server-made preview, on screen and as the d
 - **WHEN** the preview could not be made, or the link has ended or expired
 - **THEN** the page says the photo can't be shown, or is no longer shared, and offers no retry
 
+
+### Requirement: Share link from the viewer
+
+The viewer SHALL offer "Share link" for a photo to a member who holds `share` on it, and for nothing else: not for a video, and not to someone who sees the photo only through an album. Before a link is made the dialog SHALL say what the link gives, and for a Live Photo that the motion is not included. A link lasts 7 days unless the maker chooses otherwise, and a password is optional.
+
+#### Scenario: Photo seen through an album only
+
+- **WHEN** a member opens a photo they may view but not share
+- **THEN** the viewer offers no "Share link" action
+
+#### Scenario: Live Photo
+
+- **WHEN** a member who may share a Live Photo opens "Share link"
+- **THEN** the dialog says before the link is made that the motion is not included

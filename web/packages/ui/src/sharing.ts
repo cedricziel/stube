@@ -125,9 +125,15 @@ export async function createLink(
   role: string,
   expiresAt: string,
   signal: AbortSignal,
+  password?: string,
 ): Promise<Schemas["CreatedLink"]> {
   const { data } = await client(api).POST("/api/v1/share-links", {
-    body: { object, role, expires_at: expiresAt },
+    body: {
+      object,
+      role,
+      expires_at: expiresAt,
+      ...(password ? { password } : {}),
+    },
     signal,
   });
   return data;

@@ -34,6 +34,8 @@
     formats,
     roles = ROLES,
     links: withLinks = true,
+    people = true,
+    password: withPassword = false,
     everyone = false,
     changeRoles = false,
     onchange,
@@ -52,6 +54,10 @@
     roles?: Readonly<Record<string, string>>;
     /** Whether the object can have view links; an album cannot. */
     links?: boolean;
+    /** Whether it can be shared with household members. A photo cannot: it takes links only. */
+    people?: boolean;
+    /** Offers a password, optional, for a new link. */
+    password?: boolean;
     /**
      * Shares with household members, as an album is: offers "Everyone in the household" after the
      * people, leaves guests out, and says that people who join later see it too.
@@ -143,6 +149,10 @@
   /** The link just created; its URL is shown here once and never listed again. */
   let created = $state<{ id: string; url: string } | null>(null);
   let days = $state("7");
+  /** The password for the next link; empty makes one without. */
+  let secret = $state("");
+  // The server refuses a shorter one.
+  const tooShort = $derived(secret !== "" && Array.from(secret).length < 12);
   /** Everyone in the household, which also names the accounts among the shares. */
   let household = $state.raw<readonly Member[] | "failed">([]);
   /** Members other than the caller, to share with. */
@@ -233,18 +243,19 @@
       const canShare = await allowed(ctx.api, "share", object, signal);
       if (!canShare) return NONE;
       // The member list feeds the picker and names accounts; without it, links still work.
-      void listMembers(ctx.api, signal).then(
-        (all) => {
-          household = all;
-        },
-        (error: unknown) => {
-          if (signal.aborted) return;
-          console.error(error);
-          household = "failed";
-        },
-      );
+      if (people)
+        void listMembers(ctx.api, signal).then(
+          (all) => {
+            household = all;
+          },
+          (error: unknown) => {
+            if (signal.aborted) return;
+            console.error(error);
+            household = "failed";
+          },
+        );
       const [shares, links] = await Promise.all([
-        objectShares(ctx.api, object, signal).then(visible),
+        people ? objectShares(ctx.api, object, signal).then(visible) : [],
         withLinks ? objectLinks(ctx.api, object, signal) : [],
       ]);
       return { canShare, shares, links, names: await names(shares) };
@@ -320,7 +331,15 @@
     try {
       const expires = new Date(Date.now() + Number(days) * DAY).toISOString();
       // Files' links are view-only (files-sharing "Share links are view-only").
-      const link = await createLink(ctx.api, object, "viewer", expires, signal);
+      const link = await createLink(
+        ctx.api,
+        object,
+        "viewer",
+        expires,
+        signal,
+        secret || undefined,
+      );
+      secret = "";
       created = { id: link.id, url: link.url };
     } catch (error) {
       failed(error, "The link could not be created");
@@ -694,7 +713,9 @@
             <p class="note">Copy it now: the link is shown only once.</p>
           </div>
         {/if}
-        {#if members === "failed"}
+        {#if !people}
+          <!-- Links only. -->
+        {:else if members === "failed"}
           <p class="note">Household members could not be loaded.</p>
         {:else if asking?.about === "share" && confirmShare}
           {@const asked = asking}
@@ -753,12 +774,25 @@
         {/if}
         {#if withLinks}
           <div class="create">
+            {#if withPassword}
+              <TextField
+                label="Password (optional)"
+                type="password"
+                autocomplete="new-password"
+                description="At least 12 characters."
+                bind:value={secret}
+              />
+            {/if}
             <Select
               label="Expires after"
               options={EXPIRY_OPTIONS}
               bind:value={days}
             />
-            <Button loading={busy} onclick={() => void create()}>
+            <Button
+              loading={busy}
+              disabled={tooShort}
+              onclick={() => void create()}
+            >
               Create link
             </Button>
           </div>

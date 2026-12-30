@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
+  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -22,6 +22,8 @@
     thumbHashDataUrl,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { linkSharing } from "./link-share.ts";
+  import PhotoLink from "./PhotoLink.svelte";
   import { swipeStep, type Point } from "./swipe.ts";
   import { saveOriginal } from "./save-original.ts";
   import { knownValue, leavesView, type StateFlag } from "./state.ts";
@@ -95,6 +97,36 @@
     signal: AbortSignal;
     onclose?: () => void;
   } = $props();
+
+  const shareCtx = linkSharing();
+  /** The photo this member may make a link to; asked of the server, as album access gives none. */
+  let shareable = $state<string | null>(null);
+  /** The link dialog is open for the photo it was opened on, which is `linkId`. */
+  let linking = $state(false);
+  let linkId = $state("");
+  $effect(() => {
+    if (!shareCtx || !open || asset?.kind !== "photo") return;
+    const { id } = asset;
+    if (untrack(() => shareable) === id) return;
+    const gone = new AbortController();
+    void allowed(shareCtx.api, "share", id, AbortSignal.any([signal, gone.signal])).then(
+      (may) => {
+        if (may && !gone.signal.aborted) shareable = id;
+      },
+      () => undefined,
+    );
+    return () => {
+      gone.abort();
+    };
+  });
+  $effect(() => {
+    if (linking && (!open || asset?.id !== linkId)) linking = false;
+  });
+  function openLink(): void {
+    if (!asset) return;
+    linkId = asset.id;
+    linking = true;
+  }
 
   const failed = new SvelteSet<string>();
   /** The video that could not be played; shown as its poster until the member navigates. */
@@ -910,6 +942,9 @@
         {#if canAddToAlbum && asset}
           <IconButton label="Add to album" icon="photos" onclick={openAdd} />
         {/if}
+        {#if shareable === asset?.id}
+          <Button variant="quiet" onclick={openLink}>Share link</Button>
+        {/if}
         {#if canSetCover && onsetcover && asset}
           <Button variant="quiet" loading={coverPending} onclick={coverNow}>Set as album cover</Button>
         {/if}
@@ -935,6 +970,10 @@
     </div>
   {/snippet}
 </Dialog>
+
+{#if shareCtx && linking}
+  <PhotoLink bind:open={linking} ctx={shareCtx} id={linkId} motion={asset?.has_motion === true} />
+{/if}
 
 {#if canAddToAlbum}
   <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />
