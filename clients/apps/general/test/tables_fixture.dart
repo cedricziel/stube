@@ -54,8 +54,17 @@ class TablesServer extends NativeServer {
   /// Holds the next row patch after it was accepted and before it is applied.
   Completer<void>? holdRowPatch;
 
+  /// Holds the next row-list response after its snapshot was taken.
+  Completer<void>? holdRowList;
+
+  /// Holds the next export response before its stream is returned.
+  Completer<void>? holdExportResponse;
+
   /// How many row patches the server applied.
   int rowPatches = 0;
+
+  /// How many rows the server deleted.
+  int rowDeletes = 0;
 
   String _id() =>
       '018f0f3e-8b2a-7c11-9a4d-6d10a2b3${(_next++).toRadixString(16).padLeft(4, '0')}';
@@ -89,6 +98,8 @@ class TablesServer extends NativeServer {
     holdExport = false;
     exportListened = false;
     exportCancelled = false;
+    holdRowList = null;
+    holdExportResponse = null;
   }
 
   String? _accountOf(http.BaseRequest request) {
@@ -295,7 +306,19 @@ class TablesServer extends NativeServer {
             return '${cell?['value']}' == filterValue;
           }).toList();
         }
-        return _ok({'items': rows, 'next_cursor': null});
+        final page = {
+          'items': [
+            for (final row in rows)
+              jsonDecode(jsonEncode(row)) as Map<String, dynamic>,
+          ],
+          'next_cursor': null,
+        };
+        final responseHold = holdRowList;
+        if (responseHold != null) {
+          holdRowList = null;
+          await responseHold.future;
+        }
+        return _ok(page);
       }
       if (tail.length == 2 && request.method == 'POST') {
         if (role != 'owner' && role != 'editor') {
@@ -317,13 +340,18 @@ class TablesServer extends NativeServer {
         if (request.method == 'GET') {
           return _ok(row, etag: row['revision'] as int);
         }
-        if (request.method != 'PATCH') return _problem(404, 'not-found');
         if (role != 'owner' && role != 'editor') {
           return _problem(403, 'forbidden');
         }
         if (_revision(request) != row['revision']) {
           return _problem(412, 'precondition-failed');
         }
+        if (request.method == 'DELETE') {
+          _rows[id]!.remove(tail[2]);
+          rowDeletes++;
+          return _ok({'id': tail[2], 'revision': (row['revision'] as int) + 1});
+        }
+        if (request.method != 'PATCH') return _problem(404, 'not-found');
         final body = await _body(request);
         final held = holdRowPatch;
         holdRowPatch = null;
@@ -346,6 +374,11 @@ class TablesServer extends NativeServer {
 
     if (tail.length == 2 && tail[1] == 'export' && request.method == 'GET') {
       exportReads.add(id);
+      final responseHold = holdExportResponse;
+      if (responseHold != null) {
+        holdExportResponse = null;
+        await responseHold.future;
+      }
       final hold = holdExport;
       holdExport = false;
       final fail = failExportAfterBytes;

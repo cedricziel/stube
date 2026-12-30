@@ -5,16 +5,19 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show Tristate;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/native_module_context.dart';
 import 'package:general/modules/native_modules.dart';
+import 'package:general/modules/tables.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart' hide TableRow;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/tables.dart';
 import 'package:stube_module/platform_save_dialog.dart';
+import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show SaveDialog, StubeClient;
 import 'package:stube_ui/stube_ui.dart';
 
@@ -114,6 +117,79 @@ class _BlockedExportDialog implements SaveDialog {
     return true;
   }
 }
+
+class _ThrowingScratchDialog implements SaveDialog {
+  @override
+  Future<Directory> createScratchDirectory() async =>
+      throw StateError('scratch unavailable');
+
+  @override
+  Future<bool> save({required String sourcePath}) async => false;
+}
+
+Future<HubNativeContext> _moduleContext(TablesServer server) async {
+  final client = StubeClient(
+    baseUrl: Uri.parse(home),
+    httpClient: server,
+    bearerToken: () => accessFor(homeId),
+  );
+  return HubNativeContext(
+    module: const host.ModuleInfo(id: 'tables', version: '0.1.0'),
+    session: const host.SessionInfo(
+      kind: host.SessionKind.user,
+      accountId: subject,
+      householdId: homeId,
+      role: 'owner',
+      displayName: 'Alex',
+      locale: 'en',
+      timeZone: 'UTC',
+      scopes: ['tables:read', 'tables:write'],
+    ),
+    api: client,
+    resolve: (_) async => const [],
+    showToast: (_, _) {},
+    progressSink: null,
+    theme: const host.ThemeState(
+      scheme: host.ThemeScheme.light,
+      contrast: host.ThemeContrast.normal,
+      reducedMotion: false,
+    ),
+  );
+}
+
+Widget _directTablesHost({
+  required HubNativeContext ctx,
+  required SaveDialog? picker,
+  required ValueListenable<bool> visible,
+}) => MaterialApp(
+  theme: StubeTheme.light(),
+  home: StubeLanguageScope(
+    language: StubeLanguage.english,
+    chosen: StubeLanguage.english,
+    child: StubeTranslated(
+      child: Scaffold(
+        body: ValueListenableBuilder<bool>(
+          valueListenable: visible,
+          builder: (context, shown, _) => shown
+              ? Builder(
+                  builder: (context) =>
+                      TablesModule(saveDialog: picker).build(context, ctx),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ),
+    ),
+  ),
+);
+
+Iterable<Directory> _scratches(Directory root) => root.existsSync()
+    ? root.listSync().whereType<Directory>().where(
+        (entry) => entry.path
+            .split(Platform.pathSeparator)
+            .last
+            .startsWith('stube-save-'),
+      )
+    : const [];
 
 void main() {
   late Phone phone;
@@ -316,6 +392,31 @@ void main() {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await settle(tester);
+  }
+
+  Future<HubNativeContext> openDirectTables(
+    WidgetTester tester, {
+    SaveDialog? picker,
+    ValueNotifier<bool>? visible,
+  }) async {
+    final show = visible ?? ValueNotifier<bool>(true);
+    if (visible == null) addTearDown(show.dispose);
+    final ctx = await _moduleContext(server);
+    await tester.pumpWidget(
+      _directTablesHost(ctx: ctx, picker: picker, visible: show),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'direct Tables discovery',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'direct Tables grid',
+    );
+    return ctx;
   }
 
   testWidgets('hub_inventory_compact_and_wide', (tester) async {
@@ -1118,6 +1219,356 @@ void main() {
     expect(dialog.scratches, hasLength(1));
     expect(dialog.scratches.single.existsSync(), isFalse);
     expect(find.textContaining('Could not save'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_reader_closes_row_editor_back_to_grid', (tester) async {
+    final seed = await _seedInventory(server);
+    final revision = server.revisionOf(seed.tableId);
+    await _api(server).shareTable(
+      id: seed.tableId,
+      account: TablesServer.memberAccount,
+      ifMatch: '"$revision"',
+      body: const TableGrant(role: TableGrantRole.reader),
+    );
+    final sam = await real(
+      tester,
+      () => signInTo(
+        phone,
+        server,
+        account: TablesServer.memberAccount,
+        moreScopes: const ['tables:read', 'tables:write'],
+      ),
+    );
+    server.clearLog();
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    expect(
+      find.text('You can see this row, but not change it.'),
+      findsOneWidget,
+    );
+    expect(find.text('Close'), findsOneWidget);
+    await tapText(tester, 'Close');
+    expect(find.text('Row details'), findsNothing);
+    expect(find.text('All tables'), findsOneWidget);
+    expect(find.text('Drill'), findsOneWidget);
+    await tapText(tester, 'All tables');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Inventory').evaluate().isNotEmpty &&
+          find.text('Drill').evaluate().isEmpty,
+      what: 'discovery after closing the reader row',
+    );
+    expect(find.text('Inventory'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_row_editor_keeps_draft_and_adds_schema_fields', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Name'), 'Cordless drill');
+    final api = _api(server);
+    var table = await api.getTable(id: seed.tableId);
+    table = await api.addTableField(
+      id: table.id,
+      ifMatch: table.etag,
+      body: const NewTableField(kind: TableFieldKind.text, name: 'Note'),
+    );
+    final note = table.fields.last;
+    table = await api.addTableField(
+      id: table.id,
+      ifMatch: table.etag,
+      body: const NewTableField(kind: TableFieldKind.boolean, name: 'Checked'),
+    );
+    final checked = table.fields.last;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () =>
+          field('Note').evaluate().isNotEmpty &&
+          find.text('Checked').evaluate().isNotEmpty,
+      what: 'refreshed schema in the open row editor',
+    );
+    expect(find.widgetWithText(TextField, 'Cordless drill'), findsOneWidget);
+    await tester.enterText(field('Note'), 'Basement');
+    await tapText(tester, 'Yes');
+    await saveRow(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Row details').evaluate().isEmpty,
+      what: 'saved refreshed row',
+    );
+    final saved = await api.getTableRow(id: seed.tableId, row: seed.drillId);
+    expect(
+      (saved.cells[seed.nameField]! as TableCellText).value,
+      'Cordless drill',
+    );
+    expect((saved.cells[note.id]! as TableCellText).value, 'Basement');
+    expect((saved.cells[checked.id]! as TableCellBoolean).value, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_row_save_and_delete_drop_stale_list_reset', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    final queriesBeforeSave = server.queries.length;
+    final saveHold = Completer<void>();
+    server.holdRowList = saveHold;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => server.queries.length > queriesBeforeSave,
+      what: 'held row reset before save',
+    );
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Price'), '99.00');
+    await saveRow(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.rowPatches == 1 &&
+          server.queries.length >= queriesBeforeSave + 2,
+      what: 'fresh rows after saved row',
+    );
+    saveHold.complete();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.textContaining('Price: 99.00'), findsOneWidget);
+    expect(find.textContaining('Price: 12.30'), findsNothing);
+
+    final queriesBeforeDelete = server.queries.length;
+    final deleteHold = Completer<void>();
+    server.holdRowList = deleteHold;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => server.queries.length > queriesBeforeDelete,
+      what: 'held row reset before delete',
+    );
+    await openRowEditor(tester, 'Drill');
+    await tapText(tester, 'Delete row');
+    await tapText(tester, 'Delete');
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.rowDeletes == 1 &&
+          server.queries.length >= queriesBeforeDelete + 2,
+      what: 'fresh rows after deleted row',
+    );
+    deleteHold.complete();
+    await settle(tester);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Drill'), findsNothing);
+    expect(find.text('Saw'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_mount_end_cancels_held_export_and_cleans_scratch', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final saved = <String>[];
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (params) async {
+        saved.add(params.sourceFilePath!);
+        return 'saved';
+      },
+    );
+    final ctx = await openDirectTables(tester, picker: picker);
+    expect(seed.tableId, isNotEmpty);
+    server.holdExport = true;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.exportListened,
+      what: 'held export before mount end',
+    );
+    expect(_scratches(phone.root), isNotEmpty);
+    ctx.end();
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.exportCancelled &&
+          find.byType(AlertDialog).evaluate().isEmpty &&
+          _scratches(phone.root).isEmpty,
+      what: 'mount end cancelled held export',
+    );
+    expect(saved, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_dispose_closes_open_share_dialog', (tester) async {
+    await _seedInventory(server);
+    final visible = ValueNotifier(true);
+    addTearDown(visible.dispose);
+    await openDirectTables(tester, visible: visible);
+    await openSharePanel(tester);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    visible.value = false;
+    await tester.pump();
+    await settleOrFail(
+      tester,
+      done: () => find.byType(AlertDialog).evaluate().isEmpty,
+      what: 'share dialog removed when module is disposed',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_export_cancel_cancels_read_returned_after_close', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (_) async => 'saved',
+    );
+    await openHub(tester, picker: picker);
+    await openGrid(tester, seed);
+    final hold = Completer<void>();
+    server.holdExportResponse = hold;
+    final reads = server.exportReads.length;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.exportReads.length > reads,
+      what: 'held export response',
+    );
+    server.holdExport = true;
+    await tapText(tester, 'Cancel');
+    expect(find.byType(AlertDialog), findsNothing);
+    hold.complete();
+    await settleOrFail(
+      tester,
+      done: () => server.exportListened && server.exportCancelled,
+      what: 'cancelled late export stream',
+    );
+    expect(_scratches(phone.root), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_export_scratch_failure_cancels_read', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester, picker: _ThrowingScratchDialog());
+    await openGrid(tester, seed);
+    server.holdExport = true;
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.exportListened &&
+          server.exportCancelled &&
+          find.textContaining('Could not save').evaluate().isNotEmpty,
+      what: 'cancelled read after scratch failure',
+    );
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(_scratches(phone.root), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_export_messages_follow_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (_) async => null,
+    );
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, picker: picker, languageListenable: language);
+    await openGrid(tester, seed);
+    await tapText(tester, 'Export');
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Save cancelled.').evaluate().isNotEmpty,
+      what: 'export save cancelled',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Speichern abgebrochen.'), findsOneWidget);
+    expect(find.text('Save cancelled.'), findsNothing);
+
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    expect(find.text('Save cancelled.'), findsOneWidget);
+    server.failExportAfterBytes = true;
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.textContaining('Could not save the ZIP').evaluate().isNotEmpty,
+      what: 'export error in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.textContaining('Die ZIP-Datei konnte nicht gespeichert werden.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Could not save the ZIP'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_share_errors_follow_language_and_reload_stays_read_only', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.english);
+    addTearDown(language.dispose);
+    await openHub(tester, languageListenable: language);
+    await openGrid(tester, seed);
+    await openSharePanel(tester);
+    server.failMemberReadAfterGrant = true;
+    await tapText(tester, 'Sam Reed');
+    await tapText(tester, 'Editor');
+    await tapText(tester, 'Share', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.failedMemberReads == 1 &&
+          find
+              .textContaining('Sharing could not be refreshed')
+              .evaluate()
+              .isNotEmpty,
+      what: 'failed share refresh in English',
+    );
+    language.value = StubeLanguage.german;
+    await tester.pump();
+    await settle(tester);
+    expect(
+      find.textContaining('Die Freigabe konnte nicht aktualisiert werden'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Sharing could not be refreshed'), findsNothing);
+    expect(find.text('Neu laden'), findsOneWidget);
+    final writes = server.memberWrites.length;
+    final before = server.calls.length;
+    await tapText(tester, 'Neu laden');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Sam Reed').evaluate().isNotEmpty &&
+          find.text('Bearbeiter').evaluate().isNotEmpty &&
+          find.text('Neu laden').evaluate().isEmpty,
+      what: 'reload share after language switch',
+    );
+    final retry = server.calls.skip(before).toList();
+    expect(retry, isNotEmpty);
+    expect(retry.every((call) => call.method == 'GET'), isTrue);
+    expect(server.memberWrites, hasLength(writes));
     expect(tester.takeException(), isNull);
   });
 }
