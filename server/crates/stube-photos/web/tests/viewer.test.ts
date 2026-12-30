@@ -307,6 +307,31 @@ describe("Photos preview viewer", () => {
     ).toContain(`/assets/${assetId(2)}/thumbnail/preview`);
   });
 
+  it("enter_before_any_arrow_opens_the_first_photo", async () => {
+    open(three());
+    const { listbox } = await tiles();
+    listbox.focus();
+
+    await fireEvent.keyDown(listbox, { key: "Enter" });
+
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      present(dialog.querySelector("img.preview")).getAttribute("src"),
+    ).toContain(`/assets/${assetId(1)}/thumbnail/preview`);
+  });
+
+  it("a_link_before_the_controls_leads_to_the_photos", async () => {
+    open(three());
+    const { listbox } = await tiles();
+    const skip = screen.getByRole("button", { name: "Skip to photos" });
+    expect(listbox.closest("main")?.querySelector("button, input, [tabindex='0']")).toBe(skip);
+
+    await fireEvent.click(skip);
+
+    expect(document.activeElement).toBe(listbox);
+    expect(listbox.getAttribute("aria-activedescendant")).toBe(`asset-${assetId(1)}`);
+  });
+
   it("preview_arrows_and_escape_restore_focus", async () => {
     open(three());
     const { listbox } = await tiles();

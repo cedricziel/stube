@@ -119,19 +119,19 @@
 </script>
 
 <!-- Where the title's line has no room for both, the suggestion moves into a menu. -->
-<span class="named"><Button variant="quiet" onclick={() => check()}>Review suggestion</Button></span>
+<span class="named"><Button variant="quiet" onclick={() => check()}>Album from assistant</Button></span>
 <span class="in-menu">
   <MenuButton
     label="More album actions"
     icon="more"
     variant="quiet"
-    items={[{ id: "review", label: "Review suggestion", onselect: () => void check() }]}
+    items={[{ id: "review", label: "Album from assistant", onselect: () => void check() }]}
   />
 </span>
-<Dialog bind:open title="Review suggested album" onclose={clear}>
+<Dialog bind:open title="Album suggested by your assistant" onclose={clear}>
   <div use:watchCancel>
     {#if unavailable}
-      <p role="status">No suggestion is available. It may have expired or you may no longer have access.</p>
+      <p role="status">No suggested album. An assistant can suggest one for two minutes; it may have expired, or you may no longer have access.</p>
     {:else if review && identity}
       <dl>
         <dt>Album</dt>
