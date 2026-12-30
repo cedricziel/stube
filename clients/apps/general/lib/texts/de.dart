@@ -364,6 +364,9 @@ class GermanHubTexts extends HubTexts {
   String get oldWebDataLeft =>
       'Frühere Anmeldedaten von Webseiten konnten noch nicht von diesem Gerät entfernt werden. Deshalb wurde nichts geladen.';
   @override
+  String get lastPageOpen =>
+      'Die vorige Seite ist noch nicht geschlossen. Deshalb wurde nichts geladen.';
+  @override
   String get noWebView => 'Hub konnte keine Webseite anzeigen.';
 }
 
