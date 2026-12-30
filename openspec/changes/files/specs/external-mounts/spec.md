@@ -183,7 +183,7 @@ No Files operation SHALL open an external path for writing; creating, replacing,
 
 ### Requirement: External files can be copied into managed space
 
-After the safe opener is implemented, a member SHALL be able to copy an external file into managed space. The copy SHALL read the source through the safe opener, store its bytes as a new managed blob, and leave the external file unchanged.
+A member who may view an external file SHALL be able to copy it into managed space. The copy SHALL read the source through the safe opener, store its bytes as a new managed blob, and leave the external file unchanged.
 
 #### Scenario: Copy into managed space
 
@@ -192,7 +192,7 @@ After the safe opener is implemented, a member SHALL be able to copy an external
 
 #### Scenario: Copy a folder with external descendants
 
-- **WHEN** after the safe opener is implemented, a member copies a managed folder containing an attached mount or external file
+- **WHEN** a member copies a managed folder containing an attached mount or external file
 - **THEN** each external file is read through the safe opener into a managed blob, and no host path is opened directly
 
 ### Requirement: Mount loss

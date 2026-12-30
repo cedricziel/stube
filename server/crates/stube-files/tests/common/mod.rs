@@ -991,6 +991,18 @@ impl Storage {
         )
     }
 
+    /// A store whose households may hold at most `bytes` bytes.
+    #[must_use]
+    pub fn with_household_quota(db: &Db, bytes: u64) -> Self {
+        Self::new(
+            db,
+            DefaultQuotas {
+                household: Quota::Bytes(bytes),
+                account: Quota::Unlimited,
+            },
+        )
+    }
+
     /// A store that takes no file larger than `bytes` bytes.
     #[must_use]
     pub fn with_max_size(db: &Db, bytes: u64) -> Self {
