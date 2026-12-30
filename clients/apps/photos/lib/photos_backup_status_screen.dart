@@ -386,6 +386,11 @@ class _Body extends StatelessWidget {
                       unchecked: restore?.status.pending ?? false,
                     ),
                   ),
+                  if (status.phase == PhotosBackupPhase.backingUp)
+                    BackupRunStrips(
+                      progress: status.progress!,
+                      pictures: pictures,
+                    ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
                     Align(

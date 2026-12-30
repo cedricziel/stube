@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:photo_manager/photo_manager.dart';
 
 import 'album_cover.dart';
@@ -11,8 +12,23 @@ class BackupItemPictures {
   /// The phone's own library.
   const BackupItemPictures();
 
-  /// A row's picture of [localId], or null when there is none to show.
-  Future<Uint8List?> thumbnail(String localId) => deviceAlbumCover(localId);
+  static const _ownPictures = MethodChannel('dev.stube.photos/thumbnails');
+
+  /// A small picture of [localId] from what the phone holds, or null when there is none to
+  /// show. Nothing is downloaded from iCloud for it.
+  Future<Uint8List?> thumbnail(String localId) async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return deviceAlbumCover(localId);
+    }
+    try {
+      return await _ownPictures.invokeMethod<Uint8List>('read', {
+        'id': localId,
+        'side': 200,
+      });
+    } on Object {
+      return null;
+    }
+  }
 
   /// The file name of [localId] as the library records it, or null. Nothing is fetched.
   Future<String?> name(String localId) async {

@@ -388,6 +388,8 @@ class PhotosBackupStatusController {
       failedItems: run.itemsFailed,
       startedAt: run.startedAt,
       currentId: run.current?.localId,
+      nextIds: run.next,
+      savedIds: run.saved,
       currentBytesSent: run.current?.sent,
       currentBytesTotal: run.current?.bytes,
     );

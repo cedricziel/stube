@@ -199,6 +199,24 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String startedAt(String time) => 'seit $time';
 
   @override
+  String get upNext => 'Als Nächstes';
+
+  @override
+  String toGo(int n) => 'noch $n';
+
+  @override
+  String get justSaved => 'Gerade gesichert';
+
+  @override
+  String get pictureSending => 'Wird gesichert';
+
+  @override
+  String get pictureWaiting => 'Wartet auf die Sicherung';
+
+  @override
+  String get pictureSaved => 'Gesichert';
+
+  @override
   String get skippedWhenContinued =>
       'Fotos, die schon bei Stube sind, werden beim Weitermachen übersprungen.';
 
