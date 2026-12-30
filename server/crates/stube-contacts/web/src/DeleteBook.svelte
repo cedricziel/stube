@@ -3,6 +3,7 @@
   import {
     clientOf,
     count,
+    isMine,
     local,
     within,
     type Book,
@@ -21,6 +22,8 @@
     done: (outcome: Outcome) => void;
   } = $props();
   let busy = $state(false);
+  /** Others have it now. A share does not come back with the address book. */
+  const shared = $derived(!isMine(book));
 </script>
 
 <Confirm
@@ -36,7 +39,9 @@
   description={(book.contacts
     ? `This deletes the address book with its ${count(book, ctx.session.locale)}, also on your phones.`
     : "This deletes the address book. It has no contacts.") +
-    " You can restore it for 30 days under More actions, Deleted address books."}
+    (shared ? " The others no longer see it." : "") +
+    " You can restore it for 30 days under More actions, Deleted address books." +
+    (shared ? " Then only you see it." : "")}
   action="Delete address book"
   danger
   lost={{

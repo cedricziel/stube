@@ -134,7 +134,7 @@
   {#if card && book}
     {@const action = move(card)}
     <div class="seen">
-      <p><b>{nameOf(book)}.</b> {audience[book.kind]}</p>
+      <p><b>{nameOf(book)}.</b> {audience(book)}</p>
       {#if action}
         <Button onclick={action.onselect}>{action.label}</Button>
       {/if}

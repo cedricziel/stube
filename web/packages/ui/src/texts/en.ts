@@ -9,6 +9,15 @@ export const en = {
     item: (name: string) => `Restore ${name}`,
     close: "Close",
   },
+  share: {
+    title: (name: string) => `Share “${name}”`,
+    about: (kind: string, many: string) =>
+      `“Can see” is for looking at the ${many}. “Can change” is also for adding, changing and deleting them. Only you can share, rename or delete the ${kind}.`,
+    see: "Can see",
+    change: "Can change",
+    done: "Done",
+    choose: "Choose a person",
+  },
   form: {
     save: "Save",
     wholeNumber: "Enter a whole number.",

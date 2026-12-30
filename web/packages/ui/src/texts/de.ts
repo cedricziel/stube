@@ -15,6 +15,15 @@ export const de: UiTexts = {
     item: (name) => `${name} wiederherstellen`,
     close: "Schließen",
   },
+  share: {
+    title: (name) => `„${name}“ teilen`,
+    about: (kind, many) =>
+      `„Ansehen“ heißt, die ${many} zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Nur wer etwas angelegt hat (${kind}), kann es teilen, umbenennen oder löschen.`,
+    see: "Ansehen",
+    change: "Ändern",
+    done: "Fertig",
+    choose: "Person wählen",
+  },
   form: {
     save: "Speichern",
     wholeNumber: "Hier gehört eine ganze Zahl hin.",
