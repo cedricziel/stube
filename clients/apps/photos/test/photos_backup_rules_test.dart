@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_policy.dart';
@@ -8,6 +9,7 @@ import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
 import 'package:photos/photos_backup_rules.dart';
 import 'package:photos/photos_backup_settings_page.dart';
+import 'package:photos/texts/backup_rules_words_en.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 void main() {
@@ -99,8 +101,26 @@ void main() {
     await show(tester);
 
     expect(find.text('Saves to'), findsOneWidget);
-    // What was set up, not a claim about where the folder is now.
-    expect(find.text('Set up to save to Photos/Phone'), findsOneWidget);
+    // The heading already says what this is.
+    expect(find.text('Photos/Phone'), findsOneWidget);
+  });
+
+  testWidgets('an_album_choice_is_bold_and_its_explanation_is_not', (
+    tester,
+  ) async {
+    // Only where there are shared albums does "All photos" say what it takes in.
+    await show(tester, shared: const []);
+    FontWeight weight(String text) => tester
+        .renderObject<RenderParagraph>(find.text(text))
+        .text
+        .style!
+        .fontWeight!;
+    const words = EnglishBackupRulesWords();
+
+    expect(
+      weight(words.allPhotos).value,
+      greaterThan(weight(words.allPhotosNote).value),
+    );
   });
 
   testWidgets('no_folder_no_claim', (tester) async {

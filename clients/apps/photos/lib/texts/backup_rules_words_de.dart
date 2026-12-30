@@ -33,10 +33,6 @@ class GermanBackupRulesWords extends BackupRulesWords {
   String get savesTo => 'Wird gesichert in';
 
   @override
-  String setUpToSave(String folder) =>
-      'Zum Sichern in Photos/$folder eingerichtet';
-
-  @override
   String get unreadable => _say(
     'Deine Einstellungen der Sicherung konnten nicht gelesen werden.',
     'Ihre Einstellungen der Sicherung konnten nicht gelesen werden.',

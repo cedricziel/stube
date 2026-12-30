@@ -332,7 +332,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Auch neue Fotos teilen?'), findsOneWidget);
     expect(
-      find.textContaining('„Holiday“ wird mit deinem Haushalt geteilt.'),
+      find.textContaining('„Holiday“ ist mit deinem Haushalt geteilt.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Abbrechen'));
