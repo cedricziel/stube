@@ -31,4 +31,23 @@ void main() {
       ),
     );
   });
+
+  test('says why it asks in German too', () {
+    final plist = File('ios/Runner/Info.plist').readAsStringSync();
+    final german = File('ios/Runner/de.lproj/InfoPlist.strings')
+        .readAsStringSync();
+    Iterable<String?> keys(String text, String pattern) =>
+        RegExp(pattern).allMatches(text).map((match) => match.group(1));
+
+    expect(
+      keys(german, r'(?:^|\n)(NS\w+) = "[^"]+";'),
+      unorderedEquals(keys(plist, r'<key>(NS\w+UsageDescription)</key>')),
+    );
+    // The phone does not say whether a person chose "du" or "Sie".
+    expect(
+      german.split('\n').skip(1).join('\n'),
+      isNot(matches(RegExp(r'\b(du|dir|dich|dein\w*|Ihr\w*|Ihnen)\b'))),
+    );
+    expect(plist, contains('<string>de</string>'));
+  });
 }

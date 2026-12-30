@@ -574,7 +574,10 @@ class FastlaneConfigTest(unittest.TestCase):
         self.assertEqual(info["CFBundleDisplayName"], "Stube Photos")
         self.assertEqual(info["CFBundleName"], "Stube Photos")
         self.assertEqual(info["CFBundleIdentifier"], "$(PRODUCT_BUNDLE_IDENTIFIER)")
-        self.assertEqual(list(runner.rglob("InfoPlist.strings")), [])
+        # A translation may give reasons for permissions, but never another name.
+        for strings in runner.rglob("InfoPlist.strings"):
+            for name in ("CFBundleDisplayName", "CFBundleName"):
+                self.assertNotIn(name, strings.read_text(), strings)
         self.assertEqual(list(runner.rglob("InfoPlist.xcstrings")), [])
 
 
