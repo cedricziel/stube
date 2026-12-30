@@ -428,16 +428,22 @@ export class Desk {
         return result;
       }
       if (state?.base) {
-        if (state.base.text === draft.text) return this.#saved(state);
+        const base =
+          state.base.text === undefined &&
+          previous?.written?.base?.text !== undefined &&
+          same(previous.written.base, state.base)
+            ? previous.written.base
+            : state.base;
+        if (base.text === draft.text) return this.#saved({ ...state, base });
         const sent: Draft = {
           ...draft,
-          base: state.base,
+          base,
           parent: state.parent,
           name: state.name,
           within: state.within,
         };
         const result = await this.#send(sent, state.copy);
-        return this.#result(id, epoch, state, state.base, sent, result);
+        return this.#result(id, epoch, state, base, sent, result);
       }
       if (state) this.#states.delete(id);
       const last = previous?.written?.base;
@@ -457,7 +463,27 @@ export class Desk {
       const result = await this.#send(sent);
       if (!this.#current(id, epoch)) return result;
       if (result.written) {
-        this.#learn(id, epoch, draft.base, result.written, sent.text, draft.parent, draft.within);
+        if (
+          !this.#learn(id, epoch, draft.base, result.written, sent.text, draft.parent, draft.within)
+        ) {
+          const copy = result.written.copy
+            ? { id: result.written.copy, parent: result.written.parent ?? draft.parent }
+            : undefined;
+          const file = copy?.id ?? sent.base?.file;
+          if (file)
+            this.#states.set(
+              id,
+              slot(
+                draft.base,
+                undefined,
+                copy ? (result.written.parent ?? draft.parent) : draft.parent,
+                result.written.name,
+                copy,
+                copy ? undefined : draft.within,
+                { confirmed: { file, text: sent.text } },
+              ),
+            );
+        }
         return result;
       }
       if (result.unanswered || sent.base) {

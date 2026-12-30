@@ -1,3 +1,4 @@
+import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pathId } from "../src/api.ts";
 import { Desk, type Draft } from "../src/notes/desk.ts";
@@ -155,6 +156,51 @@ describe("Continuing after a lost reply", () => {
     expect(saved.written?.copy).toEqual(expect.any(String) as unknown);
     expectFile(server, JUNE, 2);
     expect(server.files.size).toBe(4);
+  });
+
+  it("a_queued_new_note_joins_their_other_line", async () => {
+    const old = "Shopping\n\nMilk\n\nBread";
+    const mine = old.replace("Milk", "Milk and eggs");
+    const server = filled();
+    let puts = 0;
+    intercept(server, async (method, path, _init, go) => {
+      if (isPut(method, path) && puts++ === 0) {
+        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        if (file) {
+          file.text = old.replace("Bread", "Bread THEIRS");
+          file.version += 1;
+        }
+      }
+      return go();
+    });
+    const desk = newDesk(server);
+    const first = desk.save("n", note(old));
+    const second = desk.save("n", note(mine));
+    await Promise.all([first, second]);
+    expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
+  });
+
+  it("a_queued_new_note_without_a_version_reconciles", async () => {
+    const old = "Shopping\n\nMilk\n\nBread";
+    const mine = old.replace("Milk", "Milk and eggs");
+    const server = filled();
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        if (file) {
+          file.text = old.replace("Bread", "Bread THEIRS");
+          file.version += 1;
+        }
+      }
+      return response;
+    });
+    const desk = newDesk(server);
+    const first = desk.save("n", note(old));
+    const second = desk.save("n", note(mine));
+    await Promise.all([first, second]);
+    expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
   });
 
   it("keeps_both_when_the_same_line_conflicts", async () => {
@@ -461,8 +507,7 @@ describe("Lost notes in the page", () => {
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  async function page(server: NotesServer) {
-    const app = openNotes(server, notePath(GARDEN));
+  function opened(app: ReturnType<typeof openNotes>) {
     let done = false;
     const unmount = async (): Promise<void> => {
       if (done) return;
@@ -470,8 +515,19 @@ describe("Lost notes in the page", () => {
       await app.unmount();
     };
     cleanup.push(unmount);
+    return { ...app, unmount };
+  }
+  async function page(server: NotesServer) {
+    const app = opened(openNotes(server, notePath(GARDEN)));
     const area = await app.ui.findByRole("textbox", { name: "Text of Garden" });
-    return { ...app, area, unmount };
+    return { ...app, area };
+  }
+  async function newPage(server: NotesServer) {
+    const app = opened(openNotes(server, "/"));
+    await app.ui.findByRole("tree");
+    fireEvent.click(app.ui.getByRole("button", { name: "New note" }));
+    const area = await app.ui.findByRole("textbox", { name: "Text of the new note" });
+    return { ...app, area };
   }
   const old = "Beans in May\n\nWater daily\n\nPeas";
   const theirs = old.replace("Peas", "Peas THEIRS");
@@ -496,6 +552,70 @@ describe("Lost notes in the page", () => {
     expect(seen).toBe(june.replace("Peas", "Peas THEIRS"));
     expectFile(server, july.replace("Peas", "Peas THEIRS"), 4);
     expect(server.files.size).toBe(3);
+  });
+
+  it("leaving_a_new_note_while_it_joins_keeps_both_lines", async () => {
+    const old = "Shopping\n\nMilk\n\nBread";
+    const mine = old.replace("Milk", "Milk and eggs");
+    const server = filled();
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let puts = 0;
+    intercept(server, async (method, path, _init, go) => {
+      if (isNew(method, path)) await gate;
+      if (isPut(method, path) && puts++ === 0) {
+        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        if (file) {
+          file.text = old.replace("Bread", "Bread THEIRS");
+          file.version += 1;
+        }
+      }
+      return go();
+    });
+    const { area, unmount } = await newPage(server);
+    write(area, old);
+    await pass(PAUSE_MS + 200);
+    write(area, mine);
+    await unmount();
+    free();
+    await settle();
+    expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
+    expect(server.files.size).toBe(4);
+  });
+
+  it("leaving_a_new_note_without_a_version_reconciles", async () => {
+    const old = "Shopping\n\nMilk\n\nBread";
+    const mine = old.replace("Milk", "Milk and eggs");
+    const server = filled();
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      if (!isNew(method, path)) return go();
+      const response = await go();
+      if (creates++ === 0) {
+        const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+        if (file) {
+          file.text = old.replace("Bread", "Bread THEIRS");
+          file.version += 1;
+        }
+        await gate;
+      }
+      return response;
+    });
+    const { area, unmount } = await newPage(server);
+    write(area, old);
+    await pass(PAUSE_MS + 200);
+    write(area, mine);
+    await unmount();
+    free();
+    await settle();
+    expectShopping(server, mine.replace("Bread", "Bread THEIRS"), 3);
+    expect(server.files.size).toBe(4);
   });
 
   it("leaving_while_a_save_joins_keeps_both_lines", async () => {
