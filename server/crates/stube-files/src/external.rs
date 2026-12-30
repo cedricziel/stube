@@ -31,7 +31,7 @@ use stube_sdk::jobs::JobError;
 use stube_sdk::scope::TxScope;
 use stube_sdk::{BlobError, ByteRange, ByteStream, CoreProblem, ModuleCtx, Problem};
 use time::OffsetDateTime;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
 
 use crate::config::MountConfig;
@@ -76,25 +76,60 @@ const TURN: Duration = Duration::from_secs(2);
 /// disk never holds more threads than this, and none of another disk.
 const TURNS_PER_DISK: usize = 8;
 
-/// The turns of a disk, by the server's name for the mounted folder.
-fn turns_of(disk: &str) -> Arc<Semaphore> {
-    static TURNS: LazyLock<Mutex<HashMap<String, Arc<Semaphore>>>> = LazyLock::new(Mutex::default);
-    let mut disks = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
-    let turns = disks
-        .entry(disk.to_owned())
-        .or_insert_with(|| Arc::new(Semaphore::new(TURNS_PER_DISK)));
-    Arc::clone(turns)
+/// How many of them jobs that read for other modules may hold, so the others stay for people.
+const TURNS_FOR_JOBS: usize = 1;
+
+/// The turns one reader takes on a disk.
+#[derive(Debug, Clone)]
+struct Turns {
+    all: Arc<Semaphore>,
+    /// Set for a job, which needs one of these too.
+    for_jobs: Option<Arc<Semaphore>>,
+}
+
+impl Turns {
+    /// Those of a disk, by the server's name for the mounted folder.
+    fn of(disk: &str, reader: Reader) -> Self {
+        type Disks = HashMap<String, (Arc<Semaphore>, Arc<Semaphore>)>;
+        static DISKS: LazyLock<Mutex<Disks>> = LazyLock::new(Mutex::default);
+        let mut disks = DISKS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (all, for_jobs) = disks.entry(disk.to_owned()).or_insert_with(|| {
+            let turns = |count| Arc::new(Semaphore::new(count));
+            (turns(TURNS_PER_DISK), turns(TURNS_FOR_JOBS))
+        });
+        Self {
+            all: Arc::clone(all),
+            for_jobs: (reader == Reader::Background).then(|| Arc::clone(for_jobs)),
+        }
+    }
+
+    /// The job's own turn first: a job that waits for it takes none from people.
+    async fn take(self) -> Option<(Option<OwnedSemaphorePermit>, OwnedSemaphorePermit)> {
+        let own = match self.for_jobs {
+            Some(turns) => Some(turns.acquire_owned().await.ok()?),
+            None => None,
+        };
+        Some((own, self.all.acquire_owned().await.ok()?))
+    }
+}
+
+/// Who a mounted file is opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// A person, who waits for it or asked for a copy.
+    Person,
+    /// A job that reads for another module, which nobody waits for.
+    Background,
 }
 
 /// Runs `work` off the async threads, for at most [`PATIENCE`], once one of `turns` came
 /// within `wait`. `None` when the disk did not answer in time.
 async fn on_thread<T: Send + 'static>(
-    turns: Arc<Semaphore>,
+    turns: Turns,
     wait: Duration,
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
-    let turn = tokio::time::timeout(wait, turns.acquire_owned()).await;
-    let turn = turn.ok()?.ok()?;
+    let turn = tokio::time::timeout(wait, turns.take()).await.ok()??;
     let work = tokio::task::spawn_blocking(move || {
         let _turn = turn;
         work()
@@ -448,7 +483,7 @@ pub struct Opened {
     /// Whether the content is no longer what the scan recorded.
     changed: bool,
     /// The turns of its disk.
-    turns: Arc<Semaphore>,
+    turns: Turns,
 }
 
 impl Opened {
@@ -494,7 +529,7 @@ impl Opened {
             .map_err(Problem::from)?;
         let (file, turns, end) = (Arc::new(self.file), self.turns, range.end);
         let next = move |at: u64, wait: Duration| {
-            let (file, turns) = (Arc::clone(&file), Arc::clone(&turns));
+            let (file, turns) = (Arc::clone(&file), turns.clone());
             async move {
                 if at >= end {
                     return Ok(None);
@@ -543,6 +578,7 @@ type Row = (
     Option<i64>,
     Option<i64>,
     i64,
+    bool,
 );
 
 /// Opens the content of the mounted file `node`. A file that is gone or was replaced is
@@ -556,11 +592,22 @@ type Row = (
 /// `not-found`; `503 files:mount-unavailable` when the disk is away, does not answer, or
 /// is no longer offered to the household; `internal` when the database fails.
 pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened, Problem> {
+    open_for(ctx, scope, node, Reader::Person).await
+}
+
+/// [`open`] for `reader`. A job gets `503 files:mount-unavailable` as well while the admins
+/// have switched off reading in the background, and waits longer for its turn.
+pub(crate) async fn open_for(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    node: Uuid,
+    reader: Reader,
+) -> Result<Opened, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let row: Option<Row> = sqlx::query_as(
         "SELECT n.ext_path, n.ext_dev, n.ext_ino, n.ext_mtime_ns, n.size, \
                 m.id, m.config_id, m.state, m.root_dev, m.root_ino, \
-                n.content_version \
+                n.content_version, m.background_reading \
            FROM m_files.nodes n JOIN m_files.mounts m \
              ON m.household_id = n.household_id AND m.id = n.mount_id \
           WHERE n.household_id = core.current_household() AND n.id = $1 \
@@ -571,8 +618,20 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
     .await
     .map_err(|error| Problem::internal(&error))?;
     tx.rollback().await?;
-    let Some((rel, dev, ino, mtime, size, mount, config_id, state, root_dev, root_ino, version)) =
-        row
+    let Some((
+        rel,
+        dev,
+        ino,
+        mtime,
+        size,
+        mount,
+        config_id,
+        state,
+        root_dev,
+        root_ino,
+        version,
+        background_reading,
+    )) = row
     else {
         return Err(Problem::core(CoreProblem::NotFound));
     };
@@ -582,7 +641,8 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
     let (Some(root_dev), Some(root_ino)) = (root_dev, root_ino) else {
         return Err(unavailable());
     };
-    if state == "unavailable" || state == "detaching" {
+    let switched_off = reader == Reader::Background && !background_reading;
+    if switched_off || state == "unavailable" || state == "detaching" {
         return Err(unavailable());
     }
     let spec = crate::mounts::allowed_spec(ctx, scope.household(), &config_id)
@@ -598,9 +658,13 @@ pub async fn open(ctx: &ModuleCtx, scope: &TxScope, node: Uuid) -> Result<Opened
         ino: root_ino,
     };
     let expected = Identity { dev, ino };
-    let turns = turns_of(&config_id);
+    let turns = Turns::of(&config_id, reader);
+    let wait = match reader {
+        Reader::Person => TURN,
+        Reader::Background => PATIENCE,
+    };
     let (disk, path) = (ctx.clone(), rel.clone());
-    let opened = on_thread(Arc::clone(&turns), TURN, move || {
+    let opened = on_thread(turns.clone(), wait, move || {
         let file = ExternalFs::of_mount(&disk, &spec, root)?.file(&path, expected)?;
         let metadata = file.metadata().map_err(|_| OpenError::Unreadable)?;
         Ok((file, metadata))
@@ -959,7 +1023,7 @@ mod tests {
     }
 
     /// A song opened from a disk with `turns`.
-    fn song_on(disk: &Disk, turns: &Arc<Semaphore>) -> Opened {
+    fn song_on(disk: &Disk, turns: &Turns) -> Opened {
         let root = disk.opened().remove(0);
         let file = root.file("album/song.txt", disk.song()).unwrap();
         Opened {
@@ -967,7 +1031,7 @@ mod tests {
             file,
             version: 1,
             changed: false,
-            turns: Arc::clone(turns),
+            turns: turns.clone(),
         }
     }
 
@@ -975,18 +1039,19 @@ mod tests {
     #[tokio::test]
     async fn a_dead_disk_holds_eight_threads_and_refuses_the_ninth_reader_soon() {
         let disk = Disk::new();
-        let (dead, healthy) = (turns_of("dead"), turns_of("healthy"));
+        let person = |disk| Turns::of(disk, Reader::Person);
+        let (dead, healthy) = (person("dead"), person("healthy"));
         let (release, hang) = std::sync::mpsc::channel::<()>();
         let hang = Arc::new(Mutex::new(hang));
         for _ in 0..TURNS_PER_DISK {
             let hang = Arc::clone(&hang);
-            let stuck = on_thread(turns_of("dead"), TURN, move || {
+            let stuck = on_thread(person("dead"), TURN, move || {
                 hang.lock().map(|hang| hang.recv().is_ok()).is_ok()
             });
             let gave_up = tokio::time::timeout(Duration::from_millis(20), stuck).await;
             assert!(gave_up.is_err(), "the call hangs");
         }
-        assert_eq!(dead.available_permits(), 0, "each keeps its turn");
+        assert_eq!(dead.all.available_permits(), 0, "each keeps its turn");
 
         let asked = std::time::Instant::now();
         let ninth = song_on(&disk, &dead).read(ByteRange::Full).await;
@@ -1004,9 +1069,32 @@ mod tests {
         assert!(asked.elapsed() < TURN, "another disk waits for nothing");
 
         drop(release);
-        let back = dead.acquire_many(u32::try_from(TURNS_PER_DISK).unwrap());
+        let back = dead
+            .all
+            .acquire_many(u32::try_from(TURNS_PER_DISK).unwrap());
         drop(tokio::time::timeout(PATIENCE, back).await.unwrap().unwrap());
         let read = song_on(&disk, &dead).read(ByteRange::Full).await;
         assert!(read.is_ok(), "the disk answers again");
+    }
+
+    /// A job whose call never returns, and a second job that waits for its turn.
+    #[tokio::test]
+    async fn a_person_reads_while_a_job_holds_its_turn() {
+        let disk = Disk::new();
+        let job = || Turns::of("busy", Reader::Background);
+        let person = Turns::of("busy", Reader::Person);
+        let (release, hang) = std::sync::mpsc::channel::<()>();
+        let stuck = on_thread(job(), TURN, move || hang.recv().is_ok());
+        let gave_up = tokio::time::timeout(Duration::from_millis(20), stuck).await;
+        assert!(gave_up.is_err(), "the call hangs");
+
+        let short = Duration::from_millis(20);
+        assert_eq!(on_thread(job(), short, || ()).await, None);
+        assert_eq!(person.all.available_permits(), TURNS_PER_DISK - 1);
+        let read = song_on(&disk, &person).read(ByteRange::Full).await;
+        assert!(read.is_ok(), "seven turns stay for people");
+
+        drop(release);
+        assert_eq!(on_thread(job(), PATIENCE, || ()).await, Some(()));
     }
 }

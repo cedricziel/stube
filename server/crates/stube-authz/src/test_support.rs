@@ -132,6 +132,16 @@ pub(crate) fn test_schema() -> crate::CompiledSchema {
             .permission("share", ["owner"])
             .visibility("view")
             .share_role("viewer", "view"),
+        // `peek` is a role only a link may hold.
+        AuthzTypeDef::new("print")
+            .relation("owner", [S::ACCOUNT])
+            .relation("peeker", [S::LINK])
+            .relation("viewer", S::SHAREES_AND_LINK)
+            .permission("view", ["viewer", "peeker", "owner"])
+            .permission("share", ["owner"])
+            .visibility("view")
+            .share_role("viewer", "view")
+            .link_share_role("peeker", "view"),
         AuthzTypeDef::new("book")
             .relation("shelf", [S::type_("files/shelf")])
             .permission("view", ["shelf->view"])

@@ -16,12 +16,13 @@
     RestoreDialog,
     itemMenu,
   } from "@stube/ui";
-  import { completeWord, type Menus } from "./item-actions.ts";
+  import { completeWord, onPhone, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { pastedItems, refusal } from "./pasted.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const uid = $props.id();
   type Schemas = components["schemas"];
   type Item = Schemas["ShoppingItem"];
   type Chore = Schemas["WeeklyChore"];
@@ -1241,12 +1242,22 @@
                       {title}
                       {#if "title" in item}<small>
                           Weekly · {mine ? "" : name(item.assignee) + " · "}{item.due_on}
+                        </small>{:else if item.repeats_on_phone}<small
+                          id="{uid}-phone-{item.id}"
+                        >
+                          {onPhone(item)}
                         </small>{/if}
                     </span>
                     <Button
                       variant="quiet"
-                      disabled={blocked || !!editing || !!edited}
+                      disabled={blocked ||
+                        !!editing ||
+                        !!edited ||
+                        ("checked" in item && !!item.repeats_on_phone)}
                       aria-label={action + " " + title}
+                      aria-describedby={"checked" in item && item.repeats_on_phone
+                        ? `${uid}-phone-${item.id}`
+                        : undefined}
                       onclick={() => {
                         submit(item);
                       }}
@@ -1284,7 +1295,11 @@
           ? "Only you will see it. It disappears for the others."
           : mine
             ? "Everyone in your household except guests will see and can change it."
-            : "") + (becomesMine(row, to) ? " It becomes your task." : "")}
+            : "") +
+          (mine && !isMine(to) && row.has_phone_notes
+            ? " What you added on your phone, such as notes, goes with it."
+            : "") +
+          (becomesMine(row, to) ? " It becomes your task." : "")}
       >
         {#snippet actions()}
           <Button onclick={() => (moving = undefined)}>Cancel</Button>

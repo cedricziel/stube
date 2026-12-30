@@ -2476,6 +2476,17 @@ class CategoryPreference {
   };
 }
 
+/// The body of `PATCH /mounts/{id}`.
+class ChangeMount {
+  const ChangeMount({required this.backgroundReading});
+
+  factory ChangeMount.fromJson(Map<String, dynamic> json) =>
+      ChangeMount(backgroundReading: json['background_reading'] as bool);
+
+  final bool backgroundReading;
+  Map<String, dynamic> toJson() => {'background_reading': backgroundReading};
+}
+
 /// The body of `POST /authz/check`.
 class CheckRequest {
   const CheckRequest({
@@ -6173,6 +6184,7 @@ class LibraryStatus {
     required this.artists,
     required this.failed,
     this.lastIndexedAt,
+    this.mounted,
     required this.pending,
     required this.tracks,
   });
@@ -6186,6 +6198,9 @@ class LibraryStatus {
     lastIndexedAt: json['last_indexed_at'] == null
         ? null
         : DateTime.parse(json['last_indexed_at'] as String),
+    mounted: json['mounted'] == null
+        ? null
+        : MountedSongs.fromJson(json['mounted'] as Map<String, dynamic>),
     pending: json['pending'] as int,
     tracks: json['tracks'] as int,
   );
@@ -6194,6 +6209,7 @@ class LibraryStatus {
   final int artists;
   final List<FailedIndex> failed;
   final DateTime? lastIndexedAt;
+  final MountedSongs? mounted;
   final int pending;
   final int tracks;
   Map<String, dynamic> toJson() => {
@@ -6202,6 +6218,7 @@ class LibraryStatus {
     'failed': failed.map((item) => item.toJson()).toList(),
     if (lastIndexedAt != null)
       'last_indexed_at': lastIndexedAt!.toUtc().toIso8601String(),
+    if (mounted != null) 'mounted': mounted!.toJson(),
     'pending': pending,
     'tracks': tracks,
   };
@@ -6624,6 +6641,7 @@ class ModulesPage {
 /// An attachment as household admins see it.
 class MountItem {
   const MountItem({
+    required this.backgroundReading,
     required this.configId,
     required this.entries,
     required this.folder,
@@ -6637,6 +6655,7 @@ class MountItem {
   });
 
   factory MountItem.fromJson(Map<String, dynamic> json) => MountItem(
+    backgroundReading: json['background_reading'] as bool,
     configId: json['config_id'] as String,
     entries: json['entries'] as int,
     folder: json['folder'] as String,
@@ -6657,6 +6676,7 @@ class MountItem {
     state: json['state'] as String,
   );
 
+  final bool backgroundReading;
   final String configId;
   final int entries;
   final String folder;
@@ -6668,6 +6688,7 @@ class MountItem {
   final bool rootChanged;
   final String state;
   Map<String, dynamic> toJson() => {
+    'background_reading': backgroundReading,
     'config_id': configId,
     'entries': entries,
     'folder': folder,
@@ -6781,6 +6802,20 @@ class MountScan {
     'skipped_too_deep': skippedTooDeep,
     'updated': updated,
   };
+}
+
+/// How far Music is with the songs in mounted folders.
+class MountedSongs {
+  const MountedSongs({required this.total, required this.waiting});
+
+  factory MountedSongs.fromJson(Map<String, dynamic> json) => MountedSongs(
+    total: json['total'] as int,
+    waiting: json['waiting'] as int,
+  );
+
+  final int total;
+  final int waiting;
+  Map<String, dynamic> toJson() => {'total': total, 'waiting': waiting};
 }
 
 /// The body of `POST /files/{id}/note-move`.
@@ -10010,26 +10045,38 @@ class ShellManifest {
 class ShoppingItem {
   const ShoppingItem({
     required this.checked,
+    this.hasPhoneNotes,
     required this.id,
     required this.label,
+    this.repeatsOnPhone,
     required this.revision,
   });
 
   factory ShoppingItem.fromJson(Map<String, dynamic> json) => ShoppingItem(
     checked: json['checked'] as bool,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
     id: json['id'] as String,
     label: json['label'] as String,
+    repeatsOnPhone: json['repeats_on_phone'] == null
+        ? null
+        : json['repeats_on_phone'] as bool,
     revision: json['revision'] as int,
   );
 
   final bool checked;
+  final bool? hasPhoneNotes;
   final String id;
   final String label;
+  final bool? repeatsOnPhone;
   final int revision;
   Map<String, dynamic> toJson() => {
     'checked': checked,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
     'label': label,
+    if (repeatsOnPhone != null) 'repeats_on_phone': repeatsOnPhone!,
     'revision': revision,
   };
 }
@@ -11352,10 +11399,27 @@ enum UpdateOutcome {
   String toJson() => wire;
 }
 
+class VersionText {
+  const VersionText({this.text, required this.version});
+
+  factory VersionText.fromJson(Map<String, dynamic> json) => VersionText(
+    text: json['text'] == null ? null : json['text'] as String,
+    version: json['version'] as int,
+  );
+
+  final String? text;
+  final int version;
+  Map<String, dynamic> toJson() => {
+    if (text != null) 'text': text!,
+    'version': version,
+  };
+}
+
 class WeeklyChore {
   const WeeklyChore({
     required this.assignee,
     required this.dueOn,
+    this.hasPhoneNotes,
     required this.id,
     this.revision,
     required this.title,
@@ -11364,6 +11428,9 @@ class WeeklyChore {
   factory WeeklyChore.fromJson(Map<String, dynamic> json) => WeeklyChore(
     assignee: json['assignee'] == null ? null : json['assignee'] as String,
     dueOn: json['due_on'] as String,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
     id: json['id'] as String,
     revision: json['revision'] == null ? null : json['revision'] as int,
     title: json['title'] as String,
@@ -11371,12 +11438,14 @@ class WeeklyChore {
 
   final String? assignee;
   final String dueOn;
+  final bool? hasPhoneNotes;
   final String id;
   final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
     'assignee': assignee,
     'due_on': dueOn,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
     if (revision != null) 'revision': revision!,
     'title': title,

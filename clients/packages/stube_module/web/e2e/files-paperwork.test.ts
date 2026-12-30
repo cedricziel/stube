@@ -25,6 +25,8 @@ const letter = {
 const PAPERWORK = `/api/files/v1/nodes/${LETTER}/paperwork`;
 let values: unknown = { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8240, currency: "EUR" };
 
+const SUGGESTED = { supplier: "Waterworks", document_date: "2026-12-01", amount_minor: 123450, currency: "EUR" };
+
 const bill = (n: number, name: string, supplier: string, document_date: string, amount_minor: number) => ({
   ...letter,
   id: `stube:files:file:0190aa00-0000-7000-8000-${String(n).padStart(12, "0")}`,
@@ -62,7 +64,7 @@ const api: Api = ({ method, path, body }) => {
       values = null;
       return { status: 204, body: "" };
     }
-    return { body: { paperwork: values, etag: '"1"', can_edit: true } };
+    return { body: { paperwork: values, etag: '"1"', can_edit: true, suggested: values ? null : SUGGESTED } };
   }
   if (pathname === "/api/v1/search") return { body: search(new URL(path, "http://stube.test").searchParams) };
   if (pathname === "/api/files/v1/nodes/stat") {
@@ -165,6 +167,18 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     // The bundle runs in a shadow root, so the button itself is asked.
     const edit = paperwork.getByRole("button", { name: "Edit" });
     await expect.poll(() => edit.evaluate((el) => el.matches(":focus"))).toBe(true);
+
+    // Without values, what was found in the letter waits in the form until the person saves it.
+    await edit.tap();
+    await paperwork.getByRole("button", { name: "Remove from paperwork" }).tap();
+    await paperwork.getByRole("button", { name: "Add sender, date and amount" }).tap();
+    await expect.poll(() => paperwork.getByText(/^Suggested/).count()).toBe(3);
+    expect(values).toBeNull();
+    await paperwork.getByLabel("Sender").fill("Waterworks North");
+    await expect.poll(() => paperwork.getByText(/^Suggested/).count()).toBe(2);
+    await paperwork.getByRole("button", { name: "Save" }).tap();
+    await paperwork.getByText("€1,234.50").waitFor();
+    expect(values).toEqual({ ...SUGGESTED, supplier: "Waterworks North" });
     expect(host.errors).toEqual([]);
   });
 

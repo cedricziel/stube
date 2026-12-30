@@ -60,6 +60,7 @@ const api: Api = ({ path, method }) => {
                 problem: null,
                 entries: 1204,
                 last_scan: null,
+                background_reading: true,
               },
             ]
           : [],

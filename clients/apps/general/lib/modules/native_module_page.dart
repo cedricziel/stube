@@ -5,6 +5,7 @@ import 'package:stube_core/stube_core.dart' hide ModuleInfo;
 import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../dynamic_apps.dart';
 import '../modules_index.dart';
 import '../texts/hub_texts.dart';
 import 'module_status_page.dart';
@@ -82,15 +83,18 @@ class _NativeModulePageState extends State<NativeModulePage> {
 
   HubTexts get _says => HubTexts.ofScreen(context);
 
-  // Of the apps inside Hub, only Tasks is translated so far. Photos marks its own translated pages.
+  // Of the apps inside Hub, only Tasks and Tables are translated at mount level;
+  // Photos marks its own translated pages.
   Widget _inItsLanguage(Widget page) =>
-      widget.module.id == 'tasks' ? page : StubeUntranslated(child: page);
+      const {'tasks', 'tables'}.contains(widget.module.id)
+      ? page
+      : StubeUntranslated(child: page);
 
-  Widget _browser() => ModuleBrowserAction(
+  Widget _browser(String path) => ModuleBrowserAction(
     module: widget.module,
     serverOrigin: widget.serverOrigin,
     openInBrowser: widget.openInBrowser,
-    path: widget.mount.pendingPath,
+    path: path,
   );
 
   Widget _page(String title, String description, List<Widget> actions) =>
@@ -132,9 +136,10 @@ class _NativeModulePageState extends State<NativeModulePage> {
               ),
             ]);
           case NativeMountPhase.unavailable:
+            final dynamicTarget = isDynamicAppPath(mount.pendingPath);
             return _page(_says.appCannotOpen(_name), _says.checkConnection, [
               ModuleTryAgain(onPressed: again),
-              _browser(),
+              if (!dynamicTarget) _browser(mount.pendingPath),
             ]);
           case NativeMountPhase.signInAgain:
             return _page(_says.signInOnceMore, _says.appSignInEnded(_name), [
@@ -149,6 +154,11 @@ class _NativeModulePageState extends State<NativeModulePage> {
               ModuleTryAgain(onPressed: again),
             ]);
           case NativeMountPhase.browser:
+            if (isDynamicAppPath(mount.pendingPath)) {
+              return _page(_says.appCannotOpen(_name), _says.checkConnection, [
+                ModuleTryAgain(onPressed: again),
+              ]);
+            }
             return Material(
               child: ModuleBrowserLanding(
                 module: widget.module,

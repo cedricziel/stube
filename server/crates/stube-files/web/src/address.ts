@@ -1,3 +1,27 @@
+import type { NoteLink } from "./note-marks.ts";
+
+/** An ordinary link to a file beside the note, by its relative address. */
+export interface PathLink {
+  readonly path: string;
+  readonly heading?: string;
+}
+
+/**
+ * What the relative address `url` names: a file, or a place in the same note. An escape that is
+ * none stays as typed, as the server reads it.
+ */
+export function pathOf(url: string): PathLink | NoteLink | undefined {
+  const [, typed = "", place = ""] = /^([^?#]*)(?:\?[^#]*)?(?:#(.*))?$/s.exec(url) ?? [];
+  const read = (text: string): string => text.replace(/(?:%[\da-f]{2})+/gi, decode);
+  const path = read(typed);
+  const heading = read(place);
+  if (path) return { path, ...(heading && { heading }) };
+  return typed || !heading ? undefined : { name: "", heading };
+}
+
+/** The name at the end of `path`. */
+export const lastOf = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;
+
 /** Where a link in a file leads, in the forms the web and Hub both follow. */
 export function addressOf(url: string): { href: string; says: string } | "relative" | "unsafe" {
   let to: URL;

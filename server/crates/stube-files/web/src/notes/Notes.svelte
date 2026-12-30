@@ -25,6 +25,8 @@
   } from "./api.ts";
   import { inTime } from "../leave.ts";
   import { uploads } from "../upload.ts";
+  import type { PathLink } from "../address.ts";
+  import { fileAt, unopened } from "../file-at.ts";
   import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
   import Deleted from "./Deleted.svelte";
@@ -352,7 +354,14 @@
     ctx.navigate(fillRoute(ROUTES[1] ?? "", { book: id }));
   }
 
-  function follow({ name, heading }: NoteLink, from: string): void {
+  function follow(link: NoteLink | PathLink, from: string): void {
+    if ("path" in link) {
+      void followPath(link, from).catch((error: unknown) => {
+        if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+      });
+      return;
+    }
+    const { name, heading } = link;
     if (!current) return;
     const found = current.resolve(name, from);
     if (found) {
@@ -380,6 +389,21 @@
       ...current.placeFor(name),
     };
     fresh = newPane();
+  }
+
+  /** An ordinary link: to a note, or to another file of the notebook, which opens in Files. */
+  async function followPath(link: PathLink, from: string): Promise<void> {
+    if (!current || !book) return;
+    const [here, tree] = [route.path, current];
+    const above = [from, ...tree.above(from).map(({ id }) => id), ...(from === book.id ? [] : [book.id])];
+    // `/` starts at another place than the notebook.
+    const known = link.path.startsWith("/") ? undefined : tree.at(link.path, from);
+    const found = known ?? (await fileAt(ctx.api, link.path, above, ctx.signal));
+    if (route.path !== here) return;
+    if (typeof found !== "object") ctx.toast(unopened(link, found, "notebook"));
+    else if (tree.get(found.id)) show(found.id, link.heading);
+    // What was typed is saved first. The page says it when that fails.
+    else if ((await settle()) && route.path === here) void ctx.openModule("files", `/file/${found.id}`);
   }
 
   /** The note for today, or a new one that is made when something is written in it. */

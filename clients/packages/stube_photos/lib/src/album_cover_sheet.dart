@@ -3,6 +3,8 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_album_cover.dart';
+import 'texts/album_page_words.dart';
+import 'texts/album_words.dart';
 
 /// Shows an album's cover now and after choosing [assetId], and saves the choice.
 ///
@@ -57,7 +59,7 @@ class AlbumCoverSheet extends StatefulWidget {
 
 class _AlbumCoverSheetState extends State<AlbumCoverSheet> {
   PhotosAlbum? _album;
-  String? _error;
+  String Function(AlbumPageWords says)? _error;
   bool _saving = false;
 
   /// What the last save asked for, which "Try again" asks for again.
@@ -85,9 +87,7 @@ class _AlbumCoverSheetState extends State<AlbumCoverSheet> {
     if (!mounted) return;
     setState(() {
       _saving = false;
-      _error = problem?.status == 412
-          ? 'The album changed elsewhere'
-          : problem?.title ?? 'Could not set the cover';
+      _error = (says) => says.coverNotSet(problem);
     });
   }
 
@@ -123,6 +123,8 @@ class _AlbumCoverSheetState extends State<AlbumCoverSheet> {
     final muted = text.bodyMedium?.copyWith(
       color: Theme.of(context).colorScheme.onSurfaceVariant,
     );
+    final says = AlbumPageWords.of(context);
+    final list = AlbumWords.of(context);
     final album = _album;
     // A server that does not say whether the cover was chosen is not guessed about.
     final isChosen =
@@ -154,34 +156,32 @@ class _AlbumCoverSheetState extends State<AlbumCoverSheet> {
           children: [
             Semantics(
               header: true,
-              child: Text('Set as album cover', style: text.titleLarge),
+              child: Text(says.setCover, style: text.titleLarge),
             ),
             Text(widget.title, style: muted),
             SizedBox(height: tokens.space4),
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                picture('Now', album?.cover),
+                picture(says.coverNow, album?.cover),
                 Padding(
                   padding: EdgeInsets.symmetric(horizontal: tokens.space3),
                   child: const ExcludeSemantics(
                     child: Icon(Icons.arrow_forward),
                   ),
                 ),
-                picture('After', widget.assetId),
+                picture(says.coverAfter, widget.assetId),
               ],
             ),
             if (widget.shared) ...[
               SizedBox(height: tokens.space4),
-              const Text(
-                'Everyone the album is shared with sees the new cover.',
-              ),
+              Text(says.coverSeenByAll),
             ],
             if (_error case final error?) ...[
               SizedBox(height: tokens.space4),
               Semantics(
                 liveRegion: true,
-                child: StubeMessageBlock.error(message: error),
+                child: StubeMessageBlock.error(message: error(says)),
               ),
             ],
             SizedBox(height: tokens.space4),
@@ -194,12 +194,12 @@ class _AlbumCoverSheetState extends State<AlbumCoverSheet> {
                   TextButton(
                     style: touchTarget(),
                     onPressed: _saving ? null : () => _save(null),
-                    child: const Text('Use the newest photo'),
+                    child: Text(says.useNewest),
                   ),
                 TextButton(
                   style: touchTarget(),
                   onPressed: _saving ? null : () => Navigator.of(context).pop(),
-                  child: const Text('Cancel'),
+                  child: Text(list.cancel),
                 ),
                 FilledButton(
                   style: touchTarget(),
@@ -212,10 +212,10 @@ class _AlbumCoverSheetState extends State<AlbumCoverSheet> {
                       : () => _save(widget.assetId),
                   child: Text(
                     _error != null
-                        ? 'Try again'
+                        ? list.tryAgain
                         : isChosen
-                        ? 'This is the cover'
-                        : 'Set as cover',
+                        ? says.isCover
+                        : says.makeCover,
                   ),
                 ),
               ],

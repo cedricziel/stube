@@ -89,6 +89,10 @@ export interface Entry {
   readonly opens: ObjectRef | null;
   /** The parent before trashing, when the server names it (trash entries only). */
   readonly parent?: string | null | undefined;
+  /** Visible original ancestor IDs, root-first, when the server sends them (trash entries only). */
+  readonly originalAncestorIds?: readonly string[] | undefined;
+  /** Whether the entry is a folder, when known (trash entries only). */
+  readonly kind?: "file" | "folder" | undefined;
 }
 
 export interface PlaceView {
@@ -201,6 +205,10 @@ async function trash(
       meta: `Trashed ${formats.date(node.trashed_at)}`,
       opens: null,
       parent: node.parent,
+      originalAncestorIds: Array.isArray(node.original_ancestor_ids)
+        ? node.original_ancestor_ids
+        : undefined,
+      kind: node.kind,
     })),
     more,
     onmore: () => void pages.more(),

@@ -141,6 +141,7 @@ const MOUNT = {
   problem: null,
   entries: 1204,
   last_scan: { skipped_symlinks: 3, skipped_special: 0, skipped_other_filesystems: 0, skipped_invalid_names: 0, skipped_too_deep: 0 },
+  background_reading: true,
 };
 const MOUNTS = [
   MOUNT,
@@ -420,7 +421,7 @@ describe("the screens the guides show", () => {
   };
 
   it("files-mounts.md: the Mounts page", async () => {
-    const { page, close } = await mounts({ ...WIDE, height: 624 });
+    const { page, close } = await mounts({ ...WIDE, height: 730 });
     try {
       await page.getByRole("button", { name: "Check again: Old scans" }).waitFor();
       await save(page, "files/mounts.png");
@@ -505,7 +506,7 @@ describe("the screens the guides show", () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Details");
-    await page.getByRole("button", { name: /^Restore/ }).first().scrollIntoViewIfNeeded();
+    await page.getByRole("button", { name: /^Show/ }).first().scrollIntoViewIfNeeded();
     await save(page, "files/versions.png");
   });
 

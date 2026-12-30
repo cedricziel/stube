@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ModuleContext, ProblemError } from "@stube/sdk";
-  import { Button, Dialog, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { Button, Dialog, EmptyState, Icon, ProblemView, Spinner, Switch } from "@stube/ui";
   import { untrack } from "svelte";
   import AttachMount from "./AttachMount.svelte";
   import {
@@ -15,6 +15,7 @@
     listAvailableMounts,
     listMounts,
     scanMount,
+    setMountReading,
     toProblem,
   } from "./api.ts";
   import type { Formats } from "./format.ts";
@@ -59,6 +60,8 @@
   /** The question on screen, about one mount. */
   let asking = $state.raw<{ readonly kind: "detach" | "empty"; readonly mount: Mount } | null>(null);
   let answering = $state(false);
+  /** The switch that is being saved, and what it was set to. */
+  let switching = $state.raw<{ readonly id: string; readonly on: boolean } | null>(null);
 
   const nameFor = (mount: Mount): string =>
     found[mount.folder]?.name ?? nameOf(mount.config_id);
@@ -160,6 +163,21 @@
     await read();
   }
 
+  async function setReading(mount: Mount, on: boolean): Promise<void> {
+    switching = { id: mount.id, on };
+    try {
+      await setMountReading(ctx.api, mount.id, on, ctx.signal);
+      await read();
+    } catch (error) {
+      if (!ctx.signal.aborted)
+        ctx.toast(`Reading ${nameFor(mount)} was not changed: ${toProblem(error).title}`, {
+          kind: "error",
+        });
+    } finally {
+      switching = null;
+    }
+  }
+
   async function answer(): Promise<void> {
     if (!asking || answering) return;
     const { kind, mount } = asking;
@@ -242,6 +260,17 @@
             </div>
             {#if advice}<p class="advice">{advice.text}</p>{/if}
             {#if mount.state !== "detaching"}
+              <Switch
+                label="Read for Music"
+                description="Music looks for songs here in the background."
+                disabled={switching !== null}
+                bind:checked={
+                  () => (switching?.id === mount.id ? switching.on : mount.background_reading),
+                  (on) => {
+                    void setReading(mount, on);
+                  }
+                }
+              />
               <div class="actions">
                 {#if advice?.action}
                   {@const action = advice.action}

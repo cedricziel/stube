@@ -189,7 +189,8 @@ async fn derive(
         "SELECT file_id, size, media_type, kind, content_version, file_etag, width, height, \
          duration_ms \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
-         AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL",
+         AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL \
+         AND origin = 'managed'",
     )
     .bind(tx.household())
     .bind(payload.asset)

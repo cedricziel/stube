@@ -148,7 +148,7 @@ The core SHALL tell a content source whether an authorized read is for a caller 
 
 ### Requirement: Mounted files through other modules
 
-Files SHALL serve the content of a mounted file to a reader with an account that the core has authorized. It SHALL answer `urn:stube:problem:not-found` for a share link, for a job or event, and for a reader it does not know, and SHALL not touch the disk for them.
+Files SHALL serve the content of a mounted file to a reader with an account that the core has authorized. It SHALL serve a job or event unless reading in the background is switched off for the mount, and SHALL then answer `urn:stube:problem:files:mount-unavailable`. It SHALL answer `urn:stube:problem:not-found` for a share link and for a reader it does not know. It SHALL not touch the disk for those it refuses.
 
 #### Scenario: Person opens a mounted file in another module
 
@@ -160,9 +160,14 @@ Files SHALL serve the content of a mounted file to a reader with an account that
 - **WHEN** a member who cannot view the file in Files opens the original of a photo through an album shared with them
 - **THEN** they get the bytes, and get `urn:stube:problem:not-found` once the album is no longer shared with them
 
-#### Scenario: Link or job asks for a mounted file
+#### Scenario: Job reads while people read
 
-- **WHEN** another module reads the same file for the holder of a share link, or in a job
+- **WHEN** a job reads from a disk and other jobs ask for the same disk
+- **THEN** jobs together hold one of the disk's turns, and a person who opens a file does not wait for them
+
+#### Scenario: Link asks for a mounted file
+
+- **WHEN** another module reads the same file for the holder of a share link
 - **THEN** the answer is `urn:stube:problem:not-found`, and nothing on the disk is opened
 
 #### Scenario: Member without access

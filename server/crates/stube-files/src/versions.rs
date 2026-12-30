@@ -357,6 +357,99 @@ async fn list_route(
 }
 
 const LIST: &str = "/files/{id}/versions";
+const TEXT: &str = "/files/{id}/versions/{version}/text";
+
+#[derive(Serialize, ToSchema)]
+struct VersionText {
+    version: i64,
+    /// Null when the save is no UTF-8 text, is longer than 1 MiB or cannot be read now.
+    text: Option<String>,
+}
+
+/// What the save `version` says, for whoever the list shows it to.
+async fn told(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    id: Uuid,
+    version: i64,
+) -> Result<VersionText, Problem> {
+    let scope = TxScope::from_principal(p)?;
+    let mut tx = ctx.begin(&scope).await?;
+    let access = authorize(ctx, &mut tx, p, id).await?;
+    let (save, hash): (Uuid, Vec<u8>) = sqlx::query_as(concat!(
+        "SELECT v.id, v.blob_hash FROM ",
+        shown!(),
+        " AND v.content_version = $4"
+    ))
+    .bind(id)
+    .bind(access.account)
+    .bind(access.space)
+    .bind(version)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?
+    .ok_or_else(missing)?;
+    tx.commit().await?;
+    let hash = crate::uploads::blake3_of(&hash).ok_or_else(missing)?;
+    let save = crate::history::object(save)?;
+    let text = crate::note_index::text(ctx, &scope, &save, &hash).await?;
+    Ok(VersionText { version, text })
+}
+
+async fn text_route(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path((id, version)): Path<(Uuid, i64)>,
+) -> Result<Json<VersionText>, Problem> {
+    told(&ctx, &p, id, version).await.map(Json)
+}
+
+pub(crate) fn text_route_spec() -> RouteSpec {
+    let mut components = Components::new();
+    components
+        .schemas
+        .insert("VersionText".into(), VersionText::schema());
+    let mut response = ApiResponse::new("The text of that save");
+    response.content.insert(
+        "application/json".into(),
+        Content::new(Some(Ref::from_schema_name("VersionText"))).into(),
+    );
+    let operation = OperationBuilder::new()
+        .operation_id(Some("readFileVersionText"))
+        .tag("files")
+        .parameter(parameter("id", ParameterIn::Path, "The file’s UUID"))
+        .parameter(parameter(
+            "version",
+            ParameterIn::Path,
+            "A save number listed for this file UUID",
+        ))
+        .response("200", response)
+        .response("404", ApiResponse::new("No such save that you may see"))
+        .build();
+    RouteSpec::new(1, Method::GET, TEXT, get(text_route), operation).with_components(components)
+}
+
+pub(crate) fn text_tool() -> Result<ToolSpec, IncompleteTool> {
+    ToolSpec::builder(
+        "version_text",
+        "Read an earlier save",
+        "Returns the text of one save that files_versions lists, without restoring it. The text is null when the save is no text or longer than 1 MiB.",
+    )
+    .input_schema(json!({
+        "type": "object",
+        "properties": {
+            "id": {"type": "string", "description": "Global Files file ID"},
+            "version": {"type": "integer"}
+        },
+        "required": ["id", "version"],
+        "additionalProperties": false
+    }))
+    .output_schema(json!(VersionText::schema()))
+    .annotations(ToolAnnotations::new(true, false, true, false))
+    .output_trust(OutputTrust::UserControlled)
+    .rest_counterpart("GET", TEXT)
+    .build()
+}
 
 fn parameter(name: &str, location: ParameterIn, description: &str) -> Parameter {
     Parameter::builder()
@@ -471,6 +564,10 @@ pub(crate) async fn call(
             let page = serde_json::from_value(args.clone())
                 .map_err(|e| Problem::validation([FieldError::new("/limit", e.to_string())]))?;
             Ok(json!(list(ctx, p, file.uuid(), &page).await?))
+        }
+        "version_text" => {
+            let version = args["version"].as_i64().unwrap_or_default();
+            Ok(json!(told(ctx, p, file.uuid(), version).await?))
         }
         "restore_version" => {
             let mut tx = ctx.begin(call.scope()).await?;
@@ -687,4 +784,15 @@ pub(crate) fn restore_route_spec() -> RouteSpec {
         RouteMeta::rest(&Method::POST)
             .with_idempotency(stube_sdk::route::IdempotencyMode::ReplayAuthorized),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_earlier_text_is_marked_as_written_by_people() {
+        let trust = text_tool().unwrap().output_trust;
+        assert_eq!(trust, OutputTrust::UserControlled);
+    }
 }

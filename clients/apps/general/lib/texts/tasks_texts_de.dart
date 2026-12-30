@@ -125,6 +125,13 @@ class GermanTasksTexts extends TasksTexts {
   String get moveShows =>
       'Dann können alle in diesem Haushalt außer Gästen sie sehen und ändern.';
   @override
+  String get moveNotes =>
+      'Was du auf dem Telefon ergänzt hast, zum Beispiel Notizen, geht mit.';
+  @override
+  String onPhone({required bool done}) => done
+      ? 'Öffne sie auf dem Telefon wieder.'
+      : 'Hake sie auf dem Telefon ab.';
+  @override
   String get becomesYours => 'Sie wird deine Aufgabe.';
   @override
   String moved(String name, String list) =>
@@ -257,6 +264,13 @@ class FormalGermanTasksTexts extends GermanTasksTexts {
   @override
   String get moveHides =>
       'Dann sehen nur Sie sie. Für die anderen verschwindet sie.';
+  @override
+  String get moveNotes =>
+      'Was Sie auf dem Telefon ergänzt haben, zum Beispiel Notizen, geht mit.';
+  @override
+  String onPhone({required bool done}) => done
+      ? 'Öffnen Sie sie auf dem Telefon wieder.'
+      : 'Haken Sie sie auf dem Telefon ab.';
   @override
   String get becomesYours => 'Sie wird Ihre Aufgabe.';
   @override

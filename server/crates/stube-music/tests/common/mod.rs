@@ -187,6 +187,8 @@ pub enum Stored {
     Versioned(Vec<u8>, String),
     /// An offline external mount.
     Offline,
+    /// A file on a mount that answers no read after the first part.
+    FirstPart(Vec<u8>),
 }
 
 /// Files' content source: the fake files, keyed by household and file uuid as RLS would
@@ -249,6 +251,12 @@ impl Files {
     #[must_use]
     pub fn offline(&self, household: HouseholdId) -> GlobalId {
         self.add(household, Stored::Offline)
+    }
+
+    /// Adds a file on a mount that refuses every part but the first.
+    #[must_use]
+    pub fn first_part(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
+        self.add(household, Stored::FirstPart(bytes.to_vec()))
     }
 
     /// The bytes the source has served, over every read.
@@ -327,10 +335,16 @@ impl ContentSource for Source {
             .get(&(scope.household(), id.uuid()))
             .cloned();
         Box::pin(async move {
+            let managed = matches!(stored, Some(Stored::Bytes(_)));
             let (bytes, etag) = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
                 Stored::Bytes(bytes) | Stored::External(bytes) => (bytes, "v1".to_owned()),
                 Stored::Versioned(bytes, etag) => (bytes, etag),
-                Stored::Offline => {
+                Stored::FirstPart(bytes)
+                    if matches!(range, ByteRange::Bounded { first: 0, .. }) =>
+                {
+                    (bytes, "v1".to_owned())
+                }
+                Stored::Offline | Stored::FirstPart(_) => {
                     return Err(Problem::module(
                         "files",
                         "mount-unavailable",
@@ -349,13 +363,18 @@ impl ContentSource for Source {
             self.0
                 .1
                 .fetch_add(body.len() as u64, std::sync::atomic::Ordering::SeqCst);
+            let mut meta = ContentMeta::new(
+                size,
+                Some("audio/flac".to_owned()),
+                etag,
+                OffsetDateTime::UNIX_EPOCH,
+            );
+            // Files names a hash only for what it stores itself.
+            if managed {
+                meta = meta.with_hash(stube_sdk::BlobHash::from_bytes([0; 32]));
+            }
             Ok(ContentRead::new(
-                ContentMeta::new(
-                    size,
-                    Some("audio/flac".to_owned()),
-                    etag,
-                    OffsetDateTime::UNIX_EPOCH,
-                ),
+                meta,
                 selected,
                 Box::pin(futures_util::stream::iter([Ok(body)])),
             ))

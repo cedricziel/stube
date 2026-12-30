@@ -680,9 +680,11 @@ class _TasksState extends State<_Tasks> {
     controls: true,
     actions: () => [
       if (idle) ...[
-        if (row is ShoppingItem)
-          action(checkWord(row), () => check(row))
-        else if (row is WeeklyChore)
+        if (row is ShoppingItem) ...[
+          // Its own app alone knows when it comes back.
+          if (row.repeatsOnPhone != true)
+            action(checkWord(row), () => check(row)),
+        ] else if (row is WeeklyChore)
           action(completeWord(row), () => complete(row)),
         if (corrections) ...[
           action(says.edit(), () => beginTask(row)),
@@ -721,6 +723,12 @@ class _TasksState extends State<_Tasks> {
       done: removed(says.deletedTask(name), says.undoDelete),
     );
   }
+
+  bool hasPhoneNotes(Object row) =>
+      (row is ShoppingItem
+          ? row.hasPhoneNotes
+          : (row as WeeklyChore).hasPhoneNotes) ==
+      true;
 
   /// Older servers cannot move a task, and send no kind.
   bool get canMove =>
@@ -772,6 +780,7 @@ class _TasksState extends State<_Tasks> {
           content: Text(
             [
               if (isOwn(to)) says.moveHides else if (mine) says.moveShows,
+              if (mine && !isOwn(to) && hasPhoneNotes(row)) says.moveNotes,
               if (becomesMine) says.becomesYours,
             ].join(' '),
           ),
@@ -1216,9 +1225,14 @@ class _TasksState extends State<_Tasks> {
             item,
             _ActionTile(
               title: Text(item.label),
+              subtitle: item.repeatsOnPhone == true
+                  ? Text(says.onPhone(done: item.checked))
+                  : null,
               actions: [
                 TextButton(
-                  onPressed: idle ? () => check(item) : null,
+                  onPressed: idle && item.repeatsOnPhone != true
+                      ? () => check(item)
+                      : null,
                   child: Text(checkWord(item)),
                 ),
                 if (corrections) more(item, item.label),

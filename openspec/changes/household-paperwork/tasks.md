@@ -36,7 +36,7 @@ About 350 lines. Requires: household-paperwork group 2 ("Say who sent it, when a
 
 - [x] 4.1 The rules; prove with unit tests over ten synthetic letters in German and English: `the_total_wins_over_other_amounts`, `the_invoice_date_wins_over_other_dates`, `a_future_date_is_not_suggested`, `a_known_supplier_is_recognized` and `a_school_letter_has_no_amount`. Record how many of the thirty values are right.
 - [x] 4.2 `suggested` in REST and MCP; prove with `server/crates/stube/tests/paperwork_suggest.rs` `suggestions_rest_mcp_parity`, `a_supplier_that_only_someone_else_has_is_not_suggested`, `a_member_who_left_gives_no_sender_and_gets_none`, `without_view_nothing_is_suggested`, `no_suggestion_while_reading_is_off` and `the_log_holds_no_suggestion`. Amend `files-search-scans`. Run `make api-client`.
-- [ ] 4.3 Suggestions in the form; prove with `web/test/paperwork-form.test.ts` `a_suggestion_is_marked_and_not_saved_alone`, `a_saved_value_is_never_replaced` and `the_form_works_without_suggestions`. Update the guide.
+- [x] 4.3 Suggestions in the form; prove with `web/test/paperwork-form.test.ts` `a_suggestion_is_marked_and_not_saved_alone`, `a_saved_value_is_never_replaced` and `the_form_works_without_suggestions`. Update the guide.
 
 ## 5. Find office documents by their words
 

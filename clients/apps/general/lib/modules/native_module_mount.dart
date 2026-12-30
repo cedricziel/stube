@@ -157,7 +157,7 @@ final class NativeModuleMount extends ChangeNotifier {
     if (_retired) return;
     final ctx = _ctx;
     if (ctx == null) {
-      _pendingPath = path;
+      _pendingPath = path.isEmpty ? null : path;
       notifyListeners();
     } else {
       ctx.openRoute(path);

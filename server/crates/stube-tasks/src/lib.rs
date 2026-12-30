@@ -20,9 +20,11 @@ mod api;
 mod batch;
 pub mod chores;
 mod corrections;
+mod dav;
 mod deletions;
 mod lists;
 mod moves;
+pub mod phone;
 mod search;
 pub mod shopping;
 mod store;
@@ -147,11 +149,19 @@ impl Module for Tasks {
                 name: "private_list",
                 sql: include_str!("../migrations/0008_private_list.sql"),
             },
+            Migration {
+                version: 9,
+                name: "phone_tasks",
+                sql: include_str!("../migrations/0009_phone_tasks.sql"),
+            },
         ]
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        for route in dav::routes() {
+            contributions.add(route);
+        }
         deletions::contribute(contributions, self.0.clone());
         search::contribute(contributions, &self.0);
         contributions.add(item_type());
@@ -284,7 +294,8 @@ impl Exporter for Tasks {
                     "tasks/shopping.json",
                     format!(
                         "SELECT json_build_object('id', id, 'label', label,
-                         'checked', checked, 'revision', revision, 'list_id', list_id)::text
+                         'checked', checked, 'revision', revision, 'list_id', list_id,
+                         'ical', (SELECT ical FROM phone_tasks WHERE item_id=shopping_items.id))::text
                  FROM shopping_items WHERE deleted_at IS NULL AND {tasks} ORDER BY id"
                     ),
                 ),

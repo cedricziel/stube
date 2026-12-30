@@ -455,6 +455,7 @@ class StubeMediaTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final scheme = Theme.of(context).colorScheme;
+    final says = StubeTexts.ofScreen(context);
     final duration = item.video ? formatMediaDuration(item.duration) : null;
     final average = item.thumbhash == null
         ? null
@@ -514,7 +515,7 @@ class StubeMediaTile extends StatelessWidget {
                 child: Semantics(
                   container: true,
                   button: true,
-                  label: 'Retry thumbnail, ${item.label}',
+                  label: says.retryThumbnail(says.mediaLabel(item)),
                   onTap: onRetry,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -606,7 +607,7 @@ class StubeMediaTile extends StatelessWidget {
       ),
     );
     final tile = Semantics(
-      label: label,
+      label: says.mediaLabel(item),
       selected: selected,
       button: selectionMode || canOpen,
       customSemanticsActions: onLongPress == null || longPressLabel == null
@@ -698,7 +699,7 @@ class _NewPill extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens?.space2 ?? 0),
             child: Text(
-              'New',
+              StubeTexts.ofScreen(context).newMark,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onPrimary,
               ),

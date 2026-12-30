@@ -75,11 +75,21 @@ About 450 lines. A person keeps the club's numbers apart from the family's.
 
 ## 9. Tasks in the phone's reminders
 
-Two pull requests, about 450 and 450 lines: reading `VTODO`, then the address. A person ticks off
+Four pull requests, about 450 lines each: reading `VTODO`, the address to read from, writing
+to it, and the questions and dates that go with phone text. A person ticks off
 milk in the shop with the phone's own app.
 
 - [x] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
-- [ ] 9.2 Start with `phone_finds_every_list_with_its_name`, `foreign_deleted_and_unknown_lists_answer_alike`, `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `removed_member_gets_nothing` and `phone_cannot_rename_or_add_a_list`. Add `/dav/tasks/`.
+- [x] 9.2 Start with `phone_finds_every_list_with_its_name`, `a_task_reads_as_on_the_web`, `foreign_deleted_and_unknown_lists_answer_alike`, `a_task_that_moved_cannot_be_followed`, `removed_member_gets_nothing`, `phone_cannot_rename_or_add_a_list` and `a_phone_asks_within_limits`. Add `/dav/tasks/`, to read only.
+- [x] 9.3 Start with `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `a_phone_and_the_web_at_once`, `an_undo_never_meets_a_new_task`, `a_moved_task_takes_its_notes_and_no_link`, `a_phone_writes_only_where_it_may` and `notes_reach_no_record`. Keep what a phone writes, also in exports and after leaving.
+- [x] 9.4 Start with `alarms_at_a_fixed_time_move_with_the_date`, `phone_notes_are_in_the_question`, "says that notes from the phone go along" and "says why another repeat cannot be ticked off here", the last two on web and in Hub. Ask before phone text gets a larger audience, always when an assistant moves a task with a reminder. Refuse to tick off other repeats. Move alarms with a fixed time.
+
+## 9a. Bring back what was deleted
+
+Follow-up after group 9, with a short proposal first. The phone deletes for 30 days, but no
+screen offers the way back. A person sees what was deleted lately and brings it back.
+
+- [ ] 9a.1 Show recently deleted tasks for 30 days, on web and in Hub, each with a way to bring it back.
 
 ## 10. Connect the reminders
 

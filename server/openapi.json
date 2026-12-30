@@ -2504,6 +2504,20 @@
         ],
         "type": "object"
       },
+      "ChangeMount": {
+        "additionalProperties": false,
+        "description": "The body of `PATCH /mounts/{id}`.",
+        "properties": {
+          "background_reading": {
+            "description": "Whether apps such as Music may read the files in the background. Off stops them at the\nnext read; what they found stays.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "background_reading"
+        ],
+        "type": "object"
+      },
       "CheckRequest": {
         "additionalProperties": false,
         "description": "The body of `POST /authz/check`.",
@@ -5979,6 +5993,17 @@
               "null"
             ]
           },
+          "mounted": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MountedSongs",
+                "description": "Songs in mounted folders; null unless the caller manages the household and it has some."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "pending": {
             "description": "The household's tracks waiting for their first index.",
             "format": "int64",
@@ -6438,6 +6463,10 @@
       "MountItem": {
         "description": "An attachment as household admins see it.",
         "properties": {
+          "background_reading": {
+            "description": "Whether apps such as Music may read the files in the background.",
+            "type": "boolean"
+          },
           "config_id": {
             "description": "The configuration key.",
             "type": "string"
@@ -6507,7 +6536,8 @@
           "folder",
           "state",
           "root_changed",
-          "entries"
+          "entries",
+          "background_reading"
         ],
         "type": "object"
       },
@@ -6626,6 +6656,26 @@
           "skipped_other_filesystems",
           "skipped_invalid_names",
           "skipped_too_deep"
+        ],
+        "type": "object"
+      },
+      "MountedSongs": {
+        "description": "How far Music is with the songs in mounted folders.",
+        "properties": {
+          "total": {
+            "description": "All songs in mounted folders.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "waiting": {
+            "description": "Those Music has yet to read.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "waiting"
         ],
         "type": "object"
       },
@@ -10019,12 +10069,20 @@
           "checked": {
             "type": "boolean"
           },
+          "has_phone_notes": {
+            "description": "True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves.",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "type": "string"
           },
           "label": {
             "type": "string"
+          },
+          "repeats_on_phone": {
+            "description": "True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here.",
+            "type": "boolean"
           },
           "revision": {
             "format": "int64",
@@ -11324,6 +11382,25 @@
         ],
         "type": "string"
       },
+      "VersionText": {
+        "properties": {
+          "text": {
+            "description": "Null when the save is no UTF-8 text, is longer than 1 MiB or cannot be read now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "type": "object"
+      },
       "WeeklyChore": {
         "properties": {
           "assignee": {
@@ -11336,6 +11413,10 @@
           "due_on": {
             "format": "date",
             "type": "string"
+          },
+          "has_phone_notes": {
+            "description": "True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves.",
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",
@@ -16030,6 +16111,86 @@
         ]
       }
     },
+    "/api/files/v1/files/{id}/versions/{version}/text": {
+      "get": {
+        "operationId": "readFileVersionText",
+        "parameters": [
+          {
+            "description": "The file’s UUID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A save number listed for this file UUID",
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionText"
+                }
+              }
+            },
+            "description": "The text of that save"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No such save that you may see"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      }
+    },
     "/api/files/v1/folders": {
       "post": {
         "description": "Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure.",
@@ -17481,6 +17642,104 @@
           {
             "oidc": [
               "files:read"
+            ]
+          }
+        ],
+        "tags": [
+          "files"
+        ]
+      },
+      "patch": {
+        "operationId": "changeMount",
+        "parameters": [
+          {
+            "description": "The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeMount"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MountItem"
+                }
+              }
+            },
+            "description": "The changed attachment"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "No such attachment"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "files:write"
             ]
           }
         ],

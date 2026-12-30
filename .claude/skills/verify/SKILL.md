@@ -383,6 +383,10 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # An address may make 60 requests without a sign-in in 12 seconds. Start a new budget well before.
 sleep 12
+# So does a phone that looks into the lists of tasks, or writes there.
+for method in PROPFIND PUT DELETE; do
+  curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/dav/tasks/shopping/a.ics" | grep -q '^401$'
+done
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
