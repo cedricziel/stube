@@ -61,7 +61,7 @@ const listLinks = (
   api: ApiAccess,
   about: About & { readonly mine?: true },
   signal: AbortSignal,
-): Promise<ShareLink[]> =>
+): Promise<Schemas["LinkItem"][]> =>
   listAll((paging) =>
     client(api).GET("/api/v1/share-links", {
       params: { query: { ...about, ...paging } },
@@ -125,9 +125,15 @@ export async function createLink(
   role: string,
   expiresAt: string,
   signal: AbortSignal,
+  password?: string,
 ): Promise<Schemas["CreatedLink"]> {
   const { data } = await client(api).POST("/api/v1/share-links", {
-    body: { object, role, expires_at: expiresAt },
+    body: {
+      object,
+      role,
+      expires_at: expiresAt,
+      ...(password ? { password } : {}),
+    },
     signal,
   });
   return data;
@@ -206,7 +212,7 @@ export async function changeShare(
 export const myLinks = (
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<ShareLink[]> => listLinks(api, { mine: true }, signal);
+): Promise<Schemas["LinkItem"][]> => listLinks(api, { mine: true }, signal);
 
 /** What stays when one share goes. */
 export interface AccessKept {

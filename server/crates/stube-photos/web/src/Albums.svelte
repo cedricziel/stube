@@ -77,7 +77,7 @@
   let creating = $state(false);
   let detailPart = $state.raw<typeof import("./AlbumDetail.svelte")>();
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
-  let listing: "mine" | "shared" | "left" = $state("mine");
+  let listing: "mine" | "shared" | "left" | "links" = $state("mine");
   /** The member picked a list; where they start is then no longer decided for them. */
   let chosen = false;
 
@@ -720,10 +720,24 @@
       }}
       >{SHARED_WITH_ME}<NewCount count={newSharedCount} /></Button
     >
+    <Button
+      variant={listing === "links" ? "secondary" : "quiet"}
+      aria-pressed={listing === "links"}
+      onclick={() => {
+        chosen = true;
+        listing = "links";
+      }}>Shared links</Button
+    >
   </div>
-  {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {#if phones && phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
 
-  {#if listing === "shared"}
+  {#if listing === "links"}
+    <Lazy load={() => import("./SharedLinks.svelte")}>
+      {#snippet children({ default: SharedLinks })}
+        <SharedLinks {ctx} signal={controller.signal} />
+      {/snippet}
+    </Lazy>
+  {:else if listing === "shared"}
     <SharedAlbums
       {api}
       signal={controller.signal}
@@ -788,7 +802,7 @@
       >
     </div>
   {/if}
-  {#if phones && !phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {#if phones && !phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
   {/if}
 </section>
 {/if}

@@ -301,6 +301,7 @@ Requires: authorization group 12 ("Share links: redemption"); identity group 25 
 - [x] 38.8 Say in the guest documentation that the page uses a temporary helper in the browser that stores no files, and update the `stube-ui` skill (link mode); verify the docs build.
 - [x] 38.9 Let a link's guest save large files and folders without the page holding them (amended: a form post instead of `showSaveFilePicker` or the worker, see D27). Serve the two `link-download` routes with `AuthMethods::LinkForm`; prove with failing tests `link_form::tests` in the gateway and `a_link_downloads_with_a_form_and_nothing_else_does` in `stube/tests/link_reach.rs`.
 - [x] 38.10 Share page and Files: check with a normal request first, so an ended link or a missing file is told on the page, then submit the form and clear its token field; say "Your browser is downloading this file." and start one download for two presses in a row. A guest's download no longer reads a blob. Prove with failing tests `share/save.test.ts` and the link downloads of `link-mode.test.ts` that nothing reads the body.
+- [x] 38.11 Share page: its own words in German for a shared photo and, before the content is known, for any German browser; `lang` says which. Prove with failing tests `web/shell/test/browser/share-german.test.ts`.
 
 ## 39. Webview session handoff
 

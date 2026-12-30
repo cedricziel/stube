@@ -6639,6 +6639,25 @@ export interface components {
             /** @description The cursor of the next page; `null` on the last page. */
             next_cursor?: string | null;
         };
+        /**
+         * @description What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+         *     picture and nothing else, so a new field there never reaches a link.
+         */
+        PhotosLinkAsset: {
+            /** Format: int32 */
+            height?: number | null;
+            /** @description The global asset id, `stube:photos:asset:<uuid>`. */
+            id: string;
+            /** @description `photo` or `video`. */
+            kind: string;
+            /** @description `pending`, `ready` or `failed`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Pixel size as displayed, after orientation.
+             */
+            width?: number | null;
+        };
         /** @description The hashes a device asks about. */
         PhotosLookupRequest: {
             /** @description At most 1000 BLAKE3 hashes, 64 hexadecimal characters each, in any letter case. */
