@@ -805,10 +805,21 @@ async fn resume_with_password(
     request: &[(&str, &str)],
     secret: &TotpSecret,
 ) -> (Browser, common::oauth::Answer) {
+    resume_with_password_after(fx, request, secret, 1).await
+}
+
+/// [`resume_with_password`] after the given seconds between opening the request
+/// and finishing password and TOTP sign-in.
+async fn resume_with_password_after(
+    fx: &Fixture,
+    request: &[(&str, &str)],
+    secret: &TotpSecret,
+    wait_secs: i64,
+) -> (Browser, common::oauth::Answer) {
     let mut fresh = Browser::new(fx);
     let login = fresh.authorize(request).await;
     let next = resumed(&login);
-    fx.clock.advance_secs(1);
+    fx.clock.advance_secs(wait_secs);
     let code = secret.code_at(fx.clock.now_unix());
     let sign_in = fresh
         .sign_in_with_password(&next, "alice", PASSWORD, &code)
@@ -864,6 +875,64 @@ async fn resumed_sign_in_shows_allow_even_with_saved_grant() {
     assert_eq!(again.param("state").as_deref(), Some("xyz"));
     assert_eq!(again.param("iss").as_deref(), Some(ISSUER));
     assert_eq!(codes(&fx).await.len(), 3);
+}
+
+#[tokio::test]
+async fn resumed_sign_in_after_marker_lifetime_still_shows_allow() {
+    let fx = Fixture::new().await;
+    let (account, secret) = member_with_password(&fx).await;
+    let request = params(TOOL, TOOL_REDIRECT, "files:read");
+    save_grant(&fx, account).await;
+
+    // The sign-in marker is past its ten-minute lifetime when sign-in finishes.
+    let (fresh, page) = resume_with_password_after(&fx, &request, &secret, 11 * 60).await;
+    assert_eq!(
+        page.status,
+        StatusCode::OK,
+        "{:?} {}",
+        page.location,
+        page.body
+    );
+    assert!(page.body.contains("Allow Tool?"), "{}", page.body);
+    assert!(
+        page.csp
+            .contains("form-action 'self' https://tool.example;"),
+        "{}",
+        page.csp
+    );
+    assert_eq!(codes(&fx).await.len(), 1, "no code before Allow");
+
+    let answer = fresh.decide(&page, "allow", None).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    let location = answer.location.as_deref().unwrap();
+    assert!(
+        location.starts_with("https://tool.example/cb?"),
+        "{location}"
+    );
+    assert!(answer.param("code").is_some());
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn prompt_none_keeps_silent_with_saved_grant_and_marker() {
+    let fx = Fixture::new().await;
+    let (account, _) = member_with_password(&fx).await;
+    save_grant(&fx, account).await;
+    let mut browser = Browser::new(&fx);
+    browser.sign_in(&fx, account).await;
+
+    let mut request = params(TOOL, TOOL_REDIRECT, "files:read");
+    request.push(("prompt", "none"));
+    request.push(("stube_login", "expired.unsigned"));
+    let answer = browser.authorize(&request).await;
+
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert!(answer.param("code").is_some(), "{:?}", answer.location);
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 2);
 }
 
 #[tokio::test]

@@ -245,12 +245,22 @@ Authorization and token requests SHALL accept an RFC 8707 `resource` of `<public
 
 ### Requirement: Consent
 
-For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the account, the household and what each scope allows, and record a grant per (account, client, household, resource). Later requests within the granted scopes skip consent unless `prompt=consent` or the request resumed from interactive sign-in. Extension sections are rendered from each `ConsentExtension` that applies to the requested resource.
+For non-first-party clients the server SHALL show a consent page naming the client, its redirect host, whether it is unverified, the account, the household and what each scope allows, and record a grant per (account, client, household, resource). Later requests within the grant skip consent unless `prompt=consent` or the parsed query carries `stube_login`, valid or not; `prompt=none` still answers silently. Extension sections render for each applicable `ConsentExtension`.
 
 #### Scenario: Saved approval after a fresh interactive sign-in
 
 - **WHEN** a third-party client has a saved `/api` grant for the account and household, and a fresh browser signs in interactively for a new authorization request
 - **THEN** the consent page is shown again with `form-action` allowing the origin of the validated redirect (or its private-use scheme), no code is issued before Allow, and allowing redirects to the validated redirect URI with `code`, `state` and `iss`
+
+#### Scenario: Sign-in marker expired before the person finishes
+
+- **WHEN** a third-party client has a saved `/api` grant, a fresh browser starts authorization, waits past the sign-in marker's ten-minute lifetime, and then finishes password and TOTP sign-in
+- **THEN** the consent page is still shown with `form-action` allowing the origin of the validated redirect (or its private-use scheme), no code is issued before Allow, and allowing redirects to the validated redirect URI with `code`, `state` and `iss`
+
+#### Scenario: Silent prompt=none with a saved grant
+
+- **WHEN** a signed-in third-party client with a saved `/api` grant sends `prompt=none`, even with an expired or unsigned `stube_login` parameter
+- **THEN** consent is skipped and the redirect carries `code`, `state` and `iss` without a page
 
 #### Scenario: Saved approval with an already signed-in session
 
