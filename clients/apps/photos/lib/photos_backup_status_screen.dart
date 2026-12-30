@@ -35,6 +35,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   const PhotosBackupStatusScreen({
     required this.status,
     required this.onRetryFailed,
+    this.onLeaveOut,
+    this.onTakeBack,
+    this.onUseOriginal,
     this.onReload,
     this.actions,
     this.bottom,
@@ -67,6 +70,15 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// The person asked to try the failed items again.
   final VoidCallback onRetryFailed;
+
+  /// Leaves the item of a row out of the backup.
+  final ValueChanged<String>? onLeaveOut;
+
+  /// Takes a left-out item in again.
+  final ValueChanged<String>? onTakeBack;
+
+  /// Backs up the original of a row's item instead of its edit.
+  final ValueChanged<String>? onUseOriginal;
 
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
@@ -121,6 +133,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
             : _Body(
                 status: value,
                 onRetryFailed: onRetryFailed,
+                onLeaveOut: onLeaveOut,
+                onTakeBack: onTakeBack,
+                onUseOriginal: onUseOriginal,
                 onReload: onReload,
                 now: now,
                 start: start,
@@ -144,6 +159,9 @@ class _Body extends StatelessWidget {
   const _Body({
     required this.status,
     required this.onRetryFailed,
+    required this.onLeaveOut,
+    required this.onTakeBack,
+    required this.onUseOriginal,
     required this.onReload,
     required this.now,
     required this.start,
@@ -167,6 +185,9 @@ class _Body extends StatelessWidget {
 
   final PhotosBackupStatus status;
   final VoidCallback onRetryFailed;
+  final ValueChanged<String>? onLeaveOut;
+  final ValueChanged<String>? onTakeBack;
+  final ValueChanged<String>? onUseOriginal;
   final VoidCallback? onReload;
   final DateTime Function() now;
 
@@ -214,6 +235,18 @@ class _Body extends StatelessWidget {
         : '$label · ${words.headline.nextTry(_at(context, words.headline, item.retryAt!, now()))}';
   }
 
+  /// What a waiting row that is stuck offers.
+  List<(String, VoidCallback)> _offered(BackupListWords words, String id) {
+    final item = status.waiting.firstWhere((item) => item.id == id);
+    return [
+      if (item.canUseOriginal)
+        if (onUseOriginal case final use?)
+          (words.backUpOriginal, () => use(id)),
+      if (item.canLeaveOut)
+        if (onLeaveOut case final leave?) (words.leaveOut, () => leave(id)),
+    ];
+  }
+
   /// A titled card of items: at most [photosBackupListLimit] [rows] of [count].
   List<Widget> _group(
     BuildContext context, {
@@ -225,6 +258,7 @@ class _Body extends StatelessWidget {
     rows,
     required String moreKey,
     String? note,
+    List<(String, VoidCallback)> Function(String id)? actions,
   }) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme;
@@ -260,7 +294,10 @@ class _Body extends StatelessWidget {
                         code: small,
                       ),
                 title: Text(name, style: style.titleMedium),
-                subtitle: about == null && small == null
+                subtitle:
+                    about == null &&
+                        small == null &&
+                        (actions?.call(id) ?? const []).isEmpty
                     ? null
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -276,6 +313,18 @@ class _Body extends StatelessWidget {
                             ),
                           if (small != null)
                             Text(small, style: style.bodySmall),
+                          if (actions?.call(id) case final offered?
+                              when offered.isNotEmpty)
+                            Wrap(
+                              spacing: tokens.space2,
+                              children: [
+                                for (final (label, act) in offered)
+                                  TextButton(
+                                    onPressed: act,
+                                    child: Text(label),
+                                  ),
+                              ],
+                            ),
                         ],
                       ),
               ),
@@ -446,6 +495,35 @@ class _Body extends StatelessWidget {
                           ),
                       ],
                       moreKey: 'waiting',
+                      actions: (id) => _offered(words, id),
+                    ),
+                  if (status.leftOutCount > 0)
+                    ..._group(
+                      context,
+                      title: words.leftOutTitle(status.leftOutCount),
+                      note: words.leftOutNote(
+                        status.leftOutCount,
+                        deviceWord(),
+                      ),
+                      icon: Icons.remove_circle_outline,
+                      color: scheme.onSurfaceVariant,
+                      count: status.leftOutCount,
+                      rows: [
+                        for (final item in status.leftOut)
+                          (
+                            'left-${item.id}',
+                            item.name,
+                            null,
+                            null,
+                            item.id,
+                            [words.leftOutNote(1, deviceWord())],
+                          ),
+                      ],
+                      moreKey: 'left-out',
+                      actions: (id) => [
+                        if (onTakeBack case final back?)
+                          (words.takeBack, () => back(id)),
+                      ],
                     ),
                 ],
               ),

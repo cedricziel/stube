@@ -786,6 +786,30 @@ When an edited photo or video of the library has no edited version to copy, and 
 - **WHEN** the folder already holds the original
 - **THEN** it is recognised and not uploaded again
 
+### Requirement: A stuck item can be passed over by the person
+
+After three attempts, an item whose original or edit cannot be fetched or read SHALL offer "Leave out", and, for a photo or video of the person's own library whose edit does not arrive, "Back up the original". A left out item SHALL be listed as left out, never counted as backed up or as waiting, and SHALL offer to be included again. The app SHALL decide neither by itself. A chosen original SHALL be listed as backed up without the edit.
+
+#### Scenario: Not before it is stuck
+
+- **WHEN** an item has been tried fewer than three times
+- **THEN** its row offers neither
+
+#### Scenario: Left out
+
+- **WHEN** the person leaves a stuck item out
+- **THEN** later runs send nothing of it, even after it changes, and it is listed under "Left out"
+
+#### Scenario: Included again
+
+- **WHEN** the person includes it again
+- **THEN** the next run tries it afresh
+
+#### Scenario: The original is chosen
+
+- **WHEN** the person chooses "Back up the original"
+- **THEN** the original is uploaded and the edit is tried again on later runs
+
 ### Requirement: The Backup screen speaks the app's language
 
 The Backup screen SHALL be worded in the app's language, German with "du" or "Sie", including its lists, buttons, notices and rules. In German the phone's backup is "Sicherung" and a server's copy "Backup".

@@ -894,6 +894,36 @@ void main() {
       expect(row.detail, 'Fehlercode: Cloud.81');
     });
 
+    test('a row stuck three times can be left out and taken back', () async {
+      await scan(['A', 'B']);
+      await ledger.markHashing(_key('A'));
+      for (var i = 0; i < BackupLedger.maxAttempts; i++) {
+        await ledger.noteWaiting(_key('A'), 'original-edit');
+      }
+      final controller = PhotosBackupStatusController(
+        ledger: ledger,
+        deviceId: 'dev-1',
+        now: () => at,
+      );
+      addTearDown(controller.dispose);
+      await controller.refresh();
+      PhotosBackupStatus now() => controller.status.value!;
+      final stuck = now().waiting.firstWhere((w) => w.id == 'A|photo');
+      expect((stuck.canLeaveOut, stuck.canUseOriginal), (true, true));
+
+      await controller.leaveOut('A|photo');
+
+      expect(now().leftOutCount, 1);
+      expect(now().waiting.map((w) => w.id), ['B|photo']);
+      expect(now().waitingCount, 2);
+      expect(now().stillToSend, 1);
+
+      await controller.leaveOut('A|photo', back: true);
+
+      expect(now().leftOutCount, 0);
+      expect(now().waiting, hasLength(2));
+    });
+
     test('a row keeps why it could not be read, and an unknown code', () async {
       const problems = {
         'A': 'original-offline',

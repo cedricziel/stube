@@ -513,7 +513,15 @@ final class PhotosBackupWaitingItem {
     required this.hold,
     this.retryAt,
     this.detail,
+    this.canLeaveOut = false,
+    this.canUseOriginal = false,
   });
+
+  /// Whether it failed often enough that the person may leave it out.
+  final bool canLeaveOut;
+
+  /// Whether they may also back up the original instead of the edit.
+  final bool canUseOriginal;
 
   /// A stable key for the row.
   final String id;
@@ -556,6 +564,8 @@ final class PhotosBackupStatus {
     this.tooLarge = const [],
     this.withoutEditCount = 0,
     this.withoutEdit = const [],
+    this.leftOutCount = 0,
+    this.leftOut = const [],
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
@@ -627,7 +637,14 @@ final class PhotosBackupStatus {
   final List<PhotosBackupWaitingItem> tooLarge;
 
   /// Items that will be backed up and are not yet: the ones to keep until they are.
-  int get stillToSend => max(waitingCount - tooLargeCount, 0);
+  int get stillToSend => max(waitingCount - tooLargeCount - leftOutCount, 0);
+
+  /// Items the person chose to leave out. They are among [waitingCount], as they are not
+  /// backed up, and no run sends them.
+  final int leftOutCount;
+
+  /// The left-out items the caller lists; they are not in [waiting].
+  final List<PhotosBackupWaitingItem> leftOut;
 
   /// Items whose bytes the system delivered and the app has not confirmed yet ("Sent,
   /// confirming"). They are not backed up: they stay in [waitingCount] until the offset and the
@@ -661,6 +678,8 @@ final class PhotosBackupStatus {
     withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
+    leftOutCount: leftOutCount,
+    leftOut: leftOut,
     retryingFailed: retrying,
     retryError: error,
     lastRunError: lastRunError,
@@ -694,6 +713,8 @@ final class PhotosBackupStatus {
     withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
+    leftOutCount: leftOutCount,
+    leftOut: leftOut,
     retryingFailed: retryingFailed,
     retryError: retryError,
     lastRunError: lastRunError,
@@ -721,7 +742,7 @@ final class PhotosBackupStatus {
         null
             when phase == PhotosBackupPhase.idle &&
                 (failedCount > 0 ||
-                    tooLargeCount > 0 && waitingCount == tooLargeCount) =>
+                    tooLargeCount + leftOutCount > 0 && stillToSend == 0) =>
           PhotosBackupMainAction.none,
         _ => PhotosBackupMainAction.backUp,
       };

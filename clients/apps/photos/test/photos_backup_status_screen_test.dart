@@ -235,6 +235,56 @@ void main() {
     );
   });
 
+  testWidgets('a_stuck_row_offers_a_way_past_and_left_out_can_return', (
+    tester,
+  ) async {
+    final pressed = <String>[];
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 2,
+      waiting: const [
+        PhotosBackupWaitingItem(
+          id: 'a|photo',
+          name: 'Stuck',
+          hold: PhotosBackupHold.originalEdit,
+          canLeaveOut: true,
+          canUseOriginal: true,
+        ),
+      ],
+      leftOutCount: 1,
+      leftOut: const [
+        PhotosBackupWaitingItem(
+          id: 'b|photo',
+          name: 'Skipped',
+          hold: PhotosBackupHold.leftOut,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () {},
+          onLeaveOut: (id) => pressed.add('leave $id'),
+          onTakeBack: (id) => pressed.add('back $id'),
+          onUseOriginal: (id) => pressed.add('original $id'),
+          now: () => _now,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Left out · 1'), findsOneWidget);
+    expect(find.textContaining('backed up'), findsWidgets);
+    expect(find.text('All photos and videos backed up'), findsNothing);
+    await tester.tap(find.text('Back up the original'));
+    await tester.tap(find.text('Leave out'));
+    await tester.ensureVisible(find.text('Include again'));
+    await tester.tap(find.text('Include again'));
+    expect(pressed, ['original a|photo', 'leave a|photo', 'back b|photo']);
+  });
+
   LinearProgressIndicator ring(WidgetTester tester) => tester
       .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
 

@@ -65,6 +65,21 @@ abstract class BackupListWords {
   /// The button that puts a finished check away.
   String get dismiss;
 
+  /// The button that leaves an item out of the backup.
+  String get leaveOut;
+
+  /// The button that sends the original instead of the edit.
+  String get backUpOriginal;
+
+  /// The button that takes a left-out item in again.
+  String get takeBack;
+
+  /// The heading of the [n] items the person left out.
+  String leftOutTitle(int n);
+
+  /// What being left out means for [n] items.
+  String leftOutNote(int n, String device);
+
   /// How many failed, under the bar.
   String failedCount(int n);
 
@@ -178,6 +193,24 @@ class EnglishBackupListWords extends BackupListWords {
 
   @override
   String get dismiss => 'Dismiss';
+
+  @override
+  String get leaveOut => 'Leave out';
+
+  @override
+  String get backUpOriginal => 'Back up the original';
+
+  @override
+  String get takeBack => 'Include again';
+
+  @override
+  String leftOutTitle(int n) => 'Left out · $n';
+
+  @override
+  String leftOutNote(int n, String device) =>
+      'You left ${n == 1 ? 'it' : 'them'} out of the backup. '
+      '${n == 1 ? 'It is' : 'They are'} not backed up, so keep '
+      '${n == 1 ? 'it' : 'them'} on this $device.';
 
   @override
   String failedCount(int n) => '$n failed';

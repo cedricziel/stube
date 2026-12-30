@@ -206,6 +206,36 @@ class PhotosBackupStatusController {
     _publish();
   }
 
+  /// Leaves the item of the row [id] out of the backup, or with [back] takes it in again.
+  Future<void> leaveOut(String id, {bool back = false}) => _decide(id, (key) {
+    return back
+        ? _ledger.takeBack(key.deviceId, key.localId)
+        : _ledger.leaveOut(key.deviceId, key.localId);
+  });
+
+  /// Has the next run send the original of the row [id] instead of its edit.
+  Future<void> backUpOriginal(String id) => _decide(id, _ledger.chooseOriginal);
+
+  Future<void> _decide(
+    String id,
+    Future<void> Function(AssetKey key) act,
+  ) async {
+    if (_disposed) return;
+    final bar = id.lastIndexOf('|');
+    try {
+      await act(
+        AssetKey(
+          deviceId: _deviceId,
+          localId: id.substring(0, bar),
+          resource: id.substring(bar + 1),
+        ),
+      );
+    } on Object {
+      // The row stays as it is and can be pressed again.
+    }
+    await refresh();
+  }
+
   /// Puts the failed items of this device back in the queue, once at a time, then reads again.
   /// A call while one is under way, or after [dispose], does nothing. If the ledger refuses,
   /// the status says so.
@@ -466,6 +496,11 @@ class PhotosBackupStatusController {
       waiting: [
         for (final row in snapshot.openRows) _waitingItem(row, parts(row), now),
       ],
+      leftOutCount: snapshot.leftOutByPerson,
+      leftOut: [
+        for (final row in snapshot.leftOutByPersonRows)
+          _waitingItem(row, parts(row), now),
+      ],
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
       withoutEditCount: snapshot.withoutEdit,
@@ -501,16 +536,32 @@ class PhotosBackupStatusController {
         : DateTime.fromMillisecondsSinceEpoch(until, isUtc: true);
     // A wait whose time has come is no wait: the item is ready for the next run.
     final active = wait != null && now.isBefore(wait);
+    final hold = row.lastProblem == BackupLedger.sharedUnreadable
+        // A shared item's wait is for iCloud, not for the server.
+        ? PhotosBackupHold.unreadableShared
+        : active
+        ? PhotosBackupHold.serverBusy
+        : _holdOf(row);
+    final stuck =
+        row.attempts >= BackupLedger.maxAttempts &&
+        const {
+          PhotosBackupHold.originalCloud,
+          PhotosBackupHold.originalEdit,
+          PhotosBackupHold.unreadableOriginal,
+          PhotosBackupHold.unreadableShared,
+        }.contains(hold);
     return PhotosBackupWaitingItem(
       id: _idOf(row),
       name: _name(row, parts),
+      canLeaveOut: stuck,
+      // Only where there is an edit to do without, of a photo or video of one's own.
+      canUseOriginal:
+          stuck &&
+          hold == PhotosBackupHold.originalEdit &&
+          row.sharedAlbumIds == null &&
+          (row.resource == 'photo' || row.resource == 'video'),
       detail: detail ?? _systemErrorLine(row, _words()),
-      // A shared item's wait is for iCloud, not for the server.
-      hold: row.lastProblem == BackupLedger.sharedUnreadable
-          ? PhotosBackupHold.unreadableShared
-          : active
-          ? PhotosBackupHold.serverBusy
-          : _holdOf(row),
+      hold: hold,
       retryAt: active ? wait.toLocal() : null,
     );
   }

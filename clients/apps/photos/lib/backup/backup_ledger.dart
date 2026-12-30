@@ -383,6 +383,11 @@ final class BackupLedger {
       } else if (row.modifiedAt == modifiedAt) {
         unchanged++;
         if (row.status == 'pending' || row.status == 'hashing') due.add(key);
+      } else if (row.status == 'skipped' &&
+          row.lastProblem == leftOutByPerson) {
+        // An iPhone changes the date for a mere favorite: the choice stays.
+        await _update(key, AssetsCompanion(modifiedAt: Value(modifiedAt)));
+        unchanged++;
       } else {
         await _update(
           key,
@@ -468,15 +473,108 @@ final class BackupLedger {
     const AssetsCompanion(blake3: Value(null), size: Value(null)),
   );
 
+  /// The problem of a resource the person chose to leave out of the backup.
+  static const String leftOutByPerson = 'left-out-by-you';
+
+  /// The problem of a resource whose person asked for its original instead of the edit.
+  static const String originalChosen = 'original-chosen';
+
+  // Waits that are about the item itself, not about the connection or the free space: each
+  // one is counted, so that after [maxAttempts] the person can be offered a way past it.
+  static const _itemWaits = {
+    'original-icloud',
+    'original-edit',
+    'unreadable-original',
+  };
+
+  static bool _isItemWait(String? problem) =>
+      _itemWaits.contains(problem?.split(':').first);
+
+  /// Leaves every part of [localId] that is not backed up out of the backup, until
+  /// [takeBack].
+  Future<void> leaveOut(String deviceId, String localId) => _tx(() async {
+    await _setParts(
+      deviceId,
+      localId,
+      (row) => row.status == 'pending' || row.status == 'hashing',
+      const AssetsCompanion(
+        status: Value('skipped'),
+        lastProblem: Value(leftOutByPerson),
+        retryNotBefore: Value(null),
+      ),
+    );
+  });
+
+  /// Puts what the person left out of [localId] back in the backup.
+  Future<void> takeBack(String deviceId, String localId) => _tx(() async {
+    await _setParts(
+      deviceId,
+      localId,
+      (row) => row.status == 'skipped' && row.lastProblem == leftOutByPerson,
+      const AssetsCompanion(
+        status: Value('pending'),
+        lastProblem: Value(null),
+        attempts: Value(0),
+      ),
+    );
+  });
+
+  /// Sends the untouched resource of a waiting row instead of its edit.
+  Future<void> chooseOriginal(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'pending' && row.status != 'hashing') return;
+    await _update(
+      key,
+      const AssetsCompanion(
+        lastProblem: Value(originalChosen),
+        attempts: Value(0),
+        retryNotBefore: Value(null),
+      ),
+    );
+  });
+
+  Future<void> _setParts(
+    String deviceId,
+    String localId,
+    bool Function(AssetRow row) which,
+    AssetsCompanion values,
+  ) async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) => a.deviceId.equals(deviceId) & a.localId.equals(localId),
+            ))
+            .get();
+    for (final row in rows.where(which)) {
+      await _update(
+        AssetKey(
+          deviceId: deviceId,
+          localId: row.localId,
+          resource: row.resource,
+        ),
+        values,
+      );
+    }
+  }
+
   /// Says why a `hashing` row's original is waited for, or with null that there is no reason
-  /// of its own. A wait is no attempt, so nothing else changes; a row in any other state is
-  /// left alone.
+  /// of its own. A wait fails nothing; one about the item itself is counted. A choice of the
+  /// original is kept over it. A row in any other state is left alone.
   Future<void> noteWaiting(AssetKey key, String? problem) {
     final code = problem == null ? null : requireProblemCode(problem);
     return _tx(() async {
       final row = await _require(key);
       if (row.status != 'hashing') return;
-      await _update(key, AssetsCompanion(lastProblem: Value(code)));
+      await _update(
+        key,
+        AssetsCompanion(
+          lastProblem: row.lastProblem == originalChosen
+              ? const Value.absent()
+              : Value(code),
+          attempts: _isItemWait(code)
+              ? Value(row.attempts + 1)
+              : const Value.absent(),
+        ),
+      );
     });
   }
 
@@ -656,7 +754,10 @@ final class BackupLedger {
     }
     final sameUpload = row.uploadBlake3 == blake3 && row.uploadSize == size;
     // Read at last: the upload has its full number of attempts.
-    final waited = row.lastProblem == sharedUnreadable;
+    final waited =
+        row.lastProblem == sharedUnreadable ||
+        row.lastProblem == originalChosen ||
+        _isItemWait(row.lastProblem);
     await _update(
       key,
       AssetsCompanion(

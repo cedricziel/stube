@@ -378,6 +378,9 @@ Future<StagePassOutcome> stageBackup({
             } on Object {
               continue;
             }
+          } else if (row.lastProblem == BackupLedger.originalChosen) {
+            originalOnly = true;
+            result = await read('$uneditedResource${resource.resource}');
           } else {
             try {
               result = await read(resource.resource);
