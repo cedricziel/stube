@@ -1,13 +1,14 @@
 //! A task (`VTODO`, RFC 5545, section 3.6.2) that a phone may have written. Only the lines
-//! that say what Stube shows are read and replaced; every other byte stays. This needs no
-//! library, because nothing here works out days.
+//! that say what Stube shows are read and replaced, and alarms move with the date. Every other
+//! byte stays. This needs no library, because nothing here works out days.
 use crate::{
     MAX_BYTES, MAX_CHANGED_DAYS, MAX_DEPTH, MAX_LINES, MAX_LISTED_DAYS, MAX_UID_BYTES, Refusal,
-    fields::{End, Fault, Frequency, Point, Repeat, code, fault, text_line, time_line},
+    alarms::Alarm,
+    fields::{End, Fault, Frequency, Point, Repeat, code, fault, known_zone, text_line, time_line},
     printable,
     values::{point, repeat, text},
 };
-use jiff::{Timestamp, civil::Date};
+use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
 use std::ops::Range;
 use stube_content_lines::{Line, fold, lines};
 
@@ -184,6 +185,8 @@ const ONLY_WEEKLY: Fault = fault(
     "Only a weekly task has a date that Stube can change.",
 );
 
+const FAR: Fault = fault("due", "Choose another date.");
+
 fn check_title(title: &str) -> Result<(), Fault> {
     let one_line = printable(title) && !title.contains('\n');
     let fits = one_line && !title.trim().is_empty() && title.len() <= MAX_BYTES;
@@ -227,9 +230,11 @@ fn apply(source: &str, mut edits: Edits) -> String {
 /// The task itself, without its alarms and changed days.
 struct File<'a> {
     lines: Vec<Line<'a>>,
+    alarms: Vec<Alarm<'a>>,
     /// Where its own lines end.
     end: usize,
-    has_alarms: bool,
+    /// Alarms, or parts that Stube does not know.
+    has_parts: bool,
     has_changed_days: bool,
 }
 
@@ -237,8 +242,9 @@ struct File<'a> {
 #[derive(Default)]
 struct Open<'a> {
     lines: Vec<Line<'a>>,
+    alarms: Vec<Alarm<'a>>,
     end: Option<usize>,
-    alarms: bool,
+    parts: bool,
 }
 
 impl<'a> File<'a> {
@@ -274,7 +280,13 @@ impl<'a> File<'a> {
                         part = Open::default();
                     } else if depth == 2 {
                         part.end.get_or_insert(line.range.start);
-                        part.alarms = true;
+                        part.parts = true;
+                        if kind == "VALARM" {
+                            part.alarms.push(Alarm {
+                                range: line.range.clone(),
+                                lines: Vec::new(),
+                            });
+                        }
                     }
                     open.push(kind);
                 }
@@ -311,6 +323,11 @@ impl<'a> File<'a> {
                     }
                     part.lines.push(line);
                 }
+                (_, 3) if open[1] == "VTODO" && open[2] == "VALARM" => {
+                    let alarm = part.alarms.last_mut()?;
+                    alarm.range.end = line.range.end;
+                    alarm.lines.push(line);
+                }
                 _ => {}
             }
         }
@@ -318,8 +335,9 @@ impl<'a> File<'a> {
         (ended && version && changed_days <= MAX_CHANGED_DAYS && listed_days <= MAX_LISTED_DAYS)
             .then_some(Self {
                 lines: main.lines,
+                alarms: main.alarms,
                 end: main.end?,
-                has_alarms: main.alarms,
+                has_parts: main.parts,
                 has_changed_days: changed_days > 0,
             })
     }
@@ -348,7 +366,7 @@ impl<'a> File<'a> {
             done,
             due: self.point("DUE").map(|due| due.date()),
             repeat: self.repeat(),
-            more: self.has_alarms || self.lines.iter().any(|line| self.is_more(line)),
+            more: self.has_parts || self.lines.iter().any(|line| self.is_more(line)),
         }
     }
 
@@ -426,10 +444,39 @@ impl<'a> File<'a> {
         }
     }
 
+    /// Moves alarms that ring at a fixed time, at the same time of the day where the task is.
+    /// Those that depend on its date move with it.
+    fn move_alarms(&self, edits: &mut Edits, days: Span) -> Result<(), Fault> {
+        let zone = match self.point("DUE") {
+            Some(Point::Time(_, Some(zone))) => known_zone(&zone),
+            _ => None,
+        };
+        for alarm in &self.alarms {
+            let Some(line) = alarm.lines.iter().find(|line| is(line, "TRIGGER")) else {
+                continue;
+            };
+            let (moved, end) = if let Some(at) = alarm.moment() {
+                let zone = zone.clone().unwrap_or(TimeZone::UTC);
+                let moved = zone.to_datetime(at).checked_add(days);
+                let moved = moved.and_then(|clock| zone.to_timestamp(clock));
+                (moved.map(|at| TimeZone::UTC.to_datetime(at)), "Z")
+            } else if let Some(Point::Time(clock, _)) = point(line) {
+                (clock.checked_add(days), "")
+            } else {
+                continue;
+            };
+            let moved = moved.map_err(|_| FAR)?.strftime("%Y%m%dT%H%M%S");
+            let value = line.value().unwrap_or_default();
+            let before = &line.text[..line.text.len() - value.len()];
+            edits.push((line.range.clone(), fold(&format!("{before}{moved}{end}"))));
+        }
+        Ok(())
+    }
+
     /// Moves start and date by as many days, and the weekday of the rule with them.
     fn move_days(&self, edits: &mut Edits, old: Date, new: Date) -> Result<(), Fault> {
-        const FAR: Fault = fault("due", "Choose another date.");
         let days = new.since(old).map_err(|_| FAR)?;
+        self.move_alarms(edits, days)?;
         let mut first = new;
         for name in ["DUE", "DTSTART"] {
             let (Some(line), Some(point)) = (self.first(name), self.point(name)) else {

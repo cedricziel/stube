@@ -471,3 +471,64 @@ fn says_whether_the_text_holds_more() {
     let time = weekly("DUE:20270301T080000");
     assert_eq!((time.repeat, time.more), (TaskRepeat::Weekly, true));
 }
+
+/// A weekly task with these alarms.
+fn with_alarms(due: &str, triggers: &[&str]) -> String {
+    let alarms: String = triggers
+        .iter()
+        .map(|trigger| format!("BEGIN:VALARM\r\nACTION:DISPLAY\r\n{trigger}\r\nEND:VALARM\r\n"))
+        .collect();
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VTODO\r\nUID:a\r\n{due}\r\nRRULE:FREQ=WEEKLY\r\n{alarms}END:VTODO\r\nEND:VCALENDAR\r\n"
+    )
+}
+
+fn triggers(source: &str) -> Vec<&str> {
+    let lines = source.split("\r\n");
+    lines.filter(|line| line.starts_with("TRIGGER")).collect()
+}
+
+#[test]
+fn alarms_at_a_fixed_time_move_with_the_date() {
+    let relative = "TRIGGER;RELATED=END:-PT30M";
+    let utc = "TRIGGER;VALUE=DATE-TIME:20270324T050000Z";
+    // The clocks change on 28 March, so 6 in the morning is another hour in UTC.
+    let berlin = with_alarms("DUE;TZID=Europe/Berlin:20270324T070000", &[relative, utc]);
+    let moved = changed(&berlin, &on("2027-03-31"));
+    let summer = "TRIGGER;VALUE=DATE-TIME:20270331T040000Z";
+    assert_eq!(triggers(&moved), [relative, summer]);
+    assert_eq!(
+        triggers(&changed(&moved, &on("2027-03-24"))),
+        [relative, utc]
+    );
+
+    // Without a zone nobody knows where the clocks change.
+    for due in ["DUE;VALUE=DATE:20270324", "DUE:20270324T070000"] {
+        let local = "TRIGGER;VALUE=DATE-TIME:20270324T060000";
+        let moved = changed(&with_alarms(due, &[utc, local]), &on("2027-03-31"));
+        assert_eq!(
+            triggers(&moved),
+            [
+                "TRIGGER;VALUE=DATE-TIME:20270331T050000Z",
+                "TRIGGER;VALUE=DATE-TIME:20270331T060000"
+            ]
+        );
+    }
+    // Some programs write a small z, which is UTC as well.
+    let small = with_alarms(
+        "DUE;VALUE=DATE:20270324",
+        &["TRIGGER;VALUE=DATE-TIME:20270324T050000z"],
+    );
+    assert_eq!(
+        triggers(&changed(&small, &on("2027-03-31"))),
+        ["TRIGGER;VALUE=DATE-TIME:20270331T050000Z"]
+    );
+    // Only a new date moves them.
+    let done = changed(&berlin, &set_done(true));
+    assert_eq!(triggers(&changed(&done, &named("Plants"))), [relative, utc]);
+    let last = with_alarms(
+        "DUE;VALUE=DATE:20270324",
+        &["TRIGGER;VALUE=DATE-TIME:99991230T050000Z"],
+    );
+    assert!(change_task(&last, now(), &on("2027-03-31")).is_err());
+}
