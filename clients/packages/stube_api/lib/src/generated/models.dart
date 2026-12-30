@@ -2711,7 +2711,8 @@ class ContactBook {
 /// Who an address book is for.
 enum ContactBookKind {
   shared('shared'),
-  private('private');
+  private('private'),
+  added('added');
 
   const ContactBookKind(this.wire);
 

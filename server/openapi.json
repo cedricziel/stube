@@ -2756,7 +2756,8 @@
         "description": "Who an address book is for.",
         "enum": [
           "shared",
-          "private"
+          "private",
+          "added"
         ],
         "type": "string"
       },

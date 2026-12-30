@@ -14,8 +14,8 @@ mod save;
 mod search;
 mod storage;
 mod summaries;
-use books::COLLECTIONS;
 pub use books::Place;
+use books::{ADDED, COLLECTIONS};
 pub use storage::Books;
 pub use stube_vcard::{Card, MAX_CARD_BYTES};
 
@@ -31,7 +31,7 @@ pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.35")
+            .contract("^1.42")
             .protocols(&["carddav"])
             .capabilities(&[
                 Capability::Db,
@@ -84,10 +84,14 @@ impl Module for Contacts {
     fn contribute(&self, contributions: &mut stube_sdk::Contributions) -> Result<(), ModuleError> {
         contributions.add(COLLECTIONS.authz_type());
         COLLECTIONS.contribute(contributions, self.0.clone());
+        contributions.add(books::added_type());
+        ADDED.contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
         search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
-        contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(save::BookResolver));
+        for resolver in save::BookResolver::ALL {
+            contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver));
+        }
         contributions.add(stube_web_embed::bundle!("web/dist"));
         contributions.add(
             stube_sdk::surface::ClientSurface::new()
@@ -130,6 +134,11 @@ impl Module for Contacts {
                 version: 5,
                 name: "contacts in search",
                 sql: include_str!("../migrations/0005_search.sql"),
+            },
+            Migration {
+                version: 6,
+                name: "added books",
+                sql: include_str!("../migrations/0006_added_books.sql"),
             },
         ]
     }

@@ -2,7 +2,7 @@
 //! book is the audience of each document (search-everywhere D1).
 use crate::{
     Books, Card, Contacts, Place,
-    books::COLLECTIONS,
+    books::{COLLECTIONS, ContactBookKind},
     storage::database_error,
     summaries::{self, Summary},
 };
@@ -24,7 +24,6 @@ use stube_sdk::{
 use uuid::Uuid;
 
 const CARD: &str = "contacts/card";
-const BOOK: &str = "contacts/book";
 
 /// `2` from the start, so households that already have contacts are indexed after the upgrade.
 const DOCUMENT_VERSION: u32 = 2;
@@ -112,14 +111,14 @@ fn changed(etag: Uuid) -> OffsetDateTime {
 }
 
 fn document(
-    book: Uuid,
+    (book, kind): (Uuid, ContactBookKind),
     (id, revision, etag): Stored,
     words: Words,
 ) -> Result<IndexDocument, Problem> {
     let at = changed(etag);
     let id = global("card", id)?;
     let document = IndexDocument::new(id, revision, words.title, words.body, at, at);
-    Ok(document.audience(global("book", book)?))
+    Ok(document.audience(global(kind.type_name(), book)?))
 }
 
 impl Books {
@@ -133,7 +132,7 @@ impl Books {
         let Some(words) = words else {
             return self.lost(stored.0, stored.1).await;
         };
-        let document = document(place.id(), stored, words)?;
+        let document = document((place.id(), place.kind()), stored, words)?;
         let search = self.ctx.search().map_err(|e| Problem::internal(&e))?;
         let done = search.index(&mut self.tx, document).await;
         done.map_err(|e| Problem::internal(&e))
@@ -180,7 +179,7 @@ pub(crate) fn contribute(out: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>)
     out.add(
         SearchSource::new(CARD, Arc::new(Contacts(ctx)))
             .version(DOCUMENT_VERSION)
-            .audience([BOOK])
+            .audience(["contacts/book", "contacts/added"])
             .summaries(Arc::new(Found)),
     );
 }
@@ -220,17 +219,18 @@ async fn name(ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
     }
 }
 
-type Text = (Uuid, i64, Uuid, Uuid, String);
+type Text = (Uuid, i64, Uuid, Uuid, bool, String);
 
 /// The cards after this one, at most [`PART`] bytes of them, or one that is larger.
 async fn cards(tx: &mut HouseholdTx, after: Uuid) -> Result<Vec<Text>, Problem> {
     sqlx::query_as(
-        "SELECT id,revision,etag,book,payload FROM (
+        "SELECT id,revision,etag,book,added,payload FROM (
              SELECT *,sum(octet_length(payload)) OVER (ORDER BY id)-octet_length(payload) AS before
-             FROM (SELECT cards.id,revision,etag,books.id AS book,payload FROM cards
+             FROM (SELECT cards.id,revision,etag,books.id AS book,books.added,payload FROM cards
                    JOIN books ON books.household_id=cards.household_id
                      AND (books.id=cards.book_id
-                          OR (cards.book_id IS NULL AND books.account_id IS NULL))
+                          OR (cards.book_id IS NULL AND books.account_id IS NULL
+                              AND NOT books.added))
                    WHERE cards.household_id=$1 AND cards.id>$2
                    ORDER BY cards.id LIMIT $3) AS next
          ) AS sized WHERE before<$4 ORDER BY id",
@@ -268,7 +268,9 @@ impl DocumentSource for Contacts {
             tx.commit().await?;
             let next = cards.last().map(|(id, ..)| id.to_string());
             let mut documents = Vec::new();
-            for (id, revision, etag, book, source) in cards {
+            for (id, revision, etag, book, added, source) in cards {
+                // Only an added one has another type.
+                let book = (book, ContactBookKind::of(added, false));
                 if let Some(words) = Card::parse(&source).and_then(|card| Words::of(&card)) {
                     documents.push(document(book, (id, revision, etag), words)?);
                 }
@@ -286,6 +288,7 @@ type Hit = (
     Uuid,
     Uuid,
     bool,
+    Option<String>,
     Option<Json<Summary>>,
     Option<String>,
 );
@@ -310,11 +313,12 @@ impl SearchSummaries for Found {
                 .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
             let mut tx = ctx.begin(scope).await?;
             let hits: Vec<Hit> = sqlx::query_as(
-                "SELECT cards.id,etag,books.id,account_id IS NOT NULL,summary,
+                "SELECT cards.id,etag,books.id,account_id IS NOT NULL,name,summary,
                         CASE WHEN summary IS NULL THEN payload END
                  FROM cards JOIN books ON books.household_id=cards.household_id
                    AND (books.id=cards.book_id
-                        OR (cards.book_id IS NULL AND books.account_id IS NULL))
+                        OR (cards.book_id IS NULL AND books.account_id IS NULL
+                            AND NOT books.added))
                  WHERE cards.household_id=$1 AND cards.id=ANY($2)",
             )
             .bind(tx.household().uuid())
@@ -322,34 +326,40 @@ impl SearchSummaries for Found {
             .fetch_all(tx.conn())
             .await
             .map_err(database_error)?;
-            let mut books: Vec<_> = hits.iter().map(|hit| hit.2).collect();
-            books.sort_unstable();
-            books.dedup();
-            let objects: Vec<_> = books.iter().map(|id| ObjectRef::new(BOOK, *id)).collect();
+            // Only an added book has a name.
+            let kind = |hit: &Hit| ContactBookKind::of(hit.4.is_some(), hit.3);
+            let books: HashMap<_, _> = hits.iter().map(|hit| (hit.2, kind(hit))).collect();
+            let books: Vec<_> = books.into_iter().collect();
+            let objects: Vec<_> = books
+                .iter()
+                .map(|(id, kind)| ObjectRef::new(kind.object_type(), *id))
+                .collect();
             let held = ctx
                 .authz()?
                 .check_batch_as(&mut tx, account, "view", &objects)
                 .await?;
             tx.commit().await?;
-            let held: HashMap<_, _> = books.into_iter().zip(held).collect();
+            let held: HashMap<_, _> = books.into_iter().map(|(id, _)| id).zip(held).collect();
             hits.into_iter()
                 .filter(|hit| held.get(&hit.2) == Some(&true))
-                .filter_map(|(id, etag, _, private, summary, source)| {
+                .filter_map(|(id, etag, _, private, name, summary, source)| {
                     let summary = match summary {
                         Some(Json(summary)) => summary,
                         None => summaries::of(&Card::parse(&source?)?).0,
                     };
-                    Some(shown(id, etag, private, summary))
+                    let book = name.unwrap_or_else(|| {
+                        if private { "Private" } else { "Household" }.to_owned()
+                    });
+                    Some(shown(id, etag, &book, summary))
                 })
                 .collect()
         })
     }
 }
 
-fn shown(id: Uuid, etag: Uuid, private: bool, card: Summary) -> Result<ObjectSummary, Problem> {
+fn shown(id: Uuid, etag: Uuid, book: &str, card: Summary) -> Result<ObjectSummary, Problem> {
     let id = global("card", id)?;
     let opens = format!("/contacts/contact/{id}");
-    let book = if private { "Private" } else { "Household" };
     let about = card.company.or_else(|| card.phones.into_iter().next());
     let line = about.map_or_else(|| book.to_owned(), |about| format!("{about} · {book}"));
     Ok(ObjectSummary::new(id, CARD, card.name, "user", changed(etag), opens).with_subtitle(line))

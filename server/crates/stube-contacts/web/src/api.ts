@@ -25,11 +25,17 @@ export interface Once {
 
 /** An address book that this person can use. */
 export type Book = Schemas["ContactBook"];
-export const names = { private: "Private", shared: "Household" };
+export const names = {
+  private: "Private",
+  shared: "Household",
+  added: "Added book",
+};
+const onlyYou =
+  "Only you see this contact in Stube. Whoever runs the server can reach the stored data.";
 /** Who sees a contact there. */
 export const audience = {
-  private:
-    "Only you see this contact in Stube. Whoever runs the server can reach the stored data.",
+  private: onlyYou,
+  added: onlyYou,
   shared:
     "Everyone in your household except guests can see and change this contact.",
 };

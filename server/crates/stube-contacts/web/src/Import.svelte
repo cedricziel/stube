@@ -26,9 +26,11 @@
     route: string;
     done: (result: Result, problem?: ProblemError) => void;
   } = $props();
+  const onlyYou =
+    "Only you see these contacts in Stube. Whoever runs the server can reach the stored data.";
   const audience = {
-    private:
-      "Only you see these contacts in Stube. Whoever runs the server can reach the stored data.",
+    private: onlyYou,
+    added: onlyYou,
     shared:
       "Everyone in your household except guests will see and can change these contacts.",
   };

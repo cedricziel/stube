@@ -108,12 +108,12 @@ pub(super) async fn target(
     if action == "move_card" {
         let to = transfer::destination(ctx, p, args).await;
         let name = found.map_or_else(|| href.to_owned(), |(_, name)| name);
-        return Some(format!("To {}: {name}", to.unwrap_or("another book")));
+        return Some(format!(
+            "To {}: {name}",
+            to.unwrap_or_else(|| "another book".to_owned())
+        ));
     }
-    Some(found.map_or_else(
-        || href.to_owned(),
-        |(place, name)| format!("{}: {name}", place.words()),
-    ))
+    Some(found.map_or_else(|| href.to_owned(), |(book, name)| format!("{book}: {name}")))
 }
 
 pub(super) async fn call(
