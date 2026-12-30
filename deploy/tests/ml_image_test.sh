@@ -37,7 +37,7 @@ runs_non_root_with_read_only_root() {
   [ "$(in_image 'id -u')" = 10001 ] || fail "does not run as 10001"
   docker run --rm --label "$LABEL" "${HARDENED[@]}" "$IMAGE" --help | grep -q '^usage: stube-ml' ||
     fail "the binary does not start on a read-only root"
-  in_image 'test -s /licenses/onnxruntime/LICENSE && test -s /licenses/THIRD-PARTY.txt' ||
+  in_image 'test -r /licenses/onnxruntime-LICENSE && test -r /licenses/onnxruntime-ThirdPartyNotices.txt && test -s /licenses/THIRD-PARTY.txt' ||
     fail "licences are missing"
 }
 

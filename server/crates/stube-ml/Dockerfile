@@ -33,8 +33,8 @@ RUN apt-get update \
 COPY --from=build /out/stube-ml /usr/local/bin/stube-ml
 COPY --from=build /out/THIRD-PARTY.txt /licenses/THIRD-PARTY.txt
 COPY LICENSE /licenses/LICENSE
-ADD --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/LICENSE /licenses/onnxruntime/LICENSE
-ADD --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2 --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/ThirdPartyNotices.txt /licenses/onnxruntime/ThirdPartyNotices.txt
+ADD --checksum=sha256:2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/LICENSE /licenses/onnxruntime-LICENSE
+ADD --checksum=sha256:0e07b95f3a8d6230037707c5c4a2b554d12c4cb67369669ac255635528ffcee2 --chmod=0644 https://raw.githubusercontent.com/microsoft/onnxruntime/v1.28.0/ThirdPartyNotices.txt /licenses/onnxruntime-ThirdPartyNotices.txt
 RUN printf 'Source: %s\nCommit: %s\n' "${SOURCE_URL}" "${REVISION}" > /licenses/SOURCE.txt
 LABEL org.opencontainers.image.source="${SOURCE_URL}" \
       org.opencontainers.image.version="${VERSION}" \
