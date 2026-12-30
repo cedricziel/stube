@@ -46,11 +46,15 @@ pub enum Bucket {
     DeviceSetupIp,
     /// Device codes asked for per client IP: 20 per 15 minutes.
     DeviceStartIp,
+    /// Wrong codes on `/device` per client IP: 10 per 15 minutes.
+    DeviceIp,
+    /// Wrong codes on `/device` per browser session: 10 per 15 minutes.
+    DeviceSession,
 }
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::AppPasswordUsername,
@@ -65,6 +69,8 @@ impl Bucket {
         Self::DeviceSetupAccount,
         Self::DeviceSetupIp,
         Self::DeviceStartIp,
+        Self::DeviceIp,
+        Self::DeviceSession,
     ];
 
     /// The `scope` column value.
@@ -85,6 +91,8 @@ impl Bucket {
             Self::DeviceSetupAccount => "device_setup:account",
             Self::DeviceSetupIp => "device_setup:ip",
             Self::DeviceStartIp => "device_start:ip",
+            Self::DeviceIp => "device:ip",
+            Self::DeviceSession => "device:session",
         }
     }
 
@@ -93,7 +101,12 @@ impl Bucket {
     pub const fn limit(self) -> i32 {
         match self {
             Self::LoginUsername | Self::AppPasswordUsername | Self::SetupIp => 5,
-            Self::DcrIp | Self::ClientAuth | Self::WebHandoff | Self::DeviceSetupAccount => 10,
+            Self::DcrIp
+            | Self::ClientAuth
+            | Self::WebHandoff
+            | Self::DeviceSetupAccount
+            | Self::DeviceIp
+            | Self::DeviceSession => 10,
             Self::CimdIp | Self::InviteIp | Self::DeviceSetupIp | Self::DeviceStartIp => 20,
             Self::LoginIp => 30,
             Self::PasskeyStartIp | Self::FederatedStartIp => 60,
@@ -112,7 +125,9 @@ impl Bucket {
             | Self::SetupIp
             | Self::InviteIp
             | Self::DeviceSetupIp
-            | Self::DeviceStartIp => Duration::minutes(15),
+            | Self::DeviceStartIp
+            | Self::DeviceIp
+            | Self::DeviceSession => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
             Self::ClientAuth | Self::WebHandoff | Self::DeviceSetupAccount => Duration::minutes(1),
         }

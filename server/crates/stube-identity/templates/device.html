@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.device.title }}{% endblock %}
+{% block content %}
+<h1>{{ t.device.title }}</h1>
+<p class="intro">{{ t.device.intro }}</p>
+{% if wrong %}<p class="error" role="alert" id="code-error">{{ t.device.wrong_code }}</p>{% endif %}
+<form method="post" action="/device">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label for="user-code">{% if prefilled %}{{ t.device.is_this_the_code }}{% else %}{{ t.device.code }}{% endif %}</label>
+<input class="device-code" id="user-code" name="user_code" value="{{ code }}" required maxlength="20" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false"{% if wrong %} aria-invalid="true" aria-describedby="code-error"{% endif %}>
+<p class="warning">{{ t.device.in_front_of_you }}</p>
+<button type="submit" class="primary">{{ t.common.proceed }}</button>
+</form>
+{% endblock %}

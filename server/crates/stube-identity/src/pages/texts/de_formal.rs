@@ -1,7 +1,7 @@
 //! German with "Sie": only the texts that differ from the ones with "du".
 
 use super::de::{DE, role};
-use super::{Common, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
+use super::{Common, Device, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) const DE_FORMAL: Texts = Texts {
     common: Common {
@@ -93,6 +93,32 @@ pub(super) const DE_FORMAL: Texts = Texts {
     proceed: Proceed {
         in_chosen_household: "in dem Haushalt, den Sie unten wählen,",
         ..DE.proceed
+    },
+    device: Device {
+        intro: "Ihr Fernseher zeigt einen Code aus 8 Buchstaben.",
+        code: "Code auf Ihrem Fernseher",
+        is_this_the_code: "Ist das der Code auf Ihrem Fernseher?",
+        in_front_of_you: "Erlauben Sie nur ein Gerät, das vor Ihnen steht. Stube kann nicht prüfen, welches Gerät fragt.",
+        wrong_code: "Mit diesem Code wartet kein Gerät. Sehen Sie auf Ihrem Fernseher nach oder holen Sie sich dort einen neuen.",
+        photos: "Ihre Fotos und Videos ansehen",
+        music: "Ihre Musik hören",
+        allowed: (
+            "Ihr Fernseher meldet sich jetzt an.",
+            "Sie können diese Seite schließen.",
+        ),
+        refused: (
+            "Es wurde nichts erlaubt.",
+            "Sie können diese Seite schließen.",
+        ),
+        gone: (
+            "Dieser Code gilt nicht mehr.",
+            "Holen Sie sich auf Ihrem Fernseher einen neuen.",
+        ),
+        no_household: (
+            "Sie sind in keinem Haushalt.",
+            "Ein Gerät meldet sich in einem Haushalt an. Lassen Sie sich von jemandem aus Ihrem einladen.",
+        ),
+        ..DE.device
     },
     ..DE
 };
