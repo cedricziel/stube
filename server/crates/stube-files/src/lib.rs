@@ -406,7 +406,9 @@ impl Module for Files {
                 "rename_note" => note_rename::call(module, ctx, args).await,
                 "move_note" => note_move::call(module, ctx, args).await,
                 "list_note_tags" => note_tags::call(module, ctx, &args).await,
-                "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
+                "versions" | "version_text" | "restore_version" => {
+                    versions::call(module, ctx, action, args).await
+                }
                 "list_trash" | "restore" => trash::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
@@ -540,8 +542,10 @@ fn add_paperwork(contributions: &mut Contributions) -> Result<(), ModuleError> {
 
 fn add_history(contributions: &mut Contributions) -> Result<(), ModuleError> {
     contributions.add(versions::route());
+    contributions.add(versions::text_route_spec());
     contributions.add(versions::restore_route_spec());
     contributions.add(versions::restore_tool().map_err(|error| ModuleError(error.to_string()))?);
+    contributions.add(versions::text_tool().map_err(|error| ModuleError(error.to_string()))?);
     contributions.add(versions::tool().map_err(|error| ModuleError(error.to_string()))?);
     Ok(())
 }

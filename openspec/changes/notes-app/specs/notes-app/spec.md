@@ -255,6 +255,16 @@ A person who may edit a note SHALL be able to delete it in Notes. The note SHALL
 - **WHEN** a member types a line into the note Garden, deletes it at once and chooses Undo
 - **THEN** Garden is open again in its folder with that line, and the links to it work as before
 
+#### Scenario: Read before restoring
+
+- **WHEN** a member selects **Show** beside a version
+- **THEN** its text shows, and nothing changes until they select **Restore**
+
+#### Scenario: A version that is not shown
+
+- **WHEN** a person asks for the text of a version that the list does not show them, or that never was
+- **THEN** both are answered `404` through REST and MCP
+
 #### Scenario: Not saved
 
 - **WHEN** the text typed last cannot be saved, or a picture is not in the note yet
@@ -272,7 +282,7 @@ A person who may edit a note SHALL be able to delete it in Notes. The note SHALL
 
 ### Requirement: Earlier versions in Notes
 
-A person who may see the versions of a note in Files SHALL be able to see and restore them in Notes, on the web and in Hub. Notes SHALL show the same list as Files and SHALL save everything typed before it opens the list, so that a restore loses no text.
+A person who may see the versions of a note in Files SHALL be able to see and restore them in Notes, on the web and in Hub. Notes SHALL show the same list as Files and SHALL save everything typed before it opens the list, so that a restore loses no text. A person SHALL be able to read the text of a version before restoring it, through REST, MCP and the list, and only of the versions that the list shows them.
 
 #### Scenario: Back to an earlier text
 

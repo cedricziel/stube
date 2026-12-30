@@ -318,6 +318,11 @@ export function notesServer() {
         file.text = found.text;
         file.version += 1;
       }
+      const said = /\/versions\/(\d+)\/text$/.exec(url.pathname);
+      if (said) {
+        const found = server.earlier.get(id)?.find((one) => one.version === Number(said[1]));
+        return found ? Response.json({ version: found.version, text: found.text }) : gone();
+      }
       // Each save is a day of its own.
       const day = (version: number): string => `2026-12-${String(version).padStart(2, "0")}T10:00:00Z`;
       return Response.json({

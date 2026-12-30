@@ -58,6 +58,7 @@ impl World {
         let (status, body) = self.listed(p, id, "").await;
         assert!(status.is_client_error(), "{status} {body}");
         assert!(body.get("items").is_none(), "{body}");
+        assert!(self.told(p, id, 1).await.0.is_client_error());
         assert!(self.restore(p, id, 1).await.is_client_error());
         let args = serde_json::json!({"id":format!("stube:files:file:{id}")});
         let restore = serde_json::json!({

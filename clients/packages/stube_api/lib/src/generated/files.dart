@@ -364,6 +364,15 @@ class FilesApi {
         FilesPlacedChildren.fromJson(json as Map<String, dynamic>),
   );
 
+  /// readFileVersionText
+  Future<VersionText> readFileVersionText({
+    required String id,
+    required String version,
+  }) => _client.get<VersionText>(
+    '/api/files/v1/files/${id}/versions/${version}/text',
+    decode: (json) => VersionText.fromJson(json as Map<String, dynamic>),
+  );
+
   /// removeNotebook
   Future<void> removeNotebook({required String id}) =>
       _client.delete<void>('/api/files/v1/notebooks/${id}');
