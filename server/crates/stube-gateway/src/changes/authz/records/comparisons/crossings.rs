@@ -133,6 +133,9 @@ async fn different_owner_with_reader_access_cannot_take_over_binding() {
     let takeover = store.bind_comparison(actor, &fixture.source, binding, 2);
     assert_hidden(takeover.await);
     assert_eq!(fixture.bound().await, before);
+    let disable = store.disable_comparison(actor, binding, 1);
+    assert_hidden(disable.await);
+    assert_eq!(fixture.bound().await, before);
 }
 
 #[tokio::test]

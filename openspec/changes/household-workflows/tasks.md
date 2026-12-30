@@ -21,7 +21,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 4. Protect comparison bindings
 
-- [ ] 4.1 Fail `same_generation_bind_requires_identical_source`, `different_owner_with_reader_access_cannot_take_over_binding` and `disabled_binding_rejects_delayed_registration` before storing owner-bound comparisons. Keep migration 0013 intact with both tenant tables. Allow exact retries and require a newer generation to change sources. Verify rejected requests leave the binding unchanged. Disable clears source references and retains the last generation so delayed retries cannot reactivate it.
+- [x] 4.1 Fail `same_generation_bind_requires_identical_source`, `different_owner_with_reader_access_cannot_take_over_binding` and `disabled_binding_rejects_delayed_registration` before storing owner-bound comparisons. Keep migration 0013 intact with both tenant tables. Allow exact retries and require a newer generation to change sources. Verify rejected requests leave the binding unchanged. Disable clears source references and retains the last generation so delayed retries cannot reactivate it.
 
 ## 5. Preserve rapid crossings
 
