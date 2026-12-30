@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, IconButton } from "@stube/ui";
+  import { Button, Cover, IconButton } from "@stube/ui";
+  import { artworkUrl } from "./artwork.ts";
   import type { Playable } from "./player.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -109,12 +110,19 @@
 </script>
 
 <section aria-label="Player" hidden={!current && !problem}>
-  <p role="status">
+  <div class="now">
     {#if current}
-      <span class="title">{current.title}</span>
-      <span>{current.artists}</span>
+      <div class="cover">
+        <Cover src={artworkUrl(ctx.api, current.artwork, 128)} icon="music" />
+      </div>
     {/if}
-  </p>
+    <p role="status">
+      {#if current}
+        <span class="title">{current.title}</span>
+        <span>{current.artists}</span>
+      {/if}
+    </p>
+  </div>
   {#if problem}
     <p role="alert">{problem}</p>
     {#if retry}
@@ -167,7 +175,17 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  .now {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .cover {
+    flex: none;
+    inline-size: var(--space-12);
+  }
   [role="status"] {
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--space-2);

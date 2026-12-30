@@ -62,6 +62,8 @@ pub(crate) struct SharedServices {
     pub(crate) event_types: Arc<EventTypes>,
     /// The object content service, for modules declaring `blobs`.
     pub(crate) content: ContentService,
+    /// The dates service, for modules declaring `dates`.
+    pub(crate) dates: crate::dates::DatesService,
     /// The object resolver service behind `POST /objects/resolve`.
     pub(crate) objects: crate::objects::Api,
     /// The search index service behind `ctx.search()` and the drain job.
@@ -173,6 +175,8 @@ pub(crate) fn shared_services(
         db.clone(),
     );
     blobs.register_metrics(&metrics);
+    let dates =
+        crate::dates::DatesService::new(Arc::clone(&contributions), Arc::clone(&household_modules));
     let content = ContentService::new(
         Arc::clone(&contributions),
         &registry.manifests(),
@@ -241,6 +245,7 @@ pub(crate) fn shared_services(
         changes,
         event_types,
         content,
+        dates,
         objects,
         search,
         notify,
@@ -352,6 +357,8 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.authz),
         )),
     )
+    // Registered only when the manifest declares `dates`.
+    .service::<dyn stube_sdk::Dates>(Capability::Dates, Arc::new(services.dates.clone()))
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
     // Actions are dispatched through contributions; `actions` names no ctx accessor.
@@ -386,13 +393,14 @@ pub(crate) fn module_ctx(
         builder = builder.tx_source(source);
     }
     let ctx = builder.build()?;
-    // Its content sources open in this context.
+    // Its content and date sources run in this context.
     services.content.register(&ctx);
+    services.dates.register(&ctx);
     Ok(ctx)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use stube_db::household_modules::HouseholdModulesStore;
@@ -410,7 +418,7 @@ mod tests {
         TxScope,
     };
 
-    struct NoSealer;
+    pub(crate) struct NoSealer;
 
     impl KeyOps for NoSealer {
         fn seal(&self, _: &[u8], _: &[u8]) -> Result<Vec<u8>, SealError> {
@@ -548,6 +556,10 @@ mod tests {
             Arc::clone(&authz),
             db.clone(),
         );
+        let dates = crate::dates::DatesService::new(
+            Arc::clone(&contributions),
+            Arc::clone(&household_modules),
+        );
         let content = stube_blobs::ContentService::new(
             contributions,
             &registry.manifests(),
@@ -575,6 +587,7 @@ mod tests {
             changes: changes(Arc::clone(&authz)),
             event_types: Arc::new(event_types),
             content,
+            dates,
             objects,
             search,
             notify: Arc::new(stube_notify::NotifyService::new(
@@ -781,7 +794,7 @@ mod tests {
         Box::pin(async { Err(stube_sdk::authz::AuthzError::Invalid(Vec::new())) })
     }
 
-    fn cursors() -> Arc<dyn stube_sdk::Cursors> {
+    pub(crate) fn cursors() -> Arc<dyn stube_sdk::Cursors> {
         Arc::new(stube_gateway::SealedCursors::new(Arc::new(
             stube_db::sealer::PgSealer::new(stube_db::sealer::KeyRing::generate(1).unwrap().0),
         )))
@@ -875,6 +888,10 @@ mod tests {
             Arc::clone(&authz),
             db.clone(),
         );
+        let dates = crate::dates::DatesService::new(
+            Arc::clone(&contributions),
+            Arc::clone(&household_modules),
+        );
         let content = stube_blobs::ContentService::new(
             contributions,
             &registry.manifests(),
@@ -903,6 +920,7 @@ mod tests {
             // This test declares no event types.
             event_types: Arc::new(stube_jobs::events::EventTypes::default()),
             content,
+            dates,
             objects,
             search,
             notify: Arc::new(stube_notify::NotifyService::new(

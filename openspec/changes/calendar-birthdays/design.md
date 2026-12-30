@@ -49,7 +49,7 @@ Contacts could write real events, but those can be edited, moved and shared.
 
 ### 2. A module offers dates, another one reads them
 
-An addition to the SDK, contract 1.49 or the next free number when it is merged:
+An addition to the SDK, contract 1.51:
 
 ```rust
 /// Something of a module that falls on a day.
@@ -200,10 +200,16 @@ A choice for each person can come later when people ask for it. Nothing here is 
   contacts there.
 - A birthday is in the row for all-day events in day and week, and in the month and the day
   list like an all-day event. It says "Birthday" in words, and "turns 40" when the age is
-  known. The colour is never the only sign.
-- Choosing it opens the contact with `ctx.openModule("contacts", "/contact/<id>")`, in a
-  window on the web and as a page in Hub. Going back leads to the calendar as it was. The menu
-  of a birthday has only "Open contact".
+  known. The colour is never the only sign: beside it is a cake, where a private event has a
+  lock. In month and week there is no room for the word, so a screen reader hears it there.
+- Choosing it opens the contact with `ctx.openModule("contacts", "/contact/<id>")`, with the
+  global ID of the contact, in a window on the web and as a page in Hub. Going back leads to the
+  calendar as it was. The menu of a birthday has only "Open contact".
+- Until now Hub refused `ctx.openModule` for everything but the phone setup. It also takes the
+  route of one contact, from the app that shows, when the household has Contacts. Every other
+  target stays `unavailable`. Contacts asks the server for the contact as the same person, so a
+  page learns and opens nothing that this person could not open. While that contact shows, Back
+  leads to the app that opened it, whose page was kept.
 - If the contact is gone meanwhile, Contacts says so as for any old link. If the app cannot be
   opened, the calendar says it and stays as it is.
 
@@ -301,3 +307,5 @@ for a caller without `calendar:read`.
   a `DateSource`, and Contacts emits no events for them.
 - `member-calendars`, proposal: birthdays from Contacts leave its non-goals and point here.
 - `member-address-books`, proposal: the same for showing birthdays in Calendar.
+- `connect-a-phone`, design, "One Hub page": Hub accepts one more target, a contact by its global
+  ID, and still refuses all others.

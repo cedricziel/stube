@@ -618,9 +618,9 @@
       return false;
     }
     const next = written.base;
-    if (from && !other && next?.text !== undefined && next.text !== sent) {
+    if (next?.text !== undefined && next.text !== sent) {
       await receive(next, next.text, sent);
-      if (!quiet || gone) onsaved();
+      if (!quiet || gone || other) onsaved(gone ? undefined : other);
       return !changed;
     }
     // After somebody else's change, this pane goes on with the separate note.
@@ -661,7 +661,8 @@
     }
     if (shown === undefined) {
       // Typed next to their change. The next save finds that out, and keeps both.
-      if (base) base = { ...base, text: sent };
+      // A new note has no older version: none is named, so the save reads the file first.
+      base = { ...(base ?? { file: next.file, etag: "" }), text: sent };
       follow(sent);
       pace.typed();
       return;

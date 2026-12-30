@@ -40,6 +40,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "mounted-songs",
         sql: include_str!("../migrations/0007_mounted_songs.sql"),
     },
+    Migration {
+        version: 8,
+        name: "album-covers",
+        sql: include_str!("../migrations/0008_album_covers.sql"),
+    },
 ];
 
 #[cfg(test)]

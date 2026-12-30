@@ -327,7 +327,7 @@ Albums, artists and the album a track names SHALL carry `artwork`, the global ID
 
 #### Scenario: Folder cover out of reach
 
-- **WHEN** an album's cover is an image in A's private folder and member B can view only another copy of the album
+- **WHEN** an album's cover is an image in A's private folder and member B can view only another copy of the album without an image
 - **THEN** the album has `artwork` null for B, the artist shows B the cover of an older album, and A sees the image on both
 
 #### Scenario: Newest album is private
@@ -339,6 +339,20 @@ Albums, artists and the album a track names SHALL carry `artwork`, the global ID
 
 - **WHEN** a member lists albums and one has no picture
 - **THEN** its `artwork` is null
+
+### Requirement: Album cover for each person
+
+An album with an embedded picture SHALL show that one to everybody who sees the album. Any other SHALL show a folder image beside a track of the album that the caller can view: the one chosen for the household when it is among them, else the best by name.
+
+#### Scenario: Each copy has its cover
+
+- **WHEN** A and B keep copies of one album in private folders, each with a `cover.jpg`, the same one or another
+- **THEN** each of them gets the cover beside their own copy, and a request for a picture that lies only in the other's folder gets 404
+
+#### Scenario: Cover follows its folder
+
+- **WHEN** B renames the folder of their copy, or replaces the image in it
+- **THEN** B sees the cover in the new place, or the new picture once the artwork job has run, and nothing serves the old one
 
 ### Requirement: Pictures from an upload link
 

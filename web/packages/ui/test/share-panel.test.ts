@@ -1107,6 +1107,58 @@ describe("SharePanel", () => {
       expect(screen.queryByText(question)).toBeNull();
     });
 
+    it("keeps_the_form_for_a_link_while_it_asks_about_a_person", async () => {
+      const user = userEvent.setup();
+      const sent: unknown[] = [];
+      panel(
+        {
+          ...listing([]),
+          "POST /api/v1/share-links": async (request: Request) => {
+            sent.push(await request.json());
+            return Response.json(
+              { id: "stube:core:link:1", url: "https://stube.example/s/#a" },
+              { status: 201 },
+            );
+          },
+        },
+        {
+          everyone: true,
+          password: true,
+          collection: {
+            name: "Trip",
+            kind: "list",
+            one: "task",
+            many: "tasks",
+            count: 3,
+            locale: "en",
+          },
+        },
+      );
+      await screen.findByRole("combobox", { name: "Share with" });
+      const secret = () => screen.getByLabelText("Password (optional)");
+      await user.type(secret(), "correct horse battery");
+      await pick(user, "Grace");
+      await user.click(button("Share"));
+      expect(
+        screen.getByText("Grace will see all 3 tasks in “Trip”."),
+      ).toBeTruthy();
+      expect(screen.queryByText(/also includes people/)).toBeNull();
+
+      // A link is made next to the open question, which stays.
+      expect((secret() as HTMLInputElement).value).toBe(
+        "correct horse battery",
+      );
+      await user.click(button("Create link"));
+      await screen.findByRole("button", { name: "Copy link" });
+      expect(sent).toMatchObject([{ password: "correct horse battery" }]);
+      expect(button("Create link")).toBeTruthy();
+      expect(screen.getByText(/^Grace will see/)).toBeTruthy();
+
+      await user.click(button("Cancel"));
+      expect(screen.getByText(/also includes people/)).toBeTruthy();
+      expect(button("Copy link")).toBeTruthy();
+    });
+
     it("asks_before_it_raises_a_role", async () => {
       const user = userEvent.setup();
       const server = shares({ ...share, role: "viewer" });

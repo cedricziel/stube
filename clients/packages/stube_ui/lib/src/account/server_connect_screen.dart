@@ -413,6 +413,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Widget _formPage(BuildContext context, StubeTokens tokens) {
     final text = Theme.of(context).textTheme;
     return StubeActionPage(
+      follows: true,
       body: _form(context, tokens, text),
       actions: <Widget>[
         FilledButton(
@@ -436,6 +437,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final theme = Theme.of(context);
     final text = theme.textTheme;
     return StubeActionPage(
+      follows: true,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

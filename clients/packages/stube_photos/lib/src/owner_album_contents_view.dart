@@ -601,7 +601,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (detail != null) unawaited(_markSeen(detail.seenThrough));
     } on Object catch (error) {
       if (!_current(generation)) return;
-      final problem = error is StubeProblem ? error : _notLoaded;
+      final problem = error is StubeProblem
+          ? error
+          : error is http.ClientException || error is TimeoutException
+          ? _noAnswer
+          : _notLoaded;
       final accessLost =
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found' ||
@@ -1959,6 +1963,20 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     status: 500,
   );
 
+  static const _noAnswer = StubeProblem(
+    type: 'urn:stube:problem:unavailable',
+    title: 'Could not load album contents',
+    status: 503,
+  );
+
+  String _whyNotLoaded(StubeProblem error) {
+    if (identical(error, _noAnswer)) return _says.noAnswerWhy;
+    if (identical(error, _notLoaded)) return _says.notLoadedWhy;
+    final says = StubeTexts.ofScreen(context)
+        .problem(error.type, title: error.title, detail: error.detail);
+    return says.detail ?? says.title;
+  }
+
   bool get _owned => widget.album.role == 'owner';
 
   bool get _canEdit =>
@@ -1975,9 +1993,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     else if (_error case final error?)
       StubeProblemView(
         problem: error,
-        words: identical(error, _notLoaded)
-            ? (title: _says.notLoaded, detail: null)
-            : null,
+        // An album that was taken away says so in the server's words.
+        words: _accessLost
+            ? null
+            : (title: _says.notLoaded, detail: _whyNotLoaded(error)),
         onRetry: _accessLost ? null : _retry,
         now: widget.now ?? DateTime.now,
       ),

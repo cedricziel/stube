@@ -1,5 +1,6 @@
 //! A shared calendar in each participating household, and a private one for each member.
 mod api;
+mod birthdays;
 mod calendars;
 mod dav;
 mod deleted;
@@ -36,7 +37,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.44")
+            .contract("^1.51")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -46,6 +47,7 @@ impl Module for Calendar {
                 Capability::Jobs,
                 Capability::Events,
                 Capability::Search,
+                Capability::Dates,
             ])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
@@ -184,6 +186,11 @@ impl Module for Calendar {
                 version: 9,
                 name: "hidden",
                 sql: include_str!("../migrations/0009_hidden.sql"),
+            },
+            Migration {
+                version: 10,
+                name: "birthdays",
+                sql: include_str!("../migrations/0010_birthdays.sql"),
             },
         ]
     }

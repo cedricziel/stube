@@ -200,7 +200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Each day on which an event of the caller's calendars happens */
+        /** @description Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well */
         get: operations["listCalendarOccurrences"];
         put?: never;
         post?: never;
@@ -511,7 +511,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description A small picture of what a file shows: of a picture, a PDF or a video. */
+        /** @description A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the large picture of a HEIC or HEIF photo, decided by the file's content. */
         get: operations["fileThumbnail"];
         put?: never;
         post?: never;
@@ -4137,6 +4137,15 @@ export interface components {
             /** @description The upload, as in its `Location`. */
             upload_id: string;
         };
+        /** @description What a birthday says beside its name and day. */
+        CalendarBirthday: {
+            /**
+             * Format: int32
+             * @description How old the person gets on this day. Null when the year is not known, and on the day of
+             *     birth.
+             */
+            age: number | null;
+        };
         /** @description What changes for everyone who sees the calendar. */
         CalendarChange: {
             colour?: string | null;
@@ -4299,6 +4308,11 @@ export interface components {
         };
         /** @description A calendar that the caller can read. */
         CalendarInfo: {
+            /**
+             * @description Only when true: this entry shows the birthdays of the contacts that the caller sees. It
+             *     takes no events, and a birthday changes in its contact.
+             */
+            birthdays?: boolean | null;
             calendar_colour?: components["schemas"]["CalendarColour"] | null;
             /** @description Whether the caller can change its events, with the scopes that they have here. */
             can_change: boolean;
@@ -4308,7 +4322,8 @@ export interface components {
             colour: components["schemas"]["CalendarColour"];
             /**
              * Format: int64
-             * @description How many events are in it. A series counts once.
+             * @description How many events are in it. A series counts once. For birthdays, those in the next 12
+             *     months.
              */
             events: number;
             /** @description Whether the caller hides it on their screens. Nobody else sees that. */
@@ -4362,23 +4377,24 @@ export interface components {
             /** @description The event's new global ID. */
             id: string;
         };
-        /** @description One day on which an event happens. */
+        /** @description One day on which an event happens, or a birthday. */
         CalendarOccurrence: {
             all_day: boolean;
+            birthday?: components["schemas"]["CalendarBirthday"] | null;
             /** @description The global ID of its calendar. */
             calendar: string;
             /** @description Whether this day differs from its series. */
             changed: boolean;
             /** @description Not part of the event any more: for an all-day event, the day after its last. */
             end: string;
-            /** @description The revision to send in `If-Match`. */
+            /** @description The revision to send in `If-Match`. For a birthday, the one of the contact. */
             etag: string;
             /**
              * @description Whether the series starts with this day. From there on, `and_following` is the whole
              *     event.
              */
             first: boolean;
-            /** @description The event's global ID. All days of a series share it. */
+            /** @description The event's global ID. All days of a series share it. For a birthday, the contact's. */
             id: string;
             place: string | null;
             /** @description Which day of the series this is. It stays the same when the day is moved. */
@@ -4396,7 +4412,10 @@ export interface components {
         };
         /** @description The days in a time range, in order of start. */
         CalendarOccurrences: {
-            /** @description Some events are missing: the range needs too much work, or an event cannot be read. */
+            /**
+             * @description Some events or birthdays are missing: the range needs too much work, or one cannot be
+             *     read.
+             */
             incomplete: boolean;
             items: components["schemas"]["CalendarOccurrence"][];
             next_cursor: string | null;
@@ -6653,6 +6672,25 @@ export interface components {
             items: components["schemas"]["PhotosLeftBehindAlbum"][];
             /** @description The cursor of the next page; `null` on the last page. */
             next_cursor?: string | null;
+        };
+        /**
+         * @description What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+         *     picture and nothing else, so a new field there never reaches a link.
+         */
+        PhotosLinkAsset: {
+            /** Format: int32 */
+            height?: number | null;
+            /** @description The global asset id, `stube:photos:asset:<uuid>`. */
+            id: string;
+            /** @description `photo` or `video`. */
+            kind: string;
+            /** @description `pending`, `ready` or `failed`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Pixel size as displayed, after orientation.
+             */
+            width?: number | null;
         };
         /** @description The hashes a device asks about. */
         PhotosLookupRequest: {

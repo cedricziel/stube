@@ -33,6 +33,8 @@
     picked = false,
     selecting = false,
     fresh = false,
+    position,
+    of,
     corners,
   }: {
     asset: TimelineAsset;
@@ -53,6 +55,10 @@
     selecting?: boolean;
     /** New to the member: marked, and said in the tile's name. */
     fresh?: boolean;
+    /** Its place in the whole list, from 1, for a list that is not loaded to its end. */
+    position?: number | undefined;
+    /** How many the whole list holds; -1 where that is not known. */
+    of?: number | undefined;
     /** Set in rows, which space the tiles themselves: the corners this tile rounds. */
     corners?: string;
   } = $props();
@@ -134,6 +140,8 @@
   style:--corners={corners}
   role="option"
   aria-selected={picked}
+  aria-posinset={position}
+  aria-setsize={of}
   tabindex="-1"
   aria-label="{assetLabel(asset, locale)}{length ? `, ${length}` : ''}{asset.favourite
     ? ', favourite'

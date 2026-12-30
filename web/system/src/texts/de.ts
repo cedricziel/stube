@@ -260,6 +260,25 @@ export const de: Texts = {
       "Füge in dieser App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
       `Wähle „Private“ und „Household“ aus und lass die App synchronisieren. Beide erscheinen dann in der App „${app}“ auf deinem Handy.`,
     ],
+    reminders: {
+      iphone: [
+        "Öffne auf dem iPhone „Einstellungen“, dann „Apps“, „Erinnerungen“ und „Erinnerungen-Accounts“.",
+        "Tippe auf „Account hinzufügen“, dann auf „Andere“ und auf „CalDAV-Account“.",
+        "Gib Serveradresse, Benutzername und App-Passwort ein. Schalte „Erinnerungen“ ein und sichere den Account.",
+        "Deine Listen erscheinen in „Erinnerungen“ mit den Namen, die sie in Stube haben. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.",
+      ],
+      mac: [
+        "Öffne auf dem Mac die Systemeinstellungen und dort „Internetaccounts“.",
+        "Klicke auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „CalDAV-Account“.",
+        "Gib Benutzername, App-Passwort und Serveradresse ein. Wenn der Mac nach dem Accounttyp fragt, wähle „Manuell“.",
+        "Schalte „Erinnerungen“ ein. Dort erscheinen deine Listen mit den Namen, die sie in Stube haben. Lehne ab, wenn der Mac etwas zusammenführen oder hochladen will.",
+      ],
+      android: [
+        "Installiere die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert deine Listen, und Tasks.org zeigt sie an.",
+        "Füge in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
+        "Wähle deine Listen aus und lass DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.",
+      ],
+    },
     use: (app, account) =>
       `Verwende in „${app}“ den Eintrag „Private“ für deine eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
@@ -269,7 +288,7 @@ export const de: Texts = {
   },
   deviceSetup: {
     intro:
-      "Bringt deine Kalender und Kontakte in die Apps, die schon auf einem Gerät sind. Du tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
+      "Verbindet die Apps, die schon auf einem Gerät sind, zum Beispiel den Kalender. Du wählst aus, was sie zeigen, und tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
     fromHere:
       "Ein Handy oder Tablet richtest du von hier aus mit einem Code ein. Auf einem Mac öffnest du diese Seite dort und wählst",
     here: "Dieses Gerät einrichten",
@@ -291,10 +310,14 @@ export const de: Texts = {
     beforeFile:
       "Verwende Safari. Andere Browser bieten vielleicht nicht an, die Datei zu installieren.",
     removeOld:
-      "Hast du Kalender oder Kontakte früher schon von Hand auf dem Gerät eingerichtet? Dann entferne diese Accounts dort zuerst. Sonst siehst du alles doppelt.",
+      "Hast du eine der Apps unten früher schon von Hand auf dem Gerät eingerichtet? Dann entferne diesen Account dort zuerst. Sonst siehst du alles doppelt.",
     nameAdvice: "Du findest ihn in der Liste der verbundenen Handys.",
     replaces: (name) =>
       `${name} ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät gib einen anderen Namen ein.`,
+    leftOut:
+      "Eine App, die du weglässt, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
+    leftOutOther:
+      "Auf iPhone, iPad und Mac wird eine App, die du weglässt, entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
     keeps: (name) =>
       `Eine Verbindung namens ${name} öffnet eine App, die du hier nicht ausgewählt hast, und bleibt deshalb bestehen. Du kannst sie in der Liste der verbundenen Handys trennen.`,
     newCode: "Neuen Code erstellen",

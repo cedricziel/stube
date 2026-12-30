@@ -408,10 +408,13 @@ impl stube_sdk::ContentSource for FileContent {
             }
             let nodes: Vec<Uuid> = ids.iter().map(GlobalId::uuid).collect();
             let chains = Chain::load_many(&mut tx, &nodes).await?;
+            let missing = crate::missing::among(&mut tx, &nodes).await?;
             tx.rollback().await?;
             Ok(nodes
                 .iter()
                 .map(|id| match chains.get(id) {
+                    // It can come back with the disk.
+                    None if missing.contains(id) => Presence::Trashed,
                     None => Presence::Gone,
                     Some(chain) if chain.is_live() => Presence::Present,
                     Some(_) => Presence::Trashed,

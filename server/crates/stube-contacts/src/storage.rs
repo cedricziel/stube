@@ -1,7 +1,7 @@
 //! The books of a caller are always bound to one authorized request transaction.
 
 use crate::{
-    Card,
+    Card, birthdays,
     books::{ADDED, COLLECTIONS, ContactBookKind, Place},
     search::Words,
     summaries,
@@ -186,8 +186,8 @@ impl Books {
         let etag = Uuid::now_v7();
         let id = Uuid::now_v7();
         let revision: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id,id,revision)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,core.next_version(0)) ON CONFLICT DO NOTHING
+            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id,id,birthday,revision)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,core.next_version(0)) ON CONFLICT DO NOTHING
              RETURNING revision",
         )
         .bind(household)
@@ -198,6 +198,7 @@ impl Books {
         .bind(summaries::of(card))
         .bind(place.column())
         .bind(id)
+        .bind(birthdays::of(card))
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
@@ -225,7 +226,7 @@ impl Books {
     ) -> Result<Uuid, Problem> {
         let etag = Uuid::now_v7();
         let written: Option<(Uuid, i64)> = sqlx::query_as(
-            "UPDATE cards SET etag=$1,payload=$2,summary=$7,id=coalesce(id,$9),
+            "UPDATE cards SET etag=$1,payload=$2,summary=$7,birthday=$10,id=coalesce(id,$9),
                     revision=core.next_version(revision)
              WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6
                AND book_id IS NOT DISTINCT FROM $8
@@ -240,6 +241,7 @@ impl Books {
         .bind(summaries::of(card))
         .bind(place.column())
         .bind(Uuid::now_v7())
+        .bind(birthdays::of(card))
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;

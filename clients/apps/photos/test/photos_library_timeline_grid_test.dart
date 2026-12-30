@@ -70,6 +70,36 @@ void main() {
     expect(find.text('Older'), findsNothing);
   });
 
+  testWidgets('a_header_scrolls_with_the_list_and_months_are_still_found', (
+    tester,
+  ) async {
+    _phone(tester);
+    final tileReturn = PhotosLibraryTileReturn();
+    await tester.pumpWidget(
+      _app(
+        PhotosLibraryTimelineGrid(
+          months: [_full('2019-07', 60), _full('2019-06', 60)],
+          header: const SizedBox(height: 300, child: Text('above')),
+          tileReturn: tileReturn,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('above'), findsOneWidget);
+
+    tileReturn.showMonth!('2019-06');
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(find.text('June 2019')).dy,
+      inInclusiveRange(0, 40),
+    );
+    expect(find.text('above'), findsNothing);
+
+    tileReturn.showMonth!('2019-07');
+    await tester.pumpAndSettle();
+    expect(find.text('above'), findsOneWidget);
+  });
+
   testWidgets('an_unloaded_month_holds_its_place', (tester) async {
     _phone(tester);
     await tester.pumpWidget(

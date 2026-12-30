@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
-import { pageStatus } from "./status.ts";
+import { pageStatus, recordStatus } from "./status.ts";
 import { album, detailOf, json, open, photo, problem } from "./albums-helpers.ts";
+import { hasMore, nearEnd } from "./near-end.ts";
 
 const A = album(1).id;
 const B = album(2).id;
@@ -75,13 +76,13 @@ describe("Album photos", () => {
     await grid();
     expect(options()).toHaveLength(2);
 
-    await fireEvent.click(screen.getByRole("button", { name: "Show more photos" }));
+    nearEnd();
 
     await waitFor(() => {
       expect(options()).toHaveLength(3);
     });
-    expect(app.photoRequests()[1]).toBe(`/api/photos/v1/albums/${UUID_A}/assets?cursor=c1`);
-    expect(screen.queryByRole("button", { name: "Show more photos" })).toBeNull();
+    expect(app.photoRequests()[1]).toBe(`/api/photos/v1/albums/${UUID_A}/assets?cursor=c1&limit=200`);
+    expect(hasMore()).toBe(false);
   });
 
   it("a_failed_show_more_keeps_the_photos_and_names_the_problem", async () => {
@@ -90,12 +91,88 @@ describe("Album photos", () => {
       assets: (url) => (url.searchParams.get("cursor") === "c1" ? problem("Photos are down", 500) : page([photo(1)], "c1")),
     });
     await grid();
+    const said = recordStatus(pageStatus());
 
-    await fireEvent.click(screen.getByRole("button", { name: "Show more photos" }));
+    nearEnd();
 
     expect(await screen.findByText("Photos are down")).not.toBeNull();
+    // Said once: by the page, not by the end of the list as well.
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("Couldn't load more photos");
+    });
+    expect(said.stop().filter(Boolean)).toEqual(["Couldn't load more photos"]);
+    expect(document.querySelector('[data-more] [role="status"]')).toBeNull();
     expect(options()).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Show more photos" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).not.toBeNull();
+  });
+
+  it("nothing_more_is_asked_for_after_a_failure_until_the_person_asks", async () => {
+    let failing = true;
+    const app = open(albumPath(A), {
+      detail: found,
+      assets: (url) =>
+        url.searchParams.get("cursor") !== "c1"
+          ? page([photo(1)], "c1")
+          : failing
+            ? problem("Photos are down", 500)
+            : page([photo(2), photo(3)]),
+    });
+    const list = await grid();
+    nearEnd();
+    const again = await screen.findByRole("button", { name: "Try again" });
+    expect(app.photoRequests()).toHaveLength(2);
+
+    failing = false;
+    again.focus();
+    await fireEvent.click(again);
+
+    await waitFor(() => {
+      expect(options()).toHaveLength(3);
+    });
+    // The button is gone; the person reads on at the first photo it brought.
+    expect(document.activeElement).toBe(list);
+    expect(list.getAttribute("aria-activedescendant")).toBe(options()[1]?.id);
+  });
+
+  it("a_cursor_that_stays_refused_is_not_asked_for_over_and_over", async () => {
+    const app = open(albumPath(A), {
+      detail: found,
+      assets: (url) =>
+        url.searchParams.has("cursor")
+          ? json(
+              { type: "about:blank", title: "Bad cursor", status: 400, errors: [{ pointer: "/cursor", detail: "" }] },
+              { status: 400, headers: { "content-type": "application/problem+json" } },
+            )
+          : page([photo(1)], "c1"),
+    });
+    await grid();
+    nearEnd();
+    await waitFor(() => {
+      expect(app.photoRequests()).toHaveLength(3);
+    });
+    await grid();
+
+    nearEnd();
+
+    expect(await screen.findByRole("button", { name: "Try again" })).not.toBeNull();
+    expect(app.photoRequests()).toHaveLength(4);
+  });
+
+  it("a_photo_says_its_place_in_the_whole_album_while_not_all_is_loaded", async () => {
+    open(albumPath(A), {
+      detail: found,
+      assets: (url) =>
+        url.searchParams.has("cursor")
+          ? page([photo(3)])
+          : json({
+              items: [photo(1), photo(2)],
+              next_cursor: "c1",
+              totals: { photos: 2, videos: 1, new: 0, never_opened: false },
+            }),
+    });
+    await grid();
+    expect(options()[1]?.getAttribute("aria-posinset")).toBe("2");
+    expect(options()[1]?.getAttribute("aria-setsize")).toBe("3");
   });
 
   it("a_late_page_for_the_album_left_is_ignored", async () => {
@@ -129,7 +206,7 @@ describe("Album photos", () => {
           : page([photo(1)], "c1"),
     });
     await grid();
-    await fireEvent.click(screen.getByRole("button", { name: "Show more photos" }));
+    nearEnd();
     await waitFor(() => {
       expect(app.photoRequests()).toHaveLength(2);
     });

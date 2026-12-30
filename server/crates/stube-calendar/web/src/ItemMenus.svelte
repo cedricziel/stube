@@ -2,6 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Menu, type MenuItem, type Point } from "@stube/ui";
   import type { Calendar, Days, Opened, Outcome } from "./api.ts";
+  import { OPEN_CONTACT } from "./birthdays.ts";
   import Delete from "./Delete.svelte";
   import {
     calendarActions,
@@ -136,13 +137,24 @@
 
   const ofEvent = (row: Occurrence) => ({
     label: `Actions for ${row.title || "Untitled"}`,
-    items: eventActions(row, places, {
-      open: (days) => {
-        open(row, days);
-      },
-      move: (to) => void consider(row, "all", to),
-      remove: (days) => void consider(row, days),
-    }),
+    items: row.birthday
+      ? [
+          {
+            id: "open",
+            label: OPEN_CONTACT,
+            hint: "Enter",
+            onselect: () => {
+              open(row, "one");
+            },
+          },
+        ]
+      : eventActions(row, places, {
+          open: (days) => {
+            open(row, days);
+          },
+          move: (to) => void consider(row, "all", to),
+          remove: (days) => void consider(row, days),
+        }),
   });
 
   async function consider(row: Occurrence, days: Days, to?: Calendar) {

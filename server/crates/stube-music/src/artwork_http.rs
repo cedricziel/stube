@@ -38,14 +38,37 @@ pub struct ArtworkQuery {
     pub size: Option<u32>,
 }
 
-/// Whether a caller who sees track `t` of album `a` sees its artwork `w`: always when it is
-/// embedded, and a folder image when the track lies in its folder.
-macro_rules! shows_cover {
+/// The covers `c` that a caller who sees track `t` of album `a` may see: the picture in a song,
+/// or the images in the folder of `t`. `open` ones go to whoever sees any track of the album.
+/// An album that the artwork job has not looked at, or left as it was, has only the picture of
+/// the household.
+macro_rules! covers {
     () => {
-        " (w.origin='embedded' OR EXISTS ( \
-            SELECT 1 FROM m_music.folder_images i WHERE i.household_id=w.household_id \
-              AND i.file_id=w.origin_file_id AND i.role='album' AND i.trashed_at IS NULL \
-              AND i.space_id=t.space_id AND i.folder_path=t.folder_path)) "
+        " CROSS JOIN LATERAL ( \
+           SELECT w.id AS artwork_id,COALESCE(a.cover_source='embedded' OR w.origin='embedded',false) AS open, \
+                  true AS own,0::smallint AS priority,'' AS folder_path,w.origin_file_id AS file_id \
+             FROM m_music.artwork w WHERE w.household_id=a.household_id AND w.id=a.artwork_id \
+               AND a.cover_source IS DISTINCT FROM 'folder' \
+               AND (a.cover_source='embedded' OR w.origin='embedded' OR EXISTS ( \
+                 SELECT 1 FROM m_music.folder_images i WHERE i.household_id=w.household_id \
+                   AND i.file_id=w.origin_file_id AND i.role='album' AND i.trashed_at IS NULL \
+                   AND i.space_id=t.space_id AND i.folder_path=t.folder_path)) \
+           UNION ALL \
+           SELECT k.artwork_id,false,k.artwork_id IS NOT DISTINCT FROM a.artwork_id, \
+                  i.priority,i.folder_path,i.file_id \
+             FROM m_music.album_covers k JOIN m_music.folder_images i \
+               ON i.household_id=k.household_id AND i.file_id=k.file_id \
+            WHERE k.household_id=a.household_id AND k.album_id=a.id AND a.cover_source='folder' \
+              AND i.role='album' AND i.trashed_at IS NULL \
+              AND i.space_id=t.space_id AND i.folder_path=t.folder_path) c "
+    };
+}
+
+/// Puts the cover that somebody gets first among those of an album they may see: the one of the
+/// household, else the best by name. The rest only keeps the choice stable.
+macro_rules! best_cover {
+    () => {
+        " own DESC,priority,folder_path,file_id "
     };
 }
 
@@ -65,18 +88,21 @@ macro_rules! beside_image {
     };
 }
 
-/// The live tracks through which a caller sees artwork `$1`: those of an album that shows it,
+/// The live tracks through which a caller sees artwork `$1`: those of an album that has it,
 /// for a folder image only those in its folder, and for an `artist.*` image those of its artist
 /// whose album folder lies beside the image. Seeing the album or the artist is not enough,
 /// because both span the household and the image can lie in somebody's private folder.
 const USERS_SQL: &str = concat!(
     "SELECT t.id FROM m_music.albums a \
-       JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
-       JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id \
-      WHERE a.household_id=core.current_household() AND a.artwork_id=$1 \
-        AND t.state='indexed' AND t.trashed_at IS NULL AND",
-    shows_cover!(),
-    "UNION \
+       JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id",
+    covers!(),
+    "WHERE a.household_id=core.current_household() AND c.artwork_id=$1 \
+        AND a.id IN (SELECT id FROM m_music.albums \
+                      WHERE household_id=core.current_household() AND artwork_id=$1 \
+                     UNION SELECT album_id FROM m_music.album_covers \
+                      WHERE household_id=core.current_household() AND artwork_id=$1) \
+        AND t.state='indexed' AND t.trashed_at IS NULL \
+     UNION \
      SELECT t.id FROM m_music.artists ar",
     artist_image!(),
     "CROSS JOIN LATERAL ( \
@@ -92,45 +118,48 @@ const USERS_SQL: &str = concat!(
     beside_image!(),
 );
 
-/// The cover of each album `$1` that has one, and for a folder image the tracks in its folder.
+/// The covers of each album `$1`, best first, and for a folder image the tracks in its folder.
 const OF_ALBUMS_SQL: &str = concat!(
-    "SELECT DISTINCT a.id,a.artwork_id,CASE WHEN w.origin='folder' THEN t.id END \
-       FROM m_music.albums a \
-       JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
-       JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id \
-      WHERE a.household_id=core.current_household() AND a.id=ANY($1) \
-        AND t.state='indexed' AND t.trashed_at IS NULL AND",
-    shows_cover!(),
+    "SELECT id,artwork_id,track_id FROM ( \
+       SELECT DISTINCT a.id,c.*,CASE WHEN NOT c.open THEN t.id END AS track_id \
+         FROM m_music.albums a \
+         JOIN m_music.tracks t ON t.household_id=a.household_id AND t.album_id=a.id",
+    covers!(),
+    "WHERE a.household_id=core.current_household() AND a.id=ANY($1) \
+          AND t.state='indexed' AND t.trashed_at IS NULL) AS cover \
+     ORDER BY id,",
+    best_cover!(),
 );
 
 /// The picture of each artist `$1`, chosen from the tracks `$2` the caller sees of them: the
-/// `artist.*` image one of them lies beside, else the cover of the newest of their albums.
+/// `artist.*` image one of them lies beside, else the cover they get of the newest album.
 const OF_ARTISTS_SQL: &str = concat!(
     "WITH seen AS (SELECT * FROM unnest($1::uuid[],$2::uuid[]) AS s(artist_id,track_id)) \
      SELECT DISTINCT ON (artist_id) artist_id,artwork_id FROM ( \
        SELECT ar.id AS artist_id,ar.artwork_id,0 AS rank,NULL::smallint AS year, \
-              NULL::text AS release_date,NULL::uuid AS album_id \
+              NULL::text AS release_date,NULL::uuid AS album_id,true AS own, \
+              0::smallint AS priority,'' AS folder_path,i.file_id \
          FROM seen JOIN m_music.artists ar \
            ON ar.household_id=core.current_household() AND ar.id=seen.artist_id",
     artist_image!(),
     "JOIN m_music.tracks t ON t.household_id=ar.household_id AND t.id=seen.track_id AND",
     beside_image!(),
     "UNION ALL \
-       SELECT aa.artist_id,a.artwork_id,1,a.year,a.release_date,a.id \
+       SELECT aa.artist_id,c.artwork_id,1,a.year,a.release_date,a.id, \
+              c.own,c.priority,c.folder_path,c.file_id \
          FROM seen JOIN m_music.tracks t \
            ON t.household_id=core.current_household() AND t.id=seen.track_id \
          JOIN m_music.album_artists aa ON aa.household_id=t.household_id \
            AND aa.album_id=t.album_id AND aa.artist_id=seen.artist_id \
-         JOIN m_music.albums a ON a.household_id=t.household_id AND a.id=t.album_id \
-         JOIN m_music.artwork w ON w.household_id=a.household_id AND w.id=a.artwork_id \
-        WHERE",
-    shows_cover!(),
+         JOIN m_music.albums a ON a.household_id=t.household_id AND a.id=t.album_id",
+    covers!(),
     ") AS picture \
-     ORDER BY artist_id,rank,year DESC NULLS LAST,release_date DESC NULLS LAST,album_id",
+     ORDER BY artist_id,rank,year DESC NULLS LAST,release_date DESC NULLS LAST,album_id,",
+    best_cover!(),
 );
 
-/// The covers that a caller who sees `albums` may see of them, by album; [`respond`] serves the
-/// same.
+/// The best cover of each of `albums` that a caller who sees them may see, by album; [`respond`]
+/// serves the same.
 pub(crate) async fn of_albums(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
@@ -144,11 +173,13 @@ pub(crate) async fn of_albums(
         .map_err(|error| Problem::internal(&error))?;
     let beside: Vec<_> = covers.iter().filter_map(|(_, _, track)| *track).collect();
     let seen = crate::visibility::candidates(ctx.authz()?, tx, principal, &beside).await?;
-    Ok(covers
-        .into_iter()
-        .filter(|(_, _, track)| track.is_none_or(|track| seen.contains(&track)))
-        .map(|(album, artwork, _)| (album, artwork))
-        .collect())
+    let mut best = HashMap::new();
+    for (album, artwork, track) in covers {
+        if track.is_none_or(|track| seen.contains(&track)) {
+            best.entry(album).or_insert(artwork);
+        }
+    }
+    Ok(best)
 }
 
 /// The picture each artist shows somebody who sees the tracks in `seen`, by artist; every one
@@ -354,6 +385,10 @@ mod tests {
     impl Fixture {
         /// Lets `caller` view the songs in `folder`, once the albums and pictures are made.
         async fn show(&self, folder: &str) {
+            self.access(folder, true).await;
+        }
+
+        async fn access(&self, folder: &str, given: bool) {
             let mut tx = common::begin(self.library.db.db(), self.library.household).await;
             let songs = sqlx::query_as::<_, (Uuid, Uuid)>(
                 "SELECT id,file_id FROM m_music.tracks \
@@ -364,7 +399,7 @@ mod tests {
             .await
             .unwrap();
             let caller = self.caller.account_id().unwrap().uuid();
-            let tuples: Vec<_> = songs
+            let keys: Vec<_> = songs
                 .into_iter()
                 .flat_map(|(track, file)| {
                     [
@@ -380,11 +415,18 @@ mod tests {
                         ),
                     ]
                 })
-                .map(TupleWrite::permanent)
                 .collect();
-            assert!(!tuples.is_empty(), "no song in {folder}");
+            assert!(!keys.is_empty(), "no song in {folder}");
+            let (new, gone) = if given {
+                (
+                    keys.into_iter().map(TupleWrite::permanent).collect(),
+                    vec![],
+                )
+            } else {
+                (vec![], keys)
+            };
             common::engine()
-                .write(&mut tx, &self.owner, &tuples, &[])
+                .write(&mut tx, &self.owner, &new, &gone)
                 .await
                 .unwrap();
             tx.commit().await.unwrap();
@@ -818,5 +860,147 @@ mod tests {
         assert_eq!(fixture.band().await, Some(20));
         fixture.show("Private/Newer").await;
         assert_eq!(fixture.band().await, Some(50));
+    }
+
+    /// Copies of one album in `folders`, each beside its own `cover.png`.
+    async fn copies(folders: &[(&str, u32)]) -> Fixture {
+        let fixture = fixture().await;
+        for (folder, width) in folders {
+            let library = &fixture.library;
+            library.track(folder, ("Album", "2001"), Home, None).await;
+            library.image(folder, "cover.png", Home, *width).await;
+        }
+        fixture.library.draw().await;
+        fixture
+    }
+
+    impl Fixture {
+        /// The width of the cover every read names for the one album `caller` sees.
+        async fn cover(&self) -> Option<u32> {
+            match self.named().await {
+                Some(id) => Some(self.width(uuid(&id), None).await.unwrap()),
+                None => None,
+            }
+        }
+
+        async fn another_member(&mut self) {
+            let library = &self.library;
+            self.caller = common::member(library.db.db(), library.household, "member").await;
+        }
+    }
+
+    #[tokio::test]
+    async fn each_person_gets_the_cover_beside_their_own_copy() {
+        let mut fixture = copies(&[("Ada", 50), ("Ben", 60), ("Cleo", 70)]).await;
+        let (ada, ben) = (fixture.picture(50).await, fixture.picture(60).await);
+        assert_eq!(fixture.width(ada, None).await, not_found());
+
+        fixture.show("Ada").await;
+        assert_eq!(fixture.cover().await, Some(50));
+        assert_eq!(fixture.width(ben, None).await, not_found());
+
+        fixture.another_member().await;
+        fixture.show("Ben").await;
+        assert_eq!(fixture.cover().await, Some(60));
+        assert_eq!(fixture.width(ada, None).await, not_found());
+
+        // Who sees several gets the one of the household, which is the first of the best.
+        fixture.show("Cleo").await;
+        assert_eq!(fixture.cover().await, Some(60));
+        fixture.show("Ada").await;
+        assert_eq!(fixture.cover().await, Some(50));
+    }
+
+    #[tokio::test]
+    async fn the_same_picture_beside_two_copies_goes_to_both_people() {
+        for folder in ["Ada", "Ben"] {
+            let fixture = copies(&[("Ada", 50), ("Ben", 50)]).await;
+            fixture.show(folder).await;
+            assert_eq!(fixture.cover().await, Some(50), "{folder}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_in_a_song_goes_before_a_cover_beside_ones_own_copy() {
+        let fixture = copies(&[("Ada", 50)]).await;
+        let library = &fixture.library;
+        library
+            .track("Ben", ("Album", "2001"), Home, Some(60))
+            .await;
+        library.draw().await;
+        fixture.show("Ada").await;
+        assert_eq!(fixture.cover().await, Some(60));
+    }
+
+    #[tokio::test]
+    async fn a_cover_goes_when_access_to_the_copy_beside_it_ends() {
+        let fixture = copies(&[("Ada", 50), ("Ben", 60)]).await;
+        let ben = fixture.picture(60).await;
+        fixture.show("Ada").await;
+        fixture.show("Ben").await;
+        assert_eq!(fixture.width(ben, None).await, Ok(60));
+        fixture.access("Ben", false).await;
+        assert_eq!(fixture.width(ben, None).await, not_found());
+        assert_eq!(fixture.cover().await, Some(50));
+    }
+
+    #[tokio::test]
+    async fn a_cover_moves_with_its_folder_and_not_without_the_songs() {
+        let fixture = copies(&[("Ada", 50), ("Ben", 60)]).await;
+        let ben = fixture.picture(60).await;
+        fixture.show("Ben").await;
+        for table in [
+            "UPDATE m_music.tracks SET folder_path='New' WHERE folder_path='Ben'",
+            "UPDATE m_music.folder_images SET folder_path='New' WHERE folder_path='Ben'",
+        ] {
+            fixture.execute(table).await;
+        }
+        assert_eq!(fixture.cover().await, Some(60), "before the job");
+        fixture.library.draw().await;
+        assert_eq!(fixture.cover().await, Some(60), "after the job");
+
+        // The files go to another space, the image first.
+        let space = "space_id='0190aa00-0000-7000-8000-000000000001' WHERE folder_path='New'";
+        let images = format!("UPDATE m_music.folder_images SET {space}");
+        fixture.execute(images.leak()).await;
+        assert_eq!(fixture.width(ben, None).await, not_found());
+        assert_eq!(fixture.cover().await, None);
+        let tracks = format!("UPDATE m_music.tracks SET {space}");
+        fixture.execute(tracks.leak()).await;
+        fixture.library.draw().await;
+        assert_eq!(fixture.cover().await, Some(60));
+    }
+
+    #[tokio::test]
+    async fn the_next_best_image_follows_one_that_goes() {
+        let fixture = copies(&[("Ada", 50), ("Ben", 60)]).await;
+        fixture.library.image("Ben", "front.png", Home, 70).await;
+        fixture.library.draw().await;
+        fixture.show("Ben").await;
+        assert_eq!(fixture.cover().await, Some(60));
+        fixture
+            .execute(
+                "UPDATE m_music.folder_images SET trashed_at=now() \
+                 WHERE folder_path='Ben' AND priority=0",
+            )
+            .await;
+        assert_eq!(fixture.cover().await, None, "before the job");
+        fixture.library.draw().await;
+        assert_eq!(fixture.cover().await, Some(70));
+    }
+
+    #[tokio::test]
+    async fn an_album_the_job_has_not_seen_shows_what_it_showed_before() {
+        for (folder, expected) in [("Ada", Some(50)), ("Ben", None)] {
+            let fixture = copies(&[("Ada", 50), ("Ben", 60)]).await;
+            fixture.show(folder).await;
+            for sql in [
+                "DELETE FROM m_music.album_covers",
+                "UPDATE m_music.albums SET cover_source=NULL",
+            ] {
+                fixture.execute(sql).await;
+            }
+            assert_eq!(fixture.cover().await, expected, "{folder}");
+        }
     }
 }

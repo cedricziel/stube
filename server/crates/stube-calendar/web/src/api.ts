@@ -1,6 +1,7 @@
 import { ProblemError, type ModuleContext, type Route } from "@stube/sdk";
 import { swatches } from "@stube/ui";
 import { clientOf, limited, local, type Schemas } from "./client.ts";
+import { BIRTHDAYS } from "./birthdays.ts";
 import type { Fields } from "./form.ts";
 import type { Occurrence } from "./month.ts";
 
@@ -102,9 +103,14 @@ export const colours = (place: Calendar | undefined) => {
   return `--edge: var(${name}); --ground: var(${name}-soft)`;
 };
 
+/** Their own calendar, which nobody else sees and nobody can share. */
+export const isPrivate = (place: Calendar | undefined) =>
+  place?.kind === "private" && !place.birthdays;
+
 const order = { private: 0, shared: 1, added: 2 };
+const rank = ({ kind, birthdays }: Calendar) => (birthdays ? 3 : order[kind]);
 /**
- * Their own calendar comes first: a new event starts there. The added ones come last. With
+ * Their own calendar comes first: a new event starts there. The birthdays come last. With
  * `deleted`, only those that they can bring back.
  */
 export async function calendars(
@@ -116,9 +122,10 @@ export async function calendars(
   return data.items
     .map((one) => ({
       ...one,
+      ...(one.birthdays ? { name: BIRTHDAYS } : {}),
       mine: Boolean(one.owner) && one.owner === ctx.session.accountId,
     }))
-    .sort((a, b) => order[a.kind] - order[b.kind]);
+    .sort((a, b) => rank(a) - rank(b));
 }
 
 /** After a refusal: the first of these that this person cannot change now, if Calendar still answers. */

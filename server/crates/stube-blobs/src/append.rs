@@ -626,6 +626,8 @@ async fn complete_upload(
     upload: &crate::upload::Upload,
     replay: Option<&Idem>,
 ) -> Result<Response, Problem> {
+    // While the upload is still open, so that the client can complete it later.
+    store.check_storage().await.map_err(Problem::from)?;
     if !store
         .begin_commit(scope, account, id)
         .await

@@ -9,6 +9,7 @@ pub const NAMES: &[&str] = &[
     "album",
     "archive",
     "bell",
+    "birthday",
     "calendar",
     "check",
     "chevron-down",

@@ -109,7 +109,7 @@ Each numbered group is one PR (< ~500 changed lines). Write the named test first
 - [x] 16.2 Polling with `authorization_pending`, `slow_down` (+5 s), `access_denied`, `expired_token`; prove with `tests/device.rs::fast_poll_gets_slow_down`, `simultaneous_polls_redeem_once` and `approved_code_yields_household_bound_tokens`. Redemption checks the membership with `standing_since`, and a sign-out (`sign_out::end_sign_ins`, `Accounts::sign_out_member`) ends approved device codes; prove with `losing_access_ends_an_approved_code` and `sign_out_waits_for_an_approval_under_way`. A device token never satisfies step-up; prove with `device_token_never_counts_as_a_recent_sign_in`
 - [x] 16.3 `/device` page with household choice, consent and 10/15 min guess limit; and the grant in discovery; prove with `tests/device_page.rs::allowed_code_signs_the_device_in` and `tests/device_page.rs::eleventh_wrong_code_rate_limited`
 - [x] 16.4 The TV in `GET /me/sessions` and its sign-out, the compatibility list and the `verify` skill; prove with `tests/device_page.rs::signing_the_tv_out_ends_its_access`
-- [ ] 16.5 The user guide "Sign in a TV" with a picture, published with the release of the TV app (#2835), so that nobody reads about an app they cannot get; prove with the website build
+- [x] 16.5 The user guide "Sign in a TV" with a picture, published once the TV app with phone sign-in is on internal TestFlight (#2835); it says that the app is not in the App Store yet; prove with the website build
 
 ## 17. Token exchange and service accounts
 

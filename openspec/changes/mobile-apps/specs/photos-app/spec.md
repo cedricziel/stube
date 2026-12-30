@@ -54,6 +54,8 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 - **WHEN** the Library is shown narrower than 400 with text at 150% or more
 - **THEN** the title is read whole, the backup pill takes a line below the header with all its words, and the filter chips wrap onto further lines instead of running past the edge
 - **AND** a title that still does not fit beside the bar's buttons gets smaller instead of being cut, and the filter chips start where the title does
+- **AND** the filter chips scroll away with the photos and keep the keyboard's focus as the list changes, while at the usual text size they stay above the list
+- **AND** selecting photos there leaves the chips in the list, switched off, so that no photo moves under the finger
 
 #### Scenario: A backup that cannot be told
 
@@ -535,6 +537,18 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
 
+#### Scenario: The album editor's fields and buttons
+
+- **WHEN** a member opens New album or Edit album
+- **THEN** the name and description are boxed fields, and the buttons are as wide as the fields, with the one that creates or saves first
+- **AND** Delete album stands apart below them as text in the error colour, and the question that follows deletes with a filled button in that colour
+
+#### Scenario: Share album at large text
+
+- **WHEN** an owner opens Share album on a narrow phone with text at twice the size
+- **THEN** what the people can do and what they do not see follow the people, so that Who can see it is on the first screen
+- **AND** what a phone's backup may add and share is still said before the Share buttons
+
 #### Scenario: Distinguish albums with the same name
 
 - **WHEN** a member browses Albums or chooses a destination in Add to album
@@ -953,6 +967,11 @@ The app SHALL open one still selected from album contents in the Library's full-
 
 - **WHEN** the person opens their albums on a narrow phone with text at twice the size
 - **THEN** the albums are one to a line, and the order's name and the motion photo's title are shown whole
+
+#### Scenario: An album that cannot be read
+
+- **WHEN** an album's photos cannot be read and the person still may see the album
+- **THEN** the page says the photos couldn't be loaded, why, and offers Try again: to check the connection when no server answered, the server's reason when it gave one, and otherwise to try again in a moment
 
 #### Scenario: Back retains loaded album contents
 

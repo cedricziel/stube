@@ -4,24 +4,21 @@
 
   /**
    * The cover of an album, or a placeholder. It is a square as wide as the element around it, so
-   * nothing moves when the picture arrives.
+   * nothing moves when the picture arrives. The name of the album stands beside it, so it has no text.
    */
   let {
     src,
     icon,
-    alt = "",
   }: {
     src: string | null;
     /** What the placeholder shows. */
     icon: IconName;
-    /** Stays empty where the name of the album stands beside the cover. */
-    alt?: string;
   } = $props();
 </script>
 
 <span class="cover">
   {#if src}
-    <img {src} {alt} loading="lazy" />
+    <img {src} alt="" loading="lazy" />
   {:else}
     <span class="placeholder"><Icon name={icon} size="lg" /></span>
   {/if}
