@@ -383,7 +383,7 @@ async fn nothing_is_stored_when_access_ends_on_the_way() {
         stream.write_all((body + &padding).as_bytes()).unwrap();
         let mut status = [0; 12];
         stream.read_exact(&mut status).unwrap();
-        assert_eq!(&status, b"HTTP/1.1 404");
+        assert_eq!(&status, b"HTTP/1.1 403");
     });
     assert_eq!(stored(&f).await, []);
     f.stop().await;
