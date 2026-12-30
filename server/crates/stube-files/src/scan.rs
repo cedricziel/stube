@@ -37,7 +37,7 @@ use crate::external::{ExternalFs, Identity};
 use crate::file_id::{self, FileId};
 use crate::names::name_key;
 use crate::offered::Offered;
-use crate::tree::{Kind, global_id};
+use crate::tree::{Kind, global_id, lock_nodes};
 
 /// The module id, which every problem type and event type belongs to.
 const MODULE: &str = crate::MODULE_ID;
@@ -1704,6 +1704,9 @@ async fn write_children(
         tx.rollback().await?;
         return Err(error);
     }
+    // Who moves the attached folder holds its row and waits for the permissions. This batch
+    // changes permissions too, and the row at its end.
+    lock_nodes(&mut tx, &[parent_id]).await?;
     let mut changes = Vec::new();
     for entry in children {
         if batch

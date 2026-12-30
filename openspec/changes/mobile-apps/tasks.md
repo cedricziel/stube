@@ -648,3 +648,9 @@ Requires: photos-album-leave-household group 1
 
 - [x] 61.1 Replace the account sheet with a Settings page that keeps every entry of the sheet. Failing tests in `clients/apps/photos/test/photos_settings_page_test.dart`, for example `it_says_who_is_signed_in_and_where` and `back_from_backup_returns_to_settings`.
 - [x] 61.2 Start the page under the bar, leave out an unreadable version's row, keep the backup line as fresh as the pill. Failing tests `a_short_page_starts_under_the_bar`, `a_version_that_cannot_be_read_leaves_no_row_and_no_line` and `the_backup_line_follows_a_run_while_the_page_is_open`.
+- [x] 61.3 Shorten the sign-out question and say what waits. Failing tests in `clients/apps/photos/test/photos_sign_out_test.dart`, for example `it_claims_no_count_it_does_not_have`, and `clients/packages/stube_ui/test/layout/confirm_dialog_test.dart`.
+
+## 62. Photos app: an item the backup cannot read (issue #2837, scope `app-photos`)
+
+- [x] 62.1 Keep why an item's bytes were not handed out and say it on its row. Failing tests in `clients/apps/photos/test/backup/device_library_source_test.dart` (`why_an_item_could_not_be_read_is_kept_for_*`) and `a row keeps why it could not be read, and an unknown code` in `clients/apps/photos/test/photos_backup_status_controller_test.dart`.
+- [x] 62.2 Back up the original of an edit that has no rendered version, say so, and try the edit later. Failing tests in `clients/apps/photos/test/backup/device_library_source_test.dart` (group `an edited item with no rendered version`) and `an_item_without_its_edit_is_named_beside_backed_up` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.

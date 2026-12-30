@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::describe::{answer, body, exchanged, schemas};
 use crate::names::{Name, name_key};
 use crate::scan::problem_response;
+use crate::tree::lock_nodes;
 
 /// The root folder of a home space carries this name; clients render "Home".
 const HOME_ROOT: &str = "Home";
@@ -387,6 +388,7 @@ pub async fn rename(
     let mut tx = ctx.begin(&scope).await?;
     manage(ctx, &mut tx, principal).await?;
     let name = Name::parse(&request.name, "/name")?;
+    lock_root(&mut tx, id).await?;
     // The update locks the row: a concurrent delete waits, and a space that is gone
     // answers 404 here instead of a 200 for a row nothing holds.
     let row: Option<(Uuid,)> = sqlx::query_as(
@@ -437,6 +439,7 @@ pub async fn delete_space(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> R
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     manage(ctx, &mut tx, principal).await?;
+    lock_root(&mut tx, id).await?;
     let (_, root) = shared(&mut tx, id).await?;
     let occupied: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM m_files.nodes WHERE space_id = $1 AND id <> $2)",
@@ -473,6 +476,20 @@ pub async fn delete_space(ctx: &ModuleCtx, principal: &Principal, id: Uuid) -> R
     .map_err(|e| Problem::internal(&e))?;
     tx.commit().await?;
     Ok(())
+}
+
+/// Locks the root folder of shared space `id`, if there is one, before the space itself: who
+/// creates a file in the folder holds the folder and then refers to the space.
+async fn lock_root(tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+    let root: Option<Uuid> = sqlx::query_scalar(
+        "SELECT root_id FROM m_files.spaces \
+         WHERE household_id = core.current_household() AND id = $1 AND kind = 'shared'",
+    )
+    .bind(id)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    lock_nodes(tx, root.as_slice()).await.map(drop)
 }
 
 /// The name and root of shared space `id` in the transaction's household.

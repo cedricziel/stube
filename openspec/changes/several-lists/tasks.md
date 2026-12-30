@@ -31,15 +31,15 @@ Two pull requests, web and Hub, about 250 and 300 lines. A person writes down a 
 
 Two pull requests, about 350 and 350 lines. A person who wrote a task into the wrong list corrects it.
 
-- [ ] 3.1 Start with `move_task_parity`, `moved_task_has_no_old_id`, `move_into_a_foreign_list_is_not_found`, `retried_move_makes_one_task`, `weekly_task_goes_to_who_moves_it` and `moved_task_leaves_search`. Add both routes and their tools with `always_confirm`, with `mcp_confirm` coverage.
-- [ ] 3.2 Start with "asks when others gain or lose sight", "asks nothing between household lists" and "retries the same move", on web and in Hub.
+- [x] 3.1 Start with `move_task_parity`, `moved_task_has_no_old_id`, `move_into_a_foreign_list_is_not_found`, `retried_move_makes_one_task`, `weekly_task_goes_to_who_moves_it` and `moved_task_leaves_search`. Add both routes and their tools with `always_confirm`, with `mcp_confirm` coverage.
+- [x] 3.2 Start with "asks when others gain or lose sight", "asks nothing between household lists" and "retries the same move", on web and in Hub.
 
 ## 4. Add many items at once
 
 About 400 lines. A person pastes a shopping list.
 
-- [ ] 4.1 Start with `add_items_parity`, `items_are_added_all_or_none`, `retried_items_are_added_once`, `foreign_list_takes_no_items` and `hundred_and_first_item_is_refused`. Add the route and its tool.
-- [ ] 4.2 Start with "adds each pasted line", "leaves out marks and empty lines", "keeps the field ready after Enter" and "names the line that is too long", on web and in Hub.
+- [x] 4.1 Start with `add_items_parity`, `items_are_added_all_or_none`, `retried_items_are_added_once`, `foreign_list_takes_no_items` and `hundred_and_first_item_is_refused`. Add the route and its tool.
+- [x] 4.2 Start with "adds each pasted line", "leaves out marks and empty lines", "keeps the field ready after Enter" and "names the line that is too long", on web and in Hub.
 
 ## 5. One code for added collections
 
@@ -47,14 +47,14 @@ About 350 lines, most of them moved. Unblocks groups 6 and 7. People who use Cal
 
 Requires: several-calendars group 3 ("Delete, restore and leave")
 
-- [ ] 5.1 Start with `someone_else_never_opens_an_added_collection`, `limit_counts_deleted_ones` and `leaver_loses_what_only_they_saw_after_30_days` in the SDK's tests with a module that has nothing else. Move Calendar's `added.rs` and its rule for names to `stube_sdk::collections`, raise the minor contract version and switch Calendar. Calendar's tests pass unchanged. Run `make semver`.
-- [ ] 5.2 Update the `stube-module` and `stube-core-extension` skills.
+- [x] 5.1 Start with `someone_else_never_opens_an_added_collection`, `limit_counts_deleted_ones` and `leaver_loses_what_only_they_saw_after_30_days` in the SDK's tests with a module that has nothing else. Move Calendar's `added.rs` to `stube_sdk::collections::added`, raise the minor contract version and switch Calendar. Calendar's tests pass unchanged. Run `make semver`.
+- [x] 5.2 Update the `stube-module` and `stube-core-extension` skills.
 
 ## 6. Task lists of one's own
 
 Two pull requests, server and screens, about 350 and 450 lines. A person keeps "Move house" apart.
 
-- [ ] 6.1 Start with `create_list_parity`, `list_without_a_kind_stays_shared`, `misleading_list_names_are_refused`, `twenty_first_list_is_refused`, `added_list_is_unknown_to_others`, `restored_list_keeps_its_tasks` and `only_the_owner_deletes_or_restores`. Add `kind` to creating, deleting with tasks, `restore`, `deleted=true` and exports.
+- [ ] 6.1 Start with `create_list_parity`, `list_without_a_kind_stays_shared`, `misleading_list_names_are_refused`, `twenty_first_list_is_refused`, `added_list_is_unknown_to_others`, `restored_list_keeps_its_tasks` and `only_the_owner_deletes_or_restores`. Share Calendar's rule for names, with the module's own words. Add `kind` to creating, deleting with tasks, `restore`, `deleted=true` and exports.
 - [ ] 6.2 Start with "starts with only you", "says how many tasks go and that they can come back" and "restores a list", on web and in Hub.
 
 ## 7. More than two address books, also on the phone

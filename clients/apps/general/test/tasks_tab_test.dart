@@ -43,6 +43,9 @@ class _Server extends NativeServer {
   bool denyRoster = false, left = false, offline = false;
   int many = 0;
   Completer<void>? gate;
+
+  /// What was added at once.
+  List<String> batch = [];
   int status = 200, discovery = 200;
   final queries = <String?>[];
   final writes = <(String?, String)>[];
@@ -98,7 +101,11 @@ class _Server extends NativeServer {
         garden = 'Yard';
         return reply(list('garden', garden!));
       }
-      if (path.endsWith('/shopping')) {
+      if (path.endsWith('/shopping/batch')) {
+        expect(input.remove('list_id'), 'home');
+        batch = [...(input['labels'] as List).cast<String>()];
+        expect(input, {'labels': batch});
+      } else if (path.endsWith('/shopping')) {
         addedTo = input.remove('list_id') as String? ?? 'home';
         expect(input, {'label': 'Rice'});
         added = true;
@@ -170,6 +177,9 @@ class _Server extends NativeServer {
                 'checked': false,
                 'revision': 1,
               },
+          if (id == 'home')
+            for (final (i, label) in batch.indexed)
+              {'id': 'b$i', 'label': label, 'checked': false, 'revision': 1},
           if (added && addedTo == id)
             {'id': 'rice', 'label': 'Rice', 'checked': false, 'revision': 1},
         ],
@@ -405,6 +415,17 @@ void main() {
 
     // Opt-in, for docs/household-tasks.md. The guide has the command.
     final shots = Platform.environment['GUIDE_SHOTS'];
+    Future<void> save(WidgetTester t, String name) async {
+      final screen = t.renderObject<RenderRepaintBoundary>(find.byKey(_screen));
+      await t.runAsync(() async {
+        final image = await screen.toImage(pixelRatio: 2);
+        final png = await image.toByteData(format: ui.ImageByteFormat.png);
+        await File('$shots/tasks/$name')
+            .writeAsBytes(png!.buffer.asUint8List());
+        image.dispose();
+      });
+    }
+
     testWidgets('household-tasks.md: the lists in Hub', (t) async {
       await t.runAsync(loadBundledFont);
       await open(t);
@@ -412,14 +433,36 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.byType(DropdownButton<String>).first);
       await t.pumpAndSettle();
-      final screen = t.renderObject<RenderRepaintBoundary>(find.byKey(_screen));
-      await t.runAsync(() async {
-        final image = await screen.toImage(pixelRatio: 2);
-        final png = await image.toByteData(format: ui.ImageByteFormat.png);
-        await File('$shots/tasks/hub-lists.png')
-            .writeAsBytes(png!.buffer.asUint8List());
-        image.dispose();
-      });
+      await save(t, 'hub-lists.png');
+    }, skip: shots == null);
+
+    testWidgets('household-tasks.md: moving a task in Hub', (t) async {
+      await t.runAsync(loadBundledFont);
+      await open(t);
+      t.view.physicalSize = const Size(390, 560);
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.byTooltip('Edit Milk'));
+      await t.tap(find.byTooltip('Edit Milk'));
+      await t.pumpAndSettle();
+      await tap(t, 'Move to …');
+      await t.tap(find.widgetWithText(ListTile, 'Private'));
+      await t.pumpAndSettle();
+      await save(t, 'hub-move.png');
+    }, skip: shots == null);
+
+    testWidgets('household-tasks.md: a pasted list in Hub', (t) async {
+      await t.runAsync(loadBundledFont);
+      await open(t);
+      t.view.physicalSize = const Size(390, 560);
+      await t.pumpAndSettle();
+      await t.enterText(
+        find.byType(TextField),
+        '- Bread\n- Apples\n- Coffee\n- Washing powder',
+      );
+      await t.pumpAndSettle();
+      await t.ensureVisible(find.text('Add 4 tasks'));
+      await t.pumpAndSettle();
+      await save(t, 'hub-paste.png');
     }, skip: shots == null);
 
     testWidgets('says who sees a new task', (t) async {
@@ -576,6 +619,97 @@ void main() {
     await tap(t, 'Undo');
     expect(find.text('Completed'), findsNothing);
     expect(find.text('Done'), findsOneWidget);
+  });
+
+  group('many at once', () {
+    TextField field(WidgetTester t) =>
+        t.widget<TextField>(find.byType(TextField));
+
+    /// Pastes behind what the field holds, as the system does.
+    Future<void> paste(WidgetTester t, String text) async {
+      final typed = field(t).controller!.text;
+      await t.enterText(find.byType(TextField), '$typed$text');
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('adds each pasted line', (t) async {
+      await open(t);
+      await t.enterText(find.byType(TextField), 'Butter');
+      await paste(t, 'Rice\r\nBread\nTwo eggs');
+      expect(field(t).controller!.text, 'Butter\nRice\nBread\nTwo eggs');
+      expect(find.text('Repeat weekly'), findsNothing);
+      await tap(t, 'Add 4 tasks');
+      expect(server.batch, ['Butter', 'Rice', 'Bread', 'Two eggs']);
+      expect(find.text('Two eggs'), findsOneWidget);
+      expect(field(t).controller!.text, '');
+      expect(find.text('Repeat weekly'), findsOneWidget);
+    });
+
+    testWidgets('leaves out marks and empty lines', (t) async {
+      await open(t);
+      await paste(
+        t,
+        '- Rice\n\n* Bread\n•\tEggs\n[ ] Salt\n- [x] Tea - green\n   \n-\n2 lemons',
+      );
+      await tap(t, 'Add 6 tasks');
+      expect(server.batch, [
+        'Rice',
+        'Bread',
+        'Eggs',
+        'Salt',
+        'Tea - green',
+        '2 lemons',
+      ]);
+    });
+
+    testWidgets('leaves one pasted line to the field', (t) async {
+      await open(t);
+      await paste(t, 'Rice\n');
+      expect(field(t).controller!.text, 'Rice');
+      expect(find.text('Add'), findsOneWidget);
+    });
+
+    testWidgets('keeps the field ready after Enter', (t) async {
+      await open(t);
+      await t.showKeyboard(find.byType(TextField));
+      await t.enterText(find.byType(TextField), 'Rice');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      expect(server.added, isTrue);
+      expect(field(t).controller!.text, '');
+      expect(field(t).focusNode!.hasFocus, isTrue);
+    });
+
+    testWidgets('names the line that is too long', (t) async {
+      await open(t);
+      await paste(t, 'Rice\n${'x' * 201}\nBread');
+      expect(
+        find.text('Task 2 has more than 200 characters: “${'x' * 40}…”'),
+        findsOneWidget,
+      );
+      await tap(t, 'Add 3 tasks');
+      expect(server.writes, isEmpty);
+      await t.enterText(find.byType(TextField), 'Rice\n' * 101);
+      await t.pumpAndSettle();
+      expect(
+        find.text('Add at most 100 tasks at once. These are 101.'),
+        findsOneWidget,
+      );
+      await tap(t, 'Cancel');
+      expect(find.text('Add'), findsOneWidget);
+    });
+
+    testWidgets('an older server adds nothing and keeps the lines', (t) async {
+      await open(t);
+      server.status = 405;
+      await paste(t, 'Rice\nBread');
+      await tap(t, 'Add 2 tasks');
+      expect(
+        find.textContaining('this server needs an update'),
+        findsOneWidget,
+      );
+      expect(field(t).controller!.text, 'Rice\nBread');
+    });
   });
 
   testWidgets('native household tasks', (t) async {

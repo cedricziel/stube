@@ -11,6 +11,7 @@
     ready,
     complete,
     edit,
+    move,
     remove,
     open,
     editList,
@@ -26,16 +27,20 @@
     ready: boolean;
     complete: (task: T) => void;
     edit: (task: T) => void;
+    /** Moves a task to the list with this ID. */
+    move: (task: T, to: string) => void;
     remove: (task: T) => void;
     open: (id: string) => void;
     editList: (list: L) => void;
     removeList: (list: L) => void;
   } = $props();
 
-  let asked = $state.raw<{ id: string; at: Point }>();
+  /** `moving` when the menu offers the lists to move the task to. */
+  let asked = $state.raw<{ id: string; at: Point; moving?: boolean }>();
   const id = $props.id();
   const task = $derived(tasks.find((task) => task.id === asked?.id));
   const list = $derived(lists.find((list) => list.id === asked?.id));
+  const name = $derived(task?.title ?? task?.label ?? list?.name ?? "");
 
   export function ask(item: Element, at: Point): boolean {
     asked = { id: item.getAttribute("data-item") ?? "", at };
@@ -53,8 +58,33 @@
     if (current.id === id) act(current);
   });
 
+  /** With more lists than this, a line of its own for each would hide the rest of the menu. */
+  const MOST_LISTS = 5;
+
+  function moveItems(task: T, prefix: string): MenuItem[] {
+    return lists
+      .filter((list) => list.id !== current?.id)
+      .map((list) => ({
+        id: "move-" + list.id,
+        label: prefix + list.name,
+        disabled: busy || !ready,
+        onselect: () => {
+          move(task, list.id);
+        },
+      }));
+  }
+
   function taskItems(task: T): MenuItem[] {
     const disabled = busy || !ready;
+    const moves = moveItems(task, "Move to ");
+    const choice = {
+      id: "move",
+      label: "Move to …",
+      disabled,
+      onselect: () => {
+        if (asked) asked = { ...asked, at: { ...asked.at }, moving: true };
+      },
+    };
     return [
       {
         id: "complete",
@@ -72,6 +102,7 @@
           edit(task);
         },
       },
+      ...(moves.length > MOST_LISTS ? [choice] : moves),
       {
         id: "delete",
         label: "Delete",
@@ -132,10 +163,14 @@
 
 <Menu
   id="{id}-item"
-  label="Actions for {task
-    ? (task.title ?? task.label ?? '')
-    : (list?.name ?? '')}"
-  items={task ? taskItems(task) : list ? listItems(list) : []}
+  label={asked?.moving ? `Move ${name} to` : `Actions for ${name}`}
+  items={task
+    ? asked?.moving
+      ? moveItems(task, "")
+      : taskItems(task)
+    : list
+      ? listItems(list)
+      : []}
   at={asked?.at ?? null}
   ontoggle={(opened: boolean) => {
     if (!opened) asked = undefined;

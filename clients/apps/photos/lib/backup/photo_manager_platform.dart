@@ -216,7 +216,8 @@ final class PhotoManagerPlatform
   Future<String?> _renditionName(AssetEntity entity) async {
     if (defaultTargetPlatform != TargetPlatform.iOS) return null;
     if (!await kit.isEdited(entity)) return null;
-    return kit.currentName(entity, pairedVideo: false);
+    final name = await kit.currentName(entity, pairedVideo: false);
+    return namesNoRendition(name) ? null : name;
   }
 
   @override

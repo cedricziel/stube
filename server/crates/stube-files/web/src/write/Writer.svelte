@@ -10,14 +10,16 @@
     Prec,
     type StateCommand,
   } from "@codemirror/state";
-  import { EditorView, keymap, placeholder as hint } from "@codemirror/view";
+  import { dropCursor, EditorView, keymap, placeholder as hint } from "@codemirror/view";
   import { Icon, IconButton } from "@stube/ui";
   import { onMount, untrack } from "svelte";
   import type { NoteLink } from "../note-marks.ts";
+  import { type Adding, type Coming, insertion } from "../notes/adding.svelte.ts";
   import type { Offer } from "../notes/tree.ts";
   import { placeOf, sourceOf, stateOf, towards } from "./bytes.ts";
   import { markdown } from "./grammar.ts";
   import { block, cell, edge, indent, link, toggle } from "./commands.ts";
+  import { comingTo, filesOf, other, seatOf } from "./coming.ts";
   import { once } from "./late.ts";
   import {
     again,
@@ -57,6 +59,8 @@
     onfollow,
     ontag,
     ontick = () => false,
+    adding,
+    onpictures,
     oninput,
   }: {
     text: string;
@@ -83,12 +87,19 @@
     ontag?: (tag: string) => void;
     /** A checkbox was ticked, whose sign stands at `at` in the text. True when it is saved there. */
     ontick?: (at: number, done: boolean) => boolean;
+    /** The pictures on their way into the note. */
+    adding?: Adding | undefined;
+    /** The person adds files at `at` in the text. `own` when nothing stands behind it in its line. */
+    onpictures?: (files: readonly File[], at: number, own: boolean) => void;
     oninput?: () => void;
   } = $props();
 
   const id = $props.id();
   let frame: HTMLElement | undefined = $state();
   let view: EditorView | undefined;
+  let chooser: HTMLInputElement | undefined = $state();
+  /** The person put the cursor somewhere. */
+  let placed = false;
   const look = new Compartment();
   const lock = new Compartment();
   const called = new Compartment();
@@ -126,7 +137,11 @@
   const choices = $derived.by((): readonly Choice[] => {
     if (!asked || !roomy) return [];
     if (asked.what === "note") return (find?.(asked.words) ?? []).map(named);
-    if (asked.what === "picture") return (findPicture?.(asked.words) ?? []).map(named);
+    if (asked.what === "picture")
+      return [
+        ...(findPicture?.(asked.words) ?? []).map(named),
+        ...(onpictures ? [{ key: "choose", title: "Picture from this device…", take: chosen }] : []),
+      ];
     return menuFor(asked.words, find !== undefined).map(({ title, says, command }) => ({
       key: title,
       title,
@@ -179,20 +194,66 @@
     if (!window.matchMedia("(pointer: coarse)").matches) view.focus();
   }
 
-  /** Somebody writes in the first line. */
+  /** Somebody writes in the first line with words, or has not begun it yet. */
   export function onFirstLine(): boolean {
-    return (
-      view !== undefined &&
-      view.hasFocus &&
-      view.state.doc.lineAt(view.state.selection.main.head).number === 1
-    );
+    if (!view?.hasFocus) return false;
+    const { doc, selection } = view.state;
+    const above = doc.sliceString(0, doc.lineAt(selection.main.head).from);
+    return !above.replace(/!\[\[[^\]]*\]\]/g, "").trim();
   }
 
+  /** Puts the link to a picture where it was added. */
+  export function insertPicture(coming: Coming, link: string): void {
+    if (!view) return;
+    const { state } = view;
+    const at = seatOf(state, coming.at);
+    const line = state.doc.lineAt(at);
+    const insert = insertion(link, coming.own, state.sliceDoc(line.from, at), state.sliceDoc(at));
+    const { main } = state.selection;
+    view.dispatch({
+      changes: { from: at, insert },
+      ...(main.empty && main.head === at && { selection: { anchor: at + insert.length } }),
+      userEvent: "input.picture",
+    });
+    adding?.moved(coming, placeOf(view.state, at + insert.length) - coming.at, true);
+  }
+
+  /** Adds `files` at the place `at` in the editor, or where the person writes. */
+  export function addFiles(files: readonly File[], to = here()): void {
+    if (!view || !files.length) return;
+    const at = Math.min(to, view.state.doc.length);
+    const { doc } = view.state;
+    onpictures?.(files, placeOf(view.state, at), !doc.sliceString(at, doc.lineAt(at).to).trim());
+  }
+
+  /** Lets the person choose pictures of this device. */
+  export function choosePictures(): void {
+    chooser?.click();
+  }
+
+  /** Where the person writes, or the end of a note nobody wrote in yet. */
+  const here = (): number => (placed ? view?.state.selection.main.head : view?.state.doc.length) ?? 0;
+
+  /** Takes what was typed to ask for a picture away, and lets the person choose one. */
+  function chosen(): void {
+    if (view && asked)
+      view.dispatch({
+        changes: { from: asked.from - 3, to: view.state.selection.main.head },
+        userEvent: "input.menu",
+      });
+    choosePictures();
+  }
+
+  const incoming = () => {
+    const pictures = untrack(() => adding);
+    return pictures ? [comingTo(pictures), dropCursor()] : [];
+  };
   const extensions = () => [
     history(),
     once(),
     look.of(source ? [] : live(page)),
     lock.of(locked(readonly)),
+    incoming(),
     called.of(calledBy(label)),
     markdown,
     EditorView.lineWrapping,
@@ -223,6 +284,27 @@
       ...standardKeymap,
     ]),
     EditorView.domEventHandlers({
+      focus() {
+        placed = true;
+      },
+      paste(event) {
+        const files = onpictures ? filesOf(event.clipboardData) : [];
+        if (!files.length) return false;
+        event.preventDefault();
+        addFiles(files);
+        return true;
+      },
+      dragover(event) {
+        if (onpictures && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+        return false;
+      },
+      drop(event, view) {
+        const files = onpictures ? filesOf(event.dataTransfer) : [];
+        if (!files.length) return false;
+        event.preventDefault();
+        addFiles(files, view.posAtCoords(event) ?? view.state.doc.length);
+        return true;
+      },
       mousedown(event, view) {
         if (event.button !== 0 || !(event.metaKey || event.ctrlKey))
           return false;
@@ -331,6 +413,9 @@
   });
   $effect(() => {
     view?.dispatch({ effects: again.of({ notes, titled }) });
+  });
+  $effect(() => {
+    view?.dispatch({ effects: other.of(adding?.items ?? []) });
   });
   // The list belongs to the text, so the text says what is chosen, as a search field does.
   $effect(() => {
@@ -569,7 +654,7 @@
         </div>
       {:else if pictures}
         <p class="none">
-          No picture with this name in the notebook. Add it in Files.
+          No picture with this name in the notebook.
         </p>
       {:else if target}
         {@const to = target}
@@ -642,9 +727,28 @@
         icon="link"
         onclick={does(link)}
       />
+      {#if !over && onpictures}
+        <IconButton {size} label="Picture" icon="photos" onclick={choosePictures} />
+      {/if}
     </div>
   {/if}
 </div>
+{#if onpictures}
+  <input
+    bind:this={chooser}
+    type="file"
+    accept="image/*"
+    multiple
+    hidden
+    aria-label="Pictures to add"
+    onchange={(event) => {
+      const files = [...(event.currentTarget.files ?? [])];
+      event.currentTarget.value = "";
+      view?.focus();
+      addFiles(files);
+    }}
+  />
+{/if}
 
 <style>
   .writer {
@@ -777,6 +881,9 @@
     max-inline-size: 100%;
     border-radius: var(--radius-sm);
     vertical-align: bottom;
+  }
+  .writer :global(.cm-dropCursor) {
+    border-color: var(--accent);
   }
   .writer :global(.cm-line.item) {
     padding-inline-start: calc(var(--deep) * var(--space-6));

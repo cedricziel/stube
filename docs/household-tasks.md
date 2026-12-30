@@ -23,6 +23,12 @@ In a narrow window, the lists are in a picker at the top:
 
 ![Tasks on a phone: the picker at the top shows Summer trip, with New list beside it](images/tasks/list-phone.png)
 
+## Add a whole shopping list
+
+After you press Enter, the field is ready for the next task. To add many at once, copy a list from a note or a message and paste it into **Task**. Each line becomes a task, and marks such as **-** or **[ ]** at the start are left out, so a line that was already ticked becomes an open task. Correct the lines if you need to, then select **Add 12 tasks**. You can add up to 100 at once. If one line is too long, nothing is added and the page names the line.
+
+![Five pasted lines, and the button Add 5 tasks](images/tasks/paste.png)
+
 ## Finish a task
 
 Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
@@ -36,6 +42,10 @@ Changes appear when you return to the window or select **Refresh**. If a reply i
 These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-tasks-in-stube-hub).
 
 - To fix a mistake, select the **…** button beside a task (**Edit** and the task’s name). Change the name and select **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- To put a task into another list, open it the same way, select **Move to …** and choose the list. If that changes who sees the task, Tasks says so and asks first. A weekly task becomes yours if its member cannot use the new list, or if nobody has it.
+
+  ![The question before the weekly task Water the plants moves from Summer trip to Private](images/tasks/move.png)
+
 - To remove a task, open it the same way and select **Delete**. **Undo delete** puts it back where it was.
 - To remove every completed one-time task in a list, select **Clear completed**. **Undo clear** puts them back.
 - To remove a list, select **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. Shopping and Chores, the original two, stay.
@@ -78,12 +88,20 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
 - Tap **New list**, enter up to 80 characters and tap **Create**. Use **Edit list** and **Save** to change the selected list’s name.
 - Enter a task and tap **Add**. Tap **Done** to move it to **Completed** below the open and weekly tasks. Tap **Undo** to return it to its original position.
+- To add many tasks at once, paste a list with one task on each line into **Task** and tap **Add** with the number of tasks.
+
+  ![Hub shows four pasted lines and the button Add 4 tasks](images/tasks/hub-paste.png)
+
 - For a weekly task, enter the task, select **Repeat weekly**, tap **Choose first due date**, pick a day and choose **Assigned to**. The date is shown in your device’s language. Tap **Add**. The next task starts without a repeat schedule. Tap **Complete** beside a weekly task to see its next date.
 - To fix a mistake, tap **…** beside a task, change it and tap **Save**. For a weekly task you can also change the due date and who does it. If you completed one by mistake, set its date back.
+- To put a task into another list, tap **…**, then **Move to …** and the list. Hub asks first if that changes who sees the task or whose it is.
+
+  ![Hub asks before it moves Milk to Private, where only you see it](images/tasks/hub-move.png)
+
 - To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
 - **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
 - To remove a list, tap **Edit list**, then **Delete list**. A list must hold no open or completed tasks first. The original two lists stay.
-- To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do. Your private list has no menu, as its name stays.
+- To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. Your private list has no menu, as its name stays.
 - A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
 - If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.

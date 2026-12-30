@@ -875,6 +875,64 @@ void main() {
       expect(holdOf('C'), PhotosBackupHold.notStarted);
     });
 
+    test('a row keeps why it could not be read, and an unknown code', () async {
+      const problems = {
+        'A': 'original-offline',
+        'B': 'original-phone-full',
+        'C': 'original-icloud:CloudPhotoLibraryErrorDomain.81',
+        'D': 'original-edit',
+        'E': 'original-unavailable:PHPhotosErrorDomain.3302',
+      };
+      await scan(problems.keys.toList());
+      for (final MapEntry(:key, :value) in problems.entries) {
+        await ledger.markHashing(_key(key));
+        await ledger.noteWaiting(_key(key), value);
+      }
+
+      final rows = (await readAt(at)).waiting;
+      final said = {for (final row in rows) row.id: (row.hold, row.detail)};
+
+      expect(said, {
+        'A|photo': (PhotosBackupHold.originalOffline, null),
+        'B|photo': (PhotosBackupHold.originalPhoneFull, null),
+        'C|photo': (
+          PhotosBackupHold.originalCloud,
+          'Error code: CloudPhotoLibraryErrorDomain.81',
+        ),
+        'D|photo': (PhotosBackupHold.originalEdit, null),
+        'E|photo': (
+          PhotosBackupHold.unreadableOriginal,
+          'Error code: PHPhotosErrorDomain.3302',
+        ),
+      });
+    });
+
+    test('an item backed up without its edit is counted and named', () async {
+      await scan(['A', 'B']);
+      for (final (id, originalOnly) in [('A', true), ('B', false)]) {
+        await ledger.markHashing(_key(id));
+        await ledger.recordHash(
+          _key(id),
+          blake3: 'a' * 64,
+          size: 1,
+          originalOnly: originalOnly,
+        );
+        await ledger.markLinking(_key(id));
+        await ledger.markDone(
+          _key(id),
+          fileId: 'stube:files:file:$id',
+          fileName: '$id.jpg',
+        );
+      }
+
+      final status = await readAt(at);
+
+      expect(status.withoutEditCount, 1);
+      expect(status.withoutEdit.single.id, 'A|photo');
+      expect(status.waiting, isEmpty);
+      expect(status.failed, isEmpty);
+    });
+
     test('Retry failed leaves the pause and every wait as they are', () async {
       await scan(['A', 'B']);
       await fail('B');

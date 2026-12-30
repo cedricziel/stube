@@ -1,15 +1,20 @@
-//! Collections that a person adds beside the ones that `stube_sdk::collections` makes, each
-//! with a name. This file does not say what a collection holds, so that a second module can
-//! take it over.
+//! Collections that a person adds beside the ones that [`Collections`](super::Collections)
+//! makes, each with a name. Only the person who adds one sees it, until they share it.
 //!
-//! The table has the columns of `stube_sdk::collections` and `added`, `name` and `deleted_at`,
-//! and those that the module needs beside them. The SDK gets a view of the rows that are not
-//! `added`.
-use std::{
-    sync::{Arc, OnceLock},
-    time::Duration as Lease,
-};
-use stube_sdk::{
+//! The table has the columns of [`collections`](super) and these, and those that the module
+//! needs beside them. [`Collections`](super::Collections) gets a view of the rows that are not
+//! `added`, and its unique key counts only those.
+//!
+//! ```sql
+//! added boolean NOT NULL DEFAULT false,
+//! name text, -- null: not added
+//! deleted_at timestamptz
+//! ```
+//!
+//! The module declares `Capability::Search`: what is in a deleted one leaves search with it.
+//! `account_id` is null in an added row whose owner deleted their account while others could
+//! see it.
+use crate::{
     AccountId, BoxFuture, Contributions, CoreProblem, GlobalId, HouseholdTx, ModuleCtx, Principal,
     Problem, TxScope,
     authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectRef, SubjectType, TupleKey, TupleWrite},
@@ -18,50 +23,60 @@ use stube_sdk::{
     jobs::{ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
     time::{Duration, OffsetDateTime},
 };
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration as Lease,
+};
 use uuid::Uuid;
 
 /// What a module calls the collections that people add.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Added {
-    pub(crate) module: &'static str,
-    /// The local name of the object type.
-    pub(crate) name: &'static str,
-    pub(crate) table: &'static str,
+pub struct Added {
+    module: &'static str,
+    name: &'static str,
+    table: &'static str,
 }
 
 /// How many one person can have. Deleted ones count until they are gone for good.
-pub(crate) const LIMIT: i64 = 20;
+pub const LIMIT: i64 = 20;
 /// How long a deleted one can come back, and one whose owner left waits for them.
 const KEPT_DAYS: i32 = 30;
 
 /// Columns that only the module knows, with their values.
-pub(crate) type Columns<'a> = &'a [(&'static str, &'a str)];
+pub type Columns<'a> = &'a [(&'static str, &'a str)];
 
 /// A collection that the caller may use.
 #[derive(Debug, Clone, sqlx::FromRow)]
-pub(crate) struct Row {
-    pub(crate) id: Uuid,
-    pub(crate) name: String,
+#[non_exhaustive]
+pub struct Row {
+    /// The local ID.
+    pub id: Uuid,
+    /// What its owner calls it.
+    pub name: String,
     /// Whose it is. None once their account is gone.
     #[sqlx(rename = "account_id")]
-    pub(crate) owner: Option<Uuid>,
-    pub(crate) deleted_at: Option<OffsetDateTime>,
+    pub owner: Option<Uuid>,
+    /// When its owner deleted it.
+    pub deleted_at: Option<OffsetDateTime>,
     /// Whether the caller can change what is in it now.
     #[sqlx(default)]
-    pub(crate) edits: bool,
+    pub edits: bool,
 }
 
 /// Who sees one now. A guest sees none, whatever names them.
 #[derive(Debug)]
-pub(crate) struct Audience {
+#[non_exhaustive]
+pub struct Audience {
     /// Everyone in the household except guests, also who joins later.
-    pub(crate) household: bool,
-    pub(crate) accounts: Vec<Uuid>,
+    pub household: bool,
+    /// The people themselves, the owner among them.
+    pub accounts: Vec<Uuid>,
 }
 
 impl Row {
     /// When a deleted one is gone for good.
-    pub(crate) fn kept_until(&self) -> Option<OffsetDateTime> {
+    #[must_use]
+    pub fn kept_until(&self) -> Option<OffsetDateTime> {
         let days = Duration::days(KEPT_DAYS.into());
         self.deleted_at.map(|deleted| deleted + days)
     }
@@ -86,8 +101,36 @@ fn account(principal: &Principal) -> Result<Uuid, Problem> {
 }
 
 impl Added {
+    /// Those of `module`, whose object type has the local name `name` and whose rows are in
+    /// `table`.
+    ///
+    /// # Panics
+    /// When `table` is not a plain lower-case name. In a constant, that stops the build.
+    #[must_use]
+    pub const fn new(module: &'static str, name: &'static str, table: &'static str) -> Self {
+        super::plain(table);
+        Self {
+            module,
+            name,
+            table,
+        }
+    }
+
+    /// The local name of the object type.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+
+    /// The object of one, for a check or a grant.
+    #[must_use]
+    pub fn object(self, id: Uuid) -> ObjectRef {
+        ObjectRef::new(format!("{}/{}", self.module, self.name), id)
+    }
+
     /// Managing the household gives no access to one, and a guest has none.
-    pub(crate) fn authz_type(self) -> AuthzTypeDef {
+    #[must_use]
+    pub fn authz_type(self) -> AuthzTypeDef {
         let people = [SubjectType::ACCOUNT, SubjectType::HOUSEHOLD_EDIT];
         AuthzTypeDef::new(self.name)
             .relation("owner", [SubjectType::ACCOUNT])
@@ -105,17 +148,17 @@ impl Added {
             .share_role("editor", "edit")
     }
 
-    pub(crate) fn object(self, id: Uuid) -> ObjectRef {
-        ObjectRef::new(format!("{}/{}", self.module, self.name), id)
-    }
-
     fn sql(self, statement: &str) -> AssertSqlSafe<String> {
         AssertSqlSafe(statement.replace("{table}", self.table))
     }
 
-    /// Every one of the household that is not deleted, whoever may see it, the oldest first.
-    /// Only for what asks about each of them, as [`Self::open`] and an export do.
-    pub(crate) async fn all(self, tx: &mut HouseholdTx) -> Result<Vec<Row>, Problem> {
+    /// Every one of the household that is not deleted, without any access check, the oldest
+    /// first. Only for a caller that checks each of them itself, as [`Self::open`] and an export
+    /// do. For what a person can use, call [`Self::open`].
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn all(self, tx: &mut HouseholdTx) -> Result<Vec<Row>, Problem> {
         sqlx::query_as(self.sql(
             "SELECT id,name,account_id,deleted_at FROM {table}
              WHERE household_id=$1 AND added AND deleted_at IS NULL ORDER BY id",
@@ -129,7 +172,10 @@ impl Added {
     /// Those that the caller can use, the oldest first. All other access goes through these.
     /// `reads` and `edits` are what the token may do. One that may not read finds only those
     /// that the caller can change, so that it does not learn of the others.
-    pub(crate) async fn open(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn open(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -156,7 +202,10 @@ impl Added {
     }
 
     /// Those that the caller deleted and can still bring back, the oldest first.
-    pub(crate) async fn deleted(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn deleted(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -226,7 +275,10 @@ impl Added {
     }
 
     /// Makes one that only the caller sees. The caller of this function refuses guests.
-    pub(crate) async fn create(
+    ///
+    /// # Errors
+    /// Refuses more than [`LIMIT`], and propagates database and authorization failures.
+    pub async fn create(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -266,7 +318,10 @@ impl Added {
     }
 
     /// Changes one that the caller owns, for everyone who sees it.
-    pub(crate) async fn change(
+    ///
+    /// # Errors
+    /// Refuses one that somebody else owns, and propagates database failures.
+    pub async fn change(
         self,
         tx: &mut HouseholdTx,
         principal: &Principal,
@@ -296,7 +351,10 @@ impl Added {
 
     /// Deletes one that the caller can see, and ends every share of it. It is unknown from
     /// then on, and everything in it is kept for its owner's change of mind.
-    pub(crate) async fn delete(
+    ///
+    /// # Errors
+    /// Refuses one that somebody else owns, and propagates database and authorization failures.
+    pub async fn delete(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -315,7 +373,10 @@ impl Added {
     /// Brings one back that the caller deleted, for them only. A share that was checked
     /// before the deletion can have been written after it, so shares end here again. Nobody
     /// finds anything in it before [`Added::found_again`].
-    pub(crate) async fn restore(
+    ///
+    /// # Errors
+    /// Finds none that is not deleted or not the caller's, and propagates database and authorization failures.
+    pub async fn restore(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -331,7 +392,10 @@ impl Added {
     }
 
     /// Lets search take in what is in a restored one. The module then tells it about all of it.
-    pub(crate) async fn found_again(
+    ///
+    /// # Errors
+    /// Propagates search failures.
+    pub async fn found_again(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -356,7 +420,10 @@ impl Added {
     /// Why this person may not become the owner of one that has none. Who can change it may.
     /// Who can only see it may when nobody can change it. It asks who that is now, and not
     /// what the caller was when the request began.
-    pub(crate) async fn take_over_refusal(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn take_over_refusal(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -375,7 +442,11 @@ impl Added {
     /// Makes the caller the owner of one that has none. Everyone else sees and changes what
     /// they did. A share that names the caller ends, because the owner needs none, and could
     /// otherwise be found among the people whose access they can end.
-    pub(crate) async fn take_over(
+    ///
+    /// # Errors
+    /// Refuses as [`Self::take_over_refusal`] does, one that has an owner, and more than
+    /// [`LIMIT`]. Propagates database and authorization failures.
+    pub async fn take_over(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -494,11 +565,14 @@ const REMOVED: &str = "dev.stube.core.membership.removed";
 const ACCOUNT_DELETED: &str = "dev.stube.core.account.deleted";
 
 /// What happens to them when people come and go. It follows the private ones of
-/// `stube_sdk::collections`, except that a guest cannot use what they added.
+/// [`Collections`](super::Collections), except that a guest cannot use what they added.
 impl Added {
     /// Those that this account owns and has not deleted, while it belongs to the household,
     /// also as a guest. For a job, which has no caller, such as an export.
-    pub(crate) async fn owned_by(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn owned_by(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -546,7 +620,10 @@ impl Added {
 
     /// Whether it is shared with everyone in the household except guests. That each of them
     /// has a share by name does not count: who joins later would not see it.
-    pub(crate) async fn seen_by_household(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn seen_by_household(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -559,7 +636,10 @@ impl Added {
     }
 
     /// Who sees it now.
-    pub(crate) async fn audience(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn audience(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -590,7 +670,10 @@ impl Added {
 
     /// Whether the export of its owner may hold it. A guest reads nothing that others can go
     /// on adding to. One that nobody else sees is only theirs.
-    pub(crate) async fn may_export(
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn may_export(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -690,13 +773,20 @@ impl Added {
 
     /// Brings everything in line with who belongs to the household, also when an event about
     /// it never came.
-    pub(crate) async fn tidy(self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn tidy(self, ctx: &ModuleCtx, scope: &TxScope) -> Result<(), Problem> {
         let mut tx = ctx.begin(scope).await?;
         self.tidy_in(ctx, &mut tx, scope).await?;
         tx.commit().await
     }
 
-    pub(crate) async fn tidy_in(
+    /// As [`Self::tidy`], in this transaction.
+    ///
+    /// # Errors
+    /// Propagates database and authorization failures.
+    pub async fn tidy_in(
         self,
         ctx: &ModuleCtx,
         tx: &mut HouseholdTx,
@@ -731,7 +821,7 @@ impl Added {
 
     /// Follows who belongs to the household, also while the module is off, and tidies up each
     /// day. `ctx` is set when the module starts and when its worker is ready.
-    pub(crate) fn contribute(self, c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
+    pub fn contribute(self, c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
         let name = format!("{}.{}", self.module, self.name);
         let owners = Arc::new(Owners(self, ctx));
         let types = [

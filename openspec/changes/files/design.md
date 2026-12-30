@@ -555,7 +555,7 @@ Brief decision 3 says an instance admin decides which households may use a mount
 
 Files uses them for two routes (REST only; mount administration is not an agent task, R43):
 
-- `GET /api/v1/admin/files/mounts`: every configured mount with `id`, `path` (instance admins may see host paths), `read_only`, `configured_households`, `admin_households`, `effective_households`, `state_at_startup` (`present` or `missing`).
+- `GET /api/v1/admin/files/mounts`: every configured mount with `id`, `path` (instance admins may see host paths), `read_only`, `configured_households`, `admin_households`, `effective_households`, `state_at_startup` (`present`, `missing` or `unreadable`).
 - `PUT /api/v1/admin/files/mounts/{id}/households {households: [uuid…] | ["*"]}`: replaces the admin list for one configured mount (404 for an unknown id). Effective households = configured ∪ admin list. Removing a household makes its attachment `unavailable` within five minutes (`files.mount-recover` re-reads the effective list), never deletes rows.
 
 Client-architecture's instance Admin app renders an "External storage" section from these routes; distribution may set `households` in the configuration as well.

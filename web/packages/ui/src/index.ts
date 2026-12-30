@@ -56,7 +56,7 @@ export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export { tooOldToRepeat, unanswered } from "./retry.ts";
 export { loadUiTexts, provideUiTexts, type UiTexts } from "./texts/index.ts";
 export { swatches } from "./types.ts";
-export { zoomedIn } from "./zoom.ts";
+export { aboveKeyboard } from "./keyboard.ts";
 export type {
   Swatch,
   BreadcrumbItem,

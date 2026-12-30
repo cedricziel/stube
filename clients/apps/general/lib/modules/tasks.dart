@@ -7,6 +7,7 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
 import 'module_status_page.dart';
+import 'task_lines.dart';
 
 /// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
@@ -74,6 +75,10 @@ class _TasksState extends State<_Tasks> {
   /// Servers with corrections say which lists can be deleted.
   bool get corrections => lists.any((list) => list.deletable != null);
   final label = TextEditingController();
+  final labelFocus = FocusNode();
+
+  /// Whether the field holds several pasted tasks, one on each line.
+  bool many = false;
   DateTime? due;
   String? loaded;
   bool stale = false;
@@ -123,11 +128,13 @@ class _TasksState extends State<_Tasks> {
     listName.dispose();
     taskName.dispose();
     label.dispose();
+    labelFocus.dispose();
     super.dispose();
   }
 
   void clearDraft() {
     weekly = false;
+    many = false;
     label.clear();
     due = null;
     assignee = null;
@@ -405,6 +412,7 @@ class _TasksState extends State<_Tasks> {
       }
       String? message;
       var conflicted = false;
+      final typing = add && labelFocus.hasFocus;
       try {
         final result = await send(
           '/api/tasks/v1/$path',
@@ -426,7 +434,8 @@ class _TasksState extends State<_Tasks> {
           setState(() => busy = false);
           return;
         }
-        if (e is StubeProblem && e.status == 404) {
+        // A server that does not know a path may answer 405.
+        if (e is StubeProblem && const {404, 405}.contains(e.status)) {
           message = gone ?? 'That task was already removed.';
           endTask();
           endEdit();
@@ -444,6 +453,12 @@ class _TasksState extends State<_Tasks> {
       }
       busy = false;
       await refresh(message: message);
+      // Ready for the next task, once the field takes text again.
+      if (typing && mounted && retry == null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) labelFocus.requestFocus();
+        });
+      }
       // A 409 can also mean the first write still holds the key.
       if (!conflicted || !mounted || retry == null || shopping == null) return;
       final nowItem = shopping!.where((row) => row.id == item?.id).firstOrNull;
@@ -622,6 +637,7 @@ class _TasksState extends State<_Tasks> {
           action(completeWord(row), () => complete(row)),
         if (corrections) ...[
           action('Edit', () => beginTask(row)),
+          if (canMove) action('Move to …', () => unawaited(moveTask(row))),
           action('Delete', () => deleteTask(row), destructive: true),
         ],
       ],
@@ -654,6 +670,90 @@ class _TasksState extends State<_Tasks> {
       item: row is ShoppingItem ? row : null,
       chore: row is WeeklyChore ? row : null,
       done: removed('Deleted “$name”.', 'Undo delete'),
+    );
+  }
+
+  /// Older servers cannot move a task, and send no kind.
+  bool get canMove =>
+      lists.length > 1 && lists.every((list) => list.kind != null);
+
+  /// Asks where a task goes, and once more when that changes who sees it.
+  Future<void> moveTask(Object row) async {
+    final form = task;
+    final due = taskDue?.toIso8601String().substring(0, 10);
+    if (form != null &&
+        (row is ShoppingItem
+            ? taskName.text != row.label
+            : row is WeeklyChore &&
+                  (taskName.text != row.title ||
+                      due != row.dueOn ||
+                      taskAssignee != row.assignee))) {
+      setState(() => notice = 'Save your changes before you move it.');
+      return;
+    }
+    final to = await showStubeChoiceSheet<_ListInfo, _ListInfo>(
+      context: context,
+      title: 'Move to …',
+      choices: [
+        ...lists.where(isOwn),
+        ...lists.where((row) => !isOwn(row)),
+      ].where((list) => list.id != selected).toList(),
+      labelOf: (list) => list.name,
+      row: (context, list) => ListTile(
+        leading: isOwn(list)
+            ? const StubeIcon('lock', semanticLabel: 'Only you')
+            : const StubeIcon('household', semanticLabel: 'Household'),
+        title: Text(list.name),
+        onTap: () => Navigator.pop(context, list),
+      ),
+    );
+    if (to == null || !mounted || task != form) return;
+    final name = row is ShoppingItem ? row.label : (row as WeeklyChore).title;
+    // The person of a weekly task has to be able to use the new list.
+    final becomesMine =
+        row is WeeklyChore &&
+        !mine &&
+        (row.assignee == null ||
+            isOwn(to) && row.assignee != widget.ctx.session.accountId);
+    if (isOwn(to) != mine || becomesMine) {
+      final agreed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Move “$name” to ${to.name}?'),
+          content: Text(
+            [
+              if (isOwn(to))
+                'Only you will see it. It disappears for the others.'
+              else if (mine)
+                'Everyone in this household except guests will see and can '
+                    'change it.',
+              if (becomesMine) 'It becomes your task.',
+            ].join(' '),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('Move to ${to.name}'),
+            ),
+          ],
+        ),
+      );
+      if (agreed != true || !mounted || task != form) return;
+    }
+    write(
+      '${taskPath(row)}/move',
+      {'list_id': to.id, 'revision': revisionOf(row)},
+      item: row is ShoppingItem ? row : null,
+      chore: row is WeeklyChore ? row : null,
+      gone: 'That task or list was removed.',
+      done: (_) {
+        endTask();
+        return 'Moved “$name” to ${to.name}.';
+      },
     );
   }
 
@@ -725,6 +825,19 @@ class _TasksState extends State<_Tasks> {
       list: row,
       keep: true,
       gone: 'That list was already removed.',
+    );
+  }
+
+  void addMany() {
+    final tasks = pastedTasks(label.text);
+    if (tasks.isEmpty || pastedRefusal(tasks) != null) return;
+    write(
+      'shopping/batch',
+      {'labels': tasks, 'list_id': ?selected},
+      add: true,
+      gone:
+          'Nothing was added. The list was removed, or this server needs an '
+          'update.',
     );
   }
 
@@ -908,6 +1021,11 @@ class _TasksState extends State<_Tasks> {
             onPressed: enabled ? () => deleteTask(task!) : null,
             child: const Text('Delete'),
           ),
+          if (canMove)
+            TextButton(
+              onPressed: enabled ? () => unawaited(moveTask(task!)) : null,
+              child: const Text('Move to …'),
+            ),
           TextButton(
             // Retry would still send what a closed form showed.
             onPressed: enabled
@@ -944,6 +1062,8 @@ class _TasksState extends State<_Tasks> {
     final undoable = undo?.list == selected ? undo : null;
     final chosen = lists.where((row) => row.id == selected).firstOrNull;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final lines = many ? pastedTasks(label.text) : const <String>[];
+    final refusal = pastedRefusal(lines);
     Widget more(Object row, String name) => IconButton(
       icon: const StubeIcon('more'),
       tooltip: 'Edit $name',
@@ -1052,20 +1172,46 @@ class _TasksState extends State<_Tasks> {
         ] else if (items != null) ...[
           TextField(
             controller: label,
+            focusNode: labelFocus,
             enabled: enabled,
-            decoration: const InputDecoration(labelText: 'Task'),
-          ),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ChoiceChip(
-              label: const Text('Repeat weekly'),
-              selected: weekly,
-              onSelected: enabled
-                  ? (value) => setState(() => weekly = value)
-                  : null,
+            minLines: many ? 4 : 1,
+            maxLines: many ? 8 : null,
+            // Several lines are allowed for pasting. Enter adds a single task.
+            keyboardType: many ? TextInputType.multiline : TextInputType.text,
+            textInputAction: many
+                ? TextInputAction.newline
+                : TextInputAction.done,
+            inputFormatters: [
+              if (!many && !originalApi) const PastedTasksFormatter(),
+            ],
+            decoration: InputDecoration(
+              labelText: many ? 'Tasks, one on each line' : 'Task',
+              errorText: refusal,
+              errorMaxLines: 3,
             ),
+            onChanged: (text) {
+              if (many || text.contains('\n')) {
+                setState(() {
+                  many = true;
+                  weekly = false;
+                });
+              }
+            },
+            onEditingComplete: many ? null : () {},
+            onSubmitted: many || !idle ? null : (_) => add(),
           ),
-          if (weekly) ...[
+          if (!many)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ChoiceChip(
+                label: const Text('Repeat weekly'),
+                selected: weekly,
+                onSelected: enabled
+                    ? (value) => setState(() => weekly = value)
+                    : null,
+              ),
+            ),
+          if (weekly && !many) ...[
             dateButton(
               'First due date',
               'Choose first due date',
@@ -1081,7 +1227,30 @@ class _TasksState extends State<_Tasks> {
               ),
           ],
           SizedBox(height: tokens.space2),
-          FilledButton(onPressed: idle ? add : null, child: const Text('Add')),
+          if (many)
+            Wrap(
+              spacing: tokens.space2,
+              alignment: WrapAlignment.end,
+              children: [
+                TextButton(
+                  onPressed: enabled ? () => setState(clearDraft) : null,
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: idle && lines.isNotEmpty && refusal == null
+                      ? addMany
+                      : null,
+                  child: Text(
+                    'Add ${lines.length} ${lines.length == 1 ? 'task' : 'tasks'}',
+                  ),
+                ),
+              ],
+            )
+          else
+            FilledButton(
+              onPressed: idle ? add : null,
+              child: const Text('Add'),
+            ),
           for (final item in items)
             if (!completed(item)) itemTile(item),
           for (final chore in chores)

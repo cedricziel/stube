@@ -249,6 +249,8 @@ export const en = {
     none: 'The server\'s settings file names no folders yet. The guide "Mounted folders" describes how to add one.',
     list: "Folders",
     missing: "This folder was not there when Stube started. Check its disk.",
+    unreadable:
+      "Stube could not read this folder when it started. Check its disk.",
     overlaps:
       "Stube does not open this folder, because it overlaps the one where Stube keeps its own data. Name another folder in the settings file, then restart Stube.",
     fixed: "Set in the settings file",
@@ -274,6 +276,7 @@ export const en = {
     restored:
       "The server was restored from a backup. Check that this is still the right folder. Nobody can use it until then.",
     missingNow: "This folder is not there now. Check its disk.",
+    unreadableNow: "Stube cannot read this folder now. Check its disk.",
     use: "Use this folder",
     useFolder: (folder: string) => `Use this folder: ${folder}`,
     more: (folder: string) => `More for ${folder}`,
@@ -294,6 +297,8 @@ export const en = {
     unused: "No household can use this folder yet.",
     used: (households: string) =>
       `May use it now: ${households}. They can then no longer use it in Files.`,
+    usedByAll:
+      "Every household may use it now. They can then no longer use it in Files.",
     addedAgain:
       "If you add the same folder again later, it counts as a new one. Households have to attach it again, and earlier shares and links do not come back.",
     remove: "Remove",

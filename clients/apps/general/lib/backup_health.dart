@@ -78,6 +78,22 @@ class _BackupHealthState extends State<BackupHealth> {
     }
   }
 
+  String _when(MaterialLocalizations locale, DateTime at) {
+    final local = at.toLocal();
+    return '${locale.formatCompactDate(local)} ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+  }
+
+  String _updateLine(HubTexts says, LastUpdate update, String when) =>
+      switch (update.outcome) {
+        UpdateOutcome.copied => says.lastUpdateCopied(when),
+        UpdateOutcome.noDestination => says.lastUpdateNoDestination(when),
+        UpdateOutcome.noStep => says.lastUpdateNoStep(when),
+        UpdateOutcome.withoutCopy => says.lastUpdateWithoutCopy(
+          when,
+          update.reason,
+        ),
+      };
+
   @override
   Widget build(BuildContext context) {
     final says = HubTexts.of(context);
@@ -90,33 +106,27 @@ class _BackupHealthState extends State<BackupHealth> {
     final report = _report;
     if (report == null) return const SizedBox.shrink();
     final backup = report.backup;
-    final last = backup?.lastSuccessAt?.toLocal();
+    final update = report.lastUpdate;
     final locale = MaterialLocalizations.of(context);
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final theme = Theme.of(context);
+    final tokens = theme.extension<StubeTokens>()!;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SizedBox(height: tokens.space4),
         Semantics(
           header: true,
-          child: Text(
-            says.backups,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
+          child: Text(says.backups, style: theme.textTheme.titleMedium),
         ),
         SizedBox(height: tokens.space2),
         if (backup == null) ...[
           Text(says.noBackup),
           Text(says.noBackupAdvice),
         ] else ...[
-          if (last == null)
+          if (backup.lastSuccessAt == null)
             Text(says.noGoodBackup)
           else
-            Text(
-              says.lastGoodBackup(
-                '${locale.formatCompactDate(last)} ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(last))}',
-              ),
-            ),
+            Text(says.lastGoodBackup(_when(locale, backup.lastSuccessAt!))),
           if (backup.lastOutcome != BackupOutcome.ok ||
               report.alert == BackupAlert.stopped)
             SizedBox(height: tokens.space2),
@@ -124,6 +134,15 @@ class _BackupHealthState extends State<BackupHealth> {
           if (backup.lastOutcome == BackupOutcome.full) Text(says.backupFull),
           if (backup.lastOutcome == BackupOutcome.failed)
             Text(says.backupFailed),
+        ],
+        if (update != null) ...[
+          SizedBox(height: tokens.space2),
+          Text(
+            _updateLine(says, update, _when(locale, update.at)),
+            style: update.outcome == UpdateOutcome.withoutCopy
+                ? TextStyle(color: theme.colorScheme.error)
+                : null,
+          ),
         ],
         Wrap(
           children: [

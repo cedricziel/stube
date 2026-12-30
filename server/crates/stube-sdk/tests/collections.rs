@@ -1,4 +1,5 @@
-//! One shared collection and a private one for each member, in a module that has nothing else.
+//! One shared collection, a private one for each member and those that people add, in a module
+//! that has nothing else.
 #![expect(
     clippy::unwrap_used,
     reason = "fixture failures abort the integration test"
@@ -11,18 +12,23 @@ use stube_db::{
     testing::TestDb,
 };
 use stube_sdk::{
-    AccountId, Capability, HouseholdId, Manifest, Migration, ModuleCtx, Principal, PrincipalKind,
-    SharedMetrics, TxScope,
-    authz::{Authz, ObjectRef},
-    collections::{Collections, Opened},
+    AccountId, Capability, HouseholdId, HouseholdTx, Manifest, Migration, ModuleCtx, Principal,
+    PrincipalKind, Problem, SharedMetrics, TxScope,
+    authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite},
+    collections::{
+        Collections, Opened,
+        added::{Added, LIMIT, Row},
+    },
     ctx::{ModuleCtxBuilder, ModuleMetrics},
     db::sqlx,
     principal::{Jti, Role, Scopes},
+    search::Search,
 };
-use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
 use uuid::Uuid;
 
 const SHELVES: Collections = Collections::new("books", "shelf", "shelves");
+const BOXES: Added = Added::new("books", "box", "boxes");
 
 const MIGRATIONS: &[Migration] = &[Migration {
     version: 1,
@@ -31,7 +37,12 @@ const MIGRATIONS: &[Migration] = &[Migration {
               household_id uuid NOT NULL, id uuid NOT NULL, account_id uuid, left_at timestamptz,
               PRIMARY KEY (household_id, id),
               UNIQUE NULLS NOT DISTINCT (household_id, account_id));
-          SELECT core.enable_tenant_isolation('shelves');",
+          CREATE TABLE boxes (
+              household_id uuid NOT NULL, id uuid NOT NULL, account_id uuid, left_at timestamptz,
+              added boolean NOT NULL, name text, deleted_at timestamptz,
+              PRIMARY KEY (household_id, id));
+          SELECT core.enable_tenant_isolation('shelves');
+          SELECT core.enable_tenant_isolation('boxes');",
 }];
 
 async fn setup() -> (TestDb, ModuleCtx, HouseholdId) {
@@ -43,15 +54,15 @@ async fn setup() -> (TestDb, ModuleCtx, HouseholdId) {
         MigrationSource::module("books", MIGRATIONS),
     ];
     migrate(db.db(), &sources).await.unwrap();
-    let shelf = SHELVES.authz_type();
+    let (shelf, added) = (SHELVES.authz_type(), BOXES.authz_type());
     let core = stube_authz::builtins::builtins();
     let types = core.iter().map(|def| ("core", def));
-    let types = types.chain([("books", &shelf)]);
+    let types = types.chain([("books", &shelf), ("books", &added)]);
     let engine =
         stube_authz::engine::Engine::new(Arc::new(stube_authz::schema::compile(types).unwrap()));
     let manifest = Manifest::new("books", "1.0.0")
         .contract("^1.27")
-        .capabilities(&[Capability::Db, Capability::Authz]);
+        .capabilities(&[Capability::Db, Capability::Authz, Capability::Search]);
     let metrics = ModuleMetrics::new("books", Arc::new(SharedMetrics::default()));
     let ctx = ModuleCtxBuilder::new(&manifest, ().into(), metrics)
         .tx_source(Arc::new(
@@ -61,6 +72,7 @@ async fn setup() -> (TestDb, ModuleCtx, HouseholdId) {
             Capability::Authz,
             Arc::new(stube_authz::ModuleAuthz::new(Arc::new(engine), "books")),
         )
+        .service::<dyn Search>(Capability::Search, Arc::new(NoSearch))
         .sealer(Arc::new(NoSealer))
         .household_modules(Arc::new(AllModulesOn))
         .cursors(Arc::new(NoCursors))
@@ -216,4 +228,158 @@ async fn private_only_makes_no_shared_collection() {
         .unwrap();
     assert_eq!(made.len(), 2);
     assert!(made.iter().all(Option::is_some));
+}
+
+async fn begin(ctx: &ModuleCtx, who: &Principal) -> HouseholdTx {
+    let scope = TxScope::from_principal(who).unwrap();
+    ctx.begin(&scope).await.unwrap()
+}
+
+async fn add(ctx: &ModuleCtx, who: &Principal, name: &str) -> Result<Row, Problem> {
+    let mut tx = begin(ctx, who).await;
+    let made = BOXES.create(ctx, &mut tx, who, name, &[]).await?;
+    tx.commit().await?;
+    Ok(made)
+}
+
+/// What a token may do.
+const READ: (bool, bool) = (true, false);
+const EDIT: (bool, bool) = (false, true);
+
+/// The names of those that this person can use.
+async fn boxes(ctx: &ModuleCtx, who: &Principal, token: (bool, bool)) -> Vec<String> {
+    let mut tx = begin(ctx, who).await;
+    let rows = BOXES.open(ctx, &mut tx, who, token).await.unwrap();
+    rows.into_iter().map(|row| row.name).collect()
+}
+
+#[tokio::test]
+async fn someone_else_never_opens_an_added_collection() {
+    let (db, ctx, home) = setup().await;
+    let anna = person(&db, home, Role::Member).await;
+    let made = add(&ctx, &anna, "Attic").await.unwrap();
+    let gone = add(&ctx, &anna, "Cellar").await.unwrap();
+    let mut tx = begin(&ctx, &anna).await;
+    let deleted = BOXES.delete(&ctx, &mut tx, &anna, gone.id).await;
+    deleted.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(boxes(&ctx, &anna, EDIT).await, ["Attic"]);
+    for role in [Role::Owner, Role::Admin, Role::Member, Role::Guest] {
+        let other = person(&db, home, role).await;
+        for token in [READ, EDIT, (true, true)] {
+            assert_eq!(boxes(&ctx, &other, token).await, [""; 0]);
+        }
+        let mut tx = begin(&ctx, &other).await;
+        let theirs = BOXES.deleted(&ctx, &mut tx, &other).await.unwrap();
+        assert!(theirs.is_empty());
+        let account = other.account_id().unwrap();
+        let theirs = BOXES.owned_by(&ctx, &mut tx, account).await.unwrap();
+        assert!(theirs.is_empty());
+        let name = Some("Mine");
+        let changed = BOXES.change(&mut tx, &other, made.id, name, &[]).await;
+        assert_eq!(changed.unwrap_err().status().as_u16(), 403);
+        let deleted = BOXES.delete(&ctx, &mut tx, &other, made.id).await;
+        assert_eq!(deleted.unwrap_err().status().as_u16(), 403);
+        let restored = BOXES.restore(&ctx, &mut tx, &other, gone.id).await;
+        assert_eq!(restored.unwrap_err().status().as_u16(), 404);
+        let taken = BOXES.take_over(&ctx, &mut tx, &other, made.id).await;
+        assert_eq!(taken.unwrap_err().status().as_u16(), 404);
+    }
+    assert_eq!(boxes(&ctx, &anna, EDIT).await, ["Attic"]);
+}
+
+#[tokio::test]
+async fn who_can_only_see_one_changes_nothing_and_loses_it_when_it_is_deleted() {
+    let (db, ctx, home) = setup().await;
+    let anna = person(&db, home, Role::Member).await;
+    let bert = person(&db, home, Role::Member).await;
+    let guest = person(&db, home, Role::Guest).await;
+    let made = add(&ctx, &anna, "Attic").await.unwrap();
+    let mut tx = begin(&ctx, &anna).await;
+    let sees = [&bert, &guest].map(|who| {
+        let who = SubjectRef::new("core/account", who.account_id().unwrap().uuid());
+        TupleWrite::permanent(TupleKey::new(BOXES.object(made.id), "viewer", who))
+    });
+    let authz = ctx.authz().unwrap();
+    authz.write(&mut tx, &anna, &sees, &[]).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(boxes(&ctx, &bert, READ).await, ["Attic"]);
+    assert_eq!(boxes(&ctx, &bert, EDIT).await, [""; 0]);
+    assert_eq!(boxes(&ctx, &guest, READ).await, [""; 0]);
+    let mut tx = begin(&ctx, &bert).await;
+    let changed = BOXES.change(&mut tx, &bert, made.id, Some("Mine"), &[]);
+    assert_eq!(changed.await.unwrap_err().status().as_u16(), 403);
+    let deleted = BOXES.delete(&ctx, &mut tx, &bert, made.id).await;
+    assert_eq!(deleted.unwrap_err().status().as_u16(), 403);
+    drop(tx);
+
+    let mut tx = begin(&ctx, &anna).await;
+    let deleted = BOXES.delete(&ctx, &mut tx, &anna, made.id).await;
+    deleted.unwrap();
+    let restored = BOXES.restore(&ctx, &mut tx, &anna, made.id).await;
+    restored.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(boxes(&ctx, &anna, EDIT).await, ["Attic"]);
+    assert_eq!(boxes(&ctx, &bert, READ).await, [""; 0]);
+}
+
+#[tokio::test]
+async fn limit_counts_deleted_ones() {
+    let (db, ctx, home) = setup().await;
+    let anna = person(&db, home, Role::Member).await;
+    let first = add(&ctx, &anna, "Attic").await.unwrap();
+    let mut tx = begin(&ctx, &anna).await;
+    let deleted = BOXES.delete(&ctx, &mut tx, &anna, first.id).await;
+    deleted.unwrap();
+    tx.commit().await.unwrap();
+    for _ in 1..LIMIT {
+        add(&ctx, &anna, "Attic").await.unwrap();
+    }
+    let refused = add(&ctx, &anna, "Attic").await.unwrap_err();
+    assert_eq!(refused.status().as_u16(), 507);
+    // Everyone has a limit of their own.
+    let bert = person(&db, home, Role::Member).await;
+    add(&ctx, &bert, "Attic").await.unwrap();
+}
+
+/// Moves the day when their owner left into the past.
+async fn left(ctx: &ModuleCtx, scope: &TxScope, days: i32) {
+    let mut tx = ctx.begin(scope).await.unwrap();
+    sqlx::query("UPDATE boxes SET left_at=now()-make_interval(days=>$1) WHERE left_at IS NOT NULL")
+        .bind(days)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    BOXES.tidy(ctx, scope).await.unwrap();
+}
+
+#[tokio::test]
+async fn leaver_loses_what_only_they_saw_after_30_days() {
+    let (db, ctx, home) = setup().await;
+    let scope = TxScope::for_job(home, "books.box");
+    let anna = person(&db, home, Role::Member).await;
+    let bert = person(&db, home, Role::Member).await;
+    add(&ctx, &anna, "Attic").await.unwrap();
+    add(&ctx, &bert, "Cellar").await.unwrap();
+    let mut tx = db.db().instance_tx().await.unwrap();
+    sqlx::query("DELETE FROM core.memberships WHERE household_id=$1 AND account_id=$2")
+        .bind(home)
+        .bind(anna.account_id().unwrap())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    BOXES.tidy(&ctx, &scope).await.unwrap();
+    assert_eq!(boxes(&ctx, &anna, READ).await, [""; 0]);
+    for (days, names) in [(29, vec!["Attic", "Cellar"]), (31, vec!["Cellar"])] {
+        left(&ctx, &scope, days).await;
+        let mut tx = ctx.begin(&scope).await.unwrap();
+        let kept: Vec<String> = sqlx::query_scalar("SELECT name FROM boxes ORDER BY name")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(kept, names, "after {days} days");
+    }
+    assert_eq!(boxes(&ctx, &bert, EDIT).await, ["Cellar"]);
 }

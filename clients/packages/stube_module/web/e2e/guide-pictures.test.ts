@@ -532,6 +532,40 @@ describe("the screens the guides show", () => {
     }
   });
 
+  it("household-tasks.md: a pasted shopping list", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
+    try {
+      await page.getByRole("button", { name: "Shopping" }).click();
+      const field = page.getByRole("textbox", { name: "Task" });
+      await field.click();
+      await field.evaluate((input) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/plain", "- Milk\n- Bread\n- Apples\n- Coffee\n- Washing powder");
+        input.dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      });
+      await page.getByRole("button", { name: "Add 5 tasks" }).waitFor();
+      await save(page, "tasks/paste.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("household-tasks.md: moving a task into Private", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
+    try {
+      await page.getByRole("button", { name: "Summer trip" }).click();
+      await page.getByRole("button", { name: "Edit Water the plants" }).click();
+      await page.getByRole("button", { name: "Move to …" }).click();
+      await page.getByRole("menuitem", { name: "Private" }).click();
+      await page.getByRole("dialog").getByText("Only you will see it.").waitFor();
+      await save(page, "tasks/move.png");
+    } finally {
+      await close();
+    }
+  });
+
   it("household-tasks.md: the list picker on a phone", async () => {
     const { page, close } = await openModule(tasksApp.page, tasks, PHONE);
     try {

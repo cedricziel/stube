@@ -179,8 +179,9 @@ General’s verified Files window SHALL accept a single Nextcloud folder ZIP via
 
 #### Scenario: Invalid archive or denied picker
 
-- **WHEN** selection is cancelled, local access is denied or the ZIP contains an unsafe path, multiple roots, unsupported entries, corrupt bytes or exceeds a limit
-- **THEN** the app sends no source data and offers another selection without opening a browser
+- **WHEN** selection is cancelled, local access is denied or the ZIP contains an unsafe or ambiguous path, a link, multiple roots, encryption, corrupt bytes or exceeds a size or item limit
+- **THEN** the app sends no source data, creates nothing and offers another selection without opening a browser
+- **AND** when a ZIP is refused, the app names the applicable limit or problem in plain words, never shows a raw parser error and offers a next step for making or choosing another ZIP
 
 #### Scenario: Access revoked during the trial
 

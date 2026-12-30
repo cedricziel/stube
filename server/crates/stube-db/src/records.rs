@@ -1,4 +1,5 @@
 //! Household transactions for the Records service, bound at registration.
+mod query;
 mod rows;
 mod schema;
 use crate::{Db, DbError, ModuleTxSource};
@@ -6,12 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::records::{Collection, Field, Grant, Records, Role, SchemaChange};
-use stube_sdk::records::{Deleted, Row, Value};
+use stube_sdk::records::{Deleted, Page, Query, Row, Value};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdTx, IdempotencyCompletion, Principal, Problem,
     StoredResponse, TxScope, TxSource,
 };
-use stube_sdk::{Changes, events::Events};
+use stube_sdk::{Changes, Cursors, events::Events};
 use uuid::Uuid;
 
 /// One module's Records provider. Never accepts a namespace from the caller.
@@ -21,6 +22,7 @@ pub struct RecordStore {
     authz: Arc<dyn Authz>,
     changes: Arc<dyn Changes>,
     events: Arc<dyn Events>,
+    cursors: Arc<dyn Cursors>,
 }
 
 impl std::fmt::Debug for RecordStore {
@@ -42,12 +44,14 @@ impl RecordStore {
         authz: Arc<dyn Authz>,
         changes: Arc<dyn Changes>,
         events: Arc<dyn Events>,
+        cursors: Arc<dyn Cursors>,
     ) -> Result<Self, DbError> {
         Ok(Self {
             module,
             authz,
             changes,
             events,
+            cursors,
             source: ModuleTxSource::new(db, module)?,
         })
     }
@@ -185,6 +189,14 @@ fn owner(collection: &Collection) -> Result<(), Problem> {
 }
 
 impl Records for RecordStore {
+    fn query<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+        query: Query,
+    ) -> BoxFuture<'a, Result<Page, Problem>> {
+        Box::pin(self.page(actor, id, query))
+    }
     fn insert<'a>(
         &'a self,
         actor: &'a Principal,

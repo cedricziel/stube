@@ -79,7 +79,7 @@ test("a right click on a task opens its actions", async () => {
   const { view, writes } = await start();
   await rightClick(view.getByText("Milk"));
   expect(named()).toBe("Actions for Milk");
-  expect(offered()).toEqual(["Complete", "Edit", "Delete"]);
+  expect(offered()).toEqual(["Complete", "Edit", "Move to Trip", "Delete"]);
   expect((await axe.run(view.container)).violations).toEqual([]);
   await choose("Complete");
   await waitFor(() => {
@@ -110,7 +110,7 @@ test("the menu key opens the actions and Escape goes back", async () => {
 test("press and hold opens the actions", async () => {
   const { view } = await start();
   await pressAndHold(view.getByText("Milk"));
-  expect(offered()).toEqual(["Complete", "Edit", "Delete"]);
+  expect(offered()).toEqual(["Complete", "Edit", "Move to Trip", "Delete"]);
 });
 
 test("deletes a task from its menu and offers undo", async () => {
@@ -122,6 +122,49 @@ test("deletes a task from its menu and offers undo", async () => {
   await waitFor(() => {
     expect(document.activeElement?.textContent.trim()).toBe("Undo delete");
   });
+});
+
+test("moves a task to another list from its menu", async () => {
+  const { view, writes } = await start();
+  await rightClick(view.getByText("Milk"));
+  await choose("Move to Trip");
+  await view.findByText("Moved “Milk” to Trip.");
+  expect(writes).toEqual(["POST /shopping/milk/move"]);
+});
+
+test("with many other lists, one line opens the choice of a list", async () => {
+  const names = ["Garden", "Party", "Pharmacy", "School", "Work"];
+  const { view, writes } = await start(
+    names.map((name) => ({ id: name.toLowerCase(), name, legacy: null, revision: 1, deletable: true })),
+  );
+  await rightClick(view.getByText("Milk"));
+  expect(offered()).toEqual(["Complete", "Edit", "Move to …", "Delete"]);
+  await choose("Move to …");
+  expect(named()).toBe("Move Milk to");
+  expect(offered()).toEqual(["Trip", ...names]);
+  expect(document.activeElement?.textContent.trim()).toBe("Trip");
+  expect((await axe.run(view.container)).violations).toEqual([]);
+  await choose("Party");
+  await view.findByText("Moved “Milk” to Party.");
+  expect(writes).toEqual(["POST /shopping/milk/move"]);
+});
+
+test("Escape in the choice of a list moves nothing", async () => {
+  const names = ["Garden", "Party", "Pharmacy", "School", "Work"];
+  const { view, writes } = await start(
+    names.map((name) => ({ id: name, name, legacy: null, revision: 1, deletable: true })),
+  );
+  const edit = view.getByRole("button", { name: "Edit Milk" });
+  edit.focus();
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  await choose("Move to …");
+  await userEvent.keyboard("{Escape}");
+  expect(menu()).toBeNull();
+  expect(document.activeElement).toBe(edit);
+  // The next menu starts with the actions again.
+  await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+  expect(offered()).toEqual(["Complete", "Edit", "Move to …", "Delete"]);
+  expect(writes).toEqual([]);
 });
 
 test("the row that is being edited keeps the menu of the system", async () => {

@@ -203,7 +203,7 @@ class _Body extends StatelessWidget {
     required IconData icon,
     required Color color,
     required int count,
-    required List<(String, String, String?)> rows,
+    required List<(String, String, String?, String?)> rows,
     required String moreKey,
     String? note,
   }) {
@@ -212,7 +212,7 @@ class _Body extends StatelessWidget {
     final shown = rows.take(photosBackupListLimit).toList();
     return <Widget>[
       _SectionHeader(title: title),
-      if (note != null) Text(note, style: style.bodyMedium),
+      if (note != null) Text(note, style: style.bodyLarge),
       SizedBox(height: tokens.space2),
       Card.filled(
         color: Theme.of(context).colorScheme.surfaceContainerLowest,
@@ -220,12 +220,29 @@ class _Body extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            for (final (key, name, about) in shown)
+            for (final (key, name, about, small) in shown)
               ListTile(
                 key: ValueKey('photos-backup-$key'),
                 leading: ExcludeSemantics(child: Icon(icon, color: color)),
-                title: Text(name),
-                subtitle: about == null ? null : Text(about),
+                title: Text(name, style: style.titleMedium),
+                subtitle: about == null && small == null
+                    ? null
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          if (about != null)
+                            Text(
+                              about,
+                              style: style.bodyLarge?.copyWith(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            ),
+                          if (small != null)
+                            Text(small, style: style.bodySmall),
+                        ],
+                      ),
               ),
             if (count > shown.length)
               ListTile(
@@ -298,9 +315,29 @@ class _Body extends StatelessWidget {
                       count: status.failedCount,
                       rows: [
                         for (final item in status.failed)
-                          ('failed-${item.id}', item.name, item.reason),
+                          ('failed-${item.id}', item.name, item.reason, null),
                       ],
                       moreKey: 'failed',
+                    ),
+                  if (status.withoutEditCount > 0)
+                    ..._group(
+                      context,
+                      title: status.withoutEditCount == 1
+                          ? '1 item is backed up without your edit'
+                          : '${status.withoutEditCount} items are backed up '
+                                'without your edits',
+                      note:
+                          '${status.withoutEditCount == 1 ? 'The original is' : 'The originals are'} '
+                          'backed up. Edits or slow motion made on this '
+                          '${deviceWord()} are not included yet.',
+                      icon: Icons.info_outline,
+                      color: scheme.onSurfaceVariant,
+                      count: status.withoutEditCount,
+                      rows: [
+                        for (final item in status.withoutEdit)
+                          ('original-${item.id}', item.name, null, null),
+                      ],
+                      moreKey: 'without-edit',
                     ),
                   if (status.tooLargeCount > 0)
                     ..._group(
@@ -315,7 +352,7 @@ class _Body extends StatelessWidget {
                       count: status.tooLargeCount,
                       rows: [
                         for (final item in status.tooLarge)
-                          ('waiting-${item.id}', item.name, item.detail),
+                          ('waiting-${item.id}', item.name, item.detail, null),
                       ],
                       moreKey: 'too-large',
                     ),
@@ -337,6 +374,7 @@ class _Body extends StatelessWidget {
                             _onlyUnconfirmed(status) || _saidAbove(item)
                                 ? null
                                 : _about(context, item),
+                            item.detail,
                           ),
                       ],
                       moreKey: 'waiting',
@@ -397,6 +435,8 @@ class _Headline extends StatelessWidget {
     // What the last backup took is not known to be what is chosen now, so nothing is said of
     // it until the count is in.
     if (counting) return _checking;
+    // An item without its edit: nothing is left to send, and "all" would claim too much.
+    if (status.withoutEditCount > 0 && notRecorded == 0) return _backedUp;
     if (selection != null && !selection!.known) return nothing;
     final unrecorded = notRecorded;
     if (unrecorded == null) return nothing;
@@ -441,6 +481,7 @@ class _Headline extends StatelessWidget {
     final allBackedUp =
         status.phase == PhotosBackupPhase.idle &&
         status.isAllConfirmed &&
+        status.withoutEditCount == 0 &&
         !counting &&
         notRecorded == 0 &&
         selection == null &&
@@ -1062,7 +1103,7 @@ class _SectionHeader extends StatelessWidget {
       padding: EdgeInsets.only(top: tokens.space4),
       child: Semantics(
         header: true,
-        child: Text(title, style: Theme.of(context).textTheme.titleSmall),
+        child: Text(title, style: Theme.of(context).textTheme.titleMedium),
       ),
     );
   }

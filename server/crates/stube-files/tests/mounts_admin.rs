@@ -16,6 +16,7 @@ use common::{
 use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
+use stube_files::config::Presence;
 use stube_sdk::{HouseholdId, ModuleCtx, Principal};
 use tempfile::TempDir;
 use time::OffsetDateTime;
@@ -497,6 +498,16 @@ async fn state_at_startup_keeps_what_startup_saw() {
     };
     assert_eq!(entry("gone")["state_at_startup"], "missing", "{body}");
     assert_eq!(entry("media")["state_at_startup"], "present", "{body}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disk_that_gave_no_answer_at_startup_says_so() {
+    let world = World::new(&[]).await;
+    let silent = [(world.path.clone(), Presence::Unreadable)];
+
+    stube_files::mounts::record_presence(silent.into());
+
+    assert_eq!(world.media().await["state_at_startup"], "unreadable");
 }
 
 #[tokio::test(flavor = "multi_thread")]

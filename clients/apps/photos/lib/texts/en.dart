@@ -168,12 +168,6 @@ class EnglishPhotosTexts extends PhotosTexts {
       'Open $who${email == null ? '' : ' ($email)'} (already signed in on $server)';
   @override
   String get signOutQuestion => 'Sign out of Stube Photos?';
-  @override
-  String get signOutMeaning =>
-      'Stube Photos signs this $_device out and asks Stube to end its session, if Stube can be reached. It removes the sign-in and the copies kept for viewing from this $_device. Your backup history stays, so signing in again won’t send the same photos and videos again.';
-  @override
-  String get signOutStopsImports =>
-      'Anything you shared to Stube Photos that is still being added stops. The originals stay where they are, and files already added stay in your library.';
 
   @override
   String get settings => 'Settings';
@@ -204,12 +198,6 @@ class EnglishPhotosTexts extends PhotosTexts {
 
   @override
   String get about => 'About';
-
-  @override
-  String get licences => 'Licences';
-
-  @override
-  String get licencesValue => 'Open source software and fonts';
 
   @override
   String get server => 'Server';
@@ -258,4 +246,21 @@ class EnglishPhotosTexts extends PhotosTexts {
 
   @override
   String dateAt(String date, String time) => '$date at $time';
+
+  @override
+  String get signOutStopsBackup =>
+      'Nothing is backed up while you’re signed out.';
+
+  @override
+  String get signOutKeeps =>
+      'Photos already in Stube stay there. If you sign in again, they aren’t sent twice.';
+
+  @override
+  String get signOutStopsShares =>
+      'Shared items still being added stop, and you’d need to share them again. The originals stay where they are.';
+
+  @override
+  String signOutWaiting(int count) => count == 1
+      ? '1 item isn’t backed up yet. Signing out doesn’t delete it, and nothing is backed up while you’re signed out.'
+      : '$count items aren’t backed up yet. Signing out doesn’t delete them, and nothing is backed up while you’re signed out.';
 }

@@ -167,6 +167,39 @@ enum PhotosBackupHold {
     needsPerson: true,
   ),
 
+  /// One item needs iCloud and there was no network.
+  originalOffline(
+    'original-offline',
+    'It has to come from iCloud, and there was no connection. Connect to '
+        'Wi-Fi, then press “Back up now”.',
+    needsPerson: true,
+  ),
+
+  /// The phone had no room to prepare one item.
+  originalPhoneFull(
+    'original-phone-full',
+    'Your {device} is too full to prepare it. Free up space, then press '
+        '“Back up now”.',
+    needsPerson: true,
+  ),
+
+  /// iCloud did not deliver one item.
+  originalCloud(
+    'original-icloud',
+    'iCloud did not deliver it. Open it in Photos and wait until it has '
+        'loaded, then press “Back up now”.',
+    needsPerson: true,
+  ),
+
+  /// The edited version of one item was not handed out.
+  originalEdit(
+    'original-edit',
+    'Its edited version could not be read. Check your internet connection, or '
+        'open it in Photos and wait until it has loaded. Then press '
+        '“Back up now”.',
+    needsPerson: true,
+  ),
+
   /// One item of a shared album could not be read; it is tried again after a wait.
   unreadableShared(
     'unreadable-shared',
@@ -493,6 +526,8 @@ final class PhotosBackupStatus {
     this.failed = const [],
     this.tooLargeCount = 0,
     this.tooLarge = const [],
+    this.withoutEditCount = 0,
+    this.withoutEdit = const [],
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
@@ -550,6 +585,12 @@ final class PhotosBackupStatus {
   /// The failed items the caller lists.
   final List<PhotosBackupFailedItem> failed;
 
+  /// Items whose original is backed up while the edit made on the phone is not.
+  final int withoutEditCount;
+
+  /// The newest of them.
+  final List<({String id, String name})> withoutEdit;
+
   /// Items the server refused as too large. No retry sends them; they are among
   /// [waitingCount].
   final int tooLargeCount;
@@ -588,6 +629,8 @@ final class PhotosBackupStatus {
     failedCount: failedCount,
     waiting: waiting,
     failed: failed,
+    withoutEditCount: withoutEditCount,
+    withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
     retryingFailed: retrying,
@@ -619,6 +662,8 @@ final class PhotosBackupStatus {
     failedCount: failedCount,
     waiting: waiting ?? this.waiting,
     failed: failed,
+    withoutEditCount: withoutEditCount,
+    withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
     retryingFailed: retryingFailed,

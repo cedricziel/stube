@@ -6,6 +6,30 @@ Defines the Photos app's onboarding and the photo library experience in the `stu
 
 ## ADDED Requirements
 
+### Requirement: The sign-out question says what happens to waiting photos
+
+Before Photos signs out it SHALL say, in at most three short paragraphs and in the account's language: what has not been backed up and that backup stops, what stays in Stube, and that shared items still being added stop. It SHALL NOT claim a count it cannot read, and SHALL say the shared paragraph whenever it cannot tell.
+
+#### Scenario: Items wait
+
+- **WHEN** 12 items are not backed up and a person chooses Sign out
+- **THEN** the question says signing out does not delete them and nothing is backed up while signed out
+
+#### Scenario: Nothing waits
+
+- **WHEN** backup is set up and everything is backed up
+- **THEN** the question says nothing is backed up while signed out
+
+#### Scenario: No backup is set up
+
+- **WHEN** no backup is set up
+- **THEN** the question says nothing about backup
+
+#### Scenario: The count cannot be read
+
+- **WHEN** the backup's record cannot be read
+- **THEN** the question says nothing is backed up while signed out and names no number
+
 ### Requirement: Photos has a Settings page
 
 The avatar SHALL open a full "Settings" page: name and server name, then Backup (Photo backup with its state in one line, Shared photos, Remove unfinished imports), Account (a "Switch to" row per other saved account), About (Licences, Server, Version) and Sign out last on its own. A row or group with nothing to offer SHALL be left out. Back from a page a row opened SHALL return to Settings. Its words SHALL be in the account's language.

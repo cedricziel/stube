@@ -24,7 +24,9 @@ use http::{Method, StatusCode};
 use serde_json::{Value, json};
 use stube_db::testing::TestDb;
 use stube_files::copy::{self, CopyPayload};
+use stube_files::mounts;
 use stube_files::purge::{self, PurgeRequest};
+use stube_files::spaces;
 use stube_files::subtree::{self, SyncRequest};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{BlobHash, HouseholdId, ModuleCtx, Principal};
@@ -264,6 +266,9 @@ async fn a_move_takes_folders_first() {
     assert_eq!(world.beside(moved).await, StatusCode::OK);
 }
 
+/// What a write takes when it changes permissions.
+const PERMISSIONS: &str = "SELECT FROM core.authz_revisions FOR UPDATE";
+
 /// Files whose contents another write wants too.
 struct Contents {
     db: TestDb,
@@ -326,6 +331,24 @@ impl Contents {
         uuid_of(&self.send(Method::POST, "files", body).await)
     }
 
+    /// A shared space and its root folder.
+    async fn shared_space(&self) -> (Uuid, Uuid) {
+        let body = json!({"name": "Family", "audience": "members", "role": "editor"});
+        let space = self.send(Method::POST, "spaces", body).await;
+        let root = space["root"].as_str().unwrap().rsplit(':').next().unwrap();
+        (
+            space["id"]
+                .as_str()
+                .unwrap()
+                .rsplit(':')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap(),
+            root.parse().unwrap(),
+        )
+    }
+
     async fn save(&self, file: Uuid, text: &str) {
         let hash = self
             .storage
@@ -355,6 +378,64 @@ impl Contents {
         )
         .await;
         assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+
+    /// Copies `folder`, which is too large for one request, and answers the job for the rest.
+    async fn queued_copy(&self, folder: Uuid) -> (TxScope, CopyPayload) {
+        self.copy(folder).await;
+        let queued = self.jobs.of_kind("files.copy-tree");
+        let payload = serde_json::from_str(&queued[0].payload).unwrap();
+        let scope = TxScope::for_job(self.household, "files.copy-tree");
+        (scope, payload)
+    }
+
+    /// Puts more folders into "Trip" than one step copies. The API takes only IDs of version 7.
+    async fn fill_trip(&self) {
+        self.execute(
+            "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
+               'id', overlay(gen_random_uuid()::text PLACING '7' FROM 15 FOR 1), 'parent_id', n.id, 'name', 'Day ' || g, \
+               'name_key', 'day ' || g))).* \
+             FROM m_files.nodes n, generate_series(1, 500) g WHERE n.name = 'Trip'",
+        )
+        .await;
+        self.execute(
+            "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
+               'id', gen_random_uuid(), 'object_id', day.id, 'subject_id', day.parent_id))).* \
+             FROM core.authz_tuples t \
+             JOIN m_files.nodes trip ON trip.id = t.object_id AND trip.name = 'Trip' \
+             JOIN m_files.nodes day ON day.parent_id = trip.id AND day.name LIKE 'Day %'",
+        )
+        .await;
+    }
+
+    /// The oldest and the newest folder with this name.
+    async fn named(&self, name: &str) -> (Uuid, Uuid) {
+        let mut tx = begin(self.db.db(), self.household).await;
+        let found: Vec<Uuid> =
+            sqlx::query_scalar("SELECT id FROM m_files.nodes WHERE name = $1 ORDER BY created_at")
+                .bind(name)
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        (*found.first().unwrap(), *found.last().unwrap())
+    }
+
+    /// Runs `write` while another one holds `folder` and, once `write` waits, takes `wanted`.
+    /// Both must get what they want.
+    async fn beside_folder<T>(
+        &self,
+        folder: Uuid,
+        wanted: &'static str,
+        write: impl Future<Output = T>,
+    ) -> T {
+        let mut other = begin(self.db.db(), self.household).await;
+        lock(&mut other, folder).await.unwrap();
+        let other = async {
+            until(&mut other, WAITS_FOR_ME).await;
+            sqlx::query(wanted).execute(other.conn()).await.unwrap();
+            other.commit().await.unwrap();
+        };
+        both(write, other).await
     }
 
     async fn execute(&self, statement: &'static str) {
@@ -464,32 +545,86 @@ async fn the_job_that_copies_a_folder_takes_the_contents_of_a_batch_in_order() {
     let folder = world.folder("Trip").await;
     world.create(folder, "1.md", &high).await;
     world.create(folder, "2.md", &low).await;
-    world
-        .execute(
-            "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
-               'id', gen_random_uuid(), 'parent_id', n.id, 'name', 'Day ' || g, \
-               'name_key', 'day ' || g))).* \
-             FROM m_files.nodes n, generate_series(1, 500) g WHERE n.name = 'Trip'",
-        )
-        .await;
-    world
-        .execute(
-            "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
-               'id', gen_random_uuid(), 'object_id', day.id, 'subject_id', day.parent_id))).* \
-             FROM core.authz_tuples t \
-             JOIN m_files.nodes trip ON trip.id = t.object_id AND trip.name = 'Trip' \
-             JOIN m_files.nodes day ON day.parent_id = trip.id AND day.name LIKE 'Day %'",
-        )
-        .await;
-    world.copy(folder).await;
-    let queued = world.jobs.of_kind("files.copy-tree");
-    let payload: CopyPayload = serde_json::from_str(&queued[0].payload).unwrap();
-    let scope = TxScope::for_job(world.household, "files.copy-tree");
+    world.fill_trip().await;
+    let (scope, payload) = world.queued_copy(folder).await;
 
     let step = copy::step(&world.ctx, &scope, &payload);
     let done = world.beside(&low, &high, step).await;
 
     assert!(!done.unwrap(), "some folders are left for the next batch");
+}
+
+/// The job writes into two folders of the copy, and someone moves the second one.
+#[tokio::test]
+async fn the_job_that_copies_a_folder_takes_folders_before_permissions() {
+    let world = Contents::new().await;
+    let trip = world.folder("Trip").await;
+    world.fill_trip().await;
+    // The second step copies what is left in "Trip" first, and then the file in "Day 1".
+    world.create(trip, "Late.md", "Shoes").await;
+    let (day, _) = world.named("Day 1").await;
+    world.create(day, "List.md", "Boots").await;
+    let (scope, payload) = world.queued_copy(trip).await;
+    assert!(!copy::step(&world.ctx, &scope, &payload).await.unwrap());
+    let (_, copied) = world.named("Day 1").await;
+    assert_ne!(copied, day);
+
+    let step = copy::step(&world.ctx, &scope, &payload);
+    let done = world.beside_folder(copied, PERMISSIONS, step).await;
+
+    assert!(!done.unwrap());
+}
+
+/// Someone moves the attached folder while its last entries go.
+#[tokio::test]
+async fn removing_an_attached_folder_takes_folders_before_permissions() {
+    let world = Contents::new().await;
+    let folder = world.folder("Server").await;
+    let mount = Uuid::now_v7();
+    let mut tx = begin(world.db.db(), world.household).await;
+    sqlx::query(
+        "WITH mount AS (INSERT INTO m_files.mounts \
+           (household_id, id, config_id, folder_id, state, created_by) \
+           VALUES (core.current_household(), $1, 'fixture', $2, 'detaching', $1)) \
+         UPDATE m_files.nodes SET origin = 'external', mount_id = $1, ext_path = '' WHERE id = $2",
+    )
+    .bind(mount)
+    .bind(folder)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let scope = TxScope::for_job(world.household, "files.mount-detach");
+    let step = mounts::detach_step(&world.ctx, &scope, mount);
+    let done = world.beside_folder(folder, PERMISSIONS, step).await;
+
+    assert!(!done.unwrap());
+}
+
+/// Someone creates a file in the space, which refers to the space after it locked the folder.
+#[tokio::test]
+async fn deleting_a_space_takes_its_folder_first() {
+    for wanted in [PERMISSIONS, "SELECT FROM m_files.spaces FOR KEY SHARE"] {
+        let world = Contents::new().await;
+        let (space, root) = world.shared_space().await;
+
+        let deleted = spaces::delete_space(&world.ctx, &world.alice, space);
+        world.beside_folder(root, wanted, deleted).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn renaming_a_space_takes_its_folder_first() {
+    let world = Contents::new().await;
+    let (space, root) = world.shared_space().await;
+
+    let request = serde_json::from_value(json!({"name": "Holidays"})).unwrap();
+    let renamed = spaces::rename(&world.ctx, &world.alice, space, request);
+    let wanted = "SELECT FROM m_files.spaces FOR UPDATE";
+    let renamed = world.beside_folder(root, wanted, renamed).await;
+
+    assert_eq!(renamed.unwrap().name.as_deref(), Some("Holidays"));
 }
 
 #[tokio::test]

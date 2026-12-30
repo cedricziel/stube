@@ -79,7 +79,7 @@ path = "/srv/disk"
 2. Under **Folders on the server's disks**, select **Show folders** and confirm that it is you.
 3. Select **Add a folder…** and open the folder you want to show.
 4. Keep the name or type another one. Households see this name, not the place on the disk.
-5. Select **Add**, then choose the households that may use the folder.
+5. Select the button with the folder's name, such as **Add Films**. Then choose the households that may use the folder.
 
 ![Adding the folder Films from the disk](images/admin/mount-add.png)
 

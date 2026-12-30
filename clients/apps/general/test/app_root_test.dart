@@ -8,7 +8,7 @@ import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/flutter.dart';
 import 'package:stube_ui/stube_ui.dart'
-    show StubeLanguage, StubeLanguageScope, StubeScaffold;
+    show StubeLanguage, StubeLanguageScope, StubeScaffold, StubeSheet;
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
@@ -27,7 +27,7 @@ void main() {
 
   /// Starts the app and waits for [waitFor] (named [what]), what the test asserts on next, and
   /// fails loudly if it never comes, so a slow machine cannot reach the assertion early.
-  Future<void> launch(
+  Future<FakeServer> launch(
     WidgetTester tester, {
     required Finder waitFor,
     required String what,
@@ -58,6 +58,7 @@ void main() {
       done: () => waitFor.evaluate().isNotEmpty,
       what: what,
     );
+    return server;
   }
 
   /// An Apple Runner that counts backup-exclusion checks and answers [answer].
@@ -421,6 +422,43 @@ void main() {
       isEmpty,
       reason: 'signing out removes the choice from the phone',
     );
+  });
+
+  testWidgets('offers four languages and saves the choice', (tester) async {
+    platform(TargetPlatform.android);
+    await real(tester, phone.seed);
+    final server = await launch(
+      tester,
+      waitFor: find.byType(StubeScaffold),
+      what: 'the signed-in shell',
+      language: 'en',
+    );
+    await choiceShown(tester, StubeLanguage.english);
+    await leaveHome(tester);
+    await tester.ensureVisible(find.text('Language'));
+    await tester.tap(find.text('Language'));
+    await tester.pumpAndSettle();
+    for (final name in [
+      'Same as this device',
+      'English',
+      'Deutsch (du)',
+      'Deutsch (Sie)',
+    ]) {
+      expect(
+        find.descendant(of: find.byType(StubeSheet), matching: find.text(name)),
+        findsOneWidget,
+      );
+    }
+
+    await tester.tap(find.text('Deutsch (Sie)'));
+    await choiceShown(tester, StubeLanguage.germanFormal);
+    await tester.pumpAndSettle();
+    expect(server.accountChanges, [
+      {'language': 'de-x-formal'},
+    ]);
+    expect(find.text('Sprache'), findsOneWidget);
+    expect(find.text('Deutsch (Sie)'), findsOneWidget);
+    expect(find.text('Abmelden'), findsOneWidget);
   });
 
   testWidgets('starts offline in the chosen language', (tester) async {

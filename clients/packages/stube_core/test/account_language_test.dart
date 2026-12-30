@@ -141,6 +141,48 @@ void main() {
     expect(late.saved(), isNull);
   });
 
+  test('a_choice_changes_only_the_language_and_is_kept', () async {
+    final sent = <http.Request>[];
+    final chosen = language((request) async {
+      sent.add(request);
+      return _json({
+        'id': session.record.accountId,
+        'username': 'alex',
+        'display_name': 'Alex',
+        'email': null,
+        'email_verified': false,
+        'instance_admin': false,
+        'language': null,
+      });
+    });
+    await chosen.choose('de', isCurrent: () => true);
+    expect(chosen.saved(), 'de');
+    await chosen.choose(null, isCurrent: () => true);
+    expect(chosen.saved(), isNull);
+
+    expect(
+      [
+        for (final request in sent)
+          '${request.method} ${request.url.path} ${request.body}',
+      ],
+      [
+        'PATCH /api/v1/me {"language":"de"}',
+        'PATCH /api/v1/me {"language":null}',
+      ],
+    );
+    expect(sent.first.headers['if-match'], '*');
+  });
+
+  test('a_refused_choice_keeps_what_was_known', () async {
+    await language((_) async => chosen('de')).refresh(isCurrent: () => true);
+    final refused = language((_) async => _json({'type': 'x'}, 403));
+    await expectLater(
+      refused.choose('en', isCurrent: () => true),
+      throwsA(isA<StubeProblem>()),
+    );
+    expect(refused.saved(), 'de');
+  });
+
   test('a_sign_out_removes_it', () async {
     final kept = language((_) async => chosen('de'));
     await kept.refresh(isCurrent: () => true);

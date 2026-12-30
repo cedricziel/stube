@@ -27,6 +27,15 @@ class TasksApi {
         decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
       );
 
+  /// addShoppingItems
+  Future<AddedShoppingItems> addShoppingItems({
+    required AddShoppingItems body,
+  }) => _client.post<AddedShoppingItems>(
+    '/api/tasks/v1/shopping/batch',
+    body: body.toJson(),
+    decode: (json) => AddedShoppingItems.fromJson(json as Map<String, dynamic>),
+  );
+
   /// clearCompletedTasks
   Future<TaskDeletion> clearCompletedTasks({
     required ClearCompletedTasks body,
@@ -166,6 +175,24 @@ class TasksApi {
         query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
         item: (json) => TaskList.fromJson(json as Map<String, dynamic>),
       );
+
+  /// moveChore
+  Future<WeeklyChore> moveChore({required String id, required MoveTask body}) =>
+      _client.post<WeeklyChore>(
+        '/api/tasks/v1/chores/${id}/move',
+        body: body.toJson(),
+        decode: (json) => WeeklyChore.fromJson(json as Map<String, dynamic>),
+      );
+
+  /// moveShoppingItem
+  Future<ShoppingItem> moveShoppingItem({
+    required String id,
+    required MoveTask body,
+  }) => _client.post<ShoppingItem>(
+    '/api/tasks/v1/shopping/${id}/move',
+    body: body.toJson(),
+    decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
+  );
 
   /// renameShoppingItem
   Future<ShoppingItem> renameShoppingItem({

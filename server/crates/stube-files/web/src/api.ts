@@ -517,8 +517,22 @@ export async function trashNode(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
+  key?: string,
 ): Promise<void> {
-  await clientOf(api).DELETE("/api/files/v1/nodes/{id}", { params: { path: { id: pathId(id) } }, signal });
+  const params = { path: { id: pathId(id) }, header: keyed(key) };
+  await clientOf(api).DELETE("/api/files/v1/nodes/{id}", { params, signal });
+}
+
+/** Puts a trashed node back where it was, or in the main folder of its space when that is gone. */
+export async function restoreNode(
+  api: ApiAccess,
+  id: string,
+  key: string,
+  signal: AbortSignal,
+): Promise<{ readonly name: string; readonly parent: string | null }> {
+  const params = { path: { id: pathId(id) }, header: keyed(key) };
+  const { data } = await clientOf(api).POST("/api/files/v1/trash/{id}/restore", { params, body: {}, signal });
+  return { name: data.name, parent: data.parent ?? null };
 }
 
 /** Copies a node into `parent`; a taken name gets a free ` (n)` suffix. */

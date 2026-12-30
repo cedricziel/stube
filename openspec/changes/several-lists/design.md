@@ -38,7 +38,8 @@ keeps its 80 characters of today, a book name has 60 as a calendar has.
 Three modules would hold the same code. The smallest pieces that end this:
 
 1. **`stube_sdk::collections::Added`**: Calendar's `added.rs` with the type, opening,
-   creating, renaming, the limit, deleting, restoring, leaving and the rule for names. It
+   creating, renaming, the limit, deleting, restoring and leaving. The rule for names
+   follows with its second user, because its words name what the module holds. It
    decides who reads private data, so a fix must reach all three. It names table and type as
    `Collections` does and knows no colour: Calendar keeps its colour column to itself. It is a
    library over `ctx.authz()` and a transaction. It adds no service, and a component compiles
@@ -137,7 +138,7 @@ person which list is meant.
 ### 9. Many items at once
 
 Enter adds the item and the field stays ready for the next one. Pasting several lines shows
-"Add 12 items" and adds them in one step. Empty lines and list marks at the start (`-`, `*`,
+"Add 12 tasks" and adds them in one step. Empty lines and list marks at the start (`-`, `*`,
 `•`, `[ ]`) are left out. One request takes 1 to 100 items of 200 characters. All are added or
 none, and a problem names the line. A retry with the same key adds nothing twice.
 

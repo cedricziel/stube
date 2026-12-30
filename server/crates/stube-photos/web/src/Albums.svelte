@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import type { ApiAccess, ModuleContext } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, focusedElement, ProblemView, Spinner } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
   import {
     albumPath,
     ALBUMS_PATH,
@@ -287,7 +287,8 @@
   async function returnFocus(): Promise<void> {
     if (returnTo === null || status === "loading") return;
     const album = returnTo;
-    returnTo = null;
+    // After a failure the heading takes the focus, and the album still waits for "Try again".
+    if (status !== "error") returnTo = null;
     await tick();
     if (controller.signal.aborted || route.kind !== "list") return;
     // A list that was read late must not pull focus from where the member has gone meanwhile.
@@ -299,6 +300,12 @@
       (album ? section?.querySelector<HTMLElement>(`[data-album-id="${album}"]`) : null) ??
       section?.querySelector<HTMLElement>("[data-albums-heading]")
     )?.focus();
+  }
+
+  /** "Try again" goes with the problem, so the list takes the focus as if the member came back to it. */
+  function retry(): void {
+    returnTo ??= "";
+    void load();
   }
 
   /** A failure without a problem type of its own is an internal one, which offers "Try again". */
@@ -574,6 +581,7 @@
    * read works, its tile takes focus; if not, the problem stays, and the heading takes it.
    */
   async function recover(album: AlbumSummary): Promise<void> {
+    returnTo = null;
     await load();
     if (recovering?.id === album.id) recovering = null;
     if (controller.signal.aborted) return;
@@ -596,10 +604,14 @@
 {#snippet newAlbum()}
   <Button
     variant="primary"
+    title="New album"
     onclick={() => {
       creating = true;
-    }}>New album</Button
+    }}
   >
+    <span class="plus"><Icon name="plus" /></span>
+    <span class="word">New album</span>
+  </Button>
 {/snippet}
 
 {#if route.kind !== "list"}
@@ -730,7 +742,7 @@
   {:else if status === "loading"}
     <div class="state"><Spinner label="Loading albums" /></div>
   {:else if status === "error" && problem}
-    <div class="state"><ProblemView {problem} onretry={load} /></div>
+    <div class="state"><ProblemView {problem} onretry={retry} /></div>
   {:else if items.length === 0}
     <div class="state">
       <EmptyState
@@ -821,6 +833,23 @@
     gap: var(--space-2);
     margin-inline-start: auto;
     white-space: nowrap;
+  }
+  .plus {
+    display: none;
+  }
+  /* The title line of a phone under 390 px: the icon stands for the words, which stay the name. */
+  @container head (max-width: 341px) {
+    .tabbed .plus {
+      display: grid;
+    }
+    .tabbed .word {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
   }
   /* Flush with the album titles. */
   .phones :global(.line) {

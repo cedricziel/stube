@@ -21,6 +21,10 @@ void main() {
   var body = 'train';
   var version = 1;
   var writes = 0;
+  var cut = false;
+  var allowUpload = false;
+  final putKeys = <String>[];
+  final replacedKeys = <String>{};
 
   setUp(() {
     final laptop = Directory.systemTemp.createTempSync();
@@ -33,45 +37,84 @@ void main() {
     body = 'train';
     version = 1;
     writes = 0;
+    cut = false;
+    allowUpload = false;
+    putKeys.clear();
+    replacedKeys.clear();
+    Map<String, Object?> fileNode() => {
+      'id': folder.replaceFirst('folder', 'file'),
+      'parent': folder,
+      'kind': 'file',
+      'name': 'Trip.txt',
+      'origin': 'managed',
+      'version': 10,
+      'blake3': digest(utf8.encode(body)),
+      'content_version': version,
+    };
+    http.Response json(Object value) => http.Response(
+      jsonEncode(value),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
     transport = MockClient((request) async {
       calls++;
       expect(request.followRedirects, isFalse);
       expect(request.headers['Authorization'], 'Bearer synthetic');
+      if (cut) {
+        throw const HandshakeException(
+          'Connection terminated during handshake',
+        );
+      }
       if (denied) return http.Response('{}', 403);
       if (request.method != 'GET') writes++;
       final path = request.url.path;
-      if (path.endsWith('/blobs/check')) return http.Response('{}', 429);
-      if (path.endsWith('/content')) return http.Response(body, 200);
-      final listingHome = path.contains(root.split(':').last);
-      return http.Response(
-        jsonEncode({
-          'items': [
-            if (path.endsWith('/spaces'))
-              {'kind': 'home', 'root': root}
-            else if (listingHome)
-              {
-                'id': folder,
-                'parent': root,
-                'kind': 'folder',
-                'name': 'Trip',
-                'origin': 'managed',
-              }
-            else
-              {
-                'id': folder.replaceFirst('folder', 'file'),
-                'parent': folder,
-                'kind': 'file',
-                'name': 'Trip.txt',
-                'origin': 'managed',
-                'blake3': digest(utf8.encode(body)),
-                'content_version': version,
-              },
+      if (path.endsWith('/blobs/check')) {
+        if (!allowUpload) return http.Response('{}', 429);
+        final asked = jsonDecode(request.body) as Map<String, dynamic>;
+        final hashes = (asked['hashes'] as List<dynamic>).cast<String>();
+        return json({
+          'present': [
+            for (final hash in hashes)
+              {'blake3': hash, 'expires_at': '2099-01-02T03:04:05Z'},
           ],
-          'next_cursor': null,
-        }),
-        200,
-        headers: {'content-type': 'application/json'},
-      );
+          'absent': <String>[],
+        });
+      }
+      if (path.endsWith('/content')) {
+        if (request.method == 'PUT') {
+          final key = request.headers['idempotency-key']!.replaceAll('"', '');
+          putKeys.add(key);
+          if (!replacedKeys.contains(key)) {
+            if (request.headers['if-match'] != '"$version"') {
+              return http.Response('{}', 412);
+            }
+            replacedKeys.add(key);
+            body = 'bus';
+            version++;
+          }
+          return json(fileNode());
+        }
+        return http.Response(body, 200);
+      }
+      if (path.contains('/nodes/')) return json(fileNode());
+      final listingHome = path.contains(root.split(':').last);
+      return json({
+        'items': [
+          if (path.endsWith('/spaces'))
+            {'kind': 'home', 'root': root}
+          else if (listingHome)
+            {
+              'id': folder,
+              'parent': root,
+              'kind': 'folder',
+              'name': 'Trip',
+              'origin': 'managed',
+            }
+          else
+            fileNode(),
+        ],
+        'next_cursor': null,
+      });
     });
   });
 
@@ -169,6 +212,54 @@ void main() {
     await tester.pump(const Duration(seconds: 31));
     await tester.pumpAndSettle();
     expect(calls, greaterThan(before));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('window_retries_handshake_and_preserves_pending_edit', (
+    tester,
+  ) async {
+    await pair(tester);
+    final draft = File('${home.parent.path}/Itinerary/Trip.txt')
+      ..writeAsStringSync('bus');
+    await tester.tap(find.text('Check now'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Upload pending'), findsOneWidget);
+    Map<String, dynamic> pending() {
+      final journal = jsonDecode(
+        File('${home.path}/pair.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      return ((journal['entries'] as Map<String, dynamic>)['Trip.txt']
+              as Map<String, dynamic>)['pending']
+          as Map<String, dynamic>;
+    }
+
+    final key = pending()['key'] as String;
+    final bytes = pending()['bytes'] as String;
+    cut = true;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Retrying in 30 seconds'), findsOneWidget);
+    expect(find.textContaining('Stopped'), findsNothing);
+    expect(draft.readAsStringSync(), 'bus');
+    expect(pending()['key'], key);
+    expect(pending()['bytes'], bytes);
+
+    cut = false;
+    allowUpload = true;
+    await tester.pump(const Duration(seconds: 31));
+    await tester.pumpAndSettle();
+    expect(body, 'bus');
+    expect(version, 2);
+    expect(putKeys, [key]);
+    expect(find.textContaining('Stopped'), findsNothing);
+    final journal = jsonDecode(
+      File('${home.path}/pair.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(
+      ((journal['entries'] as Map<String, dynamic>)['Trip.txt']
+          as Map<String, dynamic>)['pending'],
+      isNull,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 

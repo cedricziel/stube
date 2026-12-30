@@ -171,6 +171,13 @@ assert doc["paths"]["/api/tables/v1/apps"]["get"]["operationId"] == "listTableAp
 assert doc["paths"]["/api/tables/v1/apps"]["post"]["operationId"] == "publishTableApp", doc
 assert doc["paths"]["/api/tables/v1/apps/{id}"]["get"]["operationId"] == "getTableApp", doc
 assert doc["paths"]["/api/tables/v1/apps/{id}"]["delete"]["operationId"] == "unpublishTableApp", doc
+assert doc["paths"]["/api/tables/v1/tables/{id}/rows"]["get"]["operationId"] == "listTableRows"
+assert doc["paths"]["/api/tables/v1/tables/{id}/rows/{row}"]["patch"]["operationId"] == "editTableRow"
+assert doc["paths"]["/api/tables/v1/tables/{id}/members"]["get"]["operationId"] == "listTableMembers"
+assert doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["put"]["operationId"] == "shareTable"
+assert doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["delete"]["operationId"] == "revokeTable"
+account_param = next(p for p in doc["paths"]["/api/tables/v1/tables/{id}/members/{account}"]["put"]["parameters"] if p["name"] == "account")
+assert "UUID" in account_param["description"] and "stube:core:account:" in account_param["description"], account_param
 assert doc["paths"]["/api/tasks/v1/lists"]["get"]["operationId"] == "listTaskLists"
 assert doc["paths"]["/api/tasks/v1/lists"]["post"]["operationId"] == "createTaskList"
 assert doc["paths"]["/api/tasks/v1/lists/{id}"]["put"]["operationId"] == "renameTaskList"
@@ -501,11 +508,12 @@ for path in shopping chores; do
     "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# Deleting, clearing and undoing need one too.
+# Deleting, clearing, undoing, moving and adding many need one too.
 for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
-  'POST shopping/clear-completed' 'POST deletions/0190aa00-0000-7000-8000-000000000001/restore'; do
+  'POST shopping/batch' 'POST shopping/clear-completed' 'POST deletions/0190aa00-0000-7000-8000-000000000001/restore' \
+  'POST shopping/0190aa00-0000-7000-8000-000000000001/move' 'POST chores/0190aa00-0000-7000-8000-000000000001/move'; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
     "http://127.0.0.1:$port/api/tasks/v1/${call#* }" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"

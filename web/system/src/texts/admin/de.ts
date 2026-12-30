@@ -275,6 +275,8 @@ export const de: AdminTexts = {
     list: "Ordner",
     missing:
       "Dieser Ordner war beim Start von Stube nicht da. Prüfe die Festplatte.",
+    unreadable:
+      "Stube konnte diesen Ordner beim Start nicht lesen. Prüfe die Festplatte.",
     overlaps:
       "Stube öffnet diesen Ordner nicht, weil er sich mit dem Ordner überschneidet, in dem Stube seine eigenen Daten speichert. Trage in der Einstellungsdatei einen anderen Ordner ein und starte Stube dann neu.",
     fixed: "In der Einstellungsdatei festgelegt",
@@ -298,6 +300,8 @@ export const de: AdminTexts = {
     restored:
       "Der Server wurde aus einem Backup wiederhergestellt. Prüfe, ob das noch der richtige Ordner ist. Bis dahin kann ihn niemand verwenden.",
     missingNow: "Dieser Ordner ist gerade nicht da. Prüfe die Festplatte.",
+    unreadableNow:
+      "Stube kann diesen Ordner gerade nicht lesen. Prüfe die Festplatte.",
     use: "Diesen Ordner verwenden",
     useFolder: (folder) => `Diesen Ordner verwenden: ${folder}`,
     more: (folder) => `Mehr zu ${folder}`,
@@ -317,7 +321,9 @@ export const de: AdminTexts = {
     removeEffect: "Die Dateien auf der Festplatte bleiben, wie sie sind.",
     unused: "Noch kein Haushalt kann diesen Ordner verwenden.",
     used: (households) =>
-      `Das dürfen jetzt: ${households}. Danach geht es in Dateien nicht mehr.`,
+      `Diese Haushalte dürfen ihn jetzt verwenden: ${households}. Danach können sie ihn in Dateien nicht mehr verwenden.`,
+    usedByAll:
+      "Alle Haushalte dürfen ihn jetzt verwenden. Danach können sie ihn in Dateien nicht mehr verwenden.",
     addedAgain:
       "Wenn du denselben Ordner später wieder hinzufügst, gilt er als neu. Haushalte müssen ihn wieder einbinden. Frühere Freigaben und Links kommen nicht zurück.",
     remove: "Entfernen",

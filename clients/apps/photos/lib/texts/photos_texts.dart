@@ -162,7 +162,6 @@ abstract class PhotosTexts {
   /// The way to the backup of this device.
   String get backup;
 
-  /// The way to what was shared to the app.
   /// The way to remove copies the app can no longer add.
   String get removeUnfinishedImports;
 
@@ -192,12 +191,6 @@ abstract class PhotosTexts {
 
   /// Asks before signing out.
   String get signOutQuestion;
-
-  /// What signing out does.
-  String get signOutMeaning;
-
-  /// What it does to shared items that are still on their way.
-  String get signOutStopsImports;
 
   // Settings and the backup's one line.
 
@@ -230,12 +223,6 @@ abstract class PhotosTexts {
 
   /// About.
   String get about;
-
-  /// Licences.
-  String get licences;
-
-  /// Licences value.
-  String get licencesValue;
 
   /// Server.
   String get server;
@@ -284,4 +271,16 @@ abstract class PhotosTexts {
 
   /// Date at.
   String dateAt(String date, String time);
+
+  /// Sign-out: backup stops.
+  String get signOutStopsBackup;
+
+  /// Sign-out: what is in Stube stays.
+  String get signOutKeeps;
+
+  /// Sign-out: shares still being added stop.
+  String get signOutStopsShares;
+
+  /// Sign-out: how many items are not backed up.
+  String signOutWaiting(int count);
 }

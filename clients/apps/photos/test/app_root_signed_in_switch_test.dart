@@ -325,9 +325,10 @@ void main() {
   Future<void> confirmSignOut(WidgetTester tester) async {
     await accountMenu(tester);
     await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('backup history stays'), findsOneWidget);
+    expect(find.textContaining('aren’t sent twice'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
     await tester.pumpAndSettle();
   }
@@ -1415,11 +1416,15 @@ void main() {
     final secrets = Map<String, String>.of(phone.secrets.values);
 
     await accountMenu(tester);
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
     await accountMenu(tester);
+    await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pump();
     await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
     await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
@@ -1869,9 +1874,11 @@ void main() {
       expect(find.widgetWithText(ListTile, 'Sign out'), findsOneWidget);
 
       await accountMenu(tester);
+      await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
+      await tester.pump();
       await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('backup history stays'), findsOneWidget);
+      expect(find.textContaining('aren’t sent twice'), findsOneWidget);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
       await tester.pump();
       await settle(
@@ -1956,10 +1963,10 @@ void main() {
 
       await accountMenu(tester);
       await tester.ensureVisible(find.widgetWithText(ListTile, 'Sign out'));
-      await tester.pumpAndSettle();
+      await tester.pump();
       await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
       await tester.pumpAndSettle();
-      final backup = find.textContaining('stay in your library.');
+      final backup = find.textContaining('aren’t sent twice.');
       expect(backup, findsOneWidget);
       final dialogScroll = find.descendant(
         of: find.byType(AlertDialog),

@@ -96,6 +96,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     required this._openExternal,
     this._theme = const HostTheme(),
     this._route = '/',
+    this.locale,
     this.onTitle,
     this.onBadge,
     this.onClose,
@@ -121,6 +122,10 @@ final class ModuleWebViewHost extends ChangeNotifier {
   /// The household's global ID (`stube:core:household:<uuid>`) the manifest
   /// and the web session must be bound to.
   final String expectedHouseholdId;
+
+  /// The `session.locale` of the next page this host loads, a BCP 47 tag; null leaves it to the
+  /// webview. A page that is open keeps the one it started with.
+  String? locale;
 
   /// `ctx.window.setTitle`; null answers it `unavailable`.
   final void Function(String title)? onTitle;
@@ -369,6 +374,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
           moduleId,
           route: _route,
           theme: _theme,
+          locale: locale,
           uploadsPending: uploads != null,
           folderArchives: saveObject != null && folderArchives,
           linkKey: linkKey,
