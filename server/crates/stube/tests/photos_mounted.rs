@@ -166,9 +166,20 @@ impl World {
     }
 }
 
+/// One test and one server: Files keeps its context for the whole process. The archived photo
+/// leaves the timeline and the detached folder ends the rest, so those come last.
 #[tokio::test(flavor = "multi_thread")]
-async fn photos_in_a_folder_attached_long_ago_are_read() {
+async fn mounted_photos_through_a_whole_server() {
     let w = World::new().await;
+    photos_in_a_folder_attached_long_ago_are_read(&w).await;
+    a_member_whose_access_ended_sees_no_mounted_photo(&w).await;
+    a_link_to_the_folder_opens_no_photo_and_no_preview(&w).await;
+    the_reading_leaves_the_files_as_they_are(&w).await;
+    a_detached_folder_leaves_no_photo_and_no_preview(&w).await;
+    w.f.stop().await;
+}
+
+async fn photos_in_a_folder_attached_long_ago_are_read(w: &World) {
     // As an earlier Stube left it: known from the scan, and no event or job will name it again.
     w.f.admin_sql(&[
         "DELETE FROM m_photos.derivatives",
@@ -183,12 +194,9 @@ async fn photos_in_a_folder_attached_long_ago_are_read() {
     let timeline = w.timeline(&w.owner);
     assert!(timeline.text.contains("2026-07"), "{}", timeline.text);
     assert_eq!(w.asks(&w.owner), [200; 4]);
-    w.f.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn the_reading_leaves_the_files_as_they_are() {
-    let w = World::new().await;
+async fn the_reading_leaves_the_files_as_they_are(w: &World) {
     let before = w.disk();
     assert_eq!(before.len(), 2);
     let asset = w.photo.rsplit('/').next().unwrap();
@@ -210,12 +218,9 @@ async fn the_reading_leaves_the_files_as_they_are() {
     .await;
 
     assert_eq!(w.disk(), before);
-    w.f.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_detached_folder_leaves_no_photo_and_no_preview() {
-    let w = World::new().await;
+async fn a_detached_folder_leaves_no_photo_and_no_preview(w: &World) {
     let before = w.disk();
     let mount = w.mount["id"].as_str().unwrap();
 
@@ -224,12 +229,9 @@ async fn a_detached_folder_leaves_no_photo_and_no_preview() {
 
     assert_eq!(w.asks(&w.owner), [404; 4]);
     assert_eq!(w.disk(), before);
-    w.f.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_member_whose_access_ended_sees_no_mounted_photo() {
-    let w = World::new().await;
+async fn a_member_whose_access_ended_sees_no_mounted_photo(w: &World) {
     let member = w.f.new_member().await;
     let theirs = w.f.token_for(member, "user", SCOPES, "/api");
     assert_eq!(w.asks(&theirs), [404; 4]);
@@ -246,12 +248,9 @@ async fn a_member_whose_access_ended_sees_no_mounted_photo() {
     assert_eq!(timeline.status, 200);
     assert!(!timeline.text.contains("2026-07"), "{}", timeline.text);
     assert_eq!(w.asks(&w.owner), [200; 4]);
-    w.f.stop().await;
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_link_to_the_folder_opens_no_photo_and_no_preview() {
-    let w = World::new().await;
+async fn a_link_to_the_folder_opens_no_photo_and_no_preview(w: &World) {
     let link = json!({"object": w.mount["folder"], "role": "viewer"});
     let link = w.call("POST", "/api/v1/share-links", Some(link), 201);
     let secret = json!({"token": link["token"]});
@@ -267,5 +266,4 @@ async fn a_link_to_the_folder_opens_no_photo_and_no_preview() {
             .all(|status| [401, 403, 404].contains(status)),
         "{answers:?}"
     );
-    w.f.stop().await;
 }
