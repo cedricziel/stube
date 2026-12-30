@@ -6,7 +6,7 @@ One group per PR in order. Start with the named failing tests. Coordinate SDK, R
 
 Requires: tasks-shopping group 2 ("Add and read groceries in the shared service")
 
-- [ ] 1.1 Fail `reject_unregistered_action` and `action_contract_round_trips_wit` before adding the capability, validated descriptor and host-bound invocation contract needed for safe Tasks dispatch. Update module and extension skills, fakes and semver checks.
+- [x] 1.1 Fail `reject_unregistered_action` and `action_contract_round_trips_wit` before adding the capability, validated descriptor and host-bound invocation contract needed for safe Tasks dispatch. Update module and extension skills, fakes and semver checks.
 
 ## 2. Add the item once
 

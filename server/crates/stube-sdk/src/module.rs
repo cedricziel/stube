@@ -21,6 +21,8 @@ pub enum Capability {
     Db,
     /// Module-bound structured collections.
     Records,
+    /// Host-dispatched module actions (`ctx`/host invoke through contributions).
+    Actions,
     /// Blob storage.
     Blobs,
     /// The search index.
@@ -55,6 +57,7 @@ impl Capability {
     pub const KNOWN: &'static [Self] = &[
         Self::Db,
         Self::Records,
+        Self::Actions,
         Self::Blobs,
         Self::Search,
         Self::Activity,
@@ -76,6 +79,7 @@ impl Capability {
         match self {
             Self::Db => "db",
             Self::Records => "records",
+            Self::Actions => "actions",
             Self::Blobs => "blobs",
             Self::Search => "search",
             Self::Activity => "activity",

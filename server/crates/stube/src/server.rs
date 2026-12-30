@@ -781,6 +781,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Thumbnails);
     registry.provide(Capability::Records);
+    registry.provide(Capability::Actions);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);

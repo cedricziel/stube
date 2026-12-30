@@ -4,6 +4,7 @@
 
 #![deny(missing_docs)]
 
+pub mod actions;
 pub mod activity;
 pub mod authz;
 pub mod background_activity;

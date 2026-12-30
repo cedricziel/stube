@@ -4,6 +4,7 @@
 
 /// Every WIT document of `stube:core`, by name.
 const DOCUMENTS: &[(&str, &str)] = &[
+    ("actions", include_str!("../wit/actions.wit")),
     ("activity", include_str!("../wit/activity.wit")),
     ("authz", include_str!("../wit/authz.wit")),
     ("blobs", include_str!("../wit/blobs.wit")),
@@ -152,7 +153,7 @@ mod tests {
             );
         }
         // The parsed documents report the same version in their package name.
-        for name in ["search", "activity", "records"] {
+        for name in ["actions", "search", "activity", "records"] {
             let (_, source) = DOCUMENTS
                 .iter()
                 .find(|(document, _)| *document == name)
