@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
 import { album, detailOf, json, open, pageOf, photo } from "./albums-helpers.ts";
+import { nearEnd } from "./near-end.ts";
 
 const A = album(1).id;
 
@@ -35,7 +36,7 @@ describe("A page that repeats what is shown", () => {
     });
     const list = await screen.findByRole("listbox", { name: "Photos in this album" });
 
-    await fireEvent.click(screen.getByRole("button", { name: "Show more photos" }));
+    nearEnd();
 
     await waitFor(() => {
       expect(within(list).getAllByRole("option")).toHaveLength(3);

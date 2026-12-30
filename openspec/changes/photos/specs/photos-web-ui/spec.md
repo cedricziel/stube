@@ -671,6 +671,38 @@ The module SHALL provide albums (create, rename, delete, share dialog over the c
 - **WHEN** face recognition is off
 - **THEN** the people view shows the explanation and no person grid
 
+### Requirement: A long album loads while it is scrolled
+
+An open album and the choice of photos for an album SHALL read their next photos by themselves when the end of the loaded ones comes within one screen of what is shown, and not before. Photos that arrive SHALL NOT move what is on screen or take the focus. After a failed page the loaded photos and the place SHALL stay, and nothing more SHALL be asked for until the person chooses "Try again".
+
+#### Scenario: Scroll to the last photo
+
+- **WHEN** a member scrolls an album of 620 photos to its end
+- **THEN** every photo is shown once, in the album's order, without a button (`scrolls_from_the_first_photo_to_the_last_without_a_button_and_shows_each_once`), and nothing is asked for while the end is more than a screen away
+
+#### Scenario: Keyboard
+
+- **WHEN** a member goes to the end of the loaded photos with the keyboard, again and again
+- **THEN** the grid keeps the focus and they reach the last photo of the album (`goes_through_the_whole_album_by_keyboard`)
+- **AND** while not all photos are loaded, each says its place in the whole album to a screen reader (`a_photo_says_its_place_in_the_whole_album_while_not_all_is_loaded`)
+
+#### Scenario: A page fails
+
+- **WHEN** the next page cannot be read
+- **THEN** the photos and the place stay, the reason is shown and said, "Try again" is offered, and after it the grid has the focus on the first photo it brought (`a_failed_page_keeps_the_photos_and_the_place_and_offers_a_retry`, `nothing_more_is_asked_for_after_a_failure_until_the_person_asks`)
+- **AND** a cursor that stays refused starts the album over once, not in a loop (`a_cursor_that_stays_refused_is_not_asked_for_over_and_over`)
+
+#### Scenario: Back from a photo
+
+- **WHEN** a member opens a photo, goes on past the loaded photos and closes the viewer
+- **THEN** the grid shows and focuses the photo they reached (`the_viewer_walks_past_the_loaded_photos_and_closes_at_the_photo_it_reached`)
+
+#### Scenario: Others change the album meanwhile
+
+- **WHEN** others add and remove photos while several pages are loaded
+- **THEN** the next look shows every photo once and without a gap (`shows_what_others_added_and_took_out_once_and_without_a_gap`)
+- **AND** a timed look reads the later pages again only when the first page or the album's numbers differ (`reads_only_the_first_page_on_a_timed_look_that_finds_nothing`); a look on return to the window reads all that are loaded
+
 ### Requirement: Map runs under the shell's content security policy
 
 The map view SHALL use MapLibre GL's CSP build with its worker served as a same-origin file of the Photos bundle and its stylesheet as a bundle CSS file, so it works under the shell's `worker-src 'self'` and `style-src 'self'` without `blob:` workers or inline styles, and SHALL request tiles only from Photos' own routes or the admin-configured tile URL.
