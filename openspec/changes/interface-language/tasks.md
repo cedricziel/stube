@@ -102,6 +102,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [ ] 7.1e The link window and Shared links.
 - [ ] 7.1f Adding photos, import and export, phone backups and mounted folders.
 - [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
+- [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
 - [ ] 7.2 Start with "plays an album in German". Translate Music.
 
 ## 8. Calendar, Contacts and Tasks in German

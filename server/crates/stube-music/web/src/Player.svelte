@@ -4,8 +4,10 @@
   import { Button, Cover, IconButton } from "@stube/ui";
   import { artworkUrl } from "./artwork.ts";
   import type { Playable } from "./player.ts";
+  import { texts } from "./texts/index.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const t = texts().player;
   let audio: HTMLAudioElement;
   let channel: BroadcastChannel;
   let queue = $state<Playable[]>([]);
@@ -32,7 +34,7 @@
     stop();
     queue = [];
     retry = false;
-    problem = "This track is no longer available to you.";
+    problem = t.trackGone;
   }
 
   function resume() {
@@ -73,18 +75,18 @@
     if (queue[index] !== track) return;
     const reason =
       status === 403 || status === 404
-        ? "It is no longer available to you."
+        ? t.gone
         : status === 503
-          ? "Its storage is unavailable right now."
+          ? t.away
           : status === 200 && code !== MediaError.MEDIA_ERR_NETWORK
-            ? "This browser can’t play its format."
+            ? t.format
             : "";
     if (reason && index + 1 < queue.length) {
-      ctx.toast(`Skipped ${track.title}. ${reason}`, { kind: "error" });
+      ctx.toast(t.skipped(track.title, reason), { kind: "error" });
       go(index + 1);
     } else {
       retry = !reason;
-      problem = `Can’t play ${track.title}. ${reason || "It couldn’t be loaded."}`;
+      problem = t.failed(track.title, reason || t.notLoaded);
     }
   }
 
@@ -109,7 +111,7 @@
   });
 </script>
 
-<section aria-label="Player" hidden={!current && !problem}>
+<section aria-label={t.label} hidden={!current && !problem}>
   <div class="now">
     {#if current}
       <div class="cover">
@@ -132,17 +134,17 @@
             go(index);
           }}
         >
-          Try again
+          {t.tryAgain}
         </Button>
       </div>
     {/if}
   {/if}
   <div class="controls" hidden={!current}>
-    <IconButton label="Previous track" icon="previous" onclick={previous} />
+    <IconButton label={t.previous} icon="previous" onclick={previous} />
     <audio
       bind:this={audio}
       controls
-      aria-label="Playback"
+      aria-label={t.playback}
       onplay={() => {
         channel.postMessage("play");
       }}
@@ -152,7 +154,7 @@
       onerror={() => void failed()}
     ></audio>
     <IconButton
-      label="Next track"
+      label={t.next}
       icon="next"
       disabled={index + 1 >= queue.length}
       onclick={() => {
