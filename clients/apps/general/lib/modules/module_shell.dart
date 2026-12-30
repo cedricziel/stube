@@ -187,6 +187,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// can no longer be used. The Modules screen follows it.
   final ValueNotifier<List<ModuleItem>?> _modules = ValueNotifier(null);
 
+  /// Whether [_modules] is from a successful list read that no newer refresh has superseded.
+  bool _modulesFresh = false;
+
   /// Session-only launcher entries from enabled providers; cleared on any session change.
   List<DynamicAppEntry> _dynamicApps = const [];
   int _dynamicRun = 0;
@@ -385,6 +388,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _stopChecks();
       _ended = false;
       _paired = null;
+      _modulesFresh = false;
       _dropDynamicApps(notify: false);
     }
   }
@@ -881,6 +885,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _refreshDynamicApps(List<ModuleItem> items) {
+    if (!_modulesFresh || _refreshPending.value) return;
     _dynamicRun++;
     final run = _dynamicRun;
     if (_dynamicApps.isNotEmpty) setState(() => _dynamicApps = const []);
@@ -894,6 +899,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (providers.isEmpty) return;
     bool current() =>
         mounted &&
+        _modulesFresh &&
+        !_refreshPending.value &&
         run == _dynamicRun &&
         identical(session, widget.session) &&
         _isCurrentHousehold(household);
@@ -927,6 +934,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = widget.session.tokens.household;
     if (household == null || !_isCurrentHousehold(household)) return;
     if (!_dynamicApps.any((entry) => entry.id == app.id)) return;
+    _tabChoices++;
     final modules = _modules.value ?? const <ModuleItem>[];
     final module = modules
         .where((item) => item.id == app.moduleId && declaresDynamicApps(item))
@@ -1653,6 +1661,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Stop work tied to the departing household or account.
   void _dropAccountWork() {
     _accountWork++;
+    _modulesFresh = false;
     _dropDynamicApps();
     _dropRecent();
     _dropNewPhotos();
@@ -2019,6 +2028,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   Future<void> _refresh() async {
     _refreshPending.value = true;
+    _modulesFresh = false;
     if (_switching != null || _signingOut) return;
     _dropDynamicApps();
     final generation = ++_generation;
@@ -2052,6 +2062,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       }
     }
     if (!mounted || generation != _generation) return;
+    _modulesFresh = true;
     _loaded(found);
   }
 
@@ -2083,6 +2094,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     switch (outcome) {
       case HouseholdSwitch.switched:
         _rememberHousehold();
+        _modulesFresh = false;
         setState(() {
           _switching = null;
           _modules.value = null;
@@ -2148,6 +2160,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   }
 
   void _failed(StubeProblem problem) {
+    _modulesFresh = false;
     _dropDynamicApps();
     final keep = _modules.value != null && !_mustSignInAgain(problem);
     if (keep) {
