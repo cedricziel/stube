@@ -104,6 +104,13 @@ struct ContinuedRunTests {
     #expect(scheduler.submitted.first?.title == ContinuedRun.title)
   }
 
+  @Test func theChosenLanguageComesBeforeThePhones() {
+    #expect(ContinuedRun.speaksGerman(chosen: "de-x-formal", preferred: ["en-GB"]))
+    #expect(!ContinuedRun.speaksGerman(chosen: "en", preferred: ["de-DE"]))
+    #expect(ContinuedRun.speaksGerman(chosen: nil, preferred: ["fr-FR", "de-AT", "en"]))
+    #expect(!ContinuedRun.speaksGerman(chosen: nil, preferred: ["fr-FR"]))
+  }
+
   @Test func theAnswerComesOnlyOnceTheSystemHasStartedTheTask() {
     let (run, scheduler, _, answers) = make()
     let task = FakeContinued()

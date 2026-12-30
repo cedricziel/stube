@@ -13,7 +13,9 @@
   import { tick, untrack } from "svelte";
   import { signedOut, type Calendar } from "./api.ts";
   import { clientOf, local, newKey } from "./client.ts";
+  import { texts } from "./texts/index.ts";
 
+  const t = texts();
   let {
     ctx,
     places,
@@ -37,7 +39,6 @@
   let name = $state(untrack(() => calendar?.name ?? ""));
   /** The colour that the calendar has for everyone who chose none. */
   const theirs = untrack(() => calendar?.calendar_colour ?? calendar?.colour);
-  const cased = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
   /** `calendar`: whatever colour the calendar has, also when its owner changes it. */
   let colour = $state<Swatch | "calendar">(
     untrack(() =>
@@ -53,12 +54,12 @@
       ? [
           {
             value: "calendar" as const,
-            label: `Calendar’s own (${cased(theirs)})`,
+            label: t.naming.own(t.naming.colours[theirs]),
             swatch: theirs,
           },
         ]
       : []),
-    ...swatches.map((value) => ({ value, label: cased(value), swatch: value })),
+    ...swatches.map((value) => ({ value, label: t.naming.colours[value], swatch: value })),
   ];
   let busy = $state(false);
   let refused = $state.raw<ProblemError>();
@@ -69,10 +70,10 @@
   const locked = $derived(busy || unconfirmed !== undefined);
   const title = $derived(
     !calendar
-      ? "New calendar"
+      ? t.naming.new
       : own
-        ? `Your colour for “${calendar.name}”`
-        : `Change “${calendar.name}”`,
+        ? t.naming.yours(calendar.name)
+        : t.naming.change(calendar.name),
   );
 
   function prepare() {
@@ -98,7 +99,7 @@
     if (unconfirmed && tooOldToRepeat(unconfirmed.started)) {
       unconfirmed = undefined;
       failed =
-        "This save is too old to repeat, and may have worked. Look at your calendars before you save again.";
+        t.naming.tooOld;
       return;
     }
     const sent = (unconfirmed ??= prepare());
@@ -110,7 +111,7 @@
       const problem = error instanceof ProblemError ? error : undefined;
       if (signedOut(error)) {
         failed =
-          "You are signed out, so nothing can be saved here. Reload the page and sign in again.";
+          t.naming.signedOut;
       } else if (problem && [401, 403, 404].includes(problem.status))
         done(undefined, problem);
       else if (problem && !unanswered(problem)) {
@@ -121,8 +122,8 @@
             problem.errors[0]?.detail ?? problem.detail ?? problem.title;
       } else
         failed = calendar
-          ? "Could not confirm the save. The change may already be made. Try again: it is made only once."
-          : "Could not confirm the save. The calendar may already be there. Try again: it is added only once.";
+          ? t.naming.changeUnknown
+          : t.naming.addUnknown;
     } finally {
       busy = false;
     }
@@ -141,10 +142,10 @@
   }
   {title}
   description={own
-    ? "Only you see it in this colour, on all your devices. Nobody else sees a change."
+    ? t.naming.aboutYours
     : calendar
-    ? "Its events stay as they are."
-    : "Only you see this calendar and what is in it. You can share it afterwards."}
+    ? t.naming.aboutChange
+    : t.naming.aboutNew}
 >
   <form
     bind:this={form}
@@ -156,7 +157,7 @@
   >
     <fieldset disabled={locked}>
       {#if !own}<TextField
-        label="Name"
+        label={t.naming.name}
         bind:value={name}
         maxlength={60}
         autocomplete="off"
@@ -164,7 +165,7 @@
         problem={refused}
       />{/if}
       <RadioGroup
-        legend="Colour"
+        legend={t.naming.colour}
         variant="chips"
         {options}
         bind:value={colour}
@@ -179,10 +180,10 @@
         done();
       }}
     >
-      {unconfirmed && !busy ? "Close" : "Cancel"}
+      {unconfirmed && !busy ? t.close : t.cancel}
     </Button>
     <Button variant="primary" loading={busy} onclick={() => void save()}>
-      {unconfirmed && !busy ? "Try again" : calendar ? "Save" : "Add calendar"}
+      {unconfirmed && !busy ? t.tryAgain : calendar ? t.naming.save : t.naming.add}
     </Button>
   {/snippet}
 </Dialog>

@@ -164,7 +164,7 @@ class _PhotosExistingFolderChoiceState
     final skip = TextButton(
       key: const ValueKey('photos-existing-folder-skip'),
       onPressed: () => _skip(look),
-      child: Text(words.skip),
+      child: Text(words.notNow),
     );
     Widget asNew({bool primary = true}) {
       const key = ValueKey('photos-existing-folder-new');

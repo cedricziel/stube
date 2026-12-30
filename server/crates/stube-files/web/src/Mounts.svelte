@@ -261,8 +261,8 @@
             {#if advice}<p class="advice">{advice.text}</p>{/if}
             {#if mount.state !== "detaching"}
               <Switch
-                label="Read for Music"
-                description="Music looks for songs here in the background."
+                label="Read for Photos and Music"
+                description="They look for photos and songs here in the background."
                 disabled={switching !== null}
                 bind:checked={
                   () => (switching?.id === mount.id ? switching.on : mount.background_reading),

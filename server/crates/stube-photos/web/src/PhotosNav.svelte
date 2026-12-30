@@ -4,6 +4,7 @@
   import { countNew, listEvery, LIST_PAGE } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import NewCount from "./NewCount.svelte";
+  import { photosTexts } from "./texts/index.ts";
 
   /** The two tabs of a narrow window, where the title would be; a wide one has the sidebar. */
   let {
@@ -25,9 +26,10 @@
     news?: number;
   } = $props();
 
+  const texts = photosTexts();
   const sections = [
-    { id: "timeline", label: "Timeline" },
-    { id: "albums", label: "Albums" },
+    { id: "timeline", label: texts.nav.timeline },
+    { id: "albums", label: texts.nav.albums },
   ] as const;
 
   let reads = 0;
@@ -53,7 +55,7 @@
   });
 </script>
 
-<nav class="sections" aria-label="Photos sections">
+<nav class="sections" data-photos-sections aria-label={texts.nav.sections}>
   {#each sections as section (section.id)}
     <button
       type="button"

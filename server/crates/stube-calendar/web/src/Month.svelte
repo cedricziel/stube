@@ -12,6 +12,7 @@
     type Occurrence,
     weeks,
   } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   /** So many calendars of a day have a dot. A cell of the smallest phone holds no more. */
   const DOTS = 3;
@@ -140,7 +141,7 @@
                     {:else if isPrivate(place)}
                       <Icon name="lock" size="sm" />
                     {/if}
-                    {event.title || "Untitled"}
+                    {event.title || texts().untitled}
                     <!-- The cake says it to those who see it. -->
                     {#if event.birthday}
                       <span class="said">{birthdayWords(event)}</span>

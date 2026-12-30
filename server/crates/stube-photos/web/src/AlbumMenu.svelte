@@ -3,7 +3,7 @@
   import { Menu, type MenuItem, type Point } from "@stube/ui";
   import { albumActions, albumLabels, type AlbumStep } from "./album-actions.ts";
   import type { AlbumSummary } from "./albums.ts";
-  import { messages } from "./download-messages.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { features } from "./features.ts";
   import { offersDownload } from "./save-original.ts";
 
@@ -11,6 +11,7 @@
    * The menu of an album in a list. A download starts right there; everything else needs the album
    * as it is now, so its page opens and does it.
    */
+  const texts = photosTexts();
   let {
     ctx,
     onopen,
@@ -34,11 +35,11 @@
       const { download } = await import("./download.ts");
       const outcome = await download(ctx.api, { album }, ctx.signal, ctx.session.locale);
       if (ctx.signal.aborted) return;
-      if (outcome.kind === "started") ctx.toast(messages.starting(outcome.coming));
-      else if (outcome.kind === "nothing") ctx.toast(messages.nothing);
-      else if (outcome.kind !== "file") ctx.toast(messages[outcome.kind], { kind: "error" });
+      if (outcome.kind === "started") ctx.toast(texts.download.starting(outcome.coming));
+      else if (outcome.kind === "nothing") ctx.toast(texts.download.nothing);
+      else if (outcome.kind !== "file") ctx.toast(texts.download[outcome.kind], { kind: "error" });
     } catch {
-      if (!ctx.signal.aborted) ctx.toast(messages.failed, { kind: "error" });
+      if (!ctx.signal.aborted) ctx.toast(texts.download.failed, { kind: "error" });
     }
   }
 

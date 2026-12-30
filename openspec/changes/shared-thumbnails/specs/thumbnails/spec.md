@@ -113,7 +113,17 @@ A picture over the pixel limit, with an unreadable size, or too large for the sc
 
 ### Requirement: A server's failure is temporary
 
-A timeout, a memory limit, a killed sandbox, an I/O error, or any failure that cannot be told apart from these SHALL be tried three times and then remembered for 24 hours only, after which the next request tries again.
+A decoder or scratch space that fails SHALL be tried three times and then remembered for 24 hours only, after which the next request tries again. A file whose content is lost while the storage is there SHALL be remembered for 24 hours at the first try. A file that cannot be read because storage is away, or a preview that cannot be stored, SHALL NOT be remembered as a failure.
+
+#### Scenario: A lost file
+
+- **WHEN** storage is there, the content of one picture is missing, and a member looks at it twice
+- **THEN** the answer is that there is no preview, and the second look starts no job
+
+#### Scenario: Storage was away
+
+- **WHEN** storage is away through all three tries and a member looks at the picture after it is back
+- **THEN** the preview is made at once, without waiting a day
 
 #### Scenario: A broken file
 
@@ -132,7 +142,7 @@ A timeout, a memory limit, a killed sandbox, an I/O error, or any failure that c
 
 ### Requirement: No preview waits for ever
 
-A request that finds a preview pending without a waiting or running job SHALL queue it again. A ready preview whose blob cannot be read SHALL be removed and made again.
+A request that finds a preview pending without a waiting or running job SHALL queue it again. A ready preview whose blob cannot be read SHALL be removed and made again, but SHALL be kept while storage is away.
 
 #### Scenario: The server was killed
 
@@ -143,6 +153,11 @@ A request that finds a preview pending without a waiting or running job SHALL qu
 
 - **WHEN** the blob of a ready preview cannot be read
 - **THEN** the picture is decoded again
+
+#### Scenario: A finished preview while storage is away
+
+- **WHEN** a member looks at a picture with a ready preview while storage is away, and again after it is back
+- **THEN** the icon stays at first, and then the same preview appears without decoding again
 
 ### Requirement: Uploads come before previews
 

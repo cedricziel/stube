@@ -1,4 +1,6 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
+import { en } from "./texts/en.ts";
+import type { PhotosTexts } from "./texts/index.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import { thumbHashToDataURL } from "thumbhash";
 
@@ -39,9 +41,15 @@ export const throwProblem = async (
 const LOAD_FAILED = "The timeline could not be loaded";
 
 /** What the lists of the timeline are asked with; the server answers 304 while `etag` holds. */
-const listOptions = (view: string, kind: string | null, etag: string | null, signal: AbortSignal) => ({
+const listOptions = (
+  view: string,
+  kind: string | null,
+  etag: string | null,
+  signal: AbortSignal,
+  failure: string,
+) => ({
   query: { view, ...(kind ? { kind } : {}) },
-  rest: { signal, failure: LOAD_FAILED, ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
+  rest: { signal, failure, ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
 });
 
 const unchanged = (error: unknown): boolean => error instanceof ProblemError && error.status === 304;
@@ -52,8 +60,9 @@ export async function fetchBuckets(
   kind: string | null,
   etag: string | null,
   signal: AbortSignal,
+  failure = LOAD_FAILED,
 ): Promise<TimelineResponse<readonly TimelineBucket[]>> {
-  const { query, rest } = listOptions(view, kind, etag, signal);
+  const { query, rest } = listOptions(view, kind, etag, signal, failure);
   try {
     const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets", {
       params: { query },
@@ -73,8 +82,9 @@ export async function fetchBucketContents(
   kind: string | null,
   etag: string | null,
   signal: AbortSignal,
+  failure = LOAD_FAILED,
 ): Promise<TimelineResponse<readonly TimelineAsset[]>> {
-  const { query, rest } = listOptions(view, kind, etag, signal);
+  const { query, rest } = listOptions(view, kind, etag, signal, failure);
   try {
     const { data, response } = await clientOf(api).GET("/api/photos/v1/timeline/buckets/{key}", {
       params: { path: { key: bucket.key }, query },
@@ -138,8 +148,6 @@ export const motionPath = (asset: TimelineAsset): string =>
 export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   api.mediaUrl(motionPath(asset));
 
-export const PREVIEW_UNAVAILABLE = "Preview unavailable";
-export const PREVIEW_UNAVAILABLE_SUFFIX = `, ${PREVIEW_UNAVAILABLE.toLowerCase()}`;
 
 /** A capture time without a zone, or an instant in the viewer's zone, in words; the text itself when it is no time. */
 export function takenText(
@@ -154,11 +162,11 @@ export function takenText(
 }
 
 /** What an asset is called: its kind and when it was taken, to the minute, in the viewer's locale. */
-export const assetLabel = (asset: TimelineAsset, locale?: string): string => {
-  const kind = asset.kind === "video" ? "Video" : "Photo";
+export const assetLabel = (asset: TimelineAsset, locale?: string, texts: PhotosTexts = en): string => {
+  const video = asset.kind === "video";
   return asset.file_date === undefined
-    ? `${kind} from ${takenText(asset.taken_local, "short", locale)}`
-    : `${kind}, file from ${takenText(asset.file_date, "short", locale)}`;
+    ? texts.asset.from(video, takenText(asset.taken_local, "short", locale))
+    : texts.asset.fileFrom(video, takenText(asset.file_date, "short", locale));
 };
 
 /** The local part of a global asset id, as the timeline tile's DOM id uses it. */

@@ -145,6 +145,8 @@ void main() {
       tester.view.physicalSize = _size * _pixelRatio;
       tester.view.devicePixelRatio = _pixelRatio;
       addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = _textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('photos-screen-capture'),

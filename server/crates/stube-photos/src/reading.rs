@@ -268,21 +268,25 @@ impl PhotoIntelligence for Reading {
             }
             // A photo without a row is one the library's reading adds when the search is on.
             let statement = if wants.embedding {
-                "INSERT INTO m_photos.ml_asset_state AS s (household_id, asset_id, asset_revision) \
-                 VALUES ($1, $2, $3) \
+                "INSERT INTO m_photos.ml_asset_state AS s \
+                   (household_id, asset_id, asset_revision, from_library) \
+                 VALUES ($1, $2, $3, $4) \
                  ON CONFLICT (household_id, asset_id) DO UPDATE SET \
                    asset_revision = excluded.asset_revision, clip_needed = true, \
-                   clip_failures = 0, last_error = NULL, from_library = false, \
+                   clip_failures = 0, last_error = NULL, from_library = excluded.from_library, \
                    next_attempt_at = now(), claimed_until = NULL, claim_token = NULL \
                  WHERE s.asset_revision <> excluded.asset_revision"
             } else {
                 "DELETE FROM m_photos.ml_asset_state \
-                 WHERE household_id = $1 AND asset_id = $2 AND asset_revision <> $3"
+                 WHERE household_id = $1 AND asset_id = $2 AND asset_revision <> $3 \
+                   AND $4 IS NOT NULL"
             };
             sqlx::query(statement)
                 .bind(tx.household())
                 .bind(asset.id)
                 .bind(asset.revision)
+                // New uploads are found before the many photos of a mounted folder.
+                .bind(asset.mounted)
                 .execute(tx.conn())
                 .await
                 .map_err(|error| Problem::internal(&error))?;

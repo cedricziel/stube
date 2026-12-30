@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -59,6 +60,52 @@ void main() {
       greaterThan(tester.getRect(explanation).bottom),
     );
   });
+
+  for (final language in StubeLanguage.values) {
+    testWidgets(
+      'access_rows_are_whole_on_a_narrow_phone, ${language.name}',
+      (tester) async {
+        useLargeTextPhone(tester);
+        final ports = FakePorts();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: StubeTheme.light(),
+            builder: (_, child) =>
+                StubeLanguageScope(language: language, child: child!),
+            home: StubeTranslated(
+              child: Scaffold(
+                body: PhotosBackupOnboarding(
+                  scope: const AccountScope(
+                    server: 'https://home.example.org',
+                    account: 'alex',
+                  ),
+                  ports: ports.ports,
+                  onFinished: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        ports.reads.single.complete(access(LibraryAccess.notDetermined));
+        await tester.pumpAndSettle();
+
+        expectReadable(tester);
+        final words = PhotosTexts.inLanguage(language).backupWords.setup;
+        final last = find.text(
+          defaultTargetPlatform == TargetPlatform.android
+              ? words.locationExplanation
+              : words.dontAllowMeans,
+        );
+        await tester.ensureVisible(last);
+        await tester.pump();
+        expect(last.hitTestable(), findsOneWidget);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
+  }
 
   for (final language in StubeLanguage.values) {
     testWidgets('the Library header, ${language.name}', (tester) async {

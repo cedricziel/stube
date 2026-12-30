@@ -26,7 +26,10 @@ object RunNotification {
     private const val STEPS = 1_000_000
 
     // [runs] by owner: "backup", "share" or both.
-    fun text(runs: Map<String, Reading>): Text {
+    fun text(
+        runs: Map<String, Reading>,
+        says: NoticeWords = NoticeWords(NoticeLanguage.ENGLISH),
+    ): Text {
         val backup = runs[BackupRunService.BACKUP]
         val share = runs[BackupRunService.SHARE]
         if (backup != null && share != null) {
@@ -35,19 +38,19 @@ object RunNotification {
             val done = backup.done + share.done
             val total = backup.total?.let { first -> share.total?.let { first + it } }
             return Text(
-                "Backing up and sharing",
-                total?.let { "${it - done} left" } ?: "$done done",
-                "Backup: ${count(backup)} · Shared: ${count(share)}",
+                says.both,
+                total?.let { says.left(it - done) } ?: says.done(done),
+                says.each(count(backup, says), count(share, says)),
                 null,
             )
         }
         val one = share ?: backup ?: Reading(0, null)
-        val title = if (share != null) "Adding shared photos" else "Backing up your photos"
-        return Text(title, count(one), count(one), bar(one))
+        val title = if (share != null) says.addingShared else says.backingUp
+        return Text(title, count(one, says), count(one, says), bar(one))
     }
 
-    private fun count(run: Reading) =
-        run.words ?: run.total?.let { "${run.done} of $it" } ?: "Starting"
+    private fun count(run: Reading, says: NoticeWords) =
+        run.words ?: run.total?.let { says.doneOf(run.done, it) } ?: says.starting
 
     // By the bytes where they are known, so that one large video moves it.
     private fun bar(run: Reading): Bar? {

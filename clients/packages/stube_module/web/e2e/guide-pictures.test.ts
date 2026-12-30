@@ -7,7 +7,7 @@ import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
 import { noteStore } from "./note-store.ts";
-import { LETTER } from "./pdf-files.ts";
+import { BILL, LETTER } from "./pdf-files.ts";
 
 /**
  * Walks to every screen the Files, Photos and Tasks guides show, so a control a guide names cannot
@@ -501,6 +501,20 @@ describe("the screens the guides show", () => {
     }
   });
 
+  it("files-mounts.md: how far Photos is with mounted folders", async () => {
+    const mounted = { total: 1204, waiting: 1084, waits_for_room: false };
+    const reading: Api = (call) =>
+      call.path.endsWith("/photos/v1/status") ? { body: { intelligence: null, mounted } } : library(call);
+    const { page, close } = await openModule(photosApp.page, reading, WIDE);
+    try {
+      await page.getByText("Photos has read 120 of 1,204 photos").waitFor();
+      await page.getByRole("listbox", { name: "Photo timeline" }).locator("img").nth(8).waitFor();
+      await save(page, "files/mount-photos-progress.png");
+    } finally {
+      await close();
+    }
+  });
+
   it("files-search.md: a hit inside a PDF", async () => {
     const page = await open([], { height: 360 });
     await toolbar(page, "Search files");
@@ -550,6 +564,48 @@ describe("the screens the guides show", () => {
     await page.getByRole("option", { name: "2026" }).click();
     await page.getByText("€233.10").filter({ visible: true }).waitFor();
     await save(page, "files/paperwork-list-phone.png");
+  });
+
+  /** Files with three letters that nobody described yet. */
+  const openUndescribed = async (size: Partial<typeof WIDE>): Promise<Page> => {
+    const page = await open([], size);
+    const none = { supplier: null, document_date: null, amount_minor: null, currency: null };
+    const letters = ["Scan 14.pdf", "Scan 15.pdf", "School letter.pdf"].map((name, n) => ({
+      ...node(910 + n, name, "application/pdf", 1024, "2026-12-01T10:00:00Z"),
+      paperwork: none,
+    }));
+    const facets = [{ key: "paperwork_details", values: [{ value: "none", count: letters.length }] }];
+    await page.route("**/api/v1/search?*", (route) =>
+      route.fulfill({ json: { items: letters.map(({ id }) => ({ id })), facets, facets_exact: true, next_cursor: null } }),
+    );
+    await page.route("**/api/files/v1/nodes/stat", (route) => route.fulfill({ json: { items: letters, not_found: [] } }));
+    const suggested = { supplier: "Example Power Ltd", document_date: "2026-12-03", amount_minor: 9310, currency: "EUR" };
+    await page.route("**/nodes/*/paperwork", (route) =>
+      route.fulfill({ json: { paperwork: none, etag: '"1"', can_edit: true, suggested } }),
+    );
+    await page.route(`**/files/${uuid(910)}/content*`, (route) =>
+      route.fulfill({ contentType: "application/pdf", body: Buffer.from(BILL) }),
+    );
+    return page;
+  };
+
+  it("paper-letters.md: the letters without details", async () => {
+    const page = await openUndescribed({ width: 1100, height: 440 });
+    await page.getByRole("button", { name: "Paperwork", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Without details" }).click();
+    await page.getByRole("button", { name: "Add details to Scan 14.pdf" }).waitFor();
+    await save(page, "files/paperwork-without-details.png");
+  });
+
+  it("paper-letters.md: details of a letter on a phone", async () => {
+    const page = await openUndescribed({ ...PHONE, height: 844 });
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Paperwork", exact: true }).click();
+    await page.getByRole("button", { name: "Add details to Scan 14.pdf" }).filter({ visible: true }).click();
+    await page.getByRole("button", { name: "Show the letter" }).click();
+    await page.getByText(/^Page 1 of/).waitFor();
+    await page.locator(".sheet canvas").first().waitFor();
+    await save(page, "files/paperwork-details-phone.png");
   });
 
   it("offline-directions.md: the note editor", async () => {

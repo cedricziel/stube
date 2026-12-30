@@ -1542,6 +1542,10 @@ void main() {
   }) {
     var pageCall = 0, previewCall = 0;
     return MockClient((r) async {
+      // The viewer's question whether the photo may be passed on: no, and not one of these.
+      if (r.url.path == '/api/v1/authz/check') {
+        return http.Response('{"allowed":false}', 200);
+      }
       requests?.add(r);
       if (r.url.path == '/api/photos/v1/albums') {
         return page([album('a1', title?.call() ?? 'Family')]);

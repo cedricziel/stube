@@ -3,7 +3,19 @@
  * "Keep unsaved text on the device"). Everything readable is encrypted with a key that the browser
  * does not give out. Nothing here logs: a failure is an answer, never a message with a text in it.
  */
-import type { SessionInfo } from "@stube/sdk";
+import {
+  answer,
+  database,
+  ended,
+  KEYS,
+  type Place as Owned,
+  placeOf,
+  type Row,
+  TEXTS,
+  under,
+  type Who,
+  hashOf as nameOf,
+} from "@stube/kept";
 import { blake3Hex } from "../blake3.ts";
 
 /** The version a text began from. Its text is not kept, only what finds it on the server again. */
@@ -47,79 +59,30 @@ export interface KeptText extends Place {
   readonly attempt?: Attempt | undefined;
 }
 
-type Who = Pick<SessionInfo, "kind" | "accountId" | "householdId">;
-
 interface Key {
   readonly id: string;
   readonly key: CryptoKey;
 }
-interface Row {
-  readonly scope: string;
-  readonly id: string;
-  readonly iv: Uint8Array<ArrayBuffer>;
-  readonly data: ArrayBuffer;
-}
-
-const DATABASE = "stube-notes";
-const KEYS = "keys";
-const TEXTS = "texts";
 
 export const hashOf = (text: string): Promise<string> => blake3Hex(new Blob([text]));
 
-const answer = <T>(request: IDBRequest<T>): Promise<T> =>
-  new Promise((done, failed) => {
-    request.onsuccess = () => {
-      done(request.result);
-    };
-    request.onerror = () => {
-      failed(request.error ?? new Error("Storage failed"));
-    };
-  });
-
-const ended = (change: IDBTransaction): Promise<void> =>
-  new Promise((done, failed) => {
-    change.oncomplete = () => {
-      done();
-    };
-    change.onabort = change.onerror = () => {
-      failed(change.error ?? new Error("Storage failed"));
-    };
-  });
-
-async function database(): Promise<IDBDatabase> {
-  const request = indexedDB.open(DATABASE, 1);
-  request.onupgradeneeded = () => {
-    request.result.createObjectStore(KEYS);
-    request.result.createObjectStore(TEXTS, { keyPath: ["scope", "id"] });
-  };
-  const db = await answer(request);
-  // A later version of Stube in another tab must not wait for this one.
-  db.onversionchange = () => {
-    db.close();
-  };
-  return db;
-}
-
-/** Everything of one person in one household of this server. */
-async function scopeOf({ kind, accountId, householdId }: Who): Promise<string | undefined> {
-  if (kind !== "user" || !accountId || !householdId) return undefined;
-  return hashOf(JSON.stringify([location.origin, accountId, householdId]));
-}
-
-const all = (scope: string): IDBKeyRange => IDBKeyRange.bound([scope], [scope, []]);
-
-/** The key of `scope`, made on first use. Of two tabs that make one, the first wins. */
-async function keyOf(db: IDBDatabase, scope: string): Promise<Key> {
-  const known = await answer(db.transaction(KEYS).objectStore(KEYS).get(scope) as IDBRequest<Key | undefined>);
+/** The key of `place`, made on first use. Of two tabs that make one, the first wins. */
+async function keyOf(db: IDBDatabase, { owner, scope }: Owned): Promise<Key> {
+  const known = await answer(
+    db.transaction(KEYS).objectStore(KEYS).get([owner, scope]) as IDBRequest<Key | undefined>,
+  );
   if (known) return known;
   const made: Key = {
     id: crypto.randomUUID(),
-    key: await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]),
+    key: await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, [
+      "encrypt",
+      "decrypt",
+    ]),
   };
   const change = db.transaction(KEYS, "readwrite");
   const keys = change.objectStore(KEYS);
-  const first = await answer(keys.get(scope) as IDBRequest<Key | undefined>);
-  if (!first) keys.put(made, scope);
+  const first = await answer(keys.get([owner, scope]) as IDBRequest<Key | undefined>);
+  if (!first) keys.put(made, [owner, scope]);
   await ended(change);
   return first ?? made;
 }
@@ -139,46 +102,10 @@ const hold = (name: string): Promise<(() => void) | undefined> =>
       .catch(failed);
   });
 
-/** How many unsaved texts this person has here. Never says anything about another person's. */
-export async function keptBy(who: Who): Promise<number> {
-  try {
-    const scope = await scopeOf(who);
-    if (!scope) return 0;
-    const db = await database();
-    try {
-      return await answer(db.transaction(TEXTS).objectStore(TEXTS).count(all(scope)));
-    } finally {
-      db.close();
-    }
-  } catch {
-    return 0;
-  }
-}
-
-/** Deletes this person's texts with their key, so that no open window can add one. */
-export async function forget(who: Who): Promise<boolean> {
-  try {
-    const scope = await scopeOf(who);
-    if (!scope) return true;
-    const db = await database();
-    try {
-      const change = db.transaction([KEYS, TEXTS], "readwrite");
-      change.objectStore(KEYS).delete(scope);
-      change.objectStore(TEXTS).delete(all(scope));
-      await ended(change);
-      return true;
-    } finally {
-      db.close();
-    }
-  } catch {
-    return false;
-  }
-}
-
 /** The kept texts of one window. Each has a lock, so no other window changes it meanwhile. */
 export class Kept {
   readonly #db: IDBDatabase;
-  readonly #scope: string;
+  readonly #place: Owned;
   readonly #key: Key;
   readonly #signal: AbortSignal;
   readonly #locks = new Map<string, Promise<(() => void) | undefined>>();
@@ -187,9 +114,9 @@ export class Kept {
   readonly #running = new Map<string, Promise<boolean>>();
   #closed = false;
 
-  private constructor(db: IDBDatabase, scope: string, key: Key, signal: AbortSignal) {
+  private constructor(db: IDBDatabase, place: Owned, key: Key, signal: AbortSignal) {
     this.#db = db;
-    this.#scope = scope;
+    this.#place = place;
     this.#key = key;
     this.#signal = signal;
   }
@@ -198,13 +125,14 @@ export class Kept {
   static async open(who: Who, signal: AbortSignal): Promise<Kept | undefined> {
     let db: IDBDatabase | undefined;
     try {
-      const scope = await scopeOf(who);
       // Browsers offer neither without a secure address.
-      if (!scope || !("locks" in navigator) || !("subtle" in crypto)) return undefined;
+      if (!("locks" in navigator) || !("subtle" in crypto)) return undefined;
+      const place = await placeOf(who);
+      if (!place) return undefined;
       db = await database();
-      const key = await keyOf(db, scope);
+      const key = await keyOf(db, place);
       signal.throwIfAborted();
-      return new Kept(db, scope, key, signal);
+      return new Kept(db, place, key, signal);
     } catch {
       db?.close();
       return undefined;
@@ -225,7 +153,11 @@ export class Kept {
    * The server has `sent`. Whatever was typed after it stays, and goes on from `next`. An answer
    * to a text that is not here any more changes nothing.
    */
-  confirm(id: string, sent: string, next?: Pick<KeptText, "base" | "copy" | "parent" | "within" | "name">): Promise<boolean> {
+  confirm(
+    id: string,
+    sent: string,
+    next?: Pick<KeptText, "base" | "copy" | "parent" | "within" | "name">,
+  ): Promise<boolean> {
     const now = this.#now.get(id);
     if (!now) return Promise.resolve(true);
     if (now.text === sent) return this.#set(id, null);
@@ -248,14 +180,19 @@ export class Kept {
     const taken: { id: string; text: KeptText }[] = [];
     try {
       const rows = (): IDBObjectStore => this.#db.transaction(TEXTS).objectStore(TEXTS);
-      for (const [, id] of (await answer(rows().getAllKeys(all(this.#scope)))) as [string, string][]) {
+      const mine = under(this.#place.owner, this.#place.scope);
+      for (const [, , id] of (await answer(rows().getAllKeys(mine))) as [
+        string,
+        string,
+        string,
+      ][]) {
         if (this.#locks.has(id) || !(await this.#own(id))) continue;
         if (this.#closed) {
           await this.#leave(id);
           break;
         }
         // Read with the lock: the window that had it may have saved the text by now.
-        const row = await answer(rows().get([this.#scope, id]) as IDBRequest<Row | undefined>);
+        const row = await answer(rows().get(this.#at(id)) as IDBRequest<Row | undefined>);
         const text = row && (await this.#open(row));
         if (text && !this.#signal.aborted) {
           this.#now.set(id, text);
@@ -277,7 +214,7 @@ export class Kept {
   }
 
   async #own(id: string): Promise<boolean> {
-    const lock = this.#locks.get(id) ?? hold(`stube.notes.${this.#scope}.${id}`);
+    const lock = this.#locks.get(id) ?? hold(`stube.notes.${this.#place.scope}.${id}`);
     this.#locks.set(id, lock);
     const release = await lock.catch(() => undefined);
     if (!release) this.#locks.delete(id);
@@ -306,7 +243,8 @@ export class Kept {
       const text = this.#now.get(id);
       let done = false;
       try {
-        done = (await this.#own(id)) && (text ? await this.#store(id, text) : await this.#remove(id));
+        done =
+          (await this.#own(id)) && (text ? await this.#store(id, text) : await this.#remove(id));
       } catch {
         // Full, or refused by the browser.
       }
@@ -317,8 +255,13 @@ export class Kept {
     }
   }
 
+  #at(id: string): [string, string, string] {
+    return [this.#place.owner, this.#place.scope, id];
+  }
+
+  /** Ties a text to its place, so that it opens in no other. */
   #named(id: string): Uint8Array<ArrayBuffer> {
-    return new TextEncoder().encode(`${this.#scope} ${id}`);
+    return new TextEncoder().encode(this.#at(id).join(" "));
   }
 
   async #store(id: string, text: KeptText): Promise<boolean> {
@@ -328,19 +271,28 @@ export class Kept {
       this.#key.key,
       new TextEncoder().encode(JSON.stringify(text)),
     );
+    const note = await nameOf(this.#place.scope, text.note);
     if (this.#signal.aborted) return false;
-    const change = this.#db.transaction([KEYS, TEXTS], "readwrite", { durability: "strict" });
-    const known = await answer(change.objectStore(KEYS).get(this.#scope) as IDBRequest<Key | undefined>);
+    const change = this.#db.transaction([KEYS, TEXTS], "readwrite", {
+      durability: "strict",
+    });
+    const known = await answer(
+      change.objectStore(KEYS).get([this.#place.owner, this.#place.scope]) as IDBRequest<
+        Key | undefined
+      >,
+    );
     // Signed out in another tab: the texts are gone and none may come after them.
     if (known?.id !== this.#key.id) return false;
-    change.objectStore(TEXTS).put({ scope: this.#scope, id, iv, data } satisfies Row);
+    change.objectStore(TEXTS).put({ ...this.#place, id, note, iv, data } satisfies Row);
     await ended(change);
     return true;
   }
 
   async #remove(id: string): Promise<boolean> {
-    const change = this.#db.transaction(TEXTS, "readwrite", { durability: "strict" });
-    change.objectStore(TEXTS).delete([this.#scope, id]);
+    const change = this.#db.transaction(TEXTS, "readwrite", {
+      durability: "strict",
+    });
+    change.objectStore(TEXTS).delete(this.#at(id));
     await ended(change);
     return true;
   }

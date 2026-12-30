@@ -25,6 +25,21 @@ void main() {
 
   setUp(() => fake = FakePorts());
 
+  test('the_access_lead_says_who_reads_the_photos', () {
+    expect(
+      const EnglishBackupSetupWords().explanation('iPhone'),
+      endsWith('Next, your iPhone asks which ones Stube Photos may read.'),
+    );
+    expect(
+      const GermanBackupSetupWords(formal: false).explanation('iPhone'),
+      endsWith('Gleich fragt dein iPhone, welche Stube Photos lesen darf.'),
+    );
+    expect(
+      const GermanBackupSetupWords(formal: true).explanation('iPhone'),
+      endsWith('Gleich fragt Ihr iPhone, welche Stube Photos lesen darf.'),
+    );
+  });
+
   test('every_reason_says_sie_when_asked_to', () {
     const words = GermanBackupSetupWords(formal: true);
     final said = [
@@ -38,6 +53,14 @@ void main() {
       for (final beforeStart in [true, false])
         words.accessChanged(beforeStart: beforeStart),
       words.locationExplanation,
+      words.locationTitle,
+      words.explanation('iPhone'),
+      words.allPhotos,
+      words.allPhotosMeans,
+      words.selectedPhotos,
+      words.selectedPhotosMeans,
+      words.dontAllow,
+      words.dontAllowMeans,
       words.folderGone,
       words.nameTaken('Anna'),
       words.pickAnAlbum,

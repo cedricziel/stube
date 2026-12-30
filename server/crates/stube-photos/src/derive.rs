@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::extract::effective_sidecar;
 use crate::intelligence::{AssetRef, Hook, PhotoIntelligence, Wants};
+use crate::mounted::Lease;
 use crate::timeline::AssetKind;
 
 mod sandbox;
@@ -30,16 +31,16 @@ const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 const VIDEO_POSTER_SCALE: &str = "scale=w='min(3840,iw)':h='min(3840,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2";
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-struct DerivePayload {
-    asset: Uuid,
-    content_version: i64,
+pub(crate) struct DerivePayload {
+    pub(crate) asset: Uuid,
+    pub(crate) content_version: i64,
     /// Sidecar identity (`file_id`, `content_version`) this derive was enqueued for.  Guards the
     /// `state = 'ready'` write: a stale derive whose sidecar no longer matches the current
     /// effective sidecar drops its write rather than overwriting fresher metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
-    sidecar_file_id: Option<Uuid>,
+    pub(crate) sidecar_file_id: Option<Uuid>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sidecar_content_version: Option<i64>,
+    pub(crate) sidecar_content_version: Option<i64>,
 }
 
 impl JobPayload for DerivePayload {
@@ -112,7 +113,15 @@ impl JobHandler for DeriveJob {
             let Some(scope) = job.scope() else {
                 return permanent("wrong-scope");
             };
-            match Box::pin(derive(ctx, &job, &scope, payload, hook.as_deref())).await {
+            match Box::pin(derive(
+                ctx,
+                Lease::own(&job),
+                &scope,
+                payload,
+                hook.as_deref(),
+            ))
+            .await
+            {
                 Ok(()) => JobOutcome::Done,
                 Err(DeriveFailure::Retry(code)) => retry(code),
                 Err(DeriveFailure::Permanent(code)) => {
@@ -161,13 +170,14 @@ struct Output {
     clippy::too_many_lines,
     reason = "Keep source verification, isolated decoding, and derivative persistence visible as one leased job."
 )]
-async fn derive(
+pub(crate) async fn derive(
     ctx: &ModuleCtx,
-    job: &JobCtx,
+    lease: Lease<'_>,
     scope: &TxScope,
     payload: DerivePayload,
     hook: Option<&dyn PhotoIntelligence>,
 ) -> Result<(), DeriveFailure> {
+    let job = lease.job;
     let mut tx = ctx
         .begin(scope)
         .await
@@ -190,18 +200,20 @@ async fn derive(
          duration_ms \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL \
-         AND origin = 'managed'",
+         AND origin = $4",
     )
     .bind(tx.household())
     .bind(payload.asset)
     .bind(payload.content_version)
+    .bind(lease.origin())
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| DeriveFailure::Retry("database"))?;
     let Some((file_id, size, media_type, kind, content_version, etag, width, height, duration_ms)) =
         row
     else {
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
         tx.commit()
@@ -369,7 +381,8 @@ async fn derive(
             && current_etag == row.etag
             && matches!(state.as_str(), "pending" | "failed")
     }) {
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
         tx.commit()
@@ -416,7 +429,8 @@ async fn derive(
                 .await
                 .map_err(|_| DeriveFailure::Retry("extract-enqueue"))?;
         }
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
         tx.commit()
@@ -492,7 +506,7 @@ async fn derive(
     let revision: Option<i64> = sqlx::query_scalar(
         "UPDATE m_photos.assets SET state = 'ready', error_code = NULL, \
          content_blake3 = CASE WHEN origin = 'external' THEN $3 ELSE COALESCE(content_blake3, $3) END, \
-         file_etag = $6, thumbhash = $4, \
+         file_etag = $6, thumbhash = $4, read_attempts = 0, \
          revision = revision + 1, updated_at = now() \
          WHERE household_id = $1 AND id = $2 AND content_version = $5 \
            AND state IN ('pending', 'failed') AND file_etag IS NOT DISTINCT FROM $6 \
@@ -511,7 +525,8 @@ async fn derive(
         // The asset state changed between the advisory-locked sidecar pre-check and the
         // final commit (e.g. trashed or hard-reset by another operation). Complete the
         // job without publishing an event.
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
         tx.commit()
@@ -530,9 +545,11 @@ async fn derive(
         } else {
             AssetKind::Photo
         },
+        mounted: lease.mounted,
     };
     publish_ready(ctx, &mut tx, owner, asset, hook).await?;
-    job.complete_in(&mut tx)
+    lease
+        .complete_in(&mut tx)
         .await
         .map_err(|_| DeriveFailure::Retry("lease-lost"))?;
     tx.commit()
@@ -1100,7 +1117,7 @@ fn source_extension(media_type: &str) -> &'static str {
     }
 }
 
-async fn fail_asset(
+pub(crate) async fn fail_asset(
     ctx: &ModuleCtx,
     scope: &TxScope,
     payload: DerivePayload,
@@ -1398,6 +1415,7 @@ mod db_tests {
             id,
             revision: 2,
             kind: AssetKind::Photo,
+            mounted: false,
         }
     }
 

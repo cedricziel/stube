@@ -26,6 +26,8 @@ it.each(["signOut", "switchTo"] as const)(
               : new Response(),
           ),
       },
+      unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
+      forget: () => Promise.resolve(true),
       mayLeave: () => Promise.resolve(true),
       windowStorage: sessionStorage,
       reload: vi.fn(),

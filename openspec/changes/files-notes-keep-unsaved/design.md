@@ -50,9 +50,11 @@ Notes reads the note from the server first.
 
 ## D6. Signing out
 
-The person is asked: "Text in 2 notes is only on this device." It says how many notes, and no title. **Cancel** has the focus. **Save first** opens Notes, which sends the text. **Sign out and delete** deletes the person's records. **Cancel** stays signed in. A session that merely ended deletes nothing.
+The person is asked: "Text in 2 notes is only on this device." It says how many notes, and no title. **Cancel** has the focus. **Save first** opens Notes, which sends the text. **Sign out and delete** deletes the person's records in all their households, after the server ended the session, so that a sign-out without a network costs nothing. If the records cannot be deleted, the page says so and stays. **Cancel** stays signed in. A session that merely ended deletes nothing.
 
-The shell knows only how many such records the signed-in person has and how to delete them. Saving stays in Files. Hub learns the same number from the page, because its sign-out also works while no page is open. It deletes the records through its empty page at the server's address. It never deletes those of another person.
+The shell knows only how many notes of the signed-in person have such records and how to delete them. The small package `@stube/kept` holds that, and Files builds on it. Saving stays in Files. Text of another household can only be saved there, so the question counts it apart and offers **Save first** only for the household that is open. Records are found by a hash of the server's address and the account, then by one with the household as well. Both are SHA-256, which every browser has built in, so Hub can count and delete through an empty page at the server's address while no page is open. Nobody deletes or counts those of another person.
+
+**Sign out everywhere** in Settings says the same when this device is included. The open windows are asked once, before the request, since a note cannot save after it. If one refuses, nothing is sent and nothing is deleted. Once the server confirmed, the text is deleted even if the rest of the sign-out fails. Leaving the last household ends the session without this question. The text stays then, for the same person.
 
 Switching households keeps the records.
 

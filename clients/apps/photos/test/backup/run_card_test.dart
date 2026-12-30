@@ -6,6 +6,7 @@ import 'package:photos/backup/run_card.dart';
 import 'package:photos/backup/run_keeper.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/photos_backup_status.dart';
+import 'package:photos/texts/backup_words_de.dart';
 
 final class _Keeper implements RunKeeper {
   final said = <String?>[];
@@ -101,6 +102,21 @@ void main() {
     ]) {
       expect(runCardWords(_at(288, over: 12, holding: code)), words);
     }
+  });
+
+  test('the_card_follows_the_language', () {
+    const du = GermanBackupWords();
+    const sie = GermanBackupWords(formal: true);
+    expect(runCardWords(_at(null), du), 'Deine Fotos werden durchgesehen');
+    expect(runCardWords(_at(null), sie), 'Ihre Fotos werden durchgesehen');
+    expect(runCardWords(_at(288, over: 12), du), 'Noch 288');
+    expect(runCardWords(_at(0, over: 300), du), 'Wird abgeschlossen');
+    expect(
+      runCardWords(_at(288, over: 12, holding: 'server-busy'), du),
+      'Wartet auf Stube',
+    );
+    RunCard(keeper, words: () => du).waitFor(PhotosBackupHold.waitingForWifi);
+    expect(keeper.said, ['Wartet auf WLAN']);
   });
 
   testWidgets('many_reports_become_one_update_a_second_and_the_newest_counts', (

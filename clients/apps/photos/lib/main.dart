@@ -49,6 +49,7 @@ void startPhotos(TargetPlatform platform, void Function(Widget app) run) {
     StubeApp(
       shareImport: shareImportFor(platform),
       shareSnapshot: shareSnapshotFor(platform),
+      offerBackupAfterSignIn: true,
     ),
   );
 }
@@ -85,6 +86,7 @@ class StubeApp extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.offerBackupAfterSignIn = false,
     this.nativeUploads,
     this.backgroundTasks,
     this.themeMode = ThemeMode.system,
@@ -198,9 +200,11 @@ class StubeApp extends StatefulWidget {
   /// means the app writes none.
   final ShareSnapshotSetup? shareSnapshot;
 
-  /// What the backup onboarding flow calls; none means the flow is not offered (production until
-  /// device registration and the first run exist).
+  /// What the backup setup after a sign-in calls; none means the ports of the Backup screen.
   final PhotosBackupOnboardingPorts? backupOnboarding;
+
+  /// See [AppRoot.offerBackupAfterSignIn]; [startPhotos] sets it.
+  final bool offerBackupAfterSignIn;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -267,6 +271,7 @@ class _StubeAppState extends State<StubeApp> {
         shareImport: widget.shareImport,
         shareSnapshot: widget.shareSnapshot,
         backupOnboarding: widget.backupOnboarding,
+        offerBackupAfterSignIn: widget.offerBackupAfterSignIn,
         nativeUploads: widget.nativeUploads,
         backgroundTasks: widget.backgroundTasks,
       ),

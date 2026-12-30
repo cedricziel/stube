@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -40,6 +41,7 @@ const _syntheticText = {
 
 final _syntheticPath = RegExp(
   r'^/(oauth/token'
+  r'|api/v1/authz/check'
   r'|api/photos/v1/timeline/buckets(/2026-0[67])?'
   r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview))$',
 );
@@ -111,18 +113,18 @@ void main() {
       final uuid = _syntheticPath.firstMatch(path)!.group(3);
       if (uuid != null) expect(syntheticLibraryAssets, contains(uuid));
     }
-    // The phone's schedule is kept as the saved choice says at sign-in: the one thing asked of it.
+    // Told at the start: the schedule, as the saved choice says, and the language of notices.
+    final told = {BackgroundTasks.channelName, noticeLanguageChannel.name};
     expect(
       channels.where(
-        (name) =>
-            !name.startsWith('flutter/') && name != BackgroundTasks.channelName,
+        (name) => !name.startsWith('flutter/') && !told.contains(name),
       ),
       isEmpty,
     );
     expect(
       channels.where(
         (name) =>
-            name != BackgroundTasks.channelName &&
+            !told.contains(name) &&
             RegExp('permission|photo', caseSensitive: false).hasMatch(name),
       ),
       isEmpty,

@@ -1,4 +1,6 @@
 import type { MenuItem } from "@stube/ui";
+import { en } from "./texts/en.ts";
+import type { PhotosTexts } from "./texts/index.ts";
 
 /** What can be done with a photo or a selection: the selection bar and the menu both draw it. */
 export interface ItemAction {
@@ -41,10 +43,8 @@ export const allowedOf = (actions: readonly ItemAction[]): ItemAction[] =>
   actions.filter((action) => action.describedby === undefined);
 
 /** What a menu is called: of one photo, or of the whole selection it acts on. */
-export const menuLabel = (selected: number): string =>
-  selected === 0
-    ? "Photo actions"
-    : `Actions for ${String(selected)} ${selected === 1 ? "photo" : "photos"}`;
+export const menuLabel = (selected: number, texts: PhotosTexts = en): string =>
+  selected === 0 ? texts.selection.photoActions : texts.selection.actionsFor(selected);
 
 export const asksToFavourite = (event: KeyboardEvent): boolean =>
   event.key.toLowerCase() === "f" && !event.ctrlKey && !event.metaKey && !event.altKey;

@@ -1,6 +1,7 @@
 import type { ModuleContext } from "@stube/sdk";
 import { request, type Calendar } from "./api.ts";
 import { local } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 const exportOf = (id: string) =>
   // eslint-disable-next-line stube/generated-client -- the browser downloads a file from here
@@ -12,11 +13,12 @@ const exportOf = (id: string) =>
  * first and drop the answer at its headers.
  */
 export async function save(ctx: ModuleContext, { id, kind, name }: Calendar) {
+  const t = texts().file;
   try {
     if (ctx.objects.save) {
       const { saved } = await ctx.objects.save(id);
       if (saved && !ctx.signal.aborted)
-        ctx.toast(`${name} saved.`, { kind: "success" });
+        ctx.toast(t.saved(name), { kind: "success" });
       return;
     }
     const path = exportOf(id);
@@ -24,7 +26,7 @@ export async function save(ctx: ModuleContext, { id, kind, name }: Calendar) {
     if (ctx.signal.aborted) return;
     const link = document.createElement("a");
     link.href = ctx.api.mediaUrl(path);
-    link.download = name + (kind === "added" ? "" : " calendar") + ".ics";
+    link.download = `${kind === "added" ? name : t.named(name)}.ics`;
     link.rel = "noopener";
     link.click();
   } catch (error) {
@@ -33,8 +35,8 @@ export async function save(ctx: ModuleContext, { id, kind, name }: Calendar) {
     const old = (error as { code?: unknown }).code === "unsupported";
     ctx.toast(
       old
-        ? "This version of Hub cannot save a calendar. Update Hub, or open Stube in a browser."
-        : `${name} could not be saved. Try again.`,
+        ? t.oldHub
+        : t.failed(name),
       { kind: "error" },
     );
   }
