@@ -114,7 +114,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [ ] 8.1d Start with "opens a person in German". Translate Contacts after the open changes there have merged.
 - [ ] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
 - [x] 8.3a Keep every text of Tables in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.3, because a window never mixes two languages.
-- [ ] 8.3 Start with "opens a table in German". Show Tables in German.
+- [x] 8.3 Start with "opens a table in German". Show Tables in German.
 
 ## 9. Guides in German
 

@@ -81,6 +81,9 @@ export const en = {
     column: "Filter column",
     chooseColumn: "Choose column",
     value: "Filter value",
+    /** What to type for a column that holds yes or no. */
+    true: "true",
+    false: "false",
     boolean: "true or false",
     enterBoolean: "Enter true or false.",
     clear: "Clear filter",
@@ -101,7 +104,9 @@ export const en = {
     add: "Add row",
     nowChecked: (yes: boolean) => `Now ${yes ? "yes" : "no"} in the saved row.`,
     nowValue: (value: string) =>
-      `Now “${value === "" ? "empty" : value}” in the saved row.`,
+      value === ""
+        ? "Now empty in the saved row."
+        : `Now “${value}” in the saved row.`,
     tooOld:
       "This save is too old to repeat, and may have worked. Look at the rows before saving again.",
     conflict:

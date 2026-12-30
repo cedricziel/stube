@@ -7,10 +7,12 @@
     EmptyState,
     Icon,
     ProblemView,
+    provideUiTexts,
     Spinner,
     TextField,
     tooOldToRepeat,
     unanswered,
+    type UiTexts,
   } from "@stube/ui";
   import {
     clientOf,
@@ -32,7 +34,17 @@
   import TableView from "./TableView.svelte";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const client = untrack(() => clientOf(ctx));
   const t = texts();
 
