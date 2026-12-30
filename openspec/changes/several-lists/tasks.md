@@ -86,10 +86,12 @@ milk in the shop with the phone's own app.
 
 ## 9a. Bring back what was deleted
 
-Follow-up after group 9, with a short proposal first. The phone deletes for 30 days, but no
-screen offers the way back. A person sees what was deleted lately and brings it back.
+About 550 lines, in two pull requests. The phone deletes for 30 days, but no screen offers the way back. A person sees
+in each list what was deleted lately and brings it back.
 
-- [ ] 9a.1 Show recently deleted tasks for 30 days, on web and in Hub, each with a way to bring it back.
+- [x] 9a.1 Start with `deleted_on_the_phone_comes_back_with_its_notes`, `cleared_tasks_are_one_row`, `deleted_tasks_of_a_private_list_stay_unknown`, `a_task_that_a_phone_moves_is_not_deleted` and `a_deletion_ends_after_30_days`. Read the deletions of a list on REST and MCP.
+- [x] 9a.2 Start with "restores what a phone deleted" and "says when it is too late" on the web. Add **Recently deleted** to each list, with `RestoreDialog`.
+- [ ] 9a.3 Start with the same two tests in Hub. Add **Recently deleted** to each list, with the choice sheet.
 
 ## 10. Connect the reminders
 

@@ -66,6 +66,7 @@ modules.
 | `POST /api/tasks/v1/lists` (`kind`) | `tasks_create_list` |
 | `PUT`, `DELETE /api/tasks/v1/lists/{id}` | `tasks_rename_list`, `tasks_delete_list` |
 | `POST /api/tasks/v1/lists/{id}/restore`, `/take-over` | `tasks_restore_list`, `tasks_take_over_list` |
+| `GET /api/tasks/v1/lists/{id}/deletions` | `tasks_list_deletions` |
 | `POST /api/tasks/v1/shopping/batch` | `tasks_add_items` |
 | `POST /api/tasks/v1/shopping/{id}/move`, `/chores/{id}/move` | `tasks_move_item`, `tasks_move_chore` |
 | `GET /api/contacts/v1/books` (`name`, `contacts`, `deleted`) | `contacts_list_books` |

@@ -70,6 +70,44 @@ SHALL rename, delete and restore it.
 - **WHEN** another member deletes or restores the list
 - **THEN** the answer is 404 `urn:stube:problem:not-found` and nothing changes
 
+### Requirement: Recently deleted tasks
+
+`GET /api/tasks/v1/lists/{id}/deletions` and `tasks_list_deletions` SHALL show what was deleted
+from a list in the last 30 days, the newest first, to whoever can use that list. One deletion
+SHALL be one row with the names of up to three of its tasks, their number and the end of its
+30 days. Web and Hub SHALL offer to restore each row.
+
+#### Scenario: Deleted on the phone
+
+- **WHEN** a phone deletes "Present" and the owner restores it under "Recently deleted"
+- **THEN** it is in the same list again, and the phone gets it back with its notes and reminders
+
+#### Scenario: Cleared together
+
+- **WHEN** a member clears four completed tasks
+- **THEN** they are one row that names three and says four, and restoring it brings all four back
+
+#### Scenario: Someone else's list
+
+- **WHEN** a member asks for the deletions of a private or added list of someone else, or of a deleted list
+- **THEN** the answer is 404 `urn:stube:problem:not-found`, as for an unknown list
+
+#### Scenario: A moved task
+
+- **WHEN** a task moves to another list
+- **THEN** it is in neither list's deletions, and a deletion made in the old list never appears in the new one
+
+#### Scenario: A phone moves by deleting and adding
+
+- **WHEN** a phone deletes a task and adds it with the same UID to another list
+- **THEN** the deletion is not shown to anyone who can use the list where it is now
+- **AND** anyone else sees it as deleted, because it is gone for them
+
+#### Scenario: Too late
+
+- **WHEN** the 30 days of a row end while it is shown, and the person restores it
+- **THEN** the screen says that it cannot be restored any more, and the row is gone
+
 ### Requirement: Move a task
 
 A person SHALL move a task to another list that they can change. It SHALL get a new ID, and the
