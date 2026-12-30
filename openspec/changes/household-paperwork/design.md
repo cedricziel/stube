@@ -71,9 +71,11 @@ The files themselves are never changed. Values inside a PDF would change the ori
 
 ### D4. Search finds the values
 
-The search document of the file gets the supplier, the date as `2026-11-03` and `03.11.2026`, and the amount as `84.20` and `84,20`, in front of its text. A credit note is found by its amount without the minus sign, because a search reads that sign as "without". When text and values together are longer than a document may be, the end of the text makes room, at a whole word. It gets the facet `paperwork=yes`, and `paperwork_year` when there is a date. All else, including who may find it, stays the rule for the file.
+The search document of the file gets the supplier, the date as `2026-11-03` and `03.11.2026`, and the amount as `84.20` and `84,20`, in front of its text. A credit note is found by its amount without the minus sign, because a search reads that sign as "without". When text and values together are longer than a document may be, the end of the text makes room, at a whole word. It gets the facet `paperwork=yes`, `paperwork_year` when there is a date, and `paperwork_details=none` when it has no sender, no date and no amount. All else, including who may find it, stays the rule for the file.
 
-**Document versions.** The document version of Files is 2 today. `notes-daily-use` group 3 raises it to the next number. This change raises none, in any group: no file has values before the update, and saving values or reading an office document gives only that file a higher revision, as reading a PDF does today. So the two changes can land in any order. Whoever has to raise the version later takes the next free number, and none is used twice.
+**Document versions.** Groups 1 to 5 raise none: no file has values before that update, and saving values or reading an office document gives only that file a higher revision, as reading a PDF does today. Group 6 raises `files/file` to 3, because letters from before it lack `paperwork_details`. `files/folder` stays at 2: nothing changes in it. Whoever has to raise a version later takes the next free number, and none is used twice.
+
+**The one rebuild after the update.** The core starts it by itself (`search-source-versions`). It writes only the search index: no file, date or version changes, and no event or activity is made, so no phone or computer syncs anything. The old documents answer until the new ones are there, so the filter fills up during the run. It is one background job, so the other places of the job queue stay free, and what a person changes meanwhile is indexed before what the rebuild still has waiting.
 
 ### D5. The place **Paperwork**
 
@@ -81,6 +83,7 @@ The search document of the file gets the supplier, the date as `2026-11-03` and 
 
 - **What the file says counts.** Search learns of a change from a background job. A file that left paperwork, or got another date, is left out as soon as its own values say so. A letter that this page wrote values for stands on top until search has it. The page shows no counts, because they could be behind.
 - **Filter.** The year and the words are in the address. The years are those that the search reports for this person. A letter without a date is only under "All years".
+- **Letters without details.** The filter **Without details** shows the letters with no sender, no date and no amount, which is where a person can add them. A letter with one of the three is not there: the empty columns of the list show what is missing. The filter is quiet. It has no number and no mark in the navigation, and it is offered only when search reports such a letter for this person.
 - **Order.** The last change comes first. A chosen year is read up to 500 letters before it shows, and stands in the order of the dates on the letters, the newest first. The columns sort only when every letter of the filter is there, because sorting a part would mislead. Amounts of different currencies stay apart.
 - **Words.** The search then puts the best match first and answers at most 200. The page says that the list and the download hold only those.
 

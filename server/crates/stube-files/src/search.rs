@@ -44,10 +44,11 @@ pub const INDEX_JOB: &str = "files.index";
 const MAX_INDEX_BYTES: i64 = 1 << 20;
 /// The text stored in the core search document.
 const INDEX_TEXT_BYTES: u64 = 256 * 1024;
-/// The version of a Files document. 1: every file and folder; 2: no Mac helper file. Raise it
-/// when what the documents hold changes: the core then rebuilds the household's Files
-/// documents once, by itself.
-const DOCUMENT_VERSION: u32 = 2;
+/// The versions of the documents. 1: every file and folder; 2: no Mac helper file; 3, files
+/// only: `paperwork_details`. Raise one when what those documents hold changes: the core then
+/// rebuilds the household's documents of that type once, by itself.
+const FILE_VERSION: u32 = 3;
+const FOLDER_VERSION: u32 = 2;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
 /// How many document revisions one node version spans: the words of a PDF arrive after the
@@ -117,7 +118,7 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
                 slot: Arc::clone(slot),
             }),
         )
-        .version(DOCUMENT_VERSION),
+        .version(FILE_VERSION),
     );
     contributions.add(
         SearchSource::new(
@@ -127,7 +128,7 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
                 slot: Arc::clone(slot),
             }),
         )
-        .version(DOCUMENT_VERSION),
+        .version(FOLDER_VERSION),
     );
     let job_slot = Arc::clone(slot);
     contributions.add(
@@ -609,19 +610,14 @@ impl DocumentSource for FilesDocuments {
             let next_cursor = has_more
                 .then(|| rows.last().map(|row| row.id.to_string()))
                 .flatten();
-            let mut live = Vec::with_capacity(rows.len());
-            for row in rows {
-                if is_mac_helper(&row.name) {
-                    continue;
-                }
-                if Chain::load(&mut tx, row.id)
-                    .await?
-                    .is_some_and(|chain| chain.is_live())
-                {
-                    live.push(row);
-                }
-            }
-            let ids: Vec<Uuid> = live.iter().map(|row| row.id).collect();
+            let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+            let chains = Chain::load_many(&mut tx, &ids).await?;
+            let live: Vec<_> = rows
+                .into_iter()
+                .filter(|row| {
+                    !is_mac_helper(&row.name) && chains.get(&row.id).is_some_and(Chain::is_live)
+                })
+                .collect();
             let mut values = crate::paperwork::load(&mut tx, &ids).await?;
             tx.commit().await?;
             let mut documents = Vec::with_capacity(live.len());
@@ -763,6 +759,9 @@ async fn document(
         document = document.facet(Facet::new("paperwork", ["yes"]));
         if let Some(year) = values.year() {
             document = document.facet(Facet::new("paperwork_year", [year.to_string()]));
+        }
+        if values == Paperwork::default() {
+            document = document.facet(Facet::new("paperwork_details", ["none"]));
         }
     }
     Ok(document)
@@ -976,10 +975,10 @@ mod tests {
     }
 
     #[test]
-    fn the_document_version_stays() {
-        // No file had values before the update, and saving them raises the document of that
-        // file alone, so no household builds all its documents again for it.
-        assert_eq!(DOCUMENT_VERSION, 2);
+    fn the_document_versions_are_raised_only_where_needed() {
+        // Letters from before `paperwork_details` lack it; folders have nothing new, and a
+        // household should not build their documents again for it.
+        assert_eq!((FILE_VERSION, FOLDER_VERSION), (3, 2));
     }
 
     #[test]

@@ -1871,7 +1871,9 @@ impl SearchService {
 
     /// The merge of D3.1: a delete wins at equal or higher revision, a queued delete
     /// only yields to a higher upsert, a refresh replaces an equal upsert, and any other
-    /// upsert must be higher. For a source with an audience, a removed document and one with
+    /// upsert must be higher. A refresh takes over the turn of a waiting change, and becomes a
+    /// refresh only when its revision is indexed already: otherwise the row is written anyway,
+    /// and [`claim`] would put it behind a whole rebuild. For a source with an audience, a removed document and one with
     /// another audience end with the caller's transaction.
     async fn queue(
         &self,
@@ -1907,7 +1909,12 @@ impl SearchService {
              VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) \
              ON CONFLICT (household_id, object_id) DO UPDATE SET \
                kind = excluded.kind, revision = excluded.revision, op = excluded.op, \
-               refresh = excluded.refresh, doc = excluded.doc, queued_at = now(), \
+               refresh = excluded.refresh AND (p.refresh OR EXISTS ( \
+                 SELECT FROM core.search_documents d \
+                 WHERE d.household_id = p.household_id AND d.object_id = p.object_id \
+                   AND d.revision >= excluded.revision)), \
+               doc = excluded.doc, \
+               queued_at = CASE WHEN excluded.refresh THEN p.queued_at ELSE now() END, \
                audience_kind = excluded.audience_kind, audience_id = excluded.audience_id \
              WHERE CASE \
                WHEN excluded.op = 'delete' THEN excluded.revision >= p.revision \
@@ -2170,7 +2177,8 @@ pub(crate) struct PendingRow {
     pub(crate) audience_id: Option<Uuid>,
 }
 
-/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds.
+/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds. What
+/// people changed goes before the documents of a reindex, which can be thousands.
 pub(crate) async fn claim(
     tx: &mut stube_sdk::HouseholdTx,
     household: HouseholdId,
@@ -2180,7 +2188,7 @@ pub(crate) async fn claim(
         "SELECT object_id, kind, revision, op, refresh, doc, audience_kind, audience_id \
          FROM core.search_pending \
          WHERE household_id = $1 AND split_part(kind, '/', 1) <> ALL($2) \
-         ORDER BY queued_at, object_id \
+         ORDER BY refresh, queued_at, object_id \
          FOR UPDATE SKIP LOCKED LIMIT $3",
     )
     .bind(household)
@@ -3084,8 +3092,12 @@ mod tests {
         fixture.submit(object, 4, "four", true).await.unwrap();
         assert_eq!(fixture.pending().await, [(5, "upsert".into(), false)]);
 
+        // An equal one takes the place of the waiting change, and its turn.
         fixture.submit(object, 5, "five again", true).await.unwrap();
-        assert_eq!(fixture.pending().await, [(5, "upsert".into(), true)]);
+        assert_eq!(fixture.pending().await, [(5, "upsert".into(), false)]);
+        fixture.drain().await;
+        let (_, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!(title, "five again");
     }
 
     #[tokio::test]
@@ -3118,6 +3130,87 @@ mod tests {
         assert!(matches!(error, SearchError::InvalidDocument(_)), "{error}");
         tx.commit().await.unwrap();
         assert_eq!(fixture.pending().await, []);
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_gives_way_to_what_people_change() {
+        let fixture = Fixture::new().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        let (added, removed) = (Uuid::now_v7(), Uuid::now_v7());
+        fixture.submit(added, 1, "just added", false).await.unwrap();
+        fixture.remove(removed, 1).await.unwrap();
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        assert!(fixture.document(added).await.is_some());
+        let waiting = fixture.pending().await;
+        assert_eq!(waiting, vec![(1, "upsert".to_owned(), true); 2]);
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        assert!(fixture.document(object(200)).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_waiting_change_keeps_its_turn_when_a_rebuild_reaches_it() {
+        let fixture = Fixture::new().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() + 1 {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        let (same, newer) = (Uuid::now_v7(), Uuid::now_v7());
+        for (changed, revision) in [(same, 5), (newer, 6)] {
+            fixture.submit(changed, 5, "changed", false).await.unwrap();
+            fixture
+                .submit(changed, revision, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        for (changed, expected) in [(same, 5), (newer, 6)] {
+            let (revision, title, _) = fixture.document(changed).await.unwrap();
+            assert_eq!((revision, title.as_str()), (expected, "rebuilt"));
+        }
+        assert_eq!(
+            fixture.pending().await,
+            vec![(1, "upsert".to_owned(), true); 3]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_replaces_an_indexed_revision_that_waits_again() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 5, "old", false).await.unwrap();
+        fixture.drain().await;
+
+        fixture.submit(object, 5, "again", false).await.unwrap();
+        fixture.submit(object, 5, "rebuilt", true).await.unwrap();
+        fixture.drain().await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "rebuilt"));
     }
 
     #[tokio::test]
