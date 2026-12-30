@@ -91,7 +91,7 @@ describe("Share link over the viewer in a real browser", () => {
 
     await userEvent.keyboard("efghij");
     await userEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
-    const link = await within(dialog).findByLabelText<HTMLInputElement>("New link");
+    const link = await within(dialog).findByLabelText<HTMLInputElement>("Link");
     await userEvent.click(link);
     await userEvent.keyboard("{ArrowRight}{ArrowLeft}");
 
@@ -100,10 +100,10 @@ describe("Share link over the viewer in a real browser", () => {
     expect(viewer.textContent).toContain("2 of 3 loaded");
   });
 
-  it.each(["Done", "Escape"])("closes_with_%s_back_to_share_link", async (how) => {
+  it.each(["Close", "Escape"])("closes_with_%s_back_to_share_link", async (how) => {
     const { viewer, offer, dialog } = await openShare();
 
-    if (how === "Done") await userEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    if (how === "Close") await userEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     else await userEvent.keyboard("{Escape}");
 
     await waitFor(() => {
