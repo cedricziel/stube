@@ -72,7 +72,7 @@ function open({
   };
   const player = () => within(ui.getByRole("region", { name: "Player" }));
   const close = async () => {
-    await handle.unmount();
+    await (await handle).unmount();
     el.remove();
   };
   closers.push(close);

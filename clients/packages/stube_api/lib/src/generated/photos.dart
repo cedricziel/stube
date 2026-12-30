@@ -103,6 +103,12 @@ class PhotosApi {
     query: {'v': v?.toString(), 'include_hidden': includeHidden?.toString()},
   );
 
+  /// getPhotosStatus
+  Future<PhotosStatus> getPhotosStatus() => _client.get<PhotosStatus>(
+    '/api/photos/v1/status',
+    decode: (json) => PhotosStatus.fromJson(json as Map<String, dynamic>),
+  );
+
   /// getTimelineBucket
   Future<PhotosTimelineBucketContents> getTimelineBucket({
     required String key,

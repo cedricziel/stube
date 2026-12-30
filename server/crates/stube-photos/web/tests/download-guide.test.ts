@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { messages } from "../src/download-messages.ts";
+import { en } from "../src/texts/en.ts";
 
 const docs = resolve(import.meta.dirname, "../../../../../docs");
 const guide = readFileSync(resolve(docs, "photos-getting-started.md"), "utf8");
@@ -13,10 +13,10 @@ const section = guide.slice(
 describe("The guide to Download", () => {
   it("says_how_to_download_a_selection_and_an_album", () => {
     expect(section).toContain("Photos on the web");
-    expect(section).toContain(`**${messages.label}**`);
+    expect(section).toContain(`**${en.download.label}**`);
     expect(section).toContain("**Select**");
     expect(section).toContain("Open the album and choose **Download album**");
-    expect(section).toContain(`**${messages.notStarted}**`);
+    expect(section).toContain(`**${en.download.notStarted}**`);
   });
 
   it("says_where_download_is_not_offered", () => {

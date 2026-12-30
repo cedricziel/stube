@@ -46,17 +46,44 @@ export function notesServer() {
     earlier: new Map<string, { text: string; version: number }[]>(),
     /** Whether the person may see them. */
     history: true,
+    /** Files that are there and that the person may not see. */
+    hidden: new Set<string>(),
     /** What was deleted, as it was. */
     trash: new Map<string, Stored>(),
     /** The keys of the requests that delete and bring back. */
     keys: [] as (string | null)[],
+    /** Keyed writes, including replays. */
+    writes: [] as {
+      method: string;
+      path: string;
+      key: string | null;
+      ifMatch: string | null;
+      body: string;
+      text: string;
+      replay: boolean;
+      reused: boolean;
+    }[],
     /** Answers instead of the route. */
     fail: undefined as
       ((method: string, path: string, init: RequestInit) => Response | undefined) | undefined,
+    /** What the text search answers for its words: a note and the excerpt, and whether it saw all. */
+    texts: new Map<string, { items: { id: string; snippet: string }[]; truncated?: boolean }>(),
     /** Pages of the flat list hold this many. */
     page: 2000,
+    /** Whether content answers carry their version as an entity tag. */
+    etags: true,
     api: undefined as unknown as ApiAccess,
   };
+  /** Completed keyed writes: a matching retry gets the same answer, another request is refused. */
+  const answered = new Map<
+    string,
+    {
+      fingerprint: string;
+      status: number;
+      headers: [string, string][];
+      body: string;
+    }
+  >();
   const gone = () => problem(404, "urn:stube:problem:not-found", "Not found");
   const entries = (): Entry[] => [
     ...[...folders].map(([id, folder]) => ({
@@ -65,7 +92,7 @@ export function notesServer() {
       kind: "folder" as const,
       modified_at: "2026-12-01T10:00:00Z",
     })),
-    ...[...files].map(([id, { name, parent, version }]) => ({
+    ...[...files].filter(([id]) => !server.hidden.has(id)).map(([id, { name, parent, version }]) => ({
       id,
       name,
       parent,
@@ -114,6 +141,10 @@ export function notesServer() {
       books.splice(at, 1);
       return new Response(null, { status: 204 });
     }
+    if (url.pathname === "/api/files/v1/search") {
+      const { items, truncated } = server.texts.get(url.searchParams.get("q") ?? "") ?? { items: [] };
+      return Response.json({ items, next_cursor: null, truncated: truncated ?? false });
+    }
     if (url.pathname === "/api/v1/authz/check")
       return Response.json({ allowed: true });
     if (method === "GET" && url.pathname === "/api/files/v1/spaces")
@@ -146,7 +177,14 @@ export function notesServer() {
         ...folder,
       }));
       if (node[2]) {
-        const items = all.filter((one) => one.parent === id);
+        const items: { id: string; name: string; kind: string }[] = all.filter((one) => one.parent === id);
+        const wanted = url.searchParams.get("name");
+        if (wanted !== null) {
+          for (const [one, { name, parent }] of files)
+            if (parent === id && !server.hidden.has(one)) items.push({ id: one, kind: "file", name });
+          const key = (name: string): string => name.normalize("NFC").toLowerCase();
+          return Response.json({ items: items.filter(({ name }) => key(name) === key(wanted)), next_cursor: null, state: "1" });
+        }
         return Response.json({ items, next_cursor: null, state: "1" });
       }
       const file = `stube:files:file:${node[1] ?? ""}`;
@@ -309,6 +347,11 @@ export function notesServer() {
         file.text = found.text;
         file.version += 1;
       }
+      const said = /\/versions\/(\d+)\/text$/.exec(url.pathname);
+      if (said) {
+        const found = server.earlier.get(id)?.find((one) => one.version === Number(said[1]));
+        return found ? Response.json({ version: found.version, text: found.text }) : gone();
+      }
       // Each save is a day of its own.
       const day = (version: number): string => `2026-12-${String(version).padStart(2, "0")}T10:00:00Z`;
       return Response.json({
@@ -368,8 +411,9 @@ export function notesServer() {
       const file = files.get(id);
       if (!file) return gone();
       const etag = (): string => `"${String(file.version)}"`;
+      const tags = (): { etag?: string } => (server.etags ? { etag: etag() } : {});
       if (method === "GET")
-        return new Response(file.text, { headers: { etag: etag() } });
+        return new Response(file.text, { headers: tags() });
       if (headers.get("if-match") !== etag())
         return problem(
           412,
@@ -377,12 +421,15 @@ export function notesServer() {
           "Precondition failed",
         );
       const { blob } = JSON.parse(init.body as string) as { blob: string };
-      keep(id, file);
-      file.text = blobs.get(blob) ?? "";
-      file.version += 1;
+      const next = blobs.get(blob) ?? "";
+      if (next !== file.text) {
+        keep(id, file);
+        file.text = next;
+        file.version += 1;
+      }
       return Response.json(
         { id, kind: "file", name: file.name, parent: file.parent },
-        { headers: { etag: etag() } },
+        { headers: tags() },
       );
     }
     if (method === "POST" && url.pathname === "/api/files/v1/files") {
@@ -425,9 +472,81 @@ export function notesServer() {
         return response;
       }
       server.log.push(`${method} ${path}`);
-      return server.fail?.(method, path, init) ?? route(method, path, init);
+      const failed = server.fail?.(method, path, init);
+      if (failed) return failed;
+      return keyed(method, path, init);
     },
   };
+
+  async function keyed(
+    method: string,
+    path: string,
+    init: RequestInit,
+  ): Promise<Response> {
+    const url = new URL(path, "http://stube.test");
+    const isContent =
+      method === "PUT" && /^\/api\/files\/v1\/files\/[\w-]+\/content$/.test(url.pathname);
+    const isCreate = method === "POST" && url.pathname === "/api/files/v1/files";
+    if (!isContent && !isCreate) return route(method, path, init);
+    const headers = new Headers(init.headers);
+    const key = headers.get("idempotency-key");
+    const body = typeof init.body === "string" ? init.body : "";
+    let text = "";
+    try {
+      const { blob } = JSON.parse(body) as { blob?: string };
+      if (blob) text = blobs.get(blob) ?? "";
+    } catch {
+      // The route reports a malformed body.
+    }
+    const entry = {
+      method,
+      path: url.pathname,
+      key,
+      ifMatch: headers.get("if-match"),
+      body,
+      text,
+      replay: false,
+      reused: false,
+    };
+    server.writes.push(entry);
+    if (!key) return route(method, path, init);
+    const fingerprint = JSON.stringify([
+      method,
+      url.pathname,
+      url.search,
+      (headers.get("content-type") ?? "").toLowerCase(),
+      headers.get("if-match") ?? "",
+      body,
+    ]);
+    const stored = answered.get(key);
+    if (stored) {
+      if (stored.fingerprint !== fingerprint) {
+        entry.reused = true;
+        return problem(
+          422,
+          "urn:stube:problem:idempotency-key-reused",
+          "Idempotency key reused",
+        );
+      }
+      entry.replay = true;
+      const replayed = new Headers(stored.headers);
+      replayed.set("idempotency-replayed", "true");
+      return new Response(stored.body, {
+        status: stored.status,
+        headers: replayed,
+      });
+    }
+    const response = route(method, path, init);
+    if (response.status < 500) {
+      answered.set(key, {
+        fingerprint,
+        status: response.status,
+        headers: [...response.headers.entries()],
+        body: await response.clone().text(),
+      });
+    }
+    return response;
+  }
   return server;
 }
 

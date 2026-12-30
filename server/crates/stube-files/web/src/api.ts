@@ -277,6 +277,18 @@ export async function scanMount(
   await clientOf(api).POST("/api/files/v1/mounts/{id}/scan", { params: { path: { id: mount } }, body, signal });
 }
 
+/** Lets apps such as Music read the files of a mount in the background, or stops them. */
+export async function setMountReading(
+  api: ApiAccess,
+  mount: string,
+  on: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const params = { path: { id: mount } };
+  const body = { background_reading: on };
+  await clientOf(api).PATCH("/api/files/v1/mounts/{id}", { params, body, signal });
+}
+
 /** Takes a mount out of Files; the files on the disk stay. */
 export async function detachMount(
   api: ApiAccess,
@@ -387,7 +399,7 @@ export function listSharedWithMe(
 
 /** A trashed node of a space (spec `files-trash`). */
 export type TrashedNode = FileNode &
-  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at">>;
+  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at" | "original_ancestor_ids">>;
 
 /** One page of a space's trash, what was trashed last first. */
 export async function trashPage(
@@ -647,6 +659,20 @@ export async function versions(
   const params = { path: { id: pathId(id) }, query: from(cursor ?? null) };
   const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions", { params, signal });
   return data;
+}
+
+/** What an earlier save says; null when it cannot be shown as text. */
+export async function versionText(
+  api: ApiAccess,
+  id: string,
+  version: number,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions/{version}/text", {
+    params: { path: { id: pathId(id), version: String(version) } },
+    signal,
+  });
+  return data.text ?? null;
 }
 
 export async function restoreVersion(

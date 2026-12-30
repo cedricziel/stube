@@ -13,19 +13,19 @@ If you are new to Stube, start with [Join a household](join-a-household.md).
 
 This applies to Stube Photos.
 
-**When.** When you set up backup and choose **Allow access**.
+**When.** When you set up backup and choose **Allow access**. The app offers the setup when you first sign in on a phone, or you start it from the Backup screen.
 
 **Why.** The app reads your photos and videos to back them up to your Stube server. You can allow only some of them. Then only those are backed up.
 
-![The Android version of the page Back up your photos, with the buttons Allow access and Skip for now](images/joining/photo-access.png)
+![The Android version of the page Back up your photos, with the buttons Allow access and Not now](images/joining/photo-access.png)
 
 The picture shows the Android version of this page.
 
 **What Stube does not do.** It never changes or deletes the photos and videos on your phone.
 
-**If you say no.** The app cannot back up your photos and videos. You can choose **Skip for now** and set up backup later.
+**If you say no.** The app cannot back up your photos and videos. You can choose **Not now** and set up backup later.
 
-![The page that says access to photos and videos is off, with the buttons Open settings, Check again and Skip for now](images/joining/photo-access-off.png)
+![The page that says access to photos and videos is off, with the buttons Open settings, Check again and Not now](images/joining/photo-access-off.png)
 
 **Change it later.** On the page above, choose **Open settings**. Allow access, return to the app and choose **Check again**. You can also open your phone's settings and find **Stube Photos**.
 
@@ -73,7 +73,7 @@ This applies to Stube Photos and Stube Hub on iPhone.
 
 The apps do not ask for your camera, your microphone, your contacts, your calendar or the place where your phone is now.
 
-To see your Stube calendar and contacts on your phone, add an account to the phone. [Connect a phone](calendar/README.md#connect-a-phone) explains how.
+To see your Stube calendar and contacts on your phone, add an account to the phone. [Connect a phone](calendar/README.md#connect-a-phone) explains how. The same setup brings [your task lists](household-tasks.md#use-your-lists-in-the-app-for-reminders) to the app for reminders.
 
 To invite another person, see [Invite someone to your household](invite-someone.md).
 

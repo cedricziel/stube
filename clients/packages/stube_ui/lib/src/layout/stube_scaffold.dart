@@ -376,11 +376,11 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       title: title == null
           ? null
           : switch (selected?.subtitle) {
-              null => StubeBarTitle(title: title),
+              null => StubeBarTitle(title: title, whole: large),
               final subtitle => ValueListenableBuilder(
                 valueListenable: subtitle,
                 builder: (context, value, _) =>
-                    StubeBarTitle(title: title, subtitle: value),
+                    StubeBarTitle(title: title, subtitle: value, whole: large),
               ),
             },
       titleSpacing: title == null ? null : tokens?.space5,

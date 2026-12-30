@@ -1,19 +1,6 @@
 /** The account a phone syncs with. */
 type Account = "CalDAV" | "CardDAV";
 
-/** A translation's way to say what the server says in English. */
-interface ServerProblems {
-  /**
-   * By the last part of the problem's `type`: texts that say it all. Without `detail`, the
-   * server's own detail follows.
-   */
-  readonly known: Readonly<Record<string, { title: string; detail?: string }>>;
-  /** Any other problem, with the server's title. */
-  failed(words: string): string;
-  /** The server's detail on a problem or a field. */
-  says(words: string): string;
-}
-
 /** The texts of Settings in English, grouped by section. */
 export const en = {
   /** Said the same way in several places. */
@@ -30,8 +17,6 @@ export const en = {
     answered: (status: number) => `The server answered ${String(status)}`,
     unreachable: "Stube could not be reached",
     unknown: "Something went wrong",
-    /** Null in the server's own language. */
-    server: null as ServerProblems | null,
   },
   settings: {
     label: "Settings",
@@ -76,6 +61,9 @@ export const en = {
     revokeToo: "Also revoke app passwords and access tokens",
     revokeTooAdvice: "Otherwise they keep working.",
     othersSignedOut: "Your other devices were signed out.",
+    unsaved: (count: number) =>
+      `Text in ${count === 1 ? "1 note" : `${String(count)} notes`} is only on this device. Signing out deletes it. To keep it, cancel and open Notes first.`,
+    signOutAndDelete: "Sign out and delete",
   },
   security: {
     intro: "What proves that it is you when you sign in.",
@@ -245,6 +233,26 @@ export const en = {
       "In that app, add an account with the server address, username and app password.",
       `Select Private and Household and let the app sync. They then appear in your phone’s ${app.toLowerCase()} app.`,
     ],
+    /** The same for Tasks, whose lists go to the app for reminders. */
+    reminders: {
+      iphone: [
+        "Open the iPhone’s Settings, then Apps, Reminders and Reminders Accounts.",
+        "Tap Add Account, then Other, then Add CalDAV Account.",
+        "Enter the server address, username and app password. Turn on Reminders, then save.",
+        "Your lists appear in Reminders with the names they have in Stube. Decline any offer to merge or upload.",
+      ],
+      mac: [
+        "Open System Settings on the Mac, then Internet Accounts.",
+        "Click Add Account, then Add Other Account, then CalDAV account.",
+        "Enter the username, app password and server address. If the Mac asks for an account type, choose Manual.",
+        "Turn on Reminders. Your lists appear there with the names they have in Stube. Decline any offer to merge or upload.",
+      ],
+      android: [
+        "Install the apps DAVx5 and Tasks.org. DAVx5 syncs your lists, and Tasks.org shows them.",
+        "In DAVx5, add an account with the server address, username and app password.",
+        "Select your lists and let DAVx5 sync. They then appear in Tasks.org.",
+      ],
+    },
     use: (app: string, account: Account) =>
       `In ${app}, use Private for your own ${account === "CardDAV" ? "contacts" : "events"} and Household for shared ones. Decline any offer to merge or upload.`,
     check:
@@ -255,7 +263,7 @@ export const en = {
   /** Setting a device up with a code or a file. */
   deviceSetup: {
     intro:
-      "Adds your calendars and contacts to the apps that are already on a device. You type no address and no password. Photos and Files have their own Stube apps.",
+      "Connects the apps that are already on a device, such as its calendar. You choose what they show, and type no address and no password. Photos and Files have their own Stube apps.",
     /** Before the name of the button `here`. */
     fromHere:
       "Set up a phone or tablet from here with a code. On a Mac, open this page there and choose",
@@ -276,10 +284,15 @@ export const en = {
       "Android needs an extra app for this. Install the app DAVx5 first.",
     beforeFile: "Use Safari. Other browsers may not offer to install the file.",
     removeOld:
-      "If you added Calendar or Contacts to the device by hand before, remove those accounts from it first. Otherwise you see everything twice.",
+      "If you added one of the apps below to the device by hand before, remove that account from it first. Otherwise you see everything twice.",
     nameAdvice: "You see it in the list of connected phones.",
     replaces: (name: string) =>
       `${name} is already connected. This setup replaces that connection once the device uses it. For another device, enter another name.`,
+    /** A new file replaces the one that an Apple device has. */
+    leftOut:
+      "An app that you leave out is removed from this device if a setup added it before.",
+    leftOutOther:
+      "On an iPhone, iPad or Mac, an app that you leave out is removed if a setup added it before.",
     keeps: (name: string) =>
       `A connection called ${name} opens an app that you did not choose here, so it stays. You can disconnect it in the list of connected phones.`,
     newCode: "Make a new code",

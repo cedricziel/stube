@@ -175,6 +175,23 @@ async fn the_tools_give_the_result_of_the_routes() {
     let scanned = w.f.mcp_call(&w.agent, "files_mount_scan", &id);
     assert_eq!(shape(scanned.structured()), shape(&rest_scan.body));
 
+    let change = json!({"background_reading": false});
+    let path = World::path(&rest.body["id"]);
+    let changed = w.f.rest(&w.user, "PATCH", &path, Some(change.clone()));
+    assert_eq!(changed.status, 200, "{}", changed.text);
+    assert_eq!(changed.body["background_reading"], false);
+    let mut args = id.clone();
+    args["background_reading"] = json!(false);
+    let tool = w.f.mcp_call(&w.agent, "files_mount_reading", &args);
+    assert_eq!(
+        shape(tool.structured()),
+        shape(&changed.body),
+        "{}",
+        tool.text
+    );
+    let off = |mount: &Value| mount["background_reading"] == false;
+    assert!(w.mounts().iter().all(off));
+
     let detach = World::path(&rest.body["id"]);
     let rest =
         w.f.rest_with_idempotency(&w.user, "DELETE", &detach, None, "off");
@@ -270,6 +287,11 @@ async fn a_member_and_another_household_are_refused_as_over_rest() {
     let mut calls = vec![
         w.f.mcp_call(&agent, "files_mounts", &json!({})),
         w.f.mcp_call(&agent, "files_mount_scan", &json!({"id": id})),
+        w.f.mcp_call(
+            &agent,
+            "files_mount_reading",
+            &json!({"id": id, "background_reading": false}),
+        ),
         w.confirmed(&agent, "files_mount_attach", &w.attach_args("scans"), true),
     ];
     let detach = json!({"id": id, "idempotency_key": "off"});
@@ -311,6 +333,7 @@ async fn a_member_and_another_household_are_refused_as_over_rest() {
     assert_eq!(listed.tool_problem()["type"], FORBIDDEN, "{}", listed.text);
     assert_eq!(w.mounts().len(), 1);
     assert_ne!(w.mounts()[0]["state"], "detaching");
+    assert_eq!(w.mounts()[0]["background_reading"], true);
     w.f.stop().await;
 }
 

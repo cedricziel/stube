@@ -43,11 +43,21 @@ class PhotosChoicePills<T> extends StatefulWidget {
 class _PhotosChoicePillsState<T> extends State<PhotosChoicePills<T>> {
   final _scroll = ScrollController();
   final _pills = <T, GlobalKey>{};
+  bool? _wrapped;
 
   @override
   void initState() {
     super.initState();
     _showChosen();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wrapped = stubeLargeText(context);
+    // Back on one line, the row starts at its beginning again.
+    if (_wrapped == true && !wrapped) _showChosen();
+    _wrapped = wrapped;
   }
 
   @override
@@ -89,44 +99,51 @@ class _PhotosChoicePillsState<T> extends State<PhotosChoicePills<T>> {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     final scheme = theme.colorScheme;
+    final pills = <Widget>[
+      for (final choice in choices)
+        ChoiceChip(
+          key: _pills.putIfAbsent(choice, GlobalKey.new),
+          label: switch (newCount?.call(choice)) {
+            final count? when count > 0 => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [Text(label(choice)), PhotosNewCount(count)],
+            ),
+            _ => Text(label(choice)),
+          },
+          avatar: switch (icon?.call(choice)) {
+            final name? => StubeIcon(name),
+            null => null,
+          },
+          selected: choice == selected,
+          showCheckmark: false,
+          // A slim pill; the tap target around it stays full size.
+          shape: const StadiumBorder(),
+          padding: EdgeInsets.symmetric(horizontal: tokens.space2),
+          selectedColor: scheme.primaryContainer,
+          labelStyle: theme.textTheme.labelLarge?.copyWith(
+            color: choice == selected
+                ? scheme.onPrimaryContainer
+                : scheme.onSurface,
+          ),
+          materialTapTargetSize: MaterialTapTargetSize.padded,
+          onSelected: onSelected == null ? null : (_) => onSelected(choice),
+        ),
+    ];
+    final padding = EdgeInsets.symmetric(horizontal: tokens.space5);
+    // At large text a pill past the edge would be cut off, so they take more lines.
+    if (stubeLargeText(context)) {
+      // From the start, where the page's title and text are.
+      return Container(
+        alignment: AlignmentDirectional.centerStart,
+        padding: padding,
+        child: Wrap(spacing: tokens.space2, children: pills),
+      );
+    }
     return SingleChildScrollView(
       controller: _scroll,
       scrollDirection: Axis.horizontal,
-      padding: EdgeInsets.symmetric(horizontal: tokens.space5),
-      child: Row(
-        children: [
-          for (final (i, choice) in choices.indexed) ...[
-            if (i > 0) SizedBox(width: tokens.space2),
-            ChoiceChip(
-              key: _pills.putIfAbsent(choice, GlobalKey.new),
-              label: switch (newCount?.call(choice)) {
-                final count? when count > 0 => Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [Text(label(choice)), PhotosNewCount(count)],
-                ),
-                _ => Text(label(choice)),
-              },
-              avatar: switch (icon?.call(choice)) {
-                final name? => StubeIcon(name),
-                null => null,
-              },
-              selected: choice == selected,
-              showCheckmark: false,
-              // A slim pill; the tap target around it stays full size.
-              shape: const StadiumBorder(),
-              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
-              selectedColor: scheme.primaryContainer,
-              labelStyle: theme.textTheme.labelLarge?.copyWith(
-                color: choice == selected
-                    ? scheme.onPrimaryContainer
-                    : scheme.onSurface,
-              ),
-              materialTapTargetSize: MaterialTapTargetSize.padded,
-              onSelected: onSelected == null ? null : (_) => onSelected(choice),
-            ),
-          ],
-        ],
-      ),
+      padding: padding,
+      child: Row(spacing: tokens.space2, children: pills),
     );
   }
 }

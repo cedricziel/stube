@@ -1,8 +1,9 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
-  import { colours, type Calendar } from "./api.ts";
+  import { colours, isPrivate, type Calendar } from "./api.ts";
   import { keyOf } from "./item-actions.ts";
   import { timeWords, type Occurrence } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     day,
@@ -31,13 +32,14 @@
     open: (event: Occurrence) => void;
   } = $props();
 
+  const t = texts();
   const when = $derived(timeWords(locale, zone));
 </script>
 
 {#if events.length}
   <ol>
     {#each events as event, index (index)}
-      {@const title = event.title || "Untitled"}
+      {@const title = event.title || t.untitled}
       {@const place = places.find(({ id }) => id === event.calendar)}
       <li class:chosen={keyOf(event) === chosen}>
         <button
@@ -54,13 +56,14 @@
         {#if event.place}<span class="place">{event.place}</span>{/if}
         {#if place}
           <span class="calendar" style={colours(place)}>
-            {#if place.kind === "private"}<Icon name="lock" size="sm" />{/if}
+            {#if isPrivate(place)}<Icon name="lock" size="sm" />{/if}
+            {#if event.birthday}<Icon name="birthday" size="sm" />{/if}
             {place.name}
           </span>
         {/if}
-        {#if event.changed}<span class="mark">Changed</span>
-        {:else if event.repeats && !event.too_often}
-          <span class="mark">Repeats</span>
+        {#if event.changed}<span class="mark">{t.day.changed}</span>
+        {:else if event.repeats && !event.too_often && !event.birthday}
+          <span class="mark">{t.day.repeats}</span>
         {/if}
         <span class="opens"><Icon name="chevron-right" size="sm" /></span>
       </li>
@@ -69,10 +72,10 @@
 {:else}
   <p>
     {incomplete
-      ? "Events of this day may be missing"
+      ? t.day.emptyMaybe
       : hiding
-        ? "No events in the calendars you show"
-        : "No events on this day"}
+        ? t.day.emptyShown
+        : t.day.empty}
   </p>
 {/if}
 

@@ -29,6 +29,7 @@ export 'src/photos_library_tile_return.dart';
 export 'src/photos_library_timeline_grid.dart';
 export 'src/photos_library_timeline_thumbnails.dart';
 export 'src/photos_library_visibility.dart';
+export 'src/photos_link_sheet.dart' show PhotosLinkSharer, SharePlusLinkSharer;
 export 'src/photos_native_module.dart';
 export 'src/photos_new_album_action.dart';
 export 'src/photos_new_albums.dart';
@@ -49,4 +50,6 @@ export 'src/photos_timeline_rows.dart';
 export 'src/photos_video_page.dart';
 export 'src/saved_photos_library.dart';
 export 'src/shared_album_leave.dart';
+export 'src/texts/search_words.dart'
+    show photosSearchEmptyHint, photosSearchEmptyTitle, photosStillReading;
 export 'src/texts/send_copy_words.dart';

@@ -81,6 +81,14 @@ impl Window {
         })
     }
 
+    /// When a day such as `2027-03-28` starts in the zone of the window, which is where an
+    /// all-day event stands between the others.
+    #[must_use]
+    pub fn midnight(&self, day: &str) -> Option<Timestamp> {
+        let day = day.parse::<Date>().ok()?;
+        Some(day.to_zoned_datetime(self.zone.clone()).ok()?.timestamp())
+    }
+
     /// The first and last second, in seconds since 1970.
     #[must_use]
     pub fn seconds(&self) -> (i64, i64) {

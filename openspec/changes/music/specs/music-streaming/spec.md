@@ -158,12 +158,41 @@ The module SHALL run at most `max_concurrent_transcodes` ffmpeg processes per in
 
 ### Requirement: Artwork delivery
 
-`GET /api/music/v1/artwork/{id}?size=` SHALL serve the derived size closest to and not smaller than `size` (else the largest), or the original when `size` is absent, only when the caller can view at least one track, album or artist using that artwork, with a strong `ETag` and `Cache-Control: private, max-age=86400`.
+`GET /api/music/v1/artwork/{id}?size=` SHALL serve the derived size closest to and not smaller than `size`, else the largest; without `size` it SHALL serve the largest. It SHALL never serve the original, and a derived size SHALL carry no metadata of it, such as a location. Answers SHALL have a strong `ETag` and `Cache-Control: private, no-cache`.
 
 #### Scenario: Thumbnail size
 
 - **WHEN** a member requests `size=250` for an album cover
 - **THEN** the 300-pixel JPEG is returned
+
+#### Scenario: No size
+
+- **WHEN** a member requests a cover without `size` whose original is 1400 pixels wide and carries a location
+- **THEN** the 1200-pixel JPEG is returned and holds no metadata
+
+### Requirement: Artwork visibility
+
+Artwork SHALL be served only to a caller who can view a track of an album that uses it. A folder image SHALL need a track of that album in the image's folder, and an `artist.*` image a track by that artist in an album folder directly inside the image's folder. Any other request SHALL be answered as for artwork that does not exist.
+
+#### Scenario: Unchanged cover
+
+- **WHEN** a member requests a size with the `ETag` it answered before
+- **THEN** the response is 304 while the member can view a track of the album, and 404 afterwards
+
+#### Scenario: Folder cover in a private folder
+
+- **WHEN** A keeps an album with `cover.jpg` in a private folder, and member B can view only another copy of the album in another folder
+- **THEN** B's request for that cover gets 404 with problem type `urn:stube:problem:not-found`
+
+#### Scenario: Embedded cover of another copy
+
+- **WHEN** the album's cover is embedded in A's private copy, and member B can view another copy of the album
+- **THEN** B gets the cover
+
+#### Scenario: Artist picture in a private folder
+
+- **WHEN** A keeps `artist.jpg` beside private albums of an artist, and member B can view only a song by that artist in another folder
+- **THEN** B's request for that picture gets 404 with problem type `urn:stube:problem:not-found`
 
 #### Scenario: Artwork of an invisible album
 

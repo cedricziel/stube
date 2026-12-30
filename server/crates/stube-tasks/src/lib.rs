@@ -20,11 +20,15 @@ mod api;
 mod batch;
 pub mod chores;
 mod corrections;
+mod dav;
 mod deletions;
 mod lists;
 mod moves;
+pub mod phone;
+mod recent;
 mod search;
 pub mod shopping;
+mod shopping_action;
 mod store;
 
 pub use store::Store;
@@ -51,10 +55,12 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.44")
+            .contract("^1.50")
+            .protocols(&["caldav"])
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
+                Capability::Actions,
                 Capability::Jobs,
                 Capability::Events,
                 Capability::Mcp,
@@ -147,13 +153,27 @@ impl Module for Tasks {
                 name: "private_list",
                 sql: include_str!("../migrations/0008_private_list.sql"),
             },
+            Migration {
+                version: 9,
+                name: "phone_tasks",
+                sql: include_str!("../migrations/0009_phone_tasks.sql"),
+            },
+            Migration {
+                version: 10,
+                name: "action_receipts",
+                sql: include_str!("../migrations/0010_action_receipts.sql"),
+            },
         ]
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        for route in dav::routes() {
+            contributions.add(route);
+        }
         deletions::contribute(contributions, self.0.clone());
         search::contribute(contributions, &self.0);
+        shopping_action::contribute(contributions);
         contributions.add(item_type());
         contributions.add(lists::list_type());
         contributions.add(PRIVATE.authz_type());
@@ -284,7 +304,8 @@ impl Exporter for Tasks {
                     "tasks/shopping.json",
                     format!(
                         "SELECT json_build_object('id', id, 'label', label,
-                         'checked', checked, 'revision', revision, 'list_id', list_id)::text
+                         'checked', checked, 'revision', revision, 'list_id', list_id,
+                         'ical', (SELECT ical FROM phone_tasks WHERE item_id=shopping_items.id))::text
                  FROM shopping_items WHERE deleted_at IS NULL AND {tasks} ORDER BY id"
                     ),
                 ),

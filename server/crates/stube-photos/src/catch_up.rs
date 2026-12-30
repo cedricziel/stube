@@ -438,6 +438,14 @@ mod tests {
                 Ok(())
             })
         }
+
+        fn status<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: bool,
+        ) -> BoxFuture<'a, Result<crate::status::PhotosIntelligence, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
+        }
     }
 
     /// Lets every photo be deleted but one.
@@ -469,6 +477,14 @@ mod tests {
                 Ok(())
             };
             Box::pin(async move { answer })
+        }
+
+        fn status<'a>(
+            &'a self,
+            _: &'a TxScope,
+            _: bool,
+        ) -> BoxFuture<'a, Result<crate::status::PhotosIntelligence, Problem>> {
+            Box::pin(async { Err(Problem::core(CoreProblem::Internal)) })
         }
     }
 

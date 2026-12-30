@@ -5,14 +5,13 @@
   import { Icon } from "@stube/ui";
   import {
     assetLabel,
-    PREVIEW_UNAVAILABLE,
-    PREVIEW_UNAVAILABLE_SUFFIX,
     thumbnailPath,
     thumbnailUrl,
     thumbHashDataUrl,
     tileId,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   /**
    * One photo of a grid: the placeholder, then the thumbnail, or a "Preview unavailable" tile once
@@ -33,6 +32,8 @@
     picked = false,
     selecting = false,
     fresh = false,
+    position,
+    of,
     corners,
   }: {
     asset: TimelineAsset;
@@ -53,10 +54,15 @@
     selecting?: boolean;
     /** New to the member: marked, and said in the tile's name. */
     fresh?: boolean;
+    /** Its place in the whole list, from 1, for a list that is not loaded to its end. */
+    position?: number | undefined;
+    /** How many the whole list holds; -1 where that is not known. */
+    of?: number | undefined;
     /** Set in rows, which space the tiles themselves: the corners this tile rounds. */
     corners?: string;
   } = $props();
 
+  const texts = photosTexts();
   const length = $derived.by(() => {
     if (asset.kind !== "video" || !asset.duration_ms) return null;
     const seconds = Math.max(1, Math.round(asset.duration_ms / 1000));
@@ -134,10 +140,20 @@
   style:--corners={corners}
   role="option"
   aria-selected={picked}
+  aria-posinset={position}
+  aria-setsize={of}
   tabindex="-1"
-  aria-label="{assetLabel(asset, locale)}{length ? `, ${length}` : ''}{asset.favourite
-    ? ', favourite'
-    : ''}{unavailable ? PREVIEW_UNAVAILABLE_SUFFIX : waiting === 'pending' ? ', preview not ready yet' : ''}{fresh ? ', New' : ''}"
+  aria-label={[
+    assetLabel(asset, locale, texts),
+    length,
+    asset.favourite && texts.asset.favourite,
+    unavailable
+      ? texts.asset.previewUnavailableNamed
+      : waiting === "pending" && texts.asset.previewPending,
+    fresh && texts.asset.fresh,
+  ]
+    .filter(Boolean)
+    .join(", ")}
   style:top="{top}px"
   style:left="{left}%"
   style:width="{width}%"
@@ -147,7 +163,7 @@
     <div class="unavailable">
       <span class="unavailable-content" aria-hidden="true">
         <Icon name="photos" />
-        <span class="unavailable-label">{PREVIEW_UNAVAILABLE}</span>
+        <span class="unavailable-label">{texts.asset.previewUnavailable}</span>
       </span>
     </div>
   {:else if waiting}
@@ -176,7 +192,7 @@
     <span class="badge favourite" aria-hidden="true"><Icon name="favourite" size="sm" /></span>
   {/if}
   {#if fresh}
-    <span class="badge new" data-new aria-hidden="true">New</span>
+    <span class="badge new" data-new aria-hidden="true">{texts.asset.mark}</span>
   {/if}
   {#if asset.kind === "video"}
     <span class="badge video" aria-hidden="true">

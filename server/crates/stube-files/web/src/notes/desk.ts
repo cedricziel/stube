@@ -5,7 +5,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { SvelteMap } from "svelte/reactivity";
 import type { Base, Report } from "../note-save.ts";
-import { save, saveCopy } from "../note-save.ts";
+import { holding, save, saveCopy } from "../note-save.ts";
 import type { Ticks } from "../note-tick.ts";
 import { Adding } from "./adding.svelte.ts";
 
@@ -36,13 +36,64 @@ interface Running {
   readonly report: Promise<Report>;
 }
 
+interface CopyRef {
+  readonly id: string;
+  readonly parent: string | null;
+}
+
+interface State {
+  /** The pane's base when this state was made, to see whether the pane moved on. */
+  readonly pane: Base | undefined;
+  /** The version the next save replaces, once known. */
+  readonly base: Base | undefined;
+  readonly parent: string | null;
+  readonly name: string;
+  readonly within?: string | undefined;
+  /** A separate note this text continues in after a conflict. */
+  readonly copy?: CopyRef | undefined;
+  /** The exact draft whose keyed write may have landed; replay before newer text. */
+  readonly lost?: { readonly draft: Draft; readonly reconcile?: true } | undefined;
+  /** `text` is saved in `file`, but its version could not be read yet. */
+  readonly confirmed?: { readonly file: string; readonly text: string } | undefined;
+}
+
+type Written = NonNullable<Report["written"]>;
+type Target = Pick<State, "pane" | "parent" | "name" | "within" | "copy">;
+
 const same = (a: Base | undefined, b: Base | undefined): boolean =>
-  a !== undefined && a.file === b?.file && a.etag === b.etag;
+  a === undefined || b === undefined
+    ? a === b
+    : a.file === b.file && a.etag === b.etag;
+
+const unsure = (): Report => ({
+  message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
+  why: "Stube didn't confirm it.",
+  unsure: true,
+});
+
+const slot = (
+  pane: Base | undefined,
+  base: Base | undefined,
+  parent: string | null,
+  name: string,
+  copy?: CopyRef,
+  within?: string,
+  more?: Pick<State, "lost" | "confirmed">,
+): State => ({
+  pane: pane === undefined ? undefined : { file: pane.file, etag: pane.etag },
+  base,
+  parent,
+  name,
+  ...(copy ? { copy } : { within }),
+  ...more,
+});
 
 export class Desk {
   readonly #api: ApiAccess;
   readonly #drafts = new SvelteMap<string, Draft>();
   readonly #running = new SvelteMap<string, Running>();
+  readonly #states = new Map<string, State>();
+  readonly #epoch = new Map<string, number>();
   /** The ticks of the notes opened here, which may still be on their way. */
   readonly #ticks = new SvelteMap<string, Ticks>();
 
@@ -72,9 +123,10 @@ export class Desk {
     return this.#drafts.size > 0 || [...this.#ticks.values()].some((one) => one.waiting);
   }
 
-  /** Lets the window wait for the ticks of a note. */
-  follow(id: string, ticks: Ticks): void {
-    this.#ticks.set(id, ticks);
+  /** Lets the window wait for the ticks of a note; undefined forgets them. */
+  follow(id: string, ticks: Ticks | undefined): void {
+    if (ticks) this.#ticks.set(id, ticks);
+    else this.#ticks.delete(id);
   }
 
   /** Remembers a text without sending it. */
@@ -84,14 +136,311 @@ export class Desk {
 
   drop(id: string): void {
     this.#drafts.delete(id);
+    this.#states.delete(id);
+    this.#epoch.set(id, (this.#epoch.get(id) ?? 0) + 1);
+  }
+
+  #current(id: string, epoch: number): boolean {
+    return (this.#epoch.get(id) ?? 0) === epoch;
+  }
+
+  /** Sends one exact draft. */
+  async #send(draft: Draft, copy?: CopyRef, reconcile = false): Promise<Report> {
+    const report = draft.base
+      ? await save(this.#api, {
+          ...draft,
+          base: draft.base,
+          join,
+          ...(reconcile && { reconcile: true }),
+        })
+      : await saveCopy(this.#api, draft);
+    if (!copy || !report.written || report.written.copy) return report;
+    return {
+      ...report,
+      written: {
+        ...report.written,
+        copy: copy.id,
+        ...(copy.parent !== null && { parent: copy.parent }),
+      },
+    };
+  }
+
+  /** Remembers a confirmed version, or the base to reconcile when the file also changed. */
+  #learn(
+    id: string,
+    epoch: number,
+    pane: Base | undefined,
+    written: Written,
+    text: string,
+    parent: string | null,
+    within?: string,
+    copy?: CopyRef,
+  ): boolean {
+    if (!written.base) return false;
+    if (!this.#current(id, epoch)) return true;
+    const nextCopy = written.copy
+      ? { id: written.copy, parent: written.parent ?? parent }
+      : copy;
+    if (written.base.text !== text) {
+      this.#states.set(
+        id,
+        slot(pane, undefined, nextCopy ? (written.parent ?? parent) : parent, written.name, nextCopy, within, {
+          confirmed: { file: written.base.file, text },
+        }),
+      );
+      return true;
+    }
+    if (pane !== undefined) {
+      this.#states.delete(id);
+      return true;
+    }
+    // A new note keeps only the file's version between direct saves, never its text.
+    this.#states.set(
+      id,
+      slot(
+        pane,
+        { file: written.base.file, etag: written.base.etag },
+        nextCopy ? (written.parent ?? parent) : parent,
+        written.name,
+        nextCopy,
+        within,
+      ),
+    );
+    return true;
+  }
+
+  #result(
+    id: string,
+    epoch: number,
+    target: Target,
+    base: Base | undefined,
+    sent: Draft,
+    result: Report,
+    confirmed?: { readonly file: string; readonly text: string },
+  ): Report {
+    if (!this.#current(id, epoch)) return result;
+    if (result.written) {
+      if (
+        this.#learn(
+          id,
+          epoch,
+          target.pane,
+          result.written,
+          sent.text,
+          target.parent,
+          target.within,
+          target.copy,
+        )
+      )
+        return result;
+      const nextCopy = result.written.copy
+        ? { id: result.written.copy, parent: result.written.parent ?? target.parent }
+        : target.copy;
+      const file = nextCopy?.id ?? base?.file ?? confirmed?.file;
+      if (file)
+        this.#states.set(
+          id,
+          slot(
+            target.pane,
+            undefined,
+            nextCopy ? (result.written.parent ?? target.parent) : target.parent,
+            result.written.name,
+            nextCopy,
+            target.within,
+            { confirmed: { file, text: sent.text } },
+          ),
+        );
+      return result;
+    }
+    this.#states.set(
+      id,
+      slot(
+        target.pane,
+        confirmed ? undefined : base,
+        target.parent,
+        target.name,
+        target.copy,
+        target.within,
+        {
+          ...(confirmed && { confirmed }),
+          ...(result.unanswered && {
+            lost: { draft: sent, ...(confirmed && { reconcile: true as const }) },
+          }),
+        },
+      ),
+    );
+    return result;
+  }
+
+  #saved(state: State): Report {
+    if (!state.base) return unsure();
+    const copy = state.copy;
+    return {
+      message: `Saved ${state.name}.`,
+      written: {
+        base: state.base,
+        name: state.name,
+        ...(copy && {
+          copy: copy.id,
+          ...(copy.parent !== null && { parent: copy.parent }),
+        }),
+      },
+    };
+  }
+
+  /** Continues from a settled attempt in `state`, whose sent text was `sentText`. */
+  async #continue(
+    id: string,
+    epoch: number,
+    state: State,
+    draft: Draft,
+    sentText: string,
+    settled: Report,
+  ): Promise<Report> {
+    const written = settled.written;
+    if (!written) return settled;
+    let nextBase = written.base;
+    let nextParent = state.parent;
+    let nextName = state.name;
+    let nextWithin = state.within;
+    let copy = state.copy;
+    if (written.copy) {
+      copy = { id: written.copy, parent: written.parent ?? state.parent };
+    }
+    if (copy) {
+      nextParent = written.copy
+        ? (written.parent ?? state.parent)
+        : state.parent;
+      nextName = written.copy ? written.name : state.name;
+      nextWithin = undefined;
+      nextBase ??= await holding(
+        this.#api,
+        copy.id,
+        sentText,
+        new AbortController().signal,
+      ).catch(() => undefined);
+    } else if (!nextBase && state.base) {
+      nextBase = await holding(
+        this.#api,
+        state.base.file,
+        sentText,
+        new AbortController().signal,
+      ).catch(() => undefined);
+    }
+    // Somebody else's changes are in the settled text, so this text does not have them yet.
+    const merged = nextBase !== undefined && nextBase.text !== sentText;
+    if (!this.#current(id, epoch)) return settled;
+    if (!nextBase) {
+      const file = copy?.id ?? state.base?.file;
+      if (!file) return unsure();
+      const target = {
+        pane: state.pane,
+        parent: nextParent,
+        name: nextName,
+        within: nextWithin,
+        copy,
+      };
+      const next = {
+        ...draft,
+        base: { file, etag: "", text: sentText },
+        parent: nextParent,
+        name: nextName,
+        within: nextWithin,
+      };
+      const result = await this.#send(next, copy, true);
+      return this.#result(id, epoch, target, undefined, next, result, {
+        file,
+        text: sentText,
+      });
+    }
+    const sameText = draft.text === sentText;
+    if (sameText) {
+      const report = { ...settled, written: { ...written, base: nextBase } };
+      this.#learn(id, epoch, state.pane, report.written, sentText, nextParent, nextWithin, copy);
+      return report;
+    }
+    const sent: Draft = {
+      ...draft,
+      base: merged ? { file: nextBase.file, etag: "", text: sentText } : nextBase,
+      parent: nextParent,
+      name: nextName,
+      within: nextWithin,
+    };
+    const result = await this.#send(sent, copy, merged);
+    return this.#result(
+      id,
+      epoch,
+      { pane: state.pane, parent: nextParent, name: nextName, within: nextWithin, copy },
+      nextBase,
+      sent,
+      result,
+      merged ? { file: nextBase.file, text: sentText } : undefined,
+    );
   }
 
   /** Saves `draft`, after an earlier save of the same note. */
   async save(id: string, draft: Draft): Promise<Report> {
     this.hold(id, draft);
+    const epoch = this.#epoch.get(id) ?? 0;
     const before = this.#running.get(id);
     const report = (async () => {
-      const last = (await before?.report)?.written?.base;
+      const previous = await before?.report;
+      if (!this.#current(id, epoch)) return unsure();
+      let state = this.#states.get(id);
+      if (state && !same(state.pane, draft.base)) {
+        this.#states.delete(id);
+        state = undefined;
+      }
+      if (state?.lost) {
+        const lost = state.lost;
+        const settled = await this.#send(
+          lost.draft,
+          state.copy,
+          lost.reconcile === true,
+        );
+        if (!this.#current(id, epoch)) return settled;
+        if (settled.unsure) return settled;
+        if (!settled.written) {
+          this.#states.set(id, { ...state, lost: undefined });
+          return settled;
+        }
+        return this.#continue(id, epoch, state, draft, lost.draft.text, settled);
+      }
+      if (state?.confirmed) {
+        const target: Draft = {
+          ...draft,
+          base: {
+            file: state.confirmed.file,
+            etag: "",
+            text: state.confirmed.text,
+          },
+          parent: state.parent,
+          name: state.name,
+          within: state.within,
+        };
+        const result = await this.#send(target, state.copy, true);
+        return this.#result(id, epoch, state, undefined, target, result, state.confirmed);
+      }
+      if (state?.base) {
+        const base =
+          state.base.text === undefined &&
+          previous?.written?.base?.text !== undefined &&
+          same(previous.written.base, state.base)
+            ? previous.written.base
+            : state.base;
+        if (base.text === draft.text) return this.#saved({ ...state, base });
+        const sent: Draft = {
+          ...draft,
+          base,
+          parent: state.parent,
+          name: state.name,
+          within: state.within,
+        };
+        const result = await this.#send(sent, state.copy);
+        return this.#result(id, epoch, state, base, sent, result);
+      }
+      if (state) this.#states.delete(id);
+      const last = previous?.written?.base;
       // What was typed during a save goes on where that save went, also into a separate note.
       const goesOn =
         last &&
@@ -104,15 +453,56 @@ export class Desk {
             { ...before.from, text: before.text }
           : last
         : draft.base;
-      return base
-        ? save(this.#api, { ...draft, base, join })
-        : saveCopy(this.#api, draft);
+      const sent = { ...draft, base };
+      const result = await this.#send(sent);
+      if (!this.#current(id, epoch)) return result;
+      if (result.written) {
+        if (
+          !this.#learn(id, epoch, draft.base, result.written, sent.text, draft.parent, draft.within)
+        ) {
+          const copy = result.written.copy
+            ? { id: result.written.copy, parent: result.written.parent ?? draft.parent }
+            : undefined;
+          const file = copy?.id ?? sent.base?.file;
+          if (file)
+            this.#states.set(
+              id,
+              slot(
+                draft.base,
+                undefined,
+                copy ? (result.written.parent ?? draft.parent) : draft.parent,
+                result.written.name,
+                copy,
+                copy ? undefined : draft.within,
+                { confirmed: { file, text: sent.text } },
+              ),
+            );
+        }
+        return result;
+      }
+      if (result.unanswered || sent.base) {
+        this.#states.set(
+          id,
+          slot(
+            draft.base,
+            sent.base,
+            draft.parent,
+            draft.name,
+            undefined,
+            draft.within,
+            result.unanswered ? { lost: { draft: sent } } : undefined,
+          ),
+        );
+      }
+      return result;
     })();
     const run: Running = { from: draft.base, text: draft.text, report };
     this.#running.set(id, run);
     const { written } = await report;
     if (this.#running.get(id) === run) this.#running.delete(id);
-    if (written && this.#drafts.get(id)?.text === draft.text) this.drop(id);
+    if (written && this.#current(id, epoch) && this.#drafts.get(id)?.text === draft.text) {
+      this.#drafts.delete(id);
+    }
     return report;
   }
 

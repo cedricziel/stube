@@ -21,7 +21,7 @@ use stube_sdk::scope::{TxScope, TxSource as _};
 use stube_sdk::{CORE_ID, Principal};
 use uuid::Uuid;
 
-async fn seed(f: &Fixture) -> (Engine, Principal, TupleKey, [Uuid; 3]) {
+async fn seed(f: &Fixture) -> (Engine, Principal, TupleKey, [Uuid; 4]) {
     let core = stube_authz::builtins::builtins();
     let files = stube_files::authz::types();
     let music = stube_music::authz::types();
@@ -46,7 +46,7 @@ async fn seed(f: &Fixture) -> (Engine, Principal, TupleKey, [Uuid; 3]) {
         .begin(&TxScope::for_job(f.home, "music.parity"))
         .await
         .unwrap();
-    let [artist, album, track, file] = std::array::from_fn(|_| Uuid::now_v7());
+    let [artist, album, track, file, cover] = std::array::from_fn(|_| Uuid::now_v7());
     sqlx::query(
         "INSERT INTO m_music.artists (household_id,id,name,sort_name,name_key)
        VALUES (core.current_household(),$1,'Orchid Relay 1836','orchid relay 1836',$1::uuid::text)",
@@ -74,6 +74,19 @@ async fn seed(f: &Fixture) -> (Engine, Principal, TupleKey, [Uuid; 3]) {
     sqlx::query("INSERT INTO m_music.track_artists (household_id,track_id,role,position,artist_id,credited_name)
        VALUES (core.current_household(),$1,'artist',0,$2,'Orchid Relay 1836')")
        .bind(track).bind(artist).execute(tx.conn()).await.unwrap();
+    sqlx::query(
+        "WITH cover AS (INSERT INTO m_music.artwork
+           (household_id,id,content_hash,origin,origin_file_id,mime,width,height)
+           VALUES (core.current_household(),$1,$1::uuid::text,'embedded',$2,'image/png',1,1) RETURNING id)
+         UPDATE m_music.albums SET artwork_id=(SELECT id FROM cover)
+         WHERE household_id=core.current_household() AND id=$3",
+    )
+    .bind(cover)
+    .bind(file)
+    .bind(album)
+    .execute(tx.conn())
+    .await
+    .unwrap();
     let view = TupleKey::new(
         ObjectRef::new("files/file", file),
         "viewer",
@@ -100,10 +113,10 @@ async fn seed(f: &Fixture) -> (Engine, Principal, TupleKey, [Uuid; 3]) {
     .map(TupleWrite::permanent);
     engine.write(&mut tx, &actor, &writes, &[]).await.unwrap();
     tx.commit().await.unwrap();
-    (engine, actor, view, [artist, album, track])
+    (engine, actor, view, [artist, album, track, cover])
 }
 
-fn check_reads(f: &Fixture, account: stube_sdk::AccountId, ids: [Uuid; 3], visible: bool) {
+fn check_reads(f: &Fixture, account: stube_sdk::AccountId, ids: [Uuid; 4], visible: bool) {
     let user = f.token_for(account, "user", "core:read music:read", "/api");
     let agent = f.token_for(account, "agent", "core:read music:read", "/mcp");
     for (kind, uuid) in ["artist", "album", "track"].into_iter().zip(ids) {
@@ -125,6 +138,15 @@ fn check_reads(f: &Fixture, account: stube_sdk::AccountId, ids: [Uuid; 3], visib
             assert_eq!(detail.status, 200, "{}", detail.text);
             assert_eq!(detail.body["id"], id);
             assert_eq!(get.structured(), &detail.body, "{}", get.text);
+            let cover = json!(format!("stube:music:artwork:{}", ids[3]));
+            for shown in [&page.body["items"][0], &detail.body] {
+                let holder = if kind == "track" {
+                    &shown["album"]
+                } else {
+                    shown
+                };
+                assert_eq!(holder["artwork"], cover, "{kind}");
+            }
             match kind {
                 "artist" => assert_eq!(
                     detail.body["albums"][0]["id"],

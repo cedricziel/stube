@@ -1,12 +1,12 @@
 import type { SessionInfo } from "@stube/sdk";
+import { texts } from "./texts/index.ts";
 
-export const VIEWS = [
-  { value: "day", label: "Day" },
-  { value: "work", label: "Work week" },
-  { value: "week", label: "Week" },
-  { value: "month", label: "Month" },
-] as const;
-export type View = (typeof VIEWS)[number]["value"];
+const VIEWS = ["day", "work", "week", "month"] as const;
+export type View = (typeof VIEWS)[number];
+
+/** The views to choose from, with their names. */
+export const views = () =>
+  VIEWS.map((value) => ({ value, label: texts().views[value] }));
 
 /** One word, for this person in this browser. A phone and a wide window need different ones. */
 const key = ({ householdId, accountId }: SessionInfo) =>
@@ -16,7 +16,7 @@ const key = ({ householdId, accountId }: SessionInfo) =>
 export function lastView(session: SessionInfo): View | undefined {
   try {
     const kept = localStorage.getItem(key(session));
-    return VIEWS.find(({ value }) => value === kept)?.value;
+    return VIEWS.find((view) => view === kept);
   } catch {
     return undefined;
   }

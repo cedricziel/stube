@@ -5,7 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'album_add.dart';
+import 'texts/album_page_words.dart';
+import 'texts/album_words.dart';
 
 /// Asks a person whether to end their access to an album someone else shared with them.
 ///
@@ -61,7 +62,7 @@ class SharedAlbumLeave extends StatefulWidget {
 
   /// How many of the loaded photos this account added, and whether all are loaded. Null where the
   /// server does not say who added what.
-  final ({int count, bool video, bool complete})? ownPhotos;
+  final AlbumOwnPhotos? ownPhotos;
 
   @override
   State<SharedAlbumLeave> createState() => _SharedAlbumLeaveState();
@@ -69,7 +70,7 @@ class SharedAlbumLeave extends StatefulWidget {
 
 class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
   SharedWithMe? _asked;
-  String? _notice;
+  String Function(AlbumPageWords says)? _notice;
   bool _failed = false;
   bool _busy = false;
 
@@ -110,7 +111,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
         widget.onRetryAfter(delay);
       }
       _failed = true;
-      _notice = problem?.title ?? 'Could not leave the album. Try again.';
+      _notice = (says) => says.notLeft(problem);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -155,7 +156,7 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
           _stays = true;
           if (asked.own.isEmpty) {
             _asked = null;
-            _notice = _cannotLeave;
+            _notice = (says) => says.cannotLeave(widget.album.title);
           }
           return;
         }
@@ -182,55 +183,29 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
     }
   }
 
-  String get _cannotLeave =>
-      '“${widget.album.title}” is shared with everyone in the household, '
-      'so you cannot leave it.';
-
-  /// What others stop seeing when this account no longer sees the album.
-  String get _lost {
-    final own = widget.ownPhotos;
-    final photos = switch (own) {
-      null || (count: 0, video: _, complete: true) => null,
-      (count: 0, video: _, complete: false) => 'any photos',
-      (:final count, :final video, complete: false) =>
-        'at least ${albumItemWords(count, video: video)}',
-      (count: 1, :final video, complete: true) =>
-        'the ${video ? 'video' : 'photo'}',
-      (:final count, :final video, complete: true) =>
-        'the ${albumItemWords(count, video: video)}',
-    };
-    if (photos == null) return '';
-    final until = _behind ? '' : ', until the album is shared with you again';
-    return ' Others will no longer see $photos you added$until.';
-  }
-
-  String _question(SharedWithMe asked) {
-    final title = 'Leave “${widget.album.title}”?';
-    if (_stays) {
-      return '$title It is also shared with everyone in the household, '
-          'so you will still see it.';
-    }
-    final forGood = _behind
-        ? ' Nobody can share it with you again, so this cannot be undone.'
-        : '';
-    return '$title You will no longer see it.$_lost$forGood';
-  }
-
   @override
   Widget build(BuildContext context) {
+    final says = AlbumPageWords.of(context);
+    final list = AlbumWords.of(context);
     final asked = _asked;
     final ready = widget.enabled && !_busy;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (asked != null) Text(_question(asked)),
+        if (asked != null)
+          Text(
+            says.leaveQuestion(
+              widget.album.title,
+              stays: _stays,
+              forGood: _behind,
+              own: widget.ownPhotos,
+            ),
+          ),
         if (_notice case final notice?)
-          Semantics(liveRegion: true, child: Text(notice)),
+          Semantics(liveRegion: true, child: Text(notice(says))),
         if (_busy)
           StubeLoading(
-            label: asked == null
-                ? 'Checking how it is shared'
-                : 'Leaving the album',
+            label: asked == null ? says.checkingShares : says.leaving,
           )
         else
           Wrap(
@@ -238,17 +213,17 @@ class _SharedAlbumLeaveState extends State<SharedAlbumLeave> {
               TextButton(
                 autofocus: true,
                 onPressed: widget.onCancel,
-                child: Text(asked == null && !_failed ? 'OK' : 'Cancel'),
+                child: Text(asked == null && !_failed ? says.ok : list.cancel),
               ),
               if (asked != null)
                 TextButton(
                   onPressed: ready ? () => _confirm(asked) : null,
-                  child: const Text('Leave'),
+                  child: Text(says.leave),
                 )
               else if (_failed)
                 TextButton(
                   onPressed: ready ? _ask : null,
-                  child: const Text('Try again'),
+                  child: Text(list.tryAgain),
                 ),
             ],
           ),

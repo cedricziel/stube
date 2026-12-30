@@ -40,6 +40,64 @@ Blob writes SHALL check the free space of the staging directory and of a local b
 - **WHEN** publishing to a local blob store would copy a staged file into the reserve
 - **THEN** the upload fails with 507 and the staged file is removed
 
+### Requirement: Uploads wait until storage is back
+
+The storage SHALL carry a marker file, `.stube-storage` beside `v1`, with a random id that the database records too. A blob SHALL NOT be marked `present` unless that marker is there both before its content is written and after. Otherwise the write SHALL fail with a temporary error (500), so that clients keep the file and send it again. This holds for every way content is stored and for every backend.
+
+#### Scenario: Disk not mounted
+
+- **WHEN** the directory of the local backend is empty because its disk is not mounted, and a client uploads
+- **THEN** the upload fails with 500 and nothing is marked `present`; once the disk is back it works again without a restart
+
+#### Scenario: Disk goes away during an upload
+
+- **WHEN** the marker disappears after the upload began and before its blob is marked `present`
+- **THEN** the upload fails with 500 and its staged content stays
+
+#### Scenario: Resumable upload
+
+- **WHEN** the last append arrives while the marker is missing
+- **THEN** it fails with 500, the upload stays open, and the client completes it once the marker is there, without sending its content again
+
+#### Scenario: Another server's storage
+
+- **WHEN** the marker holds another id than the one the database records, and none of the oldest blobs is there
+- **THEN** uploads are refused
+
+#### Scenario: Clean-up
+
+- **WHEN** a clean-up job runs while the marker is missing
+- **THEN** it removes nothing; with the marker there, it neither counts nor removes the marker
+
+### Requirement: The server recognizes its storage
+
+A server that starts on storage whose marker is missing or holds another id than the database SHALL take the storage as its own if the database knows no `present` blob or if one of the 20 oldest is there. Otherwise it SHALL start, change no marker, log one line for the operator and refuse uploads. An empty marker made by hand SHALL make the storage this server's; `docs/operations/storage.md` SHALL say to check the mounted disk first.
+
+#### Scenario: First start after the update
+
+- **WHEN** a server with stored blobs and no marker starts for the first time with this version
+- **THEN** it writes the marker and takes uploads, without any action by the operator
+
+#### Scenario: Start without the disk
+
+- **WHEN** the server starts on an empty directory and the database knows blobs, once or several times
+- **THEN** it starts, writes no marker, logs that uploads wait, and refuses uploads
+
+#### Scenario: Restore
+
+- **WHEN** a backup, which holds no marker, is restored and the server starts
+- **THEN** it writes the marker with the id the restored database records
+
+#### Scenario: Database and storage from different times
+
+- **WHEN** the database records no id or another one than the marker, and one of its oldest blobs is in the storage
+- **THEN** the server records the marker's id, logs it if it replaced one, and takes uploads
+
+#### Scenario: Old storage is gone
+
+- **WHEN** an operator makes an empty marker on a new, empty disk and restarts the server
+- **THEN** uploads work, and files of the old storage answer as damaged
+
 ### Requirement: Free space told to a caller
 
 Only a principal with `core/household#manage` SHALL be told the household's usage and quota; others are told their own account's. Free disk space SHALL be rounded down to whole GiB (0 below 1 GiB) for a principal without it.
@@ -220,6 +278,20 @@ A full-body read SHALL verify the BLAKE3 hash while streaming and SHALL NOT comp
 
 - **WHEN** blob B's object was altered on disk since the last scrub and an authorized client downloads B in full
 - **THEN** the client receives an incomplete response that ends in a transport error, B is marked corrupt, and the next request returns 500 with problem type `urn:stube:problem:blobs:blob-corrupted`
+
+### Requirement: Storage that is away is not a damaged file
+
+A read whose object is missing SHALL answer `blob-corrupted` only if the storage carries this server's marker. Without the marker it SHALL fail with a temporary error (500), and no blob SHALL be marked corrupt because its object is missing. The marker SHALL be looked up only when an object is missing, never on a normal read.
+
+#### Scenario: Disk not mounted
+
+- **WHEN** a member opens a file while the disk is not mounted
+- **THEN** the answer is a temporary error, the blob stays `present`, and the file opens again once the disk is back
+
+#### Scenario: One lost object
+
+- **WHEN** the marker is there and the object of one blob is missing
+- **THEN** reads of that blob answer `blob-corrupted` and other blobs are read as before
 
 ### Requirement: Streaming with bounded memory
 

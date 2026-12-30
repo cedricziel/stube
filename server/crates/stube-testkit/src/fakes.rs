@@ -162,6 +162,10 @@ pub fn context(manifest: &Manifest) -> Result<ModuleCtx, String> {
     )
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(stube_sdk::Capability::Mcp, Arc::new(()))
+    // Record comparisons are host-owned; `record-comparisons` names no ctx accessor.
+    .service::<()>(stube_sdk::Capability::RecordComparisons, Arc::new(()))
+    // Actions are dispatched through contributions; `actions` names no ctx accessor.
+    .service::<()>(stube_sdk::Capability::Actions, Arc::new(()))
     .service::<dyn Authz>(
         stube_sdk::Capability::Authz,
         Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
   import {
     Button,
     EmptyState,
@@ -21,6 +21,7 @@
   import { Formats, iconOf } from "./format.ts";
   import { type Leaving, type MayLeave, inTime } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
+  import type { PathLink } from "./address.ts";
   import type { NoteLink } from "./note-marks.ts";
   import type { Read, Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
@@ -216,7 +217,11 @@
       let offer: string | undefined;
       if (preview === "picture") {
         shown = { kind: "file", node, preview, body: null };
-        const picture = await pictureOf(ctx.api, node, signal);
+        const picture = await pictureOf(ctx.api, node, signal).catch((error: unknown) => {
+          // A guest gets this for a file that is only called a photo, and may still save it.
+          if (signed && error instanceof ProblemError && error.type === "urn:stube:problem:not-found") return null;
+          throw error;
+        });
         if (signal.aborted) return null;
         if (!picture) return { kind: "file", node, preview: null, body: null } as const;
         url = URL.createObjectURL(picture);
@@ -319,9 +324,9 @@
    * file, reusing the bytes a preview already holds.
    */
   /** Opens the note that a link in this one names. */
-  async function follow(from: FileNode, link: NoteLink): Promise<void> {
+  async function follow(from: FileNode, link: NoteLink | PathLink): Promise<void> {
     try {
-      if (!link.name) {
+      if (!("path" in link) && !link.name) {
         const { goToHeading } = await import("./note-heading.ts");
         if (id === from.id) goToHeading(article, link.heading);
         return;
@@ -329,9 +334,8 @@
       const { target } = await import("./note-follow.ts");
       const found = await target(ctx.api, from, link, ctx.signal);
       if (id !== from.id) return;
-      if (found) ctx.navigate(`/file/${found}`);
-      // The same words for a note that is missing and for one the person may not see.
-      else ctx.toast(`There is no note called ${link.name} here.`);
+      if ("id" in found) ctx.navigate(`/file/${found.id}`);
+      else ctx.toast(found.says);
     } catch (error) {
       if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
     }
@@ -491,7 +495,7 @@
             folder={node.parent ?? null}
             canEdit
             spot={HERE}
-            onfollow={(link: NoteLink) => void follow(node, link)}
+            onfollow={(link: NoteLink | PathLink) => void follow(node, link)}
             onsaved={(other?: { id: string; name: string; parent: string }) => {
               // Somebody else changed the same place, and the person goes on in a file of their own.
               if (other && shown.kind === "file") {
@@ -507,7 +511,7 @@
         {:then { default: NoteView }}
           <NoteView
             tree={note}
-            onfollow={(link: NoteLink) => void follow(node, link)}
+            onfollow={(link: NoteLink | PathLink) => void follow(node, link)}
             ticks={mayEdit ? ticks : undefined}
           />
         {:catch}

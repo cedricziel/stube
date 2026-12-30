@@ -60,7 +60,9 @@
   const heading = $derived(all ? "Versions" : "Previous save");
   const title = $derived(
     all
-      ? "Restore this version?"
+      ? chosen
+        ? saved(chosen)
+        : "Version"
       : undo
         ? "Undo this restore?"
         : "Restore previous save?",
@@ -256,13 +258,13 @@
   {:else}
     <Button
       variant="quiet"
-      aria-label="Restore: {words}"
+      aria-label="Show: {words}"
       disabled={busy}
       onclick={() => {
         ask(save);
       }}
     >
-      Restore
+      Show
     </Button>
   {/if}
 {/snippet}
@@ -365,13 +367,21 @@
 {/if}
 
 <Dialog bind:open {title}>
+  {#if open && chosen?.version !== undefined}
+    {@const { version } = chosen}
+    {#await import("./SavedText.svelte") then { default: SavedText }}
+      <SavedText {ctx} {id} {version} />
+    {:catch}
+      <p role="status">Could not load this version.</p>
+    {/await}
+  {/if}
   <p>
-    Anyone with access to <strong>{name}</strong> will see the restored
-    contents.
     {#if chosen}
-      {saved(chosen)}. The current contents are kept as a version.
+      If you restore this version, anyone with access to
+      <strong>{name}</strong> will see it. The current contents are kept as a version.
     {:else}
-      The current contents will become the previous save.
+      Anyone with access to <strong>{name}</strong> will see the restored
+      contents. The current contents will become the previous save.
     {/if}
   </p>
   {#snippet actions()}
@@ -382,7 +392,7 @@
         open = false;
       }}
     >
-      Cancel
+      {chosen ? "Back" : "Cancel"}
     </Button>
     <Button variant="primary" loading={busy} onclick={() => void restore()}>
       Restore

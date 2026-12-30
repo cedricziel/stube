@@ -48,18 +48,40 @@ function open(route = "/", fixtures: Record<string, unknown> = api) {
     el,
     click: async (name: string) => fireEvent.click(await ui.findByText(name)),
     close: async () => {
-      await handle.unmount();
+      await (await handle).unmount();
       el.remove();
     },
   };
 }
 
+/** What the page asked for besides the progress with mounted folders. */
+const asked = (ctx: ReturnType<typeof createTestContext>) =>
+  ctx.calls.api.filter((call) => !call.endsWith("/v1/library"));
+
+test("tells who manages the household how far Music is with mounted folders", async () => {
+  const progress = async (mounted: unknown) => {
+    const { ui, close } = open("/", {
+      ...api,
+      "GET /api/music/v1/library": { mounted },
+    });
+    await ui.findByText(album.title);
+    await new Promise((done) => setTimeout(done));
+    const line = ui.queryByText(/mounted folders/)?.textContent.trim();
+    await close();
+    return line?.replace(/\s+/g, " ");
+  };
+  expect(await progress({ total: 1204, waiting: 1084 })).toBe(
+    "Music has read 120 of 1,204 songs from mounted folders.",
+  );
+  expect(await progress({ total: 1204, waiting: 0 })).toBeUndefined();
+  expect(await progress(null)).toBeUndefined();
+});
+
 test("music_library_navigation", async () => {
   const { ctx, ui, el, click, close } = open();
   await ui.findByText(album.title);
-  expect(ctx.calls.api).toHaveLength(1);
-  await click("Show more");
   await ui.findByText("Second Arc");
+  expect(asked(ctx)).toHaveLength(2);
   await click("Artists");
   await click(artist.name);
   await click(album.title);
@@ -76,9 +98,9 @@ test("music_library_navigation", async () => {
   await ui.findByText(track.file_name);
   expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth);
   await close();
-  const calls = ctx.calls.api.length;
+  const calls = asked(ctx).length;
   ctx.navigate("/albums");
-  expect(ctx.calls.api).toHaveLength(calls);
+  expect(asked(ctx)).toHaveLength(calls);
 });
 
 test("music_retry_and_revocation", async () => {
@@ -101,8 +123,9 @@ test("music_retry_and_revocation", async () => {
   await ui.findByText(track.file_name);
   window.dispatchEvent(new Event("focus"));
   await ui.findByText("Not found");
+  expect(ui.getByText("Choose a library view to continue.")).toBeTruthy();
   expect(ui.queryByText(track.file_name)).toBeNull();
-  expect(ctx.calls.api).toHaveLength(3);
+  expect(asked(ctx)).toHaveLength(3);
   await close();
 });
 
@@ -120,10 +143,10 @@ test("music_file_metadata", async () => {
   });
   await ui.findByText(track.file_name);
   expect(ui.getAllByText(artist.name)).toHaveLength(2);
-  expect(ctx.calls.api).toHaveLength(2);
+  expect(asked(ctx)).toHaveLength(2);
   await close();
   const denied = open(path, { [lookup]: { items: [] } });
   await denied.ui.findByText("Track unavailable");
-  expect(denied.ctx.calls.api).toHaveLength(1);
+  expect(asked(denied.ctx)).toHaveLength(1);
   await denied.close();
 });

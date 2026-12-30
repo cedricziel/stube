@@ -74,6 +74,8 @@
 
   .toast {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-3);
     max-inline-size: min(36rem, calc(100vw - 2 * var(--space-4)));
@@ -96,7 +98,8 @@
     border-color: var(--success);
   }
 
+  /* On a narrow screen the buttons take a line of their own. */
   .message {
-    flex: 1;
+    flex: 1 1 14rem;
   }
 </style>

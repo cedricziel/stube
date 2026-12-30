@@ -5,8 +5,6 @@ import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 
-import 'photos_new_mark.dart';
-
 /// The album with something new that changed last.
 final class NewestNewAlbum {
   /// Creates the summary.
@@ -128,9 +126,9 @@ class PhotosNewAlbums extends ChangeNotifier
             shared: shared,
           );
           for (final album in page.items) {
-            if (albumNewMark(album) == null) continue;
-            ids.add(album.id);
             final neverOpened = album.neverOpened ?? false;
+            if (!neverOpened && (album.newCount ?? 0) < 1) continue;
+            ids.add(album.id);
             final count = neverOpened ? album.count : album.newCount ?? 0;
             if (count > 0 &&
                 (newest == null || album.updatedAt.isAfter(newest.changedAt))) {

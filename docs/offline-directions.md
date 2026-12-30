@@ -40,8 +40,9 @@ no longer open or change the note, nothing is written; copy your text or try
 **Save a copy**.
 
 Files keeps every earlier save of the note. **Details** lists them under
-**Versions**, where you can restore one. The saves of one person with less than
-30 minutes between them are one line, which opens to the single saves. See
+**Versions**. Choose **Show** to read one, then **Restore** to bring it back. The
+saves of one person with less than 30 minutes between them are one line, which
+opens to the single saves. See
 [Use Files in Hub](general-modules.md#use-files-in-hub) for who can see them.
 
 ![Details of Directions.md: under Versions, the current save by Sam, one line for five saves by Grace in one evening, and an earlier save by Sam](images/files/versions.png)

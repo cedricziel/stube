@@ -5,10 +5,12 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use crate::actions::{ActionHandler, ActionHandlerValidator};
 use crate::background_activity::{
     self, BackgroundActivityProvider, BackgroundActivityValidator, RefusedProvider,
 };
 use crate::content::{ContentSource, ContentSourceValidator};
+use crate::dates::{DateSource, DateSourceValidator};
 use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
 use crate::exports::{Exporter, ExporterValidator, Importer};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
@@ -176,9 +178,9 @@ pub struct Validators {
 
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
-    /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
-    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
-    /// resolvers, [`PurgeHook`]s, [`SearchSource`], [`SettingsSchema`],
+    /// [`ActionHandler`], snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
+    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, date sources,
+    /// object resolvers, [`PurgeHook`]s, [`SearchSource`], [`SettingsSchema`],
     /// [`InstanceSettingsSchema`] and [`BackgroundActivityProvider`].
     #[must_use]
     pub fn new() -> Self {
@@ -186,6 +188,7 @@ impl Validators {
             by_type: HashMap::new(),
         };
         validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
+        validators.insert::<Box<dyn ActionHandler>>(Box::new(ActionHandlerValidator));
         validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
         validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
         validators.insert::<ClientSurface>(Box::new(ClientSurfaceValidator));
@@ -194,6 +197,7 @@ impl Validators {
         validators.insert::<EventType>(Box::new(EventTypeValidator));
         validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
+        validators.insert::<Box<dyn DateSource>>(Box::new(DateSourceValidator));
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
         validators.insert::<Box<dyn Exporter>>(Box::new(ExporterValidator));
         validators.insert::<Box<dyn Importer>>(Box::new(ExporterValidator));

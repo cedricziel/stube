@@ -1,7 +1,7 @@
 // Search host interface (search-and-activity design D1). The calling module and the
 // household transaction are implicit in the host call context, so a WASM module cannot
 // index or remove on behalf of anyone else.
-package stube:core@1.48.0;
+package stube:core@1.53.0;
 
 interface search-types {
   record embedding-space { name: string, dimension: u32, max-distance: f32 }
@@ -61,6 +61,8 @@ interface search-types {
 interface search {                  // host import; needs the `search` capability
   use search-types.{index-document, search-error};
   index: func(doc: index-document) -> result<_, search-error>;
+  // Like `index`, and also replaces a document of the same revision.
+  refresh: func(doc: index-document) -> result<_, search-error>;
   remove: func(id: string, revision: s64) -> result<_, search-error>;
   // Removes every document of a collection of this module and keeps later ones out until
   // it is restored. The module then indexes the items again.

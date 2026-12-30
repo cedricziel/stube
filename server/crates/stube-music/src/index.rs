@@ -86,10 +86,12 @@ struct IndexTrack {
     folder_path: String,
     trashed: bool,
     content_etag: Option<String>,
+    mounted: bool,
 }
 
 struct ParsedTags {
     etag: String,
+    stored: bool,
     result: Result<(crate::tags::TrackTags, crate::tags::AudioProps), crate::tags::TagReadError>,
 }
 
@@ -97,6 +99,8 @@ struct IndexedTrack {
     file_id: Uuid,
     version: i64,
     etag: String,
+    /// Where the content lies, for a row that does not say yet.
+    origin: &'static str,
     tags: crate::tags::TrackTags,
     audio: Option<crate::tags::AudioProps>,
     state: &'static str,
@@ -121,21 +125,52 @@ pub(crate) async fn run(ctx: &ModuleCtx, scope: &TxScope, payload: IndexPayload)
     if !payload.reparse && track.content_etag.is_some() {
         return refresh_fallbacks(ctx, scope, file_id).await;
     }
-    let parsed = match read_tags(ctx, scope, &track).await {
-        Ok(parsed) => parsed,
-        Err(outcome) => return outcome,
+    if track.mounted {
+        // Its row is in the list of the mounted run, which an event or the schedule starts.
+        return JobOutcome::Done;
+    }
+    match read_track(ctx, scope, &track).await {
+        Ok(indexed) => persist_index(ctx, scope, indexed, true).await,
+        Err(outcome) => outcome,
+    }
+}
+
+/// Reads one song of the mounted run, which refreshes the albums at its end.
+///
+/// # Errors
+///
+/// The outcome a job of this song alone would have had.
+pub(crate) async fn read_mounted(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    file_id: Uuid,
+) -> Result<(), JobOutcome> {
+    let Some(track) = load_track(ctx, scope, file_id).await? else {
+        return Ok(());
     };
-    let config = match ctx.config::<MusicConfig>() {
-        Ok(config) => config,
-        Err(error) => {
-            tracing::error!(%error, "Music configuration could not be read by index job");
-            return JobOutcome::Permanent {
-                code: code("invalid-config"),
-            };
+    if track.trashed {
+        return Ok(());
+    }
+    let indexed = read_track(ctx, scope, &track).await?;
+    match persist_index(ctx, scope, indexed, false).await {
+        JobOutcome::Done => Ok(()),
+        outcome => Err(outcome),
+    }
+}
+
+async fn read_track(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    track: &IndexTrack,
+) -> Result<IndexedTrack, JobOutcome> {
+    let parsed = read_tags(ctx, scope, track).await?;
+    let config = ctx.config::<MusicConfig>().map_err(|error| {
+        tracing::error!(%error, "Music configuration could not be read by index job");
+        JobOutcome::Permanent {
+            code: code("invalid-config"),
         }
-    };
-    let indexed = prepare_index(&track, parsed, &config);
-    persist_index(ctx, scope, indexed).await
+    })?;
+    Ok(prepare_index(track, parsed, &config))
 }
 
 async fn load_track(
@@ -147,8 +182,9 @@ async fn load_track(
         tracing::warn!(?problem, %file_id, "could not open Music index read transaction");
         retry("database-unavailable")
     })?;
-    let row = sqlx::query_as::<_, (i64, String, String, bool, Option<String>)>(
-        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL, content_etag \
+    let row = sqlx::query_as::<_, (i64, String, String, bool, Option<String>, bool)>(
+        "SELECT file_version, file_name, folder_path, trashed_at IS NOT NULL, content_etag, \
+                origin IS NOT DISTINCT FROM 'external' \
          FROM m_music.tracks WHERE household_id = core.current_household() AND file_id = $1",
     )
     .bind(file_id)
@@ -158,7 +194,7 @@ async fn load_track(
         tracing::warn!(%error, %file_id, "could not read Music track for indexing");
         retry("database-unavailable")
     })?;
-    let Some((version, file_name, folder_path, trashed, content_etag)) = row else {
+    let Some((version, file_name, folder_path, trashed, content_etag, mounted)) = row else {
         return Ok(None);
     };
     tx.commit().await.map_err(|problem| {
@@ -172,6 +208,7 @@ async fn load_track(
         folder_path,
         trashed,
         content_etag,
+        mounted,
     }))
 }
 
@@ -205,6 +242,7 @@ async fn read_tags(
         Err(_) => return Err(retry("tag-parser-timeout")),
     };
     let etag = source.etag().to_owned();
+    let stored = source.stored();
     let source_failure = Arc::new(AtomicBool::new(false));
     let source_problem = Arc::new(Mutex::new(None));
     let failed = Arc::clone(&source_failure);
@@ -242,7 +280,11 @@ async fn read_tags(
         tracing::warn!(file_id = %track.file_id, "Music content read failed during tag parsing");
         return Err(retry("content-read-failed"));
     }
-    Ok(ParsedTags { etag, result })
+    Ok(ParsedTags {
+        etag,
+        stored,
+        result,
+    })
 }
 
 pub(crate) async fn read_embedded_pictures(
@@ -257,6 +299,7 @@ pub(crate) async fn read_embedded_pictures(
         folder_path: String::new(),
         trashed: false,
         content_etag: None,
+        mounted: false,
     };
     let parsed = read_tags(ctx, scope, &track).await?;
     let pictures = parsed
@@ -338,6 +381,7 @@ fn prepare_index(track: &IndexTrack, parsed: ParsedTags, config: &MusicConfig) -
         file_id: track.file_id,
         version: track.version,
         etag: parsed.etag,
+        origin: if parsed.stored { "managed" } else { "external" },
         tags,
         audio,
         state: if unreadable { "failed" } else { "indexed" },
@@ -350,7 +394,12 @@ fn prepare_index(track: &IndexTrack, parsed: ParsedTags, config: &MusicConfig) -
     }
 }
 
-async fn persist_index(ctx: &ModuleCtx, scope: &TxScope, indexed: IndexedTrack) -> JobOutcome {
+async fn persist_index(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    indexed: IndexedTrack,
+    refresh: bool,
+) -> JobOutcome {
     let mut tx = match ctx.begin(scope).await {
         Ok(tx) => tx,
         Err(problem) => {
@@ -379,7 +428,7 @@ async fn persist_index(ctx: &ModuleCtx, scope: &TxScope, indexed: IndexedTrack) 
     let file_id = indexed.file_id;
     match write_indexed_track(tx.conn(), indexed).await {
         Ok(1) => {
-            if crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
+            if refresh && crate::assemble::enqueue(ctx, &mut tx).await.is_err() {
                 return retry("album-refresh-enqueue-failed");
             }
             if let Ok(Some(track_id)) = sqlx::query_scalar::<_, Uuid>(
@@ -441,6 +490,7 @@ async fn write_indexed_track(
         file_id,
         version,
         etag,
+        origin,
         tags,
         audio,
         state,
@@ -470,6 +520,7 @@ async fn write_indexed_track(
          isrc = $26, mbid_recording = $27, mbid_track = $28, \
          replay_gain = $29::jsonb, lyrics = $30::jsonb, explicit = $31, \
          tag_metadata = $32::jsonb, revision = revision + 1, updated_at = now(), \
+         origin = COALESCE(origin, $35), reread = false, read_attempts = 0, \
          indexed_at = CASE WHEN $2 = 'indexed' THEN now() ELSE indexed_at END \
          WHERE household_id = core.current_household() AND file_id = $33 AND file_version = $34",
     )
@@ -528,6 +579,7 @@ async fn write_indexed_track(
     .bind(tag_metadata)
     .bind(file_id)
     .bind(version)
+    .bind(origin)
     .execute(conn)
     .await
     .map(|result| result.rows_affected())
@@ -622,34 +674,57 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
             return retry("database-unavailable");
         }
     };
+    if let Err(outcome) = refresh_names(ctx, &mut tx, file_id).await {
+        return outcome;
+    }
+    match tx.commit().await {
+        Ok(()) => JobOutcome::Done,
+        Err(problem) => {
+            tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
+            retry("database-unavailable")
+        }
+    }
+}
+
+/// Lets the title and album that a read track took from its file and folder follow them, and
+/// refreshes the albums if that changed it. No file is read; a track that was never read waits.
+///
+/// # Errors
+///
+/// The outcome of a job that did only this.
+pub(crate) async fn refresh_names(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    file_id: Uuid,
+) -> Result<(), JobOutcome> {
     let row = match sqlx::query_as::<_, (String, String, String, String, String, String, bool)>(
         "SELECT file_name, folder_path, title, sort_title, title_key, tag_metadata::text, \
                 trashed_at IS NOT NULL \
          FROM m_music.tracks WHERE household_id = core.current_household() \
-           AND file_id = $1 FOR UPDATE",
+           AND file_id = $1 AND content_etag IS NOT NULL FOR UPDATE",
     )
     .bind(file_id)
     .fetch_optional(tx.conn())
     .await
     {
         Ok(Some(row)) => row,
-        Ok(None) => return JobOutcome::Done,
+        Ok(None) => return Ok(()),
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not lock Music track for fallback refresh");
-            return retry("database-unavailable");
+            return Err(retry("database-unavailable"));
         }
     };
     let (file_name, folder_path, title, sort_title, title_key, metadata_json, trashed) = row;
     if trashed {
-        return JobOutcome::Done;
+        return Ok(());
     }
     let config = match ctx.config::<MusicConfig>() {
         Ok(config) => config,
         Err(error) => {
             tracing::error!(%error, "Music configuration could not be read by index job");
-            return JobOutcome::Permanent {
+            return Err(JobOutcome::Permanent {
                 code: code("invalid-config"),
-            };
+            });
         }
     };
     let (effective_title, effective_sort, effective_key, metadata) = match refreshed_fallback_values(
@@ -664,7 +739,7 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
         Ok(values) => values,
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not decode Music tag metadata");
-            return retry("database-unavailable");
+            return Err(retry("database-unavailable"));
         }
     };
     let result = sqlx::query_as::<_, (Uuid, i64)>(
@@ -682,28 +757,13 @@ async fn refresh_fallbacks(ctx: &ModuleCtx, scope: &TxScope, file_id: Uuid) -> J
     .fetch_optional(tx.conn())
     .await;
     match result {
-        Ok(Some((track_id, revision))) => {
-            if let Err(reason) = publish_refreshed_track(ctx, &mut tx, track_id, revision).await {
-                return retry(reason);
-            }
-            match tx.commit().await {
-                Ok(()) => JobOutcome::Done,
-                Err(problem) => {
-                    tracing::warn!(?problem, %file_id, "could not commit Music fallback refresh");
-                    retry("database-unavailable")
-                }
-            }
-        }
-        Ok(None) => match tx.commit().await {
-            Ok(()) => JobOutcome::Done,
-            Err(problem) => {
-                tracing::warn!(?problem, %file_id, "could not commit unchanged Music fallback refresh");
-                retry("database-unavailable")
-            }
-        },
+        Ok(Some((track_id, revision))) => publish_refreshed_track(ctx, tx, track_id, revision)
+            .await
+            .map_err(retry),
+        Ok(None) => Ok(()),
         Err(error) => {
             tracing::warn!(%error, %file_id, "could not update Music fallback metadata");
-            retry("database-unavailable")
+            Err(retry("database-unavailable"))
         }
     }
 }
@@ -964,7 +1024,8 @@ mod tests {
                         Some("audio/wav".to_owned()),
                         "test-etag".to_owned(),
                         OffsetDateTime::UNIX_EPOCH,
-                    ),
+                    )
+                    .with_hash(stube_sdk::BlobHash::from_bytes([0; 32])),
                     selected,
                     Box::pin(futures_util::stream::iter([Ok::<_, std::io::Error>(body)])),
                 ))
@@ -1031,7 +1092,10 @@ mod tests {
         .tx_source(Arc::new(
             ModuleTxSource::new(db.clone(), crate::MODULE_ID).unwrap(),
         ))
-        .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(common::NoBlobs))
+        .service::<dyn stube_sdk::Blobs>(
+            Capability::Blobs,
+            Arc::new(common::MemoryBlobs::default()),
+        )
         .service::<dyn stube_sdk::jobs::Jobs>(
             Capability::Jobs,
             Arc::new(common::RecordedJobs::default()),

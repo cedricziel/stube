@@ -255,7 +255,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                   if (header.selection case final selection?) ...[
                     IconButton(
                       focusNode: selection.focus,
-                      tooltip: 'Cancel',
+                      tooltip: StubeTexts.ofScreen(context).cancel,
                       style: button,
                       onPressed: selection.onClose,
                       icon: const Icon(Icons.close),
@@ -321,7 +321,7 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                     ),
                   if (header.menu.isNotEmpty && header.selection == null)
                     PopupMenuButton<VoidCallback>(
-                      tooltip: 'More actions',
+                      tooltip: StubeTexts.ofScreen(context).moreActions,
                       iconColor: colour,
                       style: button,
                       onSelected: (run) => run(),

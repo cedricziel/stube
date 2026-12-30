@@ -4,6 +4,7 @@
 
 #![deny(missing_docs)]
 
+pub mod actions;
 pub mod activity;
 pub mod authz;
 pub mod background_activity;
@@ -15,6 +16,7 @@ pub mod conditional;
 pub mod content;
 pub mod contributions;
 pub mod ctx;
+pub mod dates;
 pub mod events;
 pub mod exports;
 pub mod household_modules;
@@ -96,6 +98,7 @@ pub use contributions::{
 pub use ctx::{
     CapabilityError, MetricCollision, ModuleConfigError, ModuleCtx, ModuleMetrics, SharedMetrics,
 };
+pub use dates::{DateSource, DatedObject, DatedObjects, Dates};
 pub use events::{
     DeliveryTx, EventEnvelope, EventError, EventHandler, EventId, EventSubscriber, EventType,
     Events, NewEvent, SubscriberScope,

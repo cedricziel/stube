@@ -833,7 +833,7 @@ async fn the_details_need_a_living_token() {
             serde_json::from_str::<Value>(&details.text).unwrap(),
             json!({
                 "server": HOME, "household": "Home", "username": "alice",
-                "device": "iPhone", "apps": ["Calendar", "Contacts"],
+                "device": "iPhone", "apps": ["Calendar", "Contacts"], "own": [],
             })
         );
     }

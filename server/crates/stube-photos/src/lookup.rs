@@ -257,7 +257,9 @@ pub(crate) async fn lookup(
           AND t.account_id = $3 \
          WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
            AND a.trashed_at IS NULL \
-         ORDER BY a.content_blake3, COALESCE(s.hidden, false) DESC, a.state = 'failed', a.id"
+         ORDER BY a.content_blake3, COALESCE(s.hidden, false) DESC, ",
+        crate::copies::rank!("a"),
+        ", a.id"
     ))
     .bind(tx.household())
     .bind(&hashes)
@@ -650,8 +652,8 @@ mod tests {
                 ),
                 (
                     ObjectRef::new("photos/asset", shared),
-                    "viewer",
-                    account(&mine),
+                    "in_album",
+                    SubjectRef::new("photos/album", album),
                 ),
             ],
         )
@@ -869,7 +871,7 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({
-                "found": { hash(0x73): global(mounted), hash(0x74): global(twin) },
+                "found": { hash(0x73): global(mounted), hash(0x74): global(stored) },
                 "own": { hash(0x74): global(stored) },
             })
         );
@@ -1021,17 +1023,10 @@ mod tests {
         let friend = member(db.db(), home, "member").await;
         let live = pair(db.db(), home, &admin, &hash(0x30), &hash(0x31)).await;
         share_file(db.db(), home, &admin, live.clip_file, &friend).await;
-        grant(
-            db.db(),
-            home,
-            &admin,
-            vec![(
-                ObjectRef::new("photos/asset", live.still),
-                "viewer",
-                account(&friend),
-            )],
-        )
-        .await;
+        let mut tx = begin(db.db(), home).await;
+        let view = crate::test_support::through_album(live.still, &friend);
+        engine().write(&mut tx, &admin, &view, &[]).await.unwrap();
+        tx.commit().await.unwrap();
         let mut tx = begin(db.db(), home).await;
         let still = ObjectRef::new("photos/asset", live.still);
         assert!(

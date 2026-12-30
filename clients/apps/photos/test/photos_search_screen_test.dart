@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/search_rig.dart';
@@ -54,7 +55,7 @@ void main() {
     final last = rig.searches.last.url;
     expect(last.queryParameters['query'], 'moon');
     expect(last.queryParameters['type'], 'photos/asset');
-    expect(last.queryParameters['mode'], 'lexical');
+    expect(last.queryParameters.containsKey('mode'), isFalse);
   });
 
   testWidgets('photos_search_renders_results_in_grid', (tester) async {
@@ -66,6 +67,78 @@ void main() {
     expect(find.byType(StubeMediaTile), findsNWidgets(3));
     expect(find.bySemanticsLabel('Photo 0'), findsOneWidget);
     expect(find.bySemanticsLabel('Photo 2'), findsOneWidget);
+  });
+
+  testWidgets('shows_only_what_the_server_returned', (tester) async {
+    rig = await open(tester);
+    // None of the titles holds the word: the server found them by what they show.
+    rig.answer = (_) async => searchJson({
+      'facets': <Object?>[],
+      'facets_exact': true,
+      'items': [searchItem(7), searchItem(2), searchItem(5)],
+      'semantic': true,
+    });
+    await rig.pump();
+    await rig.submit('dog');
+
+    expect(
+      tester
+          .widgetList<StubeMediaTile>(find.byType(StubeMediaTile))
+          .map((tile) => tile.item.id),
+      [searchAssetUuid(7), searchAssetUuid(2), searchAssetUuid(5)],
+    );
+  });
+
+  group('says_that_photos_are_still_read', () {
+    testWidgets('with the results, until the server says it is over', (
+      tester,
+    ) async {
+      rig = await open(tester);
+      rig.status = (_) async => searchStatus(reading: true);
+      await rig.pump();
+      expect(rig.statuses, isEmpty, reason: 'nothing before a search');
+      await rig.submit('dog');
+      expect(find.text(photosStillReading), findsOneWidget);
+      expect(find.byType(StubeMediaTile), findsNWidgets(3));
+
+      rig.status = (_) async => searchStatus(reading: false);
+      await rig.submit('cat');
+      expect(find.text(photosStillReading), findsNothing);
+      expect(rig.statuses, hasLength(2));
+
+      await rig.submit('bird');
+      expect(rig.statuses, hasLength(2), reason: 'a finished reading stays so');
+    });
+
+    testWidgets('when nothing is found', (tester) async {
+      rig = await open(tester);
+      rig.status = (_) async => searchStatus(reading: true);
+      rig.answer = (request) async => request.url.path == '/api/v1/search'
+          ? searchPage(0, 0)
+          : searchModules(photosEnabled: true);
+      await rig.pump();
+      await rig.submit('dog');
+
+      expect(find.text(photosSearchEmptyTitle), findsOneWidget);
+      expect(find.text(photosStillReading), findsOneWidget);
+      expect(find.text(photosSearchEmptyHint), findsNothing);
+    });
+
+    testWidgets('and leaves the results alone when it cannot ask', (
+      tester,
+    ) async {
+      rig = await open(tester);
+      rig.status = (_) async => searchProblem(503, 'unavailable');
+      await rig.pump();
+      await rig.submit('dog');
+      expect(find.byType(StubeMediaTile), findsNWidgets(3));
+      expect(find.text(photosStillReading), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+
+      rig.status = (_) async => searchStatus(reading: true);
+      await rig.submit('cat');
+      expect(find.text(photosStillReading), findsOneWidget);
+    });
   });
 
   testWidgets('photos_search_pages_with_cursor_and_ends', (tester) async {

@@ -3,6 +3,7 @@ use crate::chores::{self, Chore};
 use crate::deletions::{self, Kind};
 use crate::lists::{self, List, Selection, Which};
 use crate::moves::{self, Move};
+use crate::recent;
 use crate::search::{self, Indexed};
 use crate::shopping::{self, Item};
 use crate::store::{Store, Target};
@@ -113,8 +114,18 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
     serde_json::from_value(args).map_err(|e| invalid(&e))
 }
 
+/// The object that a tool names, and its other arguments.
+fn take_id(mut args: Value) -> Result<(Uuid, Value), Problem> {
+    let id = args
+        .as_object_mut()
+        .and_then(|obj| obj.remove("id"))
+        .and_then(|v| serde_json::from_value(v).ok())
+        .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+    Ok((id, args))
+}
+
 impl Write {
-    fn from_tool(action: &str, mut args: Value) -> Result<Self, Problem> {
+    fn from_tool(action: &str, args: Value) -> Result<Self, Problem> {
         match action {
             "create_list" => {
                 let input: CreateList = parse(args)?;
@@ -131,11 +142,7 @@ impl Write {
             "clear_completed" => return parse(args).map(Self::Clear),
             _ => {}
         }
-        let id = args
-            .as_object_mut()
-            .and_then(|obj| obj.remove("id"))
-            .and_then(|v| serde_json::from_value(v).ok())
-            .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
+        let (id, args) = take_id(args)?;
         Ok(match action {
             "rename_list" => Self::Rename(id, parse(args)?),
             "complete_chore" => Self::Complete(id, parse(args)?),
@@ -399,6 +406,10 @@ pub(super) async fn call(
             let page: Selection = serde_json::from_value(args).map_err(|e| invalid(&e))?;
             Ok(json!(chores::selected(ctx, p, &page).await?))
         }
+        "list_deletions" => {
+            let (id, args) = take_id(args)?;
+            Ok(json!(recent::page(ctx, p, id, &parse(args)?).await?))
+        }
         "create_list" | "rename_list" | "add_item" | "add_items" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
         | "clear_completed" | "undo_delete" | "delete_list" | "restore_list" | "move_item"
@@ -428,7 +439,13 @@ pub(super) fn operation(value: Value) -> Result<Operation, ModuleError> {
 
 pub(super) fn item_schema() -> Value {
     json!({"type":"object","required":["id","label","checked","revision"],"properties":{
-        "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"}}})
+        "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"},
+        "has_phone_notes":phone_notes(),
+        "repeats_on_phone":{"type":"boolean","description":"True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here."}}})
+}
+
+fn phone_notes() -> Value {
+    json!({"type":"boolean","description":"True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves."})
 }
 
 /// Servers before corrections send no `revision`, so clients must not require it.
@@ -437,7 +454,8 @@ pub(super) fn chore_schema() -> Value {
         "id":{"type":"string","format":"uuid"},"title":{"type":"string"},
         "due_on":{"type":"string","format":"date"},
         "assignee":{"type":["string","null"],"description":"Global account ID from the household member list."},
-        "revision":{"type":"integer","format":"int64"}}})
+        "revision":{"type":"integer","format":"int64"},
+        "has_phone_notes":phone_notes()}})
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
@@ -453,6 +471,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     checked_routes(out, &item)?;
     chore_routes(out, &query)?;
     crate::corrections::contribute(out)?;
+    recent::contribute(out)?;
     batch::contribute(out)?;
     let components: Components = serde_json::from_value(json!({"schemas":{
         "ShoppingItem":item,"ShoppingPage":list_schema,"AddShoppingItem":input

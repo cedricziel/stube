@@ -713,19 +713,28 @@ class AdminMounts {
 
 /// An album reference embedded in track responses.
 class AlbumCredit {
-  const AlbumCredit({required this.id, required this.title});
+  const AlbumCredit({this.artwork, required this.id, required this.title});
 
-  factory AlbumCredit.fromJson(Map<String, dynamic> json) =>
-      AlbumCredit(id: json['id'] as String, title: json['title'] as String);
+  factory AlbumCredit.fromJson(Map<String, dynamic> json) => AlbumCredit(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
+    id: json['id'] as String,
+    title: json['title'] as String,
+  );
 
+  final String? artwork;
   final String id;
   final String title;
-  Map<String, dynamic> toJson() => {'id': id, 'title': title};
+  Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
+    'id': id,
+    'title': title,
+  };
 }
 
 /// A caller-visible album with tracks grouped by disc.
 class AlbumDetail {
   const AlbumDetail({
+    this.artwork,
     required this.compilation,
     required this.discs,
     required this.durationMs,
@@ -736,6 +745,7 @@ class AlbumDetail {
   });
 
   factory AlbumDetail.fromJson(Map<String, dynamic> json) => AlbumDetail(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     compilation: json['compilation'] as bool,
     discs: (json['discs'] as List<dynamic>)
         .map((item) => Disc.fromJson(item as Map<String, dynamic>))
@@ -747,6 +757,7 @@ class AlbumDetail {
     year: json['year'] == null ? null : json['year'] as int,
   );
 
+  final String? artwork;
   final bool compilation;
   final List<Disc> discs;
   final int durationMs;
@@ -755,6 +766,7 @@ class AlbumDetail {
   final int trackCount;
   final int? year;
   Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
     'compilation': compilation,
     'discs': discs.map((item) => item.toJson()).toList(),
     'duration_ms': durationMs,
@@ -789,6 +801,7 @@ class AlbumPage {
 /// One album in a paginated album response.
 class AlbumSummary {
   const AlbumSummary({
+    this.artwork,
     required this.compilation,
     required this.durationMs,
     required this.id,
@@ -798,6 +811,7 @@ class AlbumSummary {
   });
 
   factory AlbumSummary.fromJson(Map<String, dynamic> json) => AlbumSummary(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     compilation: json['compilation'] as bool,
     durationMs: json['duration_ms'] as int,
     id: json['id'] as String,
@@ -806,6 +820,7 @@ class AlbumSummary {
     year: json['year'] == null ? null : json['year'] as int,
   );
 
+  final String? artwork;
   final bool compilation;
   final int durationMs;
   final String id;
@@ -813,6 +828,7 @@ class AlbumSummary {
   final int trackCount;
   final int? year;
   Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
     'compilation': compilation,
     'duration_ms': durationMs,
     'id': id,
@@ -969,6 +985,7 @@ class AppPasswords {
 /// An album associated with a caller-visible artist.
 class ArtistAlbum {
   const ArtistAlbum({
+    this.artwork,
     required this.id,
     required this.title,
     required this.trackCount,
@@ -976,17 +993,20 @@ class ArtistAlbum {
   });
 
   factory ArtistAlbum.fromJson(Map<String, dynamic> json) => ArtistAlbum(
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     id: json['id'] as String,
     title: json['title'] as String,
     trackCount: json['track_count'] as int,
     year: json['year'] == null ? null : json['year'] as int,
   );
 
+  final String? artwork;
   final String id;
   final String title;
   final int trackCount;
   final int? year;
   Map<String, dynamic> toJson() => {
+    if (artwork != null) 'artwork': artwork!,
     'id': id,
     'title': title,
     'track_count': trackCount,
@@ -1012,6 +1032,7 @@ class ArtistDetail {
     required this.albumCount,
     required this.albums,
     required this.appearsOn,
+    this.artwork,
     required this.id,
     required this.name,
     required this.trackCount,
@@ -1025,6 +1046,7 @@ class ArtistDetail {
     appearsOn: (json['appears_on'] as List<dynamic>)
         .map((item) => ArtistAlbum.fromJson(item as Map<String, dynamic>))
         .toList(),
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     id: json['id'] as String,
     name: json['name'] as String,
     trackCount: json['track_count'] as int,
@@ -1033,6 +1055,7 @@ class ArtistDetail {
   final int albumCount;
   final List<ArtistAlbum> albums;
   final List<ArtistAlbum> appearsOn;
+  final String? artwork;
   final String id;
   final String name;
   final int trackCount;
@@ -1040,6 +1063,7 @@ class ArtistDetail {
     'album_count': albumCount,
     'albums': albums.map((item) => item.toJson()).toList(),
     'appears_on': appearsOn.map((item) => item.toJson()).toList(),
+    if (artwork != null) 'artwork': artwork!,
     'id': id,
     'name': name,
     'track_count': trackCount,
@@ -1071,6 +1095,7 @@ class ArtistPage {
 class ArtistSummary {
   const ArtistSummary({
     required this.albumCount,
+    this.artwork,
     required this.id,
     required this.name,
     required this.trackCount,
@@ -1078,17 +1103,20 @@ class ArtistSummary {
 
   factory ArtistSummary.fromJson(Map<String, dynamic> json) => ArtistSummary(
     albumCount: json['album_count'] as int,
+    artwork: json['artwork'] == null ? null : json['artwork'] as String,
     id: json['id'] as String,
     name: json['name'] as String,
     trackCount: json['track_count'] as int,
   );
 
   final int albumCount;
+  final String? artwork;
   final String id;
   final String name;
   final int trackCount;
   Map<String, dynamic> toJson() => {
     'album_count': albumCount,
+    if (artwork != null) 'artwork': artwork!,
     'id': id,
     'name': name,
     'track_count': trackCount,
@@ -1548,6 +1576,17 @@ class BlobUploadCompletion {
     'size': size,
     'upload_id': uploadId,
   };
+}
+
+/// What a birthday says beside its name and day.
+class CalendarBirthday {
+  const CalendarBirthday({required this.age});
+
+  factory CalendarBirthday.fromJson(Map<String, dynamic> json) =>
+      CalendarBirthday(age: json['age'] == null ? null : json['age'] as int);
+
+  final int? age;
+  Map<String, dynamic> toJson() => {'age': age};
 }
 
 /// What changes for everyone who sees the calendar.
@@ -2038,6 +2077,7 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    this.birthdays,
     this.calendarColour,
     required this.canChange,
     this.canTakeOver,
@@ -2054,6 +2094,7 @@ class CalendarInfo {
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    birthdays: json['birthdays'] == null ? null : json['birthdays'] as bool,
     calendarColour: json['calendar_colour'] == null
         ? null
         : CalendarColour.fromJson(json['calendar_colour'] as String),
@@ -2079,6 +2120,7 @@ class CalendarInfo {
     seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool? birthdays;
   final CalendarColour? calendarColour;
   final bool canChange;
   final bool? canTakeOver;
@@ -2093,6 +2135,7 @@ class CalendarInfo {
   final String? restorableUntil;
   final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    if (birthdays != null) 'birthdays': birthdays!,
     if (calendarColour != null) 'calendar_colour': calendarColour!.toJson(),
     'can_change': canChange,
     if (canTakeOver != null) 'can_take_over': canTakeOver!,
@@ -2201,10 +2244,11 @@ class CalendarMovedEvent {
   };
 }
 
-/// One day on which an event happens.
+/// One day on which an event happens, or a birthday.
 class CalendarOccurrence {
   const CalendarOccurrence({
     required this.allDay,
+    this.birthday,
     required this.calendar,
     required this.changed,
     required this.end,
@@ -2222,6 +2266,11 @@ class CalendarOccurrence {
   factory CalendarOccurrence.fromJson(Map<String, dynamic> json) =>
       CalendarOccurrence(
         allDay: json['all_day'] as bool,
+        birthday: json['birthday'] == null
+            ? null
+            : CalendarBirthday.fromJson(
+                json['birthday'] as Map<String, dynamic>,
+              ),
         calendar: json['calendar'] as String,
         changed: json['changed'] as bool,
         end: json['end'] as String,
@@ -2239,6 +2288,7 @@ class CalendarOccurrence {
       );
 
   final bool allDay;
+  final CalendarBirthday? birthday;
   final String calendar;
   final bool changed;
   final String end;
@@ -2253,6 +2303,7 @@ class CalendarOccurrence {
   final bool tooOften;
   Map<String, dynamic> toJson() => {
     'all_day': allDay,
+    if (birthday != null) 'birthday': birthday!.toJson(),
     'calendar': calendar,
     'changed': changed,
     'end': end,
@@ -2474,6 +2525,17 @@ class CategoryPreference {
     'source': source,
     'title': title,
   };
+}
+
+/// The body of `PATCH /mounts/{id}`.
+class ChangeMount {
+  const ChangeMount({required this.backgroundReading});
+
+  factory ChangeMount.fromJson(Map<String, dynamic> json) =>
+      ChangeMount(backgroundReading: json['background_reading'] as bool);
+
+  final bool backgroundReading;
+  Map<String, dynamic> toJson() => {'background_reading': backgroundReading};
 }
 
 /// The body of `POST /authz/check`.
@@ -2727,34 +2789,54 @@ class ContactAddressChange {
 /// An address book that the caller can read.
 class ContactBook {
   const ContactBook({
+    required this.canChange,
     required this.contacts,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
+    canChange: json['can_change'] as bool,
     contacts: json['contacts'] as int,
     id: json['id'] as String,
     kind: ContactBookKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: ContactBookSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
   final int contacts;
   final String id;
   final ContactBookKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final ContactBookSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
     'contacts': contacts,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -2788,6 +2870,27 @@ class ContactBookName {
 
   final String name;
   Map<String, dynamic> toJson() => {'name': name};
+}
+
+/// Who sees an address book now.
+enum ContactBookSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const ContactBookSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactBookSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ContactBookSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// The address books that the caller can read.
@@ -6173,6 +6276,7 @@ class LibraryStatus {
     required this.artists,
     required this.failed,
     this.lastIndexedAt,
+    this.mounted,
     required this.pending,
     required this.tracks,
   });
@@ -6186,6 +6290,9 @@ class LibraryStatus {
     lastIndexedAt: json['last_indexed_at'] == null
         ? null
         : DateTime.parse(json['last_indexed_at'] as String),
+    mounted: json['mounted'] == null
+        ? null
+        : MountedSongs.fromJson(json['mounted'] as Map<String, dynamic>),
     pending: json['pending'] as int,
     tracks: json['tracks'] as int,
   );
@@ -6194,6 +6301,7 @@ class LibraryStatus {
   final int artists;
   final List<FailedIndex> failed;
   final DateTime? lastIndexedAt;
+  final MountedSongs? mounted;
   final int pending;
   final int tracks;
   Map<String, dynamic> toJson() => {
@@ -6202,6 +6310,7 @@ class LibraryStatus {
     'failed': failed.map((item) => item.toJson()).toList(),
     if (lastIndexedAt != null)
       'last_indexed_at': lastIndexedAt!.toUtc().toIso8601String(),
+    if (mounted != null) 'mounted': mounted!.toJson(),
     'pending': pending,
     'tracks': tracks,
   };
@@ -6624,6 +6733,7 @@ class ModulesPage {
 /// An attachment as household admins see it.
 class MountItem {
   const MountItem({
+    required this.backgroundReading,
     required this.configId,
     required this.entries,
     required this.folder,
@@ -6637,6 +6747,7 @@ class MountItem {
   });
 
   factory MountItem.fromJson(Map<String, dynamic> json) => MountItem(
+    backgroundReading: json['background_reading'] as bool,
     configId: json['config_id'] as String,
     entries: json['entries'] as int,
     folder: json['folder'] as String,
@@ -6657,6 +6768,7 @@ class MountItem {
     state: json['state'] as String,
   );
 
+  final bool backgroundReading;
   final String configId;
   final int entries;
   final String folder;
@@ -6668,6 +6780,7 @@ class MountItem {
   final bool rootChanged;
   final String state;
   Map<String, dynamic> toJson() => {
+    'background_reading': backgroundReading,
     'config_id': configId,
     'entries': entries,
     'folder': folder,
@@ -6781,6 +6894,44 @@ class MountScan {
     'skipped_too_deep': skippedTooDeep,
     'updated': updated,
   };
+}
+
+/// How far Photos is with the photos and videos in mounted folders.
+class MountedPhotos {
+  const MountedPhotos({
+    required this.total,
+    required this.waiting,
+    required this.waitsForRoom,
+  });
+
+  factory MountedPhotos.fromJson(Map<String, dynamic> json) => MountedPhotos(
+    total: json['total'] as int,
+    waiting: json['waiting'] as int,
+    waitsForRoom: json['waits_for_room'] as bool,
+  );
+
+  final int total;
+  final int waiting;
+  final bool waitsForRoom;
+  Map<String, dynamic> toJson() => {
+    'total': total,
+    'waiting': waiting,
+    'waits_for_room': waitsForRoom,
+  };
+}
+
+/// How far Music is with the songs in mounted folders.
+class MountedSongs {
+  const MountedSongs({required this.total, required this.waiting});
+
+  factory MountedSongs.fromJson(Map<String, dynamic> json) => MountedSongs(
+    total: json['total'] as int,
+    waiting: json['waiting'] as int,
+  );
+
+  final int total;
+  final int waiting;
+  Map<String, dynamic> toJson() => {'total': total, 'waiting': waiting};
 }
 
 /// The body of `POST /files/{id}/note-move`.
@@ -8509,6 +8660,28 @@ class PhotosDownloadRequest {
   };
 }
 
+/// What reads the photos, so that they are found by what they show.
+class PhotosIntelligence {
+  const PhotosIntelligence({required this.semantic, this.worker});
+
+  factory PhotosIntelligence.fromJson(Map<String, dynamic> json) =>
+      PhotosIntelligence(
+        semantic: PhotosSemantic.fromJson(
+          json['semantic'] as Map<String, dynamic>,
+        ),
+        worker: json['worker'] == null
+            ? null
+            : PhotosWorker.fromJson(json['worker'] as Map<String, dynamic>),
+      );
+
+  final PhotosSemantic semantic;
+  final PhotosWorker? worker;
+  Map<String, dynamic> toJson() => {
+    'semantic': semantic.toJson(),
+    if (worker != null) 'worker': worker!.toJson(),
+  };
+}
+
 /// A shared album whose owner left, as a household owner sees it.
 class PhotosLeftBehindAlbum {
   const PhotosLeftBehindAlbum({
@@ -8564,6 +8737,40 @@ class PhotosLeftBehindPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+/// picture and nothing else, so a new field there never reaches a link.
+class PhotosLinkAsset {
+  const PhotosLinkAsset({
+    this.height,
+    required this.id,
+    required this.kind,
+    required this.state,
+    this.width,
+  });
+
+  factory PhotosLinkAsset.fromJson(Map<String, dynamic> json) =>
+      PhotosLinkAsset(
+        height: json['height'] == null ? null : json['height'] as int,
+        id: json['id'] as String,
+        kind: json['kind'] as String,
+        state: json['state'] as String,
+        width: json['width'] == null ? null : json['width'] as int,
+      );
+
+  final int? height;
+  final String id;
+  final String kind;
+  final String state;
+  final int? width;
+  Map<String, dynamic> toJson() => {
+    if (height != null) 'height': height!,
+    'id': id,
+    'kind': kind,
+    'state': state,
+    if (width != null) 'width': width!,
   };
 }
 
@@ -8797,6 +9004,20 @@ class PhotosReportPhoneBackup {
   };
 }
 
+/// Finding photos by what they show.
+class PhotosSemantic {
+  const PhotosSemantic({required this.enabled, required this.reading});
+
+  factory PhotosSemantic.fromJson(Map<String, dynamic> json) => PhotosSemantic(
+    enabled: json['enabled'] as bool,
+    reading: json['reading'] as bool,
+  );
+
+  final bool enabled;
+  final bool reading;
+  Map<String, dynamic> toJson() => {'enabled': enabled, 'reading': reading};
+}
+
 /// The flags to set on a list of assets, for the caller's account.
 class PhotosSetStateRequest {
   const PhotosSetStateRequest({
@@ -8913,6 +9134,29 @@ enum PhotosStateStatus {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// How the household's photos are being looked after.
+class PhotosStatus {
+  const PhotosStatus({this.intelligence, this.mounted});
+
+  factory PhotosStatus.fromJson(Map<String, dynamic> json) => PhotosStatus(
+    intelligence: json['intelligence'] == null
+        ? null
+        : PhotosIntelligence.fromJson(
+            json['intelligence'] as Map<String, dynamic>,
+          ),
+    mounted: json['mounted'] == null
+        ? null
+        : MountedPhotos.fromJson(json['mounted'] as Map<String, dynamic>),
+  );
+
+  final PhotosIntelligence? intelligence;
+  final MountedPhotos? mounted;
+  Map<String, dynamic> toJson() => {
+    if (intelligence != null) 'intelligence': intelligence!.toJson(),
+    if (mounted != null) 'mounted': mounted!.toJson(),
+  };
 }
 
 class PhotosSuggestAlbum {
@@ -9088,6 +9332,39 @@ class PhotosUpdateAlbum {
   };
 }
 
+/// The photo worker.
+class PhotosWorker {
+  const PhotosWorker({required this.state});
+
+  factory PhotosWorker.fromJson(Map<String, dynamic> json) =>
+      PhotosWorker(state: PhotosWorkerState.fromJson(json['state'] as String));
+
+  final PhotosWorkerState state;
+  Map<String, dynamic> toJson() => {'state': state.toJson()};
+}
+
+/// How the photo worker is.
+enum PhotosWorkerState {
+  notConfigured('not-configured'),
+  ready('ready'),
+  degraded('degraded'),
+  unreachable('unreachable');
+
+  const PhotosWorkerState(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static PhotosWorkerState fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown PhotosWorkerState: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// The channels this server delivers on.
 class PreferenceChannels {
   const PreferenceChannels({required this.inApp});
@@ -9188,6 +9465,58 @@ class QuotaLimit {
 
   final int limitBytes;
   Map<String, dynamic> toJson() => {'limit_bytes': limitBytes};
+}
+
+class RecentDeletion {
+  const RecentDeletion({
+    required this.count,
+    required this.id,
+    required this.names,
+    required this.restorableUntil,
+  });
+
+  factory RecentDeletion.fromJson(Map<String, dynamic> json) => RecentDeletion(
+    count: json['count'] as int,
+    id: json['id'] as String,
+    names: (json['names'] as List<dynamic>)
+        .map((item) => item as String)
+        .toList(),
+    restorableUntil: DateTime.parse(json['restorable_until'] as String),
+  );
+
+  final int count;
+  final String id;
+  final List<String> names;
+  final DateTime restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'id': id,
+    'names': names.map((item) => item).toList(),
+    'restorable_until': restorableUntil.toUtc().toIso8601String(),
+  };
+}
+
+class RecentDeletionPage {
+  const RecentDeletionPage({required this.items, required this.nextCursor});
+
+  factory RecentDeletionPage.fromJson(Map<String, dynamic> json) =>
+      RecentDeletionPage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => RecentDeletion.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<RecentDeletion> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    'next_cursor': nextCursor,
+  };
 }
 
 class RecoveryAudit {
@@ -10010,26 +10339,38 @@ class ShellManifest {
 class ShoppingItem {
   const ShoppingItem({
     required this.checked,
+    this.hasPhoneNotes,
     required this.id,
     required this.label,
+    this.repeatsOnPhone,
     required this.revision,
   });
 
   factory ShoppingItem.fromJson(Map<String, dynamic> json) => ShoppingItem(
     checked: json['checked'] as bool,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
     id: json['id'] as String,
     label: json['label'] as String,
+    repeatsOnPhone: json['repeats_on_phone'] == null
+        ? null
+        : json['repeats_on_phone'] as bool,
     revision: json['revision'] as int,
   );
 
   final bool checked;
+  final bool? hasPhoneNotes;
   final String id;
   final String label;
+  final bool? repeatsOnPhone;
   final int revision;
   Map<String, dynamic> toJson() => {
     'checked': checked,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
     'label': label,
+    if (repeatsOnPhone != null) 'repeats_on_phone': repeatsOnPhone!,
     'revision': revision,
   };
 }
@@ -11352,10 +11693,27 @@ enum UpdateOutcome {
   String toJson() => wire;
 }
 
+class VersionText {
+  const VersionText({this.text, required this.version});
+
+  factory VersionText.fromJson(Map<String, dynamic> json) => VersionText(
+    text: json['text'] == null ? null : json['text'] as String,
+    version: json['version'] as int,
+  );
+
+  final String? text;
+  final int version;
+  Map<String, dynamic> toJson() => {
+    if (text != null) 'text': text!,
+    'version': version,
+  };
+}
+
 class WeeklyChore {
   const WeeklyChore({
     required this.assignee,
     required this.dueOn,
+    this.hasPhoneNotes,
     required this.id,
     this.revision,
     required this.title,
@@ -11364,6 +11722,9 @@ class WeeklyChore {
   factory WeeklyChore.fromJson(Map<String, dynamic> json) => WeeklyChore(
     assignee: json['assignee'] == null ? null : json['assignee'] as String,
     dueOn: json['due_on'] as String,
+    hasPhoneNotes: json['has_phone_notes'] == null
+        ? null
+        : json['has_phone_notes'] as bool,
     id: json['id'] as String,
     revision: json['revision'] == null ? null : json['revision'] as int,
     title: json['title'] as String,
@@ -11371,12 +11732,14 @@ class WeeklyChore {
 
   final String? assignee;
   final String dueOn;
+  final bool? hasPhoneNotes;
   final String id;
   final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
     'assignee': assignee,
     'due_on': dueOn,
+    if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
     if (revision != null) 'revision': revision!,
     'title': title,

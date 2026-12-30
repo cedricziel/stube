@@ -4,6 +4,7 @@
   import { countNew, listEvery, LIST_PAGE } from "./albums.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
   import NewCount from "./NewCount.svelte";
+  import { photosTexts } from "./texts/index.ts";
 
   /** The two tabs of a narrow window, where the title would be; a wide one has the sidebar. */
   let {
@@ -12,6 +13,7 @@
     changes,
     current,
     onselect,
+    onshown,
     news = $bindable(0),
   }: {
     api: ApiAccess;
@@ -21,13 +23,16 @@
     /** The section on screen. */
     current: "timeline" | "albums";
     onselect: (section: "timeline" | "albums") => void;
+    /** The tabs are on the screen. */
+    onshown?: () => void;
     /** The new photos in all albums, kept by the owner while the tabs move from one title line to the other. */
     news?: number;
   } = $props();
 
+  const texts = photosTexts();
   const sections = [
-    { id: "timeline", label: "Timeline" },
-    { id: "albums", label: "Albums" },
+    { id: "timeline", label: texts.nav.timeline },
+    { id: "albums", label: texts.nav.albums },
   ] as const;
 
   let reads = 0;
@@ -47,13 +52,16 @@
     }
   }
 
-  onMount(() => keepFresh(read, LIST_MS));
+  onMount(() => {
+    onshown?.();
+    return keepFresh(read, LIST_MS);
+  });
   $effect(() => {
     if (changes >= 0) void untrack(read);
   });
 </script>
 
-<nav class="sections" aria-label="Photos sections">
+<nav class="sections" data-photos-sections aria-label={texts.nav.sections}>
   {#each sections as section (section.id)}
     <button
       type="button"

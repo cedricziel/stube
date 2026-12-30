@@ -10,7 +10,7 @@ use crate::problem::Problem;
 /// The module contract version this core implements. Additive changes bump the minor
 /// version, removals and signature changes the major (R49). 1.0.0 is the contract as of
 /// the first release; changes before that release do not bump it.
-pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 48, 0);
+pub const MODULE_CONTRACT_VERSION: semver::Version = semver::Version::new(1, 53, 0);
 
 /// A core service a module may use. Declared in the [`Manifest`]; using an undeclared
 /// capability fails, and declaring one the server does not provide aborts startup.
@@ -21,6 +21,10 @@ pub enum Capability {
     Db,
     /// Module-bound structured collections.
     Records,
+    /// Host-owned comparison bindings on Records (no raw access).
+    RecordComparisons,
+    /// Host-dispatched module actions (`ctx`/host invoke through contributions).
+    Actions,
     /// Blob storage.
     Blobs,
     /// The search index.
@@ -45,6 +49,8 @@ pub enum Capability {
     Scratch,
     /// Previews of the module's files (change `shared-thumbnails`).
     Thumbnails,
+    /// The dates that other modules offer (change `calendar-birthdays`).
+    Dates,
     /// A capability given by name, as declared by components that cannot name the enum
     /// (WIT). A name that is not one of the above aborts startup.
     Named(&'static str),
@@ -55,6 +61,8 @@ impl Capability {
     pub const KNOWN: &'static [Self] = &[
         Self::Db,
         Self::Records,
+        Self::RecordComparisons,
+        Self::Actions,
         Self::Blobs,
         Self::Search,
         Self::Activity,
@@ -67,6 +75,7 @@ impl Capability {
         Self::Mail,
         Self::Scratch,
         Self::Thumbnails,
+        Self::Dates,
     ];
 
     /// The capability's name, e.g. `db` or `http_outbound`. [`Capability::Named`] values
@@ -76,6 +85,8 @@ impl Capability {
         match self {
             Self::Db => "db",
             Self::Records => "records",
+            Self::RecordComparisons => "record-comparisons",
+            Self::Actions => "actions",
             Self::Blobs => "blobs",
             Self::Search => "search",
             Self::Activity => "activity",
@@ -88,6 +99,7 @@ impl Capability {
             Self::Mail => "mail",
             Self::Scratch => "scratch",
             Self::Thumbnails => "thumbnails",
+            Self::Dates => "dates",
             Self::Named(name) => name,
         }
     }

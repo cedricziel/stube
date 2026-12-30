@@ -33,6 +33,9 @@ class _Server extends NativeServer {
   bool adds = false;
   final deleted = <_Row>[];
 
+  /// What was deleted from the first list. Older servers cannot say.
+  List<_Row>? recent = [];
+
   /// What the server says about a refused field.
   String? why;
 
@@ -54,6 +57,12 @@ class _Server extends NativeServer {
 
   /// Task reads are refused, as after the member lost access.
   bool forbidden = false;
+
+  /// Whether discovery says that a phone can sync Tasks.
+  bool forPhones = false;
+
+  /// Which list holds the tasks.
+  String filled = 'home';
 
   final items = <_Row>[
     {'id': 'milk', 'label': 'Mlik', 'checked': false, 'revision': 1},
@@ -166,6 +175,9 @@ class _Server extends NativeServer {
     if (path == '/api/v1/search') {
       return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
     }
+    if (forPhones && path == '/.well-known/stube') {
+      return households.client.send(request);
+    }
     if (!path.startsWith('/api/tasks/v1/')) return super.send(request);
     final parts = request.url.pathSegments.sublist(3);
     if (forbidden) {
@@ -179,7 +191,14 @@ class _Server extends NativeServer {
       if (broken && parts.first == 'shopping') {
         return _json({'title': 'Broken', 'status': 500}, 500);
       }
-      final home = request.url.queryParameters['list_id'] == 'home';
+      if (parts case ['lists', _, 'deletions']) {
+        final rows = recent;
+        if (rows == null) {
+          return _json({'type': 'urn:stube:problem:not-found'}, 404);
+        }
+        return _json({'items': rows, 'next_cursor': null});
+      }
+      final here = request.url.queryParameters['list_id'] == filled;
       return _json({
         'items': switch (parts.first) {
           'lists'
@@ -204,8 +223,8 @@ class _Server extends NativeServer {
                 'kind': 'private',
               },
           ],
-          'shopping' => home ? items : <_Row>[],
-          _ => home ? chores : <_Row>[],
+          'shopping' => here ? items : <_Row>[],
+          _ => here ? chores : <_Row>[],
         },
         'next_cursor': null,
       });
@@ -367,6 +386,148 @@ void main() {
       matching: find.text(label),
     ),
   );
+
+  group('recently deleted', () {
+    const until = '2027-01-29T10:00:00Z';
+    void delete() {
+      server.recent = [
+        for (final (id, gone) in [
+          server._deletion(server.items, (_) => true),
+          server._deletion(server.chores, (_) => true),
+        ].indexed)
+          {
+            'id': (gone as _Row)['deletion_id'],
+            'names': id == 0 ? ['Mlik'] : ['Bread', 'Eggs', 'Rice'],
+            'count': id == 0 ? 1 : 12,
+            'restorable_until': until,
+          },
+      ];
+    }
+
+    testWidgets('restores what a phone deleted', (t) async {
+      delete();
+      final semantics = t.ensureSemantics();
+      await open(t);
+      expect(find.text('Mlik'), findsNothing);
+      await tap(t, 'Recently deleted');
+      expect(find.text('Can be restored until Jan 29, 2027'), findsOneWidget);
+      expect(find.text('12 completed tasks'), findsOneWidget);
+      expect(
+        find.text('Bread, Eggs, Rice and 9 more, until Jan 29, 2027'),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel('Restore 12 completed tasks'),
+        findsOneWidget,
+      );
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      await press(t, find.text('Restore').first);
+      expect(find.text('Restored “Mlik”.'), findsOneWidget);
+      expect(find.text('Mlik'), findsOneWidget);
+      expect(server.writes, ['POST deletions/0/restore']);
+      semantics.dispose();
+    });
+
+    testWidgets('says when it is too late', (t) async {
+      delete();
+      await open(t);
+      await tap(t, 'Recently deleted');
+      server
+        ..status = 404
+        ..problem = 'not-found'
+        ..recent = [];
+      await press(t, find.text('Restore').first);
+      expect(find.text('“Mlik” cannot be restored any more.'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+      await tap(t, 'Recently deleted');
+      expect(
+        find.text('Nothing was deleted from this list in the last 30 days.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('answers in view of a person at the end of a long list', (
+      t,
+    ) async {
+      delete();
+      server.items.addAll([
+        for (var i = 1; i <= 30; i++)
+          {'id': 'n$i', 'label': 'Task $i', 'checked': false, 'revision': 1},
+      ]);
+      await open(t);
+      final button = find.text('Recently deleted');
+      await t.scrollUntilVisible(
+        button,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('New list').hitTestable(), findsNothing);
+      await tap(t, 'Recently deleted');
+      server
+        ..status = 404
+        ..problem = 'not-found';
+      await press(t, find.text('Restore').first);
+      final late = find.text('“Mlik” cannot be restored any more.');
+      expect(late.hitTestable(), findsOneWidget);
+      expect(find.text('New list').hitTestable(), findsNothing);
+      expect(
+        t
+            .widget<Semantics>(
+              find.ancestor(of: late, matching: find.byType(Semantics)).first,
+            )
+            .properties
+            .liveRegion,
+        isTrue,
+      );
+      server.status = 200;
+      await tap(t, 'Recently deleted');
+      await press(t, find.text('Restore').first);
+      expect(find.text('Restored “Mlik”.').hitTestable(), findsOneWidget);
+      expect(find.text('New list').hitTestable(), findsNothing);
+    });
+
+    testWidgets('says when the server cannot tell', (t) async {
+      server.recent = null;
+      await open(t);
+      await tap(t, 'Recently deleted');
+      expect(
+        find.text('This server needs an update to show deleted tasks.'),
+        findsOneWidget,
+      );
+      // The list itself is gone.
+      await select(t, 'Trip');
+      server.lists.removeLast();
+      await tap(t, 'Recently deleted');
+      expect(find.text('That list was removed.'), findsOneWidget);
+    });
+
+    testWidgets('closes with lost access', (t) async {
+      delete();
+      await open(t);
+      server.forbidden = true;
+      await tap(t, 'Recently deleted');
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(find.text('Mlik'), findsNothing);
+      expect(find.text('Recently deleted'), findsNothing);
+    });
+
+    for (final (language, scale) in [
+      (StubeLanguage.german, 1.0),
+      (StubeLanguage.germanFormal, 2.0),
+    ]) {
+      testWidgets('is in $language', (t) async {
+        delete();
+        await open(t, language: language, textScale: scale);
+        await tap(t, 'Zuletzt gelöscht');
+        expect(
+          find.textContaining('Bread, Eggs, Rice und 9 weitere, bis '),
+          findsOneWidget,
+        );
+        await press(t, find.text('Wiederherstellen').first);
+        expect(find.text('„Mlik“ wurde wiederhergestellt.'), findsOneWidget);
+      });
+    }
+  });
 
   testWidgets('a right click on a task offers what its row and form do', (
     t,
@@ -698,6 +859,50 @@ void main() {
       expect(find.text('It becomes your task.'), findsOneWidget);
     });
 
+    testWidgets('says that notes from the phone go along', (t) async {
+      const notes =
+          'What you added on your phone, such as notes, goes with it.';
+      for (final row in [...server.items, ...server.chores]) {
+        row['has_phone_notes'] = true;
+      }
+      await open(t);
+      await moveTo(t, 'Mlik', 'Private');
+      expect(find.text(lost), findsOneWidget);
+      await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+      await tap(t, 'Cancel');
+      server.filled = 'own';
+      await select(t, 'Private');
+      for (final task in ['Mlik', 'Bins']) {
+        await moveTo(t, task, 'Trip');
+        expect(find.textContaining(notes), findsOneWidget);
+        await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+        await tap(t, 'Cancel');
+      }
+    });
+
+    testWidgets('says why another repeat cannot be ticked off', (t) async {
+      server.items.single['repeats_on_phone'] = true;
+      await open(t);
+      expect(find.text('Tick it off on your phone.'), findsOneWidget);
+      final done = find.widgetWithText(TextButton, 'Done');
+      expect(t.widget<TextButton>(done).enabled, isFalse);
+      await rightClick(t, find.text('Mlik'));
+      expect(offered(t), ['Edit', 'Move to …', 'Delete']);
+    });
+
+    for (final (language, told) in [
+      (StubeLanguage.english, 'Reopen it on your phone.'),
+      (StubeLanguage.german, 'Öffne sie auf dem Telefon wieder.'),
+      (StubeLanguage.germanFormal, 'Öffnen Sie sie auf dem Telefon wieder.'),
+    ]) {
+      testWidgets('says where a done repeat is reopened: $told', (t) async {
+        server.items.single['repeats_on_phone'] = true;
+        server.items.single['checked'] = true;
+        await open(t, language: language);
+        expect(find.text(told), findsOneWidget);
+      });
+    }
+
     testWidgets('moves a task from its menu', (t) async {
       await open(t);
       await rightClick(t, find.text('Mlik'));
@@ -1005,6 +1210,95 @@ void main() {
   String? shown(WidgetTester t) => t
       .widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first)
       .value;
+
+  /// Taps the button below the tasks of a server that offers Tasks to a phone, or not.
+  Future<void> connect(
+    WidgetTester t, {
+    bool offered = true,
+    StubeLanguage language = StubeLanguage.english,
+    double textScale = 1,
+  }) async {
+    server.forPhones = offered;
+    server.households.modules[homeId]!.single['protocols'] = [
+      if (offered) 'caldav',
+    ];
+    await open(t, language: language, textScale: textScale);
+    // Tall, so that the list builds all of its rows.
+    t.view.physicalSize = const Size(390, 3000);
+    await t.pumpAndSettle();
+    await tap(
+      t,
+      language == StubeLanguage.english ? 'Connect a phone' : 'Handy verbinden',
+    );
+    if (!offered) return;
+    await settleOrFail(
+      t,
+      done: () => find.byType(SelectableText).evaluate().isNotEmpty,
+      what: 'the phone setup',
+    );
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('connects_a_phone_to_the_reminders', (t) async {
+    await connect(t);
+    expect(find.text('Connect a phone to Tasks'), findsOneWidget);
+    expect(find.textContaining('/dav/tasks/'), findsOneWidget);
+    await tap(t, 'iPhone');
+    expect(find.textContaining('Reminders and Reminders Accounts'), findsOne);
+    expect(find.textContaining('names they have in Stube'), findsOneWidget);
+    await tap(t, 'Mac');
+    expect(find.textContaining('Turn on Reminders'), findsOneWidget);
+    await tap(t, 'Android');
+    expect(find.textContaining('the apps DAVx5 and Tasks.org'), findsOneWidget);
+    // Its lists have names of their own.
+    expect(find.textContaining('Household'), findsNothing);
+
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  testWidgets('the_setup_starts_with_every_app', (t) async {
+    await connect(t);
+    server.households.modules[homeId]!.addAll([
+      navModule('calendar', 'calendar')..['protocols'] = ['caldav'],
+      navModule('contacts', 'contacts')..['protocols'] = ['carddav'],
+    ]);
+    await tap(t, 'Set up this device');
+    await settleOrFail(
+      t,
+      done: () => find.byType(CheckboxListTile).evaluate().isNotEmpty,
+      what: 'the apps',
+    );
+    final boxes = t.widgetList<CheckboxListTile>(find.byType(CheckboxListTile));
+    expect(boxes.map((box) => box.value), [true, true, true]);
+    for (final app in ['Tasks', 'Calendar', 'Contacts']) {
+      expect(find.widgetWithText(CheckboxListTile, app), findsOneWidget);
+    }
+  });
+
+  testWidgets('an_older_server_cannot_connect_a_phone', (t) async {
+    await connect(t, offered: false);
+    expect(find.textContaining('This server needs an update'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('connects_a_phone_in_${language.name}', (t) async {
+      await connect(t, language: language, textScale: scale);
+      for (final system in ['iPhone', 'Mac', 'Android']) {
+        await tap(t, system);
+        expectGerman(
+          t,
+          formal: language == StubeLanguage.germanFormal,
+          names: {'Tasks'},
+        );
+      }
+    });
+  }
 
   testWidgets('a task result opens its list', (t) async {
     server.hits = [

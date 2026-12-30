@@ -74,6 +74,7 @@ Each `##` group is one PR (< ~500 changed lines). This is change 4; groups 1–1
 
 - [x] 11.1 Migration `0005_share_links`; `POST /api/v1/share-links` (`ReplaySealed`, fragment URL, SHA-256 at rest, default 7 d, max 365 d); `remove_object` and the membership purge trigger revoke links; test first: `links::tests::create_returns_256_bit_token_fragment_url_and_7_day_expiry`, `create_without_share_permission_403`, `retried_create_with_same_key_returns_same_token`, `deleted_object_link_redeem_404`, `removed_member_links_revoked`.
 - [x] 11.2 `GET /api/v1/share-links` (per object with `share`, household-wide with `manage` and `core:admin`) and `DELETE /api/v1/share-links/{id}`; test first: `links::tests::listing_never_contains_token`, `admin_lists_all_household_links`, `member_household_listing_403`, `member_without_rights_revoke_403`, `invisible_object_revoke_404`, `retried_revoke_with_same_key_204`.
+- [x] 11.3 The `mine=true` link listing keeps every link whose object no longer resolves for its maker, as it did for upload requests, so that they can end it; test first: `links::tests::only_its_maker_keeps_a_link_whose_object_no_longer_resolves`.
 
 ## 12. Share links: redemption
 
@@ -110,3 +111,9 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 ## 16. Verification
 
 - [ ] 16.1 Run `make check` and the project `verify` skill; both pass.
+
+## 17. Link-only share roles
+
+Requires: authorization group 2 ("Schema compiler, built-ins and configuration"); authorization group 10 ("REST: shares")
+
+- [x] 17.1 `AuthzTypeDef::link_share_role` (module contract 1.49): the relation accepts links only, and direct shares and role changes refuse it; test first: `links::tests::link_only_role_is_held_by_links_alone`, `schema::tests::a_link_only_share_role_accepts_links_and_nothing_else`.

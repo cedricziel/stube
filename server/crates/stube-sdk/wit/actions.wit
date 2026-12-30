@@ -1,0 +1,33 @@
+// Host-dispatched module actions (household-workflows design D6). The host validates
+// descriptors at startup and binds the verified actor and execution key at dispatch;
+// the household comes only from that actor.
+package stube:core@1.53.0;
+
+interface action-types {
+  record action-descriptor {
+    action: string,
+    title: string,
+    description: string,
+    input-schema: string,
+  }
+  enum action-error {
+    invalid-input,
+    forbidden,
+    not-found,
+    stopped,
+    unavailable,
+    internal,
+  }
+  resource action-call {
+    action: func() -> string;
+    input: func() -> string;
+    execution-key: func() -> string;
+    actor: func() -> string;
+    household: func() -> string;
+  }
+}
+
+interface action-handler {
+  use action-types.{action-call, action-error};
+  invoke: func(call: borrow<action-call>) -> result<string, action-error>;
+}

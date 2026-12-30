@@ -5,7 +5,6 @@ import 'package:stube_ui/stube_ui.dart';
 import '../album_add.dart' show albumItemWords;
 import '../album_contributions.dart' show AlbumAudience;
 import '../album_page.dart';
-import '../photos_new_mark.dart' show albumNewMark;
 import 'album_words_de.dart';
 
 /// Words that depend on the language of the page they appear on.
@@ -153,8 +152,15 @@ abstract class AlbumWords {
   /// Stands for a person whose name is gone.
   String get formerMember;
 
-  /// What is new in [album], or null.
-  String? newMark(PhotosAlbumSummary album);
+  /// What is new in [album], or null when nothing is, or for a server that does not say.
+  String? newMark(PhotosAlbumSummary album) => newWords(
+    neverOpened: album.neverOpened ?? false,
+    count: album.newCount ?? 0,
+  );
+
+  /// Whether an album is new altogether, else how many photos others added; null when nothing is
+  /// new.
+  String? newWords({required bool neverOpened, required int count});
 
   /// The menu of the album [title].
   String actionsFor(String title);
@@ -437,7 +443,11 @@ class EnglishAlbumWords extends AlbumWords {
   @override
   String get formerMember => 'Someone who left';
   @override
-  String? newMark(PhotosAlbumSummary album) => albumNewMark(album);
+  String? newWords({required bool neverOpened, required int count}) {
+    if (neverOpened) return 'New';
+    return count < 1 ? null : '${count > 99 ? '99+' : count} new';
+  }
+
   @override
   String actionsFor(String title) => 'Actions for $title';
   @override

@@ -313,7 +313,7 @@ describe("ListView", () => {
       "Der Rest der Liste konnte nicht geladen werden.",
     );
     expect(
-      screen.getByRole("button", { name: "Erneut versuchen" }),
+      screen.getByRole("button", { name: "Noch einmal versuchen" }),
     ).toBeTruthy();
   });
 

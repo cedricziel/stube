@@ -676,3 +676,39 @@ Requires: photos-album-leave-household group 1
 - [x] 63.1 Let buttons follow the words at large text, give wrapped button labels room, and head the photo access page like the others. Failing tests in `clients/packages/stube_ui/test/large_text_test.dart` and `clients/apps/photos/test/large_text_test.dart`.
 - [x] 63.2 Name the server on the sign-in step without `https://` and break it only at dots. Failing test `a server that was just found` in `clients/packages/stube_ui/test/large_text_test.dart`.
 - [x] 63.3 Spell the server the same way everywhere else: the moved and failed server sentences, the switch question, the saved servers, account rows and Settings. Failing tests in `clients/packages/stube_ui/test/shown_addresses_test.dart` and `clients/apps/photos/test/shown_addresses_test.dart`.
+- [x] 63.4 Keep the Library's title and the backup's words whole on a narrow phone at large text, and wrap the filter chips. Failing tests `the Library header` in `clients/apps/photos/test/large_text_test.dart` and `large_text_wraps_every_pill_into_view` in `clients/packages/stube_photos/test/photos_choice_pills_test.dart`.
+- [x] 63.5 Give the photo date its own line below the viewer's bar at large text. Failing test `the_date_is_no_smaller_than_the_position_at_large_text` in `clients/apps/photos/test/photos_library_still_navigation_chrome_test.dart`.
+- [x] 63.6 Show albums in one column at large text, keep the sort order's name inside the line and give the motion photo's title its own line. Failing tests `albums_are_one_column_on_a_phone_with_large_text` in `clients/apps/photos/test/albums_list_screen_test.dart` and `the motion player` in `clients/apps/photos/test/large_text_test.dart`.
+- [x] 63.7 Let the Library's filter chips scroll away with the photos at large text. Failing tests `the_chips_scroll_away_with_the_photos_at_large_text` in `clients/apps/photos/test/photos_library_filter_test.dart` and `a_header_scrolls_with_the_list_and_months_are_still_found` in `photos_library_timeline_grid_test.dart`. Selecting moves no photo: `selecting_below_the_chips_moves_no_photo_at_large_text`.
+
+## 64. Photos app: a locked account at app start (scope `app-photos`)
+
+- [x] 64.1 Keep the loading screen and ask again for up to 30 seconds when another task holds the account's lock as the app starts. Failing tests in the group `a locked account at app start` in `clients/apps/photos/test/app_root_restore_test.dart`.
+
+## 65. Photos app: an album that cannot be read (scope `app-photos`)
+
+- [x] 65.1 Say that the photos couldn't be loaded, and why, with Try again. Failing tests `an_album_that_cannot_be_read` and `an_album_with_no_answer_says_why` in `clients/apps/photos/test/album_page_german_test.dart`.
+
+## 66. Apps: screens that read oddly (scope `ui`)
+
+- [x] 66.1 Put Connect and Open invitation right after their field instead of at the far edge. Failing tests `connect_follows_the_field_on_a_tall_phone` and `open_invitation_follows_the_field` in `clients/packages/stube_ui/test/account/`.
+- [x] 66.2 Give New album and Edit album boxed fields and full-width buttons. Failing test `the_new_album_page_has_boxed_fields_and_full_width_buttons` in `clients/apps/photos/test/albums_list_screen_test.dart`.
+- [x] 66.3 Make Delete album look like what it does, apart from Cancel and Save. Failing test `delete_album_stands_apart_in_the_danger_colour` in `clients/apps/photos/test/albums_list_screen_test.dart`.
+- [x] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length. Failing test `people_come_before_the_explanations_at_large_text` in `clients/apps/photos/test/album_share_view_test.dart`.
+- [x] 66.5 Box every field through the theme, keeping the line on search and filter fields. Failing tests `text_fields_are_boxed_and_filter_fields_are_not_light` and `_dark` in `clients/packages/stube_ui/test/theme_test.dart`.
+
+## 67. Photos app: a link to one photo (scope `app-photos`)
+
+- [x] 67.1 Share link from the viewer: the sheet, its rules and words; prove with failing tests `photos_library_link_test.dart` and `sharing_client_test.dart::a_link_is_asked_for_made_listed_and_ended`.
+- [x] 67.2 Shared links at the foot of My albums, and the page that ends them; prove with failing tests `photos_shared_links_test.dart` and `sharing_client_test.dart::the_links_to_photos_come_newest_first`.
+
+## 68. Photos app: backup is offered after the first sign-in (scope `app-photos`)
+
+Replaces the gate of 17.1b, which showed an injected flow to every signed-in session until it was skipped in that run. Production passed no ports then; it now offers the step with the ports of the Backup screen (`PhotosBackup.ports`).
+
+- [x] 68.1 After a sign-in, offer the setup page in the person's language, with "Not now", until the account answers it ("Not now" or a backup set up); never for an account that was on the phone at app start without being offered it, or has a backup there. Failing tests `a_step_the_app_was_killed_on_is_shown_again`, `the_system_back_is_no_answer`, `a_backup_set_up_from_the_step_is_an_answer`, `the_iphone_is_not_told_about_photo_places`, `the_first_sign_in_offers_backup_once`, `a_session_from_before_is_never_offered_it`, `an_account_with_a_backup_is_not_offered_it`, `the_step_is_in_german` and `production_offers_it` in `clients/apps/photos/test/app_root_backup_onboarding_test.dart`.
+
+## 69. Photos app: the Backup page at a glance (scope `app-photos`)
+
+- [x] 69.1 The photo access page shows what each answer to the system question means as rows before it asks, with Android's location warning as a fourth row on Android only. Failing tests `access_choices_are_three_rows_before_the_system_question` in `clients/apps/photos/test/photos_backup_onboarding_test.dart`, `every_reason_says_sie_when_asked_to` in `clients/apps/photos/test/photos_backup_setup_german_test.dart` and `access_rows_are_whole_on_a_narrow_phone` in `clients/apps/photos/test/large_text_test.dart`.
+

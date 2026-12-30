@@ -29,6 +29,16 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a user opens "Shared with me"
 - **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
 
+#### Scenario: Place list fails to load
+
+- **WHEN** the Files window opens a place whose list module or data fails to load
+- **THEN** it shows the error state with **Try again**, and retrying loads the place list once both are ready
+
+#### Scenario: Navigation focuses a place list
+
+- **WHEN** focus is in a folder list and the person navigates to Trash
+- **THEN** once the Trash place list mounts, focus moves to its listbox
+
 #### Scenario: Unavailable mount
 
 - **WHEN** an attached mount is unavailable
@@ -39,24 +49,55 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a viewer tries to rename a file and the server answers `urn:stube:problem:forbidden`
 - **THEN** the window shows the problem's title and keeps the old name
 
-### Requirement: Restore one item from the trash
+### Requirement: Restore items from the trash
 
-The Trash list SHALL let a member select and restore one item from a visible control. It SHALL ask whether the member holds `delete` on the selected item, offering **Restore** only after a true answer and **Try again** if that check fails. Restore SHALL use default `rename`, show the returned name and only a known location, keep the key through 408, 429 and generic 409 `urn:stube:problem:conflict`, use a fresh key after a definite refusal, and ignore answers after leaving.
+The Trash list SHALL let a member select one or several items and restore them from a visible control and the shared item menu. On a computer, Ctrl, Cmd or Shift selects several items; touch restores one item at a time. The server decides permission. Restore uses default `rename` and shows the returned name and only a known location. A failed parent folder SHALL skip its selected descendants and keep them selected.
 
-#### Scenario: Restore one item visibly
+#### Scenario: Restore selected items visibly
 
-- **WHEN** a member selects one trashed item and activates **Restore**
-- **THEN** the item leaves the trash and the window shows the returned name and its destination
+- **WHEN** a member selects one or several trashed items and activates the visible **Restore** action
+- **THEN** the items leave the trash and the window shows each returned name and only its known destination, including a renamed item, a fallback to the main folder, and an item whose parent is unknown with no location claim; a single item keeps the single-item wording, and only a batch where every item kept its name and returned to its previous folder shows the count
 
-#### Scenario: A person who may not restore
+#### Scenario: Restore a selection from the keyboard menu
 
-- **WHEN** the server answers that the caller does not hold `delete` on the trashed item
-- **THEN** the selection area says `You can’t restore this item.`, no **Restore** action is offered, and the server still decides any refused request
+- **WHEN** a member selects two trashed items and presses Shift+F10 and chooses **Restore**
+- **THEN** both are restored, the menu is named for two items, and focus returns to the list, or its container when the list is empty
 
-#### Scenario: Permission check pending or failed
+#### Scenario: Long press on a selected row
 
-- **WHEN** the `delete` check for the selected item is still pending or fails
-- **THEN** the window offers no **Restore** before a true answer, offers **Try again** after a failed check, and checks no other rows
+- **WHEN** a member presses and holds a selected trashed item on a touch screen
+- **THEN** the whole selection stays selected and the menu acts on all of it with the same authorized **Restore** action as right click and keyboard
+
+#### Scenario: On-demand menu target with a slow check
+
+- **WHEN** a member asks for the menu of an unselected trashed item and its permission check is slow
+- **THEN** only that target is checked, the menu opens immediately with a disabled `Checking…` item, and the selection stays as it was
+- **AND** it becomes **Restore** on true, a disabled singular or plural denial on false, a disabled `Some selected items can’t be restored.` for a mixed answer, or **Try again** after a failed check
+
+#### Scenario: Menu closes before a slow answer
+
+- **WHEN** a member closes the trash menu with Escape, an outside click or scrolling before its slow permission answer arrives
+- **THEN** the menu stays closed when the answer arrives, and Escape returns keyboard focus to the list
+
+#### Scenario: Hover and touch scroll
+
+- **WHEN** a pointer moves across trash rows or a finger scrolls them without asking for the menu
+- **THEN** no permission check is sent
+
+#### Scenario: Denied restore
+
+- **WHEN** the server answers 403 `urn:stube:problem:forbidden`
+- **THEN** the item stays in the trash and the window shows a clear refusal
+
+#### Scenario: Read-only destination
+
+- **WHEN** the server answers 403 `urn:stube:problem:files:read-only`
+- **THEN** the item stays in the trash and the window says the destination is read-only
+
+#### Scenario: Item gone
+
+- **WHEN** the server answers 404 `urn:stube:problem:not-found` because the item was purged or restored elsewhere
+- **THEN** its row leaves the trash list and the window says it is not in the trash any more
 
 #### Scenario: Taken name
 
@@ -73,30 +114,136 @@ The Trash list SHALL let a member select and restore one item from a visible con
 - **WHEN** the trashed item has no visible original parent
 - **THEN** the window makes no claim about its destination folder
 
-#### Scenario: Denied or read-only restore
+#### Scenario: Partial batch failure
 
-- **WHEN** the server answers 403 `urn:stube:problem:forbidden` or `urn:stube:problem:files:read-only`
-- **THEN** the item stays in the trash and the window shows a clear refusal
+- **WHEN** one restore in a selection succeeds and another is refused
+- **THEN** the restored row leaves the list, the refused row stays selected, and both outcomes are reported
 
-#### Scenario: Item gone
+#### Scenario: Selected parent fails
 
-- **WHEN** the server answers 404 `urn:stube:problem:not-found` because the item was purged or restored elsewhere
-- **THEN** its row leaves the trash list and the window says it is not in the trash any more
+- **WHEN** a selected parent folder fails to restore, including with 404, while its selected direct or indirect child and an independent item are selected
+- **THEN** children are not sent to the root fallback and stay selected, the independent item continues, and the window says how many children could not be restored because their parent folder failed
+
+#### Scenario: Last item leaves an empty trash
+
+- **WHEN** the restored item was the last row
+- **THEN** focus moves to the focusable trash container and no stale row remains
+
+### Requirement: Bounded restore messages
+
+Restore toasts SHALL stay within 500 UTF-16 code units. They SHALL keep every item sentence when it fits; on overflow they SHALL prioritize renamed, main-folder and unknown-parent results with ellipsized names that never split Unicode, summarize ordinary items, and count remaining omitted results while keeping a lone item's known destination. Combined error toasts SHALL use a bounded summary with explicit omitted failure counts and leave failed and skipped rows selected to retry.
+
+#### Scenario: Long mixed batch
+
+- **WHEN** restored item sentences exceed 500 UTF-16 units
+- **THEN** the toast keeps renamed, main-folder and unknown-parent items first with ellipsized names and known destinations, summarizes ordinary items, and counts remaining omitted results
+
+#### Scenario: Long single rename
+
+- **WHEN** a single renamed item's sentence exceeds 500 UTF-16 units, including Unicode names
+- **THEN** the toast stays within 500 units, ellipsizes whole Unicode characters, and keeps its known destination
+
+#### Scenario: Small remaining slot
+
+- **WHEN** a full item sentence will not fit and fewer than 120 UTF-16 units remain
+- **THEN** that item and remaining items are counted as omitted instead of squeezing in an ellipsis-only name, while short full sentences that fit still show
+
+#### Scenario: Combined errors
+
+- **WHEN** gone, failed and skipped messages together exceed 500 UTF-16 units
+- **THEN** the error toast is a bounded summary with explicit omitted failure counts and the failed and skipped rows stay selected for retry
+
+### Requirement: Restore permission checks
+
+The window SHALL check `delete` only for selected rows and intentional menu targets, never all rows, hover or scroll. It SHALL offer **Restore** only on yes. A false answer SHALL show `You can’t restore this item.` for one, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection, keeping rows. A failed check SHALL immediately offer **Try again** and ignore late failures after retry/unmount; a 429 check waits and retries before failing.
+
+#### Scenario: Permission pending or false
+
+- **WHEN** the permission check for the selected item is pending or answers false
+- **THEN** no **Restore** action is offered before a true answer, and after false the selection area shows the denial message
+
+#### Scenario: Failed permission check
+
+- **WHEN** the permission check fails without an answer
+- **THEN** no **Restore** action is offered and **Try again** repeats the check
+
+#### Scenario: Known denied menu target
+
+- **WHEN** the selected item is already known to lack `delete` before its menu is asked for
+- **THEN** no application menu opens and the system menu is not suppressed
+
+#### Scenario: Failed check beside a waiting lookup
+
+- **WHEN** one selected row's permission lookup fails terminally while another selected row's lookup is still waiting, including on a 429 pause
+- **THEN** **Try again** appears immediately in the selection or asked menu, retrying sends only the failed row's lookup, and the waiting row's later answer does not overwrite the retry result
+
+#### Scenario: Mixed denied selection
+
+- **WHEN** a member selects an allowed item and a denied item
+- **THEN** the selection area says `Some selected items can’t be restored.`, no **Restore** action is offered, and both rows stay selected
+
+#### Scenario: All denied selection
+
+- **WHEN** a member selects two denied items
+- **THEN** the selection area says `You can’t restore these items.`, no **Restore** action is offered, and both rows stay selected
+
+#### Scenario: Rate-limited permission check
+
+- **WHEN** the permission lookup first answers 429 and then answers true after its pause
+- **THEN** the window waits and retries the lookup before offering **Restore**
+
+### Requirement: Restore requests stay safe and current
+
+Restore requests SHALL NOT duplicate an item in flight, SHALL keep an item's key through 408, 429, generic 409 `urn:stube:problem:conflict` and other ambiguous failures, use a fresh key after a definite refusal, and ignore answers after leaving the trash.
 
 #### Scenario: Retry after failure
 
 - **WHEN** a restore fails with an ambiguous error, including 408, 429 or a generic 409 `urn:stube:problem:conflict`, and the member tries again
-- **THEN** the same `Idempotency-Key` is sent; after a definite refusal the next attempt uses a fresh key and the files-specific conflicts remain definite
-
-#### Scenario: The last item leaves an empty trash
-
-- **WHEN** the restored item was the last row
-- **THEN** focus moves to the focusable trash container and no stale row remains
+- **THEN** the same `Idempotency-Key` is sent; after a definite refusal the next attempt uses a fresh key, and files-specific conflicts remain definite
 
 #### Scenario: Leaving the trash while restoring
 
 - **WHEN** a member leaves the trash before a restore answer arrives
 - **THEN** the new view is unchanged and no late result changes it
+
+#### Scenario: Bound on concurrent restores
+
+- **WHEN** a member restores many trashed files at once
+- **THEN** at most four restore requests are in flight at a time
+
+### Requirement: Restore folder order and descendant skipping
+
+Restore requests SHALL process selected folders in stable shallowest-visible-depth order before files with at most four in flight: supplied `original_ancestor_ids` count, otherwise visible original-path components without `…/`. With those IDs, skip identity SHALL use only the supplied IDs, including an empty list or hidden subset, never paths. Without them, a known direct parent ID SHALL identify its children instead of a same-path failure, while path guards protect indirect or missing IDs.
+
+#### Scenario: Reversed trash order
+
+- **WHEN** the server lists a selected child folder before its selected direct or indirect ancestor folder, and the ancestor succeeds or fails with 403 or 404
+- **THEN** the ancestor is sent first; if it succeeds the descendant follows, and if it fails or is gone the descendant is skipped and stays selected rather than sent to the root fallback
+
+#### Scenario: Same-path folders
+
+- **WHEN** two selected folders share the same visible original path and only one fails
+- **THEN** a direct child folder with the successful folder's parent ID still restores, while an indirect descendant named by that folder's `original_ancestor_ids` restores only when its IDs do not include the failed folder; descendants whose IDs or conservative path guard name the failed folder are skipped
+
+#### Scenario: Unselected intermediate under a failed ancestor
+
+- **WHEN** a selected folder fails and a selected descendant folder has an unselected intermediate parent inside it
+- **THEN** the descendant is skipped without a restore request and stays selected, including when the descendant was listed first and when the ancestor answers 404
+
+#### Scenario: Authoritative ancestor IDs
+
+- **WHEN** a trash item carries `original_ancestor_ids`, including an empty list or a hidden visible subset
+- **THEN** ordering and descendant skipping use only those IDs and never the visible path string
+
+#### Scenario: Legacy parent identity
+
+- **WHEN** an older server omits `original_ancestor_ids`, a child has a known direct parent ID of a folder at the same visible path as a failed folder (selected or still live), or an indirect or missing parent ID falls under a failed path
+- **THEN** the direct parent ID is trusted and the child restores, while a strict-prefix indirect path or missing parent ID is conservatively blocked by the visible path
+
+#### Scenario: Stable visible depth
+
+- **WHEN** selected folders share the same visible depth
+- **THEN** they keep their server list order while every shallower ancestor still runs first
 
 ### Requirement: Large folders and live updates
 

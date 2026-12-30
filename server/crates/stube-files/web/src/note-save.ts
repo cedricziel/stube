@@ -75,6 +75,8 @@ export interface Request {
   readonly text: string;
   /** Joins two texts that began as `base`; undefined when both have to be kept. */
   readonly join?: ((base: string, mine: string, theirs: string) => Promise<string | undefined>) | undefined;
+  /** The version is unknown: update, join or keep both from `base.text` and the file as it is now. */
+  readonly reconcile?: true;
 }
 
 export interface Report {
@@ -97,6 +99,8 @@ export interface Report {
   readonly why?: string;
   /** No answer came, so the change may have been made. */
   readonly unsure?: true;
+  /** A keyed write may have landed: its answer was lost, or a gateway/proxy replaced it. */
+  readonly unanswered?: true;
   /** The same save may be taken later, without anything the person decides about this note. */
   readonly later?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
@@ -109,20 +113,55 @@ const unanswered = new Map<string, { readonly key: string; readonly copyKey: str
 /** How often a text is joined again because the note moved on meanwhile. */
 const JOINS = 3;
 
+const CONFLICT = "urn:stube:problem:conflict";
+
+const conflictInFlight = (error: unknown): boolean =>
+  error instanceof ProblemError && error.status === 409 && error.type === CONFLICT;
+
+/** A broken transport or a proxy's own answer, after a keyed request may have reached the server. */
+const ambiguous = (error: unknown): boolean => {
+  if (!(error instanceof ProblemError)) return true;
+  if (conflictInFlight(error)) return true;
+  return (
+    !error.type.startsWith("urn:stube:problem:") &&
+    (error.status === 408 || error.status >= 500)
+  );
+};
+
+function watched(api: ApiAccess): { api: ApiAccess; sent: () => boolean } {
+  let sent = false;
+  return {
+    api: {
+      ...api,
+      fetch: (path, init = {}) => {
+        const method = (init.method ?? "GET").toUpperCase();
+        if (
+          (method === "PUT" && path.endsWith("/content")) ||
+          (method === "POST" && /^\/api\/files\/v1\/files(?:\?|$)/.test(path))
+        )
+          sent = true;
+        return api.fetch(path, init);
+      },
+    },
+    sent: () => sent,
+  };
+}
+
 export async function save(api: ApiAccess, request: Request): Promise<Report> {
   const { base, text } = request;
-  const attempt = `${base.file} ${base.etag} ${text}`;
+  const attempt = `${base.file} ${base.etag} ${text}${request.reconcile ? " reconcile" : ""}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   // No window's signal: closing one must not stop a save the person asked for.
   const signal = new AbortController().signal;
+  const link = watched(api);
   try {
-    const report = await write(api, request, keys, signal);
+    const report = await write(link.api, request, keys, signal);
     unanswered.delete(attempt);
     return report;
   } catch (error) {
-    if (!transient(error)) unanswered.delete(attempt);
-    return refusal(error);
+    if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
+    return refusal(error, link.sent());
   }
 }
 
@@ -132,18 +171,20 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
  */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text, within }: Omit<Request, "base"> & { readonly within?: string | undefined },
+  { parent, name, text, within }: Omit<Request, "base" | "reconcile"> & { readonly within?: string | undefined },
 ): Promise<Report> {
   const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
   unanswered.set(attempt, keys);
   // As in `save`.
   const signal = new AbortController().signal;
+  const link = watched(api);
   try {
-    let folder = parent ?? (await notesFolder(api, signal));
-    for (const part of within?.split("/") ?? []) folder = await ensureFolder(api, folder, part, signal);
-    const blob = await uploadText(api, text, signal);
-    const written = await beside(api, { parent: folder, name, text }, blob, keys.copyKey, signal);
+    let folder = parent ?? (await notesFolder(link.api, signal));
+    for (const part of within?.split("/") ?? [])
+      folder = await ensureFolder(link.api, folder, part, signal);
+    const blob = await uploadText(link.api, text, signal);
+    const written = await beside(link.api, { parent: folder, name, text }, blob, keys.copyKey, signal);
     unanswered.delete(attempt);
     return {
       message:
@@ -152,10 +193,10 @@ export async function saveCopy(
       written,
     };
   } catch (error) {
-    if (!transient(error)) unanswered.delete(attempt);
+    if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
     return refused(error)
       ? { message: "You can't add files to this folder. Your text is still here.", alone: true }
-      : refusal(error);
+      : refusal(error, link.sent());
   }
 }
 
@@ -214,7 +255,7 @@ async function put(
 
 async function write(
   api: ApiAccess,
-  { base, parent, name, text, join }: Request,
+  { base, parent, name, text, join, reconcile }: Request,
   keys: { readonly key: string; readonly copyKey: string },
   signal: AbortSignal,
 ): Promise<Report> {
@@ -223,15 +264,17 @@ async function write(
     message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
     written: { base: next, name: now },
   });
-  try {
-    const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
-    return saved(
-      etag ? { file: base.file, etag, text } : undefined,
-      item.name,
-      item.name !== name || (parent !== null && item.parent !== parent),
-    );
-  } catch (error) {
-    if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+  if (!reconcile && base.etag) {
+    try {
+      const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
+      return saved(
+        etag ? { file: base.file, etag, text } : undefined,
+        item.name,
+        item.name !== name || (parent !== null && item.parent !== parent),
+      );
+    } catch (error) {
+      if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+    }
   }
   // The same text there means it is saved already: a lost reply, or the same edit elsewhere.
   const current = await holding(api, base.file, text, signal);
@@ -293,13 +336,19 @@ async function together(
   return undefined;
 }
 
-function refusal(error: unknown): Report {
-  if (!(error instanceof ProblemError) || transient(error))
+function refusal(error: unknown, keyed: boolean): Report {
+  if (
+    !(error instanceof ProblemError) ||
+    transient(error) ||
+    conflictInFlight(error)
+  ) {
     return {
       message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
       why: "Stube didn't confirm it.",
       unsure: true,
+      ...(keyed && ambiguous(error) && { unanswered: true }),
     };
+  }
   const why =
     error.status === 404
       ? "You can no longer open this note."

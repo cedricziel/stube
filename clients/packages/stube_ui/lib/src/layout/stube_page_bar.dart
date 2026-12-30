@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
 /// Tells the frame around a page that the page now draws its own [StubePageBar] ([covers]), or no
@@ -134,7 +135,7 @@ class StubePageBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             if (inMenu.isNotEmpty)
               PopupMenuButton<VoidCallback>(
-                tooltip: 'More actions',
+                tooltip: StubeTexts.ofScreen(context).moreActions,
                 onSelected: (run) => run(),
                 itemBuilder: (context) => <PopupMenuEntry<VoidCallback>>[
                   for (final action in inMenu)
@@ -180,7 +181,14 @@ class StubeBarTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final subtitle = this.subtitle;
-    if (subtitle == null) return Text(title);
+    if (subtitle == null) {
+      if (!whole) return Text(title);
+      return FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.centerStart,
+        child: Text(title, semanticsLabel: titleLabel),
+      );
+    }
     final text = Theme.of(context).textTheme;
     return LayoutBuilder(
       builder: (context, constraints) => FittedBox(

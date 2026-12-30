@@ -466,8 +466,9 @@ pub(crate) async fn list_visible(
     let summaries = resolve_objects(api, principal, &rows).await?;
     let mut items = Vec::new();
     for row in rows {
-        // Its creator must still find an upload request that takes files, to stop it.
-        let keep_unseen = query.mine && row.relation == "uploader";
+        // A link stays live when its creator cannot see its object any more, so their own
+        // list keeps it for them to end.
+        let keep_unseen = query.mine;
         if let Some(item) = link_item(row, &summaries, keep_unseen) {
             items.push(item?);
         }
@@ -1367,7 +1368,8 @@ mod tests {
     };
     use crate::engine::Engine;
     use crate::http::{Api, ApiHandle};
-    use crate::shares::ShareObjects;
+    use crate::shares::tests::{if_match, request as share_request};
+    use crate::shares::{Audience, ShareObjects, ShareUpdate};
     use crate::test_support::{Fixture, context, test_schema};
     use stube_sdk::{IssuedToken, LinkLookup, LinkTokenIssuer};
 
@@ -2422,6 +2424,74 @@ mod tests {
         assert_eq!(unknown.type_uri(), CoreProblem::NotFound.type_uri());
     }
 
+    /// A role only links may hold reaches no person, group or household by any path.
+    #[tokio::test]
+    async fn link_only_role_is_held_by_links_alone() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let print = ObjectRef::new("files/print", Uuid::now_v7());
+        let owner = owner(&fx, h, &print).await;
+        let member = fx.member(h, "member").await;
+        let guest = fx.member(h, "guest").await;
+        let api = handle(catalog(&[&print]));
+        let api = api.get().unwrap();
+        let ctx = context(&fx, &[]);
+        let household = ObjectRef::new("core/household", h.uuid()).to_string();
+
+        for (subject, audience) in [
+            (account(&member), None),
+            (account(&guest), None),
+            (household, Some(Audience::Members)),
+        ] {
+            let mut request = share_request(&print, &subject, "peeker");
+            request.audience = audience;
+            let refused = crate::shares::create(&ctx, api, &owner, &request)
+                .await
+                .unwrap_err();
+            assert_eq!(refused.type_uri(), CoreProblem::Validation.type_uri());
+            assert!(
+                format!("{refused:?}").contains("/role"),
+                "{subject}: {refused:?}"
+            );
+        }
+        let group = SubjectRef::new("core/group", Uuid::now_v7()).with_relation("member");
+        for subject in [
+            SubjectRef::new("core/account", member.account_id().unwrap().uuid()),
+            group,
+        ] {
+            let mut tx = fx.tx(h).await;
+            let tuple = TupleWrite::permanent(TupleKey::new(print.clone(), "peeker", subject));
+            let written = crate::write::write(&mut tx, &test_schema(), &owner, &[tuple], &[]).await;
+            assert!(written.is_err(), "the tuple itself is refused");
+        }
+
+        let normal = share_request(&print, &account(&member), "viewer");
+        let share = crate::shares::create(&ctx, api, &owner, &normal)
+            .await
+            .unwrap();
+        let change = ShareUpdate {
+            role: Some("peeker".to_owned()),
+            ..ShareUpdate::default()
+        };
+        let refused = crate::shares::update(
+            &ctx,
+            api,
+            &owner,
+            &share.id,
+            &if_match(&share.etag).await,
+            &change,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.type_uri(), CoreProblem::Validation.type_uri());
+
+        for role in ["peeker", "viewer"] {
+            create(&ctx, api, &owner, &link_request(&print, role))
+                .await
+                .unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn link_principal_cannot_share_403() {
         let fx = Fixture::new().await;
@@ -2626,7 +2696,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(page.items.len(), 1, "only the request: {page:?}");
+        assert_eq!(page.items.len(), 2, "{page:?}");
         assert_eq!(page.items[0].id, upload.id);
         assert_eq!(page.items[0].object.id, global(&f).to_string());
         assert_eq!(page.items[0].object.type_name, f.type_name);
@@ -2634,8 +2704,68 @@ mod tests {
         revoke(&ctx, blind.get().unwrap(), &alice, &upload.id)
             .await
             .unwrap();
-        assert!(
+        assert_eq!(
             list(&ctx, blind.get().unwrap(), &alice, &mine)
+                .await
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn only_its_maker_keeps_a_link_whose_object_no_longer_resolves() {
+        let fx = Fixture::new().await;
+        let h = fx.household("Home").await;
+        let f = folder();
+        let alice = owner(&fx, h, &f).await;
+        let bob = owner(&fx, h, &f).await;
+        let ctx = context(&fx, &[]);
+        let seeing = handle(catalog(&[&f]));
+        let made = create(
+            &ctx,
+            seeing.get().unwrap(),
+            &alice,
+            &link_request(&f, "viewer"),
+        )
+        .await
+        .unwrap();
+        // In the trash, or out of its creator's sight: nothing resolves.
+        let blind = handle(catalog(&[]));
+        let blind = blind.get().unwrap();
+        let mine = LinkQuery {
+            mine: true,
+            ..LinkQuery::default()
+        };
+        let of_object = LinkQuery {
+            object: Some(global(&f).to_string()),
+            ..LinkQuery::default()
+        };
+
+        let page = list(&ctx, blind, &alice, &mine).await.unwrap();
+
+        assert_eq!(page.items.len(), 1, "{page:?}");
+        let row = &page.items[0];
+        assert_eq!(row.id, made.id);
+        assert_eq!(row.object.id, global(&f).to_string());
+        assert_eq!(row.object.title, "Unavailable folder");
+        assert_eq!(row.object.subtitle, None);
+        assert_eq!(row.object.mime, None);
+        assert_eq!(row.object.web_url, None);
+        assert_eq!(row.object.deep_link, "");
+        // Nobody else gets such a row, not even a household admin, and no other query does.
+        for (who, query) in [
+            (&bob, &mine),
+            (&scoped(&alice), &LinkQuery::default()),
+            (&alice, &of_object),
+        ] {
+            let page = list(&ctx, blind, who, query).await.unwrap();
+            assert!(page.items.is_empty(), "{page:?}");
+        }
+        revoke(&ctx, blind, &alice, &made.id).await.unwrap();
+        assert!(
+            list(&ctx, blind, &alice, &mine)
                 .await
                 .unwrap()
                 .items

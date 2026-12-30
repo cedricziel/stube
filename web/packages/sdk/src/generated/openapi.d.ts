@@ -200,7 +200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Each day on which an event of the caller's calendars happens */
+        /** @description Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well */
         get: operations["listCalendarOccurrences"];
         put?: never;
         post?: never;
@@ -338,7 +338,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. In the shared book every member of the household except guests sees it. In the private book only the caller does */
+        /** @description Moves a contact to another address book of the caller. It gets a new name, and the old one answers 404 for everyone. Who sees that book then sees the contact */
         post: operations["moveContact"];
         delete?: never;
         options?: never;
@@ -511,7 +511,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description A small picture of what a file shows: of a picture, a PDF or a video. */
+        /** @description A small picture of what a file shows: of a picture, a PDF or a video. A share link gets only the large picture of a HEIC or HEIF photo, decided by the file's content. */
         get: operations["fileThumbnail"];
         put?: never;
         post?: never;
@@ -547,6 +547,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["restoreFileVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/files/v1/files/{id}/versions/{version}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readFileVersionText"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -749,7 +765,7 @@ export interface paths {
         delete: operations["detachMount"];
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["changeMount"];
         trace?: never;
     };
     "/api/files/v1/mounts/{id}/scan": {
@@ -1156,6 +1172,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/music/v1/artwork/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged. */
+        get: operations["getMusicArtwork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/music/v1/genres": {
         parameters: {
             query?: never;
@@ -1553,6 +1586,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos and videos in mounted folders are read. */
+        get: operations["getPhotosStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/timeline/buckets": {
         parameters: {
             query?: never;
@@ -1868,6 +1918,22 @@ export interface paths {
         put: operations["renameTaskList"];
         post?: never;
         delete: operations["deleteTaskList"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/v1/lists/{id}/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listTaskDeletions"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3709,6 +3775,8 @@ export interface components {
         };
         /** @description An album reference embedded in track responses. */
         AlbumCredit: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Stable global album ID. */
             id: string;
             /** @description Album title. */
@@ -3716,6 +3784,8 @@ export interface components {
         };
         /** @description A caller-visible album with tracks grouped by disc. */
         AlbumDetail: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Whether tracks were assembled as a compilation. */
             compilation: boolean;
             /** @description Visible tracks grouped by disc number. */
@@ -3746,6 +3816,8 @@ export interface components {
         };
         /** @description One album in a paginated album response. */
         AlbumSummary: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Whether tracks were assembled as a compilation. */
             compilation: boolean;
             /**
@@ -3816,6 +3888,8 @@ export interface components {
         };
         /** @description An album associated with a caller-visible artist. */
         ArtistAlbum: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Stable global album ID. */
             id: string;
             /** @description Album title. */
@@ -3843,6 +3917,11 @@ export interface components {
             albums: components["schemas"]["ArtistAlbum"][];
             /** @description Albums where the artist is credited on a track but is not an album artist. */
             appears_on: components["schemas"]["ArtistAlbum"][];
+            /**
+             * @description The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+             *     of those this caller may see.
+             */
+            artwork?: string | null;
             /** @description Stable global artist ID. */
             id: string;
             /** @description Artist display name. */
@@ -3861,6 +3940,11 @@ export interface components {
         ArtistSummary: {
             /** @description Number of this caller's visible albums credited to the artist as album artist. */
             album_count: number;
+            /**
+             * @description The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+             *     of those this caller may see.
+             */
+            artwork?: string | null;
             /** @description Stable global artist ID. */
             id: string;
             /** @description Artist display name. */
@@ -4053,6 +4137,15 @@ export interface components {
             /** @description The upload, as in its `Location`. */
             upload_id: string;
         };
+        /** @description What a birthday says beside its name and day. */
+        CalendarBirthday: {
+            /**
+             * Format: int32
+             * @description How old the person gets on this day. Null when the year is not known, and on the day of
+             *     birth.
+             */
+            age: number | null;
+        };
         /** @description What changes for everyone who sees the calendar. */
         CalendarChange: {
             colour?: string | null;
@@ -4215,6 +4308,11 @@ export interface components {
         };
         /** @description A calendar that the caller can read. */
         CalendarInfo: {
+            /**
+             * @description Only when true: this entry shows the birthdays of the contacts that the caller sees. It
+             *     takes no events, and a birthday changes in its contact.
+             */
+            birthdays?: boolean | null;
             calendar_colour?: components["schemas"]["CalendarColour"] | null;
             /** @description Whether the caller can change its events, with the scopes that they have here. */
             can_change: boolean;
@@ -4224,7 +4322,8 @@ export interface components {
             colour: components["schemas"]["CalendarColour"];
             /**
              * Format: int64
-             * @description How many events are in it. A series counts once.
+             * @description How many events are in it. A series counts once. For birthdays, those in the next 12
+             *     months.
              */
             events: number;
             /** @description Whether the caller hides it on their screens. Nobody else sees that. */
@@ -4278,23 +4377,24 @@ export interface components {
             /** @description The event's new global ID. */
             id: string;
         };
-        /** @description One day on which an event happens. */
+        /** @description One day on which an event happens, or a birthday. */
         CalendarOccurrence: {
             all_day: boolean;
+            birthday?: components["schemas"]["CalendarBirthday"] | null;
             /** @description The global ID of its calendar. */
             calendar: string;
             /** @description Whether this day differs from its series. */
             changed: boolean;
             /** @description Not part of the event any more: for an all-day event, the day after its last. */
             end: string;
-            /** @description The revision to send in `If-Match`. */
+            /** @description The revision to send in `If-Match`. For a birthday, the one of the contact. */
             etag: string;
             /**
              * @description Whether the series starts with this day. From there on, `and_following` is the whole
              *     event.
              */
             first: boolean;
-            /** @description The event's global ID. All days of a series share it. */
+            /** @description The event's global ID. All days of a series share it. For a birthday, the contact's. */
             id: string;
             place: string | null;
             /** @description Which day of the series this is. It stays the same when the day is moved. */
@@ -4312,7 +4412,10 @@ export interface components {
         };
         /** @description The days in a time range, in order of start. */
         CalendarOccurrences: {
-            /** @description Some events are missing: the range needs too much work, or an event cannot be read. */
+            /**
+             * @description Some events or birthdays are missing: the range needs too much work, or one cannot be
+             *     read.
+             */
             incomplete: boolean;
             items: components["schemas"]["CalendarOccurrence"][];
             next_cursor: string | null;
@@ -4387,6 +4490,14 @@ export interface components {
             source: string;
             /** @description Its name for people. */
             title: string;
+        };
+        /** @description The body of `PATCH /mounts/{id}`. */
+        ChangeMount: {
+            /**
+             * @description Whether apps such as Music may read the files in the background. Off stops them at the
+             *     next read; what they found stays.
+             */
+            background_reading: boolean;
         };
         /** @description The body of `POST /authz/check`. */
         CheckRequest: {
@@ -4498,6 +4609,8 @@ export interface components {
         };
         /** @description An address book that the caller can read. */
         ContactBook: {
+            /** @description Whether the caller can change its contacts, with the scopes that they have here. */
+            can_change: boolean;
             /**
              * Format: int64
              * @description How many contacts are in it.
@@ -4507,8 +4620,16 @@ export interface components {
             id: string;
             kind: components["schemas"]["ContactBookKind"];
             name: string;
+            /** @description Only for one that a person added: the account whose it is. Missing once that is gone. */
+            owner?: string | null;
+            /**
+             * @description The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
+             *     who can change it, because they publish there.
+             */
+            people?: string[] | null;
             /** @description Only for a deleted book: until when it can be restored (RFC 3339). */
             restorable_until?: string | null;
+            seen_by: components["schemas"]["ContactBookSeenBy"];
         };
         /**
          * @description Who an address book is for.
@@ -4524,6 +4645,11 @@ export interface components {
         ContactBooks: {
             items: components["schemas"]["ContactBook"][];
         };
+        /**
+         * @description Who sees an address book now.
+         * @enum {string}
+         */
+        ContactBookSeenBy: "you" | "household" | "people";
         /** @description A whole contact in one revision. */
         ContactCard: {
             /** @description The global ID of the address book that it is in. */
@@ -5607,6 +5733,7 @@ export interface components {
              * @description The latest successful index time among tracks visible to the caller.
              */
             last_indexed_at?: string | null;
+            mounted?: components["schemas"]["MountedSongs"] | null;
             /**
              * Format: int64
              * @description The household's tracks waiting for their first index.
@@ -5772,8 +5899,38 @@ export interface components {
             /** @description The modules the caller may see, in id order. */
             items: components["schemas"]["ModuleItem"][];
         };
+        /** @description How far Photos is with the photos and videos in mounted folders. */
+        MountedPhotos: {
+            /**
+             * Format: int64
+             * @description All photos and videos in mounted folders.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Those that are not read yet.
+             */
+            waiting: number;
+            /** @description Whether they wait because their previews would take the room that is kept for uploads. */
+            waits_for_room: boolean;
+        };
+        /** @description How far Music is with the songs in mounted folders. */
+        MountedSongs: {
+            /**
+             * Format: int64
+             * @description All songs in mounted folders.
+             */
+            total: number;
+            /**
+             * Format: int64
+             * @description Those Music has yet to read.
+             */
+            waiting: number;
+        };
         /** @description An attachment as household admins see it. */
         MountItem: {
+            /** @description Whether apps such as Music may read the files in the background. */
+            background_reading: boolean;
             /** @description The configuration key. */
             config_id: string;
             /**
@@ -6372,13 +6529,13 @@ export interface components {
         };
         /** @description One asset as its reader may see it. Fields a caller may not see are absent, not null. */
         PhotosAsset: {
-            /** @description The caller's own flags; all false for a caller without an account. */
+            /** @description The caller's own flags. */
             account_state: components["schemas"]["PhotosAssetAccountState"];
             camera: components["schemas"]["PhotosAssetCamera"];
             description?: string | null;
             /** Format: int32 */
             duration_ms?: number | null;
-            /** @description The file's name; shown to every reader, as the shared object's name. */
+            /** @description The file's name, or one made from the capture time for a reader without the file. */
             file_name: string;
             /** @description Only for callers who hold `library` on the asset. */
             file_path?: string | null;
@@ -6502,6 +6659,13 @@ export interface components {
             /** @description 1 to 500 global asset ids (`stube:photos:asset:<uuid>`); repeats count once. */
             assets?: string[] | null;
         };
+        /** @description What reads the photos, so that they are found by what they show. */
+        PhotosIntelligence: {
+            /** @description Finding photos by what they show. */
+            semantic: components["schemas"]["PhotosSemantic"];
+            /** @description Only for people who manage the household. */
+            worker?: components["schemas"]["PhotosWorker"];
+        };
         /** @description A shared album whose owner left, as a household owner sees it. */
         PhotosLeftBehindAlbum: {
             /** @description Whether everyone in the household sees it, people who join later included. */
@@ -6523,6 +6687,25 @@ export interface components {
             items: components["schemas"]["PhotosLeftBehindAlbum"][];
             /** @description The cursor of the next page; `null` on the last page. */
             next_cursor?: string | null;
+        };
+        /**
+         * @description What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+         *     picture and nothing else, so a new field there never reaches a link.
+         */
+        PhotosLinkAsset: {
+            /** Format: int32 */
+            height?: number | null;
+            /** @description The global asset id, `stube:photos:asset:<uuid>`. */
+            id: string;
+            /** @description `photo` or `video`. */
+            kind: string;
+            /** @description `pending`, `ready` or `failed`. */
+            state: string;
+            /**
+             * Format: int32
+             * @description Pixel size as displayed, after orientation.
+             */
+            width?: number | null;
         };
         /** @description The hashes a device asks about. */
         PhotosLookupRequest: {
@@ -6615,6 +6798,16 @@ export interface components {
             household: string;
             report: components["schemas"]["PhotosPhoneBackup"];
         };
+        /** @description Finding photos by what they show. */
+        PhotosSemantic: {
+            /** @description Whether the household has it switched on. */
+            enabled: boolean;
+            /**
+             * @description Whether the photos that were there before are still being read for the first time, so
+             *     that a search can miss some.
+             */
+            reading: boolean;
+        };
         /** @description The flags to set on a list of assets, for the caller's account. */
         PhotosSetStateRequest: {
             /** @description Whether the caller archives the assets; left alone when absent. */
@@ -6649,6 +6842,11 @@ export interface components {
          * @enum {string}
          */
         PhotosStateStatus: "updated" | "not-found";
+        /** @description How the household's photos are being looked after. */
+        PhotosStatus: {
+            intelligence?: components["schemas"]["PhotosIntelligence"] | null;
+            mounted?: components["schemas"]["MountedPhotos"] | null;
+        };
         PhotosSuggestAlbum: {
             album: string;
         };
@@ -6701,6 +6899,16 @@ export interface components {
             /** @description 1 to 200 characters, trimmed. Never `null`. */
             title?: string;
         };
+        /** @description The photo worker. */
+        PhotosWorker: {
+            /** @description How it is. */
+            state: components["schemas"]["PhotosWorkerState"];
+        };
+        /**
+         * @description How the photo worker is.
+         * @enum {string}
+         */
+        PhotosWorkerState: "not-configured" | "ready" | "degraded" | "unreachable";
         /** @description The channels this server delivers on. */
         PreferenceChannels: {
             /** @description The inbox. */
@@ -6741,6 +6949,26 @@ export interface components {
              * @description The quota in bytes, zero or more.
              */
             limit_bytes: number;
+        };
+        RecentDeletion: {
+            /**
+             * Format: int64
+             * @description Number of tasks that it removed.
+             */
+            count: number;
+            /**
+             * Format: uuid
+             * @description The deletion ID that brings it back.
+             */
+            id: string;
+            /** @description The names of up to three of its tasks. */
+            names: string[];
+            /** Format: date-time */
+            restorable_until: string;
+        };
+        RecentDeletionPage: {
+            items: components["schemas"]["RecentDeletion"][];
+            next_cursor: string | null;
         };
         RecoveryAudit: {
             items: components["schemas"]["RecoveryEntry"][];
@@ -7075,9 +7303,13 @@ export interface components {
         };
         ShoppingItem: {
             checked: boolean;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
             label: string;
+            /** @description True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here. */
+            repeats_on_phone?: boolean;
             /** Format: int64 */
             revision: number;
         };
@@ -7480,11 +7712,19 @@ export interface components {
          * @enum {string}
          */
         UpdateOutcome: "copied" | "no_destination" | "without_copy" | "no_step";
+        VersionText: {
+            /** @description Null when the save is no UTF-8 text, is longer than 1 MiB or cannot be read now. */
+            text?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
         WeeklyChore: {
             /** @description Global account ID from the household member list. */
             assignee: string | null;
             /** Format: date */
             due_on: string;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
             /** Format: int64 */
@@ -10520,6 +10760,65 @@ export interface operations {
             };
         };
     };
+    readFileVersionText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file’s UUID */
+                id: string;
+                /** @description A save number listed for this file UUID */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text of that save */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionText"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such save that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createFolder: {
         parameters: {
             query?: never;
@@ -11472,6 +11771,79 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DetachAccepted"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such attachment */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    changeMount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The attachment's full ID, `stube:files:mount:<uuid>`; its UUID alone is not found */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeMount"];
+            };
+        };
+        responses: {
+            /** @description The changed attachment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MountItem"];
                 };
             };
             /** @description Missing or invalid credentials */
@@ -13725,6 +14097,73 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getMusicArtwork: {
+        parameters: {
+            query?: {
+                /** @description The longer side wanted, in pixels; the largest when absent */
+                size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The artwork's full ID, `stube:music:artwork:<uuid>`; the UUID alone is not found */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The picture is unchanged */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The artwork is missing or not visible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {
@@ -16031,6 +16470,53 @@ export interface operations {
             };
         };
     };
+    getPhotosStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosStatus"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Requires a member or a guest of the household */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listTimelineBuckets: {
         parameters: {
             query?: {
@@ -18076,6 +18562,66 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTaskDeletions: {
+        parameters: {
+            query?: {
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Module-local task list UUID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What was deleted from the list in the last 30 days, the newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentDeletionPage"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown or deleted list */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {

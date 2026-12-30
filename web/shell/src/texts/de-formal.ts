@@ -5,6 +5,10 @@ import type { Texts } from "./index.ts";
 export const deFormal: Texts = {
   ...de,
   home: { ...de.home, recent: "Machen Sie weiter, wo Sie waren" },
+  launcher: {
+    ...de.launcher,
+    photosReading: "Ihre Fotos werden noch gelesen. Einige können hier fehlen.",
+  },
   desktop: {
     ...de.desktop,
     noAppsAdmin:
@@ -20,7 +24,7 @@ export const deFormal: Texts = {
   opening: {
     ...de.opening,
     finishFirst:
-      "Schließen Sie Ihre Eingabe in diesem Fenster ab und öffnen Sie den Link dann erneut.",
+      "Schließen Sie Ihre Eingabe in diesem Fenster ab und versuchen Sie es dann erneut.",
     turnedOffAdvice:
       "Sie ist in diesem Haushalt nicht mehr eingeschaltet. Das Fenster schließt sich, sobald Sie es benutzen.",
   },
@@ -28,6 +32,10 @@ export const deFormal: Texts = {
     ...de.account,
     otherTabs:
       "Andere Tabs mit Stube in diesem Browser starten neu. Sichern Sie dort vorher, was noch nicht gespeichert ist.",
+    unsavedElsewhere: (count) =>
+      `${count === 1 ? "1 Notiz ist" : `${String(count)} Notizen sind`} in einem anderen Haushalt. Wechseln Sie zuerst dorthin, um den Text zu speichern.`,
+    notDeleted:
+      "Sie sind abgemeldet, aber der ungespeicherte Text ließ sich nicht löschen. Löschen Sie in diesem Browser die Daten für diese Adresse.",
   },
   notifications: {
     ...de.notifications,

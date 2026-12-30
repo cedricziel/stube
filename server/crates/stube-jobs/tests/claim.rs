@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use common::Fixture;
 use stube_jobs::KindRegistry;
-use stube_jobs::queue::claim;
+use stube_jobs::queue::{claim, move_to_current_queues};
 use stube_sdk::jobs::JobKind;
 use tokio::sync::Barrier;
 
@@ -125,4 +125,32 @@ async fn default_off_module_without_choice_is_skipped() {
     tx.commit().await.unwrap();
 
     assert_eq!(fx.claim_one("default").await, None);
+}
+
+#[tokio::test]
+async fn a_waiting_job_follows_its_kind_to_another_queue() {
+    let fx = Fixture::with_kinds(&[
+        ("files", "files.thumbnail", "default", 0),
+        ("files", "files.scan", "files-scan", 0),
+    ])
+    .await;
+    let h = fx.household("A").await;
+    let stayed = fx.pending("files", h, "files.thumbnail").await;
+    let moved = fx.pending("files", h, "files.scan").await;
+    // As a server from before `files.scan` had a queue of its own wrote it.
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET queue = 'default'")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    let count = move_to_current_queues(&mut tx, &fx.registry).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(count, 1);
+    fx.promote().await;
+
+    let ids = |claimed: Vec<stube_jobs::queue::Claimed>| -> Vec<_> {
+        claimed.into_iter().map(|job| job.id).collect()
+    };
+    assert_eq!(ids(fx.claim("files-scan", 10).await), [moved]);
+    assert_eq!(ids(fx.claim("default", 10).await), [stayed]);
 }

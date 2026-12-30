@@ -8,7 +8,7 @@ Builds each household's music library from the audio files in Files, without cop
 
 ### Requirement: Library is built from Files events
 
-The `music` module SHALL derive its library from `dev.stube.files.file.*` events and their `.snapshot` records through an event subscriber that declares `backfill: true`, filtered to the audio MIME allowlist and to folder-image file names. A file on an external storage mount SHALL get a track too, but no job reads its content yet (`files` design D14, #2824), so the track does not become `indexed`. Music SHALL NOT store a copy of any audio file.
+The `music` module SHALL derive its library from `dev.stube.files.file.*` events and their `.snapshot` records through an event subscriber that declares `backfill: true`, filtered to the audio MIME allowlist and to folder-image file names. Music SHALL NOT store a copy of any audio file.
 
 #### Scenario: Existing files indexed after enabling
 
@@ -19,11 +19,6 @@ The `music` module SHALL derive its library from `dev.stube.files.file.*` events
 
 - **WHEN** a member uploads `Abbey Road/01 Come Together.flac` to Files
 - **THEN** a track for that file appears with state `indexed` after its `music.index` job runs, and no new blob is stored for its audio
-
-#### Scenario: External mount file is not indexed yet
-
-- **WHEN** an attached external mount scan emits `dev.stube.files.file.created` for `/Music/Kind of Blue/So What.mp3` with external content
-- **THEN** a track is created whose source is that mount entry, no job reads the file, and the track does not become `indexed`
 
 #### Scenario: Non-audio file ignored
 
@@ -39,6 +34,30 @@ The `music` module SHALL derive its library from `dev.stube.files.file.*` events
 
 - **WHEN** `music` is disabled for household H and a member of H calls `GET /api/music/v1/tracks`
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
+
+### Requirement: Songs in mounted folders are read behind uploads
+
+A file on an external storage mount SHALL get a track, and Music SHALL read its tags in the background, one file at a time in a queue of its own, unless the mount's switch is off (`files` design D29). A disk that is away, busy or switched off SHALL NOT mark a song as failed. Music SHALL NOT read pictures of these songs yet.
+
+#### Scenario: Songs of an attached folder appear
+
+- **WHEN** a mounted folder with 1,000 songs is attached, or was attached before Music could read it
+- **THEN** each song appears in the library with its tags after a run has read it, and an uploaded song is indexed meanwhile
+
+#### Scenario: Disk away
+
+- **WHEN** the disk of a mounted folder does not answer while songs in it wait
+- **THEN** the songs stay `pending`, songs on other disks are read, and a later run reads the rest once the disk is back
+
+#### Scenario: Changed song
+
+- **WHEN** a song in a mounted folder changes, or an admin asks for a rescan
+- **THEN** it stays in the library as it was until Music has read it again
+
+#### Scenario: Progress for admins
+
+- **WHEN** somebody who manages the household, and then a member who does not, calls `GET /api/music/v1/library`
+- **THEN** the first gets `mounted` with `total` and `waiting`, and the member gets `mounted: null`
 
 ### Requirement: File changes keep the library current
 
@@ -301,6 +320,39 @@ An album's artwork SHALL be the front-cover picture of its lowest-numbered track
 
 - **WHEN** no track of an album embeds a picture and its folder holds `Folder.PNG`
 - **THEN** the album's artwork is derived from `Folder.PNG`
+
+### Requirement: Artwork in library reads
+
+Albums, artists and the album a track names SHALL carry `artwork`, the global ID of a picture or null, with the same value over REST and MCP. They SHALL name only a picture that the caller may see under "Artwork visibility". An artist without such an `artist.*` image SHALL carry the artwork of the most recent of the artist's albums that names one, else null.
+
+#### Scenario: Folder cover out of reach
+
+- **WHEN** an album's cover is an image in A's private folder and member B can view only another copy of the album without an image
+- **THEN** the album has `artwork` null for B, the artist shows B the cover of an older album, and A sees the image on both
+
+#### Scenario: Newest album is private
+
+- **WHEN** an artist's newest album lies in A's private folder and member B can view two older albums with covers
+- **THEN** B sees the cover of the newer of those two on the artist, and A the cover of the newest album
+
+#### Scenario: Album without a picture
+
+- **WHEN** a member lists albums and one has no picture
+- **THEN** its `artwork` is null
+
+### Requirement: Album cover for each person
+
+An album with an embedded picture SHALL show that one to everybody who sees the album. Any other SHALL show a folder image beside a track of the album that the caller can view: the one chosen for the household when it is among them, else the best by name.
+
+#### Scenario: Each copy has its cover
+
+- **WHEN** A and B keep copies of one album in private folders, each with a `cover.jpg`, the same one or another
+- **THEN** each of them gets the cover beside their own copy, and a request for a picture that lies only in the other's folder gets 404
+
+#### Scenario: Cover follows its folder
+
+- **WHEN** B renames the folder of their copy, or replaces the image in it
+- **THEN** B sees the cover in the new place, or the new picture once the artwork job has run, and nothing serves the old one
 
 ### Requirement: Pictures from an upload link
 

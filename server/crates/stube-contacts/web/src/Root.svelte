@@ -7,9 +7,12 @@
     EmptyState,
     formAboveKeyboard,
     itemMenu,
+    listMembers,
     Menu,
     MenuButton,
     ProblemView,
+    ShareDialog,
+    sharesWithMe,
     Spinner,
     TextField,
     type MenuItem,
@@ -23,12 +26,14 @@
     isId,
     isMine,
     nameOf,
+    ofOther,
     partOf,
     photoOf,
     problemOf,
     read,
     signedOut,
     within,
+    withPeople,
     type Book,
     type Card,
     type Outcome,
@@ -45,12 +50,15 @@
   import type { Result } from "./form.ts";
   import { keepHidden, lastHidden } from "./hiding.ts";
   import Import from "./Import.svelte";
+  import LeaveBook from "./LeaveBook.svelte";
   import List from "./List.svelte";
   import Move from "./Move.svelte";
   import Naming from "./Naming.svelte";
   import { saveBook } from "./save.ts";
+  import { texts } from "./texts/index.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const t = texts();
   const CONTACT = "/contact/";
   const NEW = "/new";
   const EDIT = "/edit";
@@ -59,12 +67,23 @@
 
   let rows = $state.raw<Row[]>();
   let cursor = $state.raw<string | null>(null);
-  /** The address books that this person can use. */
-  let places = $state.raw<Book[]>();
+  /** The address books that this person can use, as the server lists them. */
+  let listed = $state.raw<Book[]>();
+  /** The people of the household, once a book is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by address book. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  const places = $derived(
+    listed?.map((book) => withPeople(book, names, shares)),
+  );
+  /** Those that a contact can go into. */
+  const writable = $derived(places?.filter(({ can_change }) => can_change));
   /** Two fit above the list. More open in a window of their own. */
   const many = $derived(places !== undefined && places.length > 2);
   /** A guest has no part in the household's book, and adds none. */
-  const member = $derived(places?.some((book) => !isMine(book)) ?? false);
+  const member = $derived(
+    places?.some(({ kind }) => kind === "shared") ?? false,
+  );
   /** The IDs of the books that the person does not want to see. */
   let hidden = $state.raw<string[]>(untrack(() => lastHidden(ctx.session)));
   const visible = $derived(places?.filter(({ id }) => !hidden.includes(id)));
@@ -73,6 +92,8 @@
   /** The address book that gets a name: a new one, or this. */
   let naming = $state.raw<{ book?: Book }>();
   let deleting = $state.raw<Book>();
+  let sharing = $state.raw<Book>();
+  let leaving = $state.raw<Book>();
   let restoring = $state(false);
   let query = $state("");
   /** The search that `rows` answers. */
@@ -126,7 +147,9 @@
     generation++;
     clearTimeout(timer);
     rows = undefined;
-    places = undefined;
+    listed = undefined;
+    names = new Map();
+    shares = new Map();
     cursor = null;
     query = "";
     shown = "";
@@ -137,6 +160,8 @@
     choosing = false;
     naming = undefined;
     deleting = undefined;
+    sharing = undefined;
+    leaving = undefined;
     restoring = false;
     if (form) void leaveForm();
     selected = undefined;
@@ -222,7 +247,7 @@
       return;
     }
     clear();
-    problem = problemOf(error, "Could not load contacts");
+    problem = problemOf(error, t.page.loadFailed);
   }
 
   async function more() {
@@ -248,9 +273,7 @@
 
   /** The route of a contact. */
   const routeOf = ({ book, href }: Ref) =>
-    CONTACT +
-    (book ? partOf(book) + "/" : "") +
-    encodeURIComponent(href);
+    CONTACT + (book ? partOf(book) + "/" : "") + encodeURIComponent(href);
 
   /** The route says which contact is open, so that Back and a link lead there. */
   function follow(path: string) {
@@ -300,13 +323,28 @@
     root?.querySelector<HTMLElement>("[role=listbox]")?.focus();
   }
 
-  function refuse(refusal: ProblemError) {
-    if (denied(refusal)) {
-      clear();
+  /**
+   * After a refusal, nothing stays on screen that the person may have lost. When others share
+   * address books with them, it may be about one of those only, which the list then shows.
+   */
+  function lose(refusal: ProblemError) {
+    const [some, edited] = [places?.some(ofOther), form !== undefined];
+    clear();
+    if (!some) {
       problem = refusal;
       return;
     }
-    notice = "This contact is not in the address book any more.";
+    notice = t.notices.denied;
+    if (!edited) void back();
+    void refresh();
+  }
+
+  function refuse(refusal: ProblemError) {
+    if (denied(refusal)) {
+      lose(refusal);
+      return;
+    }
+    notice = t.notices.gone;
     void back();
     void refresh();
   }
@@ -332,27 +370,24 @@
       if (!ctx.signal.aborted) then(card);
     } catch (error) {
       if (ctx.signal.aborted) return;
-      const refusal = problemOf(error, "Could not load this contact");
+      const refusal = problemOf(error, t.contact.loadFailed);
       if (denied(error) || (refusal.status === 404 && isShown(contact)))
         refuse(refusal);
       else if (refusal.status === 404) {
-        notice = "This contact is not in the address book any more.";
+        notice = t.notices.gone;
         void refresh();
       } else ctx.toast(refusal.title, { kind: "error" });
     }
   }
 
   const placeOf = ({ book }: Ref) => places?.find(({ id }) => id === book);
-  const mineIs = (contact: Ref) => {
-    const book = placeOf(contact);
-    return book !== undefined && isMine(book);
-  };
   /** Where a contact can move to. */
   const placesFor = ({ book }: Ref) =>
-    (places ?? []).filter(({ id }) => id !== book);
+    (writable ?? []).filter(({ id }) => id !== book);
 
   /** What can be done with a contact: its page and its menu draw the same. */
   function actionsOf(contact: Ref, card?: Card): MenuItem[] {
+    if (placeOf(contact)?.can_change === false) return [];
     const on = (then: (card: Card) => void) => () => {
       if (card) then(card);
       else void act(contact, then);
@@ -361,16 +396,14 @@
     return [
       {
         id: "edit",
-        label: "Edit",
+        label: t.menu.edit,
         onselect: on((card) => void openForm(card)),
       },
       ...(to
         ? [
             {
               id: "move",
-              label: others.length
-                ? "Move to another address book"
-                : `Move to ${nameOf(to)}`,
+              label: others.length ? t.menu.move : t.menu.moveTo(nameOf(to)),
               onselect: on((card) => {
                 if (others.length) moving = { card, to: to.id };
                 else asking = { card, to };
@@ -380,7 +413,7 @@
         : []),
       {
         id: "delete",
-        label: "Delete",
+        label: t.delete,
         danger: true,
         onselect: on((card) => (asking = { card })),
       },
@@ -393,9 +426,44 @@
   }
   /** The address books there are now. One that is gone is no longer hidden either. */
   function know(all: Book[]) {
-    places = all;
+    listed = all;
+    void learnNames(all);
+    void learnShares(all);
     const there = hidden.filter((id) => all.some((book) => book.id === id));
     if (there.length < hidden.length) hide(there);
+  }
+  /** Asked again after a wait, in which the page may have been cleared. */
+  const isListed = () => listed !== undefined;
+  /** Without names the page says that there are other people, and how many. */
+  async function learnNames(all: Book[]) {
+    const ids = all.flatMap((book) => [
+      ...(ofOther(book) && book.owner ? [book.owner] : []),
+      ...(book.people ?? []),
+    ]);
+    if (ids.every((id) => names.has(id))) return;
+    try {
+      const members = await listMembers(ctx.api, ctx.signal);
+      if (isListed())
+        names = new Map(
+          members.map(({ id, display_name }) => [id, display_name]),
+        );
+    } catch {
+      // The next refresh asks again.
+    }
+  }
+  /** Until the answer, leaving an address book is not offered. */
+  async function learnShares(all: Book[]) {
+    if (!all.some(ofOther)) return;
+    try {
+      const received = await sharesWithMe(ctx.api, ctx.signal);
+      if (!isListed()) return;
+      const mine = received.filter(
+        ({ subject }) => subject === ctx.session.accountId,
+      );
+      shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
   }
   /** What a person just put somewhere is never hidden from them. */
   function reveal(book: string | undefined) {
@@ -409,7 +477,7 @@
   }
   const saveOf = (place: Book): MenuItem => ({
     id: "save-" + place.id,
-    label: `Save ${nameOf(place)} as a file`,
+    label: t.page.saveAsFile(nameOf(place)),
     onselect: () => void saveBook(ctx, place),
   });
 
@@ -420,7 +488,7 @@
       return [
         {
           id: "open",
-          label: "Open",
+          label: t.menu.open,
           hint: "Enter",
           onselect: () => void open(of),
         },
@@ -430,7 +498,7 @@
     return [
       {
         id: "show",
-        label: off ? "Show" : "Hide",
+        label: off ? t.menu.show : t.menu.hide,
         onselect: () => {
           setShown(of, off);
         },
@@ -446,21 +514,36 @@
   }
   /** What can be done with an address book, apart from hiding it. */
   const stepsOf = (book: Book): MenuItem[] => [
-    ...(book.kind === "added"
+    ...(book.mine
       ? [
           {
+            id: "share",
+            label: t.menu.share,
+            onselect: () => void closeBooks().then(() => (sharing = book)),
+          },
+          {
             id: "rename",
-            label: "Rename",
+            label: t.menu.rename,
             onselect: () => void closeBooks().then(() => (naming = { book })),
           },
         ]
       : []),
     saveOf(book),
-    ...(book.kind === "added"
+    ...(book.share !== undefined
+      ? [
+          {
+            id: "leave",
+            label: t.menu.leave,
+            danger: true,
+            onselect: () => void closeBooks().then(() => (leaving = book)),
+          },
+        ]
+      : []),
+    ...(book.mine
       ? [
           {
             id: "delete",
-            label: "Delete",
+            label: t.delete,
             danger: true,
             onselect: () => void closeBooks().then(() => (deleting = book)),
           },
@@ -469,31 +552,38 @@
   ];
 
   /** After a change of an address book. `book` is the one that is there now. */
-  function changedBook(words: string, book?: Book, refusal?: ProblemError) {
+  function changedBook(
+    told: (name: string) => string,
+    book?: Book,
+    refusal?: ProblemError,
+  ) {
     naming = undefined;
     restoring = false;
-    if (refusal) {
-      clear();
-      problem = refusal;
-    } else if (book) {
+    if (refusal) lose(refusal);
+    else if (book) {
       reveal(book.id);
-      ctx.toast(`${nameOf(book)} ${words}`);
+      ctx.toast(told(nameOf(book)));
       void refresh();
     }
   }
 
-  async function deletedBook(outcome: Outcome) {
-    const book = deleting;
+  /** After a question whose yes takes this address book away from the person. */
+  async function lostBook(
+    book: Book | undefined,
+    outcome: Outcome,
+    told: (name: string) => string,
+  ) {
     deleting = undefined;
+    leaving = undefined;
     if (!book || outcome.result === "cancelled") return;
     if (outcome.result === "denied") {
-      changedBook("", undefined, outcome.problem);
+      lose(outcome.problem);
       return;
     }
     const within = marked?.book === book.id;
     void refresh();
     if (within) await back();
-    ctx.toast(`${nameOf(book)} deleted`);
+    ctx.toast(told(nameOf(book)));
   }
   const menuName = $derived(
     asked && ("href" in asked.of ? asked.of.name : nameOf(asked.of)),
@@ -526,8 +616,7 @@
   ) {
     const changed = form?.card;
     if (about instanceof ProblemError) {
-      clear();
-      problem = about;
+      lose(about);
       return;
     }
     returned = true;
@@ -539,7 +628,7 @@
     // One that is gone is read once more behind the form, which then leads back to the list.
     await leaveForm(about && "href" in about ? routeOf(about) : undefined);
     if (result !== "closed") void refresh();
-    if (result === "saved") ctx.toast("Contact saved");
+    if (result === "saved") ctx.toast(t.did.saved);
     if (selected !== undefined) return;
     await tick();
     root
@@ -556,25 +645,24 @@
     asking = undefined;
     if (ctx.signal.aborted || outcome.result === "cancelled") return;
     if (outcome.result === "denied") {
-      clear();
-      problem = outcome.problem;
+      lose(outcome.problem);
       return;
     }
     if (outcome.result === "changed") {
-      notice = `Someone else changed this contact in the meantime, so it was not ${to ? "moved" : "deleted"}. ${here ? "This is the newer version." : "Look at it before you try again."}`;
+      notice = t.notices.changed(to !== undefined, here);
       void refresh();
       return;
     }
     if (!to) {
       void refresh();
       if (here) await back();
-      ctx.toast("Contact deleted");
+      ctx.toast(t.did.deleted);
       return;
     }
     if (outcome.result === "gone") {
       void refresh();
       if (here) await back();
-      notice = "This contact or its new address book is not there any more.";
+      notice = t.notices.goneOnMove;
       return;
     }
     const { moved } = outcome;
@@ -586,24 +674,30 @@
       follow(ctx.route.path);
     }
     void refresh();
-    ctx.toast(`Contact moved to ${nameOf(to)}`);
+    ctx.toast(t.did.moved(nameOf(to)));
   }
 
-  /** What tells the contacts apart that only this person sees. */
-  const marks = $derived(
-    visible?.some(({ kind }) => kind === "added")
-      ? "with a lock"
-      : "marked Private",
+  /** Their own contacts are told apart by a lock, and not only by the name of the book. */
+  const locks = $derived(
+    visible?.some(({ kind }) => kind === "added") ?? false,
+  );
+  /** One that somebody added is shared, so the household is not all there is to say. */
+  const mixed = $derived(
+    visible?.some((book) => book.kind === "added" && !isMine(book)),
   );
   /** Who sees what is in the list. */
   const seen = $derived(
-    !visible?.some(isMine)
-      ? "Everyone in your household except guests sees these contacts."
-      : visible.every(isMine)
-        ? "Only you see these contacts in Stube."
-        : beside
-          ? `Only you see the contacts ${marks}. Everyone in your household except guests sees the others.`
-          : `Only you see contacts ${marks}.`,
+    mixed
+      ? visible?.some(isMine)
+        ? t.seen.mixed(locks)
+        : t.seen.others
+      : !visible?.some(isMine)
+        ? t.seen.household
+        : visible.every(isMine)
+          ? t.seen.you
+          : beside
+            ? t.seen.some(locks)
+            : t.seen.someShort(locks),
   );
 
   /** Settings owns app passwords, so this window never handles one. */
@@ -613,10 +707,7 @@
       .catch((error: unknown) => {
         // The host already told the person about its window limit.
         if ((error as Error).name === "QuotaExceededError") return;
-        ctx.toast(
-          "Open Settings on the web and choose App passwords and tokens.",
-          { kind: "error" },
-        );
+        ctx.toast(t.page.connectElsewhere, { kind: "error" });
       });
   }
 
@@ -659,35 +750,35 @@
     if (!document.hidden && !form) void refresh();
   }}
 />
-<section bind:this={root} bind:clientWidth={width} aria-label="Contacts">
+<section bind:this={root} bind:clientWidth={width} aria-label={t.contacts}>
   {#if problem}
     <ProblemView {problem} onretry={() => void refresh()} />
   {:else}
     <div class="panes" class:open={form ?? selected} class:beside>
       <div class="people">
         <header>
-          <h2>Contacts</h2>
+          <h2>{t.contacts}</h2>
           <span data-new>
             <Button
               variant="primary"
               disabled={!places}
               onclick={() => void openForm()}
             >
-              New contact
+              {t.page.newContact}
             </Button>
           </span>
           <MenuButton
-            label="More actions"
+            label={t.page.more}
             icon="more"
             items={[
               {
                 id: "connect",
-                label: "Connect a phone",
+                label: t.page.connect,
                 onselect: connectPhone,
               },
               {
                 id: "import",
-                label: "Import contacts",
+                label: t.page.import,
                 disabled: !places,
                 onselect: () => void openForm(undefined, IMPORT),
               },
@@ -695,12 +786,12 @@
                 ? [
                     {
                       id: "add",
-                      label: "New address book",
+                      label: t.page.newBook,
                       onselect: () => (naming = {}),
                     },
                     {
                       id: "deleted",
-                      label: "Deleted address books",
+                      label: t.page.deletedBooks,
                       onselect: () => (restoring = true),
                     },
                   ]
@@ -709,7 +800,7 @@
               ...(many ? [] : (places ?? []).map(saveOf)),
               {
                 id: "refresh",
-                label: "Refresh",
+                label: t.page.refresh,
                 onselect: () => void refresh(),
               },
             ]}
@@ -720,7 +811,7 @@
         {/if}
         <TextField
           type="search"
-          label="Find by name, number, email or company"
+          label={t.page.find}
           maxlength={200}
           autocomplete="off"
           bind:value={query}
@@ -730,8 +821,8 @@
           <span>
             <Button size="sm" onclick={() => (choosing = true)}>
               {visible && visible.length < places.length
-                ? `${String(visible.length)} of ${String(places.length)} address books`
-                : `All ${String(places.length)} address books`}
+                ? t.page.someBooks(visible.length, places.length)
+                : t.page.allBooks(places.length)}
             </Button>
           </span>
         {:else if places && places.length > 1}
@@ -739,7 +830,7 @@
             use:itemMenu={{
               items: "[data-book]",
               ask: (item, at) => {
-                const of = places?.find(
+                const of = places.find(
                   ({ id }) => id === item.getAttribute("data-book"),
                 );
                 if (of) asked = { of, at };
@@ -751,13 +842,17 @@
           </div>
         {/if}
         {#if !rows}
-          <Spinner label="Loading contacts" />
+          <Spinner label={t.page.loading} />
         {:else if rows.length}
           <List
             {rows}
             mark={(row: Row) => {
               const book = placeOf(row);
-              return book && isMine(book) ? nameOf(book) : undefined;
+              return book && book.kind !== "shared" ? nameOf(book) : undefined;
+            }}
+            alone={(row: Row) => {
+              const book = placeOf(row);
+              return book !== undefined && isMine(book);
             }}
             selected={form && !form.card ? undefined : marked}
             letters={shown === ""}
@@ -770,27 +865,27 @@
             }}
           />
           <p class="hint" role="status">
-            {shown ? `${String(rows.length)}${cursor ? "+" : ""} found` : seen}
+            {shown ? t.page.found(rows.length, cursor !== null) : seen}
           </p>
         {:else if !visible?.length}
-          <EmptyState icon="contacts" title="No address book is chosen" />
+          <EmptyState icon="contacts" title={t.page.noBook} />
         {:else if shown}
           <EmptyState
             icon="search"
-            title="No matching contacts"
-            description={`Nobody here has “${shown}” in their name, numbers, emails or company.`}
+            title={t.page.noMatch}
+            description={t.page.nobody(shown)}
           />
         {:else}
           <EmptyState
             icon="contacts"
-            title="No contacts yet"
-            description="Add someone, import a file from another address book, or connect a phone."
+            title={t.page.none}
+            description={t.page.start}
           >
             {#snippet actions()}
               <Button onclick={() => void openForm(undefined, IMPORT)}>
-                Import contacts
+                {t.page.import}
               </Button>
-              <Button onclick={connectPhone}>Connect a phone</Button>
+              <Button onclick={connectPhone}>{t.page.connect}</Button>
             {/snippet}
           </EmptyState>
         {/if}
@@ -804,7 +899,7 @@
           <Import
             bind:this={view}
             {ctx}
-            places={places ?? []}
+            places={writable ?? []}
             route={IMPORT}
             done={(result: Result, about?: ProblemError | { book: string }) =>
               void closed(result, about)}
@@ -815,7 +910,7 @@
               bind:this={view}
               {ctx}
               card={form.card}
-              places={places ?? []}
+              places={(form.card ? places : writable) ?? []}
               route={form.route}
               lost={out}
               done={(result: Result, about?: Ref | ProblemError) =>
@@ -852,14 +947,14 @@
             </Contact>
           {/key}
         {:else if rows?.length}
-          <EmptyState icon="user" title="Choose a contact" />
+          <EmptyState icon="user" title={t.page.choose} />
         {/if}
       </div>
     </div>
   {/if}
   <Menu
     id="{menuId}-item"
-    label="Actions for {menuName ?? ''}"
+    label={t.menu.of(menuName ?? "")}
     items={menuItems}
     at={asked?.at ?? null}
     ontoggle={(opened: boolean) => {
@@ -867,18 +962,16 @@
     }}
   />
   {#if choosing && places}
-    <Dialog bind:open={choosing} title="Address books">
+    <Dialog bind:open={choosing} title={t.addressBooks}>
       <Books {places} {hidden} show={setShown} actions={stepsOf} />
       {#snippet actions()}
         {#if member}
-          <Button
-            onclick={() => void closeBooks().then(() => (naming = {}))}
-          >
-            New address book
+          <Button onclick={() => void closeBooks().then(() => (naming = {}))}>
+            {t.page.newBook}
           </Button>
         {/if}
         <Button variant="primary" onclick={() => void closeBooks()}>
-          Done
+          {t.done}
         </Button>
       {/snippet}
     </Dialog>
@@ -889,10 +982,9 @@
       {ctx}
       {book}
       done={(outcome: Outcome, saved?: Book) => {
-        if (outcome.result === "gone")
-          notice = "This address book is not there any more.";
+        if (outcome.result === "gone") notice = t.notices.bookGone;
         changedBook(
-          book ? "renamed" : "added",
+          book ? t.did.bookRenamed : t.did.bookAdded,
           saved,
           outcome.result === "denied" ? outcome.problem : undefined,
         );
@@ -904,14 +996,35 @@
     <DeleteBook
       {ctx}
       book={deleting}
-      done={(outcome: Outcome) => void deletedBook(outcome)}
+      done={(outcome: Outcome) =>
+        void lostBook(deleting, outcome, t.did.bookDeleted)}
+    />
+  {/if}
+  {#if leaving}
+    <LeaveBook
+      {ctx}
+      book={leaving}
+      done={(outcome: Outcome) =>
+        void lostBook(leaving, outcome, t.did.bookLeft)}
+    />
+  {/if}
+  {#if sharing}
+    {@const { id, name } = sharing}
+    <ShareDialog
+      {ctx}
+      object={id}
+      collection={{ name, ...t.share }}
+      count={async () =>
+        (await books(ctx)).find((one) => one.id === id)?.contacts}
+      done={() => (sharing = undefined)}
+      onchange={() => void refresh()}
     />
   {/if}
   {#if restoring}
     <Deleted
       {ctx}
       done={(back?: Book, refusal?: ProblemError) => {
-        changedBook("restored", back, refusal);
+        changedBook(t.did.bookRestored, back, refusal);
       }}
     />
   {/if}
@@ -924,7 +1037,7 @@
           if (!open) moving = undefined;
         }
       }
-      title={`Move “${card.contact.name}”`}
+      title={t.move.where(card.contact.name)}
     >
       <Choose
         places={placesFor(card)}
@@ -936,7 +1049,7 @@
         }
       />
       {#snippet actions()}
-        <Button onclick={() => (moving = undefined)}>Cancel</Button>
+        <Button onclick={() => (moving = undefined)}>{t.cancel}</Button>
         <Button
           variant="primary"
           onclick={() => {
@@ -947,7 +1060,7 @@
             if (chosen && to) asking = { card: chosen.card, to };
           }}
         >
-          Continue
+          {t.move.continue}
         </Button>
       {/snippet}
     </Dialog>
@@ -965,7 +1078,7 @@
     <Delete
       {ctx}
       card={asking.card}
-      own={mineIs(asking.card)}
+      book={placeOf(asking.card)}
       bind:busy={sending}
       done={(outcome: Outcome) => void answered(outcome)}
     />

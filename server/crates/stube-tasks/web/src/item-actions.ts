@@ -7,6 +7,8 @@ export interface Task {
   title?: string;
   checked?: boolean;
   assignee?: string | null;
+  /** It repeats in a way that only the phone's own app can go on with. */
+  repeats_on_phone?: boolean;
 }
 export interface List {
   id: string;
@@ -22,6 +24,10 @@ export const completeWord = ({ checked, assignee }: Task): string =>
     : assignee === null
       ? "Complete and take over"
       : "Complete";
+
+/** Why a task cannot be completed or reopened here. */
+export const onPhone = ({ checked }: Task): string =>
+  checked ? "Reopen it on your phone." : "Tick it off on your phone.";
 
 /** What the owner of the menus calls. */
 export interface Menus {

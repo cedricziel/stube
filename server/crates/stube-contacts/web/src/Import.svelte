@@ -4,6 +4,7 @@
   import { onMount, tick } from "svelte";
   import {
     local,
+    audience,
     nameOf,
     request,
     signedOut,
@@ -13,12 +14,12 @@
   import type { Result } from "./form.ts";
   import {
     LARGEST,
-    contacts,
-    reasons,
+    reasonOf,
     refusals,
     type Note,
     type Report,
   } from "./import.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -34,14 +35,8 @@
     /** `imported` names the address book that the contacts are in. */
     done: (result: Result, about?: ProblemError | { book: string }) => void;
   } = $props();
-  const onlyYou =
-    "Only you see these contacts in Stube. Whoever runs the server can reach the stored data.";
-  const audience = {
-    private: onlyYou,
-    added: onlyYou,
-    shared:
-      "Everyone in your household except guests will see and can change these contacts.",
-  };
+  const all = texts();
+  const t = all.import;
 
   let chosen = $state<string>();
   const book = $derived(places.find(({ id }) => id === chosen) ?? places[0]);
@@ -110,8 +105,7 @@
 
   /** What to tell the person, or nothing when they may not see contacts any more. */
   function refusal(error: unknown, otherwise: string) {
-    if (signedOut(error))
-      return "You are signed out, so nothing can be imported here. Reload the page and sign in again.";
+    if (signedOut(error)) return t.signedOut;
     const problem = error instanceof ProblemError ? error : undefined;
     if (problem?.status === 403) {
       done("denied", problem);
@@ -133,10 +127,7 @@
       if (!current.signal.aborted) preview = report;
     } catch (error) {
       if (current.signal.aborted || ctx.signal.aborted) return;
-      failed = refusal(
-        error,
-        "The file could not be checked. Nothing was added. Check your connection and try again.",
-      );
+      failed = refusal(error, t.checkFailed);
     } finally {
       if (run === current) checking = false;
     }
@@ -158,7 +149,7 @@
           bytes: new Blob([await picked.arrayBuffer()]),
         };
     } catch {
-      failed = "This file cannot be read. Choose it again.";
+      failed = t.unreadable;
     } finally {
       // The same file can be chosen again.
       if (picker) picker.value = "";
@@ -181,34 +172,29 @@
       unknown ||=
         !(error instanceof ProblemError) ||
         [502, 503, 504].includes(error.status);
-      failed = refusal(
-        error,
-        unknown
-          ? "The server did not answer, so it is not known whether the contacts were added. Try again: contacts that were added already are not added twice."
-          : "The import failed, and nothing was added. Try again.",
-      );
+      failed = refusal(error, unknown ? t.unknown : t.failed);
     } finally {
       sending = false;
     }
   }
 </script>
 
-{#snippet notes(title: string, all: Note[], count: number)}
+{#snippet notes(title: string, listed: Note[], count: number)}
   {#if count}
     <details open={count <= 5}>
       <summary>{title}</summary>
       <ul>
-        {#each all as note (`${String(note.line)} ${note.reason}`)}
+        {#each listed as note (`${String(note.line)} ${note.reason}`)}
           <li>
-            <bdi>{note.name || "Without a name"}</bdi>
+            <bdi>{note.name || t.unnamed}</bdi>
             <span class="hint">
-              {reasons[note.reason] ?? "It cannot be read"} · line {note.line}
+              {t.line(reasonOf(note), note.line)}
             </span>
           </li>
         {/each}
       </ul>
-      {#if count > all.length}
-        <p class="hint">And {count - all.length} more.</p>
+      {#if count > listed.length}
+        <p class="hint">{t.andMore(count - listed.length)}</p>
       {/if}
     </details>
   {/if}
@@ -216,51 +202,44 @@
 {#snippet left(report: Report, was: boolean)}
   {@const { left_out, filled, converted } = report.counts}
   {@render notes(
-    `${contacts(left_out)} ${was ? (left_out === 1 ? "was" : "were") : "will be"} left out`,
+    was ? t.leftOut(left_out) : t.willLeaveOut(left_out),
     report.left_out,
     left_out,
   )}
-  {@render notes(
-    `${contacts(filled)} had an incomplete name, which Stube filled in`,
-    report.filled,
-    filled,
-  )}
+  {@render notes(t.filled(filled), report.filled, filled)}
   {#if converted}
     <p class="hint">
-      {contacts(converted)} in another version of the file format
-      {converted === 1 ? "is" : "are"} converted. Every detail is kept.
+      {t.converted(converted)}
     </p>
   {/if}
 {/snippet}
 
 <section aria-labelledby="contacts-import-title">
   <h2 id="contacts-import-title" bind:this={heading} tabindex="-1">
-    {result ? "Import finished" : "Import contacts"}
+    {result ? t.finished : t.title}
   </h2>
   {#if result}
     {@const { added, unchanged, kept, replaced } = result.counts}
     <p role="status">
-      {contacts(added + unchanged + kept + replaced)} of this file
-      {added + unchanged + kept + replaced === 1 ? "is" : "are"} in {name} now.
+      {t.result.all(added + unchanged + kept + replaced, name)}
     </p>
     <ul>
-      <li>{added} added</li>
-      {#if replaced}<li>{replaced} replaced</li>{/if}
-      {#if unchanged}<li>{unchanged} already there</li>{/if}
-      {#if kept}<li>{kept} already there with other details, and kept</li>{/if}
+      <li>{t.result.added(added)}</li>
+      {#if replaced}<li>{t.result.replaced(replaced)}</li>{/if}
+      {#if unchanged}<li>{t.result.unchanged(unchanged)}</li>{/if}
+      {#if kept}<li>{t.result.kept(kept)}</li>{/if}
     </ul>
     {@render left(result, true)}
   {:else}
     <p>
-      Choose a contacts file (.vcf) that you saved from another address book.
-      You see what will happen before anything is added.
+      {t.about}
     </p>
     <fieldset disabled={sending || unknown}>
       {#if places.length > 1}
         <Choose
           {places}
           disabled={sending || unknown}
-          about={({ kind }: Book) => audience[kind]}
+          about={(place: Book) => audience(place, "contacts")}
           bind:value={() => book?.id ?? "", (id) => (chosen = id)}
           onchange={() => void check()}
         />
@@ -270,7 +249,7 @@
           bind:this={picker}
           type="file"
           accept=".vcf,text/vcard,text/x-vcard,text/directory"
-          aria-label="Contacts file"
+          aria-label={t.file}
           hidden
           onchange={() => void choose()}
         />
@@ -280,48 +259,43 @@
           disabled={sending || unknown}
           onclick={() => picker?.click()}
         >
-          {file ? "Choose another file" : "Choose file"}
+          {file ? t.chooseOther : t.choose}
         </Button>
       </div>
       {#if checking}
-        <Spinner label="Checking the file" />
+        <Spinner label={t.checking} />
       {:else if preview}
         {@const { unchanged, left_out } = preview.counts}
         <div class="preview">
           <p role="status">
             {#if added}
-              {contacts(added)} will be added to {name}.
+              {t.willAdd(added, name)}
             {:else if different || unchanged}
-              There is no new contact in this file.
+              {t.nothingNew}
             {:else}
-              No contact of this file can be added.
+              {t.nothingFits}
             {/if}
-            {#if unchanged}{unchanged}
-              {unchanged === 1 ? "is" : "are"} already there.{/if}
-            {#if left_out}{left_out} cannot be added.{/if}
+            {#if unchanged}{t.alreadyThere(unchanged)}{/if}
+            {#if left_out}{t.cannotAdd(left_out)}{/if}
           </p>
           {#if different}
             <RadioGroup
-              legend={`${contacts(different)} ${different === 1 ? "is" : "are"} already there with other details`}
+              legend={t.different(different)}
               options={[
                 {
                   value: "keep",
-                  label: "Keep what is in Stube",
-                  description: "Nothing changes for them.",
+                  label: t.keep,
+                  description: t.keepAbout,
                 },
                 {
                   value: "replace",
-                  label: "Replace with the file",
-                  description: "Details that only Stube has for them are lost.",
+                  label: t.replace,
+                  description: t.replaceAbout,
                 },
               ]}
               bind:value={choice}
             />
-            {@render notes(
-              "Contacts with other details",
-              preview.different,
-              different,
-            )}
+            {@render notes(t.differentList, preview.different, different)}
           {/if}
           {@render left(preview, false)}
         </div>
@@ -331,30 +305,30 @@
   {#if failed}<p class="failed" role="alert">{failed}</p>{/if}
   <div class="actions">
     {#if result}
-      <Button variant="primary" onclick={leave}>Show contacts</Button>
+      <Button variant="primary" onclick={leave}>{t.result.show}</Button>
     {:else}
       {#if preview && added + replaced > 0}
         <Button variant="primary" loading={sending} onclick={() => void add()}>
           {#if unknown && !sending}
-            Try again
+            {all.tryAgain}
           {:else if !replaced}
-            Add {contacts(added)}
+            {t.add(added)}
           {:else if !added}
-            Replace {contacts(replaced)}
+            {t.replaceSome(replaced)}
           {:else}
-            Add {added} and replace {replaced}
+            {t.addAndReplace(added, replaced)}
           {/if}
         </Button>
       {:else if file && failed && !checking}
         <Button variant="primary" onclick={() => void check()}>
-          Try again
+          {all.tryAgain}
         </Button>
       {/if}
       <Button disabled={sending} onclick={leave}>
-        {unknown && !sending ? "Close" : "Cancel"}
+        {unknown && !sending ? all.close : all.cancel}
       </Button>
       {#if book}
-        <p class="hint audience"><b>{name}.</b> {audience[book.kind]}</p>
+        <p class="hint audience"><b>{name}.</b> {audience(book, "contacts")}</p>
       {/if}
     {/if}
   </div>

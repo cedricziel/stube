@@ -585,7 +585,7 @@ class _PhotosBackupSetupFormState extends State<PhotosBackupSetupForm> {
         TextButton(
           key: const ValueKey('photos-backup-setup-skip'),
           onPressed: _submitting ? null : widget.onSkip,
-          child: Text(setup.skip),
+          child: Text(setup.notNow),
         ),
       ],
     );

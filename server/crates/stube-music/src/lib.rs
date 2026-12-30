@@ -9,12 +9,15 @@ pub mod music_test_common;
 
 /// Artwork candidate selection and derived image storage.
 pub mod artwork;
+/// `GET /artwork/{id}`: covers and artist pictures (design D10).
+pub mod artwork_http;
 /// Deterministic album and artist assembly from indexed tracks.
 pub mod assemble;
 pub mod authz;
 mod catch_up;
 pub mod config;
 pub mod content;
+mod covers;
 /// Client-visible library events and their title-free data (design D13).
 pub mod events;
 /// Household-scoped REST endpoints for browsing albums.
@@ -27,6 +30,7 @@ pub mod ingest;
 pub mod library;
 pub mod manifest;
 pub mod migrations;
+mod mounted;
 /// Normalisation for metadata extracted from audio containers.
 pub mod normalise;
 mod origin;
@@ -67,10 +71,12 @@ impl Module for Music {
         assemble::contribute(contributions);
         artwork::contribute(contributions);
         catch_up::contribute(contributions);
+        covers::contribute(contributions);
         events::contribute(contributions);
         index::contribute(contributions);
         ingest::contribute(contributions);
         library::contribute(contributions);
+        mounted::contribute(contributions);
         search::contribute(contributions);
         for def in authz::types() {
             contributions.add(def);
@@ -85,7 +91,11 @@ impl Module for Music {
         for tool in mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
         }
-        for route in http::routes().into_iter().chain(stream::routes()) {
+        for route in http::routes()
+            .into_iter()
+            .chain(stream::routes())
+            .chain(artwork_http::routes())
+        {
             contributions.add(route);
         }
         Ok(())

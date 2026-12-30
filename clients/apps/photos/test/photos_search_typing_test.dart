@@ -35,12 +35,15 @@ class _Wire extends http.BaseClient {
 
   static Uri _key(String text) => Uri(
     path: '/api/v1/search',
-    queryParameters: {'query': text, 'type': 'photos/asset', 'mode': 'lexical'},
+    queryParameters: {'query': text, 'type': 'photos/asset'},
   );
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final url = request.url;
+    if (url.path == photosStatusPath) {
+      return http.StreamedResponse(const Stream.empty(), 404);
+    }
     requests.add(url);
     final Future<http.Response> answer;
     if (url.path == '/api/v1/search') {

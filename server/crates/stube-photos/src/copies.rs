@@ -15,6 +15,22 @@ use uuid::Uuid;
 
 use crate::timeline::{Cache, ViewerRevisions};
 
+/// SQL: how much a view avoids showing the asset `$asset` when it lists one of several copies,
+/// the least first and then the oldest. A copy whose processing failed has no preview; one in a
+/// mounted folder is away when its disk is, and a link cannot open it.
+macro_rules! rank {
+    ($asset:literal) => {
+        concat!(
+            "(CASE WHEN ",
+            $asset,
+            ".state = 'failed' THEN 2 ELSE 0 END + CASE WHEN ",
+            $asset,
+            ".origin = 'external' THEN 1 ELSE 0 END)"
+        )
+    };
+}
+pub(crate) use rank;
+
 /// The listed ids of one caller, with the flags of each in parallel vectors, as queries
 /// bind them: `unnest($ids, $favourite, $archived, $hidden)`.
 #[derive(Debug, Default)]
@@ -43,20 +59,20 @@ impl Listed {
         self.others.get(&id).copied().unwrap_or(id)
     }
 
-    /// Of `members`, each with whether its processing failed, the ones an album lists: one
+    /// Of `members`, each with its [`rank!`], the ones an album lists: one
     /// per photo, chosen as [`resolve`] chooses, with the flags of all the caller's copies.
     /// Members the caller does not list, a photo they have hidden and a withheld clip are
     /// left out.
-    pub(crate) fn among(&self, members: impl IntoIterator<Item = (Uuid, bool)>) -> Listed {
-        let mut chosen: HashMap<usize, (bool, Uuid)> = HashMap::new();
-        for (id, failed) in members {
+    pub(crate) fn among(&self, members: impl IntoIterator<Item = (Uuid, i32)>) -> Listed {
+        let mut chosen: HashMap<usize, (i32, Uuid)> = HashMap::new();
+        for (id, rank) in members {
             let Some(&at) = self.index.get(&self.shown_of(id)) else {
                 continue;
             };
             if self.hidden[at] {
                 continue;
             }
-            let rank = (failed, id);
+            let rank = (rank, id);
             let best = chosen.entry(at).or_insert(rank);
             *best = (*best).min(rank);
         }
@@ -91,6 +107,7 @@ struct Row {
     space_id: Option<Uuid>,
     folder_path: String,
     has_etag: bool,
+    rank: i32,
 }
 
 /// Whether `clip` still holds the motion place of `still`: the rule of `pair_holds!`, over
@@ -113,7 +130,7 @@ struct Key<'a> {
 }
 
 /// Of the `visible` ids, the live ones a view lists: no clip its visible still withholds,
-/// and of identical copies only one, the oldest whose processing did not fail. A listed
+/// and of identical copies only one, the oldest with the lowest [`rank!`]. A listed
 /// asset has a flag when any of its copies has it.
 pub(crate) async fn resolve(
     tx: &mut HouseholdTx,
@@ -146,13 +163,15 @@ pub(crate) async fn resolve(
 
 /// What grouping reads of the live assets among `ids`.
 async fn read(tx: &mut HouseholdTx, ids: &[Uuid]) -> Result<Vec<Row>, Problem> {
-    sqlx::query_as(
+    sqlx::query_as(concat!(
         "SELECT a.id, a.content_blake3 AS hash, a.kind, a.state, a.motion_of, a.space_id, \
-           a.folder_path, a.file_etag IS NOT NULL AS has_etag \
-         FROM unnest($1::uuid[]) AS wanted(id) \
-         JOIN m_photos.assets a ON a.id = wanted.id \
-         WHERE a.trashed_at IS NULL",
-    )
+               a.folder_path, a.file_etag IS NOT NULL AS has_etag, ",
+        rank!("a"),
+        " AS rank \
+             FROM unnest($1::uuid[]) AS wanted(id) \
+             JOIN m_photos.assets a ON a.id = wanted.id \
+             WHERE a.trashed_at IS NULL"
+    ))
     .bind(ids)
     .fetch_all(tx.conn())
     .await
@@ -308,7 +327,7 @@ async fn checked(
 fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
     let pairs = Pairs::among(rows);
     // Per key: the rank and id of the shown copy, and the flags of all copies.
-    let mut groups: HashMap<Key<'_>, ((bool, Uuid), Flags)> = HashMap::new();
+    let mut groups: HashMap<Key<'_>, ((i32, Uuid), Flags)> = HashMap::new();
     let mut alone = Vec::new();
     for row in rows {
         if pairs.withheld.contains(&row.id) {
@@ -319,7 +338,7 @@ fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
             alone.push((row.id, own));
             continue;
         };
-        let rank = (row.state == "failed", row.id);
+        let rank = (row.rank, row.id);
         let (shown, all) = groups.entry(key).or_insert((rank, Flags::default()));
         *shown = (*shown).min(rank);
         all.favourite |= own.favourite;
@@ -417,7 +436,7 @@ mod tests {
             .unwrap();
             let rows: Vec<Row> = sqlx::query_as(
                 "SELECT id, content_blake3 AS hash, kind, state, motion_of, space_id, \
-                 folder_path, file_etag IS NOT NULL AS has_etag \
+                 folder_path, file_etag IS NOT NULL AS has_etag, 0 AS rank \
                  FROM m_photos.assets WHERE id IN ($1, $2) ORDER BY (id = $2)",
             )
             .bind(still)

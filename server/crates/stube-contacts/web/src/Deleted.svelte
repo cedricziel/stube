@@ -13,6 +13,7 @@
     type Book,
     type Key,
   } from "./api.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -22,6 +23,7 @@
     /** `problem` ended the access to all address books. */
     done: (restored?: Book, problem?: ProblemError) => void;
   } = $props();
+  const t = texts().deleted;
 
   let places = $state.raw<Book[]>();
   let restoring = $state<string>();
@@ -34,8 +36,7 @@
   /** What a person can do about a failure that did not end their access. */
   function refused(error: unknown, words: string) {
     if (ctx.signal.aborted) return;
-    if (signedOut(error))
-      failed = "You are signed out. Reload the page and sign in again.";
+    if (signedOut(error)) failed = t.signedOut;
     else if (error instanceof ProblemError && error.status === 403)
       done(undefined, error);
     else failed = words;
@@ -46,7 +47,7 @@
     try {
       places = await books(ctx, true);
     } catch (error) {
-      refused(error, "Could not load the deleted address books.");
+      refused(error, t.loadFailed);
     }
   }
 
@@ -66,12 +67,8 @@
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404) {
         await load();
-        failed ??= `“${name}” cannot be restored any more.`;
-      } else
-        refused(
-          error,
-          "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
-        );
+        failed ??= t.tooLate(name);
+      } else refused(error, t.unknown);
     } finally {
       restoring = undefined;
     }
@@ -81,15 +78,15 @@
 </script>
 
 <RestoreDialog
-  title="Deleted address books"
-  description="You can restore an address book for 30 days, with all its contacts. Only you see it."
+  title={t.title}
+  description={t.description}
   items={places}
   about={(book: Book) =>
     count(book, locale) +
     (book.restorable_until
-      ? `, until ${day.format(new Date(book.restorable_until))}`
+      ? t.until(day.format(new Date(book.restorable_until)))
       : "")}
-  none="You have no deleted address books."
+  none={t.none}
   {failed}
   {restoring}
   onrestore={(book: Book) => void restore(book)}

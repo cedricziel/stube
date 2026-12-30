@@ -1,15 +1,10 @@
-<script lang="ts" module>
-  const ROLES: Readonly<Record<string, string>> = {
-    viewer: "Can view",
-    editor: "Can edit",
-  };
-</script>
-
 <script lang="ts">
   import type { AccessGained, AccessKept } from "./sharing.ts";
+  import type { SharedCollection } from "./share-questions.ts";
   import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { tick, untrack } from "svelte";
   import Button from "./Button.svelte";
+  import { uiTexts } from "./texts/index.ts";
   import IconButton from "./IconButton.svelte";
   import Select from "./Select.svelte";
   import Spinner from "./Spinner.svelte";
@@ -28,18 +23,24 @@
     unshare,
   } from "./sharing.ts";
 
+  const texts = uiTexts();
+  const t = texts.share;
   let {
     ctx,
     object,
     formats,
-    roles = ROLES,
+    roles = { viewer: t.canView, editor: t.canEdit },
     links: withLinks = true,
+    people = true,
+    password: withPassword = false,
     everyone = false,
     changeRoles = false,
     onchange,
     heading = true,
-    confirmRemove,
-    confirmShare,
+    collection,
+    onasking,
+    confirmRemove: askRemove,
+    confirmShare: askShare,
   }: {
     ctx: ModuleContext;
     object: string;
@@ -52,6 +53,10 @@
     roles?: Readonly<Record<string, string>>;
     /** Whether the object can have view links; an album cannot. */
     links?: boolean;
+    /** Whether it can be shared with household members. A photo cannot: it takes links only. */
+    people?: boolean;
+    /** Offers a password, optional, for a new link. */
+    password?: boolean;
     /**
      * Shares with household members, as an album is: offers "Everyone in the household" after the
      * people, leaves guests out, and says that people who join later see it too.
@@ -69,6 +74,13 @@
     /** Shows the "Sharing" heading; a dialog that already has a title leaves it out. The section keeps its name. */
     heading?: boolean;
     /**
+     * Asks both questions below in the words for a collection, such as an address book. Nobody is
+     * chosen from the start then.
+     */
+    collection?: SharedCollection | undefined;
+    /** Tells whether a question is open, so that a dialog around the panel hides its own button. */
+    onasking?: ((open: boolean) => void) | undefined;
+    /**
      * The question asked before a share is removed, naming who loses it. Without one it is removed
      * at once.
      */
@@ -79,6 +91,15 @@
      */
     confirmShare?: ((gained: AccessGained) => string) | undefined;
   } = $props();
+  const confirmRemove = $derived(
+    askRemove ??
+      (collection &&
+        ((who: string, kept: AccessKept) => t.loses(who, kept, collection))),
+  );
+  const confirmShare = $derived(
+    askShare ??
+      (collection && ((gained: AccessGained) => t.gains(gained, collection))),
+  );
 
   type Asked =
     | { readonly about: "remove"; readonly id: string }
@@ -90,6 +111,9 @@
       };
   /** The one question that is open. What a yes does is kept here, whatever is chosen since. */
   let asking = $state.raw<Asked | null>(null);
+  $effect(() => {
+    onasking?.(asking !== null);
+  });
   let list: HTMLElement | undefined = $state();
   let picker: HTMLElement | undefined = $state();
 
@@ -118,13 +142,12 @@
     node.querySelector("button")?.focus();
   };
 
-  const EXPIRY_OPTIONS = [
-    { value: "1", label: "1 day" },
-    { value: "7", label: "7 days" },
-    { value: "30", label: "30 days" },
-  ];
+  const EXPIRY_OPTIONS = [1, 7, 30].map((days) => ({
+    value: String(days),
+    label: texts.links.days(days),
+  }));
   const DAY = 86_400_000;
-  const EVERYONE = "Everyone in the household";
+  const EVERYONE = t.everyone;
 
   interface Access {
     readonly canShare: boolean;
@@ -143,6 +166,37 @@
   /** The link just created; its URL is shown here once and never listed again. */
   let created = $state<{ id: string; url: string } | null>(null);
   let days = $state("7");
+  /** The password for the next link; empty makes one without. */
+  let secret = $state("");
+  /** A link the member made earlier: said for an object that takes links alone. */
+  const ownLink = $derived(
+    !people &&
+      !created &&
+      access !== null &&
+      access !== "failed" &&
+      access.links.some((link) => link.created_by === ctx.session.accountId),
+  );
+  /** An object that takes links alone shows one step at a time: the form, or what there is. */
+  let another = $state(false);
+  const formOpen = $derived(
+    people ||
+      another ||
+      (!created &&
+        access !== null &&
+        access !== "failed" &&
+        access.links.length === 0),
+  );
+  let linkPart: HTMLElement | undefined = $state();
+  /** Focus follows the step, as the button that was pressed has gone. */
+  async function focusStep(): Promise<void> {
+    await tick();
+    const step = formOpen
+      ? ".create input, .create button"
+      : ".created button, .another";
+    linkPart?.querySelector<HTMLElement>(step)?.focus();
+  }
+  // The server refuses a shorter one.
+  const tooShort = $derived(secret !== "" && Array.from(secret).length < 12);
   /** Everyone in the household, which also names the accounts among the shares. */
   let household = $state.raw<readonly Member[] | "failed">([]);
   /** Members other than the caller, to share with. */
@@ -183,7 +237,11 @@
   ]);
   /** The household is only ever picked on purpose: one click must not share with everyone. */
   const person = $derived(
-    choices.some((c) => c.value === picked) ? picked : candidates[0]?.id,
+    choices.some((c) => c.value === picked)
+      ? picked
+      : collection
+        ? undefined
+        : candidates[0]?.id,
   );
   let role = $state(untrack(() => Object.keys(roles)[0] ?? "viewer"));
   let sharing = $state(false);
@@ -233,18 +291,19 @@
       const canShare = await allowed(ctx.api, "share", object, signal);
       if (!canShare) return NONE;
       // The member list feeds the picker and names accounts; without it, links still work.
-      void listMembers(ctx.api, signal).then(
-        (all) => {
-          household = all;
-        },
-        (error: unknown) => {
-          if (signal.aborted) return;
-          console.error(error);
-          household = "failed";
-        },
-      );
+      if (people)
+        void listMembers(ctx.api, signal).then(
+          (all) => {
+            household = all;
+          },
+          (error: unknown) => {
+            if (signal.aborted) return;
+            console.error(error);
+            household = "failed";
+          },
+        );
       const [shares, links] = await Promise.all([
-        objectShares(ctx.api, object, signal).then(visible),
+        people ? objectShares(ctx.api, object, signal).then(visible) : [],
         withLinks ? objectLinks(ctx.api, object, signal) : [],
       ]);
       return { canShare, shares, links, names: await names(shares) };
@@ -264,16 +323,16 @@
   function failed(error: unknown, action: string): void {
     if (signal.aborted) return;
     console.error(error);
-    let reason = ".";
+    let reason: string | undefined;
     if (error instanceof ProblemError) {
       // The UI guidance asks for both; a detail that repeats the title is said once.
       const detail = error.detail?.trim();
       reason =
         detail === undefined || detail === "" || detail === error.title
-          ? `: ${error.title}`
-          : `: ${error.title} — ${detail}`;
+          ? error.title
+          : `${error.title} — ${detail}`;
     }
-    ctx.toast(`${action}${reason}`, { kind: "error" });
+    ctx.toast(t.failed(action, reason), { kind: "error" });
   }
 
   /** Says that somebody else was faster; the list is read again after it. */
@@ -320,15 +379,25 @@
     try {
       const expires = new Date(Date.now() + Number(days) * DAY).toISOString();
       // Files' links are view-only (files-sharing "Share links are view-only").
-      const link = await createLink(ctx.api, object, "viewer", expires, signal);
+      const link = await createLink(
+        ctx.api,
+        object,
+        "viewer",
+        expires,
+        signal,
+        secret || undefined,
+      );
+      secret = "";
       created = { id: link.id, url: link.url };
+      another = false;
     } catch (error) {
-      failed(error, "The link could not be created");
+      failed(error, texts.links.notCreated);
       return;
     } finally {
       busy = false;
     }
     await reload("share-links");
+    if (!people && !leave.signal.aborted) void focusStep();
     onchange?.();
   }
 
@@ -349,7 +418,7 @@
       if (changeable) role = roleIds[0] ?? role;
       onchange?.();
     } catch (error) {
-      failed(error, "The item could not be shared");
+      failed(error, t.notShared);
       if (leave.signal.aborted) onchange?.();
     } finally {
       sharing = false;
@@ -409,16 +478,10 @@
       const who =
         typeof access === "object" && access
           ? subjectOf(share, access.names)
-          : "Someone";
-      if (status === 404)
-        overtaken(
-          `${who}’s access was removed meanwhile, so it was not changed.`,
-        );
-      else if (status === 412)
-        overtaken(
-          `${who}’s access was changed meanwhile. Check it and choose again.`,
-        );
-      else failed(error, "The access could not be changed");
+          : t.someone;
+      if (status === 404) overtaken(t.removedMeanwhile(who));
+      else if (status === 412) overtaken(t.changedMeanwhile(who));
+      else failed(error, t.notChanged);
       // The answer may be lost and the change made: the list says which role holds.
       await reload("shares");
     } finally {
@@ -491,7 +554,7 @@
     } catch (error) {
       // Gone already, as when the person left it themselves: the list says the rest.
       if (!(error instanceof ProblemError && error.status === 404)) {
-        failed(error, "Access could not be removed");
+        failed(error, t.notRemoved);
         if (leave.signal.aborted) onchange?.();
         return;
       }
@@ -500,6 +563,7 @@
     }
     if (created?.id === id) created = null;
     await reload(kind);
+    if (!people && !leave.signal.aborted) void focusStep();
     onchange?.();
   }
 
@@ -521,24 +585,18 @@
     const name = share.subject
       ? (accounts.get(share.subject) ?? names.get(share.subject))
       : undefined;
-    if (share.audience === "everyone")
-      return `${name ?? "Household"}, everyone`;
+    if (share.audience === "everyone") return t.allOf(name);
     if (share.audience === "members")
-      return everyone ? EVERYONE : `${name ?? "Household"}, members`;
-    return name ?? "Someone";
+      return everyone ? EVERYONE : t.membersOf(name);
+    return name ?? t.someone;
   }
 
   async function copy(url: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(url);
-      ctx.toast("Link copied.");
+      ctx.toast(texts.links.copied);
     } catch {
-      ctx.toast(
-        "The link could not be copied. Select it and copy it yourself.",
-        {
-          kind: "error",
-        },
-      );
+      ctx.toast(texts.links.notCopied, { kind: "error" });
     }
   }
 </script>
@@ -551,7 +609,7 @@
         onkeydown={escapeBacksOut(asked)}
         onclick={() => void answered(asked)}
       >
-        Cancel
+        {t.cancel}
       </Button>
       <Button
         variant={asked.about === "remove" ? "danger" : "primary"}
@@ -564,22 +622,22 @@
   </div>
 {/snippet}
 
-<section class="sharing" aria-label="Sharing">
-  {#if heading}<h3>Sharing</h3>{/if}
+<section class="sharing" aria-label={t.label}>
+  {#if heading}<h3>{t.label}</h3>{/if}
   {#if access === null}
-    <Spinner label="Loading sharing" />
+    <Spinner label={t.loading} />
   {:else if access === "failed"}
-    <p class="note" data-ready>Sharing could not be loaded.</p>
+    <p class="note" data-ready>{t.unread}</p>
   {:else}
     <div data-ready>
       {#if !access.canShare}
         <p class="note">
-          Only people who can share this item see who has access.
+          {t.forbidden}
         </p>
       {:else}
         {#if everyone && access.shares.length === 0}
           <p class="note">
-            {withLinks ? "Only you" : "Not shared with anyone at home"}
+            {withLinks ? t.onlyYou : t.nobody}
           </p>
         {/if}
         {#if access.shares.length > 0}
@@ -596,7 +654,7 @@
                   {@render question(
                     asked,
                     confirmRemove(who, keptAfter(share)),
-                    "Stop sharing",
+                    t.stop,
                     () => {
                       asking = null;
                       void remove("shares", share.id);
@@ -614,7 +672,7 @@
                       role: asked.role,
                       raised: true,
                     }),
-                    "Give access",
+                    t.give,
                     () => {
                       void changeRole(share, asked.role);
                       void answered(asked);
@@ -627,7 +685,7 @@
                   <span class="who">{who}</span>
                   {#if editable}
                     <Select
-                      label={`Access for ${who}`}
+                      label={t.accessOf(who)}
                       hideLabel
                       options={roleOptions}
                       disabled={removing.has(share.id)}
@@ -642,13 +700,13 @@
                     <span class="meta">{roles[share.role] ?? share.role}</span>
                   {/if}
                   {#if everyone && isGuest(share.subject)}
-                    <span class="meta">Guest, can’t see this now</span>
+                    <span class="meta">{t.guest}</span>
                   {/if}
                   {#if more}
-                    <span class="meta">{more} through “{EVERYONE}”</span>
+                    <span class="meta">{t.through(more)}</span>
                   {/if}
                   <IconButton
-                    label={`Remove access for ${who}`}
+                    label={t.removeOf(who)}
                     icon="close"
                     size="sm"
                     disabled={removing.has(share.id) || wanted.has(share.id)}
@@ -663,106 +721,168 @@
             {/each}
           </ul>
         {/if}
-        {#if withLinks && access.links.length > 0}
-          <ul>
-            {#each access.links as link (link.id)}
-              <li>
-                <span class="who">
-                  {link.role === "uploader" ? "Upload request" : "View link"}
-                </span>
-                <span class="meta">
-                  {link.expires_at
-                    ? `Expires ${formats.date(link.expires_at)}`
-                    : "Never expires"}
-                </span>
-                <IconButton
-                  label="Revoke link"
-                  icon="close"
-                  size="sm"
-                  disabled={removing.has(link.id)}
-                  onclick={() => void remove("share-links", link.id)}
+        <div bind:this={linkPart}>
+          {#if ownLink}
+            <p class="note">
+              {texts.links.existing}
+            </p>
+          {/if}
+          {#if withLinks && access.links.length > 0}
+            <ul>
+              {#each access.links as link (link.id)}
+                <li>
+                  <span class="who">
+                    {link.role === "uploader"
+                      ? texts.links.upload
+                      : texts.links.view}
+                  </span>
+                  <span class="meta">
+                    {texts.links.until(
+                      link.expires_at
+                        ? formats.date(link.expires_at)
+                        : undefined,
+                      !people && link.has_password,
+                    )}
+                  </span>
+                  {#if people}
+                    <IconButton
+                      label={texts.links.revoke}
+                      icon="close"
+                      size="sm"
+                      disabled={removing.has(link.id)}
+                      onclick={() => void remove("share-links", link.id)}
+                    />
+                  {:else}
+                    <Button
+                      variant="quiet"
+                      loading={removing.has(link.id)}
+                      onclick={() => void remove("share-links", link.id)}
+                    >
+                      {texts.links.end}
+                    </Button>
+                  {/if}
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          {#if withLinks && created}
+            {@const url = created.url}
+            <div class="created">
+              <TextField
+                label={people ? texts.links.new : texts.links.link}
+                value={url}
+                readonly
+              />
+              <Button
+                variant={people || formOpen ? "secondary" : "primary"}
+                onclick={() => void copy(url)}
+              >
+                {texts.links.copy}
+              </Button>
+              <p class="note">{texts.links.once}</p>
+            </div>
+          {/if}
+          {#if !people}
+            <!-- Links only. -->
+          {:else if members === "failed"}
+            <p class="note">{t.membersUnread}</p>
+          {:else if asking?.about === "share" && confirmShare}
+            {@const asked = asking}
+            <div class="asking">
+              {@render question(
+                asked,
+                confirmShare({
+                  who:
+                    asked.subject === householdId
+                      ? EVERYONE
+                      : (accounts.get(asked.subject) ?? t.someone),
+                  household: asked.subject === householdId,
+                  guest: isGuest(asked.subject),
+                  role: asked.role,
+                  raised: false,
+                }),
+                t.share,
+                () => {
+                  void shareWith(asked.subject, asked.role);
+                  void answered(asked);
+                },
+              )}
+            </div>
+          {:else if choices.length > 0}
+            <div class="create" bind:this={picker}>
+              <Select
+                label={everyone ? t.with : t.person}
+                options={choices}
+                value={person}
+                placeholder={texts.share.choose}
+                onchange={(id: string) => {
+                  picked = id;
+                }}
+              />
+              {#if roleIds.length > 1}
+                <Select
+                  label={t.access}
+                  options={roleOptions}
+                  bind:value={role}
                 />
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        {#if withLinks && created}
-          {@const url = created.url}
-          <div class="created">
-            <TextField label="New link" value={url} readonly />
-            <Button onclick={() => void copy(url)}>Copy link</Button>
-            <p class="note">Copy it now: the link is shown only once.</p>
-          </div>
-        {/if}
-        {#if members === "failed"}
-          <p class="note">Household members could not be loaded.</p>
-        {:else if asking?.about === "share" && confirmShare}
-          {@const asked = asking}
-          <div class="asking">
-            {@render question(
-              asked,
-              confirmShare({
-                who:
-                  asked.subject === householdId
-                    ? EVERYONE
-                    : (accounts.get(asked.subject) ?? "Someone"),
-                household: asked.subject === householdId,
-                guest: isGuest(asked.subject),
-                role: asked.role,
-                raised: false,
-              }),
-              "Share",
-              () => {
-                void shareWith(asked.subject, asked.role);
-                void answered(asked);
-              },
-            )}
-          </div>
-        {:else if choices.length > 0}
-          <div class="create" bind:this={picker}>
-            <Select
-              label={everyone ? "Share with" : "Person"}
-              options={choices}
-              value={person}
-              onchange={(id: string) => {
-                picked = id;
-              }}
-            />
-            {#if roleIds.length > 1}
-              <Select label="Access" options={roleOptions} bind:value={role} />
-            {/if}
+              {/if}
+              <Button
+                loading={sharing}
+                disabled={person === undefined}
+                onclick={() => {
+                  if (!person) return;
+                  if (confirmShare)
+                    asking = { about: "share", subject: person, role };
+                  else void shareWith(person, role);
+                }}
+              >
+                {t.share}
+              </Button>
+            </div>
+          {/if}
+          {#if everyone && !asking}
+            <p class="note">
+              {t.everyoneNote}
+            </p>
+          {/if}
+          {#if withLinks && formOpen}
+            <div class="create">
+              {#if withPassword}
+                <TextField
+                  label={texts.links.password}
+                  type="password"
+                  autocomplete="new-password"
+                  description={texts.links.passwordRule}
+                  bind:value={secret}
+                />
+              {/if}
+              <Select
+                label={texts.links.lasts}
+                options={EXPIRY_OPTIONS}
+                bind:value={days}
+              />
+              <Button
+                variant={people ? "secondary" : "primary"}
+                loading={busy}
+                disabled={tooShort}
+                onclick={() => void create()}
+              >
+                {texts.links.create}
+              </Button>
+            </div>
+          {:else if withLinks}
             <Button
-              loading={sharing}
-              disabled={person === undefined}
+              variant="quiet"
+              class="another"
               onclick={() => {
-                if (!person) return;
-                if (confirmShare)
-                  asking = { about: "share", subject: person, role };
-                else void shareWith(person, role);
+                another = true;
+                void focusStep();
               }}
             >
-              Share
+              {texts.links.new}
             </Button>
-          </div>
-        {/if}
-        {#if everyone}
-          <p class="note">
-            “{EVERYONE}” also includes people who join later. Guests cannot see
-            it.
-          </p>
-        {/if}
-        {#if withLinks}
-          <div class="create">
-            <Select
-              label="Expires after"
-              options={EXPIRY_OPTIONS}
-              bind:value={days}
-            />
-            <Button loading={busy} onclick={() => void create()}>
-              Create link
-            </Button>
-          </div>
-        {/if}
+          {/if}
+        </div>
       {/if}
     </div>
   {/if}

@@ -99,8 +99,8 @@ export const en = {
       "It is no longer enabled for this household. The window closes when you use it.",
     stopped: "This app stopped working",
     unfit: "This app can't run in this version of Stube",
-    finishFirst:
-      "Finish what you are typing in this window, then open the link again.",
+    openAnyway: "Open anyway",
+    finishFirst: "Finish what you are typing in this window, then try again.",
     notHere: "This app is not available in this household.",
     notInBrowser: (app: string) => `${app} cannot be opened in the browser.`,
     noItem: "This item was not found.",
@@ -129,6 +129,14 @@ export const en = {
     question: (action: string) => `${action}?`,
     otherTabs:
       "Other Stube tabs in this browser will restart. Save any unsaved work in those tabs before continuing.",
+    unsaved: (count: number) =>
+      `Text in ${count === 1 ? "1 note" : `${String(count)} notes`} is only on this device. Signing out deletes it.`,
+    unsavedElsewhere: (count: number) =>
+      `${count === 1 ? "1 note is" : `${String(count)} notes are`} in another household. Switch there first to save the text.`,
+    saveFirst: "Save first",
+    signOutAndDelete: "Sign out and delete",
+    notDeleted:
+      "You are signed out, but the unsaved text could not be deleted. Clear this browser's data for this address.",
   },
   launcher: {
     field: "Search apps and household content",
@@ -151,6 +159,8 @@ export const en = {
     unavailable: "Search is unavailable.",
     noMatch: (words: string) => `No apps or results match “${words}”.`,
     end: "All results shown.",
+    photosReading:
+      "Your photos are still being read. Some may be missing here.",
     toMove: "to move",
     toOpen: "to open",
     toClose: "to close",

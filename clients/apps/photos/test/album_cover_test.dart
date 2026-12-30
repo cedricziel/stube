@@ -178,6 +178,8 @@ void main() {
     await settle(tester);
     await tap(tester, find.text('Albums'));
     if (server.role != 'owner') await tap(tester, find.text('Shared with me'));
+    await tester.ensureVisible(find.text('Hillside'));
+    await settle(tester);
     await tap(tester, find.text('Hillside'));
     await settle(
       tester,

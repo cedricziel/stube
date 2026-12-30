@@ -178,7 +178,7 @@ describe("Settings: set up this device", () => {
     const dialog = await start(userEvent.setup());
 
     expect(dialog.getByText(/Use Safari/)).toBeTruthy();
-    expect(dialog.getByText(/remove those accounts/)).toBeTruthy();
+    expect(dialog.getByText(/remove that account/)).toBeTruthy();
   });
 
   it("sets_up_an_android_phone", async () => {
@@ -197,6 +197,38 @@ describe("Settings: set up this device", () => {
     expect(bodies).toEqual([
       { name: "Android", apps: ["calendar", "contacts"] },
     ]);
+  });
+
+  it("says_that_a_left_out_app_leaves_an_apple_device", async () => {
+    const user = userEvent.setup();
+    connect({}, [password("ap-0", "iPhone")]);
+    const line = /leave out is removed/;
+    const dialog = await start(user);
+    // A device that was set up before gets every app again.
+    const choices = dialog.getAllByRole<HTMLInputElement>("checkbox");
+    expect(choices.map((c) => c.checked)).toEqual([true, true]);
+    expect(dialog.queryByText(line)).toBeNull();
+    await user.click(dialog.getByRole("checkbox", { name: "Contacts" }));
+    expect(dialog.getByText(line).textContent).toContain("from this device");
+    await user.click(dialog.getByRole("checkbox", { name: "Contacts" }));
+    expect(dialog.queryByText(line)).toBeNull();
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+
+    await user.click(
+      screen.getByRole("button", { name: "Set up another device" }),
+    );
+    const other = within(await screen.findByRole("dialog"));
+    await user.click(other.getByRole("checkbox", { name: "Contacts" }));
+    expect(other.getByText(line).textContent).toContain("On an iPhone");
+  });
+
+  it("an_android_phone_keeps_a_left_out_app", async () => {
+    on("Linux armv8l", 5, "Mozilla/5.0 (Linux; Android 16)");
+    const user = userEvent.setup();
+    connect();
+    const dialog = await start(user);
+    await user.click(dialog.getByRole("checkbox", { name: "Contacts" }));
+    expect(dialog.queryByText(/leave out is removed/)).toBeNull();
   });
 
   it("makes_one_link_until_the_person_comes_back", async () => {

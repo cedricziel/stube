@@ -680,9 +680,11 @@ class _TasksState extends State<_Tasks> {
     controls: true,
     actions: () => [
       if (idle) ...[
-        if (row is ShoppingItem)
-          action(checkWord(row), () => check(row))
-        else if (row is WeeklyChore)
+        if (row is ShoppingItem) ...[
+          // Its own app alone knows when it comes back.
+          if (row.repeatsOnPhone != true)
+            action(checkWord(row), () => check(row)),
+        ] else if (row is WeeklyChore)
           action(completeWord(row), () => complete(row)),
         if (corrections) ...[
           action(says.edit(), () => beginTask(row)),
@@ -721,6 +723,12 @@ class _TasksState extends State<_Tasks> {
       done: removed(says.deletedTask(name), says.undoDelete),
     );
   }
+
+  bool hasPhoneNotes(Object row) =>
+      (row is ShoppingItem
+          ? row.hasPhoneNotes
+          : (row as WeeklyChore).hasPhoneNotes) ==
+      true;
 
   /// Older servers cannot move a task, and send no kind.
   bool get canMove =>
@@ -772,6 +780,7 @@ class _TasksState extends State<_Tasks> {
           content: Text(
             [
               if (isOwn(to)) says.moveHides else if (mine) says.moveShows,
+              if (mine && !isOwn(to) && hasPhoneNotes(row)) says.moveNotes,
               if (becomesMine) says.becomesYours,
             ].join(' '),
           ),
@@ -881,6 +890,94 @@ class _TasksState extends State<_Tasks> {
         selected = list.id;
         return says.restored(list.name);
       },
+    );
+  }
+
+  /// What to call a deletion. Only clearing completed tasks removes several.
+  String deletionName(RecentDeletion row) => row.count == 1
+      ? row.names.firstOrNull ?? ''
+      : says.completedTasks(row.count);
+
+  /// Opens the page that connects a phone to the lists.
+  Future<void> connectPhone() async {
+    try {
+      await widget.ctx.openModule(
+        'system:settings',
+        path: '/app-passwords?connect=tasks',
+      );
+    } on UnsupportedError {
+      if (mounted) setState(() => notice = says.connectUnknown);
+    }
+  }
+
+  /// Offers what was deleted from the open list, also on a phone.
+  Future<void> restoreRecent() async {
+    final list = selected;
+    if (list == null) return;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    final List<RecentDeletion> found;
+    try {
+      found = await TasksApi(widget.api)
+          .listTaskDeletionsAll(id: list)
+          .toList();
+    } catch (e) {
+      if (!mounted) return;
+      if (deny(e)) {
+        setState(() => busy = false);
+        return;
+      }
+      busy = false;
+      // The list is gone, which the refresh says, or the server is older.
+      final unknown = e is StubeProblem && const {404, 405}.contains(e.status);
+      await refresh(
+        message: unknown ? says.recentUnknown : says.recentNotLoaded,
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() => busy = false);
+    if (refreshAgain) await refresh();
+    if (!mounted || selected != list) return;
+    final row = await showStubeChoiceSheet<RecentDeletion, RecentDeletion>(
+      context: context,
+      title: says.recentlyDeleted,
+      choices: found,
+      labelOf: deletionName,
+      emptyMessage: says.nothingDeleted,
+      row: (context, row) => _ActionTile(
+        title: Text(deletionName(row)),
+        subtitle: inDeviceLocale(
+          Builder(
+            builder: (context) => Text(
+              says.recentUntil(
+                row.count == 1 ? const [] : row.names,
+                row.count,
+                MaterialLocalizations.of(context)
+                    .formatShortDate(row.restorableUntil.toLocal()),
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, row),
+            child: Text(
+              says.restore(),
+              semanticsLabel: says.restore(deletionName(row)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (row == null || !mounted || selected != list) return;
+    write(
+      'deletions/${row.id}/restore',
+      null,
+      gone: says.notRestorable(deletionName(row)),
+      done: (_) => says.recentRestored(deletionName(row)),
     );
   }
 
@@ -1216,9 +1313,14 @@ class _TasksState extends State<_Tasks> {
             item,
             _ActionTile(
               title: Text(item.label),
+              subtitle: item.repeatsOnPhone == true
+                  ? Text(says.onPhone(done: item.checked))
+                  : null,
               actions: [
                 TextButton(
-                  onPressed: idle ? () => check(item) : null,
+                  onPressed: idle && item.repeatsOnPhone != true
+                      ? () => check(item)
+                      : null,
                   child: Text(checkWord(item)),
                 ),
                 if (corrections) more(item, item.label),
@@ -1284,12 +1386,15 @@ class _TasksState extends State<_Tasks> {
           audience(tokens),
         if (items != null && editing != null) ...[
           if (changed != null) conflictNote(),
-          TextField(
-            controller: listName,
-            enabled: enabled,
-            autofocus: true,
-            decoration: InputDecoration(labelText: says.listNameLabel),
-            onSubmitted: enabled ? (_) => saveName() : null,
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: tokens.space2),
+            child: TextField(
+              controller: listName,
+              enabled: enabled,
+              autofocus: true,
+              decoration: InputDecoration(labelText: says.listNameLabel),
+              onSubmitted: enabled ? (_) => saveName() : null,
+            ),
           ),
           if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
           Wrap(
@@ -1447,6 +1552,21 @@ class _TasksState extends State<_Tasks> {
             for (final item in items)
               if (completed(item)) itemTile(item),
           ],
+          if (corrections)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: TextButton(
+                onPressed: idle ? () => unawaited(restoreRecent()) : null,
+                child: Text(says.recentlyDeleted),
+              ),
+            ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: idle ? () => unawaited(connectPhone()) : null,
+              child: Text(says.connectPhone),
+            ),
+          ),
         ],
       ],
     );

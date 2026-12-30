@@ -10,6 +10,9 @@ use crate::intelligence::Wants;
 /// The household key that lets photos be searched for faces.
 const FACE_RECOGNITION: &str = "face_recognition";
 
+/// The household key that lets photos be found by what they show.
+const SEMANTIC_SEARCH: &str = "semantic_search";
+
 /// The settings schema Photos contributes. Unknown keys are refused, so that nobody turns on
 /// something this version does not have.
 #[must_use]
@@ -20,7 +23,8 @@ pub fn schema() -> SettingsSchema {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-                FACE_RECOGNITION: {"type": "boolean", "default": false}
+                FACE_RECOGNITION: {"type": "boolean", "default": false},
+                SEMANTIC_SEARCH: {"type": "boolean", "default": true}
             }
         }),
         none,
@@ -31,15 +35,14 @@ pub fn schema() -> SettingsSchema {
 ///
 /// # Errors
 ///
-/// The settings service's failure: without the setting nobody may look for faces.
+/// The settings service's failure: without the settings nobody may look into photos.
 pub(crate) async fn wants(ctx: &ModuleCtx, scope: &TxScope) -> Result<Wants, Problem> {
     let effective = ctx.settings(scope).await?;
+    // The service fills in the defaults, so a missing value is a fault and allows nothing.
+    let is_on = |key| effective.household.get(key) == Some(&json!(true));
     Ok(Wants {
-        faces: effective
-            .household
-            .get(FACE_RECOGNITION)
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false),
+        embedding: is_on(SEMANTIC_SEARCH),
+        faces: is_on(FACE_RECOGNITION),
     })
 }
 
@@ -54,30 +57,25 @@ mod tests {
 
     #[test]
     fn faces_default_off() {
-        assert_eq!(
-            compiled().household().merged(None),
-            json!({"face_recognition": false})
-        );
+        let settings = compiled().household().merged(None);
+        assert_eq!(settings["face_recognition"], json!(false));
     }
 
     #[test]
-    fn only_the_known_switch_is_accepted() {
+    fn semantic_search_default_on() {
+        let settings = compiled().household().merged(None);
+        assert_eq!(settings["semantic_search"], json!(true));
+    }
+
+    #[test]
+    fn only_the_known_switches_are_accepted() {
         let compiled = compiled();
         let household = compiled.household();
 
-        assert_eq!(
-            household.validate(&json!({"face_recognition": true})),
-            Ok(())
-        );
-        assert!(
-            household
-                .validate(&json!({"face_recognition": "yes"}))
-                .is_err()
-        );
-        assert!(
-            household
-                .validate(&json!({"semantic_search": true}))
-                .is_err()
-        );
+        for known in ["face_recognition", "semantic_search"] {
+            assert_eq!(household.validate(&json!({known: true})), Ok(()));
+            assert!(household.validate(&json!({known: "yes"})).is_err());
+        }
+        assert!(household.validate(&json!({"unknown": true})).is_err());
     }
 }

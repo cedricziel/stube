@@ -252,13 +252,71 @@ void main() {
     expect(page.hits.single.assetId, _uuid);
   });
 
-  test('search_sends_lexical_mode_and_trimmed_query_only', () async {
+  test('asks_for_the_servers_default_mode', () async {
     await client().search(query: '  sunset  ');
 
     expect(seen.single.url.queryParameters, {
       'query': 'sunset',
       'type': 'photos/asset',
-      'mode': 'lexical',
+    });
+  });
+
+  group('still_reading', () {
+    Map<String, Object?> status(Object? intelligence) => {
+      'intelligence': intelligence,
+    };
+
+    test('still_reading_is_what_the_server_says', () async {
+      for (final (body, expected) in [
+        (status(null), false),
+        (
+          status({
+            'semantic': {'enabled': true, 'reading': true},
+          }),
+          true,
+        ),
+        (
+          status({
+            'semantic': {'enabled': true, 'reading': false},
+          }),
+          false,
+        ),
+      ]) {
+        answer = (_) async => _json(body);
+        expect(await client().stillReading(), expected);
+      }
+      expect(seen.first.url.path, '/api/photos/v1/status');
+      expect(seen.first.headers['authorization'], 'Bearer active-token');
+    });
+
+    test('still_reading_is_false_on_a_server_without_the_route', () async {
+      answer = (_) async => _problemResponse(404, _urn('not-found'));
+      expect(await client().stillReading(), isFalse);
+    });
+
+    test('still_reading_fails_for_any_other_refusal', () async {
+      answer = (_) async => _problemResponse(503, _urn('unavailable'));
+      await expectLater(
+        client().stillReading(),
+        throwsA(isA<PhotosSearchFailure>()),
+      );
+    });
+
+    test('still_reading_drops_a_stale_answer', () async {
+      final gate = Completer<http.Response>();
+      answer = (_) => gate.future;
+      final asked = client().stillReading();
+      generation++;
+      gate.complete(_json(status(null)));
+      await expectLater(asked, throwsA(isA<PhotosSearchStale>()));
+    });
+
+    test('still_reading_sends_nothing_without_an_account', () async {
+      await expectLater(
+        client(unbound: true).stillReading(),
+        throwsA(isA<PhotosSearchUnavailable>()),
+      );
+      expect(seen, isEmpty);
     });
   });
 
@@ -349,7 +407,6 @@ void main() {
       expect(seen.single.url.queryParameters, {
         'query': 'urlaub',
         'type': 'photos/album',
-        'mode': 'lexical',
         'limit': '50',
       });
       expect(seen.single.headers['authorization'], 'Bearer active-token');

@@ -30,19 +30,29 @@ pub struct ReindexRun {
 pub(crate) const RUN_JOB: &str = "core.search-run";
 /// The same job for a run that the core started. Older servers used it for every run.
 pub(crate) const REINDEX_JOB: &str = "core.search-reindex";
+/// The queue of both, which runs one household after the other.
+pub(crate) const REBUILD_QUEUE: &str = "search-rebuild";
 const REINDEX_COMPLETED: &str = "dev.stube.core.reindex.completed";
 const REINDEX_IN_PROGRESS: &str = "reindex-in-progress";
 const MAX_ATTEMPTS: u32 = 10;
 
-/// Registers the two reindex jobs and the completion event.
-pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
+/// The two reindex jobs. They have a queue of their own, because a run takes minutes and
+/// would keep a place from the jobs that follow what people do.
+fn kinds(handle: &ApiHandle) -> [JobKind; 2] {
     let job = |kind| {
         JobKind::new(kind, Arc::new(ReindexJob(handle.clone())))
+            .queue(REBUILD_QUEUE)
             .lease(Duration::from_secs(300))
             .max_attempts(MAX_ATTEMPTS)
     };
-    contributions.add(job(RUN_JOB).household_visible());
-    contributions.add(job(REINDEX_JOB));
+    [job(RUN_JOB).household_visible(), job(REINDEX_JOB)]
+}
+
+/// Registers the two reindex jobs and the completion event.
+pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
+    for kind in kinds(handle) {
+        contributions.add(kind);
+    }
     contributions
         .add(stube_sdk::events::EventType::new(REINDEX_COMPLETED).client_visible("manage"));
 }
@@ -621,6 +631,8 @@ fn reindex_write_problem(error: &sqlx::Error) -> Problem {
 
 #[cfg(test)]
 mod tests {
+    mod queues;
+
     use std::sync::{Arc, Mutex, RwLock};
 
     use stube_db::households::Households;
@@ -644,6 +656,8 @@ mod tests {
     use crate::{ApiHandle, SearchConfig, SearchService};
 
     const MODULE: &str = "notes";
+    /// A job of the queue that most jobs share.
+    const OTHER_JOB: &str = "core.other";
     const REINDEX_JOB: &str = "core.search-reindex";
     const RUN_JOB: &str = "core.search-run";
     const REINDEX_IN_PROGRESS: &str = "reindex-in-progress";
@@ -755,11 +769,12 @@ mod tests {
         service: Arc<SearchService>,
         handle: ApiHandle,
         enabled: Arc<crate::testing::EnabledModules>,
+        kinds: Arc<KindRegistry>,
     }
 
     impl Fixture {
         async fn new() -> Self {
-            let db = TestDb::with_max_connections(5).await.unwrap();
+            let db = TestDb::with_max_connections(10).await.unwrap();
             migrate(
                 db.db(),
                 &[
@@ -795,20 +810,16 @@ mod tests {
             let handle = ApiHandle::default();
             let enabled = Arc::new(crate::testing::EnabledModules::for_sources(&contributions));
             let mut kinds = KindRegistry::from_contributions(&contributions, |_| true);
-            kinds.register(
-                stube_sdk::CORE_ID,
-                JobKind::new(crate::index::SEARCH_INDEX_JOB, Arc::new(Noop)),
-            );
-            for kind in [REINDEX_JOB, RUN_JOB] {
-                kinds.register(
-                    stube_sdk::CORE_ID,
-                    JobKind::new(kind, Arc::new(super::ReindexJob(handle.clone()))),
-                );
+            kinds.register(stube_sdk::CORE_ID, crate::index::drain_kind(&handle));
+            kinds.register(stube_sdk::CORE_ID, JobKind::new(OTHER_JOB, Arc::new(Noop)));
+            for kind in super::kinds(&handle) {
+                kinds.register(stube_sdk::CORE_ID, kind);
             }
+            let kinds = Arc::new(kinds);
             let service = Arc::new(
                 SearchService::new(
                     db.db().clone(),
-                    Arc::new(kinds),
+                    Arc::clone(&kinds),
                     &contributions,
                     &SharedMetrics::default(),
                     &SearchConfig::default(),
@@ -828,6 +839,7 @@ mod tests {
                 service,
                 handle,
                 enabled,
+                kinds,
             }
         }
 

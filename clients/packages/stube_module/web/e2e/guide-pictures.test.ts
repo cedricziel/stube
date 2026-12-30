@@ -1,12 +1,13 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
-import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
+import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
 import { noteStore } from "./note-store.ts";
-import { LETTER } from "./pdf-files.ts";
+import { BILL, LETTER } from "./pdf-files.ts";
 
 /**
  * Walks to every screen the Files, Photos and Tasks guides show, so a control a guide names cannot
@@ -141,6 +142,7 @@ const MOUNT = {
   problem: null,
   entries: 1204,
   last_scan: { skipped_symlinks: 3, skipped_special: 0, skipped_other_filesystems: 0, skipped_invalid_names: 0, skipped_too_deep: 0 },
+  background_reading: true,
 };
 const MOUNTS = [
   MOUNT,
@@ -233,6 +235,16 @@ const tasksApp = moduleHost("tasks");
 const tasks: Api = ({ path }) => {
   const { pathname, searchParams } = new URL(path, "http://stube.test");
   if (searchParams.has("deleted")) return page_([]);
+  if (pathname.endsWith("/deletions"))
+    return page_([
+      { id: "2", names: ["Book the campsite"], count: 1, restorable_until: "2027-01-29T10:00:00Z" },
+      {
+        id: "1",
+        names: ["Buy tent pegs", "Renew the passport", "Fix the bike"],
+        count: 4,
+        restorable_until: "2027-01-24T10:00:00Z",
+      },
+    ]);
   if (pathname.endsWith("/lists"))
     return page_([
       { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
@@ -342,6 +354,41 @@ describe("the screens the guides show", () => {
     await save(page, "files/open-photo.png");
   });
 
+  /** The page a guest gets for a view link to `shared`; only the redemption is made up. */
+  const openLink = async (shared: typeof TRIP, size: typeof WIDE): Promise<Page> => {
+    const page = await browser.newPage({ viewport: size, timezoneId: "Europe/Berlin" });
+    await page.route("**/s/", (route) =>
+      route.fulfill({ contentType: "text/html", body: readFileSync(join(SHELL_DIST, "share.html"), "utf8") }),
+    );
+    await page.route("**/api/v1/share-links/redeem", (route) =>
+      route.fulfill({ json: { access_token: "synthetic", expires_in: 900, object: shared.id, role: "viewer" } }),
+    );
+    const bundle = JSON.parse(readFileSync(join(FILES_DIST, "stube-bundle.json"), "utf8")) as { entry: string; css: string[] };
+    const at = (file: string): string => `/ui/modules/files/${file}`;
+    await page.route("**/ui/link-entry/files", (route) =>
+      route.fulfill({
+        json: {
+          build: "0.1.0",
+          bundle: { ...bundle, entry: at(bundle.entry), css: bundle.css.map(at), runtime: "shared", backgrounds: [] },
+        },
+      }),
+    );
+    await page.goto(`${backend.origin}/s/#synthetic`);
+    return page;
+  };
+
+  it("files-previews.md: an iPhone photo behind a view link", async () => {
+    const photo = PICTURES.find((picture) => picture.name === "IMG_4012.HEIC")!;
+    const phone = await openLink(photo, PHONE);
+    await phone.getByRole("img", { name: photo.name }).waitFor();
+    await save(phone, "files/shared-photo-phone.png");
+
+    const desktop = await openLink(TRIP, { ...WIDE, height: 480 });
+    await option(desktop, photo.name).dblclick();
+    await desktop.getByRole("img", { name: photo.name }).waitFor();
+    await save(desktop, "files/shared-photo.png");
+  });
+
   it("files-previews.md: a PDF to read", async () => {
     const page = await open([TRIP.name], { height: 480 });
     await option(page, TICKETS.name).click();
@@ -420,10 +467,22 @@ describe("the screens the guides show", () => {
   };
 
   it("files-mounts.md: the Mounts page", async () => {
-    const { page, close } = await mounts({ ...WIDE, height: 624 });
+    const { page, close } = await mounts({ ...WIDE, height: 730 });
     try {
       await page.getByRole("button", { name: "Check again: Old scans" }).waitFor();
       await save(page, "files/mounts.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("files-mounts.md: the question before detaching on a phone", async () => {
+    const { page, close } = await mounts({ width: 390, height: 640 });
+    try {
+      await page.getByRole("button", { name: "Detach: Media" }).click();
+      const dialog = page.getByRole("dialog", { name: "Detach Media?" });
+      await dialog.getByText("The files on the disk stay as they are.").waitFor();
+      await save(page, "files/mount-detach-phone.png");
     } finally {
       await close();
     }
@@ -437,6 +496,20 @@ describe("the screens the guides show", () => {
       await dialog.getByRole("button", { name: "Family" }).click();
       await dialog.getByText("Everyone who can open Family sees these files.").waitFor();
       await save(page, "files/mount-attach-phone.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("files-mounts.md: how far Photos is with mounted folders", async () => {
+    const mounted = { total: 1204, waiting: 1084, waits_for_room: false };
+    const reading: Api = (call) =>
+      call.path.endsWith("/photos/v1/status") ? { body: { intelligence: null, mounted } } : library(call);
+    const { page, close } = await openModule(photosApp.page, reading, WIDE);
+    try {
+      await page.getByText("Photos has read 120 of 1,204 photos").waitFor();
+      await page.getByRole("listbox", { name: "Photo timeline" }).locator("img").nth(8).waitFor();
+      await save(page, "files/mount-photos-progress.png");
     } finally {
       await close();
     }
@@ -493,6 +566,48 @@ describe("the screens the guides show", () => {
     await save(page, "files/paperwork-list-phone.png");
   });
 
+  /** Files with three letters that nobody described yet. */
+  const openUndescribed = async (size: Partial<typeof WIDE>): Promise<Page> => {
+    const page = await open([], size);
+    const none = { supplier: null, document_date: null, amount_minor: null, currency: null };
+    const letters = ["Scan 14.pdf", "Scan 15.pdf", "School letter.pdf"].map((name, n) => ({
+      ...node(910 + n, name, "application/pdf", 1024, "2026-12-01T10:00:00Z"),
+      paperwork: none,
+    }));
+    const facets = [{ key: "paperwork_details", values: [{ value: "none", count: letters.length }] }];
+    await page.route("**/api/v1/search?*", (route) =>
+      route.fulfill({ json: { items: letters.map(({ id }) => ({ id })), facets, facets_exact: true, next_cursor: null } }),
+    );
+    await page.route("**/api/files/v1/nodes/stat", (route) => route.fulfill({ json: { items: letters, not_found: [] } }));
+    const suggested = { supplier: "Example Power Ltd", document_date: "2026-12-03", amount_minor: 9310, currency: "EUR" };
+    await page.route("**/nodes/*/paperwork", (route) =>
+      route.fulfill({ json: { paperwork: none, etag: '"1"', can_edit: true, suggested } }),
+    );
+    await page.route(`**/files/${uuid(910)}/content*`, (route) =>
+      route.fulfill({ contentType: "application/pdf", body: Buffer.from(BILL) }),
+    );
+    return page;
+  };
+
+  it("paper-letters.md: the letters without details", async () => {
+    const page = await openUndescribed({ width: 1100, height: 440 });
+    await page.getByRole("button", { name: "Paperwork", exact: true }).click();
+    await page.getByRole("checkbox", { name: "Without details" }).click();
+    await page.getByRole("button", { name: "Add details to Scan 14.pdf" }).waitFor();
+    await save(page, "files/paperwork-without-details.png");
+  });
+
+  it("paper-letters.md: details of a letter on a phone", async () => {
+    const page = await openUndescribed({ ...PHONE, height: 844 });
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Paperwork", exact: true }).click();
+    await page.getByRole("button", { name: "Add details to Scan 14.pdf" }).filter({ visible: true }).click();
+    await page.getByRole("button", { name: "Show the letter" }).click();
+    await page.getByText(/^Page 1 of/).waitFor();
+    await page.locator(".sheet canvas").first().waitFor();
+    await save(page, "files/paperwork-details-phone.png");
+  });
+
   it("offline-directions.md: the note editor", async () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
@@ -505,7 +620,7 @@ describe("the screens the guides show", () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Details");
-    await page.getByRole("button", { name: /^Restore/ }).first().scrollIntoViewIfNeeded();
+    await page.getByRole("button", { name: /^Show/ }).first().scrollIntoViewIfNeeded();
     await save(page, "files/versions.png");
   });
 
@@ -574,6 +689,18 @@ describe("the screens the guides show", () => {
       await page.getByRole("menuitem", { name: "Private" }).click();
       await page.getByRole("dialog").getByText("Only you will see it.").waitFor();
       await save(page, "tasks/move.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("household-tasks.md: what was deleted from a list", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
+    try {
+      await page.getByRole("button", { name: "Summer trip" }).click();
+      await page.getByRole("button", { name: "Recently deleted" }).click();
+      await page.getByRole("button", { name: "Restore 4 completed tasks" }).waitFor();
+      await save(page, "tasks/recently-deleted.png");
     } finally {
       await close();
     }

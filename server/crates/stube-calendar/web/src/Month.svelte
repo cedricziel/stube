@@ -1,7 +1,8 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import { tick } from "svelte";
-  import { colours, type Calendar } from "./api.ts";
+  import { colours, isPrivate, type Calendar } from "./api.ts";
+  import { birthdayWords } from "./birthdays.ts";
   import { keyOf } from "./item-actions.ts";
   import {
     addDays,
@@ -11,6 +12,7 @@
     type Occurrence,
     weeks,
   } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   /** So many calendars of a day have a dot. A cell of the smallest phone holds no more. */
   const DOTS = 3;
@@ -134,10 +136,16 @@
                     class:all-day={event.all_day}
                     style={colours(place)}
                   >
-                    {#if place?.kind === "private"}
+                    {#if event.birthday}
+                      <Icon name="birthday" size="sm" />
+                    {:else if isPrivate(place)}
                       <Icon name="lock" size="sm" />
                     {/if}
-                    {event.title || "Untitled"}
+                    {event.title || texts().untitled}
+                    <!-- The cake says it to those who see it. -->
+                    {#if event.birthday}
+                      <span class="said">{birthdayWords(event)}</span>
+                    {/if}
                   </span>
                 {/each}
                 {#if found.length > 3}<span>+{found.length - 2}</span>{/if}
@@ -160,6 +168,14 @@
 </table>
 
 <style>
+  .titles .said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+  }
   table {
     width: 100%;
     table-layout: fixed;

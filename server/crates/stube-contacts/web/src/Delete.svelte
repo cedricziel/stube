@@ -3,28 +3,32 @@
   import {
     at,
     clientOf,
+    isMine,
     once,
     within,
+    type Book,
     type Card,
     type Key,
     type Outcome,
   } from "./api.ts";
   import Confirm from "./Confirm.svelte";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
     card,
-    own,
+    book,
     busy = $bindable(),
     done,
   }: {
     ctx: ModuleContext;
     card: Card;
-    /** Only this person sees it. */
-    own: boolean;
+    /** The address book that it is in. */
+    book: Book | undefined;
     busy: boolean;
     done: (outcome: Outcome) => void;
   } = $props();
+  const t = texts().deleteContact;
 </script>
 
 <Confirm
@@ -36,17 +40,15 @@
     });
     return undefined;
   }}
-  title={`Delete “${card.contact.name}”?`}
-  description={own
-    ? "This deletes your contact in Stube and on your phones. Only you see it."
-    : "This deletes the contact for everyone in the household and on their phones."}
-  action="Delete contact"
+  title={t.title(card.contact.name)}
+  description={book && isMine(book)
+    ? t.you
+    : book?.seen_by === "people"
+      ? t.people
+      : t.household}
+  action={t.action}
   danger
-  lost={{
-    out: "You are signed out, so nothing can be deleted here. Reload the page and sign in again.",
-    unknown:
-      "The server did not answer, so it is not known whether it was deleted. Try again: it is deleted only once.",
-  }}
+  lost={t.lost}
   bind:busy
   {done}
 />

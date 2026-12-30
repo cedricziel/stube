@@ -1,0 +1,33 @@
+import { albumPhotosDeFormal } from "./album-photos-de.ts";
+import { albumPageDeFormal } from "./album-de.ts";
+import { albumsDeFormal } from "./albums-de.ts";
+import { de } from "./de.ts";
+import type { PhotosTexts } from "./index.ts";
+
+/** German with "Sie": only the texts that address the person differ. */
+export const deFormal: PhotosTexts = {
+  ...de,
+  albums: albumsDeFormal,
+  albumPhotos: albumPhotosDeFormal,
+  albumPage: albumPageDeFormal,
+  lazy: {
+    ...de.lazy,
+    failed: "Dieser Teil konnte nicht geladen werden. Laden Sie die Seite neu und versuchen Sie es noch einmal.",
+    uploadsFailed:
+      "Dieser Teil konnte nicht geladen werden, und Ihre Dateien sind noch nicht hochgeladen. Laden Sie die Seite neu und fügen Sie sie dann noch einmal hinzu.",
+  },
+  timeline: {
+    ...de.timeline,
+    importFailed: "Der Import konnte nicht geöffnet werden. Versuchen Sie es noch einmal.",
+  },
+  selection: { ...de.selection, addCap: (cap) => `Wählen Sie höchstens ${String(cap)} Fotos auf einmal aus` },
+  download: { ...de.download, notStarted: "Nicht gestartet? Versuchen Sie es noch einmal" },
+  viewer: { ...de.viewer, originalFailed: "Das Original lässt sich nicht anzeigen; Sie sehen die Vorschau" },
+  empty: {
+    ...de.empty,
+    favourites: (kind) => ({
+      ...de.empty.favourites(kind),
+      description: `Markieren Sie ein ${kind === "video" ? "Video" : "Foto"} als Favorit, dann erscheint es hier.`,
+    }),
+  },
+};

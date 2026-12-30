@@ -823,6 +823,44 @@ async fn the_place_after_a_child_the_caller_may_not_view_is_not_told() {
 }
 
 #[tokio::test]
+async fn a_hidden_name_is_answered_like_one_that_is_not_there() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let mut tx = begin(db.db(), h).await;
+    linked_file(&mut tx, &alice, space, root, "Seen.md").await;
+    // Without its link to the folder nobody may view it.
+    common::file(&mut tx, space, root, "Hidden.md").await;
+    tx.commit().await.unwrap();
+    let app = app(&db, ctx, alice, "alice");
+    let ask = async |name: &str| {
+        let path = format!("/api/files/v1/folders/{root}/children?name={name}");
+        let (status, mut body) = call(app.clone(), Method::GET, &path, "alice", None, None).await;
+        // The state is sealed anew for every answer, so no two are equal.
+        let state = body.as_object_mut().and_then(|body| body.remove("state"));
+        (status, body, state.is_some_and(|state| state.is_string()))
+    };
+
+    let (status, seen, _) = ask("Seen.md").await;
+    assert_eq!(
+        (status, &seen["items"][0]["name"]),
+        (StatusCode::OK, &json!("Seen.md"))
+    );
+    let missing = ask("Missing.md").await;
+    assert_eq!(
+        missing,
+        (
+            StatusCode::OK,
+            json!({ "items": [], "next_cursor": null }),
+            true
+        )
+    );
+    assert_eq!(ask("Hidden.md").await, missing);
+}
+
+#[tokio::test]
 async fn a_placed_request_takes_at_most_a_hundred_ids() {
     let db = migrated().await;
     let h = household(db.db(), "A").await;

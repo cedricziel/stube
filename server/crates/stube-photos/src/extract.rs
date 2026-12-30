@@ -14,6 +14,9 @@ use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
 use time::{PrimitiveDateTime, UtcOffset};
 use uuid::Uuid;
 
+use crate::derive::DerivePayload;
+use crate::mounted::Lease;
+
 const EXTRACT_KIND: &str = "photos.extract";
 pub(crate) const HEADER_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const HEADER_LIMIT: usize = crate::meta::HEADER_BYTES;
@@ -48,7 +51,7 @@ pub(crate) use effective_sidecar;
 type SidecarIdentity = (Uuid, i64);
 
 /// The effective sidecar of an asset as one extraction saw it.
-struct SidecarRead {
+pub(crate) struct SidecarRead {
     /// What the XMP held; `None` when there is no sidecar or it does not parse.
     metadata: Option<stube_xmp::Metadata>,
     /// Which sidecar it was, even when it does not parse; `None` when none is paired.
@@ -74,12 +77,24 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
     );
 }
 
+/// Queues the extraction of an asset, or wakes the run that reads mounted folders.
 pub(crate) async fn enqueue_extract(
     ctx: &ModuleCtx,
     tx: &mut stube_sdk::HouseholdTx,
     asset: Uuid,
     content_version: i64,
 ) -> Result<(), ErrorCode> {
+    let mounted: Option<bool> = sqlx::query_scalar(
+        "SELECT origin = 'external' FROM m_photos.assets WHERE household_id = $1 AND id = $2",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| error_code("photos-storage"))?;
+    if mounted == Some(true) {
+        return crate::mounted::enqueue(ctx, tx).await;
+    }
     let request = EnqueueRequest::typed(&ExtractPayload {
         asset,
         content_version,
@@ -125,7 +140,7 @@ impl JobHandler for ExtractJob {
             };
             match extract(
                 ctx,
-                &job,
+                Lease::own(&job),
                 scope,
                 payload.asset,
                 payload.content_version,
@@ -133,7 +148,7 @@ impl JobHandler for ExtractJob {
             )
             .await
             {
-                Ok(()) => JobOutcome::Done,
+                Ok(_) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
         })
@@ -154,37 +169,40 @@ struct AssetRow {
 /// still pending at this content version, the attempt enqueues a fresh extraction itself,
 /// because not every change of the pairing enqueues one. `sidecar_read` stands in for the
 /// sidecar the attempt read, so tests can run the write with an observation that has
-/// since gone stale.
+/// since gone stale. Returns what is to be derived, which a mounted photo has no job for.
 #[expect(
     clippy::too_many_lines,
     reason = "Keep the extraction's read, metadata write, events, and lease completion visible as one pipeline."
 )]
-async fn extract(
+pub(crate) async fn extract(
     ctx: &ModuleCtx,
-    job: &JobCtx,
+    lease: Lease<'_>,
     scope: TxScope,
     asset: Uuid,
     expected_version: i64,
     sidecar_read: Option<SidecarRead>,
-) -> Result<(), JobOutcome> {
+) -> Result<Option<DerivePayload>, JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
         "SELECT file_id, file_name, kind, content_version, file_etag \
          FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
-         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL",
+         AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL \
+         AND origin = $4",
     )
     .bind(tx.household())
     .bind(asset)
     .bind(expected_version)
+    .bind(lease.origin())
     .fetch_optional(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
     let Some((file_id, file_name, kind, content_version, file_etag)) = row else {
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
         tx.commit().await.map_err(|_| retry("database"))?;
-        return Ok(());
+        return Ok(None);
     };
     let row = AssetRow {
         file_id,
@@ -438,32 +456,34 @@ async fn extract(
                 .await
                 .map_err(|_| retry("extract-enqueue"))?;
         }
-        job.complete_in(&mut tx)
+        lease
+            .complete_in(&mut tx)
             .await
             .map_err(|_| retry("lease-lost"))?;
         tx.commit().await.map_err(|_| retry("database"))?;
-        return Ok(());
+        return Ok(None);
     };
-    let mut derive_payload = serde_json::json!({
-        "asset": asset,
-        "content_version": row.content_version,
-    });
-    if let Some((f, v)) = observed {
-        derive_payload["sidecar_file_id"] = serde_json::json!(f);
-        derive_payload["sidecar_content_version"] = serde_json::json!(v);
+    let derive = DerivePayload {
+        asset,
+        content_version: row.content_version,
+        sidecar_file_id: observed.map(|(file, _)| file),
+        sidecar_content_version: observed.map(|(_, version)| version),
+    };
+    if !lease.mounted {
+        let request = EnqueueRequest::typed(&derive)
+            .map_err(|_| retry("derive-payload"))?
+            .dedup_key(format!(
+                "derive:{asset}:{}:{etag}:{}:{}",
+                row.content_version,
+                observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+                observed.map_or(0, |(_, v)| v),
+            ));
+        ctx.jobs()
+            .map_err(|_| retry("jobs-unavailable"))?
+            .enqueue(&mut tx, request)
+            .await
+            .map_err(|_| retry("derive-enqueue"))?;
     }
-    let derive = EnqueueRequest::new(crate::derive::DERIVE_KIND, derive_payload.to_string())
-        .dedup_key(format!(
-            "derive:{asset}:{}:{etag}:{}:{}",
-            row.content_version,
-            observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
-            observed.map_or(0, |(_, v)| v),
-        ));
-    ctx.jobs()
-        .map_err(|_| retry("jobs-unavailable"))?
-        .enqueue(&mut tx, derive)
-        .await
-        .map_err(|_| retry("derive-enqueue"))?;
     let subject = stube_sdk::GlobalId::from_parts("photos", "asset", asset)
         .map_err(|_| permanent("invalid-asset-id"))?;
     ctx.events()
@@ -479,11 +499,12 @@ async fn extract(
         )
         .await
         .map_err(|_| retry("event-publish"))?;
-    job.complete_in(&mut tx)
+    lease
+        .complete_in(&mut tx)
         .await
         .map_err(|_| retry("lease-lost"))?;
     tx.commit().await.map_err(|_| retry("database"))?;
-    Ok(())
+    Ok(Some(derive))
 }
 
 pub(crate) async fn collect(
@@ -779,6 +800,7 @@ pub(crate) mod tests {
     use uuid::Uuid;
 
     use super::{ExtractJob, ExtractPayload, HEADER_BYTES, JobKind, RangedMedia, embedded_xmp};
+    use crate::mounted::Lease;
     use crate::test_support::{household, migrated};
 
     #[test]
@@ -996,6 +1018,190 @@ pub(crate) mod tests {
         );
     }
 
+    /// `jpeg` with everything a camera and a person write into a photo, each value holding
+    /// `SECRET`: description, camera, author and position in EXIF, then XMP and a comment.
+    fn with_private_metadata(jpeg: &[u8]) -> Vec<u8> {
+        let texts: [(u16, &str); 4] = [
+            (0x010E, "SECRETCAPTION\0"),
+            (0x010F, "SECRETMAKE\0"),
+            (0x0110, "SECRETCAMERA\0"),
+            (0x013B, "SECRETAUTHOR\0"),
+        ];
+        let entry = |tag: u16, kind: u16, count: u32, value: u32| {
+            [
+                &tag.to_le_bytes()[..],
+                &kind.to_le_bytes(),
+                &count.to_le_bytes(),
+                &value.to_le_bytes(),
+            ]
+            .concat()
+        };
+        // The header, then IFD0 with its entries, its texts and the GPS directory.
+        let entries = texts.len() + 1;
+        let mut at = u32::try_from(8 + 2 + entries * 12 + 4).unwrap();
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
+        tiff.extend(u16::try_from(entries).unwrap().to_le_bytes());
+        for (tag, text) in texts {
+            let length = u32::try_from(text.len()).unwrap();
+            tiff.extend(entry(tag, 2, length, at));
+            at += length;
+        }
+        tiff.extend(entry(0x8825, 4, 1, at));
+        tiff.extend(0_u32.to_le_bytes());
+        for (_, text) in texts {
+            tiff.extend(text.as_bytes());
+        }
+        tiff.extend(2_u16.to_le_bytes());
+        tiff.extend(entry(1, 2, 2, u32::from(b'N')));
+        tiff.extend(entry(2, 5, 3, at + 2 + 2 * 12 + 4));
+        tiff.extend(0_u32.to_le_bytes());
+        for degrees in [48_u32, 8, 12] {
+            tiff.extend(degrees.to_le_bytes());
+            tiff.extend(1_u32.to_le_bytes());
+        }
+        let segment = |marker: u8, body: &[u8]| {
+            let length = u16::try_from(body.len() + 2).unwrap();
+            [&[0xFF, marker][..], &length.to_be_bytes(), body].concat()
+        };
+        let mut out = jpeg[..2].to_vec();
+        out.extend(segment(0xE1, &[&b"Exif\0\0"[..], &tiff].concat()));
+        out.extend(segment(
+            0xE1,
+            b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta>SECRETXMP</x:xmpmeta>",
+        ));
+        out.extend(segment(0xFE, b"SECRETCOMMENT"));
+        out.extend(&jpeg[2..]);
+        out
+    }
+
+    /// Which of the marks of [`with_private_metadata`] `bytes` hold, and whether an EXIF or XMP
+    /// block is there at all, which is where the position would be.
+    fn private_marks(bytes: &[u8]) -> Vec<&'static str> {
+        [
+            "SECRETCAPTION",
+            "SECRETMAKE",
+            "SECRETCAMERA",
+            "SECRETAUTHOR",
+            "SECRETXMP",
+            "SECRETCOMMENT",
+            "Exif",
+            "EXIF",
+            "xmpmeta",
+        ]
+        .into_iter()
+        .filter(|mark| {
+            bytes
+                .windows(mark.len())
+                .any(|window| window == mark.as_bytes())
+        })
+        .collect()
+    }
+
+    /// What a share link serves is a derivative and nothing else, so none of them may hold
+    /// anything the original says about the photo.
+    #[tokio::test]
+    #[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+    async fn derive_worker_leaves_no_private_metadata_in_any_derivative() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        // Larger than a thumbnail, so thumbnail and preview are two pictures and two blobs.
+        let picture = RgbImage::from_fn(640, 480, |x, y| {
+            image::Rgb([x, y, x + y].map(|value| value.to_le_bytes()[0]))
+        });
+        let mut jpeg = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut jpeg), ImageFormat::Jpeg)
+            .unwrap();
+        let original = with_private_metadata(&jpeg);
+        // The control: the marks are in the original, and the search for them finds them.
+        assert_eq!(
+            private_marks(&original),
+            [
+                "SECRETCAPTION",
+                "SECRETMAKE",
+                "SECRETCAMERA",
+                "SECRETAUTHOR",
+                "SECRETXMP",
+                "SECRETCOMMENT",
+                "Exif",
+                "xmpmeta",
+            ]
+        );
+        let (asset, _) = insert_asset(
+            db,
+            home,
+            Some("etag-v1"),
+            "image/jpeg",
+            "IMG_1.jpg",
+            original.len(),
+        )
+        .await;
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query(
+            "UPDATE m_photos.assets SET width = 640, height = 480 WHERE household_id = $1 AND id = $2",
+        )
+        .bind(home)
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let blobs = Arc::new(MemoryBlobs::default());
+        // Every format a derivative can be stored in.
+        let mut config = crate::test_support::pairing_off();
+        config["derivatives"] = json!({"extra_formats": ["avif", "webp", "jpeg"]});
+        let ctx = context_with_config(
+            config,
+            db,
+            Arc::new(FixtureContent {
+                bytes: original,
+                etag: "etag-v1".to_owned(),
+                media_type: "image/jpeg".to_owned(),
+                offline: false,
+                sidecars: vec![],
+            }),
+            Arc::new(stube_testkit::fakes::AllModulesOn),
+            Arc::new(JobsRecorder::default()),
+            Arc::new(EventRecorder::default()),
+            Arc::<MemoryBlobs>::clone(&blobs),
+        );
+        let job = JobCtx::new(
+            JobId::new(),
+            "photos.derive",
+            Some(home),
+            1,
+            Arc::new(JobControl),
+        );
+        let payload = json!({"asset": asset, "content_version": 1}).to_string();
+
+        let outcome = registered_derive_handler(ctx).run(job, payload).await;
+
+        assert_eq!(outcome, JobOutcome::Done);
+        let stored: Vec<_> = blobs.0.lock().unwrap().values().cloned().collect();
+        // A thumbnail and a preview, each as WebP, JPEG and AVIF.
+        assert_eq!(stored.len(), 6);
+        for bytes in &stored {
+            let kind = bytes.get(..12).unwrap_or_default();
+            assert_eq!(private_marks(bytes), [""; 0], "{kind:?}");
+        }
+        // By its first bytes: libvips strips a JPEG's JFIF block with the rest.
+        let count = |at: usize, mark: &[u8]| {
+            stored
+                .iter()
+                .filter(|bytes| bytes.get(at..at + mark.len()) == Some(mark))
+                .count()
+        };
+        assert_eq!(
+            (
+                count(8, b"WEBP"),
+                count(0, &[0xFF, 0xD8, 0xFF]),
+                count(4, b"ftypavif")
+            ),
+            (2, 2, 2)
+        );
+    }
+
     async fn assert_pending_photo_thumbnail(
         ctx: &ModuleCtx,
         db: &stube_db::Db,
@@ -1195,10 +1401,8 @@ pub(crate) mod tests {
         );
     }
 
-    async fn pending_video_asset(
-        db: &stube_db::Db,
-        home: stube_sdk::HouseholdId,
-    ) -> (Uuid, Vec<u8>) {
+    /// A film of one second, 65 by 49 pixels.
+    pub(crate) async fn test_film_bytes() -> Vec<u8> {
         use tokio::process::Command;
 
         let media_dir = tempfile::tempdir().unwrap();
@@ -1226,7 +1430,14 @@ pub(crate) mod tests {
             .await
             .expect("ffmpeg is available in the media validation environment");
         assert!(status.success(), "ffmpeg must create the video fixture");
-        let original = tokio::fs::read(&video_path).await.unwrap();
+        tokio::fs::read(&video_path).await.unwrap()
+    }
+
+    async fn pending_video_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+    ) -> (Uuid, Vec<u8>) {
+        let original = test_film_bytes().await;
         let (asset, _) = insert_asset(
             db,
             home,
@@ -1394,7 +1605,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug)]
-    struct FixtureContent {
+    pub(crate) struct FixtureContent {
         bytes: Vec<u8>,
         etag: String,
         media_type: String,
@@ -1456,14 +1667,20 @@ pub(crate) mod tests {
     struct UnusedBlobs;
 
     #[derive(Debug, Default)]
-    pub(crate) struct MemoryBlobs(Mutex<HashMap<BlobHash, Bytes>>);
+    /// What is stored, the room a job is told of, and whether writes are refused.
+    pub(crate) struct MemoryBlobs(
+        Mutex<HashMap<BlobHash, Bytes>>,
+        pub(crate) Mutex<Option<u64>>,
+        pub(crate) Mutex<bool>,
+    );
 
+    /// A directory, and how much of its gigabyte is said to be in use.
     #[derive(Debug)]
-    struct TestScratch(tempfile::TempDir);
+    pub(crate) struct TestScratch(tempfile::TempDir, pub(crate) Mutex<u64>);
 
     impl TestScratch {
-        fn new() -> Self {
-            Self(tempfile::tempdir().unwrap())
+        pub(crate) fn new() -> Self {
+            Self(tempfile::tempdir().unwrap(), Mutex::new(0))
         }
     }
 
@@ -1500,11 +1717,21 @@ pub(crate) mod tests {
         }
 
         fn usage(&self) -> ScratchUsage {
-            ScratchUsage::new(0, 1 << 30)
+            ScratchUsage::new(*self.1.lock().unwrap(), 1 << 30)
         }
     }
 
     impl Blobs for MemoryBlobs {
+        fn space<'a>(
+            &'a self,
+            _: &'a TxScope,
+        ) -> BoxFuture<'a, Result<Option<stube_sdk::blobs::StorageSpace>, BlobError>> {
+            let room = *self.1.lock().unwrap();
+            Box::pin(
+                async move { Ok(room.map(|room| stube_sdk::blobs::StorageSpace::new(0, room))) },
+            )
+        }
+
         fn put<'a>(
             &'a self,
             scope: &'a TxScope,
@@ -1513,6 +1740,9 @@ pub(crate) mod tests {
             media_type: Option<&'a str>,
         ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
             Box::pin(async move {
+                if *self.2.lock().unwrap() {
+                    return Err(BlobError::Backend("away".to_owned()));
+                }
                 let mut collected = Vec::new();
                 while let Some(chunk) = body.next().await {
                     let chunk = chunk.map_err(|error| BlobError::Backend(error.to_string()))?;
@@ -1698,7 +1928,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug, Default)]
-    struct EventRecorder(Mutex<Vec<NewEvent>>);
+    pub(crate) struct EventRecorder(Mutex<Vec<NewEvent>>);
 
     impl Events for EventRecorder {
         fn publish<'a>(
@@ -1840,7 +2070,7 @@ pub(crate) mod tests {
     }
 
     /// Household settings as stored by an admin.
-    struct StoredSettings(serde_json::Value);
+    pub(crate) struct StoredSettings(pub(crate) Mutex<serde_json::Value>);
 
     impl stube_sdk::settings::Settings for StoredSettings {
         fn effective<'a>(
@@ -1849,7 +2079,9 @@ pub(crate) mod tests {
         ) -> BoxFuture<'a, Result<stube_sdk::settings::EffectiveSettings, Problem>> {
             let schema = crate::settings::schema();
             let compiled = stube_sdk::CompiledSettings::compile("photos", &schema).unwrap();
-            let household = compiled.household().effective(Some(&self.0));
+            let household = compiled
+                .household()
+                .effective(Some(&self.0.lock().unwrap()));
             Box::pin(async move {
                 Ok(stube_sdk::settings::EffectiveSettings {
                     household,
@@ -1867,8 +2099,25 @@ pub(crate) mod tests {
         blobs: Arc<dyn Blobs>,
         settings: Option<serde_json::Value>,
     ) -> ModuleCtx {
+        let config = crate::test_support::pairing_off();
+        let (jobs, search) = (Arc::default(), Arc::default());
+        let settings = settings.map(|settings| Arc::new(StoredSettings(Mutex::new(settings))));
+        configured_context(config, db, content, blobs, settings, jobs, search)
+    }
+
+    /// [`intelligence_context`] with `config` for the module, and `jobs` and `search` to note
+    /// what is queued.
+    pub(crate) fn configured_context(
+        config: serde_json::Value,
+        db: &stube_db::Db,
+        content: Vec<u8>,
+        blobs: Arc<dyn Blobs>,
+        settings: Option<Arc<StoredSettings>>,
+        jobs: Arc<JobsRecorder>,
+        search: Arc<crate::search::tests::Queue>,
+    ) -> ModuleCtx {
         let builder = context_builder(
-            crate::test_support::pairing_off(),
+            config,
             db,
             Arc::new(FixtureContent {
                 bytes: content,
@@ -1878,12 +2127,13 @@ pub(crate) mod tests {
                 sidecars: vec![],
             }),
             Arc::new(stube_testkit::fakes::AllModulesOn),
-            Arc::default(),
+            jobs,
             Arc::default(),
             blobs,
-        );
+        )
+        .search(search);
         match settings {
-            Some(settings) => builder.settings(Arc::new(StoredSettings(settings))),
+            Some(settings) => builder.settings(settings),
             None => builder,
         }
         .build()
@@ -1909,7 +2159,7 @@ pub(crate) mod tests {
         ctx
     }
 
-    fn context_builder(
+    pub(crate) fn context_builder(
         config: serde_json::Value,
         db: &stube_db::Db,
         content: Arc<dyn Content>,
@@ -1943,7 +2193,7 @@ pub(crate) mod tests {
             .cursors(Arc::new(stube_testkit::fakes::NoCursors))
     }
 
-    fn exif_jpeg() -> Vec<u8> {
+    pub(crate) fn exif_jpeg() -> Vec<u8> {
         exif_jpeg_with_datetime("2026:07:04 10:15:00")
     }
 
@@ -2061,6 +2311,68 @@ pub(crate) mod tests {
                 .unwrap(),
             )
             .await
+    }
+
+    /// The first step that reads mounted photos has to find every one that was passed over.
+    #[tokio::test]
+    async fn photos_leaves_no_failed_job_and_no_mark_for_a_mounted_file() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let (asset, _) =
+            insert_asset(db, home, None, "image/heic", "IMG_1.HEIC", TILES.len()).await;
+        let row = "SELECT to_jsonb(a)::text FROM m_photos.assets a WHERE id = $1";
+        let mut tx = crate::test_support::begin(db, home).await;
+        sqlx::query("UPDATE m_photos.assets SET origin = 'external' WHERE id = $1")
+            .bind(asset)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let before: String = sqlx::query_scalar(row)
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let jobs = Arc::new(JobsRecorder::default());
+        let content = FixtureContent {
+            bytes: TILES.to_vec(),
+            etag: "etag-v1".to_owned(),
+            media_type: "image/heic".to_owned(),
+            offline: false,
+            sidecars: Vec::new(),
+        };
+
+        let extracted = run_job(db, home, asset, content, Arc::clone(&jobs)).await;
+        let ctx = context_with_blobs(
+            db,
+            TILES.to_vec(),
+            Arc::clone(&jobs),
+            Arc::new(EventRecorder::default()),
+            Arc::new(MemoryBlobs::default()),
+        );
+        let derived = registered_derive_handler(ctx)
+            .run(
+                JobCtx::new(
+                    JobId::new(),
+                    "photos.derive",
+                    Some(home),
+                    1,
+                    Arc::new(JobControl),
+                ),
+                json!({ "asset": asset, "content_version": 1 }).to_string(),
+            )
+            .await;
+
+        assert_eq!([extracted, derived], [JobOutcome::Done, JobOutcome::Done]);
+        assert!(jobs.0.lock().unwrap().is_empty());
+        let mut tx = crate::test_support::begin(db, home).await;
+        let after: String = sqlx::query_scalar(row)
+            .bind(asset)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        assert_eq!(after, before);
     }
 
     pub(crate) async fn extract_ingest_asset(
@@ -2260,10 +2572,11 @@ pub(crate) mod tests {
             Arc::new(JobControl),
         );
         let scope = job.scope().unwrap();
-        let outcome = match super::extract(&ctx, &job, scope, asset, 1, sidecar_read).await {
-            Ok(()) => JobOutcome::Done,
-            Err(outcome) => outcome,
-        };
+        let outcome =
+            match super::extract(&ctx, Lease::own(&job), scope, asset, 1, sidecar_read).await {
+                Ok(_) => JobOutcome::Done,
+                Err(outcome) => outcome,
+            };
         let enqueued = jobs.0.lock().unwrap().clone();
         (outcome, enqueued)
     }

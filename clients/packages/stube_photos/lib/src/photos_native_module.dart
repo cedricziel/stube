@@ -426,47 +426,49 @@ class _PhotosLibraryHostState extends State<_PhotosLibraryHost>
       return;
     }
     final route = MaterialPageRoute<void>(
-      builder: (_) => PhotosSearchScreen(
-        focusQueryOnOpen: focusQuery,
-        accountKey: _session.record.accountId,
-        session: _session,
-        createVideoClient: _previewClient,
-        identity: _identity,
-        snapshot: () => discovery.snapshot,
-        snapshots: discovery.snapshots,
-        gate: _gate,
-        albums: PhotosSearchAlbumsHost(
-          copies: _albumCopies,
+      builder: (_) => StubeTranslated(
+        child: PhotosSearchScreen(
+          focusQueryOnOpen: focusQuery,
+          accountKey: _session.record.accountId,
           session: _session,
-          httpClient: _module.httpClient,
-          isSessionActive: (account) => _live && identical(account, _session),
-          onAuthenticationFailure: (account) async {
-            if (_live && identical(account, _session)) {
-              _module.onSignInAgain?.call();
-            }
-          },
-          retryDeadline: (_) => _albumRetryAfter,
-          onRetryAfter: (account, deadline) {
-            if (_live &&
-                identical(account, _session) &&
-                (_albumRetryAfter?.isBefore(deadline) ?? true)) {
-              _albumRetryAfter = deadline;
-            }
-          },
-        ),
-        foregroundStarted: _started.stream,
-        foregroundConfirmed: _confirmed.stream,
-        createClient: (generation) => PhotosSearchClient(
-          session: _session,
-          httpClient: _module.httpClient,
-          isCurrent: () => _live,
-          searchGeneration: generation,
+          createVideoClient: _previewClient,
+          identity: _identity,
           snapshot: () => discovery.snapshot,
+          snapshots: discovery.snapshots,
+          gate: _gate,
+          albums: PhotosSearchAlbumsHost(
+            copies: _albumCopies,
+            session: _session,
+            httpClient: _module.httpClient,
+            isSessionActive: (account) => _live && identical(account, _session),
+            onAuthenticationFailure: (account) async {
+              if (_live && identical(account, _session)) {
+                _module.onSignInAgain?.call();
+              }
+            },
+            retryDeadline: (_) => _albumRetryAfter,
+            onRetryAfter: (account, deadline) {
+              if (_live &&
+                  identical(account, _session) &&
+                  (_albumRetryAfter?.isBefore(deadline) ?? true)) {
+                _albumRetryAfter = deadline;
+              }
+            },
+          ),
+          foregroundStarted: _started.stream,
+          foregroundConfirmed: _confirmed.stream,
+          createClient: (generation) => PhotosSearchClient(
+            session: _session,
+            httpClient: _module.httpClient,
+            isCurrent: () => _live,
+            searchGeneration: generation,
+            snapshot: () => discovery.snapshot,
+          ),
+          onRetryAvailability: () => _refresh(DiscoveryTrigger.manualRetry),
+          onReauthenticate: () {
+            if (_live) _module.onSignInAgain?.call();
+          },
         ),
-        onRetryAvailability: () => _refresh(DiscoveryTrigger.manualRetry),
-        onReauthenticate: () {
-          if (_live) _module.onSignInAgain?.call();
-        },
       ),
     );
     _route = route;

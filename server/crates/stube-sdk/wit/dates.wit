@@ -1,0 +1,30 @@
+// Dates (change calendar-birthdays): a module reads the days on which another module's
+// objects fall, through the core. The calling module and the transaction scope are implicit
+// in the host call context, so a WASM module cannot ask on behalf of anyone else. The
+// module that offers the dates checks access.
+package stube:core@1.53.0;
+
+interface dates-types {
+  // `object` is a global ID of the offering module, `etag` its current revision. Dates are
+  // `YYYY-MM-DD`; `since` is the day it goes back to, when its year is known.
+  record dated-object {
+    object: string, etag: string, title: string, date: string, since: option<string>,
+  }
+  record dated-objects { items: list<dated-object>, incomplete: bool }
+  // An RFC 9457 problem.
+  record dates-problem { type-uri: string, status: u16, detail: option<string> }
+  // The contribution record: one source per kind `<module>/<name>` of the contributing module.
+  record date-source { kind: string }
+}
+
+interface dates {                    // host import; needs the `dates` capability
+  use dates-types.{dated-objects, dates-problem};
+  // From `first` to before `end`. Principal scopes only. `none`: nobody offers `kind`, its
+  // module is off, or the caller has no access to any.
+  read: func(kind: string, first: string, end: string, limit: u32) -> result<option<dated-objects>, dates-problem>;
+}
+
+interface date-source {              // guest export of a module contributing a source
+  use dates-types.{dated-objects, dates-problem};
+  list-dates: func(kind: string, first: string, end: string, limit: u32) -> result<option<dated-objects>, dates-problem>;
+}

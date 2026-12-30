@@ -9,6 +9,7 @@
   import Viewer from "./Viewer.svelte";
   import { fetchAsset, fileDate, type AssetDetails } from "./asset.ts";
   import type { TimelineAsset } from "./timeline.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   let {
     id,
@@ -36,6 +37,7 @@
     onclose: () => void;
   } = $props();
 
+  const texts = photosTexts();
   let item: TimelineAsset | null = $state(null);
   let open = $state(false);
   let assetId: string | null = $state(null);
@@ -50,7 +52,7 @@
       : new ProblemError(
           {
             type: "urn:stube:problem:internal",
-            title: error instanceof ProblemError ? error.title : "The photo could not be loaded",
+            title: error instanceof ProblemError ? error.title : texts.link.loadFailed,
             status: error instanceof ProblemError ? error.status : 500,
           },
           new Response(null, { status: 500 }),
@@ -85,7 +87,7 @@
     }
     status = "loading";
     try {
-      const details = await fetchAsset(api, { id: wanted }, signal);
+      const details = await fetchAsset(api, { id: wanted }, signal, texts.details.failed);
       if (mine !== run) return;
       item = shown(wanted, details);
       assetId = wanted;
@@ -128,12 +130,12 @@
     {onclose}
   />
 {:else}
-  <section class="state" aria-label="Photo">
+  <section class="state" aria-label={texts.viewer.photo}>
     {#if status === "loading"}
-      <Spinner label="Loading the photo" />
+      <Spinner label={texts.link.loading} />
     {:else}
       <h1 tabindex="-1" bind:this={heading}>
-        {status === "unavailable" ? "This photo isn't available" : "Photo"}
+        {status === "unavailable" ? texts.link.unavailable : texts.viewer.photo}
       </h1>
       {#if status === "error" && problem}
         <ProblemView
@@ -143,7 +145,7 @@
           }}
         />
       {/if}
-      <Button variant="quiet" onclick={onclose}>Back to Photos</Button>
+      <Button variant="quiet" onclick={onclose}>{texts.link.back}</Button>
     {/if}
   </section>
 {/if}

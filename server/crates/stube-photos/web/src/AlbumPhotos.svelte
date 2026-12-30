@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ALBUM_MS, keepFresh } from "./fresh.ts";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
@@ -8,21 +8,14 @@
   import { bulkSummary, writeState } from "./bulk.ts";
   import { allowedOf, asksToFavourite, menuLabel, menuOf, type DownloadControl, type ItemAction } from "./item-actions.ts";
   import {
-    bulkRemoveFailure,
-    COVER_CONFLICT_MESSAGE,
-    COVER_SET_MESSAGE,
     coverEdit,
-    coverFailure,
     createEditKeyHolder,
     createRemoveKeyHolder,
     listAlbumAssets,
     listFirstAssets,
     type Visit,
     type AlbumTotals,
-    removeAnswer,
-    removeFailure,
     removeFromAlbum,
-    removeSummary,
     retriesWithSameKey,
     stamp,
     staleCursor,
@@ -30,8 +23,12 @@
     type AlbumDetail,
     type RemoveAnswer,
   } from "./albums.ts";
+  import { bulkRemoveFailure, coverFailure, removeAnswer, removeFailure, removeSummary } from "./album-photo-text.ts";
+  import { albumPhotosTexts } from "./texts/album-photos-en.ts";
+  import { photosTexts } from "./texts/index.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
   import Download from "./Download.svelte";
+  import MorePhotos from "./MorePhotos.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import SelectionBar from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
@@ -47,6 +44,11 @@
   import { corners, layoutMonth, neighbour } from "./rows.ts";
   import { tileId, type TimelineAsset } from "./timeline.ts";
 
+  /** How close to the last loaded photo the viewer gets before more are asked for. */
+  const AHEAD = 10;
+
+  const windowTexts = photosTexts();
+  const texts = albumPhotosTexts();
   /**
    * The photos of one album, as the server lists them (it leaves the caller's hidden photos and a
    * still's paired clip out; nothing is filtered or counted here). The screen is made for one
@@ -153,8 +155,10 @@
   let viewerId: string | null = $state(null);
   /** Counts the times the list was read again, so an open viewer reads its photo's details again. */
   let revalidations = $state(0);
-  /** The cursor each loaded page was read with (`null` for the first), in order. */
-  let cursors: readonly (string | null)[] = [];
+  /** Counts the pages put on screen: a re-read that began before one of them is dropped. */
+  let pages = 0;
+  /** A cursor was refused, and no page has come since: another refusal is not recovered from by itself. */
+  let refused = false;
   /** Select mode: a tile toggles into the selection instead of opening the viewer. */
   let selecting = $state(false);
   let selection: Selection = $state.raw(emptySelection);
@@ -175,10 +179,10 @@
   const failed = new SvelteSet<string>();
 
   /** Reads the album again where nothing else is at work on it; false when the read failed. */
-  async function refresh(): Promise<boolean> {
+  async function refresh(returned: boolean): Promise<boolean> {
     if (status !== "ready") return true;
     if (bulkBusy || recovering || pending.size > 0 || more === "loading") return true;
-    return revalidate(true);
+    return revalidate(returned ? "all" : "start");
   }
 
   const controller = new AbortController();
@@ -226,7 +230,7 @@
     const size = selection.ids.size;
     if (size === announcedCount) return;
     announcedCount = size;
-    onannounce(`${String(size)} selected`);
+    onannounce(windowTexts.selection.count(size));
   });
 
   /** Rows as the timeline draws them, squares where the grid is narrow. */
@@ -243,6 +247,17 @@
   const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
   const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
+  /** What the whole album holds, for a screen reader while not all of it is here. */
+  const whole = $derived.by(() =>
+    totals ? Math.max(items.length, totals.photos + totals.videos) : -1,
+  );
+
+  // The viewer walks the photos that are loaded: the next ones come before it reaches the last.
+  $effect(() => {
+    if (!viewerOpen || more !== "idle" || nextCursor === null) return;
+    const at = items.findIndex((candidate) => candidate.id === viewerId);
+    if (at >= items.length - AHEAD) untrack(() => void showMore());
+  });
   /** With more to do than removing, every photo can be picked. */
   const wide = $derived(canAdd || canDownload);
   const pickable = $derived(wide ? items : items.filter(mayRemove));
@@ -253,10 +268,10 @@
   const reason = $derived(
     othersChosen
       ? canAdd
-        ? "You can add or remove only your own photos."
-        : "You can remove only your own photos."
+        ? texts.onlyOwn.addOrRemove
+        : texts.onlyOwn.remove
       : canAdd && notMineChosen
-        ? "You can add only your own photos."
+        ? texts.onlyOwn.add
         : "",
   );
   /** The reason's line is held open where one may appear, so that picking moves no photo. */
@@ -297,13 +312,13 @@
       items = untaken(first.items);
       nextCursor = first.nextCursor;
       totals = first.totals;
-      cursors = [null];
+      pages += 1;
       activeId = null;
       status = "ready";
       onshown?.();
     } catch (error) {
       if (controller.signal.aborted || mine !== epoch) return;
-      problem = asProblem(error, "The photos could not be loaded");
+      problem = asProblem(error, texts.loadFailed);
       status = "error";
     }
   }
@@ -323,7 +338,7 @@
       const outcome = await onstale();
       if (outcome === "left") return;
       if (outcome === "same" && !controller.signal.aborted) {
-        onannounce("Showing this album from the start.");
+        onannounce(texts.restarted);
         // This screen is read again, and the button focus is on goes with its pages: the title
         // takes the focus if it is still there. A viewer that is open keeps it, and keeps open.
         if (holdsFocus && moreArea?.contains(focusedElement())) ontitle();
@@ -336,7 +351,7 @@
     }
   }
 
-  async function showMore(): Promise<void> {
+  async function showMore(again = false): Promise<void> {
     if (more === "loading" || nextCursor === null || recovering) return;
     more = "loading";
     moreProblem = null;
@@ -350,23 +365,25 @@
       const shown = new Set(items.map((item) => item.id));
       items = [...items, ...untaken(next.items).filter((item) => !shown.has(item.id))];
       nextCursor = next.nextCursor;
-      cursors = [...cursors, cursor];
+      pages += 1;
+      refused = false;
       more = "idle";
-      if (holdsFocus && next.nextCursor === null) {
-        await tick();
-        if (controller.signal.aborted) return;
-        ontitle();
-        onannounce("All photos shown");
+      if (holdsFocus) {
+        // "Try again" goes: the person reads on at the first photo it brought.
+        activeId = items[shown.size]?.id ?? activeId;
+        box?.focus({ preventScroll: true });
+        await reveal();
       }
     } catch (error) {
       if (controller.signal.aborted || mine !== epoch) return;
-      if (staleCursor(error)) {
-        void recover();
+      if (staleCursor(error) && (again || !refused)) {
+        refused = true;
+        await recover();
         return;
       }
-      moreProblem = asProblem(error, "More photos could not be loaded");
+      moreProblem = asProblem(error, texts.moreFailed);
       more = "error";
-      onannounce("Couldn't load more photos");
+      say(texts.moreFailedSaid);
     }
   }
 
@@ -425,7 +442,7 @@
       const result = await removeFromAlbum(api, id, [assetId], key, signal);
       holder.release(key);
       removeKeys.delete(assetId);
-      answer = removeAnswer(result, assetId, own);
+      answer = removeAnswer(result, assetId, own, texts);
       changed = result.removed.length > 0;
     } catch (error) {
       changed = retriesWithSameKey(error);
@@ -433,7 +450,7 @@
         holder.release(key);
         removeKeys.delete(assetId);
       }
-      answer = removeFailure(error);
+      answer = removeFailure(error, texts);
     }
     pending.delete(assetId);
     settled?.(album, changed);
@@ -475,18 +492,18 @@
       coverKeys.release(key);
       if (left()) return;
       oncovered?.(saved, sentAt);
-      say(COVER_SET_MESSAGE);
+      say(texts.coverSet);
     } catch (error) {
       if (left()) return;
       if (!retriesWithSameKey(error)) coverKeys.release(key);
-      const failure = coverFailure(error);
+      const failure = coverFailure(error, texts);
       if (failure.kind !== "stale") {
         say(failure.message);
         return;
       }
       await onrefresh?.();
       if (left()) return;
-      say(COVER_CONFLICT_MESSAGE);
+      say(texts.coverConflict);
     }
   }
 
@@ -559,7 +576,7 @@
   }
 
   function choose(change: Change): void {
-    if (change.refused) onannounce(`You can select up to ${String(SELECTION_CAP)} photos`);
+    if (change.refused) onannounce(windowTexts.selection.cap(SELECTION_CAP));
     else selection = change.selection;
   }
 
@@ -574,7 +591,7 @@
       const held = document.activeElement;
       if ((!held || held === document.body) && !notMine()) box?.focus();
     });
-    if (was && announceExit) onannounce("0 selected");
+    if (was && announceExit) onannounce(windowTexts.selection.count(0));
   }
 
   /** One key per selection removed (album and sorted ids), kept while an answer may still be lost. */
@@ -594,7 +611,7 @@
     const covered = chosen.filter((asset) => !pending.has(asset));
     if (chosen.length === 0) return;
     if (covered.length === 0) {
-      onannounce("Those photos are already being removed");
+      onannounce(texts.removing);
       return;
     }
     const key = bulkKeys.keyFor(id, covered);
@@ -612,12 +629,12 @@
       const result = await removeFromAlbum(api, id, covered, key, signal);
       bulkKeys.release(key);
       gone = new Set([...result.removed, ...result.skipped.map((skipped) => skipped.id)]);
-      message = removeSummary(result, chosen.length - covered.length, own);
+      message = removeSummary(result, chosen.length - covered.length, own, texts);
       changed = result.removed.length > 0;
     } catch (error) {
       changed = retriesWithSameKey(error);
       if (!changed) bulkKeys.release(key);
-      message = bulkRemoveFailure(error);
+      message = bulkRemoveFailure(error, texts);
     }
     for (const asset of covered) pending.delete(asset);
     bulkBusy = false;
@@ -667,7 +684,7 @@
     if (canAdd)
       list.push({
         id: "add",
-        label: "Add to album",
+        label: windowTexts.selection.addToAlbum,
         keep: true,
         disabled: bulkBusy || notMine,
         describedby: notMine ? why : undefined,
@@ -679,7 +696,7 @@
       });
     list.push({
       id: "remove",
-      label: "Remove from album",
+      label: windowTexts.viewer.removeFromAlbum,
       danger: true,
       loading: one === undefined && bulkBusy,
       disabled: others,
@@ -708,7 +725,7 @@
   /** The photo the member points at: select mode toggles it, a Shift press extends the range. */
   function pick(asset: TimelineAsset, shift: boolean): void {
     if (shift) choose(extendTo(asset, selection.anchor));
-    else if (!wide && !mayRemove(asset)) onannounce("You can only take out photos you added");
+    else if (!wide && !mayRemove(asset)) onannounce(texts.onlyAdded);
     else choose(toggleInSelection(selection, asset.id));
   }
 
@@ -716,54 +733,70 @@
   let revalidation = 0;
 
   /**
-   * Reads every page that is shown again, after a write that may have taken a photo out, or
-   * `quiet`ly for what others did: then nothing moves unless the photos did.
+   * Reads the photos that are shown again: after a write that may have taken a photo out, or quietly
+   * for what others did, when nothing moves unless the photos did. Every page follows from the one
+   * before it, so a photo that others added or took out leaves no gap. A timed look (`"start"`)
+   * reads on only where the first page or the numbers of the whole album differ: far down a large
+   * album all pages are too much to read every half minute.
    */
-  async function revalidate(quiet = false): Promise<boolean> {
-    const used = cursors;
+  async function revalidate(quiet: false | "start" | "all" = false): Promise<boolean> {
+    const before = pages;
     const generation = ++revalidation;
     const mine = epoch;
+    const old = (): boolean =>
+      controller.signal.aborted || pages !== before || generation !== revalidation || mine !== epoch;
+    const had = new Set(items.map((asset) => asset.id));
+    const end = items.at(-1)?.id;
     const fresh: TimelineAsset[] = [];
     const seen = new SvelteSet<string>();
-    let last: string | null = null;
-    let said: AlbumTotals | null = null;
+    let last: string | null;
+    let said: AlbumTotals | null;
     try {
-      for (const cursor of used) {
-        const next =
-          cursor === null
-            ? await listFirstAssets(api, id, visit, controller.signal)
-            : await listAlbumAssets(api, id, cursor, controller.signal);
-        for (const asset of next.items)
+      const first = await listFirstAssets(api, id, visit, controller.signal);
+      if (old()) return true;
+      said = first.totals;
+      if (
+        quiet === "start" &&
+        said !== null &&
+        JSON.stringify(said) === JSON.stringify(totals) &&
+        first.items.every((asset, at) => asset.id === items[at]?.id)
+      )
+        return true;
+      for (let page: Pick<typeof first, "items" | "nextCursor"> = first; ; ) {
+        for (const asset of page.items)
           if (!seen.has(asset.id)) {
             seen.add(asset.id);
             fresh.push(asset);
           }
-        last = next.nextCursor;
-        if (cursor === null) said = next.totals;
+        last = page.nextCursor;
+        // As many as are shown, up to the last of them, or past where it was if it is gone.
+        const past = (end !== undefined && seen.has(end)) || !page.items.some((asset) => had.has(asset.id));
+        if (last === null || (fresh.length >= had.size && past)) break;
+        page = await listAlbumAssets(api, id, last, controller.signal);
+        if (old()) return true;
       }
     } catch (error) {
       // What is shown stays; the next write or a retry reads again. A cursor that is refused is
       // never going to work again: the listing starts over.
-      if (
-        staleCursor(error) &&
-        !controller.signal.aborted &&
-        cursors === used &&
-        generation === revalidation &&
-        mine === epoch
-      )
-        void recover();
+      if (staleCursor(error) && !old()) void recover();
       return staleCursor(error);
     }
-    if (controller.signal.aborted || cursors !== used || generation !== revalidation || mine !== epoch)
-      return true;
     const next = untaken(fresh);
+    // Photos that changed places: the album may have been sorted anew, which makes another screen.
+    const order = (list: readonly TimelineAsset[], other: ReadonlySet<string>): string =>
+      list.filter((asset) => other.has(asset.id)).map((asset) => asset.id).join();
+    if (order(next, had) !== order(items, seen)) {
+      recovering = true;
+      const outcome = await onstale();
+      recovering = false;
+      if (outcome !== "same" || old()) return true;
+    }
     nextCursor = last;
     // Before the quiet way out: a page not loaded may have changed.
     totals = said;
     if (quiet) {
       if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id))
         return true;
-      const had = new Set(items.map((asset) => asset.id));
       const arrived = next.some((asset) => !had.has(asset.id));
       // The album's cover and revision moved with its photos; what arrived is seen once read.
       void onrefresh?.().then(() => {
@@ -819,21 +852,21 @@
     if (favouriting) return;
     favouriting = true;
     const value = !asset.favourite;
-    const done = await writeState(api, [asset.id], "favourite", value, controller.signal);
+    const done = await writeState(api, [asset.id], "favourite", value, controller.signal, windowTexts);
     favouriting = false;
     if (left()) return;
     if ("failed" in done) {
       shout(done.failed);
       return;
     }
-    say(bulkSummary("favourite", value, done.updated, done.missing));
+    say(bulkSummary("favourite", value, done.updated, done.missing, windowTexts));
     await revalidate();
   }
   let downloadButton: DownloadControl | undefined = $state();
   const onSelection = $derived.by(() => menu !== null && selecting && selection.ids.has(menu.asset.id));
   const selectionMenu = $derived([
     ...(canDownload && downloadButton?.ready()
-      ? [{ id: "download", label: "Download", onselect: downloadButton.start }]
+      ? [{ id: "download", label: windowTexts.download.label, onselect: downloadButton.start }]
       : []),
     ...menuOf(allowedOf(actions)),
   ]);
@@ -845,7 +878,7 @@
     return [
       {
         id: "open",
-        label: "Open",
+        label: windowTexts.selection.open,
         hint: "Enter",
         onselect: () => {
           view(asset);
@@ -855,7 +888,7 @@
         ? [
             {
               id: "select",
-              label: "Select",
+              label: windowTexts.selection.select,
               onselect: () => {
                 selecting = true;
                 pick(asset, false);
@@ -864,14 +897,14 @@
           ]
         : []),
       ...(canSetCover
-        ? [{ id: "cover", label: "Set as album cover", onselect: () => void setCover(asset.id) }]
+        ? [{ id: "cover", label: windowTexts.viewer.setCover, onselect: () => void setCover(asset.id) }]
         : []),
       ...allowed.filter((action) => !action.danger),
       ...(isOwn(asset)
         ? [
             {
               id: "favourite",
-              label: asset.favourite ? "Unfavourite" : "Favourite",
+              label: windowTexts.selection.actions[asset.favourite ? "Unfavourite" : "Favourite"],
               hint: "F",
               onselect: () => void favouriteOne(asset),
             },
@@ -932,7 +965,7 @@
         onclick={() => {
           if (selecting) leaveSelecting();
           else selecting = true;
-        }}>Select</Button
+        }}>{windowTexts.selection.select}</Button
       >
     </div>
   {/if}
@@ -953,14 +986,14 @@
     </div>
   {/if}
   {#if status === "loading"}
-    <div class="state"><Spinner label="Loading photos" /></div>
+    <div class="state"><Spinner label={texts.loading} /></div>
   {:else if status === "error" && problem}
     <div class="state"><ProblemView {problem} onretry={load} /></div>
   {:else if items.length === 0}
     <div class="state">
       <EmptyState
         icon="photos"
-        title="No photos in this album yet"
+        title={texts.none}
         description={empty}
       />
     </div>
@@ -969,7 +1002,7 @@
       bind:this={box}
       class="grid"
       role="listbox"
-      aria-label="Photos in this album"
+      aria-label={texts.grid}
       aria-multiselectable={selecting ? "true" : undefined}
       aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
       tabindex="0"
@@ -992,6 +1025,8 @@
             height={place.height}
             corners={corners(laid, index, "var(--radius-sm)")}
             active={index === active}
+            position={nextCursor === null ? undefined : index + 1}
+            of={nextCursor === null ? undefined : whole}
             picked={selecting && selection.ids.has(asset.id)}
             selecting={selecting && (wide || mayRemove(asset))}
             fresh={asset.new === true && !visit.neverOpened}
@@ -999,18 +1034,19 @@
         {/if}
       {/each}
     </div>
-    {#if more === "error" && moreProblem}
-      <p class="more-problem">{moreProblem.title}</p>
-    {/if}
     {#if nextCursor !== null}
-      <div class="more" bind:this={moreArea}>
-        <Button loading={more === "loading"} onclick={showMore}>Show more photos</Button>
-      </div>
+      <MorePhotos
+        bind:area={moreArea}
+        now={more}
+        problem={moreProblem?.title ?? ""}
+        after={nextCursor}
+        onmore={showMore}
+      />
     {/if}
   {/if}
   <Menu
     id="{menuId}-item"
-    label={menuLabel(onSelection ? selection.ids.size : 0)}
+    label={menuLabel(onSelection ? selection.ids.size : 0, windowTexts)}
     items={menuItems}
     at={menu?.at ?? null}
     ontoggle={(open: boolean) => {
@@ -1094,15 +1130,5 @@
     .reason {
       min-height: 2lh;
     }
-  }
-  .more {
-    display: flex;
-    justify-content: center;
-  }
-  .more-problem {
-    margin: 0;
-    color: var(--ink-muted);
-    font: var(--type-meta);
-    letter-spacing: var(--type-meta-tracking);
   }
 </style>

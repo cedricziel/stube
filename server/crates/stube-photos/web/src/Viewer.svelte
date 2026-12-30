@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
+  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -17,14 +17,16 @@
     assetLabel,
     motionUrl,
     originalUrl,
-    PREVIEW_UNAVAILABLE,
     previewUrl,
     thumbHashDataUrl,
     type TimelineAsset,
   } from "./timeline.ts";
+  import { linkSharing } from "./link-share.ts";
+  import PhotoLink from "./PhotoLink.svelte";
   import { swipeStep, type Point } from "./swipe.ts";
   import { saveOriginal } from "./save-original.ts";
   import { knownValue, leavesView, type StateFlag } from "./state.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   let {
     open = $bindable(false),
@@ -95,6 +97,37 @@
     signal: AbortSignal;
     onclose?: () => void;
   } = $props();
+
+  const texts = photosTexts();
+  const shareCtx = linkSharing();
+  /** The photo this member may make a link to; asked of the server, as album access gives none. */
+  let shareable = $state<string | null>(null);
+  /** The link dialog is open for the photo it was opened on, which is `linkId`. */
+  let linking = $state(false);
+  let linkId = $state("");
+  $effect(() => {
+    if (!shareCtx || !open || asset?.kind !== "photo") return;
+    const { id } = asset;
+    if (untrack(() => shareable) === id) return;
+    const gone = new AbortController();
+    void allowed(shareCtx.api, "share", id, AbortSignal.any([signal, gone.signal])).then(
+      (may) => {
+        if (may && !gone.signal.aborted) shareable = id;
+      },
+      () => undefined,
+    );
+    return () => {
+      gone.abort();
+    };
+  });
+  $effect(() => {
+    if (linking && (!open || asset?.id !== linkId)) linking = false;
+  });
+  function openLink(): void {
+    if (!asset) return;
+    linkId = asset.id;
+    linking = true;
+  }
 
   const failed = new SvelteSet<string>();
   /** The video that could not be played; shown as its poster until the member navigates. */
@@ -284,7 +317,7 @@
     lastShape = shape;
     if (first || !changed) return;
     void tick().then(() => {
-      if (!open || adding) return;
+      if (!open || adding || linking) return;
       const active = focusedElement();
       const stranded =
         !active ||
@@ -380,7 +413,7 @@
     }
     if (!id) return;
     const controller = new AbortController();
-    fetchAsset(api, { id }, controller.signal).then(
+    fetchAsset(api, { id }, controller.signal, texts.details.failed).then(
       (value) => {
         if (controller.signal.aborted) return;
         details = { id, value };
@@ -509,11 +542,11 @@
     if (writeFailed && writeError) return writeFailed.message;
     if (note) return note;
     if (!asset) return "";
-    if (downloadError) return "The original couldn't be downloaded";
-    if (unplayable === asset.id) return "This video can't be played here";
-    if (originalStatus === "failed") return "The original can't be shown here; showing the preview";
+    if (downloadError) return texts.viewer.downloadFailed;
+    if (unplayable === asset.id) return texts.viewer.videoFailed;
+    if (originalStatus === "failed") return texts.viewer.originalFailed;
     if (asset.kind === "photo" && motionFailed.has(motionKey))
-      return "The Live Photo can't be played here";
+      return texts.viewer.motionFailed;
     return "";
   });
   const writeBusy = $derived(asset !== undefined && writing.has(asset.id));
@@ -542,8 +575,8 @@
 
   /** What to say when a write of `flag` to `value` failed. */
   function failureMessage(flag: StateFlag, value: boolean): string {
-    if (flag === "favourite") return "The favourite couldn't be saved";
-    return value ? "The photo couldn't be archived" : "The photo couldn't be unarchived";
+    if (flag === "favourite") return texts.viewer.favouriteFailed;
+    return value ? texts.viewer.archiveFailed : texts.viewer.unarchiveFailed;
   }
 
   /**
@@ -575,7 +608,7 @@
         if (assetId === id && at >= 0 && leavesView(view, { flag, value }))
           leaving = { id, next: items[at + 1]?.id, prev: items[at - 1]?.id, index: at };
         else if (leaving?.id === id) leaving = null;
-        if (flag === "archived" && assetId === id) note = value ? "Archived" : "Unarchived";
+        if (flag === "archived" && assetId === id) note = value ? texts.viewer.archived : texts.viewer.unarchived;
       }
     } catch {
       if (current() && open && assetId === id) writeFailed = { id, message: failureMessage(flag, value) };
@@ -657,7 +690,7 @@
     try {
       const clipGone = await saveOriginal(api, asset, stop);
       if (clipGone && current() && open && assetId === id)
-        note = "Downloaded without the motion clip, which isn't available";
+        note = texts.viewer.withoutClip;
     } catch {
       if (current() && open && assetId === id) downloadFailed = id;
     } finally {
@@ -667,10 +700,10 @@
 
   const unavailable = $derived(
     shownProblem instanceof ProblemError && shownProblem.status === 404
-      ? "Details are no longer available"
+      ? texts.details.gone
       : shownProblem instanceof ProblemError
         ? shownProblem.title
-        : "The details could not be loaded",
+        : texts.details.failed,
   );
 
   /** Stops a player and drops its source, so nothing keeps playing or downloading. */
@@ -694,7 +727,7 @@
   ]);
 
   function onkeydown(event: KeyboardEvent): void {
-    if (!open || adding || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!open || adding || linking || event.altKey || event.ctrlKey || event.metaKey) return;
     // What the window hears of a key in an app says it is on the app, not on the control.
     const [on] = event.composedPath();
     // The player's own controls take the arrow keys, to seek.
@@ -718,9 +751,11 @@
   bind:open
   fullscreen
   fill
-  title={asset ? assetLabel(asset, locale) : "Photo"}
+  title={asset ? assetLabel(asset, locale, texts) : texts.viewer.photo}
   description={asset
-    ? `${String(index + 1)} of ${String(items.length)} loaded${addedBy ? ` · Added by ${addedBy}` : ""}`
+    ? [texts.viewer.position(index + 1, items.length), addedBy ? texts.viewer.addedBy(addedBy) : ""]
+        .filter(Boolean)
+        .join(" · ")
     : undefined}
   {onclose}
 >
@@ -748,7 +783,7 @@
               playsinline
               poster={src}
               src={originalUrl(api, asset)}
-              aria-label={assetLabel(asset, locale)}
+              aria-label={assetLabel(asset, locale, texts)}
               onerror={() => {
                 leavePlayer();
                 unplayable = asset.id;
@@ -765,14 +800,14 @@
             style:--zoom-h={asset.h}
             role={originalStatus === "ready" ? "region" : undefined}
             aria-label={originalStatus === "ready"
-              ? "Zoomed photo, use arrow keys to pan"
+              ? texts.viewer.zoomed
               : undefined}
             tabindex={originalStatus === "ready" ? 0 : undefined}
           >
             {#if failed.has(src)}
               <div class="unavailable">
                 <Icon name="photos" size="lg" />
-                <span>{PREVIEW_UNAVAILABLE}</span>
+                <span>{texts.asset.previewUnavailable}</span>
               </div>
             {:else}
               {#if placeholder}
@@ -782,7 +817,7 @@
                 <img
                   class="preview"
                   {src}
-                  alt={assetLabel(asset, locale)}
+                  alt={assetLabel(asset, locale, texts)}
                   onerror={() => failed.add(src)}
                 />
               {/if}
@@ -793,7 +828,7 @@
                     class="original"
                     hidden={originalStatus !== "ready"}
                     src={originalUrl(api, asset)}
-                    alt={assetLabel(asset, locale)}
+                    alt={assetLabel(asset, locale, texts)}
                     onload={(event) => void settled(event.currentTarget, key, true)}
                     onerror={(event) => void settled(event.currentTarget, key, false)}
                     {@attach track}
@@ -811,7 +846,7 @@
                 playsinline
                 preload="auto"
                 src={motionUrl(api, asset)}
-                aria-label={`${assetLabel(asset, locale)}, Live Photo`}
+                aria-label={`${assetLabel(asset, locale, texts)}, ${texts.viewer.motion}`}
                 onended={(event) => { motionEnded(event.currentTarget, key, false); }}
                 onerror={(event) => { motionEnded(event.currentTarget, key, true); }}
                 {@attach motion}
@@ -819,32 +854,33 @@
             {/key}
           {/if}
           {#if liveShown}
-            <span class="badge">LIVE</span>
+            <span class="badge">{texts.viewer.liveBadge}</span>
           {/if}
           {#if asset.kind === "video"}
             <span class="badge">
-              Video{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
+              {texts.viewer.videoBadge}{#if asset.duration_ms}<span class="duration"> · {duration(asset.duration_ms)}</span>{/if}
             </span>
           {/if}
         {/if}
       </div>
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <aside id={panelId} class="info" aria-label="Details" aria-busy={loading} hidden={!infoOpen} tabindex="0">
+      <aside id={panelId} class="info" aria-label={texts.details.label} aria-busy={loading} hidden={!infoOpen} tabindex="0">
         {#if loading}
-          <Spinner label="Loading details" />
+          <Spinner label={texts.details.loading} />
         {:else if shownProblem}
           <p class="problem">{unavailable}</p>
         {:else if shownDetails}
           <dl>
-            {#each detailRows(shownDetails, locale) as [term, value] (term)}
+            {#each detailRows(shownDetails, locale, texts) as [term, value] (term)}
               <dt>{term}</dt>
               <dd>{value}</dd>
             {/each}
           </dl>
           {#if sourceFile}
-            <Button size="sm" loading={filesBusy} onclick={showInFiles}>Show in Files</Button>
+            <Button size="sm" loading={filesBusy} onclick={showInFiles}>{texts.details.showInFiles}</Button
+            >
             {#if filesFailed}
-              <p class="problem" role="status">Files couldn't open this file</p>
+              <p class="problem" role="status">{texts.details.filesFailed}</p>
             {/if}
           {/if}
         {/if}
@@ -856,7 +892,7 @@
   <p class="notice state-notice" role="status">{statusText}</p>
   </div>
   {#snippet corner()}
-    <IconButton label="Close" icon="close" onclick={() => (open = false)} />
+    <IconButton label={texts.viewer.close} icon="close" onclick={() => (open = false)} />
   {/snippet}
   {#snippet actions()}
     <!-- The dialog's own row does not wrap and squeezes its buttons on a narrow screen. The tools wrap on
@@ -865,7 +901,7 @@
     <div class="viewer-actions">
       <div class="tools">
         <IconButton
-          label="Info"
+          label={texts.viewer.info}
           icon="info"
           aria-expanded={infoOpen}
           aria-controls={panelId}
@@ -873,7 +909,7 @@
         />
         {#if liveShown}
           <IconButton
-            label="Play Live Photo"
+            label={texts.viewer.play}
             icon={motionPlaying ? "pause" : "play"}
             aria-pressed={motionPlaying}
             onclick={() => { motionOn = motionPlaying ? null : motionKey; }}
@@ -881,7 +917,7 @@
         {/if}
         {#if canZoom}
           <IconButton
-            label="Zoom"
+            label={texts.viewer.zoom}
             icon={zoomed ? "minimize" : "maximize"}
             aria-pressed={zoomed}
             onclick={() => { zoomTo(!zoomed); }}
@@ -890,7 +926,7 @@
         {#if canChangeState && asset}
           <IconButton
             class="favourite"
-            label="Favourite"
+            label={texts.viewer.favourite}
             icon="favourite"
             aria-pressed={pressed}
             aria-busy={writeBusy || undefined}
@@ -900,7 +936,7 @@
         {/if}
         {#if canChangeState && asset && archivedNow !== undefined}
           <IconButton
-            label={archivedNow ? "Unarchive" : "Archive"}
+            label={archivedNow ? texts.viewer.unarchive : texts.viewer.archive}
             icon="archive"
             aria-busy={writeBusy || undefined}
             aria-disabled={writeBusy || undefined}
@@ -908,20 +944,25 @@
           />
         {/if}
         {#if canAddToAlbum && asset}
-          <IconButton label="Add to album" icon="photos" onclick={openAdd} />
+          <IconButton label={texts.viewer.addToAlbum} icon="photos" onclick={openAdd} />
+        {/if}
+        {#if shareable === asset?.id}
+          <IconButton label={texts.viewer.shareLink} icon="link" onclick={openLink} />
         {/if}
         {#if canSetCover && onsetcover && asset}
-          <Button variant="quiet" loading={coverPending} onclick={coverNow}>Set as album cover</Button>
+          <Button variant="quiet" loading={coverPending} onclick={coverNow}>{texts.viewer.setCover}</Button
+          >
         {/if}
         {#if canRemove && onremove && asset}
-          <Button variant="quiet" loading={removeBusy} onclick={removeNow}>Remove from album</Button>
+          <Button variant="quiet" loading={removeBusy} onclick={removeNow}>{texts.viewer.removeFromAlbum}</Button
+          >
         {/if}
         {#if canDownload && asset}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
           <IconButton
             label={asset.kind === "photo" && asset.has_motion === true
-              ? "Download original and motion"
-              : "Download original"}
+              ? texts.viewer.downloadBoth
+              : texts.viewer.download}
             icon="download"
             aria-busy={downloadBusy || undefined}
             onclick={() => void download()}
@@ -929,12 +970,16 @@
         {/if}
       </div>
       <div class="steps">
-        <IconButton class="nav" label="Previous photo" icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
-        <IconButton class="nav" label="Next photo" icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
+        <IconButton class="nav" label={texts.viewer.previous} icon="chevron-left" aria-disabled={index <= 0} onclick={() => { move(-1); }} />
+        <IconButton class="nav" label={texts.viewer.next} icon="chevron-right" aria-disabled={index >= items.length - 1} onclick={() => { move(1); }} />
       </div>
     </div>
   {/snippet}
 </Dialog>
+
+{#if shareCtx && linking}
+  <PhotoLink bind:open={linking} ctx={shareCtx} id={linkId} motion={asset?.has_motion === true} />
+{/if}
 
 {#if canAddToAlbum}
   <AddToAlbum bind:open={adding} {api} {signal} ids={addIds} ondone={added} />

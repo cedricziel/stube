@@ -11,7 +11,7 @@ A folder in the web app shows a small preview in place of the icon for your pict
 
 A preview is made when a file first comes into view, so the icon stays for a moment on new files. Some keep their icon: files in mounted folders, pictures, PDFs and videos the server cannot read, pictures and PDFs that are too large, PDFs with a password, and other documents.
 
-Only people who can view a file see its preview. Share links show icons.
+Only people who can view a file see its preview. The list behind a share link shows icons.
 
 ## Open a file
 
@@ -30,7 +30,11 @@ Open a file to look at it without saving it first. **Download** saves the origin
 | Spreadsheets (XLSX, ODS) up to 50 MB | Each sheet as a table of its values. |
 | SVG, HTML, older office files (DOC, XLS, PPT), archives and other files | **Download** only. |
 
-People who open a share link see common pictures, plain text, notes and recordings. They download everything else, HEIC photos included.
+People who open a view link see common pictures, HEIC photos from an iPhone, plain text, notes and recordings. They download everything else, PDFs included. A HEIC photo opens as the same copy you see, which holds no place or other details from the original, so a relative without an Apple device can look at it too. **Download** still saves the original with everything in it.
+
+![An iPhone photo open on the page behind a view link, on a phone, with its name and Download above it](images/files/shared-photo-phone.png)
+
+![The same photo opened from the shared folder Summer trip on a computer, with a Back arrow before its name](images/files/shared-photo.png)
 
 ## Read a PDF
 

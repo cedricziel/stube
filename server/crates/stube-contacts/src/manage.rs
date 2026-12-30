@@ -6,7 +6,7 @@ use crate::{
         missing,
         write::{Repeat, body, field, input, respond, take},
     },
-    books::{ADDED, ContactBookKind, schemas, short},
+    books::{ADDED, ContactBookKind, ContactBookSeenBy, schemas, short},
     details,
 };
 use axum::{
@@ -99,7 +99,7 @@ fn name(args: Value) -> Result<String, Problem> {
 }
 
 async fn open(ctx: &ModuleCtx, p: &Principal, action: Action) -> Result<Books, Problem> {
-    let books = Books::open(ctx, p, true).await?;
+    let books = Books::alone(ctx, p).await?;
     // The answer names a book and counts its contacts.
     books.readable()?;
     if action == Action::Create {
@@ -162,7 +162,7 @@ async fn perform(
             ADDED.found_again(ctx, &mut books.tx, place.id()).await?;
             books.search_later(place).await?;
             for row in &mut books.added {
-                row.deleted_at = None;
+                (row.deleted_at, row.edits) = (None, true);
             }
             place
         }
@@ -304,10 +304,11 @@ pub(crate) async fn question(
     let known = async {
         let mut books = Books::open(ctx, p, false).await.ok()?;
         let place = books.named(args["book"].as_str()?).ok()?;
-        let contacts = books.described(&[place]).await.ok()?.pop()?.contacts;
-        let words = books.words(place);
+        let known = books.described(&[place]).await.ok()?.pop()?;
+        let words = books.words(place).await.ok()?;
         books.commit().await.ok()?;
-        Some((contacts, words))
+        let shared = known.seen_by != ContactBookSeenBy::You;
+        Some((known.contacts, words, shared))
     };
     let known = known.await;
     let words = known
@@ -318,11 +319,48 @@ pub(crate) async fn question(
         return Some(format!("{words}: new name {name}"));
     }
     let contacts = match &known {
-        Some((1, _)) => "its 1 contact".to_owned(),
-        Some((contacts, _)) => format!("all {contacts} contacts"),
+        Some((1, ..)) => "its 1 contact".to_owned(),
+        Some((contacts, ..)) => format!("all {contacts} contacts"),
         None => "all its contacts".to_owned(),
     };
-    Some(format!("With {contacts}, restorable for 30 days: {words}"))
+    let only = match &known {
+        Some((.., true)) => ", then only for you",
+        _ => "",
+    };
+    Some(format!(
+        "With {contacts}, restorable for 30 days{only}: {words}"
+    ))
+}
+
+/// What someone can see or change after a share, without the book's name: it stands before
+/// everything else in the question.
+pub(crate) async fn gained(ctx: &ModuleCtx, p: &Principal, args: &Value) -> String {
+    let known = async {
+        let mut books = Books::open(ctx, p, true).await?;
+        books.readable()?;
+        let place = books.named(args["object"].as_str().unwrap_or_default())?;
+        let known = books.described(&[place]).await?.pop();
+        books.commit().await?;
+        Ok::<_, Problem>(known.map_or(0, |known| known.contacts))
+    };
+    let contacts = match known.await {
+        Ok(1) => "Its 1 contact".to_owned(),
+        Ok(contacts) if contacts > 1 => format!("All {contacts} contacts"),
+        // An empty one gets contacts later, and a number that cannot be read is not hidden.
+        _ => "All its contacts".to_owned(),
+    };
+    let role = args["new_role"].as_str().or(args["role"].as_str());
+    let can = match role {
+        Some("viewer") => "seen",
+        _ => "seen and changed",
+    };
+    let subject = args["subject"].as_str().unwrap_or_default();
+    let later = if subject.starts_with("stube:core:household:") {
+        ", also by people who join later"
+    } else {
+        ""
+    };
+    format!("{contacts} can be {can}{later}")
 }
 
 struct Offer {

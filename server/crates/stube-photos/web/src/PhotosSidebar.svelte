@@ -5,6 +5,7 @@
   import { coverUrl, listAlbums, listEvery, newLabel, LIST_PAGE, type AlbumSummary } from "./albums.ts";
   import type { AskAlbum } from "./album-actions.ts";
   import { keepFresh, LIST_MS } from "./fresh.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   let {
     api,
@@ -35,10 +36,11 @@
     foot?: Snippet | undefined;
   } = $props();
 
+  const texts = photosTexts();
   const views = [
-    { id: "timeline", label: "Timeline", icon: "photos" },
-    { id: "favourites", label: "Favourites", icon: "favourite" },
-    { id: "archive", label: "Archive", icon: "archive" },
+    { id: "timeline", label: texts.nav.timeline, icon: "photos" },
+    { id: "favourites", label: texts.sidebar.favourites, icon: "favourite" },
+    { id: "archive", label: texts.sidebar.archive, icon: "archive" },
   ] as const satisfies readonly { id: string; label: string; icon: IconName }[];
 
   /** The most of each list shown here; "All albums" leads to the rest. */
@@ -72,8 +74,8 @@
   /** Shared albums with something new first, each part in the server's order. */
   const sharedShown = $derived.by(() => {
     const first = [
-      ...shared.filter((item) => newLabel(item) !== null),
-      ...shared.filter((item) => newLabel(item) === null),
+      ...shared.filter((item) => newLabel(item, texts) !== null),
+      ...shared.filter((item) => newLabel(item, texts) === null),
     ];
     const shown = first.slice(0, SHOWN);
     // The open album keeps its row when looking at it takes it out of the new ones.
@@ -127,7 +129,7 @@
   </li>
 {/snippet}
 
-<nav class="sidebar" aria-label="Photos sections">
+<nav class="sidebar" data-photos-sections aria-label={texts.nav.sections}>
   <div
     class="scroll"
     use:itemMenu={{
@@ -145,25 +147,31 @@
     {/each}
     {#if albums}
       <div class="albums-head">
-        <h2>Albums</h2>
-        <button type="button" class="add" aria-label="New album" title="New album" onclick={onnew}>+</button>
+        <h2>{texts.nav.albums}</h2>
+        <button
+          type="button"
+          class="add"
+          aria-label={texts.sidebar.newAlbum}
+          title={texts.sidebar.newAlbum}
+          onclick={onnew}>+</button
+        >
       </div>
-      {@render place("albums", "All albums", "grid", onallalbums, unlisted)}
+      {@render place("albums", texts.sidebar.allAlbums, "grid", onallalbums, unlisted)}
       <ul>
         {#each own as item (item.id)}
-          {@render album(item, (current === item.id ? null : newLabel(item)) ?? String(item.count))}
+          {@render album(item, (current === item.id ? null : newLabel(item, texts)) ?? String(item.count))}
         {/each}
       </ul>
       {#if shared.length > 0}
-        <h2>Shared with me</h2>
+        <h2>{texts.sidebar.sharedWithMe}</h2>
         <ul>
           {#each sharedShown as item (item.id)}
-            {@render album(item, current === item.id ? null : newLabel(item))}
+            {@render album(item, current === item.id ? null : newLabel(item, texts))}
           {/each}
         </ul>
       {/if}
       {#if failed && own.length + shared.length === 0}
-        <p class="failed">The albums could not be loaded.</p>
+        <p class="failed">{texts.sidebar.albumsFailed}</p>
       {/if}
     {/if}
   </div>

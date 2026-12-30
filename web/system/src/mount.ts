@@ -1,5 +1,5 @@
 import type { ModuleContext, MountHandle } from "@stube/sdk";
-import { loadUiTexts, type UiTexts } from "@stube/ui";
+import { translateWindow, type UiTexts } from "@stube/ui";
 import { type Component, mount, unmount } from "svelte";
 import { loadTexts } from "./texts/index.ts";
 
@@ -26,13 +26,7 @@ export function mountTranslated(
   ctx: ModuleContext,
   loadOwn: typeof loadTexts = () => null,
 ): MountHandle | Promise<MountHandle> {
-  const { locale } = ctx.session;
-  const german = loadTexts(locale);
-  const own = loadOwn(locale);
+  const german = translateWindow(el, ctx.session.locale, loadTexts, loadOwn);
   if (!german) return mountApp(component, el, ctx);
-  return Promise.all([loadUiTexts(locale), german, own]).then(([uiTexts]) => {
-    // The desktop marks every app as English.
-    el.lang = "de";
-    return mountApp(component, el, ctx, { uiTexts });
-  });
+  return german.then((uiTexts) => mountApp(component, el, ctx, { uiTexts }));
 }

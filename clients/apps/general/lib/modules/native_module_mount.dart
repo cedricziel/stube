@@ -70,6 +70,7 @@ final class NativeModuleMount extends ChangeNotifier {
     this.openSourceFile,
     this.openProgress,
     this.onBadge,
+    this.onConnectPhone,
   }) : expectedHouseholdId = session.tokens.household;
 
   /// Opens a source file while the requesting panel is current, when hosted in Hub.
@@ -105,6 +106,9 @@ final class NativeModuleMount extends ChangeNotifier {
 
   /// Takes the count the module reports on its window.
   final void Function(int? count)? onBadge;
+
+  /// Shows how to connect a phone to [moduleId] and answers whether it did.
+  final bool Function()? onConnectPhone;
 
   NativeMountPhase _phase = NativeMountPhase.idle;
   bool _offered = true;
@@ -261,6 +265,7 @@ final class NativeModuleMount extends ChangeNotifier {
             onBadge: (count) {
               if (live()) onBadge?.call(count);
             },
+            onConnectPhone: () => live() && (onConnectPhone?.call() ?? false),
             theme: _theme,
             path: _pendingPath ?? '/',
           );

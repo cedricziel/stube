@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, IconButton } from "@stube/ui";
+  import { Button, Cover, IconButton } from "@stube/ui";
+  import { artworkUrl } from "./artwork.ts";
   import type { Playable } from "./player.ts";
+  import { texts } from "./texts/index.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const t = texts().player;
   let audio: HTMLAudioElement;
   let channel: BroadcastChannel;
   let queue = $state<Playable[]>([]);
@@ -31,7 +34,7 @@
     stop();
     queue = [];
     retry = false;
-    problem = "This track is no longer available to you.";
+    problem = t.trackGone;
   }
 
   function resume() {
@@ -72,18 +75,18 @@
     if (queue[index] !== track) return;
     const reason =
       status === 403 || status === 404
-        ? "It is no longer available to you."
+        ? t.gone
         : status === 503
-          ? "Its storage is unavailable right now."
+          ? t.away
           : status === 200 && code !== MediaError.MEDIA_ERR_NETWORK
-            ? "This browser can’t play its format."
+            ? t.format
             : "";
     if (reason && index + 1 < queue.length) {
-      ctx.toast(`Skipped ${track.title}. ${reason}`, { kind: "error" });
+      ctx.toast(t.skipped(track.title, reason), { kind: "error" });
       go(index + 1);
     } else {
       retry = !reason;
-      problem = `Can’t play ${track.title}. ${reason || "It couldn’t be loaded."}`;
+      problem = t.failed(track.title, reason || t.notLoaded);
     }
   }
 
@@ -108,13 +111,20 @@
   });
 </script>
 
-<section aria-label="Player" hidden={!current && !problem}>
-  <p role="status">
+<section aria-label={t.label} hidden={!current && !problem}>
+  <div class="now">
     {#if current}
-      <span class="title">{current.title}</span>
-      <span>{current.artists}</span>
+      <div class="cover">
+        <Cover src={artworkUrl(ctx.api, current.artwork, 128)} icon="music" />
+      </div>
     {/if}
-  </p>
+    <p role="status">
+      {#if current}
+        <span class="title">{current.title}</span>
+        <span>{current.artists}</span>
+      {/if}
+    </p>
+  </div>
   {#if problem}
     <p role="alert">{problem}</p>
     {#if retry}
@@ -124,17 +134,17 @@
             go(index);
           }}
         >
-          Try again
+          {t.tryAgain}
         </Button>
       </div>
     {/if}
   {/if}
   <div class="controls" hidden={!current}>
-    <IconButton label="Previous track" icon="previous" onclick={previous} />
+    <IconButton label={t.previous} icon="previous" onclick={previous} />
     <audio
       bind:this={audio}
       controls
-      aria-label="Playback"
+      aria-label={t.playback}
       onplay={() => {
         channel.postMessage("play");
       }}
@@ -144,7 +154,7 @@
       onerror={() => void failed()}
     ></audio>
     <IconButton
-      label="Next track"
+      label={t.next}
       icon="next"
       disabled={index + 1 >= queue.length}
       onclick={() => {
@@ -167,7 +177,17 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
+  .now {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .cover {
+    flex: none;
+    inline-size: var(--space-12);
+  }
   [role="status"] {
+    min-width: 0;
     display: flex;
     flex-wrap: wrap;
     gap: 0 var(--space-2);

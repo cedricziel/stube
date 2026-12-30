@@ -272,7 +272,7 @@ fn move_routes(out: &mut Contributions) -> Result<(), ModuleError> {
                 operation_id,
                 action,
                 title,
-                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
+                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller. What a phone added, such as notes, goes with it. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
                 body: Some((
                     "MoveTask",
                     json!({"type":"object","additionalProperties":false,"required":["list_id","revision"],
@@ -401,7 +401,7 @@ fn undo_route(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "undoTaskDeletion",
             action: "undo_delete",
             title: "Undo a task deletion",
-            description: "Bring back the tasks one delete or clear removed, by its deletion_id.",
+            description: "Bring back the tasks one delete or clear removed, by its deletion_id, which is the id of a row of tasks_list_deletions.",
             body: None,
             reply: (
                 "RestoredTasks",

@@ -4,6 +4,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:stube_core/stube_core.dart';
 
+import '../media/stube_media_grid.dart' show StubeMediaItem;
+import '../states/stube_toast.dart' show StubeToastKind;
 import 'de.dart';
 import 'de_formal.dart';
 import 'en.dart';
@@ -129,6 +131,24 @@ abstract class StubeTexts {
 
   /// How many pictures a grid shows beside each other.
   String get photosPerRow;
+
+  /// Closes a selection, or goes back to it.
+  String get back;
+
+  /// The menu for what does not fit into a bar.
+  String get moreActions;
+
+  /// What a screen reader says for [item].
+  String mediaLabel(StubeMediaItem item);
+
+  /// Loads the thumbnail of the item with this [label] again.
+  String retryThumbnail(String label);
+
+  /// Marks a picture that the person has not seen.
+  String get newMark;
+
+  /// What a screen reader says before a notice.
+  String toastKind(StubeToastKind kind);
 
   /// What a server's problem says: by its [type] where this language knows it, else in the
   /// server's own words, [title] and [detail], which are English (design D7).

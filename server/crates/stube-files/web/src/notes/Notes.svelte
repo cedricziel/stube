@@ -25,6 +25,8 @@
   } from "./api.ts";
   import { inTime } from "../leave.ts";
   import { uploads } from "../upload.ts";
+  import type { PathLink } from "../address.ts";
+  import { fileAt, unopened } from "../file-at.ts";
   import type { NoteLink } from "../note-marks.ts";
   import Books from "./Books.svelte";
   import Deleted from "./Deleted.svelte";
@@ -34,7 +36,6 @@
   import { Desk, type Draft } from "./desk.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
-  import OpenNote from "./OpenNote.svelte";
   import Tags from "./Tags.svelte";
   import { DAILY, dayOf } from "./names.ts";
   import { Tree, titleOf } from "./tree.ts";
@@ -65,6 +66,7 @@
   let etag: string | null = null;
   let lost = $state(false);
   let finding = $state(false);
+  let OpenNote = $state.raw<typeof import("./OpenNote.svelte").default>();
   /** The tag whose notes are listed in place of the folders. */
   let tag = $state<string>();
   let width = $state(0);
@@ -352,7 +354,14 @@
     ctx.navigate(fillRoute(ROUTES[1] ?? "", { book: id }));
   }
 
-  function follow({ name, heading }: NoteLink, from: string): void {
+  function follow(link: NoteLink | PathLink, from: string): void {
+    if ("path" in link) {
+      void followPath(link, from).catch((error: unknown) => {
+        if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+      });
+      return;
+    }
+    const { name, heading } = link;
     if (!current) return;
     const found = current.resolve(name, from);
     if (found) {
@@ -380,6 +389,21 @@
       ...current.placeFor(name),
     };
     fresh = newPane();
+  }
+
+  /** An ordinary link: to a note, or to another file of the notebook, which opens in Files. */
+  async function followPath(link: PathLink, from: string): Promise<void> {
+    if (!current || !book) return;
+    const [here, tree] = [route.path, current];
+    const above = [from, ...tree.above(from).map(({ id }) => id), ...(from === book.id ? [] : [book.id])];
+    // `/` starts at another place than the notebook.
+    const known = link.path.startsWith("/") ? undefined : tree.at(link.path, from);
+    const found = known ?? (await fileAt(ctx.api, link.path, above, ctx.signal));
+    if (route.path !== here) return;
+    if (typeof found !== "object") ctx.toast(unopened(link, found, "notebook"));
+    else if (tree.get(found.id)) show(found.id, link.heading);
+    // What was typed is saved first. The page says it when that fails.
+    else if ((await settle()) && route.path === here) void ctx.openModule("files", `/file/${found.id}`);
   }
 
   /** The note for today, or a new one that is made when something is written in it. */
@@ -460,13 +484,33 @@
   /** Takes the pane away for a moment, which saves what is in it. */
   let entryGone = $state(false);
 
+  /** Loads the box behind the magnifying glass, which the start leaves out. */
+  async function ready(): Promise<void> {
+    OpenNote ??= (await import("./OpenNote.svelte")).default;
+  }
+  // Early, so that the first letters typed after the keys are not lost.
+  $effect(() => {
+    if (current) void ready().catch(() => undefined);
+  });
+
+  function find(): void {
+    finding = true;
+    ready().catch(() => {
+      finding = false;
+      if (!ctx.signal.aborted)
+        ctx.toast("The search could not be loaded. Try again.", {
+          kind: "error",
+        });
+    });
+  }
+
   function onkeydown(event: KeyboardEvent): void {
     if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey)
       return;
     if (event.key.toLowerCase() !== "o" || !current || !ctx.window.focused)
       return;
     event.preventDefault();
-    finding = true;
+    find();
   }
 </script>
 
@@ -492,13 +536,11 @@
           />
           <span class="tools">
             <IconButton
-              tip="Open a note by its name (Ctrl or Cmd + O)"
+              tip="Open a note by its name or text (Ctrl or Cmd + O)"
               label="Open a note"
               icon="search"
               disabled={!current}
-              onclick={() => {
-                finding = true;
-              }}
+              onclick={find}
             />
             <IconButton
               tip="The note for today"
@@ -705,8 +747,14 @@
   {/key}
 {/if}
 
-{#if finding && current}
-  <OpenNote bind:open={finding} tree={current} onopen={show} />
+{#if OpenNote && finding && current && book}
+  <OpenNote
+    bind:open={finding}
+    api={ctx.api}
+    book={book.id}
+    tree={current}
+    onopen={show}
+  />
 {/if}
 
 <style>

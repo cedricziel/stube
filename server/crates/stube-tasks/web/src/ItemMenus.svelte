@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends Task, L extends List">
   import { Menu, type MenuItem, type Point } from "@stube/ui";
-  import { completeWord, type List, type Task } from "./item-actions.ts";
+  import { completeWord, onPhone, type List, type Task } from "./item-actions.ts";
 
   /** The menu of a task and of a list. The owner puts `itemMenu` with `ask` on both. */
   let {
@@ -88,8 +88,8 @@
     return [
       {
         id: "complete",
-        label: completeWord(task),
-        disabled,
+        label: task.repeats_on_phone ? onPhone(task) : completeWord(task),
+        disabled: disabled || !!task.repeats_on_phone,
         onselect: () => {
           complete(task);
         },

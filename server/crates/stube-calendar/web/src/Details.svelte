@@ -5,6 +5,7 @@
   import { audience, FORM, ofOther, type Calendar, type Opened } from "./api.ts";
   import { draftOf, emptyDraft, inWords } from "./form.ts";
   import { dateFormat } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   /** An event that this person can only see. */
   let {
@@ -21,6 +22,7 @@
     zone: string;
     done: () => void;
   } = $props();
+  const t = texts();
   const locale = $derived(ctx.session.locale);
   /** All that differs from an empty event long ago, so its days are always there. */
   const words = $derived(
@@ -29,8 +31,8 @@
           emptyDraft("1800-01-01", zone),
           draftOf(opened.event, zone),
           locale,
-          "By its own rule",
-        ).filter(([name]) => name !== "Title")
+          t.repeat.custom,
+        ).filter(([name]) => name !== t.fields.title)
       : [],
   );
   let heading = $state<HTMLElement>();
@@ -49,10 +51,10 @@
     <h2 id="event-title" bind:this={heading} tabindex="-1">{opened.title}</h2>
     {#if opened.repeats && opened.recurrence !== null}
       <p class="note">
-        Only {dateFormat(locale, { dateStyle: "full" })(opened.day)}
+        {t.event.onlyDay(dateFormat(locale, { dateStyle: "full" })(opened.day))}
       </p>
     {:else if opened.repeats}
-      <p class="note">All days of this event. The dates are of the first one.</p>
+      <p class="note">{t.event.allDays}</p>
     {/if}
   </div>
   {#if opened.event}
@@ -64,20 +66,20 @@
     </dl>
   {:else}
     <p>
-      Stube cannot show the details of this event. The app that made it can.
+      {t.event.unreadable}
     </p>
   {/if}
   <div class="end">
     <p class="note">
-      You can see events in {place.name}, but not change them.
+      {t.event.readOnly(place.name)}
       {#if place.whose}
-        Ask {place.whose} if you need to.
+        {t.event.ask(place.whose)}
       {:else if ofOther(place)}
-        Ask the person who shares it.
+        {t.event.askOwner}
       {/if}
     </p>
-    <p class="note">{audience(place, "this event")}</p>
-    <div><Button onclick={done}>Close</Button></div>
+    <p class="note">{audience(place, "event")}</p>
+    <div><Button onclick={done}>{t.close}</Button></div>
   </div>
 </article>
 

@@ -422,6 +422,12 @@ impl Card<'_> {
         extras
     }
 
+    /// The birthday as `YYYY-MM-DD`, or `--MM-DD` when the card leaves out the year.
+    #[must_use]
+    pub fn birthday(&self) -> Option<String> {
+        self.single(&["BDAY"]).and_then(birthday)
+    }
+
     /// What a list and a search need, without the cost of the rest.
     #[must_use]
     pub fn summary(&self) -> Summary {

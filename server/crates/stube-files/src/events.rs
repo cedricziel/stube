@@ -479,13 +479,46 @@ pub async fn mount(
     folder: Uuid,
     state: &str,
 ) -> Result<(), Problem> {
-    let subject = GlobalId::from_parts(crate::MODULE_ID, "mount", id)
-        .map_err(|error| Problem::internal(&error))?;
-    let data = serde_json::json!({
+    let data = mount_data(id, folder, state);
+    publish_mount(ctx, tx, type_, id, &data).await
+}
+
+/// Publishes `mount.updated` for a switch that is now `background_reading`, so that modules
+/// which read in the background do not wait for their schedule.
+///
+/// # Errors
+///
+/// The core's failure to record the event.
+pub(crate) async fn mount_switched(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    folder: Uuid,
+    state: &str,
+    background_reading: bool,
+) -> Result<(), Problem> {
+    let mut data = mount_data(id, folder, state);
+    data["background_reading"] = background_reading.into();
+    publish_mount(ctx, tx, MOUNT_UPDATED, id, &data).await
+}
+
+fn mount_data(id: Uuid, folder: Uuid, state: &str) -> Value {
+    serde_json::json!({
         "id": format!("stube:files:mount:{id}"),
         "folder": crate::tree::global_id(Kind::Folder, folder),
         "state": state,
-    });
+    })
+}
+
+async fn publish_mount(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    type_: &str,
+    id: Uuid,
+    data: &Value,
+) -> Result<(), Problem> {
+    let subject = GlobalId::from_parts(crate::MODULE_ID, "mount", id)
+        .map_err(|error| Problem::internal(&error))?;
     ctx.events()
         .map_err(|error| Problem::internal(&error))?
         .publish(tx, NewEvent::new(type_, subject, data.to_string()))

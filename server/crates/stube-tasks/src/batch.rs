@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     api::{self, Write},
     deletions::Kind,
+    phone::OnPhone,
     shopping::{Item, valid_text},
     store::{Store, failed},
 };
@@ -54,6 +55,7 @@ pub(super) async fn add(store: &mut Store, input: &AddMany) -> Result<Added, Pro
                 label: label.to_owned(),
                 checked: false,
                 revision: 0,
+                phone: OnPhone::default(),
             }),
             Err(why) => errors.push(FieldError::new(format!("/labels/{index}"), why)),
         }

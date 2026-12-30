@@ -246,6 +246,20 @@ export const de: AdminTexts = {
     rebuildingFor: "Der Suchindex wird für die neue Sprache neu aufgebaut.",
     failed:
       "Der Suchindex konnte nicht neu aufgebaut werden. Versuche es später noch einmal.",
+    photos: {
+      label: "Fotos nach dem finden, was sie zeigen",
+      about:
+        "Dein Server liest, was auf den Fotos ist. So findet eine Suche nach „Hund“ Fotos von Hunden. Fotos und Suchtexte bleiben auf diesem Server.",
+      noWorker:
+        "Fotos lassen sich noch nicht nach dem finden, was sie zeigen, denn auf diesem Server ist der Foto-Dienst nicht eingerichtet.",
+      workerGone:
+        "Der Foto-Dienst antwortet seit einiger Zeit nicht. Solange lassen sich Fotos nicht nach dem finden, was sie zeigen.",
+      guide: "Foto-Dienst einrichten",
+      offQuestion: "Fotos nicht mehr nach dem finden, was sie zeigen?",
+      offDetail:
+        "Stube löscht, was es in den Fotos dieses Haushalts gelesen hat. Die Fotos bleiben, und Namen, Orte und Daten finden sie weiterhin. Wenn du es wieder einschaltest, liest Stube alle Fotos neu. Das kann Stunden dauern.",
+      off: "Ausschalten",
+    },
   },
   providers: {
     title: "Anbieter für die Anmeldung",

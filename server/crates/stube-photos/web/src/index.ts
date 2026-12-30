@@ -5,6 +5,9 @@ import {
   type MountHandle,
 } from "@stube/sdk";
 import { mount as mountComponent, unmount } from "svelte";
+import LinkPhoto from "./LinkPhoto.svelte";
+import { LINK_SHARE } from "./link-share.ts";
+import { linkTexts } from "./link-texts.ts";
 import Root from "./Root.svelte";
 
 const major = (version: string): string => version.split(".")[0] ?? "";
@@ -12,8 +15,16 @@ const major = (version: string): string => version.split(".")[0] ?? "";
 export function mount(element: HTMLElement, ctx: ModuleContext): MountHandle {
   if (major(ctx.contractVersion) !== major(CONTRACT_VERSION))
     throw new Error("unsupported host");
-  ctx.window.setTitle("Photos");
   element.style.blockSize = "100%";
-  const app = mountComponent(Root, { target: element, props: { ctx } });
+  // The visitor of a link to one photo gets that photo, never the library.
+  const link =
+    ctx.session.kind === "link" &&
+    ctx.intent?.objects?.[0]?.id.startsWith("stube:photos:asset:") === true;
+  ctx.window.setTitle(link ? linkTexts(ctx.session.locale).photo : "Photos");
+  const app = mountComponent(link ? LinkPhoto : Root, {
+    target: element,
+    props: { ctx },
+    context: new Map([[LINK_SHARE, ctx]]),
+  });
   return { unmount: () => unmount(app) };
 }

@@ -293,7 +293,7 @@ describe("Open a note by its name", () => {
     });
     fireEvent.input(input, { target: { value: "zebra" } });
     expect(
-      await dialog.findByText("No note with “zebra” in its name."),
+      await dialog.findByText("No note with “zebra” in its name or text."),
     ).toBeTruthy();
     expect(found()).toEqual([]);
   });

@@ -31,7 +31,7 @@ pub(super) enum Indexed {
 }
 
 impl Indexed {
-    const fn name(self) -> &'static str {
+    pub(super) const fn name(self) -> &'static str {
         match self {
             Self::List => "list",
             Self::Item => "item",

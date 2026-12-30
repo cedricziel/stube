@@ -59,12 +59,30 @@ A member SHALL have any number of notebooks. A notebook SHALL be an ordinary fol
 
 ### Requirement: Find and open notes
 
-Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note by typing part of its name, and SHALL leave out names that start with a dot with everything below them.
+Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note by typing part of its name or words of its text, and SHALL leave out names that start with a dot with everything below them.
 
 #### Scenario: Open by name
 
 - **WHEN** a member presses Mod+O and types `pack`
 - **THEN** `Packing list` is offered while they type, and Enter opens it
+
+#### Scenario: Open by a word in the text
+
+- **WHEN** a member types `yeast`, which only the text of `Bread` holds, and typing rests
+- **THEN** `Bread` is offered under **In the text** with the words around it, below the notes whose name matches, and the arrow keys and Enter reach it
+- **AND** a note that matches by name and by text is offered once, by its name
+
+#### Scenario: The text search fails or saw too much
+
+- **WHEN** the text search fails
+- **THEN** the notes found by name stay, and the box says so and offers to try again
+- **WHEN** the server says that it did not look at every match
+- **THEN** the box says that there may be more and to add a word, and never that nothing was found
+
+#### Scenario: Another person's private notebook
+
+- **WHEN** a member who sees only one of two notebooks searches for a word that both hold, the private one in more than 200 notes
+- **THEN** they are offered only the notes of the shared one, without a word about others, and a search in the private one answers `404`
 
 #### Scenario: The list agrees with each item
 
@@ -114,7 +132,7 @@ Notes SHALL list all folders and Markdown notes of a notebook, SHALL open a note
 
 ### Requirement: Links between notes
 
-Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links to notes of the same notebook that the reader may view, and SHALL suggest names after `[[`.
+Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links to notes of the same notebook that the reader may view, and SHALL suggest names after `[[`. An ordinary link with a relative address SHALL open the file it names in the notebook, by the same rule as a rename and a move, when the reader may view it. A link with a scheme that is not for the web, mail or a phone number SHALL never open.
 
 #### Scenario: Follow a link
 
@@ -130,6 +148,21 @@ Notes SHALL turn `[[name]]`, `[[name#heading]]` and `[[name|text]]` into links t
 
 - **WHEN** a member types `[[pa`
 - **THEN** only notes of this notebook are suggested, and Enter puts the chosen name in
+
+#### Scenario: Follow an ordinary link
+
+- **WHEN** a member opens `[the list](../Trips/Packing%20list.md#Shoes)`
+- **THEN** the note `Packing list` in `Trips` opens at the heading `Shoes`, and what they typed before is saved
+
+#### Scenario: Another file of the notebook
+
+- **WHEN** a member opens `[the plan](Trips/Plan.pdf)`
+- **THEN** the file opens in Files
+
+#### Scenario: An ordinary link that leads nowhere
+
+- **WHEN** the address leads out of the notebook, or names a file that is missing or that the reader may not view
+- **THEN** nothing opens and no note is started, and a message says so with the same words for a missing and a hidden file
 
 #### Scenario: Inside code
 
@@ -240,6 +273,16 @@ A person who may edit a note SHALL be able to delete it in Notes. The note SHALL
 - **WHEN** a member types a line into the note Garden, deletes it at once and chooses Undo
 - **THEN** Garden is open again in its folder with that line, and the links to it work as before
 
+#### Scenario: Read before restoring
+
+- **WHEN** a member selects **Show** beside a version
+- **THEN** its text shows, and nothing changes until they select **Restore**
+
+#### Scenario: A version that is not shown
+
+- **WHEN** a person asks for the text of a version that the list does not show them, or that never was
+- **THEN** both are answered `404` through REST and MCP
+
 #### Scenario: Not saved
 
 - **WHEN** the text typed last cannot be saved, or a picture is not in the note yet
@@ -257,7 +300,7 @@ A person who may edit a note SHALL be able to delete it in Notes. The note SHALL
 
 ### Requirement: Earlier versions in Notes
 
-A person who may see the versions of a note in Files SHALL be able to see and restore them in Notes, on the web and in Hub. Notes SHALL show the same list as Files and SHALL save everything typed before it opens the list, so that a restore loses no text.
+A person who may see the versions of a note in Files SHALL be able to see and restore them in Notes, on the web and in Hub. Notes SHALL show the same list as Files and SHALL save everything typed before it opens the list, so that a restore loses no text. A person SHALL be able to read the text of a version before restoring it, through REST, MCP and the list, and only of the versions that the list shows them.
 
 #### Scenario: Back to an earlier text
 

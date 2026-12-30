@@ -30,6 +30,7 @@
   import { pictureOf } from "../previews.ts";
   import { type Coming, isPicture, named as pictureNamed } from "./adding.svelte.ts";
   import { type Entry, listNotes } from "./api.ts";
+  import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
   import { type Desk, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
@@ -101,7 +102,7 @@
     /** Where a note opens: a new object for each time a link was followed. */
     spot: { readonly heading: string | undefined };
     /** Opens the note that a link names, or starts it. */
-    onfollow: (link: NoteLink, from: string) => void;
+    onfollow: (link: NoteLink | PathLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
     onopen?: (id: string) => void;
@@ -131,6 +132,8 @@
   let parts = $state.raw<readonly NotePart[] | null>();
   /** The checkboxes of the text shown. */
   let ticks = $state.raw<Ticks>();
+  /** The text with its ticks that was typed over. */
+  let over = "";
   /** The editor, once it is here; null when it could not be loaded. */
   let Writer = $state.raw<Writer | null>();
   /** The person changed more than checkboxes since the last save. */
@@ -466,6 +469,11 @@
     try {
       const found = await readNote(ctx.api, entry.id, ctx.signal);
       if (gone || changed) return;
+      if (ticks?.waiting) {
+        // Looks again once the tick is saved or taken back.
+        seen = "";
+        return;
+      }
       problem = undefined;
       if (!found) {
         phase = "large";
@@ -500,10 +508,18 @@
     if (read === text) parts = next;
   }
 
+  /** Drops ticks bound to an earlier file version, as when the page moves to a copy. */
+  function forgetTicks(): void {
+    ticks = undefined;
+    desk.follow(id, undefined);
+  }
+
   /** Saves the ticks made in this version of the note. */
   function follow(read: string): void {
-    ticks = undefined;
+    forgetTicks();
     if (!entry || !canEdit || base?.text !== read) return;
+    let apart = false;
+    over = read;
     const now: Ticks = new Ticks(
       ctx.api,
       title,
@@ -512,10 +528,18 @@
       {
         show: (next, other) => {
           // Text of one's own is not put over what somebody else wrote: its save finds that out.
-          if (other !== undefined && own) return;
-          base = next;
-          if (other !== undefined) text = now.text;
-          if (!gone) onsaved();
+          // The version stays the one it was typed over, also when the ticks are saved after that.
+          if (other !== undefined && own) apart = true;
+          if (apart && own) {
+            // The saved ticks are in both texts, so that one taken back since is a change.
+            if (other === undefined && base) base = { ...base, text: over };
+          } else {
+            over = now.text;
+            base = next;
+            if (other !== undefined) text = now.text;
+            if (!gone) onsaved();
+          }
+          if (!gone && other === undefined && text !== now.text) pace.typed();
         },
         back: (before) => {
           if (!own) text = before;
@@ -611,15 +635,17 @@
       );
     }
     if (from && other && !written.base && text !== sent) {
-      // Nothing can go into the other note without its version. The next save keeps this apart too.
-      failure = "What you typed last is not saved yet.";
-      onsaved();
+      // The version of the other note is not known: the next save reads that note first.
+      forgetTicks();
+      base = { file: other.id, etag: "", text: sent };
+      if (!gone) pace.typed();
+      onsaved(gone ? undefined : other);
       return false;
     }
     const next = written.base;
-    if (from && !other && next?.text !== undefined && next.text !== sent) {
+    if (next?.text !== undefined && next.text !== sent) {
       await receive(next, next.text, sent);
-      if (!quiet || gone) onsaved();
+      if (!quiet || gone || other) onsaved(gone ? undefined : other);
       return !changed;
     }
     // After somebody else's change, this pane goes on with the separate note.
@@ -631,6 +657,7 @@
     said = "Saved";
     if (other && !written.base) {
       // The file is there, but not its version. Reading it finds that, unless more was typed.
+      forgetTicks();
       if (text !== sent) {
         onsaved();
         return false;
@@ -660,8 +687,9 @@
     }
     if (shown === undefined) {
       // Typed next to their change. The next save finds that out, and keeps both.
-      if (base) base = { ...base, text: sent };
-      follow(sent);
+      // A new note has no older version: none is named, so the save reads the file first.
+      forgetTicks();
+      base = { ...(base ?? { file: next.file, etag: "" }), text: sent };
       pace.typed();
       return;
     }
@@ -1003,15 +1031,16 @@
         picture={pictureAt}
         {...adding && { adding, onpictures: addPictures }}
         notes={known}
-        onfollow={(link: NoteLink) => {
-          if (link.name) onfollow(link, place);
+        onfollow={(link: NoteLink | PathLink) => {
+          if ("path" in link || link.name) onfollow(link, place);
           else if (link.heading) area?.goTo(link.heading);
         }}
         {...ontag && { ontag }}
         ontick={(at: number, done: boolean) => {
-          if (changed || !ticks) return false;
+          if (changed || saving || !ticks) return false;
           own = false;
           ticks.set(at, done);
+          over = ticks.text;
           return true;
         }}
         oninput={() => {
@@ -1028,8 +1057,8 @@
         titled={begins}
         known={({ name }: NoteLink) =>
           !name || tree?.resolve(name, place) !== undefined}
-        onfollow={(link: NoteLink) => {
-          if (link.name) onfollow(link, place);
+        onfollow={(link: NoteLink | PathLink) => {
+          if ("path" in link || link.name) onfollow(link, place);
           else goToHeading(page, link.heading);
         }}
         {ontag}

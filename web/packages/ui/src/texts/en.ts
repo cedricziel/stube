@@ -1,3 +1,5 @@
+import { gains, loses } from "../share-questions.ts";
+
 /** The texts built into the shared components, in English. */
 export const en = {
   loading: "Loading",
@@ -8,6 +10,81 @@ export const en = {
     action: "Restore",
     item: (name: string) => `Restore ${name}`,
     close: "Close",
+  },
+  share: {
+    title: (name: string) => `Share “${name}”`,
+    about: (kind: string, many: string) =>
+      `“Can see” is for looking at the ${many}. “Can change” is also for adding, changing and deleting them. Only you can share, rename or delete the ${kind}.`,
+    see: "Can see",
+    change: "Can change",
+    done: "Done",
+    choose: "Choose a person",
+    label: "Sharing",
+    loading: "Loading sharing",
+    /** The panel itself did not arrive. */
+    missing: "Sharing could not be loaded. Reload the page to try again.",
+    unread: "Sharing could not be loaded.",
+    forbidden: "Only people who can share this item see who has access.",
+    cancel: "Cancel",
+    canView: "Can view",
+    canEdit: "Can edit",
+    everyone: "Everyone in the household",
+    everyoneNote:
+      "“Everyone in the household” also includes people who join later. Guests cannot see it.",
+    /** Everyone in it, guests too. */
+    allOf: (household: string | undefined) =>
+      `${household ?? "Household"}, everyone`,
+    membersOf: (household: string | undefined) =>
+      `${household ?? "Household"}, members`,
+    someone: "Someone",
+    guest: "Guest, can’t see this now",
+    through: (role: string) => `${role} through “Everyone in the household”`,
+    onlyYou: "Only you",
+    nobody: "Not shared with anyone at home",
+    with: "Share with",
+    person: "Person",
+    access: "Access",
+    accessOf: (who: string) => `Access for ${who}`,
+    removeOf: (who: string) => `Remove access for ${who}`,
+    share: "Share",
+    stop: "Stop sharing",
+    give: "Give access",
+    membersUnread: "Household members could not be loaded.",
+    /** With what the server said, if it did. */
+    failed: (action: string, reason: string | undefined) =>
+      reason === undefined ? `${action}.` : `${action}: ${reason}`,
+    notShared: "The item could not be shared",
+    notChanged: "The access could not be changed",
+    notRemoved: "Access could not be removed",
+    removedMeanwhile: (who: string) =>
+      `${who}’s access was removed meanwhile, so it was not changed.`,
+    changedMeanwhile: (who: string) =>
+      `${who}’s access was changed meanwhile. Check it and choose again.`,
+    /** The questions before someone gets or loses a collection. */
+    gains,
+    loses,
+  },
+  links: {
+    view: "View link",
+    upload: "Upload request",
+    until: (day: string | undefined, password: boolean) =>
+      `${day === undefined ? "Never expires" : `Expires ${day}`}${password ? " · Password" : ""}`,
+    revoke: "Revoke link",
+    end: "End link",
+    existing:
+      "You already have a link here. Its address cannot be shown again: end it, or make a new one.",
+    link: "Link",
+    new: "New link",
+    create: "Create link",
+    notCreated: "The link could not be created",
+    copy: "Copy link",
+    copied: "Link copied.",
+    notCopied: "The link could not be copied. Select it and copy it yourself.",
+    once: "Copy it now: the link is shown only once.",
+    password: "Password (optional)",
+    passwordRule: "At least 12 characters.",
+    lasts: "Expires after",
+    days: (count: number) => `${String(count)} ${count === 1 ? "day" : "days"}`,
   },
   form: {
     save: "Save",

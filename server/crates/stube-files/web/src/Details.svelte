@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Icon, IconButton } from "@stube/ui";
+  import { formAboveKeyboard, Icon, IconButton } from "@stube/ui";
   import type { Snippet } from "svelte";
   import type { Activity, FileNode } from "./api.ts";
   import { type Formats, iconOf, kindOf, scanStatus } from "./format.ts";
@@ -39,7 +39,7 @@
   const scan = $derived(scanStatus(node));
 </script>
 
-<aside class="details" aria-label="Details">
+<aside class="details" aria-label="Details" {@attach formAboveKeyboard}>
   <div class="close">
     <IconButton label="Close details" icon="close" onclick={onclose} />
   </div>

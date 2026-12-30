@@ -150,6 +150,35 @@ impl World {
         Ok(text)
     }
 
+    /// Opens `file` as the core does for a job of another module.
+    async fn open_for_a_job(
+        &self,
+        file: &GlobalId,
+    ) -> Result<stube_sdk::content::ContentRead, Problem> {
+        use stube_sdk::content::ContentReader;
+
+        let source = common::contributions();
+        let (_, source) = source
+            .get::<Box<dyn stube_sdk::ContentSource>>()
+            .find(|(_, source)| source.object_type() == "files/file")
+            .unwrap();
+        let (scope, reader) = (self.scope(), ContentReader::Background);
+        source
+            .open_for(&self.ctx, &scope, file, ByteRange::Full, reader)
+            .await
+    }
+
+    async fn read_for_a_job(&self, file: &GlobalId) -> Result<String, Problem> {
+        use futures_util::TryStreamExt as _;
+
+        let mut body = self.open_for_a_job(file).await?.body;
+        let mut bytes = Vec::new();
+        while let Some(piece) = body.try_next().await.unwrap() {
+            bytes.extend_from_slice(&piece);
+        }
+        Ok(String::from_utf8(bytes).unwrap())
+    }
+
     /// `GET` or `HEAD` of `path` as the owner.
     async fn send(
         &self,
@@ -604,7 +633,7 @@ fn content_service(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn other_modules_read_a_mounted_file_for_a_person_only() {
+async fn other_modules_read_a_mounted_file_for_a_person_and_never_for_a_link() {
     use futures_util::StreamExt as _;
     use stube_sdk::content::ContentReader;
 
@@ -623,8 +652,7 @@ async fn other_modules_read_a_mounted_file_for_a_person_only() {
         let problem = reader.read(&scope, &song, ByteRange::Full).await;
         assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
     }
-    // What the core hands to Files for a job of a module that follows its files, and what a
-    // host does that does not say who reads.
+    // What a host does that does not say who reads.
     let source = common::contributions();
     let (_, source) = source
         .get::<Box<dyn stube_sdk::ContentSource>>()
@@ -634,13 +662,6 @@ async fn other_modules_read_a_mounted_file_for_a_person_only() {
     for read in [
         source.open(ctx, &scope, &song, ByteRange::Full),
         source.open_for(ctx, &scope, &song, ByteRange::Full, ContentReader::Link),
-        source.open_for(
-            ctx,
-            &scope,
-            &song,
-            ByteRange::Full,
-            ContentReader::Background,
-        ),
     ] {
         assert_eq!(read.await.unwrap_err().type_uri(), NOT_FOUND);
     }
@@ -663,6 +684,36 @@ async fn other_modules_read_a_mounted_file_for_a_person_only() {
     std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
     let away = reader.read(&owner, &song, ByteRange::Full).await;
     assert_eq!(away.unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn photos_style_job_reads_external_file_via_ctx_content() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    assert_eq!(world.read_for_a_job(&song).await.unwrap(), "song");
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+}
+
+#[tokio::test]
+async fn a_mount_switched_off_opens_no_further_file() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    let id = format!("stube:files:mount:{}", world.mount);
+    let switch = async |background_reading| {
+        let change = stube_files::mounts::ChangeMount { background_reading };
+        stube_files::mounts::change(&world.ctx, &world.owner, &id, change).await
+    };
+
+    assert!(!switch(false).await.unwrap().background_reading);
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+    assert_eq!(world.read(song.uuid()).await.unwrap(), "song", "people do");
+    world.scan().await;
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+
+    assert!(switch(true).await.unwrap().background_reading);
+    assert_eq!(world.read_for_a_job(&song).await.unwrap(), "song");
 }
 
 /// Photos shares originals like this: whoever sees the photo in an album may open its file.
@@ -1064,6 +1115,24 @@ async fn copy_external_into_home_creates_blob() {
     std::fs::remove_file(world.path.join("album/song.txt")).unwrap();
     let expected = listed(&[("/song.txt", "longer song")]);
     assert_eq!(copied(&world, target).await, expected);
+}
+
+/// Music tells by the hash whether a song from before its migration 0007 lies on a mount.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_file_that_files_stores_names_a_hash() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let target = plain_folder(&world, "Mine").await;
+    let (status, copy) = copy(&world, &world.owner, song, target).await;
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    let stored: GlobalId = copy["id"].as_str().unwrap().parse().unwrap();
+    let mounted = GlobalId::from_parts("files", "file", song).unwrap();
+
+    let stored = world.open_for_a_job(&stored).await.unwrap();
+    let mounted = world.open_for_a_job(&mounted).await.unwrap();
+
+    assert!(stored.meta.hash.is_some());
+    assert!(mounted.meta.hash.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -72,9 +72,28 @@ A principal holding `core/household#manage` and `edit` on a folder can list the 
 - **WHEN** a member stats the `Media` folder or an admin lists available mounts
 - **THEN** no response contains the host path
 
+### Requirement: Reading in the background can be switched off
+
+Each attached mount SHALL have a switch that lets apps read its files in the background. It SHALL be on for new mounts and for mounts attached before the switch existed. Whoever may manage the household's mounts SHALL be able to change it on the Mounts page, over REST and as an MCP tool. The page SHALL name only the apps that read.
+
+#### Scenario: Switched off
+
+- **WHEN** an admin turns the switch off while Music reads songs from the mount
+- **THEN** no job opens a further file of the mount, no song counts as failed, what Music found stays, and people still open the files
+
+#### Scenario: Switched on
+
+- **WHEN** an admin turns the switch on again
+- **THEN** `mount.updated` is published once with `background_reading: true`, and Music starts to read without waiting for its schedule
+
+#### Scenario: Not allowed
+
+- **WHEN** a member without `manage`, or an admin of another household, changes the switch
+- **THEN** the first gets `urn:stube:problem:forbidden`, the second `urn:stube:problem:not-found`, and nothing changes
+
 ### Requirement: Scanning
 
-Scans SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows at their relative path (no blob) with `created` events; size, mtime or inode changes yield `updated` events with a higher `content_version`; an inode at a new path yields `moved`, unless the rename's ends are scanned in separate ticks; missing entries are deleted with `deleted` events under the loss rules. Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.
+Scans SHALL reconcile rows with the disk: new entries become `files/file` or `files/folder` rows at their relative path (no blob) with `created` events; size, mtime or inode changes yield `updated` events with a higher `content_version`; an inode at a new path yields `moved`, unless the rename's ends are scanned in separate ticks; missing entries leave under the loss rules (see "Missing items wait"). Each transaction SHALL write at most 500 rows and a retried scan SHALL resume where it stopped.
 
 #### Scenario: Edited file
 
@@ -84,7 +103,7 @@ Scans SHALL reconcile rows with the disk: new entries become `files/file` or `fi
 #### Scenario: A watched move between directories
 
 - **WHEN** a file moves between two indexed directories and the watcher has both pending
-- **THEN** it scans their common ancestor, the row keeps its ID and one `dev.stube.files.file.moved` is published, not a delete and a create; if the two ends arrive in separate ticks and only one directory is pending, the scan may publish a delete and a create, and an ID already deleted is not restored
+- **THEN** it scans their common ancestor, the row keeps its ID and one `dev.stube.files.file.moved` is published, not a delete and a create; if the two ends arrive in separate ticks and only one directory is pending, the scan may publish `trashed` for the old path and `created` with a new ID for the new one
 
 ### Requirement: What a scan skips
 
@@ -195,6 +214,35 @@ A member who may view an external file SHALL be able to copy it into managed spa
 - **WHEN** a member copies a managed folder containing an attached mount or external file
 - **THEN** each external file is read through the safe opener into a managed blob, and no host path is opened directly
 
+### Requirement: Missing items wait
+
+An item that a scan no longer finds SHALL disappear for every person at once, from lists, search, links and shares, with a `trashed` event of `live: false`. It SHALL NOT be in the trash: no list, count, restore or permanent delete through REST, MCP or WebDAV knows it. The server SHALL keep its ID and grants for 30 days.
+
+#### Scenario: Back after one missed scan
+
+- **WHEN** a favourite photo in an album is missing in one scan and back at its path in the next
+- **THEN** it has the same ID, one `dev.stube.files.file.restored` is published, and the favourite and its place in the album are as before
+
+#### Scenario: Back with other content
+
+- **WHEN** a missing file is back at its path with other bytes
+- **THEN** `restored` and then `updated` with `changed: ["content"]` are published for the same ID
+
+#### Scenario: Back at another path
+
+- **WHEN** a file that an earlier scan missed appears at another path, or an item of another kind appears at its path
+- **THEN** that is a new item with a new ID
+
+#### Scenario: Nobody finds a missing file
+
+- **WHEN** a member with access, or a link, opens a missing file by its ID, or an admin restores or deletes it through the trash
+- **THEN** the response is 404
+
+#### Scenario: Thirty days later
+
+- **WHEN** an item has been missing for 30 days and the daily trash cleanup runs
+- **THEN** its grants are removed and `deleted` is published, and the item is new if it ever comes back
+
 ### Requirement: Mount loss
 
 When the mount root is missing, unreadable, empty although the last scan found entries, or has another device and inode than at attach, the attachment SHALL become `unavailable` without deleting any row; listings SHALL show its rows with `available: false`, reads SHALL answer 503 with problem type `urn:stube:problem:files:mount-unavailable` and `Retry-After`, and the server SHALL check every five minutes for the root to return.
@@ -202,7 +250,7 @@ When the mount root is missing, unreadable, empty although the last scan found e
 #### Scenario: Disk unmounted
 
 - **WHEN** the dataset behind a mount is unmounted, leaving an empty directory, and a scan runs
-- **THEN** the mount becomes `unavailable`, no `deleted` event is published, and Photos keeps its library
+- **THEN** the mount becomes `unavailable`, no `trashed` or `deleted` event is published, and Photos keeps its library
 
 #### Scenario: Disk comes back
 
@@ -230,7 +278,7 @@ A root that returns with a different device and inode SHALL keep the attachment 
 
 ### Requirement: Mass removals are held
 
-A scan that would delete more than 25 % of the mount's rows and more than 100 rows SHALL hold the removals (`state: "removal_held"`, `held_removals`) until a household admin confirms the exact count with `POST /mounts/{id}/scan {confirm_removals: n}`; another count SHALL answer 409 with problem type `urn:stube:problem:files:removal-count-changed`.
+A scan that would take out more than 25 % of the mount's rows and more than 100 rows SHALL hold the removals (`state: "removal_held"`, `held_removals`) until a household admin confirms the exact count with `POST /mounts/{id}/scan {confirm_removals: n}`; another count SHALL answer 409 with problem type `urn:stube:problem:files:removal-count-changed`.
 
 #### Scenario: Large deletion is held
 
@@ -244,12 +292,17 @@ A scan that would delete more than 25 % of the mount's rows and more than 100 ro
 
 ### Requirement: Detaching and configuration changes
 
-Detaching SHALL answer 202 with a job that deletes the attachment's rows in batches, publishing `deleted` events and removing tuples, then the mount folder, and SHALL never touch the host directory. Removing a mount from the configuration, or removing a household from its `households`, SHALL make existing attachments `unavailable` at the next startup without deleting rows.
+Detaching SHALL answer 202 with a job that deletes the attachment's rows and its missing items in batches, publishing `deleted` events and removing tuples, then the mount folder, and SHALL never touch the host directory. Removing a mount from the configuration, or removing a household from its `households`, SHALL make existing attachments `unavailable` at the next startup without deleting rows.
 
 #### Scenario: Detach
 
 - **WHEN** an admin detaches `Media`
 - **THEN** the response is 202, and when the job is done the folder is gone, each former file had a `dev.stube.files.file.deleted` event and the host directory is unchanged
+
+#### Scenario: Detach while files are missing
+
+- **WHEN** an admin detaches `Media` a day after a photo in it was deleted on the disk
+- **THEN** the photo gets its `deleted` event now, so that Photos drops its previews and album places without waiting 30 days
 
 #### Scenario: Detach without manage
 

@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use stube_ml_proto::catalog::{Catalog, CatalogEntry};
-use stube_ml_proto::client::{MlClient, MlError};
-use stube_ml_proto::wire::{API_VERSION, Info};
+use stube_ml_proto::catalog::{Catalog, CatalogEntry, ModelKey};
+use stube_ml_proto::client::{ImagePart, MlClient, MlError};
+use stube_ml_proto::wire::{API_VERSION, ImageEmbeddings, ImageResult, Info};
 use stube_sdk::ModuleError;
+use stube_sdk::search::EmbeddingSpace;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -17,6 +18,44 @@ const STATE_AGE: Duration = Duration::from_secs(30);
 
 /// How long the worker may take to say how it is.
 const STATE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The search space of the vectors that `model` makes; a new version is another space.
+pub(crate) fn space_name(model: &ModelKey) -> String {
+    format!("photos-{}-v{}", model.id(), model.version())
+}
+
+/// The search space of each model photos can be read with.
+pub(crate) fn spaces() -> Result<Vec<EmbeddingSpace>, ModuleError> {
+    let failed = |error: &dyn std::fmt::Display| ModuleError(error.to_string());
+    let catalog = Catalog::embedded().map_err(|error| failed(&error))?;
+    PhotosConfig::clip_keys()
+        .map(|key| {
+            let key: ModelKey = key.parse().map_err(|error| failed(&error))?;
+            let model = catalog
+                .get(&key)
+                .ok_or_else(|| failed(&format!("the catalog has no model {key}")))?;
+            space(model)
+        })
+        .collect()
+}
+
+/// The search space of the vectors that `model` makes.
+pub(crate) fn space(model: &CatalogEntry) -> Result<EmbeddingSpace, ModuleError> {
+    let key = &model.key;
+    let dimension =
+        u32::try_from(model.dimension).map_err(|error| ModuleError(error.to_string()))?;
+    let limit = model
+        .max_distance
+        .ok_or_else(|| ModuleError(format!("the catalog has no distance limit for {key}")))?;
+    Ok(EmbeddingSpace::new(space_name(key), dimension, limit))
+}
+
+/// A PNG of one grey pixel, which a worker that works can read.
+const DOT: &[u8] = b"\
+    \x89PNG\x0d\x0a\x1a\x0a\x00\x00\x00\x0dIHDR\x00\x00\x00\x01\
+    \x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDA\
+    Tx\xdachhh\x00\x00\x03\x04\x01\x81u.\x01\xbc\x00\x00\x00\
+    \x00IEND\xaeB`\x82";
 
 /// How the configured worker is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,11 +123,41 @@ impl Worker {
         {
             return state;
         }
-        let state = tokio::time::timeout(STATE_TIMEOUT, self.look())
-            .await
-            .unwrap_or(WorkerState::Unreachable);
+        let state = self.look_in_time().await;
         *last = Some((Instant::now(), state));
         state
+    }
+
+    async fn look_in_time(&self) -> WorkerState {
+        tokio::time::timeout(STATE_TIMEOUT, self.look())
+            .await
+            .unwrap_or(WorkerState::Unreachable)
+    }
+
+    /// Whether the worker is ready now and reads a picture that is certainly good.
+    pub(crate) async fn works(&self) -> bool {
+        if self.look_in_time().await != WorkerState::Ready {
+            return false;
+        }
+        let dot = ImagePart::new("dot.png", "image/png", DOT.to_vec());
+        let answer = self.client.image_embeddings(&self.model.key, vec![dot]);
+        answer.await.is_ok_and(|answer| {
+            self.fits(&answer, 1) && matches!(answer.results[..], [ImageResult::Embedding { .. }])
+        })
+    }
+
+    /// Whether `answer` has one usable result of this model for each of `asked` pictures.
+    pub(crate) fn fits(&self, answer: &ImageEmbeddings, asked: usize) -> bool {
+        let usable = |result: &ImageResult| match result {
+            ImageResult::Embedding { embedding } => {
+                embedding.len() == self.model.dimension
+                    && embedding.iter().all(|value| value.is_finite())
+            }
+            ImageResult::Failed { .. } => true,
+        };
+        answer.model == self.model.key
+            && answer.results.len() == asked
+            && answer.results.iter().all(usable)
     }
 
     async fn look(&self) -> WorkerState {
@@ -262,6 +331,28 @@ mod tests {
         fake.fail_with(None);
         let stranger = configured(fake.url(), &TOKEN.replace('a', "b"));
         assert_eq!(stranger.state().await, WorkerState::Degraded);
+    }
+
+    #[tokio::test]
+    async fn a_worker_works_when_it_reads_a_picture() {
+        let (fake, worker) = fake().await;
+        assert!(worker.works().await);
+
+        fake.break_at("", &[]);
+        assert_eq!(worker.state().await, WorkerState::Ready);
+        assert!(!worker.works().await);
+
+        drop(fake);
+        assert!(!worker.works().await, "it looks again each time");
+    }
+
+    #[tokio::test]
+    async fn a_worker_that_calls_a_good_picture_invalid_does_not_work() {
+        let (fake, worker) = fake().await;
+        fake.read_nothing();
+
+        assert_eq!(worker.state().await, WorkerState::Ready);
+        assert!(!worker.works().await);
     }
 
     #[tokio::test]

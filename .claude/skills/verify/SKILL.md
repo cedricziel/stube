@@ -143,8 +143,8 @@ assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protoc
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
 # Tasks documents its lists, items and chores for household search.
 assert {"tasks/chore", "tasks/item", "tasks/list"} <= set(doc["search"]["source_types"]), doc
-# Calendar and Contacts ship in the default build and the image.
-for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
+# Calendar, Contacts and Tasks ship in the default build and the image, and phones can sync them.
+for module, protocol in (("calendar", "caldav"), ("contacts", "carddav"), ("tasks", "caldav")):
     found = next(m for m in doc["modules"] if m["id"] == module)
     assert protocol in found["protocols"], doc
 assert doc["notifications"] == {"href": "/api/v1/notifications"}, doc
@@ -333,12 +333,13 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
   "http://127.0.0.1:$port/api/v1/household/members/0190aa00-0000-7000-8000-000000000001/sign-out" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
-# Music artist, album and track reads require a signed-in household reader.
+# Music artist, album, track and cover reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \
   tracks/0190aa00-0000-7000-8000-000000000001/stream \
   artists artists/0190aa00-0000-7000-8000-000000000002 \
-  albums albums/0190aa00-0000-7000-8000-000000000003; do
+  albums albums/0190aa00-0000-7000-8000-000000000003 \
+  artwork/0190aa00-0000-7000-8000-000000000004; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:$port/api/music/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
@@ -383,6 +384,10 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # An address may make 60 requests without a sign-in in 12 seconds. Start a new budget well before.
 sleep 12
+# So does a phone that looks into the lists of tasks, or writes there.
+for method in PROPFIND PUT DELETE; do
+  curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/dav/tasks/shopping/a.ics" | grep -q '^401$'
+done
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
@@ -528,8 +533,9 @@ for path in shopping chores; do
     "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# Deleting, clearing, undoing, restoring, moving and adding many need one too.
+# Deleting, seeing what was deleted, clearing, undoing, restoring, moving and adding many need one too.
 for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'GET lists/0190aa00-0000-7000-8000-000000000001/deletions' \
   'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'POST lists/0190aa00-0000-7000-8000-000000000001/restore' \

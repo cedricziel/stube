@@ -1,14 +1,14 @@
 //! The books of a caller are always bound to one authorized request transaction.
 
 use crate::{
-    Card,
+    Card, birthdays,
     books::{ADDED, COLLECTIONS, ContactBookKind, Place},
     search::Words,
     summaries,
 };
 use stube_sdk::{
     AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
-    collections::added::Row,
+    collections::{added::Row, hold_access},
     db::sqlx,
     scope::{HouseholdTx, TxScope},
 };
@@ -25,11 +25,16 @@ pub struct Books {
     /// Missing for a guest.
     pub(crate) shared: Option<Place>,
     pub(crate) private: Option<Place>,
-    /// Those that the caller added and has not deleted.
+    /// Those that a person added and the caller can see, the oldest first.
     pub(crate) added: Vec<Row>,
     /// For the search index, which every change follows.
     pub(crate) ctx: ModuleCtx,
+    pub(crate) caller: Uuid,
     read: bool,
+    /// Whether this token may change contacts at all.
+    pub(crate) edits: bool,
+    /// Whether this request changes something.
+    pub(crate) write: bool,
 }
 
 fn failed() -> Problem {
@@ -52,8 +57,24 @@ impl Books {
         principal: &Principal,
         write: bool,
     ) -> Result<Self, Problem> {
+        Self::holding(ctx, principal, write, false).await
+    }
+
+    /// [`Self::open`] for a write that changes who has access. One of these runs at a time in a
+    /// household.
+    pub(crate) async fn alone(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
+        Self::holding(ctx, principal, true, true).await
+    }
+
+    async fn holding(
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        write: bool,
+        alone: bool,
+    ) -> Result<Self, Problem> {
+        let caller = principal.account_id().map(|account| account.uuid());
+        let caller = caller.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
         if !matches!(principal.kind(), PrincipalKind::User | PrincipalKind::Agent)
-            || principal.account_id().is_none()
             || !principal.scopes().has(if write {
                 "contacts:write"
             } else {
@@ -71,10 +92,15 @@ impl Books {
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
+        if alone {
+            ctx.authz()?.write(&mut tx, principal, &[], &[]).await?;
+        }
+        if write {
+            hold_access(ctx, &mut tx, principal).await?;
+        }
         let read = principal.scopes().has("contacts:read");
         let edits = principal.scopes().has("contacts:write");
-        let mut added = ADDED.open(ctx, &mut tx, principal, (read, edits)).await?;
-        added.retain(|row| !write || row.edits);
+        let added = ADDED.open(ctx, &mut tx, principal, (read, edits)).await?;
         let place = |kind| move |id| Place::new(id, kind);
         Ok(Self {
             tx,
@@ -82,7 +108,10 @@ impl Books {
             private: opened.private.map(place(ContactBookKind::Private)),
             added,
             ctx: ctx.clone(),
+            caller,
             read,
+            edits,
+            write,
         })
     }
 
@@ -101,7 +130,8 @@ impl Books {
     /// from the start of the request, which can be minutes ago when a file travels.
     ///
     /// # Errors
-    /// Answers like for an unknown book when the caller has lost it.
+    /// Answers like for an unknown book when the caller has lost it, and refuses who can still
+    /// see it.
     pub(crate) async fn still(
         &mut self,
         ctx: &ModuleCtx,
@@ -112,14 +142,20 @@ impl Books {
         let account = principal
             .account_id()
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
-        let held = ctx
-            .authz()?
-            .check_batch_as(&mut self.tx, account, permission, &[place.object()])
-            .await?;
-        if held == [true] {
+        let (authz, object) = (ctx.authz()?, [place.object()]);
+        let mut held = async |permission| {
+            let held = authz.check_batch_as(&mut self.tx, account, permission, &object);
+            Ok::<_, Problem>(held.await? == [true])
+        };
+        if held(permission).await? {
             return Ok(());
         }
-        Err(Problem::core(CoreProblem::NotFound))
+        let sees = held("view").await?;
+        Err(Problem::core(if sees {
+            CoreProblem::Forbidden
+        } else {
+            CoreProblem::NotFound
+        }))
     }
 
     /// Fetch the current validator and unchanged vCard.
@@ -171,8 +207,8 @@ impl Books {
         let etag = Uuid::now_v7();
         let id = Uuid::now_v7();
         let revision: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id,id,revision)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,core.next_version(0)) ON CONFLICT DO NOTHING
+            "INSERT INTO cards (household_id,href,uid,etag,payload,summary,book_id,id,birthday,revision)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,core.next_version(0)) ON CONFLICT DO NOTHING
              RETURNING revision",
         )
         .bind(household)
@@ -183,6 +219,7 @@ impl Books {
         .bind(summaries::of(card))
         .bind(place.column())
         .bind(id)
+        .bind(birthdays::of(card))
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;
@@ -210,7 +247,7 @@ impl Books {
     ) -> Result<Uuid, Problem> {
         let etag = Uuid::now_v7();
         let written: Option<(Uuid, i64)> = sqlx::query_as(
-            "UPDATE cards SET etag=$1,payload=$2,summary=$7,id=coalesce(id,$9),
+            "UPDATE cards SET etag=$1,payload=$2,summary=$7,birthday=$10,id=coalesce(id,$9),
                     revision=core.next_version(revision)
              WHERE household_id=$3 AND href=$4 AND etag=$5 AND uid=$6
                AND book_id IS NOT DISTINCT FROM $8
@@ -225,6 +262,7 @@ impl Books {
         .bind(summaries::of(card))
         .bind(place.column())
         .bind(Uuid::now_v7())
+        .bind(birthdays::of(card))
         .fetch_optional(self.tx.conn())
         .await
         .map_err(database_error)?;

@@ -16,12 +16,14 @@
     RestoreDialog,
     itemMenu,
   } from "@stube/ui";
-  import { completeWord, type Menus } from "./item-actions.ts";
+  import { completeWord, onPhone, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
+  import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { pastedItems, refusal } from "./pasted.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const uid = $props.id();
   type Schemas = components["schemas"];
   type Item = Schemas["ShoppingItem"];
   type Chore = Schemas["WeeklyChore"];
@@ -98,6 +100,8 @@
   /** What the person can restore, and whether they are choosing from it. */
   let deleted = $state.raw<List[]>([]);
   let restoring = $state(false);
+  /** Whether the person looks at what was deleted from the open list. */
+  let recent = $state(false);
   let edited = $state.raw<Row>();
   /** The group the open task was in: it stays there, so its form isn't rebuilt. */
   let editedDone = false;
@@ -134,6 +138,7 @@
     editing = undefined;
     deleting = undefined;
     restoring = false;
+    recent = false;
     edited = undefined;
     moving = undefined;
     changed = "";
@@ -657,6 +662,23 @@
       },
     );
   }
+  function closeRecent(restored?: string) {
+    recent = false;
+    if (restored === undefined) return;
+    notice = { text: "Restored “" + restored + "”.", list: selected?.id };
+    focusNext = "[data-recent]";
+    void refresh();
+  }
+  function lostRecent({ status }: ProblemError) {
+    if (status !== 404) {
+      clear();
+      return;
+    }
+    recent = false;
+    notice = undefined;
+    message = "That list was removed.";
+    void refresh();
+  }
   function deleteList(list: List) {
     const { id, revision } = list;
     const remove = (header: Once) =>
@@ -856,6 +878,20 @@
     if (apply()) return;
     await refresh();
   }
+  /** Settings owns app passwords, so this window never handles one. */
+  function connectPhone() {
+    ctx
+      .openModule("system:settings", "/app-passwords?connect=tasks")
+      .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
+        ctx.toast(
+          "Open Settings on the web and choose App passwords and tokens.",
+          { kind: "error" },
+        );
+      });
+  }
+
   onMount(() => {
     const stop = ctx.onRouteChange((nextRoute) => {
       const next = nextRoute.path;
@@ -1241,12 +1277,22 @@
                       {title}
                       {#if "title" in item}<small>
                           Weekly · {mine ? "" : name(item.assignee) + " · "}{item.due_on}
+                        </small>{:else if item.repeats_on_phone}<small
+                          id="{uid}-phone-{item.id}"
+                        >
+                          {onPhone(item)}
                         </small>{/if}
                     </span>
                     <Button
                       variant="quiet"
-                      disabled={blocked || !!editing || !!edited}
+                      disabled={blocked ||
+                        !!editing ||
+                        !!edited ||
+                        ("checked" in item && !!item.repeats_on_phone)}
                       aria-label={action + " " + title}
+                      aria-describedby={"checked" in item && item.repeats_on_phone
+                        ? `${uid}-phone-${item.id}`
+                        : undefined}
                       onclick={() => {
                         submit(item);
                       }}
@@ -1268,6 +1314,20 @@
             </ul>
           {/if}
         {/each}
+        {#if selected && rows && !editing && !edited}
+          <Button
+            variant="quiet"
+            size="sm"
+            data-recent
+            disabled={blocked}
+            onclick={() => (recent = true)}
+          >
+            Recently deleted
+          </Button>
+          <Button variant="quiet" size="sm" onclick={connectPhone}>
+            Connect a phone
+          </Button>
+        {/if}
       </article>
     </div>
     {#if moving}
@@ -1284,7 +1344,11 @@
           ? "Only you will see it. It disappears for the others."
           : mine
             ? "Everyone in your household except guests will see and can change it."
-            : "") + (becomesMine(row, to) ? " It becomes your task." : "")}
+            : "") +
+          (mine && !isMine(to) && row.has_phone_notes
+            ? " What you added on your phone, such as notes, goes with it."
+            : "") +
+          (becomesMine(row, to) ? " It becomes your task." : "")}
       >
         {#snippet actions()}
           <Button onclick={() => (moving = undefined)}>Cancel</Button>
@@ -1351,6 +1415,9 @@
         onrestore={restoreList}
         onclose={() => (restoring = false)}
       />
+    {/if}
+    {#if recent && selected}
+      <Recent {ctx} list={selected.id} {mine} done={closeRecent} lost={lostRecent} />
     {/if}
     <ItemMenus
       bind:this={menus}

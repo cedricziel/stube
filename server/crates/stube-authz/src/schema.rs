@@ -516,10 +516,11 @@ fn validate_share_roles(def: &AuthzTypeDef, report: &mut impl FnMut(String)) {
                 "share role `{}` is not a relation of the type",
                 role.relation
             )),
-            Some(relation) if role.implies == "submit" => {
+            Some(relation) if role.implies == "submit" || role.link_only => {
                 if relation.allowed != [SubjectType::LINK] {
+                    let kind = if role.link_only { "link" } else { "submission" };
                     report(format!(
-                        "submission role `{}` must accept only links",
+                        "{kind} role `{}` must accept only links",
                         role.relation
                     ));
                 }
@@ -958,6 +959,28 @@ mod tests {
             errors.iter().any(|e| e.message.contains("cycle")),
             "{errors:#?}"
         );
+    }
+
+    #[test]
+    fn a_link_only_share_role_accepts_links_and_nothing_else() {
+        let def = |allowed: &[SubjectType]| {
+            AuthzTypeDef::new("print")
+                .relation("peeker", allowed.to_vec())
+                .permission("view", ["peeker"])
+                .permission("share", ["household:manage"])
+                .visibility("view")
+                .link_share_role("peeker", "view")
+        };
+        let core = core();
+        let good = def(&[S::LINK]);
+        compile(
+            core.iter()
+                .map(|d| (stube_sdk::CORE_ID, d))
+                .chain([("files", &good)]),
+        )
+        .unwrap();
+        let message = single_error(def(&S::SHAREES_AND_LINK));
+        assert!(message.contains("must accept only links"), "{message}");
     }
 
     #[test]

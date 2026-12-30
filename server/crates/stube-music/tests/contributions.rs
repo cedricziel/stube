@@ -164,8 +164,14 @@ fn assert_music_events(collected: &Collected) {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .map(|(_, subscriber)| subscriber)
         .collect();
-    // `music.files`, `music.files-live` and the start of a catch-up when Music is turned on.
-    assert_eq!(subscribers.len(), 3);
+    // `music.files`, `music.files-live`, `music.mounts` and the start of a catch-up when Music is
+    // turned on.
+    assert_eq!(subscribers.len(), 4);
+    // Not in the lane of the files, where thousands of new songs would be ahead of it.
+    assert!(subscribers.iter().any(|subscriber| {
+        subscriber.name == "music.mounts"
+            && subscriber.patterns == ["dev.stube.files.mount.updated"]
+    }));
     assert!(
         subscribers
             .iter()
@@ -197,13 +203,21 @@ fn assert_music_jobs(collected: &Collected) {
             stube_music::index::INDEX_JOB,
             stube_music::library::RESCAN_JOB,
             "music.catch-up",
+            "music.covers",
+            "music.mounted",
         ]),
         "Music contributes its jobs"
     );
     assert!(
         jobs.iter()
-            .filter(|job| job.kind != "music.catch-up")
+            .filter(|job| !["music.catch-up", "music.covers", "music.mounted"]
+                .contains(&job.kind.as_str()))
             .all(|job| job.queue == "media" && job.max_attempts == 5)
+    );
+    // Uploads do not wait for songs in mounted folders.
+    assert!(
+        jobs.iter()
+            .any(|job| job.kind == "music.mounted" && job.queue == "music-mounted")
     );
     for (kind, lease) in [
         (
