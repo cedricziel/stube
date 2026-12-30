@@ -65,7 +65,9 @@ Music reads the songs in a mounted folder in the background, one at a time, to f
 
 ## Detach a folder
 
-Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. Favourites and places in albums are lost for these files, also if you attach the folder again. The files on the disk stay as they are.
+Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. The files on the disk stay as they are. Favourites and places in albums are lost for these files, also if you attach the folder again.
+
+![The question before Media is detached, on a phone](images/files/mount-detach-phone.png)
 
 ## Offer a folder to a household
 
