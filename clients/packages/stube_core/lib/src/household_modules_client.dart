@@ -56,6 +56,13 @@ String? _nameIn(Object? names, String? language) {
   return null;
 }
 
+/// What [module] is called in [language], a BCP 47 tag: by its navigation entry, or, while it is off
+/// or has none, by the list itself. Null when the server names it nowhere.
+String? moduleName(ModuleItem module, {String? language}) =>
+    moduleDestination(module, language: language)?.name ??
+    _nameIn(module.names, language) ??
+    module.name;
+
 /// The destinations of the enabled [modules] that have a navigation entry, sorted by the name
 /// they have in [language].
 List<ModuleDestination> moduleDestinations(
