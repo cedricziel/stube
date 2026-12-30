@@ -1222,6 +1222,37 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'hub_export_no_first_chunk_file_open_failure_cancels_and_cleans',
+    (tester) async {
+      final seed = await _seedInventory(server);
+      final dialog = _BlockedExportDialog(phone.root);
+      await openHub(tester, picker: dialog);
+      await openGrid(tester, seed);
+      server.holdExportBeforeFirstChunk = true;
+      await tapText(tester, 'Export');
+      await tapText(tester, 'Export', last: true);
+      await settleOrFail(
+        tester,
+        done: () =>
+            find
+                .textContaining('Could not save the ZIP')
+                .evaluate()
+                .isNotEmpty &&
+            server.exportCancelled,
+        what: 'file open failure before the first chunk',
+        timeout: const Duration(seconds: 5),
+      );
+      expect(server.exportListened, isTrue);
+      expect(server.exportCancelled, isTrue);
+      expect(dialog.dialogs, 0);
+      expect(dialog.scratches, hasLength(1));
+      expect(dialog.scratches.single.existsSync(), isFalse);
+      expect(find.textContaining('Could not save the ZIP'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('hub_reader_closes_row_editor_back_to_grid', (tester) async {
     final seed = await _seedInventory(server);
     final revision = server.revisionOf(seed.tableId);

@@ -48,6 +48,9 @@ class TablesServer extends NativeServer {
 
   /// The next export emits a prefix and stays open until its listener cancels.
   bool holdExport = false;
+
+  /// The next export stays open with no chunks until its listener cancels.
+  bool holdExportBeforeFirstChunk = false;
   bool exportListened = false;
   bool exportCancelled = false;
 
@@ -96,6 +99,7 @@ class TablesServer extends NativeServer {
     failMemberReadAfterGrant = false;
     _failNextMemberRead = false;
     holdExport = false;
+    holdExportBeforeFirstChunk = false;
     exportListened = false;
     exportCancelled = false;
     holdRowList = null;
@@ -381,6 +385,8 @@ class TablesServer extends NativeServer {
       }
       final hold = holdExport;
       holdExport = false;
+      final holdBeforeFirstChunk = holdExportBeforeFirstChunk;
+      holdExportBeforeFirstChunk = false;
       final fail = failExportAfterBytes;
       failExportAfterBytes = false;
       return http.StreamedResponse(
@@ -388,6 +394,11 @@ class TablesServer extends NativeServer {
             ? Stream<List<int>>.multi((controller) {
                 exportListened = true;
                 controller.add(NativeServer.zip.sublist(0, 4));
+                controller.onCancel = () => exportCancelled = true;
+              })
+            : holdBeforeFirstChunk
+            ? Stream<List<int>>.multi((controller) {
+                exportListened = true;
                 controller.onCancel = () => exportCancelled = true;
               })
             : fail
