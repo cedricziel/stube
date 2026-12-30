@@ -658,3 +658,4 @@ Requires: photos-album-leave-household group 1
 - [x] 62.3 Show each listed item's picture and open it large. Failing test `a_row_shows_its_picture_and_opens_it_large` and `a_large_picture_that_never_comes_leaves_the_small_one` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.
 - [x] 62.4 Say why items wait in German, with "du" and "Sie". Failing tests in `clients/apps/photos/test/backup_words_test.dart`.
 - [x] 62.5 Name listed items and say why they failed in the app's language. Failing tests `a row is named and coded in the language asked for` in `clients/apps/photos/test/photos_backup_status_controller_test.dart` and `every_failure_is_a_german_sentence_about_the_right_part` in `clients/apps/photos/test/backup_words_test.dart`.
+- [x] 62.6 Word the Backup screen's top card in the app's language. Failing test `the_top_card_speaks_the_apps_language` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.
