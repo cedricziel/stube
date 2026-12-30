@@ -46,8 +46,16 @@ extension Additions on Pair {
         );
       }
     } on StubeProblem catch (e) {
+      if (e.status == 403 || e.status == 404) {
+        pending['key'] = _key();
+        _save();
+        rethrow;
+      }
       if (e.status != 409) rethrow;
-      if (e.type.endsWith(':name-conflict')) {
+      if (e.type == 'urn:stube:problem:files:locked' && encoded != null) {
+        pending['key'] = _key();
+        _save();
+      } else if (e.type.endsWith(':name-conflict')) {
         if (encoded != null) {
           final copy = home.createTempSync('Unsent-');
           install(copy, name, base64Decode(encoded));

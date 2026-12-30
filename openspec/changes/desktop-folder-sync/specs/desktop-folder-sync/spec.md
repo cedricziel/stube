@@ -59,6 +59,18 @@ The client SHALL reconcile edits automatically while running, preserve pending w
 - **WHEN** reconciliation encounters HTTP 403 with RFC 9457 type `urn:stube:problem:forbidden` or HTTP 404 with type `urn:stube:problem:not-found`
 - **THEN** transfers for the affected item stop, no additional remote contents are revealed and the member can locate their local draft
 
+#### Scenario: Refused final write and restored access
+
+- **WHEN** the final content replacement with `If-Match` (plain `{blob}` body) or final file or folder creation returns HTTP 403 `urn:stube:problem:forbidden` or HTTP 404 `urn:stube:problem:not-found`
+- **THEN** the client durably replaces only the pending `Idempotency-Key` and preserves the snapshot bytes plus each request's original fields: the `{blob}` body and `If-Match` for content replacement, `parent`, `name`, `blob` and `on_conflict: fail` for file creation, and `parent` and `name` for folder creation
+- **AND** the client rethrows the denial and retries nothing in that pass; when access is restored on a later check it publishes the original snapshot once under the fresh key and original precondition without duplicating or overwriting the document, while any later local edit remains pending
+
+#### Scenario: Locked or uncertain final write
+
+- **WHEN** the final content replacement with `If-Match` or final file creation returns HTTP 409 `urn:stube:problem:files:locked`
+- **THEN** the client renews and persists the pending `Idempotency-Key` before leaving the item pending for the next pass (folder creation does not currently emit `files:locked`)
+- **AND** generic HTTP 409, HTTP 408, HTTP 429, timeout, lost response and transport errors keep the original key and stored snapshot
+
 #### Scenario: Disconnect while offline
 
 - **WHEN** the member disconnects a pairing with pending local changes and later reconnects to the network

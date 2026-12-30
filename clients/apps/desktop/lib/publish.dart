@@ -76,6 +76,16 @@ extension _Publication on Pair {
       );
       confirmed = FilesNode.parse(response, 'replace');
     } on StubeProblem catch (e) {
+      if (e.status == 403 || e.status == 404) {
+        pending['key'] = _key();
+        _save();
+        rethrow;
+      }
+      if (e.status == 409 && e.type == 'urn:stube:problem:files:locked') {
+        pending['key'] = _key();
+        _save();
+        return 'Publication pending';
+      }
       if ([408, 409, 429].contains(e.status)) return 'Publication pending';
       if (e.status != 412) rethrow;
       final latest = await FilesBackupClient(client).getNode(node.id);
