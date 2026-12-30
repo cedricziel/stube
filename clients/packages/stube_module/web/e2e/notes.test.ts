@@ -196,4 +196,61 @@ describe("Notes in Hub", () => {
     expect(asked).toEqual(["delete", "restore"]);
     expect(errors).toEqual([]);
   });
+
+  it("a_note_moves_in_hub", async () => {
+    await go(steps().findLast((path) => !path.includes(uuid(2)))!);
+    const row = page.getByRole("treeitem", { name: "Garden" });
+    await row.waitFor();
+    const [trips, stamp] = [`stube:files:folder:${uuid(7)}`, "2026-12-02T10:00:00Z"];
+    let parent = BOOK;
+    const bodies: unknown[] = [];
+    await page.route(`**${LIST}/${uuid(1)}/notes*`, (route) =>
+      route.fulfill({
+        headers: { etag: `"${parent}"` },
+        json: {
+          items: [
+            { id: trips, kind: "folder", name: "Trips", parent: BOOK, modified_at: stamp },
+            { id: NOTE, kind: "file", name: "Garden.md", parent, modified_at: stamp },
+          ],
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.route(`**/api/files/v1/files/${uuid(2)}/note-move`, (route) => {
+      const body = route.request().postDataJSON() as { parent: string; dry_run?: boolean };
+      if (!body.dry_run) {
+        parent = body.parent;
+        bodies.push(body);
+      }
+      return route.fulfill({
+        json: {
+          id: NOTE,
+          parent: body.parent,
+          changed: 1,
+          not_changed: 0,
+          kept: [],
+          changes: body.dry_run ? [] : [{ id: NOTE, version: 7 }],
+          links_checked: true,
+          too_many_links: false,
+        },
+      });
+    });
+    // Back in view, the page looks for changes and finds the folder.
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.getByRole("treeitem", { name: "Trips" }).waitFor();
+    await row.tap();
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("menuitem", { name: "Move" }).tap();
+    await page.getByRole("combobox", { name: "Folder" }).tap();
+    await page.getByRole("option", { name: "Trips" }).tap();
+    await page.getByText("Links in 1 note will change, so that they still work.").waitFor();
+    await page.getByRole("button", { name: "Move", exact: true }).tap();
+    const undo = page.getByRole("button", { name: "Undo" });
+    await undo.waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await undo.tap();
+    await undo.waitFor({ state: "detached" });
+    expect(bodies).toEqual([{ parent: trips }, { parent: BOOK, undo: [{ id: NOTE, version: 7 }] }]);
+    expect(errors).toEqual([]);
+  });
 });

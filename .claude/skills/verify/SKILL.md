@@ -661,7 +661,7 @@ From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebui
 
 ## Verify notes on every surface
 
-This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.
+This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. It moves a note and takes the move back on the desktop, in that page and with the assistant. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.
 
 ```bash
 make web && cargo build -p stube

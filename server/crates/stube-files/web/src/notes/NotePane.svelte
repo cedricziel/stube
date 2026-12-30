@@ -66,6 +66,7 @@
     onback,
     onopen = () => undefined,
     onsaved,
+    onmove,
     ondelete,
     onclose = () => undefined,
     source = $bindable(false),
@@ -110,6 +111,8 @@
      * or the file of a new note, whose pane stays.
      */
     onsaved: (note?: Entry) => void;
+    /** Asks for another folder. The text on the page is saved by then. */
+    onmove?: ((note: Entry) => void) | undefined;
     /** Puts the note in the trash. The text on the page is saved by then. */
     ondelete?: ((note: Entry) => Promise<void>) | undefined;
     /** The person gave a new note up. */
@@ -715,25 +718,40 @@
     event.preventDefault();
   }
 
+  /** Saves what is on the page. False when the file does not have all of it. */
+  export async function settle(): Promise<boolean> {
+    await ticks?.flush();
+    return keep();
+  }
+
   /** Asks for a name, once the file has all that was typed: a rename changes the links in it. */
   async function rename(to?: string): Promise<void> {
     const note = entry?.id;
-    await ticks?.flush();
-    if (!(await keep()) || gone || entry?.id !== note) return;
+    if (!(await settle()) || gone || entry?.id !== note) return;
     suggest = to;
     renaming = true;
+  }
+  /** Whether a picture is still on its way, which `then` would lose. */
+  function pending(then: string): boolean {
+    if (!adding?.items.length) return false;
+    ctx.toast(
+      `Some pictures are not in this note yet. Wait for them or remove them, then ${then} the note.`,
+    );
+    return true;
+  }
+  /** Asks for a folder, once the file has all that was typed: a move changes the links in it. */
+  async function move(): Promise<void> {
+    const note = entry;
+    if (!note || !onmove || pending("move")) return;
+    if (!(await settle()) || gone || entry.id !== note.id) return;
+    onmove({ ...note, parent: place });
   }
   let deleting = $state(false);
   /** Deletes the note once its file has all that was typed, so that Undo brings everything back. */
   async function remove(): Promise<void> {
     const note = entry;
     if (!note || !ondelete || deleting) return;
-    if (adding?.items.length) {
-      ctx.toast(
-        "Some pictures are not in this note yet. Wait for them or remove them, then delete the note.",
-      );
-      return;
-    }
+    if (pending("delete")) return;
     deleting = true;
     try {
       await ticks?.flush();
@@ -782,6 +800,17 @@
                   label: `Name the file “${wanted}”`,
                   onselect: () => {
                     void rename(wanted);
+                  },
+                },
+              ]
+            : []),
+          ...(onmove
+            ? [
+                {
+                  id: "move",
+                  label: "Move",
+                  onselect: () => {
+                    void move();
                   },
                 },
               ]
