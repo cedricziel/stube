@@ -40,7 +40,8 @@ struct World {
 }
 
 impl World {
-    /// `Media` in the owner's home, over an empty folder.
+    /// `Media` in the owner's home, over a folder with one file that stays: an empty folder
+    /// that had files counts as a disk that is away.
     async fn new() -> Self {
         let db = migrated().await;
         let household = household(db.db(), "Home").await;
@@ -48,6 +49,7 @@ impl World {
         let other = member(db.db(), household, "member").await;
         let dir = tempfile::tempdir().unwrap();
         let disk = dir.path().canonicalize().unwrap();
+        std::fs::write(disk.join("stays.txt"), b"stays").unwrap();
         let section = serde_json::json!({"external_mounts": {"media": {
             "path": disk, "read_only": true, "households": ["*"], "watch": false,
         }}});
