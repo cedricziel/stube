@@ -26,3 +26,12 @@ One group, one PR, commit scope `core`. Each task names the failing test that pr
 - [x] 5.1 Two runs of different types finishing together take the settings row exclusively from the start and do not deadlock; prove with `reindex::tests::runs_of_two_types_finishing_together_do_not_deadlock`.
 - [x] 5.2 A run the job started that failed starts again an hour later, the wait doubling up to a day; a manager's failed run is left alone; prove with `versions::tests::a_run_the_job_started_and_that_failed_starts_again_an_hour_later`, `the_wait_grows_with_each_failure`, `a_source_that_always_fails_is_tried_once_a_day_at_most` `a_run_a_manager_started_and_that_failed_is_left_to_the_manager` and `a_failed_run_of_a_type_without_documents_starts_again_too`.
 - [x] 5.3 A run whose job ended is failed (so it no longer blocks a manual run) and then waits like any failed run; a run just started is not taken for one; prove with `versions::tests::a_run_whose_job_ended_is_failed_so_it_neither_blocks_nor_stays_running` and `a_run_just_started_is_not_taken_for_one_whose_job_ended`.
+
+## 6. Runs of the core are its own work
+
+- [x] 6.1 Only a person's run is announced and has a state to read; prove with `contacts_private::runs_the_core_starts_are_not_announced` and `reindex::tests::emits_completed_event`.
+- [x] 6.2 A person's run has its own kind of job, `core.search-run`, and may be active beside a run of the core (migration `0009_search_runs_side_by_side`, schema only; its header states the rollback); prove with `reindex::tests::a_person_can_start_a_run_beside_one_of_the_core`, `reindex::tests::a_run_queued_by_an_older_server_still_ends` and `versions::tests::a_persons_run_is_failed_only_when_its_job_ended`.
+
+## Spec amendments
+
+- `search-and-activity` `design.md` (D4 steps 1 and 3, problem types, "Events and jobs") and `specs/search/spec.md` ("Concurrent reindex", "Reindex runs can be inspected"): what the requirement "Runs of the core are its own work" says.
