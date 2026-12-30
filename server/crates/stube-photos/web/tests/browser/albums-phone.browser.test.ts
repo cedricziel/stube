@@ -267,7 +267,9 @@ describe("Photos tabs at phone width", () => {
 
     navButton("Albums")?.focus();
     await userEvent.keyboard("{Enter}");
+    // The tabs of the albums line come with their screen, which is fetched when first wanted.
     await waitFor(() => {
+      expect(document.querySelector("[data-albums-heading]")).not.toBeNull();
       expect(document.activeElement).toBe(navButton("Albums"));
     });
     expect(navButton("Albums")?.getAttribute("aria-current")).toBe("page");
