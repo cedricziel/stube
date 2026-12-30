@@ -84,6 +84,15 @@ class GermanViewerWords extends ViewerWords {
   @override
   String get linkPasswordRule => 'Mindestens 12 Zeichen';
   @override
+  String get sharedLinks => 'Geteilte Links';
+  @override
+  String get noSharedLinks => 'Keine geteilten Links';
+  @override
+  String get linksOffline =>
+      'Keine Verbindung. Die Links erscheinen, sobald der Server antwortet.';
+  @override
+  String endLinkOf(String date) => 'Link beenden: Foto vom $date';
+  @override
   String get createLink => 'Link erstellen';
   @override
   String get sendLink => 'Link senden';

@@ -252,6 +252,18 @@ abstract class ViewerWords {
   /// The optional field.
   String get linkPassword;
 
+  /// The page of the links made to photos, and the row that opens it.
+  String get sharedLinks;
+
+  /// That page with no link left.
+  String get noSharedLinks;
+
+  /// That page while the server does not answer.
+  String get linksOffline;
+
+  /// The "End link" button of one row, for a screen reader.
+  String endLinkOf(String date);
+
   /// What a link's password needs, under its field.
   String get linkPasswordRule;
 
@@ -333,6 +345,15 @@ class EnglishViewerWords extends ViewerWords {
   String get linkPassword => 'Password (optional)';
   @override
   String get linkPasswordRule => 'At least 12 characters';
+  @override
+  String get sharedLinks => 'Shared links';
+  @override
+  String get noSharedLinks => 'No shared links';
+  @override
+  String get linksOffline =>
+      'No connection. Your links show once the server answers.';
+  @override
+  String endLinkOf(String date) => 'End link: photo of $date';
   @override
   String get createLink => 'Create link';
   @override

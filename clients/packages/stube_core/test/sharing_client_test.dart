@@ -115,6 +115,44 @@ void main() {
     expect(seen.last.url.path, '/api/v1/share-links/l1');
   });
 
+  test('the_links_to_photos_come_newest_first', () async {
+    Map<String, Object?> link(String id, String type, String created) => {
+      'id': id,
+      'object': {..._linked, 'id': 'object-$id', 'type': type},
+      'role': 'viewer',
+      'has_password': id == 'new',
+      'expires_at': '2030-01-01T00:00:00Z',
+      'created_at': created,
+    };
+    answers['/api/v1/share-links'] = (
+      200,
+      page(
+        items: [
+          link('old', 'photos/asset', '2029-01-01T00:00:00Z'),
+          link('file', 'files/file', '2029-03-01T00:00:00Z'),
+          link('new', 'photos/asset', '2029-02-01T00:00:00Z'),
+        ],
+      ),
+    );
+
+    expect(await client().myPhotoLinks(), [
+      (
+        id: 'new',
+        asset: 'object-new',
+        expiresAt: '2030-01-01T00:00:00Z',
+        hasPassword: true,
+      ),
+      (
+        id: 'old',
+        asset: 'object-old',
+        expiresAt: '2030-01-01T00:00:00Z',
+        hasPassword: false,
+      ),
+    ]);
+    expect(seen.last.url.queryParameters['mine'], 'true');
+    expect(seen.last.url.queryParameters, isNot(contains('object')));
+  });
+
   test('an_object_without_shares_or_links_is_not_shared', () async {
     final sharing = await client().of(_folder);
 

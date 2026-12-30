@@ -700,3 +700,4 @@ Requires: photos-album-leave-household group 1
 ## 67. Photos app: a link to one photo (scope `app-photos`)
 
 - [x] 67.1 Share link from the viewer: the sheet, its rules and words; prove with failing tests `photos_library_link_test.dart` and `sharing_client_test.dart::a_link_is_asked_for_made_listed_and_ended`.
+- [x] 67.2 Shared links at the foot of My albums, and the page that ends them; prove with failing tests `photos_shared_links_test.dart` and `sharing_client_test.dart::the_links_to_photos_come_newest_first`.
