@@ -3,14 +3,14 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The iPhone Share sheet is written in Swift and cannot use the app's widgets, so the words it
-/// shares with the app's own share sheet (`lib/import/share_sheet.dart`) are copied. A Swift line
+/// shares with the app's own share sheet (its words are in `lib/texts/share_words.dart`) are copied. A Swift line
 /// that ends in `// flutter` says "this text is the app's, word for word"; this test fails when the
 /// app's sheet does not contain it. Interpolations (`\(x)` in Swift, `$x` and `${x}` in Dart) stand
 /// for one placeholder on both sides, and the Dart side must hold the whole text as one literal.
 void main() {
   final swift = File('ios/ShareExtension/ShareStrings.swift')
       .readAsStringSync();
-  final dart = File('lib/import/share_sheet.dart').readAsStringSync();
+  final dart = File('lib/texts/share_words.dart').readAsStringSync();
 
   const marker = '// flutter';
   final tagged = <String>[
@@ -37,7 +37,7 @@ void main() {
     expect(
       missing,
       isEmpty,
-      reason: 'Swift words tagged `// flutter` that share_sheet.dart does not contain',
+      reason: 'Swift words tagged `// flutter` that share_words.dart does not contain',
     );
   });
 

@@ -2,7 +2,7 @@ import Foundation
 import UIKit
 
 /// Every word the sheet shows. A line ending in `// flutter` is copied literally from the app's own
-/// share sheet (`lib/import/share_sheet.dart`); `share_sheet_strings_test.dart` fails when the two
+/// share sheet (`lib/texts/share_words.dart`); `share_sheet_strings_test.dart` fails when the two
 /// drift apart. Interpolations stand for the same placeholder on both sides.
 enum ShareStrings {
   /// What the person calls the device in their hand, as the app's own sheet does.

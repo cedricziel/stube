@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
+import '../texts/share_words.dart';
 import 'album_guard.dart' show AlbumList;
 import 'foreground_import.dart';
 import 'share_eligibility.dart';
@@ -144,8 +145,15 @@ final class ShareDecision extends ChangeNotifier {
 
   // Every problem goes through here: a new revision per failure, so the sheet
   // can tell this failure from the last one whatever the frames in between.
-  ShareProblem _problemOf(String words, {bool retry = true}) =>
-      ShareProblem(words, retry: retry, revision: ++_revision);
+  ShareProblem _problemOf(
+    String Function(ShareWords says) worded, {
+    bool retry = true,
+  }) => ShareProblem(
+    worded(const EnglishShareWords()),
+    worded: worded,
+    retry: retry,
+    revision: ++_revision,
+  );
 
   void _move(DecisionState to, {ShareProblem? problem, Submission? taken}) {
     _state = to;
@@ -248,7 +256,10 @@ final class ShareDecision extends ChangeNotifier {
       case DiscardRefused(:final reason):
         return _end(reason, DecisionOutcome.kept);
       case DiscardFailed():
-        _move(DecisionState.ready, problem: _problemOf(removeFailedWords));
+        _move(
+          DecisionState.ready,
+          problem: _problemOf((says) => says.removeFailed),
+        );
         return DecisionOutcome.failed;
     }
   }
@@ -352,7 +363,10 @@ final class ShareDecision extends ChangeNotifier {
   }
 
   DecisionOutcome _refuse(Ineligible reason) {
-    _move(DecisionState.ready, problem: _problemOf(_words(reason)));
+    _move(
+      DecisionState.ready,
+      problem: _problemOf((says) => says.refusal(reason)),
+    );
     return DecisionOutcome.refused;
   }
 
@@ -360,7 +374,7 @@ final class ShareDecision extends ChangeNotifier {
     _endedFor = reason;
     _move(
       DecisionState.ended,
-      problem: _problemOf(_words(reason), retry: false),
+      problem: _problemOf((says) => says.refusal(reason), retry: false),
     );
     return outcome;
   }
@@ -378,20 +392,4 @@ final class ShareDecision extends ChangeNotifier {
       return false;
     }
   }
-
-  static String _words(Ineligible reason) => switch (reason) {
-    Ineligible.choiceInvalid =>
-      "That choice can't be used. Check it and try again.",
-    Ineligible.choiceStale =>
-      'This was staged for another account. Choose that account to add it.',
-    Ineligible.unavailable => "Couldn't add this right now. Try again.",
-    Ineligible.alreadyDecided => 'This share was already added.',
-    Ineligible.signedOut ||
-    Ineligible.householdChanged ||
-    Ineligible.generationChanged ||
-    Ineligible.noAccount ||
-    Ineligible.noHousehold =>
-      'This account is not signed in here any more. Nothing was added.',
-    _ => "This share can't be added any more.",
-  };
 }

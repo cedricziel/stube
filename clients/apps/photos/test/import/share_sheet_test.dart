@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
@@ -9,7 +10,9 @@ import 'package:photos/import/destination_rules.dart';
 import 'package:photos/import/foreground_import.dart';
 import 'package:photos/import/import_mobile_data.dart';
 import 'package:photos/import/remote_access.dart';
+import 'package:photos/import/share_eligibility.dart';
 import 'package:photos/import/share_sheet.dart';
+import 'package:photos/texts/share_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'staging_support.dart';
@@ -513,6 +516,166 @@ void main() {
       await tester.tap(confirm);
       expect(confirmed.single.cellular, isFalse);
     });
+  });
+
+  group('how a choice reads', () {
+    testWidgets('the_chosen_place_has_a_check_mark', (tester) async {
+      await show(tester, sheet());
+      Finder check(Finder row) => find.descendant(
+        of: row,
+        matching: find.byKey(const ValueKey('share-chosen')),
+      );
+      final library = find.byKey(const ValueKey('share-private'));
+      expect(check(library), findsOneWidget);
+      expect(check(album('a-trip')), findsNothing);
+
+      await tester.tap(album('a-trip'));
+      await tester.pumpAndSettle();
+      expect(check(library), findsNothing);
+      expect(check(album('a-trip')), findsOneWidget);
+    });
+
+    testWidgets('the_name_of_a_choice_is_bold_and_its_note_is_not', (
+      tester,
+    ) async {
+      await show(tester, sheet());
+      FontWeight weight(String words) => tester
+          .renderObject<RenderParagraph>(find.text(words))
+          .text
+          .style!
+          .fontWeight!;
+      expect(
+        weight('Library only').value,
+        greaterThan(weight('Added to your library, in no album.').value),
+      );
+    });
+  });
+
+  group('in German', () {
+    // The app has the scope above its navigator; the sheet marks itself.
+    Widget german(StubeLanguage language, Widget child) =>
+        StubeLanguageScope(language: language, child: child);
+
+    testWidgets('a_size_is_written_with_a_comma', (tester) async {
+      await show(
+        tester,
+        german(
+          StubeLanguage.german,
+          sheet(items: [_item('a.jpg', size: 57700000)]),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 Objekt, 57,7 MB'), findsOneWidget);
+    });
+
+    test('what_was_left_out_reads_as_german', () {
+      const du = GermanShareWords(formal: false);
+      expect(
+        du.overSize(1, 'a.mov'),
+        '1 Objekt ist zu groß, um es auf einmal zu teilen, und wurde '
+        'ausgelassen: a.mov',
+      );
+      expect(
+        du.overSize(2, 'a.mov, b.mov'),
+        '2 Objekte sind zu groß, um sie auf einmal zu teilen, und wurden '
+        'ausgelassen: a.mov, b.mov',
+      );
+      expect(
+        du.overCap(1),
+        '1 weiteres Objekt wurde ausgelassen, weil es für ein Mal zu viele sind.',
+      );
+      expect(
+        du.overCap(3),
+        '3 weitere Objekte wurden ausgelassen, weil es für ein Mal zu viele sind.',
+      );
+      expect(
+        du.refusal(Ineligible.choiceStale),
+        contains('Wähle dieses Konto'),
+      );
+      expect(
+        const GermanShareWords(formal: true).refusal(Ineligible.choiceStale),
+        contains('Wählen Sie dieses Konto'),
+      );
+    });
+
+    for (final (language, ask) in [
+      (StubeLanguage.german, 'Wähle'),
+      (StubeLanguage.germanFormal, 'Wählen Sie'),
+    ]) {
+      testWidgets('the_sheet_has_no_english_left ${language.tag}', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(800, 2400);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          german(
+            language,
+            sheet(
+              items: [_item('a.jpg'), _item('b.jpg')],
+              leftOut: const ['notes.txt'],
+              unreadable: const ['x.jpg'],
+              tooSlow: const ['y.mov', 'z.mov'],
+              noSpace: const ['big.mov'],
+              overSize: const ['huge.mov'],
+              overCap: 2,
+              networkAllowed: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(album('a-trip'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Zu Stube Photos hinzufügen'), findsOneWidget);
+        expect(find.text('Hinzufügen zu'), findsOneWidget);
+        expect(find.text('Nur in die Mediathek'), findsOneWidget);
+        expect(find.text('2 Objekte, 20 B'), findsOneWidget);
+        expect(find.text('Hinzufügen'), findsOneWidget);
+        expect(find.text('Abbrechen'), findsOneWidget);
+        final words = tester
+            .widgetList<Text>(find.byType(Text))
+            .map((text) => text.data ?? '')
+            .join('\n');
+        expect(
+          words,
+          isNot(
+            matches(
+              RegExp(
+                r'\b(Add|Cancel|album|item|items|left out|library|Household|'
+                r'mobile data|I understand|shared)\b',
+              ),
+            ),
+          ),
+          reason: words,
+        );
+      });
+
+      testWidgets('fits_a_small_phone_at_large_text ${language.tag}', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 700);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpWidget(german(language, sheet()));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tester.tap(confirm);
+        expect(confirmed, hasLength(1));
+      });
+
+      testWidgets('asks_for_the_account ${language.tag}', (tester) async {
+        await show(
+          tester,
+          german(language, sheet(accounts: const [_anna, _ben])),
+        );
+        await show(tester, german(language, sheet(accounts: const [_ben])));
+        expect(find.textContaining(ask), findsOneWidget);
+      });
+    }
   });
 
   group('what is shared', () {

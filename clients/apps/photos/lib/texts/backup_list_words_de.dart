@@ -1,3 +1,4 @@
+import '../byte_size.dart';
 import 'backup_list_words.dart';
 
 /// German, with "du" or, when [formal], with "Sie". The phone's backup is "Sicherung", a copy
@@ -156,6 +157,9 @@ class GermanBackupListWords extends BackupListWords {
 
   @override
   String soFar(String sent) => 'bisher $sent';
+
+  @override
+  String size(int bytes) => byteSize(bytes, comma: true);
 
   @override
   String itemTitle({required bool video}) => video ? 'Video' : 'Foto';

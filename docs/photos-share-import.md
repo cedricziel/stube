@@ -19,7 +19,7 @@ All sample content in this guide is synthetic. The pictures are file names only,
 
 ## The sheet on Android
 
-After you choose Stube Photos, the app opens on **Add to Stube Photos**. It tells you before anything is sent:
+After you choose Stube Photos, the app opens on **Add to Stube Photos**, in your language. It tells you before anything is sent:
 
 - **Who it is for.** Your account, the server and the household. With more than one account or household, you choose one; the sheet never picks another by itself.
 - **Where it goes.** **Library only** puts the files in your library in no album. Or choose one of your albums. On Android this includes albums shared with you where you can add; they are marked **Shared with you**. iPhone offers your own albums only. An album that other people can see shows a warning about who can see the files you add, and asks you to confirm it every time.
