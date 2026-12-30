@@ -477,6 +477,8 @@ pub(crate) async fn create(
         }
         return Ok(existing(store, &upload));
     }
+    // Before any bytes are sent that could not be stored.
+    store.check_storage().await.map_err(Problem::from)?;
 
     // A single-request upload never persists between requests, so its staging
     // reservation is the one that counts; a resumable one holds its declared length.

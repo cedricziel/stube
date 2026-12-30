@@ -15,12 +15,13 @@ use object_store::memory::InMemory;
 use object_store::path::Path as ObjectPath;
 use object_store::{
     CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta, ObjectStore,
-    PutMultipartOptions, PutOptions, PutPayload, PutResult,
+    ObjectStoreExt as _, PutMultipartOptions, PutOptions, PutPayload, PutResult,
 };
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::append::{Held, Quota};
+use crate::marker::MARKER;
 use crate::testing::{Fixture, append_headers};
 
 /// Objects in memory whose every write waits for the test to say whether it works.
@@ -292,6 +293,80 @@ async fn a_failed_publish_alone_takes_its_pending_row_back() {
     assert!(holdings.blobs.is_empty(), "{holdings:?}");
     assert_eq!(holdings.used, [0, 0]);
     assert_eq!(fx.state(fx.household, id).await, "committing");
+}
+
+/// A write below an absent disk works, and its content is hidden once the disk is back.
+#[tokio::test]
+async fn an_upload_is_not_stored_when_the_disk_goes_away_while_it_is_written() {
+    let (writes, mut asked) = mpsc::unbounded_channel();
+    let objects = Arc::new(Asking {
+        inner: InMemory::new(),
+        writes,
+    });
+    let fx = Fixture::with_backend(objects, |backend| backend.with_marker()).await;
+    let (ready, ()) = tokio::join!(fx.store.check_storage(), async {
+        asked.recv().await.unwrap().send(true).unwrap();
+    });
+    ready.unwrap();
+    let id = fx.open(fx.household, 6, b"").await;
+    let marker = ObjectPath::from(MARKER);
+
+    let (status, ()) = tokio::join!(fx.finish_upload(id, Body::from("photo!")), async {
+        let write = asked.recv().await.unwrap();
+        let objects = fx.store.backend().store();
+        objects.delete(&marker).await.unwrap();
+        write.send(true).unwrap();
+    });
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(fx.holdings().await.blobs, Vec::<String>::new());
+    assert_eq!(
+        std::fs::read(fx.staged(fx.household, id)).unwrap(),
+        b"photo!"
+    );
+}
+
+#[tokio::test]
+async fn an_upload_waits_open_for_the_disk_and_is_then_completed() {
+    let objects = Arc::new(InMemory::new());
+    let fx = Fixture::with_backend(objects.clone(), |backend| backend.with_marker()).await;
+    fx.store.check_storage().await.unwrap();
+    let id = fx.open(fx.household, 6, b"").await;
+    let marker = ObjectPath::from(MARKER);
+    let content = objects.get(&marker).await.unwrap().bytes().await.unwrap();
+    objects.delete(&marker).await.unwrap();
+
+    let status = fx.finish_upload(id, Body::from("photo!")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(fx.state(fx.household, id).await, "open");
+    assert_eq!(fx.head(id).await, StatusCode::NO_CONTENT);
+
+    objects.put(&marker, content.into()).await.unwrap();
+    let last = crate::append::append(
+        Extension(fx.handle.clone()),
+        fx.principal().await,
+        Path(id.to_string()),
+        append_headers(6, true),
+        Body::empty(),
+    )
+    .await;
+    assert!(last.is_ok(), "{last:?}");
+    assert_eq!(fx.holdings().await.blobs, ["present"]);
+}
+
+/// The recovery gives up on what it cannot store in time, but not while it is not its fault.
+#[tokio::test]
+async fn an_interrupted_upload_is_not_given_up_while_the_disk_is_away() {
+    let objects = Arc::new(InMemory::new());
+    let fx = Fixture::with_backend(objects.clone(), |backend| backend.with_marker()).await;
+    let id = fx.interrupted().await;
+    fx.age(id).await;
+    objects.delete(&ObjectPath::from(MARKER)).await.unwrap();
+
+    assert!(fx.store.recover_uploads().await.is_err());
+
+    assert_eq!(fx.state(fx.household, id).await, "committing");
+    assert!(fx.staged(fx.household, id).exists());
 }
 
 /// A sync that fails is a failed write of the store, and nothing counts as stored before it.

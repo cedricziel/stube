@@ -170,6 +170,9 @@ impl BlobStore {
         };
         let mut failed = None;
         let started = Instant::now();
+        if !candidates.is_empty() {
+            self.check_storage().await?;
+        }
         for (household, hash) in candidates {
             if stop() || started.elapsed() > BUDGET {
                 break;
