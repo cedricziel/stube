@@ -226,3 +226,111 @@ describe("Admin: search", () => {
     expect(await axeViolations(el)).toEqual([]);
   });
 });
+
+const STATUS = "GET /api/photos/v1/status";
+const SAVE = "PATCH /api/v1/settings/photos/household";
+const LABEL = "Find photos by what they show";
+const photos = (enabled: boolean, state?: string) => ({
+  ...api,
+  "GET /.well-known/stube": { ...discovery, modules: [{ id: "photos" }] },
+  [STATUS]: {
+    intelligence: {
+      semantic: { enabled, reading: false },
+      ...(state && { worker: { state } }),
+    },
+  },
+});
+const photoSwitch = () => screen.findByRole("switch", { name: LABEL });
+/** The page once every request was answered. */
+const settled = async (ctx: ReturnType<typeof openAdmin>["ctx"]) => {
+  await language();
+  await vi.waitFor(() => {
+    expect(ctx.calls.api).toContain(STATUS);
+  });
+  await new Promise((resolve) => setTimeout(resolve));
+};
+
+describe("Admin: finding photos by what they show", () => {
+  it("the_switch_is_missing_for_a_member", async () => {
+    const { ctx } = openAdmin({ route: "/search", api: photos(true) });
+    await settled(ctx);
+    expect(screen.queryByRole("switch", { name: LABEL })).toBeNull();
+    expect(screen.queryByText(/photo worker/)).toBeNull();
+  });
+
+  it("switching_off_asks_first", async () => {
+    const user = userEvent.setup();
+    const bodies: unknown[] = [];
+    openAdmin({
+      route: "/search",
+      api: {
+        ...photos(true, "ready"),
+        [SAVE]: async (r: Request) => {
+          bodies.push(await r.json());
+          return json({});
+        },
+      },
+    });
+    const toggle = await photoSwitch();
+    await user.click(toggle);
+    const question = await screen.findByRole("dialog");
+    expect(question.textContent).toContain("deletes what it read");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(bodies).toEqual([]);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Switch off" }));
+    await vi.waitFor(() => {
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+    });
+    await user.click(toggle);
+    await vi.waitFor(() => {
+      expect(bodies).toEqual([
+        { semantic_search: false },
+        { semantic_search: true },
+      ]);
+    });
+  });
+
+  it("a_refused_change_goes_back", async () => {
+    const user = userEvent.setup();
+    openAdmin({
+      route: "/search",
+      api: {
+        ...photos(false, "ready"),
+        [SAVE]: problem(403, "urn:stube:problem:forbidden", "Not allowed"),
+      },
+    });
+    const toggle = await photoSwitch();
+    await user.click(toggle);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Not allowed",
+    );
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("an_admin_reads_that_no_worker_is_set_up", async () => {
+    const { el } = openAdmin({
+      route: "/search",
+      api: photos(true, "not-configured"),
+    });
+    await screen.findByText(/photo worker is not set up on this server/);
+    const guide = screen.getByRole("link", { name: "Set up the photo worker" });
+    expect(guide.getAttribute("href")).toBe(
+      "https://getstube.dev/docs/photo-worker/",
+    );
+    expect(await axeViolations(el)).toEqual([]);
+  });
+
+  it("an_admin_reads_that_the_worker_does_not_answer", async () => {
+    openAdmin({ route: "/search", api: photos(true, "unreachable") });
+    await screen.findByText(/has not answered for a while/);
+  });
+
+  it("no_worker_line_when_switched_off", async () => {
+    openAdmin({ route: "/search", api: photos(false, "not-configured") });
+    await photoSwitch();
+    expect(screen.queryByText(/photo worker/)).toBeNull();
+  });
+});

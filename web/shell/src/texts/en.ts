@@ -151,6 +151,8 @@ export const en = {
     unavailable: "Search is unavailable.",
     noMatch: (words: string) => `No apps or results match “${words}”.`,
     end: "All results shown.",
+    photosReading:
+      "Your photos are still being read. Some may be missing here.",
     toMove: "to move",
     toOpen: "to open",
     toClose: "to close",

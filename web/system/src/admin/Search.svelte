@@ -4,6 +4,7 @@
   import { onDestroy, untrack } from "svelte";
   import { apiClient, discover, explain, sectionSignal } from "../api.ts";
   import Loaded from "../Loaded.svelte";
+  import PhotoSearch from "./PhotoSearch.svelte";
   import type { ReindexRun } from "./api.ts";
   import { adminTexts } from "../texts/admin/index.ts";
 
@@ -160,6 +161,7 @@
         {/if}
       </p>
     </div>
+    <PhotoSearch {ctx} />
   </div>
 </Loaded>
 
