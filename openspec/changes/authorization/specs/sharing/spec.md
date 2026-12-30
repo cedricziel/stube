@@ -53,6 +53,25 @@ The `role` SHALL be one of the share roles the object's type declares; each shar
 - **WHEN** account X shares folder F with role `superuser`
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` pointing at `/role`
 
+### Requirement: Link-only share roles
+
+A module MAY declare a share role that only a share link may hold. Its relation SHALL accept links and nothing else. Every way of creating or changing a share SHALL refuse it for an account, a group, a household and a guest with 400 `urn:stube:problem:validation` pointing at `/role`, and no tuple write SHALL give its relation to anything but a link. Other roles SHALL behave as before.
+
+#### Scenario: Direct share with a link-only role
+
+- **WHEN** account X shares an object with member Y, or with the household, using a link-only role
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` pointing at `/role` and no tuple is written
+
+#### Scenario: Existing share changed to a link-only role
+
+- **WHEN** account X changes member Y's share to a link-only role
+- **THEN** the response is 400 and the share keeps its role
+
+#### Scenario: Link with a link-only role
+
+- **WHEN** account X creates a share link with a link-only role
+- **THEN** the link is created
+
 ### Requirement: Sharing cannot escalate
 
 Creating or changing a share or share link SHALL require the `share` permission on the object and the permission the role implies.
