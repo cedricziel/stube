@@ -1192,6 +1192,122 @@ describe("Restoring one item from the trash", () => {
     expect(tries).toBeGreaterThan(1);
   });
 
+  it("bounds_a_long_mixed_restore_message_with_priority_and_omitted_count", async () => {
+    const renamed = item(fileId(200), "old.txt");
+    const fallback = item(fileId(201), `main-${"c".repeat(70)}`);
+    const unknown = item(fileId(202), `unknown-${"d".repeat(70)}`, null);
+    const longRenamed = Array.from({ length: 3 }, (_, i) =>
+      item(fileId(203 + i), `rename-${"e".repeat(260)}-${String(i)}`),
+    );
+    const ordinary = Array.from({ length: 5 }, (_, i) =>
+      item(fileId(210 + i), `ordinary-${"g".repeat(60)}-${String(i)}`),
+    );
+    const all = [renamed, fallback, unknown, ...longRenamed, ...ordinary];
+    const handlers: Record<string, () => Response> = {
+      [restoreKey(renamed.id)]: () => restored(renamed, "old (1).txt", OLD),
+      [restoreKey(fallback.id)]: () => restored(fallback, fallback.name, HOME),
+      [restoreKey(unknown.id)]: () => restored(unknown),
+    };
+    for (const [i, entry] of longRenamed.entries())
+      handlers[restoreKey(entry.id)] = () =>
+        restored(entry, `new-${"f".repeat(260)}-${String(i)}`, OLD);
+    for (const entry of ordinary)
+      handlers[restoreKey(entry.id)] = () => restored(entry);
+    const { el, ctx } = open({ [TRASH]: page(...all), ...handlers });
+    await waitFor(() => row(el, "old.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      const message = ctx.calls.toast.at(-1)?.message ?? "";
+      expect(message.length).toBeLessThanOrEqual(500);
+      expect(message).toContain(
+        "old.txt restored as old (1).txt in its previous folder.",
+      );
+      expect(message).toContain(
+        `${fallback.name} restored to the main folder instead of its previous folder.`,
+      );
+      expect(message).toContain(`${unknown.name} restored.`);
+      expect(message).toContain("5 items restored to their previous folders.");
+      expect(message).toContain("2 more results omitted.");
+      expect(message).toContain("…");
+      expect(message).not.toContain("ordinary-");
+    });
+  });
+
+  it("bounds_a_single_long_unicode_rename_and_keeps_its_destination", async () => {
+    const entry = item(fileId(220), "😀".repeat(180));
+    const { el, ctx } = open({
+      [TRASH]: page(entry),
+      [restoreKey(entry.id)]: () => restored(entry, "🚀".repeat(180), HOME),
+    });
+    await waitFor(() => row(el, "😀"));
+    pick(el, ["😀"]);
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      const message = ctx.calls.toast.at(-1)?.message ?? "";
+      expect(message.length).toBeLessThanOrEqual(500);
+      expect(message).toContain("…");
+      expect(message).toContain(" restored as ");
+      expect(
+        message.endsWith(" in the main folder instead of its previous folder."),
+      ).toBe(true);
+      const lone =
+        /(^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])/;
+      expect(lone.test(message)).toBe(false);
+    });
+  });
+
+  it("bounds_combined_restore_errors_and_keeps_selection_to_retry", async () => {
+    const parent = itemAt(folderId(230), "FolderA", HOME, "Old/");
+    const skipped = itemAt(
+      fileId(231),
+      "skipped.txt",
+      parent.id,
+      "Old/FolderA/",
+    );
+    const gone = item(fileId(232), "gone.txt");
+    const failed = Array.from({ length: 8 }, (_, i) =>
+      item(fileId(233 + i), `fail-${String(i)}.txt`),
+    );
+    const handlers: Record<string, () => Response> = {
+      [restoreKey(parent.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(gone.id)]: () =>
+        problem(404, "urn:stube:problem:not-found", "Not found"),
+    };
+    for (const [i, entry] of failed.entries())
+      handlers[restoreKey(entry.id)] = () =>
+        problem(422, "urn:stube:problem:validation", "Validation", {
+          detail: `reason ${String(i)} ${"x".repeat(70)}`,
+        });
+    const { el, ctx } = open({
+      [TRASH]: page(parent, skipped, gone, ...failed),
+      ...handlers,
+    });
+    await waitFor(() => row(el, "FolderA"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      const toast = ctx.calls.toast.at(-1);
+      const message = toast?.message ?? "";
+      expect(toast?.opts?.kind).toBe("error");
+      expect(message.length).toBeLessThanOrEqual(500);
+      expect(message).toContain("not in the trash any more");
+      expect(message).toContain("parent folder could not be restored");
+      expect(message).toContain("could not be restored");
+      expect(message).toContain("omitted");
+      expect(selected(el, "fail-0.txt")).toBe("true");
+      expect(within(el).getByRole("button", { name: "Restore" })).toBeTruthy();
+    });
+  });
+
   it("skips_an_indirect_descendant_after_a_truncated_parent_path_failure", async () => {
     const parent = itemAt(folderId(130), "Truncated", HOME, "…/");
     const child = itemAt(

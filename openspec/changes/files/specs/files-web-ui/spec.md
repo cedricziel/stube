@@ -119,6 +119,25 @@ The Trash list SHALL let a member select one or several items and restore them f
 - **WHEN** the restored item was the last row
 - **THEN** focus moves to the focusable trash container and no stale row remains
 
+### Requirement: Bounded restore messages
+
+Restore toasts SHALL stay within 500 UTF-16 code units. They SHALL keep every item sentence when it fits; on overflow they SHALL prioritize renamed, main-folder and unknown-parent results with ellipsized names that never split Unicode, summarize ordinary items, and count remaining omitted results while keeping a lone item's known destination. Combined error toasts SHALL use a bounded summary with explicit omitted failure counts and leave failed and skipped rows selected to retry.
+
+#### Scenario: Long mixed batch
+
+- **WHEN** restored item sentences exceed 500 UTF-16 units
+- **THEN** the toast keeps renamed, main-folder and unknown-parent items first with ellipsized names and known destinations, summarizes ordinary items, and counts remaining omitted results
+
+#### Scenario: Long single rename
+
+- **WHEN** a single renamed item's sentence exceeds 500 UTF-16 units, including Unicode names
+- **THEN** the toast stays within 500 units, ellipsizes whole Unicode characters, and keeps its known destination
+
+#### Scenario: Combined errors
+
+- **WHEN** gone, failed and skipped messages together exceed 500 UTF-16 units
+- **THEN** the error toast is a bounded summary with explicit omitted failure counts and the failed and skipped rows stay selected for retry
+
 ### Requirement: Restore permission checks
 
 The window SHALL check `delete` only for selected rows and intentional menu targets, never all rows, hover or scroll. It SHALL offer **Restore** only on yes. A false answer SHALL show `You can’t restore this item.` for one, `You can’t restore these items.` for all denied, or `Some selected items can’t be restored.` for a mixed selection, keeping rows. A failed check SHALL immediately offer **Try again** and ignore late failures after retry/unmount; a 429 check waits and retries before failing.
