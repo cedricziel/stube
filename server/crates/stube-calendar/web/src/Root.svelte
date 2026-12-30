@@ -1250,7 +1250,7 @@
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    height: 100%;
+    height: calc(100% - var(--keyboard, 0px));
     overflow: auto;
     padding: var(--space-4);
     color: var(--ink);

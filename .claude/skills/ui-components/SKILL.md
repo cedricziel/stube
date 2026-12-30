@@ -142,6 +142,7 @@ A screen never forks `Table` to change one behaviour; it passes a variant or a c
 | Destructive confirmation | `Dialog` with a typed name where the action is irreversible |
 | Module settings | `SchemaForm` from the module's `SettingsSchema` |
 | The actions of one item | Flutter: `StubeItemMenu` around the item, or `menuOf` of `StubeMediaGrid`; `hold` where press and hold does not select. Web: `onmenu` of `ListView` or `GridView`, or `itemMenu` on another list, and `Menu` with `at`; one function lists the actions for the toolbar and the menu, without what the person may not do, removing last (`item-menus`) |
+| Text somebody writes outside a `Dialog` | Web: `aboveKeyboard` on the scroll area, whose style ends it by `--keyboard`, so that the keyboard of a phone never covers the field; a parent with `data-low` shows only a few lines (`EventForm`, `NotePane`) |
 | Bulk actions over a selection | `Toolbar` + selection state from the collection |
 
 ## Anti-patterns
