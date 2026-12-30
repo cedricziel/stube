@@ -172,6 +172,8 @@ class _Server extends NativeServer {
     if (path == '/api/v1/search') {
       return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
     }
+    // This one names what a phone can sync.
+    if (path == '/.well-known/stube') return households.client.send(request);
     if (!path.startsWith('/api/tasks/v1/')) return super.send(request);
     final parts = request.url.pathSegments.sublist(3);
     if (forbidden) {
@@ -1220,6 +1222,13 @@ void main() {
       t,
       language == StubeLanguage.english ? 'Connect a phone' : 'Handy verbinden',
     );
+    if (!offered) return;
+    await settleOrFail(
+      t,
+      done: () => find.byType(SelectableText).evaluate().isNotEmpty,
+      what: 'the phone setup',
+    );
+    await t.pumpAndSettle();
   }
 
   testWidgets('connects_a_phone_to_the_reminders', (t) async {
