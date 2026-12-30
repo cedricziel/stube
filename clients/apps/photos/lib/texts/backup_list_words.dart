@@ -65,6 +65,12 @@ abstract class BackupListWords {
   /// The button that puts a finished check away.
   String get dismiss;
 
+  /// The button that fetches a waiting item once more.
+  String get tryAgain;
+
+  /// How far the download of a row's item is.
+  String loadingFromCloud(int percent);
+
   /// The button that leaves an item out of the backup.
   String get leaveOut;
 
@@ -193,6 +199,12 @@ class EnglishBackupListWords extends BackupListWords {
 
   @override
   String get dismiss => 'Dismiss';
+
+  @override
+  String get tryAgain => 'Try again';
+
+  @override
+  String loadingFromCloud(int percent) => 'Loading from iCloud: $percent%';
 
   @override
   String get leaveOut => 'Leave out';

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/backup_start.dart';
+import 'backup/icloud_download.dart';
 import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
 import 'byte_size.dart';
@@ -38,6 +39,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.onLeaveOut,
     this.onTakeBack,
     this.onUseOriginal,
+    this.onTryAgain,
+    this.downloading,
     this.onReload,
     this.actions,
     this.bottom,
@@ -79,6 +82,12 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// Backs up the original of a row's item instead of its edit.
   final ValueChanged<String>? onUseOriginal;
+
+  /// Fetches the item of a waiting row once more.
+  final ValueChanged<String>? onTryAgain;
+
+  /// The iCloud download under way, shown on its item's row.
+  final ValueListenable<ICloudDownload?>? downloading;
 
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
@@ -136,6 +145,8 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onLeaveOut: onLeaveOut,
                 onTakeBack: onTakeBack,
                 onUseOriginal: onUseOriginal,
+                onTryAgain: onTryAgain,
+                downloading: downloading,
                 onReload: onReload,
                 now: now,
                 start: start,
@@ -162,6 +173,8 @@ class _Body extends StatelessWidget {
     required this.onLeaveOut,
     required this.onTakeBack,
     required this.onUseOriginal,
+    required this.onTryAgain,
+    required this.downloading,
     required this.onReload,
     required this.now,
     required this.start,
@@ -188,6 +201,8 @@ class _Body extends StatelessWidget {
   final ValueChanged<String>? onLeaveOut;
   final ValueChanged<String>? onTakeBack;
   final ValueChanged<String>? onUseOriginal;
+  final ValueChanged<String>? onTryAgain;
+  final ValueListenable<ICloudDownload?>? downloading;
   final VoidCallback? onReload;
   final DateTime Function() now;
 
@@ -238,7 +253,17 @@ class _Body extends StatelessWidget {
   /// What a waiting row that is stuck offers.
   List<(String, VoidCallback)> _offered(BackupListWords words, String id) {
     final item = status.waiting.firstWhere((item) => item.id == id);
+    // Trying again is for a wait on the item itself, and not while a run is at it anyway.
+    final fetchable = const {
+      PhotosBackupHold.originalCloud,
+      PhotosBackupHold.originalEdit,
+      PhotosBackupHold.originalOffline,
+      PhotosBackupHold.unreadableOriginal,
+      PhotosBackupHold.unreadableShared,
+    }.contains(item.hold);
     return [
+      if (fetchable && status.phase == PhotosBackupPhase.idle)
+        if (onTryAgain case final again?) (words.tryAgain, () => again(id)),
       if (item.canUseOriginal)
         if (onUseOriginal case final use?)
           (words.backUpOriginal, () => use(id)),
@@ -313,23 +338,12 @@ class _Body extends StatelessWidget {
                             ),
                           if (small != null)
                             Text(small, style: style.bodySmall),
-                          if (actions?.call(id) case final offered?
-                              when offered.isNotEmpty)
-                            Wrap(
-                              spacing: tokens.space5,
-                              children: [
-                                for (final (label, act) in offered)
-                                  TextButton(
-                                    // In line with the text above.
-                                    style: TextButton.styleFrom(
-                                      padding: EdgeInsets.zero,
-                                      alignment:
-                                          AlignmentDirectional.centerStart,
-                                    ),
-                                    onPressed: act,
-                                    child: Text(label),
-                                  ),
-                              ],
+                          if (actions != null)
+                            _RowActions(
+                              downloading: downloading,
+                              localId: _localId(id),
+                              words: words,
+                              offered: actions(id),
                             ),
                         ],
                       ),
@@ -1497,3 +1511,58 @@ String _at(
 /// A day as the backup screens write it, in English.
 String photosBackupDay(DateTime day) =>
     const EnglishBackupHeadlineWords().day(day);
+
+/// The buttons under a row, or how far its download is while there is one.
+class _RowActions extends StatelessWidget {
+  const _RowActions({
+    required this.downloading,
+    required this.localId,
+    required this.words,
+    required this.offered,
+  });
+
+  final ValueListenable<ICloudDownload?>? downloading;
+  final String localId;
+  final BackupListWords words;
+  final List<(String, VoidCallback)> offered;
+
+  Widget _buttons(StubeTokens tokens) => Wrap(
+    spacing: tokens.space5,
+    children: [
+      for (final (label, act) in offered)
+        TextButton(
+          // In line with the text above.
+          style: TextButton.styleFrom(
+            padding: EdgeInsets.zero,
+            alignment: AlignmentDirectional.centerStart,
+          ),
+          onPressed: act,
+          child: Text(label),
+        ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final downloading = this.downloading;
+    if (downloading == null) return _buttons(tokens);
+    return ValueListenableBuilder(
+      valueListenable: downloading,
+      builder: (context, now, _) {
+        if (now == null || now.localId != localId) return _buttons(tokens);
+        return Padding(
+          padding: EdgeInsets.only(top: tokens.space2),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: tokens.space2,
+            children: [
+              Text(words.loadingFromCloud((now.fraction * 100).round())),
+              LinearProgressIndicator(value: now.fraction),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

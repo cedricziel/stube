@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/icloud_download.dart';
 import 'package:photos/backup/item_picture.dart';
 import 'package:photos/backup/restore_check.dart';
 import 'package:photos/byte_size.dart';
@@ -316,6 +317,47 @@ void main() {
       await tester.pump();
       expect(find.text(headline), findsOneWidget);
     }
+  });
+
+  testWidgets('a_waiting_row_can_be_tried_again_and_shows_the_download', (
+    tester,
+  ) async {
+    final pressed = <String>[];
+    final download = ValueNotifier<ICloudDownload?>(null);
+    addTearDown(download.dispose);
+    status.value = PhotosBackupStatus(
+      phase: PhotosBackupPhase.idle,
+      waitingCount: 1,
+      waiting: const [
+        PhotosBackupWaitingItem(
+          id: 'a|photo',
+          name: 'Far away',
+          hold: PhotosBackupHold.originalCloud,
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: status,
+          onRetryFailed: () {},
+          onTryAgain: pressed.add,
+          downloading: download,
+          now: () => _now,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Loading from iCloud'), findsNothing);
+    await tester.tap(find.text('Try again'));
+    expect(pressed, ['a|photo']);
+
+    download.value = (localId: 'a', fraction: 0.4);
+    await tester.pump();
+    expect(find.text('Loading from iCloud: 40%'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
   });
 
   LinearProgressIndicator ring(WidgetTester tester) => tester

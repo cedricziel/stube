@@ -14,6 +14,7 @@ import 'backup/backup_run_start.dart';
 import 'backup/backup_start.dart';
 import 'backup/first_run_launcher.dart';
 import 'backup/foreground_run.dart';
+import 'backup/icloud_download.dart';
 import 'backup/item_picture.dart';
 import 'backup/pending_continue.dart';
 import 'backup/restore_check.dart';
@@ -814,6 +815,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         onLeaveOut: controller.leaveOut,
         onTakeBack: (id) => unawaited(controller.leaveOut(id, back: true)),
         onUseOriginal: (id) => unawaited(_useOriginal(id)),
+        // A run fetches what waits; its download shows on the row.
+        onTryAgain: backup == null ? null : (_) => unawaited(_backUpNow()),
+        downloading: iCloudDownload,
         destination: _destination,
         // Not before the setup is finished, and not while backup is off.
         pictures: const BackupItemPictures(),

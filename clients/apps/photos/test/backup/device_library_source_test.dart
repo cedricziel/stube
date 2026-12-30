@@ -15,6 +15,7 @@ import 'package:photos/backup/backup_stage.dart';
 import 'package:photos/backup/backup_status_reader.dart';
 import 'package:photos/backup/continued_folder.dart';
 import 'package:photos/backup/foreground_backup.dart';
+import 'package:photos/backup/icloud_download.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/media_store_content.dart';
 import 'package:photos/backup/photo_kit_content.dart';
@@ -75,12 +76,12 @@ final class _Kit implements PhotoKit {
   @override
   Future<File?> originalFile(
     AssetEntity entity, {
-    void Function()? onProgress,
+    void Function(double fraction)? onProgress,
   }) async {
     exportCalls.add('original');
     for (var i = 0; i < exportProgress; i++) {
       await Future<void>.delayed(Duration.zero);
-      onProgress?.call();
+      onProgress?.call((i + 1) / exportProgress);
     }
     if (exportError != null) throw exportError!;
     if (exportFails) throw PlatformException(code: 'iCloud');
@@ -93,7 +94,7 @@ final class _Kit implements PhotoKit {
   Future<File?> currentFile(
     AssetEntity entity, {
     required bool pairedVideo,
-    void Function()? onProgress,
+    void Function(double fraction)? onProgress,
   }) async {
     exportCalls.add('current');
     if (exportError != null) throw exportError!;
@@ -287,6 +288,25 @@ void main() {
     expect(chunks.take(3), everyElement(isEmpty));
     expect(utf8.decode(chunks.expand((c) => c).toList()), 'original');
     expect(exports.listSync(), isEmpty);
+  });
+
+  test('a_download_says_how_far_the_item_is_and_stops_saying_it', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+    exportProgress = 2;
+    final seen = <ICloudDownload?>[];
+    void note() => seen.add(iCloudDownload.value);
+    iCloudDownload.addListener(note);
+    addTearDown(() => iCloudDownload.removeListener(note));
+
+    await PhotoKitContent(kit: _Kit(() => library, export))
+        .open(library.first.id, 'photo')
+        .drain<void>();
+
+    expect(seen, [
+      (localId: library.first.id, fraction: 0.5),
+      (localId: library.first.id, fraction: 1.0),
+      null,
+    ]);
   });
 
   test('a_read_given_up_while_downloading_deletes_the_late_file', () async {
