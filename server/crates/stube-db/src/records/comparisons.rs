@@ -201,6 +201,24 @@ impl RecordStore {
         Ok(())
     }
 
+    async fn owner_binding(
+        &self,
+        tx: &mut HouseholdTx,
+        binding: Uuid,
+        account: AccountId,
+    ) -> Result<Option<(Option<Uuid>, i64)>, Problem> {
+        sqlx::query_as(
+            "SELECT collection_id, generation FROM core.record_comparisons
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3",
+        )
+        .bind(self.module)
+        .bind(binding)
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))
+    }
+
     /// Disable the creator's binding generation under the collection lock, even after
     /// the creator lost source grants.
     ///
@@ -223,18 +241,16 @@ impl RecordStore {
         if !Self::member(&mut tx, account).await? {
             return Err(hidden());
         }
-        let collection: Option<Uuid> = sqlx::query_scalar(
-            "SELECT collection_id FROM core.record_comparisons
-             WHERE module = $1 AND binding_id = $2 AND creator_id = $3",
-        )
-        .bind(self.module)
-        .bind(binding)
-        .bind(account)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        let Some(collection) = collection else {
+        let Some((collection, current)) = self.owner_binding(&mut tx, binding, account).await?
+        else {
             return Err(hidden());
+        };
+        let Some(collection) = collection else {
+            if current == generation {
+                tx.commit().await?;
+                return Ok(());
+            }
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
         };
         let locked: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM core.record_collections
@@ -248,8 +264,10 @@ impl RecordStore {
         if locked.is_none() {
             return Err(hidden());
         }
-        let deleted = sqlx::query(
-            "DELETE FROM core.record_comparisons
+        let cleared = sqlx::query(
+            "UPDATE core.record_comparisons
+             SET collection_id = NULL, row_id = NULL,
+                 stock_field_id = NULL, minimum_field_id = NULL
              WHERE module = $1 AND binding_id = $2 AND creator_id = $3
                AND generation = $4 AND collection_id = $5",
         )
@@ -261,24 +279,25 @@ impl RecordStore {
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
-        if deleted.rows_affected() == 0 {
-            let exists: bool = sqlx::query_scalar(
-                "SELECT EXISTS (
-                   SELECT 1 FROM core.record_comparisons
-                   WHERE module = $1 AND binding_id = $2 AND creator_id = $3
-                 )",
-            )
-            .bind(self.module)
-            .bind(binding)
-            .bind(account)
-            .fetch_one(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
-            if exists {
-                return Err(Problem::core(CoreProblem::PreconditionFailed));
-            }
-            return Err(hidden());
+        if cleared.rows_affected() == 0 {
+            return match self.owner_binding(&mut tx, binding, account).await? {
+                Some((None, current)) if current == generation => {
+                    tx.commit().await?;
+                    Ok(())
+                }
+                Some(_) => Err(Problem::core(CoreProblem::PreconditionFailed)),
+                None => Err(hidden()),
+            };
         }
+        sqlx::query(
+            "DELETE FROM core.record_crossings
+             WHERE module = $1 AND binding_id = $2",
+        )
+        .bind(self.module)
+        .bind(binding)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         tx.commit().await?;
         Ok(())
     }
