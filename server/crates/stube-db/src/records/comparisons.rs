@@ -133,11 +133,13 @@ impl RecordStore {
         self.verify_comparison(&mut tx, &table, source).await?;
         let peers: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM core.record_comparisons
-             WHERE module = $1 AND row_id = $2 AND binding_id <> $3",
+             WHERE module = $1 AND row_id = $2
+               AND NOT (binding_id = $3 AND creator_id = $4)",
         )
         .bind(self.module)
         .bind(source.row.uuid())
         .bind(binding)
+        .bind(account)
         .fetch_one(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -289,15 +291,6 @@ impl RecordStore {
                 None => Err(hidden()),
             };
         }
-        sqlx::query(
-            "DELETE FROM core.record_crossings
-             WHERE module = $1 AND binding_id = $2",
-        )
-        .bind(self.module)
-        .bind(binding)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
         tx.commit().await?;
         Ok(())
     }
