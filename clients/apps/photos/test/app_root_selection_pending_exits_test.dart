@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -62,6 +63,9 @@ http.Client _servers(Iterable<String> origins) => MockClient((request) async {
     headers: {'content-type': 'application/json'},
   );
 });
+
+final _shownSecond = _second.replaceFirst('https://', '');
+final _shownThird = _third.replaceFirst('https://', '');
 
 void main() {
   late Phone phone;
@@ -137,8 +141,15 @@ void main() {
   }
 
   Finder text(String value) => find.text(value);
-  Finder button(String label) => find.widgetWithText(TextButton, label);
-  final dontFollow = "Don't follow $_second";
+  // An address too wide for its line is read out whole.
+  Finder button(String label) => find.ancestor(
+    of: find.byWidgetPredicate(
+      (widget) =>
+          widget is Text && (widget.semanticsLabel ?? widget.data) == label,
+    ),
+    matching: find.byType(TextButton),
+  );
+  final dontFollow = "Don't follow ${shownAddress(Uri.parse(_second))}";
 
   Future<void> until(WidgetTester tester, String shown) => settle(
     tester,
@@ -154,7 +165,10 @@ void main() {
       final result = RestoreResult(sessions: [alex]);
 
       await pump(tester, result);
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(
         tester.getSize(button(dontFollow)).height,
         greaterThanOrEqualTo(48),
@@ -183,7 +197,10 @@ void main() {
       );
 
       await pump(tester, result);
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
 
       await tester.tap(button(dontFollow));
       await until(tester, "Your last sign-in didn't finish");
@@ -194,7 +211,10 @@ void main() {
         text("Your last sign-in didn't finish. Sign in again."),
         findsOneWidget,
       );
-      expect(find.textContaining('Sign in to $_second'), findsNothing);
+      expect(
+        find.textContaining('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsNothing,
+      );
     });
 
     testWidgets('a_failed_save_keeps_the_step_and_says_so', (tester) async {
@@ -210,7 +230,10 @@ void main() {
       await tester.tap(button(dontFollow));
       await until(tester, "Couldn't save your choice");
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(
         text("Couldn't save your choice on this phone. Try again."),
         findsOneWidget,
@@ -237,7 +260,11 @@ void main() {
       expect(stored()['pendingServer'], _second, reason: 'leaving is not it');
 
       await pump(tester, result, network: network);
-      expect(text('Sign in to $_second'), findsOneWidget, reason: 'relaunch');
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+        reason: 'relaunch',
+      );
 
       await tester.tap(button('Use a different address'));
       await settle(
@@ -335,7 +362,10 @@ void main() {
 
         expect(text('Find your Stube'), findsNothing);
         if (fail) {
-          expect(text('Sign in to $_second'), findsOneWidget);
+          expect(
+            text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+            findsOneWidget,
+          );
           expect(
             tester
                 .widget<TextButton>(button('Use a different address'))
@@ -377,19 +407,22 @@ void main() {
 
       expect(
         text(
-          "Added $_third. This phone couldn't forget that you were moving to $_second.",
+          "Added $_shownThird. This phone couldn't forget that you were moving to $_shownSecond.",
         ),
         findsOneWidget,
       );
       expectLiveNotice(
         tester,
-        "Added $_third. This phone couldn't forget that you were moving to $_second.",
+        "Added $_shownThird. This phone couldn't forget that you were moving to $_shownSecond.",
       );
       semantics.dispose();
       expect(selectionFile().readAsStringSync(), before);
 
       await pump(tester, result, network: network);
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(button(dontFollow), findsOneWidget);
     });
 

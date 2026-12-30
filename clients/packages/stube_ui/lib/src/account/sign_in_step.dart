@@ -7,6 +7,7 @@ import '../stube_icon.dart';
 import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 import 'found_server_scope.dart';
+import 'shown_address.dart';
 
 /// The step between knowing a server and being signed in to it: which server, why the person is
 /// here, and the button that opens its sign-in (mobile-apps group 17).
@@ -31,7 +32,7 @@ class SignInStep extends StatelessWidget {
   /// The server the person signs in to.
   final Server server;
 
-  /// The heading, for example "Sign in to https://home.example.org".
+  /// The heading, for example "Sign in to home.example.org".
   final String title;
 
   /// Why the person is here, in plain words; null when nothing needs saying.
@@ -74,12 +75,12 @@ class SignInStep extends StatelessWidget {
             child: Semantics(
               header: true,
               liveRegion: !found,
-              child: Text(title, style: text.titleLarge),
+              child: AddressText(title, style: text.titleLarge),
             ),
           ),
           if (found) ...<Widget>[
             SizedBox(height: tokens.space6),
-            _FoundRow(address: '${canonicalOrigin(server.origin)}'),
+            _FoundRow(address: shownAddress(server.origin)),
           ] else if (name.isNotEmpty) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(name, style: text.bodyLarge),
@@ -88,7 +89,7 @@ class SignInStep extends StatelessWidget {
             SizedBox(height: tokens.space4),
             Semantics(
               liveRegion: true,
-              child: StubeMessageBlock.info(message: notice),
+              child: StubeMessageBlock.info(message: notice, address: true),
             ),
           ],
         ],
@@ -108,7 +109,10 @@ class SignInStep extends StatelessWidget {
             textAlign: TextAlign.center,
           ),
         if (declineLabel case final label?)
-          TextButton(onPressed: busy ? null : onDecline, child: Text(label)),
+          TextButton(
+            onPressed: busy ? null : onDecline,
+            child: AddressText(label, textAlign: TextAlign.center),
+          ),
         if (onUseAnotherAddress case final leave?)
           TextButton(
             onPressed: busy ? null : leave,
@@ -146,7 +150,7 @@ class _FoundRow extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(address, style: theme.textTheme.bodyLarge),
+                        AddressText(address, style: theme.textTheme.bodyLarge),
                         SizedBox(height: tokens.space1),
                         Row(
                           children: <Widget>[

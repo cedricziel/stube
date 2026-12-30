@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -37,6 +38,9 @@ Map<String, Object?> _openId(String origin) => {
 
 /// How the address the old server points to answers.
 enum _Moved { answers, notStube, unavailable, throws, badSetup, foreignIssuer }
+
+final _shownMoved = _moved.replaceFirst('https://', '');
+final shownHome = home.replaceFirst('https://', '');
 
 void main() {
   late Phone phone;
@@ -128,7 +132,10 @@ void main() {
 
   Future<void> askAgain(WidgetTester tester) async {
     await tester.tap(retry());
-    await settle(tester, done: () => text('Use $_moved').evaluate().isNotEmpty);
+    await settle(
+      tester,
+      done: () => text('Use $_shownMoved').evaluate().isNotEmpty,
+    );
   }
 
   /// Everything the old account keeps: its record, its folder and its secrets.
@@ -149,13 +156,13 @@ void main() {
 
       await askAgain(tester);
 
-      expect(text(home), findsOneWidget);
-      expect(text(_moved), findsOneWidget);
-      expect(text('Use $_moved'), findsOneWidget);
-      expect(text('Keep $home'), findsOneWidget);
+      expect(text(shownHome), findsOneWidget);
+      expect(text(_shownMoved), findsOneWidget);
+      expect(text('Use $_shownMoved'), findsOneWidget);
+      expect(text('Keep $shownHome'), findsOneWidget);
       expect(
         text(
-          "$home says it's now at $_moved. Only continue if you expect this.",
+          "$shownHome says it's now at $_shownMoved. Only continue if you expect this.",
         ),
         findsOneWidget,
         reason: 'a claim, not a fact',
@@ -171,8 +178,8 @@ void main() {
       expect(movedRequests(), 0, reason: 'nothing goes there before "Use"');
       expect(homeRequests(), 1);
       for (final button in [
-        find.widgetWithText(FilledButton, 'Use $_moved'),
-        find.widgetWithText(TextButton, 'Keep $home'),
+        find.widgetWithText(FilledButton, 'Use $_shownMoved'),
+        find.widgetWithText(TextButton, 'Keep $shownHome'),
       ]) {
         expect(
           tester.getSize(button).height,
@@ -190,24 +197,27 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Erneut versuchen'));
       await settle(
         tester,
-        done: () => text('$_moved verwenden').evaluate().isNotEmpty,
+        done: () => text('$_shownMoved verwenden').evaluate().isNotEmpty,
       );
-      expect(text('$home behalten'), findsOneWidget);
+      expect(text('$shownHome behalten'), findsOneWidget);
       expect(text('Auf diesem Gerät gespeichert:'), findsOneWidget);
 
-      await tester.tap(text('$_moved verwenden'));
+      await tester.tap(text('$_shownMoved verwenden'));
       await settle(
         tester,
-        done: () => text('Bei $_moved anmelden').evaluate().isNotEmpty,
+        done: () => text('Bei $_shownMoved anmelden').evaluate().isNotEmpty,
       );
       expect(
         text(
-          'Du hast den Wechsel von $home zu $_moved gewählt. '
-          'Melde dich bei $_moved an.',
+          'Du hast den Wechsel von $shownHome zu $_shownMoved gewählt. '
+          'Melde dich bei $_shownMoved an.',
         ),
         findsOneWidget,
       );
-      expect(text('Nicht zu $_moved wechseln'), findsOneWidget);
+      expect(
+        text('Nicht zu ${shownAddress(Uri.parse(_moved))} wechseln'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('using_it_saves_the_new_server_and_moves_nothing', (
@@ -217,15 +227,23 @@ void main() {
       final before = accountState();
       await askAgain(tester);
 
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
-      expect(text('Sign in to $_moved'), findsOneWidget);
       expect(
-        text('You chose to follow $home to $_moved. Sign in to $_moved.'),
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+      );
+      expect(
+        text(
+          'You chose to follow $shownHome to $_shownMoved. Sign in to $_shownMoved.',
+        ),
         findsOneWidget,
         reason: 'the move stays a claim the person accepted',
       );
@@ -254,10 +272,13 @@ void main() {
     testWidgets('the_old_account_stays_listed_after_a_switch', (tester) async {
       await pump(tester);
       await askAgain(tester);
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       await tester.pumpWidget(const SizedBox());
@@ -271,17 +292,23 @@ void main() {
       );
       await settle(tester);
 
-      expect(text('Sign in to $_moved'), findsOneWidget, reason: 'followed');
-      await tester.tap(find.text("Don't follow $_moved"));
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+        reason: 'followed',
+      );
+      await tester.tap(
+        find.text("Don't follow ${shownAddress(Uri.parse(_moved))}"),
+      );
       await settle(
         tester,
         done: () =>
-            text("Couldn't check $home right now. Try again.")
+            text("Couldn't check $shownHome right now. Try again.")
                 .evaluate()
                 .isNotEmpty,
       );
       expect(
-        text("Couldn't check $home right now. Try again."),
+        text("Couldn't check $shownHome right now. Try again."),
         findsOneWidget,
         reason: 'the old account is still there',
       );
@@ -297,12 +324,14 @@ void main() {
       await askAgain(tester);
       final checks = runner.checks;
 
-      await tester.tap(text('Keep $home'));
+      await tester.tap(text('Keep $shownHome'));
       await settle(tester);
       await tester.pump(const Duration(seconds: 10));
 
       expect(
-        text('Kept $home. Try again to check it, or use a different address.'),
+        text(
+          'Kept $shownHome. Try again to check it, or use a different address.',
+        ),
         findsOneWidget,
       );
       expect(
@@ -312,7 +341,7 @@ void main() {
       );
       expectLiveNotice(
         tester,
-        'Kept $home. Try again to check it, or use a different address.',
+        'Kept $shownHome. Try again to check it, or use a different address.',
       );
       semantics.dispose();
       expect(retry(), findsOneWidget);
@@ -327,12 +356,12 @@ void main() {
     testWidgets('each_tap_after_keeping_checks_once', (tester) async {
       await pump(tester);
       await askAgain(tester);
-      await tester.tap(text('Keep $home'));
+      await tester.tap(text('Keep $shownHome'));
       await settle(tester);
 
       await askAgain(tester);
       expect(homeRequests(), 2);
-      await tester.tap(text('Keep $home'));
+      await tester.tap(text('Keep $shownHome'));
       await settle(tester);
       await tester.pump(const Duration(seconds: 10));
 
@@ -347,8 +376,8 @@ void main() {
       await askAgain(tester);
       gate = Completer<void>();
 
-      await tester.tap(text('Use $_moved'));
-      await tester.tap(text('Use $_moved'), warnIfMissed: false);
+      await tester.tap(text('Use $_shownMoved'));
+      await tester.tap(text('Use $_shownMoved'), warnIfMissed: false);
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 100)),
       );
@@ -356,7 +385,10 @@ void main() {
       gate!.complete();
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       expect(
@@ -366,7 +398,10 @@ void main() {
         hasLength(1),
       );
       expect(tester.takeException(), isNull);
-      expect(text('Sign in to $_moved'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a_second_tap_on_try_again_while_asking_asks_once', (
@@ -386,14 +421,14 @@ void main() {
       gate!.complete();
       await settle(
         tester,
-        done: () => text('Use $_moved').evaluate().isNotEmpty,
+        done: () => text('Use $_shownMoved').evaluate().isNotEmpty,
       );
       expect(homeRequests(), 1);
     });
 
     /// Picks "Use <new>" and waits for the page that follows.
     Future<void> useIt(WidgetTester tester) async {
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(tester);
     }
 
@@ -409,7 +444,7 @@ void main() {
 
       expect(
         text(
-          "$_moved didn't answer like a Stube server, so nothing changed. If "
+          "$_shownMoved didn't answer like a Stube server, so nothing changed. If "
           "you're on a public Wi-Fi or behind a proxy, sign in to the network "
           'and try again, or use a different address.',
         ),
@@ -429,7 +464,9 @@ void main() {
       await useIt(tester);
 
       expect(
-        text("Couldn't reach $_moved. Check your connection and try again."),
+        text(
+          "Couldn't reach $_shownMoved. Check your connection and try again.",
+        ),
         findsOneWidget,
       );
       expect(retry(), findsOneWidget);
@@ -451,7 +488,7 @@ void main() {
 
         expect(
           text(
-            "$_moved's sign-in setup can't be used, so nothing changed. Use a "
+            "$_shownMoved's sign-in setup can't be used, so nothing changed. Use a "
             'different address.',
           ),
           findsOneWidget,
@@ -475,8 +512,8 @@ void main() {
       });
     }
 
-    const insecure =
-        "$home pointed to an address that isn't secure. Use a different address.";
+    final insecure =
+        "$shownHome pointed to an address that isn't secure. Use a different address.";
 
     testWidgets('a_release_build_never_offers_a_cleartext_address', (
       tester,
@@ -556,7 +593,9 @@ void main() {
       await settle(tester);
 
       expect(
-        text('Kept $home. Try again to check it, or use a different address.'),
+        text(
+          'Kept $shownHome. Try again to check it, or use a different address.',
+        ),
         findsOneWidget,
       );
       expect(find.textContaining("Couldn't"), findsNothing);
@@ -573,7 +612,9 @@ void main() {
       await useIt(tester);
 
       expect(
-        text("Couldn't switch $home to $_moved right now. Try again."),
+        text(
+          "Couldn't switch $shownHome to $_shownMoved right now. Try again.",
+        ),
         findsOneWidget,
       );
       expect(find.textContaining('SENTINEL'), findsNothing);
@@ -597,7 +638,7 @@ void main() {
 
       await askAgain(tester);
 
-      expect(text('Use $_moved'), findsOneWidget, reason: 'asked again');
+      expect(text('Use $_shownMoved'), findsOneWidget, reason: 'asked again');
       expect(
         movedRequests(),
         afterFirst,
@@ -612,10 +653,13 @@ void main() {
     ) async {
       await pump(tester);
       await askAgain(tester);
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       final toMoved = sent.where((r) => r.url.origin == _moved).toList();
@@ -642,11 +686,13 @@ void main() {
               as Map<String, Object?>;
 
       Future<void> useMoved(WidgetTester tester) async {
-        await tester.tap(text('Use $_moved'));
+        await tester.tap(text('Use $_shownMoved'));
         await settle(
           tester,
           done: () =>
-              text('Sign in to $_moved').evaluate().isNotEmpty ||
+              text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                  .evaluate()
+                  .isNotEmpty ||
               find.textContaining("Couldn't save").evaluate().isNotEmpty,
         );
       }
@@ -664,10 +710,13 @@ void main() {
         await useMoved(tester);
         await elapse(tester);
 
-        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+          findsOneWidget,
+        );
         expect(stored(), {'account': 'kept-key', 'pendingServer': _moved});
         expect(
-          find.text("Don't follow $_moved"),
+          find.text("Don't follow ${shownAddress(Uri.parse(_moved))}"),
           findsOneWidget,
           reason: 'a way out exists from the first moment',
         );
@@ -678,7 +727,7 @@ void main() {
         await pump(tester);
         await askAgain(tester);
 
-        await tester.tap(text('Keep $home'));
+        await tester.tap(text('Keep $shownHome'));
         await settle(tester);
         await elapse(tester);
 
@@ -703,7 +752,7 @@ void main() {
         await useMoved(tester);
 
         expect(
-          text("Couldn't save $_moved on this iPhone. Try again."),
+          text("Couldn't save $_shownMoved on this iPhone. Try again."),
           findsOneWidget,
         );
         expect(retry(), findsOneWidget);
@@ -714,7 +763,10 @@ void main() {
         await useMoved(tester);
         await elapse(tester);
 
-        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+          findsOneWidget,
+        );
         expect(stored()['pendingServer'], _moved);
       });
 
@@ -735,7 +787,10 @@ void main() {
         );
         await settle(tester);
 
-        expect(text('Sign in to $_moved'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+          findsOneWidget,
+        );
         expect(text('You chose to follow this server.'), findsOneWidget);
       });
     });
@@ -777,7 +832,7 @@ void main() {
         );
 
         expect(
-          text("Couldn't save $home on this iPhone. Try again."),
+          text("Couldn't save $shownHome on this iPhone. Try again."),
           findsOneWidget,
         );
         expect(find.textContaining('SENTINEL'), findsNothing);
@@ -813,7 +868,7 @@ void main() {
       final before = accountState();
       await breakServersFile(tester);
 
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(
         tester,
         done: () => find.textContaining("Couldn't save").evaluate().isNotEmpty,
@@ -821,7 +876,7 @@ void main() {
       await elapse(tester);
 
       expect(
-        text("Couldn't save $_moved on this iPhone. Try again."),
+        text("Couldn't save $_shownMoved on this iPhone. Try again."),
         findsOneWidget,
       );
       expect(retry(), findsOneWidget);
@@ -838,13 +893,19 @@ void main() {
 
       await repairServersFile(tester);
       await askAgain(tester);
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(
         tester,
-        done: () => text('Sign in to $_moved').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_moved))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
-      expect(text('Sign in to $_moved'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_moved))}'),
+        findsOneWidget,
+      );
       final saved = await savedServers(tester);
       expect(saved.map((s) => s.origin.toString()), contains(_moved));
     });
@@ -856,7 +917,7 @@ void main() {
         .length;
 
     Future<void> keep(WidgetTester tester) async {
-      await tester.tap(text('Keep $home'));
+      await tester.tap(text('Keep $shownHome'));
       await settle(
         tester,
         done: () => find.textContaining('Kept').evaluate().isNotEmpty,
@@ -864,10 +925,10 @@ void main() {
     }
 
     Future<void> useIt(WidgetTester tester) async {
-      await tester.tap(text('Use $_moved'));
+      await tester.tap(text('Use $_shownMoved'));
       await settle(
         tester,
-        done: () => find.textContaining('Use $_moved').evaluate().isEmpty,
+        done: () => find.textContaining('Use $_shownMoved').evaluate().isEmpty,
       );
       await elapse(tester);
     }
@@ -877,17 +938,17 @@ void main() {
         <String, (Future<void> Function(WidgetTester) reach, String says)>{};
     pages['unchecked'] = (
       (tester) async {},
-      "Couldn't check $home right now. Try again.",
+      "Couldn't check $shownHome right now. Try again.",
     );
 
     for (final entry in <String, (_Moved, String)>{
       'moved_not_a_stube_server': (
         _Moved.notStube,
-        "$_moved didn't answer like a Stube server, so nothing changed.",
+        "$_shownMoved didn't answer like a Stube server, so nothing changed.",
       ),
       'moved_unreachable': (
         _Moved.unavailable,
-        "Couldn't reach $_moved. Check your connection and try again.",
+        "Couldn't reach $_shownMoved. Check your connection and try again.",
       ),
     }.entries) {
       pages[entry.key] = (
@@ -904,7 +965,7 @@ void main() {
         await askAgain(tester);
         await keep(tester);
       },
-      'Kept $home. Try again to check it, or use a different address.',
+      'Kept $shownHome. Try again to check it, or use a different address.',
     );
 
     for (final entry in pages.entries) {
@@ -919,7 +980,7 @@ void main() {
           await tester.tap(retry());
           await settle(
             tester,
-            done: () => text('Use $_moved').evaluate().isNotEmpty,
+            done: () => text('Use $_shownMoved').evaluate().isNotEmpty,
           );
           expect(
             discoveries(),

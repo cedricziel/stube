@@ -8,19 +8,21 @@
 mod files_search;
 #[path = "common/inprocess.rs"]
 mod inprocess;
+#[path = "common/log.rs"]
+mod log;
 #[path = "common/net.rs"]
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
 use std::fmt::Write as _;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use files_search::{
     SCOPES, SENTENCE, files_tx, find, fixture, index_again, member_token, none, root_of, share,
     upload_pdf, wait_for_hit, wait_for_name_document,
 };
+use log::Log;
 use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 use stube_files::content_text;
@@ -644,22 +646,14 @@ async fn a_bill_with_the_longest_text_is_still_found() {
     f.stop().await;
 }
 
-#[derive(Clone, Default)]
-struct Log(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Log {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-/// The values of the test below, as they could be written somewhere.
-const SECRETS: [&str; 4] = ["Xylophonbau", "1987-05-19", "7712345", "77123.45"];
+/// The values of the test below, as they could be written somewhere. They are long enough that no
+/// random ID or folder name holds one by chance.
+const SECRETS: [&str; 4] = [
+    "Xylophonbau",
+    "1987-05-19",
+    "7712345678901",
+    "77123456789.01",
+];
 
 /// The tables of the core and of Files with a row that holds one of `values`, as text or bytes.
 async fn tables_holding(pool: &sqlx::PgPool, values: &[&str]) -> Vec<String> {
@@ -693,24 +687,31 @@ async fn tables_holding(pool: &sqlx::PgPool, values: &[&str]) -> Vec<String> {
     holding
 }
 
+/// The secrets stay in `tables` only. A change waits in `core.search_pending` until the search
+/// took it over, so this looks again for a while.
+async fn only_these_hold(pool: &sqlx::PgPool, tables: &[&str]) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let holding = tables_holding(pool, &SECRETS).await;
+        if holding == tables {
+            return;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{holding:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_log_and_events_hold_no_value() {
-    let log = Log::default();
-    let writer = log.clone();
-    // For every thread of the server. Other tests of this file may write to it too, so the
-    // values here are its own.
-    tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::DEBUG)
-        .with_writer(move || writer.clone())
-        .init();
+    let log = Log::start();
     let f = fixture().await;
     let (owner, _, id) = bill_in_a_folder(&f);
     let secret = json!({"supplier": "Xylophonbau", "document_date": "1987-05-19",
-                        "amount_minor": 7_712_345, "currency": "EUR"});
+                        "amount_minor": 7_712_345_678_901_i64, "currency": "EUR"});
     let saved = save(&f, &owner, id, &secret);
     wait_for_hit(&f, &owner, "Xylophonbau", id).await;
     let mut wrong = secret.clone();
-    wrong["currency"] = json!("QQZ");
+    wrong["currency"] = json!("QQZ-no-money");
     let etag = saved["etag"].as_str().unwrap();
     assert_eq!(put(&f, &owner, id, etag, &wrong).status, 400);
     assert_eq!(put(&f, &owner, id, "\"1\"", &secret).status, 412);
@@ -725,7 +726,7 @@ async fn the_log_and_events_hold_no_value() {
     // The answer to an assistant is kept for a retry too, but sealed.
     let pool = f.admin_pool().await;
     let own = ["core.search_documents", "m_files.paperwork"];
-    assert_eq!(tables_holding(&pool, &SECRETS).await, own);
+    only_these_hold(&pool, &own).await;
     // Over REST a request with a key keeps its answer readable until it expires. That is the
     // one other place, and it shows that this looks inside bytes.
     let headers = [
@@ -742,7 +743,7 @@ async fn the_log_and_events_hold_no_value() {
     );
     assert_eq!(kept.status, 200, "{}", kept.text);
     let with_answer = ["core.idempotency_keys", own[0], own[1]];
-    assert_eq!(tables_holding(&pool, &SECRETS).await, with_answer);
+    only_these_hold(&pool, &with_answer).await;
     let changed: String = sqlx::query_scalar(
         "SELECT envelope::text FROM core.events \
          WHERE type = 'dev.stube.files.file.updated' ORDER BY id DESC LIMIT 1",
@@ -753,12 +754,11 @@ async fn the_log_and_events_hold_no_value() {
     assert!(changed.contains("paperwork"), "{changed}");
     f.stop().await;
 
-    tracing::info!("the end");
-    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert!(text.contains("the end"));
-    let text = text.to_lowercase();
-    for value in ["xylophonbau", "1987-05-19", "7712345", "77123.45", "qqz"] {
-        let line = text.lines().find(|line| line.contains(value));
-        assert_eq!(line, None, "{value}");
-    }
+    log.holds_none_of(&[
+        "xylophonbau",
+        "1987-05-19",
+        "7712345678901",
+        "77123456789.01",
+        "qqz-no-money",
+    ]);
 }

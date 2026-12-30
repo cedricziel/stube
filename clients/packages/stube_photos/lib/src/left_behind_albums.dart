@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
+import 'texts/album_words.dart';
 
 /// Shared albums whose owner left the household, for a household owner to end.
 ///
@@ -74,7 +75,7 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
   String? _chosen;
   bool _asking = false;
   bool _busy = false;
-  String? _notice;
+  AlbumText? _notice;
   bool _failed = false;
 
   @override
@@ -130,7 +131,7 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
       if (!current()) return;
       _asking = false;
       _failed = false;
-      _notice = '“${album.title}” is deleted.';
+      _notice = (says) => says.deleted(album.title);
       widget.onDeleted(album.id);
       _focus(_back);
     } on Object catch (error) {
@@ -140,28 +141,19 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
         widget.onRetryAfter(delay);
       }
       _failed = true;
-      _notice = problem?.title ?? 'Could not delete the album. Try again.';
+      _notice = (says) => says.failure(problem, says.notDeleted);
       _focus(_cancel);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  String _leaver(PhotosLeftBehindAlbum album) =>
-      widget.names[album.leftBy] ?? 'Someone who left';
-
-  static String _audience(PhotosLeftBehindAlbum album) =>
-      switch (album.people) {
-        _ when album.everyoneInHousehold => 'Everyone in the household sees it',
-        1 => '1 person sees it',
-        final people => '${people ?? 0} people see it',
-      };
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     final inset = AlbumPage.inset(context);
+    final says = AlbumWords.of(context);
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.escape): _asking
@@ -172,8 +164,8 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
         fills: widget.fillsPage,
         bar: StubePageBar(
           primary: widget.fillsPage,
-          title: 'Albums left behind',
-          backLabel: 'Back to Albums',
+          title: says.leftBehind,
+          backLabel: says.backToAlbums,
           backFocus: _back,
           autofocusBack: true,
           onBack: widget.onBack,
@@ -189,8 +181,7 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
                   Padding(
                     padding: inset,
                     child: Text(
-                      'The people who shared these albums have left the household, '
-                      'so only a household owner can delete them.',
+                      says.leftBehindMeaning,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
@@ -202,18 +193,21 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
                     child: Semantics(
                       liveRegion: true,
                       child: _failed
-                          ? StubeMessageBlock.error(message: notice)
-                          : StubeMessageBlock.info(message: notice),
+                          ? StubeMessageBlock.error(message: notice(says))
+                          : StubeMessageBlock.info(message: notice(says)),
                     ),
                   ),
                 if (widget.albums.isEmpty)
-                  const StubeEmptyState(title: 'No albums left behind'),
+                  StubeEmptyState(title: says.noneLeftBehind),
                 for (final album in widget.albums) ...[
                   ListTile(
                     key: ValueKey(album.id),
                     leading: const Icon(Icons.photo_album_outlined),
                     title: Text(album.title),
-                    subtitle: Text('${_leaver(album)} · ${_audience(album)}'),
+                    subtitle: Text(
+                      '${says.person(widget.names, album.leftBy)} · '
+                      '${says.seenBy(album.people ?? 0, everyone: album.everyoneInHousehold)}',
+                    ),
                     trailing: _asking && _chosen == album.id
                         ? null
                         : TextButton(
@@ -222,13 +216,16 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
                                 ? null
                                 : () => _ask(album),
                             child: Text(
-                              'Delete',
-                              semanticsLabel: 'Delete: ${album.title}',
+                              says.delete,
+                              semanticsLabel: says.deleteOf(album.title),
                             ),
                           ),
                   ),
                   if (_asking && _chosen == album.id)
-                    Padding(padding: inset, child: _question(album, tokens)),
+                    Padding(
+                      padding: inset,
+                      child: _question(album, tokens, says),
+                    ),
                 ],
               ],
             ),
@@ -238,15 +235,16 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
     );
   }
 
-  Widget _question(PhotosLeftBehindAlbum album, StubeTokens tokens) => Column(
+  Widget _question(
+    PhotosLeftBehindAlbum album,
+    StubeTokens tokens,
+    AlbumWords says,
+  ) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(
-        'Delete “${album.title}”? The album ends for everyone who sees it. No '
-        'photo is deleted.',
-      ),
+      Text(says.deleteLeftBehind(album.title)),
       if (_busy)
-        const StubeLoading(label: 'Deleting the album')
+        StubeLoading(label: says.deletingLeftBehind)
       else
         Wrap(
           spacing: tokens.space2,
@@ -254,11 +252,11 @@ class _LeftBehindAlbumsState extends State<LeftBehindAlbums> {
             TextButton(
               focusNode: _cancel,
               onPressed: _keep,
-              child: const Text('Cancel'),
+              child: Text(says.cancel),
             ),
             TextButton(
               onPressed: widget.enabled ? () => unawaited(_end(album)) : null,
-              child: const Text('Delete album'),
+              child: Text(says.deleteAlbum),
             ),
           ],
         ),

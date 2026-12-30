@@ -10,12 +10,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/account_selection.dart' show writeSelectionFile;
 import 'package:photos/app_root.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 import 'support/consent_fixture.dart';
 
 const _second = 'https://second.example.org';
 const _notSaved = "Couldn't save your choice on this phone. Try again.";
+
+final _shownSecond = _second.replaceFirst('https://', '');
+
+final shownHome = home.replaceFirst('https://', '');
 
 void main() {
   late JsonWebKey key;
@@ -39,7 +44,9 @@ void main() {
     'Sign in': c.signInEnabled(tester),
     "Don't follow":
         tester
-            .widget<TextButton>(c.textButton("Don't follow $home"))
+            .widget<TextButton>(
+              c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+            )
             .onPressed !=
         null,
     'Use a different address':
@@ -160,14 +167,17 @@ void main() {
         expect(controls(tester).values, everyElement(isFalse), reason: 'held');
         for (final button in [
           c.signIn(),
-          c.textButton("Don't follow $home"),
+          c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
           c.textButton('Use a different address'),
           around(c.openDan()),
         ]) {
           await tester.tap(button, warnIfMissed: false);
         }
         await tester.pump();
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(c.browser.opened, hasLength(1));
         expect(c.selectionFile.readAsStringSync(), selection);
 
@@ -205,7 +215,7 @@ void main() {
 
       expect(backButton(tester).onPressed, isNull);
       expect(await pressBack(tester), isEmpty);
-      expect(c.text(home), findsOneWidget);
+      expect(c.text(shownAddress(Uri.parse(home))), findsOneWidget);
 
       await c.finish(tester, gate);
 
@@ -213,7 +223,10 @@ void main() {
       expect(c.signInEnabled(tester), isTrue);
       await tester.tap(find.byTooltip('Back'));
       await tester.pump();
-      expect(c.text('Sign in to $home'), findsOneWidget);
+      expect(
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
     });
   });
 
@@ -240,12 +253,18 @@ void main() {
         await c.followHomeWithDan(tester);
         if (restoreStep) await signCarlOut(tester);
         await c.pumpApp(tester);
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         final gate = await c.keeping(tester);
 
         expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
 
-        expect(c.text('Sign in to $home'), findsOneWidget);
+        expect(
+          c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(c.sessions.adopted, ['$home $subject']);
         // Both steps start from a selection file (`select`), and writes replace it atomically,
         // so polling its JSON never reads a partial file.
@@ -354,7 +373,7 @@ void main() {
           : null;
 
       expect(await pressBack(tester), isEmpty, reason: 'app is not closed');
-      expect(c.text(home), findsOneWidget);
+      expect(c.text(shownAddress(Uri.parse(home))), findsOneWidget);
       expect(c.sessions.adopted, ['$home $subject']);
 
       gate.complete();
@@ -395,7 +414,7 @@ void main() {
       c.server.discoveryGate!.complete();
       await settle(tester, done: () => c.text('Found').evaluate().isNotEmpty);
       await elapse(tester);
-      expect(c.text(home), findsOneWidget);
+      expect(c.text(shownAddress(Uri.parse(home))), findsOneWidget);
       expect(await pressBack(tester), hasLength(1), reason: 'held no longer');
     });
 
@@ -418,7 +437,9 @@ void main() {
       await c.pumpApp(tester, write: failingWrite(gate));
       final selection = c.selectionFile.readAsStringSync();
 
-      await tester.tap(c.textButton("Don't follow $home"));
+      await tester.tap(
+        c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+      );
       await tester.pump();
       expect(controls(tester).values, everyElement(isFalse), reason: 'saving');
       gate.complete();
@@ -434,8 +455,14 @@ void main() {
 
       await c.close(tester);
       await c.pumpApp(tester);
-      expect(c.text('Sign in to $home'), findsOneWidget);
-      expect(c.textButton("Don't follow $home"), findsOneWidget);
+      expect(
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
+      expect(
+        c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+        findsOneWidget,
+      );
       expect(c.selectionFile.readAsStringSync(), selection);
     });
   });
@@ -466,9 +493,12 @@ void main() {
       await tester.pump();
       expect(backButton(tester).onPressed, isNull, reason: 'while it saves');
       expect(await pressBack(tester), isEmpty);
-      expect(c.text('Sign in to $home'), findsNothing);
+      expect(
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsNothing,
+      );
 
-      final notice = "Couldn't save $_second on this phone. Try again.";
+      final notice = "Couldn't save $_shownSecond on this phone. Try again.";
       await settle(tester, done: () => c.text(notice).evaluate().isNotEmpty);
       await elapse(tester);
 
@@ -502,12 +532,15 @@ void main() {
       await tester.pump();
       expect(backButton(tester).onPressed, isNull, reason: 'while it saves');
       expect(await pressBack(tester), isEmpty);
-      expect(c.text('Sign in to $home'), findsNothing);
+      expect(
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsNothing,
+      );
 
       gate.complete();
       final notice =
-          "Added $_second. This phone couldn't forget that you were moving to "
-          '$home.';
+          "Added $_shownSecond. This phone couldn't forget that you were moving to "
+          '$shownHome.';
       await settle(tester, done: () => c.text(notice).evaluate().isNotEmpty);
       await elapse(tester);
 
@@ -521,7 +554,7 @@ void main() {
       await c.close(tester);
       await c.pumpApp(tester);
       expect(
-        c.text('Sign in to $home'),
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
         findsOneWidget,
         reason: 'still offered',
       );
@@ -544,13 +577,18 @@ void main() {
       await elapse(tester);
       await c.pumpApp(tester);
 
-      expect(c.text('Sign in to $home'), findsOneWidget);
+      expect(
+        c.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+        findsOneWidget,
+      );
       expect(c.textContaining('Open Dan'), findsOneWidget);
       expect(c.textContaining('Open Alex'), findsOneWidget);
       expect(find.byTooltip('Account'), findsNothing);
       expect(c.selectionFile.readAsStringSync(), selection);
 
-      await tester.tap(c.textButton("Don't follow $home"));
+      await tester.tap(
+        c.textButton("Don't follow ${shownAddress(Uri.parse(home))}"),
+      );
       for (var i = 0; i < 6 && !signedInAs('Dan'); i++) {
         await settle(tester, done: () => signedInAs('Dan'));
       }

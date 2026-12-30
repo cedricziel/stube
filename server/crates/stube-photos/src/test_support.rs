@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use stube_authz::engine::Engine;
 use stube_db::households::Households;
-use stube_db::migrate::{MigrationSource, migrate};
+use stube_db::migrate::{MigrateError, MigrationSource};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
 use stube_sdk::blobs::{
@@ -52,18 +52,25 @@ pub(crate) fn unchecked_validators() -> Validators {
 /// migrations applied.
 pub(crate) async fn migrated() -> TestDb {
     let test_db = TestDb::new().await.unwrap();
-    migrate(
-        test_db.db(),
-        &[
-            stube_db::core_migrations(),
-            stube_identity::migrations(),
-            stube_authz::migrations(),
-            MigrationSource::module(crate::MODULE_ID, crate::migrations::MIGRATIONS),
-        ],
-    )
-    .await
-    .unwrap();
+    migrate(test_db.db()).await.unwrap();
     test_db
+}
+
+/// Applies what Photos needs and its own migrations.
+pub(crate) async fn migrate(db: &Db) -> Result<(), MigrateError> {
+    migrate_to(db, crate::migrations::MIGRATIONS.len()).await
+}
+
+/// Like [`migrate`], with only the first `count` migrations of Photos.
+pub(crate) async fn migrate_to(db: &Db, count: usize) -> Result<(), MigrateError> {
+    let sources = [
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        stube_authz::migrations(),
+        MigrationSource::module(crate::MODULE_ID, &crate::migrations::MIGRATIONS[..count]),
+    ];
+    stube_db::migrate::migrate(db, &sources).await?;
+    Ok(())
 }
 
 /// A new household.

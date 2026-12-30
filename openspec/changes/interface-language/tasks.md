@@ -73,8 +73,10 @@ screen in German.
 - [x] 5.1b Start with `the_sheet_for_several_photos_is_in_german`. Translate the sheet that shares several photos, in Photos and Hub.
 - [x] 5.1c Start with `the_viewer_is_in_german`. Translate the photo viewer with its details, the video page, and the panel that saves or sends a copy. Beside the library's grid the viewer keeps the language of the grid, and "Add to album" stays in English until 5.1d.
 - [x] 5.1d Start with `the_library_is_in_german`, `an_empty_library_is_in_german` and `the_library_is_in_german_inside_hub`. Translate the Library in Photos and Hub: its list, filters, months, selection and why it shows no photos. The album picker and saving a ZIP stay in English until 5.1e and 5.1f.
-- [ ] 5.1e Translate the bar around the Library in Photos, the state of the backup in it, and saving photos as a ZIP.
-- [ ] 5.1f Translate the albums in Photos and Hub, with adding photos to one and sharing one.
+- [x] 5.1e Start with `the_bar_around_the_library_is_in_german` and `saving_a_zip_is_in_german`. Translate the bar around the Library in Photos, the state of the backup in it, the notices about the account, and saving photos as a ZIP. Saving a file is "speichern"; "sichern" stays for the backup of the phone. The albums inside the bar stay in English until 5.1f.
+- [x] 5.1f Start with `the_albums_are_in_german` and `adding_to_an_album_is_in_german`. Translate the list of albums in Photos and Hub: its order and search, making, changing and deleting an album, the albums of people who left, and adding photos to an album from the Library, the viewer or an album.
+- [ ] 5.1h Translate the page of one album in Photos and Hub, with leaving it, and the suggestions of the assistant.
+- [ ] 5.1i Translate sharing an album.
 - [ ] 5.1g Translate the search in Photos and Hub.
 - [x] 5.2a Start with `the_list_of_apps_is_in_german` and `a_page_that_cannot_open_says_so_in_german`. Translate the list of apps in Hub and the pages that show an app loading, failing or opening in the browser.
 - [x] 5.2b Start with `the_list_is_in_german` and `the_search_is_in_german`. Translate Hub's notifications, search and the page when the apps cannot be read, and the shared view of a problem. What a notification says comes from the server and stays in English.
@@ -96,6 +98,7 @@ screen in German.
 ## 8. Calendar, Contacts and Tasks in German
 
 - [ ] 8.1 Start with "opens the month in German" and "opens a person in German". Translate the web screens after the open changes there have merged.
+- [ ] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
 
 ## 9. Guides in German
 

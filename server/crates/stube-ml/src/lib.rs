@@ -16,6 +16,7 @@ pub mod memory;
 pub mod metrics;
 pub mod models;
 pub mod preprocess;
+mod session;
 pub mod state;
 
 /// The worker's version.

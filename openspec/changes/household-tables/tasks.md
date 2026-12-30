@@ -45,3 +45,5 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 ## 7. Prove the household workflow
 
 - [ ] 7.1 Fail `web_owner_hub_editor_inventory_round_trip` covering cross-client changes, REST and MCP reads and revoked access. Document the workflow and update stube-module guidance. Run focused server, Flutter and web tests, accessibility and visual review, make check-dart-visuals, make spec-check, make check, verify and applicable required CI checks.
+
+  `make check` is deferred pending a shared build slot; the latest CI is tracked in the proof PR.

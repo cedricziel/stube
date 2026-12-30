@@ -306,6 +306,8 @@ void main() {
         return _json([_shareWithSam]);
       }
       if (request.url.queryParameters['filter'] == 'shared') {
+        // With nothing shared the account page stays on the empty own albums.
+        if (screen == 'albums-empty') return _json([]);
         return _json([
           for (final (id, title) in const [
             ('33333333-3333-7333-8333-333333333333', 'Summer by the lake'),
@@ -512,7 +514,10 @@ void main() {
         );
         break;
       case 'connected-sign-in':
-        expect(find.text('Sign in to $home'), findsOneWidget);
+        expect(
+          find.text('Sign in to ${shownAddress(Uri.parse(home))}'),
+          findsOneWidget,
+        );
         expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
         break;
       case 'albums-tab':

@@ -92,7 +92,7 @@ void main() {
 
     expect(
       [for (final a in t.store.kept!.accounts) a.label],
-      ['Ada auf https://home.example', 'Bob on https://home.example'],
+      ['Ada auf home.example', 'Bob on home.example'],
     );
   });
 
@@ -148,7 +148,7 @@ void main() {
     expect(snapshot.active, ada);
     expect(snapshot.accounts.map((a) => a.scope), [ada, bob]);
     expect(snapshot.accounts.first.household, 'h1');
-    expect(snapshot.accounts.first.label, 'Ada on https://home.example');
+    expect(snapshot.accounts.first.label, 'Ada on home.example');
     expect(snapshot.accounts.first.signIn, shareSignInId('raw-sign-in-ada'));
     expect(snapshot.accounts[1].signIn, isNot(snapshot.accounts.first.signIn));
     expect(ShareSnapshotCodec.encode(snapshot), isNot(contains('raw-sign-in')));

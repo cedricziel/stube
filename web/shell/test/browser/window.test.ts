@@ -295,3 +295,36 @@ describe("window frame", () => {
     await expect.poll(() => windows.get(id)).toBeUndefined();
   });
 });
+
+describe("unfinished input in a window", () => {
+  const body = (): HTMLElement => {
+    const host = document.createElement("div");
+    frame().querySelector(".body")?.append(host);
+    const root = host.attachShadow({ mode: "open" });
+    root.innerHTML = `<input aria-label="Task"><input type="search" aria-label="Find"><dialog></dialog>`;
+    return host;
+  };
+  const type = (el: HTMLInputElement, value: string): void => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+  };
+
+  it("is what the person typed and has not cleared, or an open dialog", () => {
+    const { windows, id } = showDesktop();
+    const root = body().shadowRoot;
+    const [task, find] = root?.querySelectorAll("input") ?? [];
+    const dialog = root?.querySelector("dialog");
+    if (!task || !find || !dialog) throw new Error("no fields");
+    expect(windows.holdsInput(id)).toBe(false);
+    type(find, "cat");
+    expect(windows.holdsInput(id)).toBe(false);
+    type(task, "Milk");
+    expect(windows.holdsInput(id)).toBe(true);
+    type(task, "");
+    expect(windows.holdsInput(id)).toBe(false);
+    dialog.show();
+    expect(windows.holdsInput(id)).toBe(true);
+    dialog.close();
+    expect(windows.holdsInput(id)).toBe(false);
+  });
+});

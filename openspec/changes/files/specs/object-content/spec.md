@@ -146,6 +146,30 @@ The core SHALL tell a content source whether an authorized read is for a caller 
 - **WHEN** a job of Photos reads the same original
 - **THEN** the source learns that nobody waits for it
 
+### Requirement: Mounted files through other modules
+
+Files SHALL serve the content of a mounted file to a reader with an account that the core has authorized. It SHALL answer `urn:stube:problem:not-found` for a share link, for a job or event, and for a reader it does not know, and SHALL not touch the disk for them.
+
+#### Scenario: Person opens a mounted file in another module
+
+- **WHEN** another module reads a mounted file for a member who can view it
+- **THEN** the member gets the bytes that are on the disk now
+
+#### Scenario: Photo of a shared album
+
+- **WHEN** a member who cannot view the file in Files opens the original of a photo through an album shared with them
+- **THEN** they get the bytes, and get `urn:stube:problem:not-found` once the album is no longer shared with them
+
+#### Scenario: Link or job asks for a mounted file
+
+- **WHEN** another module reads the same file for the holder of a share link, or in a job
+- **THEN** the answer is `urn:stube:problem:not-found`, and nothing on the disk is opened
+
+#### Scenario: Member without access
+
+- **WHEN** another module reads the file for a member who cannot view it, or for a member of another household
+- **THEN** the answer is `urn:stube:problem:not-found`
+
 ### Requirement: Modules learn whether an object still exists
 
 `Content::presence(scope, objects)` SHALL answer for each object whether it is present, in the trash, gone or unknown. It SHALL answer `gone` only when the owning module says for certain that the object does not exist. It SHALL refuse a principal scope, and a module that does not subscribe to the type's events or does not declare the type, with `urn:stube:problem:forbidden`.

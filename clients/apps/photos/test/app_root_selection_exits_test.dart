@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -24,6 +25,9 @@ class _Scripted extends AccountSessions {
   @override
   Future<RestoreResult> restore(List<Server> servers) async => result;
 }
+
+final _shownSecond = _second.replaceFirst('https://', '');
+final shownHome = home.replaceFirst('https://', '');
 
 void main() {
   late Phone phone;
@@ -108,7 +112,14 @@ void main() {
   }
 
   Finder text(String value) => find.text(value);
-  Finder button(String label) => find.widgetWithText(TextButton, label);
+  // A label too wide for its line breaks at dots and is still read whole.
+  Finder button(String label) => find.ancestor(
+    of: find.byWidgetPredicate(
+      (widget) =>
+          widget is Text && (widget.semanticsLabel ?? widget.data) == label,
+    ),
+    matching: find.byType(TextButton),
+  );
 
   Future<void> tap(WidgetTester tester, Finder finder) async {
     await tester.tap(finder);
@@ -119,8 +130,8 @@ void main() {
     await elapse(tester);
   }
 
-  final openAlex = 'Open Alex on $home';
-  final openBea = 'Open Bea (already signed in on $_second)';
+  final openAlex = 'Open Alex on $shownHome';
+  final openBea = 'Open Bea (already signed in on $_shownSecond)';
 
   group('a selected account that is not live', () {
     testWidgets('offers_the_live_account_and_only_a_tap_opens_it', (
@@ -221,7 +232,10 @@ void main() {
 
       await pump(tester, result);
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(button(openBea), findsOneWidget);
       expect(
         button(openAlex),
@@ -275,7 +289,10 @@ void main() {
         ),
       );
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(button(openBea), findsOneWidget);
       expect(accountData(), data);
       expect(stored()['account'], dan.accountKey);
@@ -302,7 +319,7 @@ void main() {
 
       expect(button(openBea), findsOneWidget);
       expect(
-        button('Open Cy (already signed in on $_second)'),
+        button('Open Cy (already signed in on $_shownSecond)'),
         findsOneWidget,
         reason: 'the spelling of the server does not matter',
       );
@@ -326,7 +343,10 @@ void main() {
     await pump(tester, RestoreResult(sessions: [bea, cy]));
 
     expect(tester.takeException(), isNull);
-    for (final label in [openBea, 'Open Cy (already signed in on $_second)']) {
+    for (final label in [
+      openBea,
+      'Open Cy (already signed in on $_shownSecond)',
+    ]) {
       expect(tester.getSize(button(label)).height, greaterThanOrEqualTo(48));
     }
     expect(

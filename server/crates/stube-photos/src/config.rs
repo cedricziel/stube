@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Deserialize;
+use stube_ml_proto::catalog::ModelKey;
 use stube_sandbox::{executable, executable_file};
 use stube_sdk::ModuleError;
 
@@ -44,8 +45,9 @@ const ML_TIMEOUT: std::ops::RangeInclusive<Duration> =
 /// The fewest bytes of the photo worker's token; the worker refuses a shorter one too.
 const MIN_ML_TOKEN_BYTES: usize = 32;
 
-/// What `clip_model` may name: the model photos are read with, or none.
-const CLIP_MODELS: [&str; 2] = ["clip-xlmr-b32", "none"];
+/// What `clip_model` may name, with the catalog key of the model photos are read with.
+const CLIP_MODELS: [(&str, Option<&str>); 2] =
+    [("clip-xlmr-b32", Some("clip-xlmr-b32@1")), ("none", None)];
 
 /// The formats `extra_formats` may add (design D6).
 const EXTRA_FORMATS: [&str; 3] = ["avif", "webp", "jpeg"];
@@ -109,6 +111,13 @@ pub struct PhotosConfig {
 #[derive(Clone, PartialEq, Eq)]
 pub struct MlToken(String);
 
+impl MlToken {
+    /// The token itself, for the client that sends it.
+    pub(crate) fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
 impl std::fmt::Debug for MlToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("MlToken")
@@ -145,7 +154,7 @@ impl Default for PhotosConfig {
             ml_url: None,
             ml_token: None,
             ml_timeout: Duration::from_secs(60),
-            clip_model: CLIP_MODELS[0].to_owned(),
+            clip_model: CLIP_MODELS[0].0.to_owned(),
         }
     }
 }
@@ -256,18 +265,29 @@ impl PhotosConfig {
         self.validate_worker()
     }
 
+    /// The catalog key of the model photos are read with; `None` when they are not read.
+    pub(crate) fn clip_key(&self) -> Result<Option<ModelKey>, ModuleError> {
+        let known = CLIP_MODELS
+            .iter()
+            .find(|(name, _)| *name == self.clip_model);
+        let Some((_, key)) = known else {
+            let names = CLIP_MODELS.map(|(name, _)| name).join(", ");
+            return Err(ModuleError(format!(
+                "{PREFIX}.clip_model: must be one of {names}"
+            )));
+        };
+        key.map(str::parse)
+            .transpose()
+            .map_err(|error| ModuleError(format!("{PREFIX}.clip_model: {error}")))
+    }
+
     fn validate_worker(&self) -> Result<(), ModuleError> {
         check_range(
             "ml_timeout",
             ML_TIMEOUT.contains(&self.ml_timeout),
             ML_TIMEOUT_TEXT,
         )?;
-        if !CLIP_MODELS.contains(&self.clip_model.as_str()) {
-            return Err(ModuleError(format!(
-                "{PREFIX}.clip_model: must be one of {}",
-                CLIP_MODELS.join(", ")
-            )));
-        }
+        self.clip_key()?;
         let Some(url) = &self.ml_url else {
             return Ok(());
         };

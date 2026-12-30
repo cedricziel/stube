@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show shownAddress;
 
 import 'support/app_fixture.dart';
 
@@ -68,6 +69,8 @@ http.Client _network(
           headers: {'content-type': 'application/json'},
         );
 });
+
+final _shownSecond = _second.replaceFirst('https://', '');
 
 void main() {
   late Phone phone;
@@ -177,7 +180,7 @@ void main() {
         await until(tester, 'Found');
         await settle(tester, done: () => stored()['pendingServer'] == null);
 
-        expect(text(_third), findsOneWidget);
+        expect(text(shownAddress(Uri.parse(_third))), findsOneWidget);
         expect(stored(), {'account': null, 'pendingServer': null});
         final saved = await real(
           tester,
@@ -220,9 +223,15 @@ void main() {
         await tester.tap(back());
         await settle(
           tester,
-          done: () => text('Sign in to $_second').evaluate().isNotEmpty,
+          done: () =>
+              text('Sign in to ${shownAddress(Uri.parse(_second))}')
+                  .evaluate()
+                  .isNotEmpty,
         );
-        expect(text('Sign in to $_second'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+          findsOneWidget,
+        );
       });
     }
   });
@@ -247,7 +256,9 @@ void main() {
       await settle(
         tester,
         done: () =>
-            text('Sign in to $_second').evaluate().isNotEmpty ||
+            text('Sign in to ${shownAddress(Uri.parse(_second))}')
+                .evaluate()
+                .isNotEmpty ||
             find.bySemanticsLabel('Account, Alex').evaluate().isNotEmpty,
       );
       await tester.tap(button('Use a different address'));
@@ -275,14 +286,19 @@ void main() {
       await tester.tap(back());
       await settle(
         tester,
-        done: () => text('Sign in to $_second').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_second))}')
+                .evaluate()
+                .isNotEmpty,
       );
       expect(
         root().addressDraft,
         'https://typed.example',
         reason: 'going back is not a change of person',
       );
-      await tester.tap(button('Open Alex (already signed in on $_second)'));
+      await tester.tap(
+        button('Open Alex (already signed in on $_shownSecond)'),
+      );
       await elapse(tester);
 
       expect(find.bySemanticsLabel('Account, Alex'), findsOneWidget);
@@ -304,14 +320,17 @@ void main() {
       await tester.tap(back());
       await settle(
         tester,
-        done: () => text('Sign in to $_second').evaluate().isNotEmpty,
+        done: () =>
+            text('Sign in to ${shownAddress(Uri.parse(_second))}')
+                .evaluate()
+                .isNotEmpty,
       );
 
       final focused = FocusManager.instance.primaryFocus!.context!;
       expect(
         find.descendant(
           of: find.byElementPredicate((e) => e == focused),
-          matching: text('Sign in to $_second'),
+          matching: text('Sign in to ${shownAddress(Uri.parse(_second))}'),
         ),
         findsOneWidget,
         reason: 'the heading of the page the person returned to has focus',

@@ -778,6 +778,34 @@ void main() {
       expect(find.text('All photos and videos backed up'), findsNothing);
     });
 
+    pageTest('a waiting item deleted from the phone leaves the list', (
+      tester,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      final own = w.source.items;
+      w.source
+        ..items = [...own, newPhoto('broken')]
+        ..unreadable.add('broken');
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text('Waiting · 1'), 'the waiting item');
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pumpWidget(const SizedBox());
+
+      w.source.items = own;
+      await show(tester, backup);
+
+      await untilShown(
+        tester,
+        find.text('All photos and videos backed up'),
+        'the status without the deleted item',
+      );
+      expect(find.text('Waiting · 1'), findsNothing);
+      expect(backup.busy, isFalse, reason: 'no backup was needed for it');
+    });
+
     pageTest('access widened from a selection is counted', (tester) async {
       final all = w.source.items;
       w.source

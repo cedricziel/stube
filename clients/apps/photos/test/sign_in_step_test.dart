@@ -15,7 +15,7 @@ void main() {
           home: Scaffold(
             body: SignInStep(
               server: serverAt(home),
-              title: 'Sign in to $home',
+              title: 'Sign in to ${shownAddress(Uri.parse(home))}',
               onSignIn: onSignIn,
               onUseAnotherAddress: () {},
             ),

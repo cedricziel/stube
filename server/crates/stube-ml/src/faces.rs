@@ -60,16 +60,21 @@ pub struct InferenceSet {
 }
 
 impl InferenceSet {
-    /// Loads configured face models whose files passed startup verification.
+    /// Loads configured face models whose files passed startup verification, each session
+    /// with `threads` threads.
     #[must_use]
-    pub fn load(entries: &[&CatalogEntry], model_dir: &Path) -> (Self, Vec<(ModelKey, String)>) {
+    pub fn load(
+        entries: &[&CatalogEntry],
+        model_dir: &Path,
+        threads: usize,
+    ) -> (Self, Vec<(ModelKey, String)>) {
         let mut models = BTreeMap::new();
         let mut errors = Vec::new();
         for entry in entries {
             if entry.task != stube_ml_proto::catalog::Task::Face {
                 continue;
             }
-            if let Err(error) = Self::load_entry(&mut models, entry, model_dir) {
+            if let Err(error) = Self::load_entry(&mut models, entry, model_dir, threads) {
                 errors.push((entry.key.clone(), error));
             }
         }
@@ -81,8 +86,9 @@ impl InferenceSet {
         models: &mut BTreeMap<ModelKey, Model>,
         entry: &CatalogEntry,
         model_dir: &Path,
+        threads: usize,
     ) -> Result<(), String> {
-        let model = load_model(entry, model_dir)?;
+        let model = load_model(entry, model_dir, threads)?;
         models.insert(entry.key.clone(), model);
         Ok(())
     }
@@ -92,8 +98,9 @@ impl InferenceSet {
         &mut self,
         entry: &CatalogEntry,
         model_dir: &Path,
+        threads: usize,
     ) -> Result<(), String> {
-        Self::load_entry(&mut self.models, entry, model_dir)
+        Self::load_entry(&mut self.models, entry, model_dir, threads)
     }
 
     /// Whether this set currently holds `key`'s sessions.
@@ -211,19 +218,17 @@ struct Detection {
     score: f32,
 }
 
-fn load_model(entry: &CatalogEntry, model_dir: &Path) -> Result<Model, String> {
-    let detector = Session::builder()
-        .map_err(|error| error.to_string())?
-        .commit_from_file(ModelSet::model_file(model_dir, &entry.key, "detector.onnx"))
-        .map_err(|error| error.to_string())?;
-    let recognizer = Session::builder()
-        .map_err(|error| error.to_string())?
-        .commit_from_file(ModelSet::model_file(
-            model_dir,
-            &entry.key,
-            "recognizer.onnx",
-        ))
-        .map_err(|error| error.to_string())?;
+fn load_model(entry: &CatalogEntry, model_dir: &Path, threads: usize) -> Result<Model, String> {
+    let detector = crate::session::open(
+        ModelSet::model_file(model_dir, &entry.key, "detector.onnx"),
+        threads,
+    )
+    .map_err(|error| error.to_string())?;
+    let recognizer = crate::session::open(
+        ModelSet::model_file(model_dir, &entry.key, "recognizer.onnx"),
+        threads,
+    )
+    .map_err(|error| error.to_string())?;
     let detector_input = detector
         .inputs()
         .first()
@@ -786,7 +791,7 @@ mod tests {
             verified.state(&entry.key),
             stube_ml_proto::wire::ModelState::Ready
         );
-        let (inference, errors) = InferenceSet::load(&[entry], &model_dir);
+        let (inference, errors) = InferenceSet::load(&[entry], &model_dir, 1);
         assert!(errors.is_empty(), "{errors:?}");
         (inference, entry.key.clone())
     }

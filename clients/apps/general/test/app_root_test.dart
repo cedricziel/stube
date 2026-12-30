@@ -155,7 +155,7 @@ void main() {
 
     expect(find.text('Signed in as Alex'), findsOneWidget);
     expect(find.text('Home'), findsWidgets);
-    expect(find.text('https://home.example.org'), findsOneWidget);
+    expect(find.text('home.example.org'), findsOneWidget);
     expect(find.text('Sign in'), findsNothing, reason: 'no sign-in is asked');
   });
 
@@ -259,11 +259,11 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Sign in to https://home.example.org'),
+      waitFor: find.text('Sign in to home.example.org'),
       what: 'the sign-in page',
     );
 
-    expect(find.text('Sign in to https://home.example.org'), findsOneWidget);
+    expect(find.text('Sign in to home.example.org'), findsOneWidget);
     expect(find.text('Sign in again to continue.'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
     expect(phone.files(), before, reason: 'the record and folder are kept');
@@ -405,16 +405,14 @@ void main() {
     await choiceShown(tester, StubeLanguage.germanFormal);
 
     await askToSignOut(tester);
-    expect(find.text('Von https://home.example.org abmelden?'), findsOneWidget);
+    expect(find.text('Von home.example.org abmelden?'), findsOneWidget);
     expect(find.textContaining('Ihre Daten bleiben'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(FilledButton, 'Abmelden'));
     await settleOrFail(
       tester,
-      done: () => find
-          .text('Sign in to https://home.example.org')
-          .evaluate()
-          .isNotEmpty,
+      done: () =>
+          find.text('Sign in to home.example.org').evaluate().isNotEmpty,
       what: "the sign-in page in the phone's language",
     );
     expect(
@@ -479,7 +477,7 @@ void main() {
       what: 'the signed-in shell without an answer',
     );
     await askToSignOut(tester);
-    expect(find.text('Von https://home.example.org abmelden?'), findsOneWidget);
+    expect(find.text('Von home.example.org abmelden?'), findsOneWidget);
   });
 
   testWidgets('asks to sign in again in German', (tester) async {
@@ -492,7 +490,7 @@ void main() {
 
     await launch(
       tester,
-      waitFor: find.text('Bei https://home.example.org anmelden'),
+      waitFor: find.text('Bei home.example.org anmelden'),
       what: 'the German sign-in page',
     );
 

@@ -24,7 +24,11 @@ export interface DeepLinkEnv {
   readonly toasts: Toasts;
 }
 
-/** Opens what `href` points at; a module route that is already open is focused instead. */
+/**
+ * Opens what `href` points at. An app that is already open shows it: in the window at that route,
+ * else in its latest one, so a link adds no second window. A window with unfinished input keeps
+ * its route: the link gets a new window, or waits where the app may have only one.
+ */
 export async function openDeepLink(
   href: string,
   env: DeepLinkEnv,
@@ -67,8 +71,15 @@ export async function openDeepLink(
         : route,
     );
     const open = windows.entries().find((e) => e.route === own);
+    const latest = windows.desktop.windows.find((w) => w.app === module.id);
     if (open) windows.focus(open.id);
-    else windows.open(module, { route: own, newWindow: true });
+    else if (latest && !windows.holdsInput(latest.id)) {
+      windows.focus(latest.id);
+      windows.returnTo(latest.id, own);
+    } else if (latest && !module.bundle.windows.multi) {
+      windows.focus(latest.id);
+      toasts.show(texts().opening.finishFirst);
+    } else windows.open(module, { route: own });
   }
 }
 

@@ -46,6 +46,8 @@ UnavailableAccount _unavailable(
   String account = 'alex',
 ]) => UnavailableAccount(_record(origin, account), reason);
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
 
@@ -128,7 +130,10 @@ void main() {
           servers: [serverAt(home), serverAt(_second)],
         );
 
-        expect(text('Sign in to $_second'), findsOneWidget);
+        expect(
+          text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+          findsOneWidget,
+        );
         expect(text('You were signed out. Sign in again.'), findsOneWidget);
       },
     );
@@ -140,7 +145,10 @@ void main() {
         servers: [serverAt(home), serverAt(_second)],
       );
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a_sign_in_that_one_tap_fixes_beats_an_earlier_other_entry', (
@@ -157,7 +165,10 @@ void main() {
         servers: [serverAt(home), serverAt(_second)],
       );
 
-      expect(text('Sign in to $_second'), findsOneWidget);
+      expect(
+        text('Sign in to ${shownAddress(Uri.parse(_second))}'),
+        findsOneWidget,
+      );
       expect(
         text("Your last sign-in didn't finish. Sign in again."),
         findsOneWidget,
@@ -258,7 +269,7 @@ void main() {
             'saved_but_unchecked_says_so',
             UnavailableReason.serverNotConfigured,
             home,
-            "Couldn't check $home right now. Try again.",
+            "Couldn't check $shownHome right now. Try again.",
             '',
             'Try again',
           ),
@@ -274,7 +285,7 @@ void main() {
             'issuer_mismatch_offers_sign_in',
             UnavailableReason.issuerMismatch,
             home,
-            'Sign in to $home',
+            'Sign in to ${shownAddress(Uri.parse(home))}',
             setupChanged,
             'Sign in',
           ),
@@ -282,7 +293,7 @@ void main() {
             'endpoint_mismatch_offers_sign_in',
             UnavailableReason.endpointMismatch,
             home,
-            'Sign in to $home',
+            'Sign in to ${shownAddress(Uri.parse(home))}',
             setupChanged,
             'Sign in',
           ),
@@ -298,7 +309,7 @@ void main() {
             'pending_with_its_server_offers_sign_in',
             UnavailableReason.pendingAdopt,
             home,
-            'Sign in to $home',
+            'Sign in to ${shownAddress(Uri.parse(home))}',
             "Your last sign-in didn't finish. Sign in again.",
             'Sign in',
           ),

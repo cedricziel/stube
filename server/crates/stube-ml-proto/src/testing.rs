@@ -1,0 +1,264 @@
+//! A deterministic worker for tests (photo-intelligence design D17). It runs no model: a
+//! picture tagged with a concept and the text that names the concept get the same vector, and
+//! any two other inputs get vectors that have nothing to do with each other.
+
+use std::collections::BTreeMap;
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use axum::extract::{DefaultBodyLimit, Multipart, Request, State};
+use axum::http::{StatusCode, header};
+use axum::middleware::Next;
+use axum::response::{IntoResponse as _, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+
+use crate::catalog::CatalogEntry;
+use crate::wire::{
+    API_VERSION, FileDigest, Health, ImageEmbeddings, ImageError, ImageResult, Info, InfoModel,
+    Problem, Ready, TextEmbeddings, TextEmbeddingsRequest, WorkerProblem,
+};
+
+/// The token a [`FakeWorker`] asks for.
+pub const TOKEN: &str = "a-synthetic-token-for-the-fake-worker";
+
+const TAG: &[u8] = b"stube-test:concept=\"";
+
+/// `picture` that shows `concept`. The tag follows the picture, where decoders do not look.
+#[must_use]
+pub fn tagged(picture: &[u8], concept: &str) -> Vec<u8> {
+    [picture, TAG, concept.as_bytes(), b"\""].concat()
+}
+
+/// The vector of a picture or text that is about `concept`.
+#[must_use]
+pub fn concept_vector(concept: &str, dimension: usize) -> Vec<f32> {
+    vector(concept.to_lowercase().as_bytes(), dimension)
+}
+
+/// A worker on a free port of this computer, which ends when it is dropped.
+#[derive(Debug)]
+pub struct FakeWorker {
+    url: String,
+    shared: Arc<Shared>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+#[derive(Debug)]
+struct Shared {
+    model: CatalogEntry,
+    info: Mutex<Info>,
+    failure: Mutex<Option<WorkerProblem>>,
+    requests: Mutex<BTreeMap<String, usize>>,
+}
+
+impl FakeWorker {
+    /// Starts a worker that serves `model`.
+    ///
+    /// # Errors
+    ///
+    /// No port is free.
+    pub async fn start(model: &CatalogEntry) -> io::Result<Self> {
+        let files = model.files.iter().map(|file| FileDigest {
+            name: file.name.clone(),
+            sha256: file.sha256.clone(),
+        });
+        let shared = Arc::new(Shared {
+            info: Mutex::new(Info {
+                api_version: API_VERSION,
+                version: "test".to_owned(),
+                models: vec![InfoModel {
+                    key: model.key.clone(),
+                    files: files.collect(),
+                }],
+            }),
+            model: model.clone(),
+            failure: Mutex::default(),
+            requests: Mutex::default(),
+        });
+        let router = Router::new()
+            .route("/v1/info", get(info))
+            .route("/v1/image-embeddings", post(image_embeddings))
+            .route("/v1/text-embeddings", post(text_embeddings))
+            .route("/readyz", get(|| async { Json(Ready::new()) }))
+            .route("/healthz", get(|| async { Json(Health::live()) }))
+            .layer(DefaultBodyLimit::disable())
+            .layer(axum::middleware::from_fn_with_state(
+                Arc::clone(&shared),
+                admit,
+            ))
+            .with_state(Arc::clone(&shared));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        Ok(Self {
+            url,
+            shared,
+            server,
+        })
+    }
+
+    /// Its address.
+    #[must_use]
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Changes what `/v1/info` answers.
+    pub fn change_info(&self, change: impl FnOnce(&mut Info)) {
+        change(&mut lock(&self.shared.info));
+    }
+
+    /// Answers every request but `/healthz` with `problem`, or as usual again.
+    pub fn fail_with(&self, problem: Option<WorkerProblem>) {
+        *lock(&self.shared.failure) = problem;
+    }
+
+    /// How often `path` was asked for.
+    #[must_use]
+    pub fn requests(&self, path: &str) -> usize {
+        lock(&self.shared.requests).get(path).copied().unwrap_or(0)
+    }
+}
+
+impl Drop for FakeWorker {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Counts the request and checks its token, as the real worker does.
+async fn admit(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
+    let path = request.uri().path().to_owned();
+    let authorized = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        == Some(TOKEN);
+    *lock(&shared.requests).entry(path.clone()).or_default() += 1;
+    if path.starts_with("/v1/") && !authorized {
+        return refuse(WorkerProblem::Unauthenticated);
+    }
+    let failure = *lock(&shared.failure);
+    match failure {
+        Some(problem) if path != "/healthz" => refuse(problem),
+        _ => next.run(request).await,
+    }
+}
+
+fn refuse(problem: WorkerProblem) -> Response {
+    let status = match problem {
+        WorkerProblem::Unauthenticated => StatusCode::UNAUTHORIZED,
+        WorkerProblem::Validation => StatusCode::BAD_REQUEST,
+        WorkerProblem::ModelUnavailable => StatusCode::NOT_FOUND,
+        WorkerProblem::BatchTooLarge | WorkerProblem::PayloadTooLarge => {
+            StatusCode::PAYLOAD_TOO_LARGE
+        }
+        WorkerProblem::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        WorkerProblem::Overloaded
+        | WorkerProblem::MemoryLimit
+        | WorkerProblem::ModelsMissing
+        | WorkerProblem::ModelsLoading
+        | WorkerProblem::ChecksumMismatch => StatusCode::SERVICE_UNAVAILABLE,
+    };
+    let body = Problem {
+        type_uri: problem.type_uri(),
+        title: problem.slug().to_owned(),
+        status: status.as_u16(),
+        detail: None,
+        models: None,
+        max_batch: None,
+    };
+    (status, Json(body)).into_response()
+}
+
+async fn info(State(shared): State<Arc<Shared>>) -> Json<Info> {
+    Json(lock(&shared.info).clone())
+}
+
+async fn image_embeddings(State(shared): State<Arc<Shared>>, mut form: Multipart) -> Response {
+    let mut results = Vec::new();
+    let mut asked = None;
+    loop {
+        let field = match form.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(_) => return refuse(WorkerProblem::Validation),
+        };
+        let is_model = field.name() == Some("model");
+        let Ok(bytes) = field.bytes().await else {
+            return refuse(WorkerProblem::Validation);
+        };
+        if is_model {
+            asked = Some(String::from_utf8_lossy(&bytes).into_owned());
+        } else {
+            results.push(read(&bytes, shared.model.dimension));
+        }
+    }
+    if asked != Some(shared.model.key.to_string()) {
+        return refuse(WorkerProblem::ModelUnavailable);
+    }
+    let model = shared.model.key.clone();
+    Json(ImageEmbeddings { model, results }).into_response()
+}
+
+async fn text_embeddings(
+    State(shared): State<Arc<Shared>>,
+    Json(request): Json<TextEmbeddingsRequest>,
+) -> Response {
+    if request.model != shared.model.key {
+        return refuse(WorkerProblem::ModelUnavailable);
+    }
+    let dimension = shared.model.dimension;
+    let texts = request.texts.iter();
+    Json(TextEmbeddings {
+        model: request.model,
+        embeddings: texts.map(|text| concept_vector(text, dimension)).collect(),
+    })
+    .into_response()
+}
+
+fn read(picture: &[u8], dimension: usize) -> ImageResult {
+    let known: [&[u8]; 3] = [b"\xff\xd8\xff", b"\x89PNG", b"RIFF"];
+    if !known.iter().any(|magic| picture.starts_with(magic)) {
+        return ImageResult::Failed {
+            error: ImageError::Invalid,
+        };
+    }
+    let tag = picture.windows(TAG.len()).position(|part| part == TAG);
+    let concept = tag
+        .and_then(|at| picture.get(at + TAG.len()..))
+        .and_then(|rest| rest.split(|byte| *byte == b'"').next())
+        .map(String::from_utf8_lossy);
+    ImageResult::Embedding {
+        embedding: match concept {
+            Some(concept) => concept_vector(&concept, dimension),
+            None => vector(picture, dimension),
+        },
+    }
+}
+
+/// A unit vector that depends on every byte of `seed`: FNV-1a, then `SplitMix64` per value.
+fn vector(seed: &[u8], dimension: usize) -> Vec<f32> {
+    let mut state = seed.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let values: Vec<f32> = (0..dimension)
+        .map(|_| {
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut mixed = (state ^ (state >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            let [high, low, ..] = (mixed ^ (mixed >> 31)).to_be_bytes();
+            f32::from(u16::from_be_bytes([high, low])) / f32::from(u16::MAX) - 0.5
+        })
+        .collect();
+    let length = values.iter().map(|value| value * value).sum::<f32>().sqrt();
+    values.iter().map(|value| value / length).collect()
+}

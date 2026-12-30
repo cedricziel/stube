@@ -21,6 +21,8 @@ import 'support/search_tab.dart';
 const _cannotConfirm = "Can't check whether search is available";
 const _disabledReason = "Search isn't available on this server right now";
 
+final shownSecondOrigin = secondOrigin.replaceFirst('https://', '');
+
 void main() {
   late SignedInSearch app;
   late SearchNet net;
@@ -560,7 +562,7 @@ void main() {
         await app.accountSheetUnderSearch(tester);
         await tester.tap(
           find.byKey(
-            const ValueKey<String>('photos-account:Bea on $secondOrigin'),
+            ValueKey<String>('photos-account:Bea on $shownSecondOrigin'),
           ),
         );
         await settle(tester, done: () => app.shows('Bea'));
@@ -938,7 +940,7 @@ void main() {
         await app.accountSheetUnderSearch(tester);
         await tester.tap(
           find.byKey(
-            const ValueKey<String>('photos-account:Bea on $secondOrigin'),
+            ValueKey<String>('photos-account:Bea on $shownSecondOrigin'),
           ),
         );
         await settle(tester, done: () => app.shows('Bea'));

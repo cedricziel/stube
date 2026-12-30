@@ -4,7 +4,7 @@ Household members need a phone or computer to show an album or play music on the
 
 ## What Changes
 
-Add a read-only tvOS client using existing Photos and Music reads and RFC 6750 bearer tokens. Exclude editing, offline copies, transcoding, Files browsing and new pairing protocols.
+Add a read-only tvOS client using existing Photos and Music reads and RFC 6750 bearer tokens. Exclude editing, offline copies, transcoding, Files browsing and new server protocols.
 
 ## Capabilities
 
@@ -23,3 +23,7 @@ Client only. No core, module, REST or MCP changes.
 ## Internal distribution
 
 Household testers need a signed build to check focus and playback on Apple TV. Add a manual internal TestFlight upload on main, enforce Xcode 27 on Apple builds and track the Swift and Bundler dependencies with Dependabot. Keep public distribution off.
+
+## Phone sign-in (#2835)
+
+A household member should never type a long secret with the remote. Use the existing RFC 8628 device grant to open the authorized library after phone approval and reconnect after leaving the TV. No new endpoints or tools.

@@ -2145,24 +2145,22 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         current() &&
         _canAdd(selection) &&
         listEquals(ids, selection.photos.keys.toList());
-    return StubeUntranslated(
-      child: PhotosArchiveSave(
-        title: const EnglishLibraryWords().selected(ids.length),
-        assets: ids,
-        dialog: dialog,
-        isCurrent: accepted,
-        close: _closeSelection,
-        fills: true,
-        client: OwnerAlbumContentsClient(
-          session: session,
-          httpClient: widget
-              .createPreviewClient!(session: session, isCurrent: current)
-              .httpClient,
-          isCurrent: current,
-          onAuthenticationFailure: (_) async {
-            if (current()) _clearForSessionLoss();
-          },
-        ),
+    return PhotosArchiveSave(
+      title: _says.selected(ids.length),
+      assets: ids,
+      dialog: dialog,
+      isCurrent: accepted,
+      close: _closeSelection,
+      fills: true,
+      client: OwnerAlbumContentsClient(
+        session: session,
+        httpClient: widget
+            .createPreviewClient!(session: session, isCurrent: current)
+            .httpClient,
+        isCurrent: current,
+        onAuthenticationFailure: (_) async {
+          if (current()) _clearForSessionLoss();
+        },
       ),
     );
   }
@@ -2224,21 +2222,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         generation == _loadGeneration &&
         identical(owner, _loader) &&
         photos.every((p) => owner.containsAcceptedItem(p.month, p.item));
-    return StubeUntranslated(
-      child: OwnerAlbumsSection(
-        session: session,
-        addAssetIds: [for (final p in photos) p.item.id],
-        addsVideo: selection.hasVideo,
-        pickerBack: _pickerBack,
-        httpClient: factory(session: session, isCurrent: current).httpClient,
-        isSessionActive: (_) => current(),
-        onAuthenticationFailure: (_) async {
-          if (current()) _clearForSessionLoss();
-        },
-        retryDeadline: (_) => _albumDeadline,
-        onRetryAfter: (_, deadline) => _albumDeadline = deadline,
-        now: widget.now,
-      ),
+    return OwnerAlbumsSection(
+      session: session,
+      addAssetIds: [for (final p in photos) p.item.id],
+      addsVideo: selection.hasVideo,
+      pickerBack: _pickerBack,
+      httpClient: factory(session: session, isCurrent: current).httpClient,
+      isSessionActive: (_) => current(),
+      onAuthenticationFailure: (_) async {
+        if (current()) _clearForSessionLoss();
+      },
+      retryDeadline: (_) => _albumDeadline,
+      onRetryAfter: (_, deadline) => _albumDeadline = deadline,
+      now: widget.now,
     );
   }
 

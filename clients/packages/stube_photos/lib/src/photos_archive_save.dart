@@ -10,6 +10,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'album_page.dart';
 import 'archive_name.dart';
 import 'photos_selection_action.dart';
+import 'texts/archive_words.dart';
 import 'texts/library_words.dart';
 
 /// A panel that checks the active export again before publishing the file.
@@ -27,6 +28,9 @@ PhotosSelectionKind archiveKind(SaveDialog dialog) =>
 /// What saving is called on the English screens.
 String archiveAction(SaveDialog dialog) =>
     const EnglishLibraryWords().action(archiveKind(dialog));
+
+/// What the page says, worded when it is shown.
+typedef _Said = String Function(ArchiveWords says);
 
 /// Confirms an album or selection export before requesting any originals.
 class PhotosArchiveSave extends StatefulWidget {
@@ -73,8 +77,8 @@ class PhotosArchiveSave extends StatefulWidget {
 
 class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
   final _transfer = ThumbnailTransfer();
-  String? _progress;
-  String? _result;
+  _Said? _progress;
+  _Said? _result;
 
   bool get _active => mounted && !_transfer.isCancelled && widget.isCurrent();
 
@@ -86,25 +90,26 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
 
   Future<void> _save() async {
     if (!_active || _progress != null) return;
-    setState(() => _progress = 'Preparing ZIP…');
-    String message;
+    setState(() => _progress = (says) => says.preparing);
+    _Said message;
     try {
       message = await _stage(widget.dialog);
     } on Object {
-      message = 'Could not save the ZIP. Refresh Photos, check your connection and free space, then try again.';
+      message = (says) => says.failed;
     }
     if (_active) setState(() => _result = message);
   }
 
-  Future<String> _stage(SaveDialog dialog) async {
+  Future<_Said> _stage(SaveDialog dialog) async {
     final scratch = await dialog.createScratchDirectory();
     try {
-      if (!_active) return 'Save cancelled';
+      if (!_active) return (ArchiveWords says) => says.cancelled;
       void progress(int items, int bytes) {
         if (_active) {
           setState(
-            () => _progress =
-                'Downloading ${AlbumPage.count(items)} (about ${(bytes / 1000000).ceil()} MB)…',
+            () =>
+                _progress = (says) =>
+                    says.downloading(items, (bytes / 1000000).ceil()),
           );
         }
       }
@@ -121,7 +126,7 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
               transfer: _transfer,
               onPlan: progress,
             );
-      if (stream == null) return 'Nothing to save in this album.';
+      if (stream == null) return (ArchiveWords says) => says.nothing;
       final name = archiveFileName(
         widget.assets == null ? widget.title : null,
         DateTime.now(),
@@ -145,14 +150,12 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
           )) {
         throw const FormatException('Incomplete ZIP');
       }
-      if (!_active) return 'Save cancelled';
-      setState(() => _progress = 'Choose where to save $name.');
+      if (!_active) return (ArchiveWords says) => says.cancelled;
+      setState(() => _progress = (says) => says.chooseWhere(name));
       final saved = dialog is PhotosArchivePanel
           ? await dialog.save(sourcePath: file.path, isCurrent: () => _active)
           : await dialog.save(sourcePath: file.path);
-      return saved
-          ? 'ZIP saved. Look for _stube-skipped.txt inside to see if Photos skipped any items.'
-          : 'Save cancelled';
+      return (ArchiveWords says) => saved ? says.saved : says.cancelled;
     } finally {
       try {
         await scratch.delete(recursive: true);
@@ -164,9 +167,7 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
 
   @override
   Widget build(BuildContext context) {
-    final subject = widget.assets == null
-        ? 'the entire album'
-        : 'the ${widget.assets!.length} selected items';
+    final says = ArchiveWords.of(context);
     final ready = _progress == null;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return AlbumPage(
@@ -175,8 +176,8 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
         primary: widget.fills,
         title: widget.title,
         backLabel: widget.assets == null
-            ? 'Back to album'
-            : 'Back to selection',
+            ? says.backToAlbum
+            : says.backToSelection,
         onBack: widget.close,
         actions: const [],
       ),
@@ -188,15 +189,14 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                archiveAction(widget.dialog),
+                LibraryWords.of(context).action(archiveKind(widget.dialog)),
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               Semantics(
                 liveRegion: true,
                 child: Text(
-                  _result ??
-                      _progress ??
-                      'Save $subject as a ZIP. Originals may include location data. The ZIP includes a note if any items are skipped.',
+                  (_result ?? _progress)?.call(says) ??
+                      says.question(widget.assets?.length),
                 ),
               ),
               Wrap(
@@ -205,12 +205,12 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
                   TextButton(
                     autofocus: true,
                     onPressed: widget.close,
-                    child: Text(_result == null ? 'Cancel' : 'Done'),
+                    child: Text(_result == null ? says.cancel : says.done),
                   ),
                   if (ready)
                     FilledButton(
                       onPressed: () => unawaited(_save()),
-                      child: const Text('Prepare ZIP'),
+                      child: Text(says.prepare),
                     ),
                 ],
               ),

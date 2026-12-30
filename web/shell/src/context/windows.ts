@@ -55,6 +55,7 @@ interface Listeners {
   readonly route: Set<() => void>;
   readonly state: Set<() => void>;
   readonly guards: Set<Guard>;
+  readonly holders: Set<() => boolean>;
 }
 
 /** A size of the manifest: width and height, or nothing when either is missing. */
@@ -215,6 +216,7 @@ export class Windows {
         route: new Set(),
         state: new Set(),
         guards: new Set(),
+        holders: new Set(),
       });
     } else if (opts.route !== undefined) {
       this.#setRoute(result.id, route);
@@ -250,6 +252,7 @@ export class Windows {
         route: new Set(),
         state: new Set(),
         guards: new Set(),
+        holders: new Set(),
       });
     }
     const { area } = this.#desktop;
@@ -483,7 +486,7 @@ export class Windows {
     this.#emit();
   }
 
-  /** Moves a window back to a module-qualified route it had, such as `/files/folder/x`. */
+  /** Shows a module-qualified route in a window, such as one it had or one a link names. */
   returnTo(id: string, route: string): void {
     const entry = this.#entries.get(id);
     if (entry) this.#setRoute(id, ownRoute(entry.module.id, route));
@@ -499,6 +502,15 @@ export class Windows {
 
   guard(id: string, cb: Guard): Unsubscribe {
     return this.#listen(id, "guards", cb);
+  }
+
+  /** Lets `cb` say that the window holds input that another route would drop. */
+  holder(id: string, cb: () => boolean): Unsubscribe {
+    return this.#listen(id, "holders", cb);
+  }
+
+  holdsInput(id: string): boolean {
+    return [...(this.#listeners.get(id)?.holders ?? [])].some((cb) => cb());
   }
 
   /** Runs `cb` after every change, for rendering. */

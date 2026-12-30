@@ -17,7 +17,7 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
 use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::conditional::{ETag, IfMatch, IfNoneMatch, IfNoneMatchFailed};
-use stube_sdk::content::Presence;
+use stube_sdk::content::{ContentMeta, ContentRead, ContentReader, Presence};
 use stube_sdk::db::sqlx;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder};
 use stube_sdk::openapi::openapi::{Response as ApiResponse, Schema};
@@ -349,9 +349,9 @@ pub(crate) async fn bounded_content(
     Ok((media_type, bytes, tag))
 }
 
-/// Managed files for other modules. A mounted file is `not-found`: the core asks in the same
-/// way for a person and for a job, and jobs would read a whole disk after its scan (files
-/// design D14).
+/// The files for other modules. A mounted one is read for someone with an account only. A
+/// share link reaches no original on a disk, and jobs would read a whole disk after its scan
+/// (files design D29).
 pub(crate) struct FileContent;
 
 impl stube_sdk::ContentSource for FileContent {
@@ -365,32 +365,20 @@ impl stube_sdk::ContentSource for FileContent {
         scope: &'a TxScope,
         id: &'a GlobalId,
         range: ByteRange,
-    ) -> stube_sdk::BoxFuture<'a, Result<stube_sdk::ContentRead, Problem>> {
-        Box::pin(async move {
-            let mut tx = ctx.begin(scope).await?;
-            let node = live_node(&mut tx, id.uuid()).await?;
-            tx.rollback().await?;
-            let hash = node
-                .hash()
-                .filter(|_| node.kind == Kind::File && node.origin == "managed")
-                .ok_or_else(not_found)?;
+    ) -> stube_sdk::BoxFuture<'a, Result<ContentRead, Problem>> {
+        Box::pin(content(ctx, scope, id, range, false))
+    }
 
-            let read = ctx
-                .blobs()
-                .map_err(|error| Problem::internal(&error))?
-                .read(scope, id, &hash, range)
-                .await
-                .map_err(Problem::from)?;
-            let etag = format!("\"c{}-{hash:.16}\"", node.content_version);
-            let meta = stube_sdk::ContentMeta::new(
-                read.meta.size,
-                node.media_type,
-                etag,
-                node.content_modified_at,
-            )
-            .with_hash(hash);
-            Ok(stube_sdk::ContentRead::new(meta, read.range, read.body))
-        })
+    fn open_for<'a>(
+        &'a self,
+        ctx: &'a ModuleCtx,
+        scope: &'a TxScope,
+        id: &'a GlobalId,
+        range: ByteRange,
+        reader: ContentReader,
+    ) -> stube_sdk::BoxFuture<'a, Result<ContentRead, Problem>> {
+        let mounted = reader == ContentReader::Account;
+        Box::pin(content(ctx, scope, id, range, mounted))
     }
 
     /// From the rows alone, so a mount that is offline changes no answer.
@@ -427,6 +415,54 @@ impl stube_sdk::ContentSource for FileContent {
                 .collect())
         })
     }
+}
+
+/// The bytes of file `id` in `range`; a mounted one is `not-found` unless `mounted`.
+async fn content(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    id: &GlobalId,
+    range: ByteRange,
+    mounted: bool,
+) -> Result<ContentRead, Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let node = live_node(&mut tx, id.uuid()).await?;
+    tx.rollback().await?;
+    if node.kind != Kind::File {
+        return Err(not_found());
+    }
+    if node.origin != "managed" {
+        if !mounted {
+            return Err(not_found());
+        }
+        let opened = external::open(ctx, scope, id.uuid()).await?;
+        let etag = opened.tag().header_value();
+        let etag = etag.to_str().map_err(|error| Problem::internal(&error))?;
+        let meta = ContentMeta::new(
+            opened.size(),
+            node.media_type,
+            etag.to_owned(),
+            opened.modified_at(),
+        );
+        let (range, body) = opened.read(range).await?;
+        return Ok(ContentRead::new(meta, range, body));
+    }
+    let hash = node.hash().ok_or_else(not_found)?;
+    let read = ctx
+        .blobs()
+        .map_err(|error| Problem::internal(&error))?
+        .read(scope, id, &hash, range)
+        .await
+        .map_err(Problem::from)?;
+    let etag = format!("\"c{}-{hash:.16}\"", node.content_version);
+    let meta = ContentMeta::new(
+        read.meta.size,
+        node.media_type,
+        etag,
+        node.content_modified_at,
+    )
+    .with_hash(hash);
+    Ok(ContentRead::new(meta, read.range, read.body))
 }
 
 /// The live file `id`: its content and media type, or `None` when the core keeps no

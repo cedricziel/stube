@@ -10,56 +10,64 @@ struct StubeTV: App {
             Group {
                 if let api = connection.api {
                     TabView {
-                        Library(api: api, listing: .albums, title: "Photos and videos")
-                            .tabItem { Label("Photos and videos", systemImage: "photo.on.rectangle") }
-                        Library(api: api, listing: .tracks, title: "Music")
-                            .tabItem { Label("Music", systemImage: "music.note") }
-                        Button("Disconnect") { connection.disconnect() }
+                        if connection.scopes.contains("photos:read") {
+                            Library(api: api, listing: .albums, title: "Photos and videos")
+                                .tabItem { Label("Photos and videos", systemImage: "photo.on.rectangle") }
+                        }
+                        if connection.scopes.contains("music:read") {
+                            Library(api: api, listing: .tracks, title: "Music")
+                                .tabItem { Label("Music", systemImage: "music.note") }
+                        }
+                        Button("Sign out") { Task { await connection.signOut() } }
+                            .disabled(connection.busy)
                             .tabItem { Label("Account", systemImage: "person.circle") }
                     }
                 } else {
-                    Connect()
+                    Connect(connection: connection)
                 }
             }
             .environment(connection)
             .opacity(phase == .active ? 1 : 0)
-            .onChange(of: phase) { _, value in
-                if value == .background { connection.disconnect() }
+            .onChange(of: phase, initial: true) { _, value in
+                if value == .background { connection.suspend() }
+                if value == .active {
+                    Task { await connection.resume() }
+                }
             }
         }
     }
 }
 
 struct Connect: View {
-    @Environment(Connection.self) private var connection
-    @Environment(\.scenePhase) private var phase
-    @State private var server = ""
-    @State private var token = ""
-
+    @Bindable var connection: Connection
     var body: some View {
-        VStack {
-            Text("Stube").font(.largeTitle)
-            Text(
-                "In Stube Settings, open App passwords and tokens. Create a read-only access token for Photos and Music."
-            )
-            .multilineTextAlignment(.center).padding()
-            TextField("https://your-server", text: $server)
-                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-            SecureField("Access token", text: $token)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-            if let message = connection.message { Text(message).foregroundStyle(.red) }
-            Button("Connect") {
-                do {
-                    connection.message = nil
-                    connection.api = try Media(server: server, token: token)
-                    token = ""
-                } catch {
-                    connection.message = "Enter an HTTPS server address and a Stube access token."
+        VStack(spacing: 48) {
+            if let code = connection.code {
+                PhoneCode(code: code)
+                Button("Cancel") { connection.cancel() }.onExitCommand { connection.cancel() }
+            } else {
+                Text("Stube").font(.largeTitle)
+                if !connection.remembered {
+                    TextField("https://your-server", text: $connection.server)
+                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .disabled(connection.busy).frame(maxWidth: 920)
                 }
-            }.disabled(server.isEmpty || token.isEmpty)
+                if let message = connection.message { Text(message) }
+                if connection.busy {
+                    ProgressView()
+                } else {
+                    Button(connection.remembered ? "Try again" : "Sign in with your phone") {
+                        Task { await connection.connect() }
+                    }.disabled(connection.server.isEmpty)
+                    if connection.remembered {
+                        Button("Sign out") { Task { await connection.signOut() } }
+                    }
+                }
+            }
         }
-        .frame(maxWidth: 920)
-        .onChange(of: phase) { _, value in if value == .background { token = "" } }
+        .onChange(of: connection.code?.userCode) { _, code in
+            if code != nil { UserDefaults.standard.set(connection.server, forKey: "server") }
+        }
     }
 }
 
