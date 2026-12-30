@@ -244,7 +244,7 @@
     {#if apps.length > 0}
       <Button onclick={startCreate}>{t.appPasswords.create}</Button>
     {:else}
-      <p class="type-meta">{t.appPasswords.notNeeded}</p>
+      <p class="type-body muted">{t.appPasswords.notNeeded}</p>
     {/if}
   </div>
 {/snippet}
@@ -258,7 +258,7 @@
     <h3 id="app-passwords-heading" class="type-heading">
       {t.appPasswords.title}
     </h3>
-    <p class="type-meta muted">
+    <p class="type-body muted">
       {t.appPasswords.intro}
     </p>
   {/if}
@@ -328,7 +328,7 @@
       {/each}
     </ul>
     {#if shown.length === 0}
-      <p class="type-meta">{words.empty}</p>
+      <p class="type-body muted">{words.empty}</p>
     {/if}
     {#if !phone}{@render creation()}{/if}
   </Loaded>

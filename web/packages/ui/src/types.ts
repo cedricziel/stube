@@ -9,8 +9,11 @@ export type { IconName } from "@stube/tokens/icons";
 export type ControlSize = "sm" | "md" | "lg";
 
 export interface ButtonProps extends HTMLButtonAttributes {
-  /** `primary` for the one main action of a view; `danger` for destructive ones. */
-  variant?: "primary" | "secondary" | "quiet" | "danger";
+  /**
+   * `primary` for the one main action of a view; `danger` for destructive ones.
+   * `danger-outline` offers one without shouting; the question that follows uses `danger`.
+   */
+  variant?: "primary" | "secondary" | "quiet" | "danger" | "danger-outline";
   size?: ControlSize;
   /** Shows progress and ignores activation while an action runs; the button keeps focus. */
   loading?: boolean;

@@ -122,7 +122,7 @@
 </script>
 
 <h3 class="type-heading">{t.joinRules.title}</h3>
-<p class="type-meta muted">
+<p class="type-body muted">
   {t.joinRules.intro}
 </p>
 <Loaded {load}>
@@ -155,11 +155,11 @@
     {/each}
   </ul>
   {#if rules.length === 0}
-    <p class="type-meta">{t.joinRules.none}</p>
+    <p class="type-body muted">{t.joinRules.none}</p>
   {/if}
 
   {#if providers.length === 0}
-    <p class="type-meta">
+    <p class="type-body muted">
       {t.joinRules.noProvider}
     </p>
   {:else}

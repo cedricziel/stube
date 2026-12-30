@@ -90,7 +90,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 
 | Component     | Use it for                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`; `loading` sets `aria-busy` and blocks clicks.         |
+| `Button`      | Actions. Variants `primary`, `secondary`, `quiet`, `danger`, `danger-outline`; `loading` sets `aria-busy` and blocks clicks.         |
 | `Initial`     | A person's initial in a round tile beside their name. Decoration only; the name carries the meaning.              |
 | `IconButton`  | Icon-only actions. `label` is required and becomes the accessible name and the tooltip; `tip` is for a tooltip that says more or less than the label. `caption` names it under the icon on a touch bar; `label` must contain it. |
 | `Icon`        | A decorative icon from the registry (`aria-hidden`); put meaning in the surrounding text.                          |
@@ -133,7 +133,7 @@ A test checks that every custom property named in this section, the component ta
 - Glow: `--glow`, `--on-glow`, `--glow-soft`, `--glow-ink` are reserved for the dock, the mini player, now-playing and unread indicators; the ESLint rule `stube/glow-allow-list` rejects them elsewhere.
 - Swatches: `--swatch-teal`, `-blue`, `-purple`, `-pink`, `-red`, `-orange`, `-green` and `-grey`, each with a `-soft` ground for ink text (for example `--swatch-teal-soft`). They are the colours that a person picks for something of their own, such as a calendar. They carry no meaning, so the name stands beside them.
 - Overlays: `--scrim` behind modal dialogs; `--shadow-rest`, `--shadow-overlay` and `--shadow-window` for depth; `--layer-menu` and `--layer-modal` for stacking.
-- Type: the `type-*` classes (`type-title`, `type-body-strong`, `type-meta`, …) from `typography.css`, which the shell links and every module host copies, or inside components `font: var(--type-body)` with `letter-spacing: var(--type-body-tracking)` (also `-label`, `-meta`, `-heading`, `-title`, `-display`, `-code`, and `-body-touch` in compact mode).
+- Type: the `type-*` classes (`type-title`, `type-body-strong`, `type-meta`, …) from `typography.css`, which the shell links and every module host copies, or inside components `font: var(--type-body)` with `letter-spacing: var(--type-body-tracking)` (also `-label`, `-meta`, `-heading`, `-title`, `-display`, `-code`, and `-body-touch` in compact mode). A whole sentence that explains a card, a choice or an empty state is `type-body` in `--ink-muted`; `type-meta` is for the details of a row (address, date, path, status), group names in the side list and a hint directly under an input.
 - Spacing and shape: `--space-1` to `--space-6`, `--space-8`, `--space-10`, `--space-12`, `--space-16`, `--radius-xs` to `--radius-xl` and `--radius-full`, `--control-sm`, `--control-md`, `--control-lg`, `--icon-sm`, `--icon-md`, `--icon-lg`, `--target-min`, `--touch-target`.
 - Motion: `--duration-fast` (hover, toggles), `--duration-base` (menus, popovers), `--duration-slow` (windows), with `--easing-standard`, `--easing-enter` and `--easing-exit`.
 - State: `--focus-ring` for every focus indicator, `--opacity-disabled` for disabled controls.
