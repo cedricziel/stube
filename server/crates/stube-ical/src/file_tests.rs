@@ -324,6 +324,8 @@ fn a_long_zone_is_not_read_again_for_every_line() {
         let started = Instant::now();
         let file = open(&source).unwrap();
         let took = started.elapsed();
+        // A clock, because comparing or copying a long text follows no rule and takes no steps.
+        // This takes a second or two, and minutes when it goes wrong.
         assert!(took < Duration::from_secs(10), "{shape}: {took:?}");
         assert_eq!(file.left_out().len(), left_out, "{shape}");
         let reasons = reasons(&file);
