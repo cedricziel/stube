@@ -379,8 +379,7 @@ async fn original_path(
     let Some(path) = chain.visible(tx, view).await? else {
         return Ok("…/".to_owned());
     };
-    let mut names: Vec<&str> = path.nodes().iter().map(|node| node.name.as_str()).collect();
-    names.reverse();
+    let names: Vec<&str> = path.nodes().iter().map(|node| node.name.as_str()).collect();
     let prefix = if path.is_cut() { "…/" } else { "" };
     Ok(format!("{prefix}{}/", names.join("/")))
 }

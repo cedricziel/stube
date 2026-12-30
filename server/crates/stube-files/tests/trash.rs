@@ -226,6 +226,152 @@ async fn trash_listing_filters_by_view() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn trash_listing_shows_original_path_from_the_root() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let file = {
+        let mut tx = begin(db.db(), h).await;
+        let outer = linked_folder(&mut tx, &alice, space, root, "Outer").await;
+        let inner = linked_folder(&mut tx, &alice, space, outer, "Inner").await;
+        let leaf = linked_folder(&mut tx, &alice, space, inner, "Leaf").await;
+        let file = linked_file(&mut tx, &alice, space, leaf, "deep.txt").await;
+        tx.commit().await.unwrap();
+        file
+    };
+    let app = app(&db, ctx, alice, "test");
+    let (status, _) = call(
+        app.clone(),
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{file}"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = call(
+        app,
+        Method::GET,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "test",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{body}");
+    assert_eq!(items[0]["id"], file_gid(file));
+    assert_eq!(items[0]["original_path"], "Home/Outer/Inner/Leaf/");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn trash_listing_cuts_original_path_at_invisible_folders() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root, outer, file) = {
+        let mut tx = begin(db.db(), h).await;
+        let (space, root) = new_space(&mut tx).await;
+        grant(
+            &mut tx,
+            &alice,
+            vec![
+                (
+                    ObjectRef::new("files/folder", root),
+                    "editor",
+                    account_of(&alice),
+                ),
+                (
+                    ObjectRef::new("files/folder", root),
+                    "viewer",
+                    account_of(&bob),
+                ),
+            ],
+        )
+        .await;
+        let outer = linked_folder(&mut tx, &alice, space, root, "Outer").await;
+        let inner = linked_folder(&mut tx, &alice, space, outer, "Inner").await;
+        let leaf = linked_folder(&mut tx, &alice, space, inner, "Leaf").await;
+        let file = linked_file(&mut tx, &alice, space, leaf, "deep.txt").await;
+        grant(
+            &mut tx,
+            &alice,
+            vec![(
+                ObjectRef::new("files/folder", inner),
+                "viewer",
+                account_of(&bob),
+            )],
+        )
+        .await;
+        tx.commit().await.unwrap();
+        (space, root, outer, file)
+    };
+    let alice_app = app(&db, ctx.clone(), alice.clone(), "alice");
+    let (status, _) = call(
+        alice_app,
+        Method::DELETE,
+        &format!("/api/files/v1/nodes/{file}"),
+        "alice",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Remove Outer's structural parent tuple; Bob still sees Inner directly and root
+    // directly, but not Outer between them.
+    {
+        use stube_sdk::authz::{SubjectRef, TupleKey};
+        let mut tx = begin(db.db(), h).await;
+        common::engine()
+            .write(
+                &mut tx,
+                &alice,
+                &[],
+                &[TupleKey::new(
+                    ObjectRef::new("files/folder", outer),
+                    "parent",
+                    SubjectRef::new("files/folder", root),
+                )],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let bob_app = app(&db, ctx, bob, "bob");
+
+    let (status, body) = call(
+        bob_app,
+        Method::GET,
+        &format!("/api/files/v1/spaces/{space}/trash"),
+        "bob",
+        None,
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{body}");
+    assert_eq!(items[0]["id"], file_gid(file));
+    assert_eq!(items[0]["original_path"], "…/Inner/Leaf/");
+    assert!(
+        !items[0]["original_path"]
+            .as_str()
+            .unwrap()
+            .contains("Outer"),
+        "{body}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn restore_returns_to_original_folder() {
     let db = migrated().await;
     let h = household(db.db(), "A").await;
