@@ -281,3 +281,92 @@ test("coming back keeps the albums and the place until the answer", async () => 
   expect(tiles(el)).toBe(0);
   await ui.findByText("Not found");
 });
+
+/** Scrolls to the 100th of 150 and opens it; answers where the list stood. */
+async function openFar({ el, ui }: ReturnType<typeof open>, name: string) {
+  const view = el.querySelector(".view");
+  if (!view) throw new Error("no view");
+  await vi.waitFor(() => {
+    view.scrollTo(0, 1e6);
+    expect(ui.queryByText(name)).not.toBeNull();
+  }, 5000);
+  const row = ui.getByText(name);
+  row.scrollIntoView({ block: "center" });
+  const top = view.scrollTop;
+  expect(top).toBeGreaterThan(1000);
+  await userEvent.click(row);
+  await ui.findByRole("heading", { name });
+  return { view, top };
+}
+
+test.each([
+  ["albums", "Album 100"],
+  ["artists", "Artist 100"],
+  ["tracks", "Track 100"],
+])("back to the %s keeps the place", async (list, name) => {
+  const kind = list.slice(0, -1);
+  const one = (n: number) => {
+    const label = name.replace("100", String(n));
+    return { id: id(kind, n), title: label, name: label, artwork: null };
+  };
+  const path = "GET /api/music/v1/" + list;
+  const api: Api = { [path + "/" + id(kind, 100)]: one(100) };
+  let gone = false;
+  const answer = (search: string, from: number, count: number) => {
+    const end = from + count;
+    api[path + search] = () =>
+      gone
+        ? refused(403)
+        : Response.json({
+            items: Array.from({ length: count }, (_, n) => one(from + n + 1)),
+            next_cursor: end < 150 ? String(end) : null,
+          });
+  };
+  answer("", 0, 50);
+  answer("?cursor=50", 50, 50);
+  answer("?cursor=100", 100, 50);
+  answer("?limit=200", 0, 150);
+  const app = open("/" + list, api);
+  const { ctx, el, ui } = app;
+  await ui.findByText(name.replace("100", "1"));
+  const { view, top } = await openFar(app, name);
+
+  ctx.navigate("/" + list);
+  await vi.waitFor(() => {
+    expect(view.scrollTop).toBe(top);
+  });
+  expect(document.activeElement).toBe(ui.getByText(name).closest("button"));
+  // The server is asked again, and its answer moves nothing.
+  await vi.waitFor(() => {
+    expect(ctx.calls.api.at(-1)).toBe(path + "?limit=200");
+  });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(view.scrollTop).toBe(top);
+
+  // What the server refuses meanwhile does not stay.
+  await userEvent.click(ui.getByText(name));
+  await ui.findByRole("heading", { name });
+  gone = true;
+  ctx.navigate("/" + list);
+  await ui.findByText("Not found");
+  expect(el.querySelector("[data-item]")).toBeNull();
+});
+
+test("another search for tracks starts at the top", async () => {
+  const many = Array.from({ length: 60 }, (_, n) => ({
+    id: id("track", n + 1),
+    title: `Track ${String(n + 1)}`,
+  }));
+  const { ctx, el, ui } = open("/tracks", {
+    "GET /api/music/v1/tracks": { items: many },
+    "GET /api/music/v1/tracks?q=x": { items: many },
+  });
+  await ui.findByText("Track 60");
+  el.querySelector(".view")?.scrollTo(0, 1500);
+  ctx.navigate("/tracks?q=x");
+  await vi.waitFor(() => {
+    expect(ctx.calls.api).toContain("GET /api/music/v1/tracks?q=x");
+  });
+  await ui.findByText("Track 60");
+  expect(el.querySelector(".view")?.scrollTop).toBe(0);
+});
