@@ -97,7 +97,7 @@ If someone saved another change while you were deciding, choose **Refresh histor
 
 Open **Trash** in Files on the web or in Hub, select one item and choose **Restore** below the list. The item returns to its original folder, or to the space's main folder when that folder is gone; a taken name is kept with a number such as `report (1).pdf` instead of overwriting, and the restored item follows the destination folder's existing access. Files checks whether you may restore the item, says so when you can’t, and offers **Try again** if that check fails.
 
-<img src="images/general-modules/trash-restore.png" alt="Files web Trash at a 390px synthetic touch viewport with mobile-restore.txt selected and the Restore toolbar visible (real widgets, synthetic data; not native Hub)" width="390">
+<img src="images/general-modules/trash-restore.png" alt="Trash in Files on a phone with one file selected and Restore below the list." width="390">
 
 Choose the **Files** tab. Hub signs the page in for you, shows "Opening Files…" and then your household's files. Files uses Hub's colors, shows its messages as Hub notices and opens links to other sites in your browser. Opening a file from a folder shows it in Files, and Back returns to that folder. The Back button goes to the folder you came from before it leaves Hub, and switching to another tab keeps your place in Files.
 
@@ -152,7 +152,7 @@ Stopping a folder doesn't sign the Mac out. To end its sign-in, use **Settings �
 
 #### Capture the Trash restore picture
 
-Use a disposable local server and a synthetic owner, with no real data or credentials in the image. From the repository root, build and start one with `make web && cargo build -p stube`, then `STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- "$SHELL"` (needs Docker; the shell gets `STUBE_LIVE` with the loopback address and synthetic session). In headless Chromium at a 390 × 844 viewport with `hasTouch: true`, sign in with that synthetic owner, keep the Day state via **Settings → Appearance → Theme → Light** (or a light color-scheme preference), open **Trash** in Files web, trash one synthetic file and select it. Save the viewport screenshot with the **Restore** toolbar visible as `docs/images/general-modules/trash-restore.png`, with no CSS overrides.
+Use a disposable local server and a synthetic owner, with no real data, credentials or pixel edits. From the repository root, build and start one with `make web && cargo build -p stube`, then `STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- "$SHELL"` (needs Docker; the shell gets `STUBE_LIVE` with the loopback address and synthetic session). Create these synthetic household items and **trash them before opening Trash**: a Home file `Household budget.txt`, a Home folder `Old letters`, a Home file `Shopping list.txt`, and a folder `School trip` inside a live Home folder `Projects`. In headless Chromium at a 390 × 844 viewport with `hasTouch: true`, sign in as the synthetic owner and keep the Day state via **Settings → Appearance → Theme → Light** (or a light color-scheme preference). Open **Trash** in Files web, select `Household budget.txt`, and save the viewport with the **Restore** toolbar visible as `docs/images/general-modules/trash-restore.png`. This is the real Files web UI with synthetic data at a simulated touch viewport, not native Hub; use no CSS overrides.
 
 #### Render the pictures again
 
