@@ -39,11 +39,12 @@ Future<Uint8List> readGuestFile(File file) async {
   final bytes = Uint8List(length);
   var read = 0;
   await for (final chunk in file.openRead(0, length + 1)) {
-    // It grew while it was read.
-    if (read + chunk.length > length) throw GuestFailure.refused;
+    // It changed while it was read.
+    if (read + chunk.length > length) throw FileSystemException();
     bytes.setRange(read, read += chunk.length, chunk);
   }
-  return Uint8List.sublistView(bytes, 0, read);
+  if (read != length) throw FileSystemException();
+  return bytes;
 }
 
 /// One guest visit, independent of Hub's registry, browser and member client.

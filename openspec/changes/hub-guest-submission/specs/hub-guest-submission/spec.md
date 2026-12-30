@@ -17,6 +17,11 @@ Hub SHALL use only guest credentials in memory, never log or persist the link or
 - **THEN** Hub shows a receipt only on HTTP 204 as on the web
 - **AND** after a lost reply a retry sends identical bytes and Idempotency-Key
 
+#### Scenario: Changed file
+- **WHEN** the chosen file shrinks or grows while Hub reads it
+- **THEN** Hub shows the read error without uploading
+- **AND** the guest can choose a file again
+
 #### Scenario: Cancel
 - **WHEN** the guest cancels picking or leaves before sending
 - **THEN** Hub sends no file
