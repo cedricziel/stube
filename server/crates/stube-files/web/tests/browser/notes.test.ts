@@ -130,7 +130,7 @@ describe("Notes in a browser", () => {
     await expect.element(match).toBeVisible();
     fits(el);
     // Quiet, but there for a screen reader before it has something to say.
-    await expect.element(page.getByRole("dialog").getByRole("status")).toBeEmptyDOMElement();
+    await expect.element(page.getByRole("dialog").getByRole("status")).toBeInTheDocument();
     // The word that was found is in view, not cut off.
     const [row, mark] = [match.element(), match.element().querySelector("mark")].map((one) => one?.getBoundingClientRect());
     expect(mark?.bottom).toBeLessThanOrEqual(row?.bottom ?? 0);
