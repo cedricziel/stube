@@ -719,41 +719,56 @@ void main() {
     expect(find.text('Stale App'), findsNothing);
   });
 
-  testWidgets('hub_failed_switch_reloads_the_retained_household_apps', (
-    tester,
-  ) async {
-    client.onApps = (_, _) async => _apps([_appEntry('Home Inventory')]);
-    await open(tester);
-    expect(find.text('Home Inventory'), findsOneWidget);
-    expect(server.modulesRequests(), 1);
-    expect(client.calls, [homeId]);
+  for (final (refusal, refusalNotice) in [
+    (
+      (status: 503, error: 'temporarily_unavailable'),
+      "Couldn't switch to Cabin",
+    ),
+    ((status: 400, error: 'invalid_target'), 'no longer a member of Cabin'),
+    ((status: 400, error: 'login_required'), 'Cabin needs you to sign in'),
+  ]) {
+    testWidgets(
+      'hub_failed_switch_reloads_the_retained_household_apps_${refusal.error}',
+      (tester) async {
+        client.onApps = (_, _) async => _apps([_appEntry('Home Inventory')]);
+        await open(tester);
+        expect(find.text('Home Inventory'), findsOneWidget);
+        expect(server.modulesRequests(), 1);
+        expect(client.calls, [homeId]);
 
-    server.exchangeRefusal = (status: 503, error: 'temporarily_unavailable');
-    await tester.tap(find.byTooltip('Switch household'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Cabin').last);
-    await settle(
-      tester,
-      done: () =>
-          find.textContaining("Couldn't switch to Cabin").evaluate().isNotEmpty,
-    );
-    await waitUntil(
-      tester,
-      () =>
-          server.modulesRequests() >= 2 &&
-          client.calls.length >= 2 &&
-          find.text('Home Inventory').evaluate().isNotEmpty,
-    );
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
-    await tester.pump();
+        server.exchangeRefusal = refusal;
+        await tester.tap(find.byTooltip('Switch household'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cabin').last);
+        await settle(
+          tester,
+          done: () => find.textContaining(refusalNotice).evaluate().isNotEmpty,
+        );
+        await waitUntil(
+          tester,
+          () =>
+              server.modulesRequests() >= 2 &&
+              client.calls.length >= 2 &&
+              find.text('Home Inventory').evaluate().isNotEmpty,
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
 
-    expect(server.modulesRequests(), 2);
-    expect(client.calls, [homeId, homeId]);
-    expect(find.text('Home Inventory'), findsOneWidget);
-    expect(inBar('Files'), findsOneWidget);
-  });
+        expect(server.modulesRequests(), 2);
+        expect(
+          server.requests
+              .where((request) => request.path.endsWith('/modules'))
+              .map((request) => request.household),
+          [homeId, homeId],
+        );
+        expect(client.calls, [homeId, homeId]);
+        expect(find.text('Home Inventory'), findsOneWidget);
+        expect(inBar('Files'), findsOneWidget);
+      },
+    );
+  }
 
   testWidgets('hub_private_launch_browser_failure_then_ordinary_tables_root', (
     tester,
