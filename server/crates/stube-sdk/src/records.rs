@@ -207,6 +207,22 @@ pub struct Query {
 /// A page of matching rows.
 pub type Page = crate::Page<Row>;
 
+/// The host-resolved global references a comparison reads.
+///
+/// All four IDs belong to the bound module. The collection is user-managed,
+/// the row is live in that collection and both fields are distinct decimals.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ComparisonSource {
+    /// Global ID of the collection.
+    pub collection: crate::GlobalId,
+    /// Global ID of the live row in that collection.
+    pub row: crate::GlobalId,
+    /// Global ID of the stock decimal field.
+    pub stock: crate::GlobalId,
+    /// Global ID of the minimum decimal field.
+    pub minimum: crate::GlobalId,
+}
+
 /// A single authorized inventory snapshot. Drop it to cancel a download.
 pub trait Snapshot: Send {
     /// Complete UTF-8 schema.json with format version, collection and ordered fields.
