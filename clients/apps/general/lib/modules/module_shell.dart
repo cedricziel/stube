@@ -1014,15 +1014,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         _isCurrentHousehold(home);
     route = MaterialPageRoute<void>(
       builder: (context) => lifetime != null
-          ? CheckedCopyPage(
-              lifetime: lifetime,
-              source: DesktopFolder.forSession(
-                session,
-                httpClient: widget.httpClient,
-                isCurrent: copying,
-                onAuthenticationFailure: _endSession,
+          ? StubeTranslated(
+              child: CheckedCopyPage(
+                lifetime: lifetime,
+                source: DesktopFolder.forSession(
+                  session,
+                  httpClient: widget.httpClient,
+                  isCurrent: copying,
+                  onAuthenticationFailure: _endSession,
+                ),
+                active: copying,
               ),
-              active: copying,
             )
           : offline && home != null
           ? MacFolderPage(
@@ -1772,9 +1774,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       isCurrent: current,
     );
     final route = MaterialPageRoute<void>(
-      builder: (context) => ShareReviewPage(
-        review: review,
-        serverHost: widget.session.server.origin.host,
+      builder: (context) => StubeTranslated(
+        child: ShareReviewPage(
+          review: review,
+          serverHost: widget.session.server.origin.host,
+        ),
       ),
     );
     _share = review;

@@ -10,6 +10,7 @@ import 'package:general/sharing/hosted_uploads_host.dart';
 import 'package:general/sharing/share_review.dart';
 import 'package:general/sharing/shared_files.dart';
 import 'package:general/sharing/shared_uploads_host.dart';
+import 'package:general/texts/transfers_texts.dart';
 import 'package:stube_module/stube_module.dart'
     show ModuleHostRegistry, UploadsHandoff;
 
@@ -224,7 +225,10 @@ void main() {
 
         expect(r.step, ShareReviewStep.stopped);
         expect(r.canSend, isFalse, reason: 'the copy is gone: share it again');
-        expect(r.message, contains('Share the file again'));
+        expect(
+          r.message(const EnglishTransfersTexts()),
+          contains('Share the file again'),
+        );
         expect(
           host.received,
           hasLength(1),

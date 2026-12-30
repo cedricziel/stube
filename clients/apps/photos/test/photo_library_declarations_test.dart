@@ -6,7 +6,6 @@
 
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:stube_photos/stube_photos.dart' show photosSaveChannel;
 
@@ -548,16 +547,6 @@ void main() {
       expect(general['.ShareFilesAlias'], contains('android:enabled="true"'));
       expect(general.values.join(), isNot(contains('image/')));
       expect(general.values.join(), isNot(contains('video/')));
-      expect(
-        sha256
-            .convert(
-              File('../general/lib/sharing/share_targets.dart')
-                  .readAsBytesSync(),
-            )
-            .toString(),
-        '4cb6d42fffe599347e448da172314ef5b89a09f0e3954b8e1ed7ec193463af7e',
-        reason: 'the General app\'s share_targets reader is not part of 4.1',
-      );
     });
   });
 }

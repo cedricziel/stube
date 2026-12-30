@@ -50,7 +50,7 @@ typedef UploadFile = Future<UploadResult> Function({
   Future<void>? cancel,
 });
 
-/// What stopped a share, for [shareProblemMessage].
+/// What stopped a share; `TransfersTexts.shareProblem` words it.
 enum ShareProblem {
   /// A quota is used up: see [ShareUploadStopped.scope].
   quota,
@@ -104,9 +104,6 @@ final class ShareUploadStopped extends ShareUploadResult {
 
   /// `account`, `household` or `instance` for a quota, else null.
   final String? scope;
-
-  /// The words the person reads.
-  String get message => shareProblemMessage(problem, scope: scope);
 }
 
 /// The person (or the app) cancelled; nothing is left behind.
@@ -114,31 +111,6 @@ final class ShareUploadCancelled extends ShareUploadResult {
   /// The cancelled outcome.
   const ShareUploadCancelled();
 }
-
-/// The words for [problem]. A quota names its level; nothing here comes from the server's text.
-String shareProblemMessage(ShareProblem problem, {String? scope}) =>
-    switch (problem) {
-      ShareProblem.quota => switch (scope) {
-        'account' =>
-          'Your storage is full. Delete files for good or ask a household '
-              'admin for more space.',
-        // Deleting frees a household's space only once the server cleans up.
-        'household' =>
-          "This household's storage is full. Ask a household admin for more "
-              'space.',
-        'instance' =>
-          'The server is out of space. Ask whoever runs it to make room.',
-        _ => 'There is no space left for this upload. Ask a household admin.',
-      },
-      ShareProblem.forbidden => "You can't upload files to this household.",
-      ShareProblem.tooLarge => 'That file is larger than this server accepts.',
-      ShareProblem.signIn => 'Your sign-in ended. Sign in again.',
-      ShareProblem.offline =>
-        "Couldn't reach the server. Check your connection and try again.",
-      ShareProblem.unreadable => "Couldn't read a shared file. Share it again.",
-      ShareProblem.notSupported => 'Only PDF files can be shared to Hub.',
-      ShareProblem.failed => "Couldn't upload the file. Try again.",
-    };
 
 /// The signature a file of each type starts with. A type not listed here is refused.
 const _signatures = <String, List<int>>{

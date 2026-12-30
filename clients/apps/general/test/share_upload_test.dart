@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/sharing/share_upload.dart';
 import 'package:general/sharing/shared_uploads_host.dart';
+import 'package:general/texts/transfers_texts.dart';
 import 'package:stube_core/hashing.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart';
@@ -150,7 +151,6 @@ void main() {
     final stopped = result as ShareUploadStopped;
     expect(stopped.problem, ShareProblem.quota);
     expect(stopped.scope, 'household');
-    expect(stopped.message, contains('household'));
     expect(stopped.retryable, isFalse);
     expect(rig.copiesLeft, 1, reason: 'the share stays for a retry');
     await share.close();
@@ -158,8 +158,10 @@ void main() {
   });
 
   test('a_quota_says_what_is_full_and_whom_to_ask', () {
-    String words(String? scope) =>
-        shareProblemMessage(ShareProblem.quota, scope: scope);
+    String words(String? scope) => const EnglishTransfersTexts().shareProblem(
+      ShareProblem.quota,
+      scope: scope,
+    );
 
     expect(
       words('account'),
@@ -351,6 +353,5 @@ void main() {
 
     expect(result.problem, ShareProblem.failed);
     expect(result.retryable, isTrue);
-    expect(result.message, isNot(contains('boom')));
   });
 }

@@ -14,6 +14,8 @@ import 'package:general/sharing/share_review.dart';
 import 'package:general/sharing/share_upload.dart';
 import 'package:general/sharing/shared_files.dart';
 import 'package:general/sharing/shared_uploads_host.dart';
+import 'package:general/texts/transfers_texts.dart';
+import 'package:general/texts/transfers_texts_de.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
@@ -23,7 +25,10 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/german_screen.dart';
 import 'support/household_server.dart';
+
+const english = EnglishTransfersTexts();
 
 List<int> pdf(String body) => utf8.encode('%PDF-1.7\n$body');
 
@@ -214,7 +219,7 @@ void main() {
       await r.load();
 
       expect(r.step, ShareReviewStep.noTarget);
-      expect(r.message, 'No module accepts this type.');
+      expect(r.message(english), 'No module accepts this type.');
       expect(r.canSend, isFalse);
       await r.send();
       expect(uploads, 0);
@@ -285,7 +290,7 @@ void main() {
       await r.send();
 
       expect(r.step, ShareReviewStep.stopped);
-      expect(r.message, contains('household'));
+      expect(r.message(english), contains('household'));
       expect(
         r.canSend,
         isTrue,
@@ -305,7 +310,7 @@ void main() {
 
         await r.send();
         expect(r.step, ShareReviewStep.stopped);
-        expect(r.message, contains('Files'));
+        expect(r.message(english), contains('Files'));
         host.accepting = true;
         await r.send();
 
@@ -406,7 +411,11 @@ void main() {
           : done(blake3, size);
     }
 
-    Future<void> open(WidgetTester tester) async {
+    Future<void> open(
+      WidgetTester tester, {
+      StubeLanguage language = StubeLanguage.english,
+      double scale = 1,
+    }) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -423,6 +432,15 @@ void main() {
             sharedFiles: inbox,
             sharedUploads: host,
             shareUpload: upload,
+          ),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: StubeLanguageScope(
+              language: language,
+              chosen: language,
+              child: child!,
+            ),
           ),
         ),
       );
@@ -555,6 +573,70 @@ void main() {
 
       expect(host.received.single.moduleId, 'notes');
       expect(host.received.single.path, '/attach');
+    });
+
+    for (final (language, scale) in [
+      (StubeLanguage.german, 1.0),
+      (StubeLanguage.germanFormal, 2.0),
+    ]) {
+      testWidgets('the_review_is_in_${language.name}', (tester) async {
+        final formal = language == StubeLanguage.germanFormal;
+        server.extraManifestModules.add({
+          'id': 'notes',
+          'version': '0.1.0',
+          'authorized': true,
+          'surface': {
+            'nav': {
+              'name': 'Notes',
+              'icon': 'file-text',
+              'names': {'de': 'Notizen'},
+            },
+            'routes': ['/notes', '/notes/attach'],
+            'open_with': <Object>[],
+            'share_targets': [
+              {'mime': 'application/pdf', 'route': '/notes/attach'},
+            ],
+          },
+          'bundle': {'contract': '^1'},
+        });
+        host.accepting = false;
+        await open(tester, language: language, scale: scale);
+        await share(tester, shows: 'Mit Stube teilen');
+
+        expect(
+          find.text('Diese Datei an „Flat“ auf home.example.org senden?'),
+          findsOneWidget,
+        );
+        expect(find.text('Senden an'), findsOneWidget);
+        expectGerman(tester, formal: formal);
+
+        await tester.ensureVisible(find.text('Notizen'));
+        await tester.tap(find.text('Notizen'));
+        await tester.pumpAndSettle();
+        await tester.tap(button('Senden'));
+        await settleOrFail(
+          tester,
+          done: () =>
+              find.textContaining('„Notizen“ konnte').evaluate().isNotEmpty,
+          what: 'the refusal in German',
+        );
+        await tester.pumpAndSettle();
+        expectGerman(tester, formal: formal);
+      });
+    }
+
+    test('every_upload_problem_has_german_words', () {
+      const informal = GermanTransfersTexts();
+      const polite = GermanTransfersTexts(formal: true);
+      for (final problem in ShareProblem.values) {
+        for (final scope in [null, 'account', 'household', 'instance']) {
+          expectGermanText(informal.shareProblem(problem, scope: scope));
+          expectGermanText(
+            polite.shareProblem(problem, scope: scope),
+            formal: true,
+          );
+        }
+      }
     });
 
     testWidgets('quota_exceeded_shows_scope_and_stays', (tester) async {

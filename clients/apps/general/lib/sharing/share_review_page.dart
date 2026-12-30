@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/hub_texts.dart';
 import 'share_review.dart';
 
 /// What the person checks before a shared PDF is sent: the household and server it goes to, the
@@ -56,6 +57,8 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
 
   @override
   Widget build(BuildContext context) {
+    final says = HubTexts.of(context).transfers;
+    final language = StubeLanguageScope.tagOf(context);
     final review = widget.review;
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
@@ -65,7 +68,7 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
       ShareReviewStep.noTarget ||
       ShareReviewStep.notSupported ||
       ShareReviewStep.unavailable ||
-      ShareReviewStep.stopped => review.message,
+      ShareReviewStep.stopped => review.message(says, language: language),
       _ => null,
     };
     return PopScope(
@@ -74,7 +77,7 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
         if (didPop) unawaited(review.cancel());
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Share to Stube')),
+        appBar: AppBar(title: Text(says.shareTitle)),
         body: step == ShareReviewStep.loading
             ? const StubeLoading()
             : StubeActionPage(
@@ -83,8 +86,11 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                   children: <Widget>[
                     if (review.files.isNotEmpty) ...<Widget>[
                       Text(
-                        'Send ${review.files.length == 1 ? 'this file' : '${review.files.length} files'} '
-                        'to ${review.householdName} on ${widget.serverHost}?',
+                        says.shareQuestion(
+                          review.files.length,
+                          review.householdName,
+                          widget.serverHost,
+                        ),
                         style: text.bodyLarge,
                       ),
                       SizedBox(height: tokens.space4),
@@ -97,7 +103,7 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                     ],
                     if (review.targets.length > 1) ...<Widget>[
                       SizedBox(height: tokens.space4),
-                      Text('Send to', style: text.titleSmall),
+                      Text(says.shareTo, style: text.titleSmall),
                       for (final target in review.targets)
                         Semantics(
                           inMutuallyExclusiveGroup: true,
@@ -107,12 +113,9 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                             leading: StubeIcon(
                               target.icon ?? StubeIcon.fallback,
                             ),
-                            title: Text(target.name),
+                            title: Text(target.nameFor(language)),
                             trailing: review.selected == target
-                                ? const StubeIcon(
-                                    'check',
-                                    semanticLabel: 'Chosen',
-                                  )
+                                ? StubeIcon('check', semanticLabel: says.chosen)
                                 : null,
                             selected: review.selected == target,
                             enabled: !busy,
@@ -122,15 +125,13 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                     ] else if (review.selected != null) ...<Widget>[
                       SizedBox(height: tokens.space4),
                       Text(
-                        'It goes to ${review.selected!.name}.',
+                        says.shareGoesTo(review.selected!.nameFor(language)),
                         style: text.bodyMedium,
                       ),
                     ],
                     if (busy) ...<Widget>[
                       SizedBox(height: tokens.space4),
-                      const LinearProgressIndicator(
-                        semanticsLabel: 'Uploading',
-                      ),
+                      LinearProgressIndicator(semanticsLabel: says.uploading),
                     ],
                     if (failed != null) ...<Widget>[
                       SizedBox(height: tokens.space4),
@@ -144,7 +145,7 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                       onPressed: review.canSend
                           ? () => unawaited(review.send())
                           : null,
-                      child: Text(busy ? 'Sending…' : 'Send'),
+                      child: Text(busy ? says.sending : says.send),
                     ),
                   TextButton(
                     onPressed: () => unawaited(review.cancel()),
@@ -152,8 +153,8 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
                       step == ShareReviewStep.noTarget ||
                               step == ShareReviewStep.notSupported ||
                               step == ShareReviewStep.unavailable
-                          ? 'Close'
-                          : 'Cancel',
+                          ? says.close
+                          : says.cancel,
                     ),
                   ),
                 ],
