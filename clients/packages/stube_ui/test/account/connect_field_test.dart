@@ -92,6 +92,8 @@ void main() {
 
   Future<void> refuse(WidgetTester tester) async {
     await enter(tester, 'home.example.org');
+    await tester.ensureVisible(connectButton());
+    await tester.pump();
     await tester.tap(connectButton());
     await tester.pumpAndSettle();
   }

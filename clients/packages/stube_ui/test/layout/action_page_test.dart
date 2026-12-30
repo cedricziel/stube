@@ -62,13 +62,15 @@ void main() {
   for (final dark in [false, true]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'fits_320dp_${dark ? 'dark' : 'light'}_at_${scale.toInt()}x_with_both_actions_in_view',
+        'fits_320dp_${dark ? 'dark' : 'light'}_at_${scale.toInt()}x_with_both_actions_in_reach',
         (tester) async {
           phone(tester, textScale: scale);
           await pumpPage(tester, dark: dark);
 
           expect(tester.takeException(), isNull, reason: 'no overflow');
           for (final label in ['Main', 'Quiet']) {
+            await tester.ensureVisible(find.text(label));
+            await tester.pump();
             final rect = tester.getRect(find.text(label));
             expect(rect.left, greaterThanOrEqualTo(0));
             expect(rect.right, lessThanOrEqualTo(320));
@@ -78,6 +80,26 @@ void main() {
       );
     }
   }
+
+  testWidgets('at_large_text_the_actions_follow_a_long_body', (tester) async {
+    phone(tester, textScale: 2);
+    await pumpPage(tester);
+
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(
+      tester.getRect(find.text('Main')).top,
+      greaterThan(tester.getRect(find.text('End')).bottom),
+    );
+  });
+
+  testWidgets('at_large_text_a_short_page_keeps_the_actions_at_the_bottom', (
+    tester,
+  ) async {
+    phone(tester, height: 1200, textScale: 2);
+    await pumpPage(tester, paragraphs: 0);
+
+    expect(tester.getRect(find.text('Quiet')).bottom, greaterThan(1100));
+  });
 
   testWidgets('only_the_body_is_attached_to_the_primary_scroll_controller', (
     tester,
@@ -156,9 +178,9 @@ void main() {
   });
 
   testWidgets(
-    'many_actions_at_2x_scroll_in_a_region_of_at_most_half_the_page',
+    'many_actions_below_large_text_scroll_in_a_region_of_at_most_half_the_page',
     (tester) async {
-      phone(tester, textScale: 2);
+      phone(tester, textScale: 1.4);
       await tester.pumpWidget(
         MaterialApp(
           theme: StubeTheme.light(),

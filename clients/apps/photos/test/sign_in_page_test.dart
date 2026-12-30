@@ -96,13 +96,15 @@ void main() {
 
     expect(c.text(_notice), findsOneWidget);
     expect(tester.takeException(), isNull, reason: 'no overflow');
+    await tester.ensureVisible(signInButton());
+    await tester.pump();
     final signIn = tester.getRect(signInButton());
     expect(signIn.left, greaterThanOrEqualTo(0));
     expect(signIn.right, lessThanOrEqualTo(320));
     expect(
       signIn.bottom,
       lessThanOrEqualTo(640),
-      reason: 'in view, unscrolled',
+      reason: 'in view',
     );
     // The open choices sit in their own scrolling list, capped at 40% of the page. One
     // choice at this size can be taller than that list, so it only has to start in view.

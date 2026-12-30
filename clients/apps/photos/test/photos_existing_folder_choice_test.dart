@@ -567,14 +567,16 @@ void main() {
 
     expect(tester.takeException(), isNull);
     final area = tester.getRect(find.byType(Scaffold));
-    for (final button in [_new, _skip]) {
-      expect(area.contains(tester.getCenter(button)), isTrue);
-    }
     await tester.scrollUntilVisible(
       _continueOf(_pixel),
       100,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Continue backup of Pixel 8'), findsOneWidget);
+    for (final button in [_new, _skip]) {
+      await tester.ensureVisible(button);
+      await tester.pump();
+      expect(area.contains(tester.getCenter(button)), isTrue);
+    }
   });
 }
