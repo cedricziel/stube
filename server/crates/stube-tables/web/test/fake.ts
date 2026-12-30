@@ -11,6 +11,7 @@ export type Cell = Schema["TableCell"];
 export type Member = Schema["HouseholdMember"];
 export type TableMember = Schema["TableMember"];
 export type TableGrantRole = Schema["TableGrantRole"];
+export type HouseholdApp = Schema["HouseholdApp"];
 
 export const tableId = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
 export const nameField = "0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b11";
@@ -96,6 +97,7 @@ export class Fake {
   rows = new Map<string, Row[]>();
   members: Member[] = [];
   grants = new Map<string, TableMember[]>();
+  apps: HouseholdApp[] = [];
   denied: number | undefined;
   fail: Response | undefined;
   archive: Response | (() => Response | Promise<Response>) | undefined;
@@ -165,6 +167,16 @@ export class Fake {
         items: this.immutable(this.members),
         next_cursor: null,
       });
+    const appAt = /^\/api\/tables\/v1\/apps\/([^/]+)$/.exec(url.pathname);
+    if (appAt) {
+      if (method !== "GET") return refused(404, "Not found");
+      const local = appAt[1];
+      const found = this.apps.find((app) => app.id.slice(-36) === local);
+      if (!found) return refused(404, "Not found");
+      if (this.find(found.table_id) === undefined)
+        return refused(404, "Not found");
+      return Fake.json(this.immutable(found));
+    }
     const base = "/api/tables/v1/tables";
     if (url.pathname === base && method === "GET")
       return Fake.json({ items: this.immutable(this.tables) });
