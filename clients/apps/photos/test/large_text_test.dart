@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -214,6 +215,18 @@ void main() {
         tester.getRect(title).top,
         greaterThanOrEqualTo(tester.getRect(find.byType(AppBar)).bottom),
       );
+      // On one line, so it takes no more of the player's height than it has to.
+      final drawn = tester.renderObject<RenderParagraph>(title);
+      final lines = drawn
+          .getBoxesForSelection(
+            TextSelection(
+              baseOffset: 0,
+              extentOffset: drawn.text.toPlainText().length,
+            ),
+          )
+          .map((box) => box.top.round())
+          .toSet();
+      expect(lines, hasLength(1));
       expectReadable(tester);
       final retry = find.byType(FilledButton);
       await tester.ensureVisible(retry);

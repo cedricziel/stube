@@ -382,9 +382,13 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                         alignment: AlignmentDirectional.centerStart,
                         child: Semantics(
                           header: true,
-                          child: Text(
-                            says.motionPhoto,
-                            style: Theme.of(context).textTheme.titleMedium,
+                          // One line, so the player keeps its height.
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              says.motionPhoto,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
                           ),
                         ),
                       ),
