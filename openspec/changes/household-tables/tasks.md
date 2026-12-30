@@ -34,7 +34,7 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 
 ## 5. Build a table on web
 
-- [ ] 5.1 Fail `web_inventory_schema_and_rows` before adding discovery, table and column editing, grid and row detail.
+- [x] 5.1 Fail `web_inventory_schema_and_rows` before adding discovery, table and column editing, grid and row detail.
 - [ ] 5.2 Fail `web_filter_sort_share_export_and_revoke` and `web_stale_edit_keeps_draft` before completing controls and resync.
 
 ## 6. Maintain inventory in Hub
