@@ -403,7 +403,7 @@ An omitted search mode SHALL behave as `hybrid` where a query embedder exists. T
 
 ### Requirement: A person's own matches are found behind other people's
 
-When the caller may open more objects than `[search] prefilter_limit`, the semantic list SHALL be searched outwards from the search text until 200 results the caller may view are found, the space's maximum distance is reached, or `[search] semantic_scan_max` candidates were examined. This amends search-and-activity's requirement "Ranking is computed over visible documents only" for the semantic list; the word list keeps its window.
+When the caller may open more objects than `[search] prefilter_limit`, the semantic list SHALL hold the nearest `[search] scan_window` objects the caller may view among the nearest `[search] semantic_scan_max` candidates within the space's maximum distance. All those candidates SHALL be checked. This amends search-and-activity's requirement "Ranking is computed over visible documents only" for the semantic list; the word list keeps its window.
 
 #### Scenario: Own match behind 600 private photos, large library
 
@@ -417,7 +417,7 @@ When the caller may open more objects than `[search] prefilter_limit`, the seman
 
 ### Requirement: Looking further reveals nothing
 
-Results, facet counts and continuation of a semantic search SHALL be the same whether or not the household holds closer objects the caller may not view, as long as `semantic_scan_max` is not reached. The answer SHALL NOT say that it was reached. It SHALL NOT be sent before the response floor, which SHALL cover the longest search the bound allows on the reference hardware.
+Results, facet counts and continuation of a semantic search SHALL be the same whether or not the household holds closer objects the caller may not view, as long as `semantic_scan_max` is not reached. The answer SHALL NOT say that it was reached. It SHALL NOT be sent before `[search] semantic_floor_ms`, which by default SHALL be longer than the longest search measured with the default bound and 100,000 photos.
 
 #### Scenario: Hidden photos change nothing
 

@@ -585,22 +585,23 @@ impl SearchService {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
-        self.authorize_candidates_since(std::time::Instant::now(), tx, principal, lists)
+        let floor = self.config.post_filter_floor_ms;
+        self.authorize_candidates_since(std::time::Instant::now(), floor, tx, principal, lists)
             .await
     }
 
-    /// `authorize_candidates` for a request that began at `started`: the response floor
-    /// counts from there, so checks made earlier in the request do not lengthen it.
+    /// `authorize_candidates` for a request that began at `started`: the response floor of
+    /// `floor_ms` counts from there, so checks made earlier in the request do not lengthen it.
     async fn authorize_candidates_since(
         &self,
         started: std::time::Instant,
+        floor_ms: u32,
         tx: &mut stube_sdk::HouseholdTx,
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
         let permissions = self.authorized_source_permissions(principal).await?;
-        let floor = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
-            .saturating_sub(started.elapsed());
+        let floor = Duration::from_millis(u64::from(floor_ms)).saturating_sub(started.elapsed());
         crate::authz::authorize_candidates(
             tx,
             self.authz.as_ref(),
@@ -859,8 +860,20 @@ impl SearchService {
         } else if already_authorized {
             lists
         } else {
-            self.authorize_candidates_since(started, tx, principal, &lists)
-                .await?
+            // The answer says whether vectors were compared, so this choice tells nothing.
+            let floor = if context.meaning.is_some() {
+                self.config.semantic_floor_ms
+            } else {
+                self.config.post_filter_floor_ms
+            };
+            let mut lists = self
+                .authorize_candidates_since(started, floor, tx, principal, &lists)
+                .await?;
+            // A fixed number the caller may view, so that nobody can tell how far it looked.
+            if let [_, semantic, _] = lists.as_mut_slice() {
+                semantic.truncate(usize::try_from(self.config.scan_window).unwrap_or(usize::MAX));
+            }
+            lists
         };
         let facet_depth = if ranked && visible.is_some() {
             RANKED_SHOWN_CAP
@@ -1044,16 +1057,15 @@ impl SearchService {
             Vec::new()
         };
         let semantic = if let Some(Meaning { space, vector }) = context.meaning {
-            self.semantic_candidates(
-                tx,
-                space,
-                vector,
-                filters,
-                visible_ids.as_deref(),
-                candidate_limit,
-            )
-            .await
-            .map_err(|error| Problem::internal(&error))?
+            // What the caller may not view must not hide a match of theirs behind it.
+            let nearest = if visible_ids.is_some() {
+                candidate_limit
+            } else {
+                usize::try_from(self.config.semantic_scan_max).unwrap_or(usize::MAX)
+            };
+            self.semantic_candidates(tx, space, vector, filters, visible_ids.as_deref(), nearest)
+                .await
+                .map_err(|error| Problem::internal(&error))?
         } else {
             Vec::new()
         };
@@ -4663,6 +4675,7 @@ mod tests {
         );
         let mut config = SearchConfig {
             post_filter_floor_ms: 0,
+            semantic_floor_ms: 0,
             ..SearchConfig::default()
         };
         tune(&mut config);
@@ -5009,6 +5022,146 @@ mod tests {
 
         assert_eq!(pages, [(refill_ids(301..=305), None)]);
         assert_eq!(*seen.lock().unwrap(), refill_ids(301..=305));
+    }
+
+    // Looking further for the semantic list (photo-intelligence D20). Notes 1 to 600 are
+    // somebody else's and nearer to the search text than the caller's, which follow.
+
+    const PRIVATE: u128 = 600;
+
+    /// `own` notes of the caller behind the private ones.
+    async fn behind_private(own: u128, tune: impl FnOnce(&mut SearchConfig)) -> Fixture {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), true, tune).await;
+        let count = i32::try_from(PRIVATE + own).unwrap();
+        refill_seed(&fixture, count, serde_json::json!({"year": ["2025"]})).await;
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_embeddings (household_id, object_id, space, embedding) \
+             SELECT $1, ('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
+                    'clip-vit-b32', format('[%s,%s,0,0]', cos(a), sin(a))::vector \
+             FROM (SELECT n, radians(0.04::float8 * n) AS a FROM generate_series(1, $2) AS n) angles",
+        )
+        .bind(fixture.household)
+        .bind(count)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        refill_grant(&fixture, 1..=PRIVATE, false);
+        refill_grant(&fixture, PRIVATE + 1..=PRIVATE + own, true);
+        fixture
+    }
+
+    async fn delete_private(fixture: &Fixture) {
+        let mut tx = fixture.begin().await;
+        sqlx::query("DELETE FROM core.search_documents WHERE object_id <= $1")
+            .bind(object(PRIVATE))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn by_meaning(limit: u32) -> SearchQuery {
+        let mut query = refill_query(limit, Some(SearchMode::Semantic));
+        query.facets = vec!["year".to_owned()];
+        query
+    }
+
+    /// The one answer to `query` for a caller above `prefilter_limit`, as it is sent.
+    async fn sent(fixture: &Fixture, query: SearchQuery) -> SearchPage {
+        fixture.authz.listing(ListedObjects::all());
+        fixture.search(query).await
+    }
+
+    #[tokio::test]
+    async fn own_match_behind_600_private_ones_below_the_limit() {
+        let fixture = behind_private(1, |_| {}).await;
+        let own = || ListedObjects::page(vec![object(PRIVATE + 1)], None);
+
+        let pages = refill_pages(&fixture, own, by_meaning(20)).await;
+
+        assert_eq!(pages, [(vec![object(PRIVATE + 1)], None)]);
+    }
+
+    #[tokio::test]
+    async fn own_match_behind_600_private_ones_above_the_limit() {
+        let fixture = behind_private(1, |_| {}).await;
+
+        let pages = refill_pages(&fixture, ListedObjects::all, by_meaning(20)).await;
+
+        assert_eq!(pages, [(vec![object(PRIVATE + 1)], None)]);
+    }
+
+    #[tokio::test]
+    async fn hidden_matches_change_neither_results_counts_nor_continuation() {
+        // The second window is smaller than the caller's 300 matches.
+        for window in [500, 100] {
+            let fixture = behind_private(300, |config| config.scan_window = window).await;
+            let mut answers = Vec::new();
+            for private in [true, false] {
+                if !private {
+                    delete_private(&fixture).await;
+                }
+                let mut pages: Vec<SearchPage> = Vec::new();
+                loop {
+                    let mut query = by_meaning(30);
+                    query.cursor = pages.last().and_then(|page| page.next_cursor.clone());
+                    if !pages.is_empty() && query.cursor.is_none() {
+                        break;
+                    }
+                    pages.push(sent(&fixture, query).await);
+                }
+                answers.push(pages);
+            }
+            let shown: usize = answers[1].iter().map(|page| page.items.len()).sum();
+            assert_eq!(shown, usize::try_from(window.min(200)).unwrap());
+            assert_eq!(
+                answers[1][0].facets[0].values[0].count,
+                u64::from(window.min(300))
+            );
+            assert_eq!(answers[0], answers[1], "scan_window {window}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_bound_is_not_revealed() {
+        let fixture = behind_private(1, |config| config.semantic_scan_max = 550).await;
+
+        // The caller's only match lies behind the bound; then there is none at all.
+        let mut answers = vec![sent(&fixture, by_meaning(20)).await];
+        let mut tx = fixture.begin().await;
+        sqlx::query("DELETE FROM core.search_documents WHERE object_id = $1")
+            .bind(object(PRIVATE + 1))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        answers.push(sent(&fixture, by_meaning(20)).await);
+
+        assert_eq!(answers[0].items, []);
+        assert_eq!(answers[0], answers[1]);
+    }
+
+    #[tokio::test]
+    async fn the_floor_covers_the_longest_search() {
+        use TimingEvent::{Batch, Pad};
+        let fixture = behind_private(300, |config| config.semantic_floor_ms = 400).await;
+        for (private, checks) in [
+            (true, vec![Batch(900), Pad]),
+            (false, vec![Batch(300), Pad]),
+        ] {
+            if !private {
+                delete_private(&fixture).await;
+            }
+            crate::testing::take_timing();
+            let started = std::time::Instant::now();
+
+            sent(&fixture, by_meaning(20)).await;
+
+            assert!(started.elapsed() >= Duration::from_millis(400));
+            assert_eq!(crate::testing::take_timing(), checks);
+        }
     }
 
     /// Indexes the note `object(n)` with `title`, in the current index version.
