@@ -48,6 +48,21 @@ fn trash(f: &Fixture, token: &str, id: &str) {
     assert_eq!(reply.status, 204, "{}", reply.text);
 }
 
+fn write_file(f: &Fixture, token: &str, parent: &str, name: &str, key: &str) -> String {
+    let made = f.mcp_call(
+        token,
+        "files_write",
+        &json!({
+            "parent": parent,
+            "name": name,
+            "content": "body",
+            "idempotency_key": key
+        }),
+    );
+    assert!(made.structured()["id"].is_string(), "{}", made.text);
+    made.structured()["id"].as_str().unwrap().to_owned()
+}
+
 fn restore_path(id: &str) -> String {
     format!("/api/files/v1/trash/{}/restore", local_id(id))
 }
@@ -432,7 +447,20 @@ async fn files_restore_without_delete_or_edit_is_forbidden() {
     let rest = f.rest(&bob_user, "POST", &restore_path(gid), Some(json!({})));
     assert_eq!(rest.status, 403, "{}", rest.text);
     assert_eq!(rest.body["type"], "urn:stube:problem:forbidden");
-    let mcp = f.mcp_agreed(&bob_agent, "files_restore", &json!({"id":gid}));
+    let args = json!({"id":gid,"idempotency_key":"denied-question"});
+    let (message, state) = restore_question(&f, &bob_agent, &args);
+    assert!(message.contains("team.txt"), "{message}");
+    let declined = restore_answer(&f, &bob_agent, &args, &state, false);
+    assert_eq!(
+        declined.tool_problem()["type"],
+        "urn:stube:problem:mcp:confirmation-declined",
+        "{}",
+        declined.text
+    );
+    let still = f.rest(&user, "GET", &node_path(gid), None);
+    assert_eq!(still.status, 404, "{}", still.text);
+    let (_, state) = restore_question(&f, &bob_agent, &args);
+    let mcp = restore_answer(&f, &bob_agent, &args, &state, true);
     assert_eq!(mcp.tool_problem()["status"], 403, "{}", mcp.text);
     assert_eq!(mcp.tool_problem()["type"], "urn:stube:problem:forbidden");
     let still = f.rest(&user, "GET", &node_path(gid), None);
@@ -824,5 +852,84 @@ async fn files_restore_confirmation_re_resolves_parent_and_edit() {
         "{}",
         listed.text
     );
+    Arc::into_inner(f).unwrap().stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_restore_approval_invariant_for_hidden_original_parent() {
+    let (f, user, agent, root) = setup().await;
+    let docs = folder(&f, &user, &root, "Docs");
+    let outer = folder(&f, &user, &root, "Outer");
+    let inner = folder(&f, &user, &outer, "Inner");
+    let root_item = write_file(&f, &agent, &root, "Home", "root-home");
+    let direct = write_file(&f, &agent, &docs, "Home", "docs-home");
+    let nested = stored_file(&f, &agent, &inner, "nested.txt", b"body");
+    let bob = f.new_member().await;
+    f.approve_account(bob).await;
+    let subject = format!("stube:core:account:{}", bob.uuid());
+    for (object, key) in [
+        (root_item.as_str(), "share-root-item"),
+        (direct.as_str(), "share-direct"),
+        (inner.as_str(), "share-inner"),
+    ] {
+        let share = f.rest_with_idempotency(
+            &user,
+            "POST",
+            "/api/v1/shares",
+            Some(json!({"object":object,"subject":subject,"role":"editor"})),
+            key,
+        );
+        assert_eq!(share.status, 201, "{}", share.text);
+    }
+    trash(&f, &user, &root_item);
+    trash(&f, &user, &direct);
+    trash(&f, &user, nested["id"].as_str().unwrap());
+    let bob_agent = f.token_for(bob, "agent", SCOPES, "/mcp");
+    let question = |args| restore_question(&f, &bob_agent, &args).0;
+    let root_before = question(json!({
+        "id": &root_item, "idempotency_key": "root-before"
+    }));
+    let direct_before = question(json!({
+        "id": &direct, "idempotency_key": "direct-before"
+    }));
+    let expected = |id: &str| {
+        format!(
+            "Restore from trash: \"Home into its original folder, or the main folder if that folder is gone. Anyone who can view the destination folder can see this item.\" ({id})"
+        )
+    };
+    assert_eq!(root_before, expected(&root_item));
+    assert_eq!(direct_before, expected(&direct));
+    assert_eq!(
+        root_before.replace(&root_item, "ITEM_ID"),
+        direct_before.replace(&direct, "ITEM_ID")
+    );
+
+    let nested_before = question(json!({
+        "id": nested["id"], "idempotency_key": "nested-before"
+    }));
+    assert!(
+        nested_before.contains(
+            "nested.txt into Inner, or the main folder if that folder is gone. Anyone who can view the destination folder can see this item."
+        ),
+        "{nested_before}"
+    );
+    trash(&f, &user, &outer);
+    let nested_after = question(json!({
+        "id": nested["id"], "idempotency_key": "nested-after"
+    }));
+    assert_eq!(nested_before, nested_after);
+    trash(&f, &user, &docs);
+    let direct_after = question(json!({
+        "id": &direct, "idempotency_key": "direct-after"
+    }));
+    assert_eq!(direct_before, direct_after);
+    for message in [&root_before, &direct_after, &nested_after] {
+        assert!(!message.contains("Docs"), "{message}");
+        assert!(!message.contains("Outer"), "{message}");
+        assert!(
+            message.contains("Anyone who can view the destination folder can see this item."),
+            "{message}"
+        );
+    }
     Arc::into_inner(f).unwrap().stop().await;
 }

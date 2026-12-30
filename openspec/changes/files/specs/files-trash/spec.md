@@ -132,22 +132,50 @@ Each trash item SHALL carry `original_ancestor_ids`: visible folder ancestors of
 
 ### Requirement: Restore approval names
 
-`files_restore` SHALL name the item and actual destination folder, using explicit `parent`, else a live original parent, else the space root, only when the caller can view each. It SHALL bound both names independently, return one fixed generic label for a hidden or missing item before resolving the destination, disclose the main-folder fallback and destination visibility when `parent` is omitted, and never reveal an invisible name.
+`files_restore` SHALL name the visible item and bound displayed names independently; a hidden or missing item uses one fixed generic label before destination lookup. Its prompt follows Restore approval privacy, preserves the destination visibility warning, and never reveals a hidden name.
 
 #### Scenario: Approval names item and destination
 
-- **WHEN** an approval question names a `files_restore` call for a trashed file and a destination the caller can view
-- **THEN** it shows that item's name and the destination folder's name for an explicit parent, a live original parent or the space root fallback, saying when the main folder is the fallback and that anyone who can view the destination folder can see the item
+- **WHEN** an approval question names a `files_restore` call for a trashed file with an explicit visible parent or a fully visible original chain
+- **THEN** it shows that item's name and the allowed destination folder's name, saying when the main folder is the fallback and that anyone who can view the destination folder can see the item
 
 #### Scenario: Approval hides invisible names
 
 - **WHEN** the caller cannot view the trashed item or its destination folder
 - **THEN** a hidden or missing item gets the same fixed generic label with or without an explicit parent, no hidden folder name appears, and current authorization is still checked before the restore runs
 
+#### Scenario: Known trashed explicit destination stays generic
+
+- **WHEN** an explicit parent is a trashed folder whose whole chain the caller can view
+- **THEN** the prompt uses the generic folder wording rather than its name
+
 #### Scenario: Long names keep destination visible
 
 - **WHEN** the item and destination names are long Unicode strings above the host target limit
 - **THEN** both names are bounded independently and the question still shows the destination and that the restore is visible there
+
+### Requirement: Restore approval hidden original folder
+
+Without explicit `parent`, `files_restore` SHALL check the original folder's visibility before liveness. A hidden or missing original folder SHALL use invariant wording `"{item} into its original folder, or the main folder if that folder is gone."` A visible original folder below a hidden ancestor SHALL keep its name in neutral wording `"{item} into {folder}, or the main folder if that folder is gone."` in every state. Neither branch SHALL name the space root.
+
+#### Scenario: Hidden original folder prompt is invariant
+
+- **WHEN** a directly shared trashed item's hidden original folder or hidden main folder is live and then trashed, including when the hidden main folder shares the item's filename
+- **THEN** the whole approval text is identical before and after, names the item, uses original-or-main wording, names no hidden folder or root, and keeps the visibility warning
+
+#### Scenario: Visible folder below hidden ancestor keeps its name
+
+- **WHEN** a visible original folder below a hidden ancestor is live and then hidden ancestor or folder state changes
+- **THEN** the whole approval text is identical, keeps that visible folder's name with neutral main-folder wording, names no hidden or root folder, and keeps the visibility warning
+
+### Requirement: Restore approval liveness privacy
+
+Only a fully visible original chain MAY use liveness to select the detailed destination wording. Explicit visible folder names SHALL not vary with hidden ancestor liveness, and every branch preserves the destination visibility warning without bypassing confirmation or authorization.
+
+#### Scenario: Explicit visible folder below hidden ancestor
+
+- **WHEN** an explicit visible destination folder has a hidden ancestor that is live and then trashed
+- **THEN** the approval text is identical and keeps the explicit folder's name
 
 ### Requirement: Permanent deletion and emptying
 

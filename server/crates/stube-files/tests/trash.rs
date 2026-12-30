@@ -1901,3 +1901,63 @@ async fn restore_approval_bounds_long_unicode_names() {
     assert!(implicit.contains(&dest_prefix), "{implicit}");
     assert!(implicit.contains("Home main folder"), "{implicit}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn restore_approval_explicit_hidden_ancestor_is_invariant() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let alice = member(db.db(), h, "member").await;
+    let bob = member(db.db(), h, "member").await;
+    let ctx = context(db.db());
+    let (space, root) = home(&ctx, &alice).await;
+    let (outer, inner, nested, docs, report) = {
+        let mut tx = begin(db.db(), h).await;
+        let outer = linked_folder(&mut tx, &alice, space, root, "Outer").await;
+        let inner = linked_folder(&mut tx, &alice, space, outer, "Inner").await;
+        let nested = linked_file(&mut tx, &alice, space, inner, "nested.txt").await;
+        let docs = linked_folder(&mut tx, &alice, space, root, "Docs").await;
+        let report = linked_file(&mut tx, &alice, space, docs, "report.txt").await;
+        tx.commit().await.unwrap();
+        (outer, inner, nested, docs, report)
+    };
+    share_object(
+        db.db(),
+        h,
+        &alice,
+        &bob,
+        ObjectRef::new("files/folder", inner),
+    )
+    .await;
+    let app = app(&db, ctx.clone(), alice.clone(), "test");
+    trash_node(&app, nested).await;
+    trash_node(&app, report).await;
+    trash_node(&app, docs).await;
+    let files = restore_files(&ctx);
+
+    let explicit = json!({
+        "id": format!("stube:files:file:{nested}"),
+        "parent": format!("stube:files:folder:{inner}")
+    });
+    let explicit_before = restore_target(&files, &bob, explicit.clone()).await;
+    assert_eq!(
+        explicit_before,
+        "nested.txt into Inner. Anyone who can view the destination folder can see this item."
+    );
+    trash_node(&app, outer).await;
+    let explicit_after = restore_target(&files, &bob, explicit).await;
+    assert_eq!(explicit_before, explicit_after);
+
+    let trashed_target = restore_target(
+        &files,
+        &alice,
+        json!({
+            "id": format!("stube:files:file:{report}"),
+            "parent": format!("stube:files:folder:{docs}")
+        }),
+    )
+    .await;
+    assert_eq!(
+        trashed_target,
+        "report.txt into a folder. Anyone who can view the destination folder can see this item."
+    );
+}

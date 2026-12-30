@@ -642,6 +642,17 @@ async fn describe_target(
             )]));
         }
     };
+    if let Some(parent) = explicit {
+        let destination_name = visible_folder_name(ctx, &mut tx, principal, parent).await?;
+        tx.commit().await?;
+        return Ok(match destination_name {
+            Some(name) => format!(
+                "{item} into {}. {RESTORE_VISIBILITY}",
+                bound_target_name(&name, MAX_TARGET_DEST_CHARS)
+            ),
+            None => format!("{item} into a folder. {RESTORE_VISIBILITY}"),
+        });
+    }
     let before: Option<Uuid> = sqlx::query_scalar(
         "SELECT trash_parent_id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND id = $1",
@@ -652,49 +663,53 @@ async fn describe_target(
     .map_err(|e| Problem::internal(&e))?
     .ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let space_root = root_of(&mut tx, node.2).await?;
-    let destination = restore_target(&mut tx, node.2, before, explicit).await?;
-    let destination_name = visible_folder_name(ctx, &mut tx, principal, destination).await?;
-    let root_name = if explicit.is_none() && destination != space_root {
-        visible_folder_name(ctx, &mut tx, principal, space_root).await?
-    } else {
-        None
+    // Load the original folder once, then check visibility before liveness so a
+    // hidden or cut chain cannot make the prompt vary with hidden status.
+    let original_chain = match before {
+        Some(parent) => Chain::load(&mut tx, parent).await?,
+        None => None,
     };
+    let original_visible = match &original_chain {
+        Some(chain) => {
+            let authz = ctx.authz()?;
+            let view = AuthzView { authz, principal };
+            chain.visible(&mut tx, &view).await?
+        }
+        None => None,
+    };
+    let (Some(original_chain), Some(path)) = (original_chain, original_visible) else {
+        tx.commit().await?;
+        return Ok(format!(
+            "{item} into its original folder, or the main folder if that folder is gone. {RESTORE_VISIBILITY}"
+        ));
+    };
+    if path.is_cut() {
+        let name = bound_target_name(&original_chain.node().name, MAX_TARGET_DEST_CHARS);
+        tx.commit().await?;
+        return Ok(format!(
+            "{item} into {name}, or the main folder if that folder is gone. {RESTORE_VISIBILITY}"
+        ));
+    }
+    let live = original_chain.is_live();
+    let root_name = path
+        .nodes()
+        .first()
+        .map(|node| bound_target_name(&node.name, MAX_TARGET_MAIN_CHARS));
+    let destination_name = bound_target_name(&original_chain.node().name, MAX_TARGET_DEST_CHARS);
     tx.commit().await?;
-
-    if explicit.is_some() {
-        return Ok(match destination_name {
-            Some(name) => format!(
-                "{item} into {}. {RESTORE_VISIBILITY}",
-                bound_target_name(&name, MAX_TARGET_DEST_CHARS)
-            ),
-            None => format!("{item} into a folder. {RESTORE_VISIBILITY}"),
-        });
+    if live && before != Some(space_root) {
+        let main = root_name.map_or_else(
+            || "the main folder".to_owned(),
+            |name| format!("{name} main folder"),
+        );
+        return Ok(format!(
+            "{item} into {destination_name} (or {main} if the original folder is gone before you confirm). {RESTORE_VISIBILITY}"
+        ));
     }
-    if destination == space_root {
-        return Ok(match destination_name {
-            Some(name) => format!(
-                "{item} into {} (main folder). {RESTORE_VISIBILITY}",
-                bound_target_name(&name, MAX_TARGET_DEST_CHARS)
-            ),
-            None => format!("{item} into the main folder. {RESTORE_VISIBILITY}"),
-        });
-    }
-    let destination = destination_name.map_or_else(
-        || "a folder".to_owned(),
-        |name| bound_target_name(&name, MAX_TARGET_DEST_CHARS),
-    );
-    let main = root_name.map_or_else(
-        || "the main folder".to_owned(),
-        |name| {
-            format!(
-                "{} main folder",
-                bound_target_name(&name, MAX_TARGET_MAIN_CHARS)
-            )
-        },
-    );
-    Ok(format!(
-        "{item} into {destination} (or {main} if the original folder is gone before you confirm). {RESTORE_VISIBILITY}"
-    ))
+    Ok(match root_name {
+        Some(name) => format!("{item} into {name} (main folder). {RESTORE_VISIBILITY}"),
+        None => format!("{item} into the main folder. {RESTORE_VISIBILITY}"),
+    })
 }
 
 async fn visible_node_name(
@@ -723,12 +738,17 @@ async fn visible_folder_name(
     let Some(chain) = Chain::load(tx, id).await? else {
         return Ok(None);
     };
-    if !chain.is_live() || chain.node().kind != Kind::Folder {
+    if chain.node().kind != Kind::Folder {
         return Ok(None);
     }
     let authz = ctx.authz()?;
     let view = AuthzView { authz, principal };
-    if chain.visible(tx, &view).await?.is_none() {
+    let Some(path) = chain.visible(tx, &view).await? else {
+        return Ok(None);
+    };
+    // A fully visible trashed destination keeps the generic wording; a visible
+    // folder below a hidden ancestor must not signal that ancestor's liveness.
+    if !path.is_cut() && !chain.is_live() {
         return Ok(None);
     }
     Ok(Some(chain.node().name.clone()))
