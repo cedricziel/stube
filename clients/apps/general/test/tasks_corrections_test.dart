@@ -1367,17 +1367,17 @@ void main() {
       (
         StubeLanguage.english,
         'Save',
-        'This person can only look at this list. Choose someone who can change it.',
+        'This person cannot change this list. Choose someone who can.',
       ),
       (
         StubeLanguage.german,
         'Speichern',
-        'Diese Person kann die Liste nur ansehen. Wähle jemanden, der sie ändern kann.',
+        'Diese Person kann die Liste nicht ändern. Wähle jemanden, der das kann.',
       ),
       (
         StubeLanguage.germanFormal,
         'Speichern',
-        'Diese Person kann die Liste nur ansehen. Wählen Sie jemanden, der sie ändern kann.',
+        'Diese Person kann die Liste nicht ändern. Wählen Sie jemanden, der das kann.',
       ),
     ]) {
       testWidgets('says_who_cannot_do_a_task_in_${language.name}', (t) async {

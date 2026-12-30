@@ -134,5 +134,5 @@ class GermanListShareTexts extends ListShareTexts {
       'Das ist nicht mehr erlaubt. Es wurde nichts geändert.';
   @override
   String get cannotDoTask =>
-      'Diese Person kann die Liste nur ansehen. ${formal ? 'Wählen Sie' : 'Wähle'} jemanden, der sie ändern kann.';
+      'Diese Person kann die Liste nicht ändern. ${formal ? 'Wählen Sie' : 'Wähle'} jemanden, der das kann.';
 }
