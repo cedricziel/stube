@@ -102,6 +102,10 @@ it.skipIf(!file)("notes-in-and-out.md: into Files, into Notes and out as a ZIP",
 
   // Its links and pictures work.
   const text = page.getByRole("textbox", { name: "Text of Start here" });
+  await text.getByText("sweet rolls").click();
+  await page.getByRole("button", { name: "Open Süße Brötchen" }).click();
+  await page.getByRole("textbox", { name: "Text of Süße Brötchen" }).waitFor();
+  await page.getByRole("treeitem", { name: "Start here" }).click();
   await text.getByText("Lake").click();
   await page.getByRole("button", { name: "Open Lake" }).click();
   await page.getByRole("img", { name: "The map" }).waitFor();

@@ -54,6 +54,8 @@ Map<String, Object?> get _openId => {
   'jwks_uri': '$home/.well-known/jwks.json',
 };
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
 
@@ -96,7 +98,7 @@ void main() {
       await pump(tester, net);
 
       expect(
-        text("Couldn't check $home right now. Try again."),
+        text("Couldn't check $shownHome right now. Try again."),
         findsOneWidget,
       );
       expect(retry(), findsOneWidget);
@@ -134,7 +136,7 @@ void main() {
             'not_a_stube_server',
             (_) async => http.Response(_secret, 404),
             home,
-            "$home didn't answer like a Stube server. If you're on a public "
+            "$shownHome didn't answer like a Stube server. If you're on a public "
                 'Wi-Fi or behind a proxy, sign in to the network and try again, '
                 'or use a different address.',
             true,
@@ -145,7 +147,7 @@ void main() {
                 ? _json(_discovery())
                 : http.Response(_secret, 404),
             home,
-            "$home's sign-in setup didn't look right just now. Try again, or "
+            "$shownHome's sign-in setup didn't look right just now. Try again, or "
                 'use a different address.',
             true,
           ),
@@ -163,7 +165,7 @@ void main() {
                   : _json(_openId);
             },
             home,
-            "Couldn't save $home on this phone. Try again.",
+            "Couldn't save $shownHome on this phone. Try again.",
             true,
           ),
           (
@@ -177,21 +179,21 @@ void main() {
             'unavailable_5xx',
             (_) async => http.Response(_secret, 503),
             home,
-            "Couldn't reach $home. Check your connection and try again.",
+            "Couldn't reach $shownHome. Check your connection and try again.",
             true,
           ),
           (
             'connection_failed',
             (_) async => throw http.ClientException(_secret),
             home,
-            "Couldn't reach $home. Check your connection and try again.",
+            "Couldn't reach $shownHome. Check your connection and try again.",
             true,
           ),
           (
             'something_unexpected',
             (_) async => throw StateError(_secret),
             home,
-            "Couldn't reach $home. Check your connection and try again.",
+            "Couldn't reach $shownHome. Check your connection and try again.",
             true,
           ),
         ];

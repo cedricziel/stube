@@ -4258,7 +4258,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               child: TextButton(
                 onPressed: onOpen,
                 style: touchTarget(),
-                child: Text(item.label, textAlign: TextAlign.center),
+                child: AddressText(item.label, textAlign: TextAlign.center),
               ),
             ),
           ),
@@ -4529,7 +4529,7 @@ class _Message extends StatelessWidget {
             child: Semantics(
               header: true,
               liveRegion: true,
-              child: Text(
+              child: AddressText(
                 message,
                 style: Theme.of(context).textTheme.titleLarge,
               ),

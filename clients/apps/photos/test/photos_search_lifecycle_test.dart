@@ -33,6 +33,8 @@ class _Publishing extends StatelessWidget {
   }
 }
 
+final shownSecondOrigin = secondOrigin.replaceFirst('https://', '');
+
 void main() {
   group('the read signal', () {
     testWidgets(
@@ -714,7 +716,7 @@ void main() {
         await accountSheetUnderSearch(tester);
         await tester.tap(
           find.byKey(
-            const ValueKey<String>('photos-account:Bea on $secondOrigin'),
+            ValueKey<String>('photos-account:Bea on $shownSecondOrigin'),
           ),
         );
         await settle(tester, done: () => shows('Bea'));

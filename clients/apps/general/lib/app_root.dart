@@ -29,7 +29,15 @@ import 'web_session_cleanup.dart';
 /// the modules it hosts.
 const generalOAuthApp = OAuthApp(
   redirect: 'dev.stube.general.auth:/oauth/callback',
-  modules: ['files', 'photos', 'music', 'tasks', 'calendar', 'contacts'],
+  modules: [
+    'files',
+    'photos',
+    'music',
+    'tasks',
+    'tables',
+    'calendar',
+    'contacts',
+  ],
   refreshesModules: true,
 );
 

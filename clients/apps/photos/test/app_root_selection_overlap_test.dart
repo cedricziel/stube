@@ -35,6 +35,8 @@ class _Scripted extends AccountSessions {
   }
 }
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
   late List<String> logged;
@@ -112,7 +114,7 @@ void main() {
   Finder text(String value) => find.text(value);
   Finder button(String label) => find.widgetWithText(TextButton, label);
   Finder tryAgain() => find.widgetWithText(FilledButton, 'Try again');
-  final openAlex = 'Open Alex on $home';
+  final openAlex = 'Open Alex on $shownHome';
   const quiet =
       "Signed in. This phone couldn't save which account to open next time.";
 

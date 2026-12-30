@@ -52,6 +52,8 @@ UnavailableAccount _unavailable(
   String account = 'alex',
 ]) => UnavailableAccount(_record(origin, account), reason);
 
+final shownHome = home.replaceFirst('https://', '');
+
 void main() {
   late Phone phone;
 
@@ -344,7 +346,7 @@ void main() {
             'saved_but_unchecked_says_so',
             UnavailableReason.serverNotConfigured,
             home,
-            "Couldn't check $home right now. Try again.",
+            "Couldn't check $shownHome right now. Try again.",
             '',
             'Try again',
           ),

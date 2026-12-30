@@ -1,3 +1,4 @@
+import 'package:stube_ui/stube_ui.dart';
 import 'package:unorm_dart/unorm_dart.dart' as unorm;
 
 final _accountLabelIgnorables = RegExp(
@@ -76,7 +77,7 @@ List<AccountLabel> buildAccountLabels(
     for (var i = 0; i < entries.length; i++)
       compose(
         entries[i].name,
-        entries[i].origin,
+        shownAddress(Uri.parse(entries[i].origin)),
         showEmails[i] ? entries[i].email : null,
       ),
   ];

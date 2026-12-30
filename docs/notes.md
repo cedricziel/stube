@@ -66,6 +66,17 @@ If several notes share a name, a link leads to the one in the same folder first.
 
 The links work in Files too, when you open the note there.
 
+Ordinary links, as other apps write them, work as well. They name a file by its place, seen from the folder of the note:
+
+| You write | You get |
+| --- | --- |
+| `[the recipe](Bread.md)` | A link to the note Bread in the same folder |
+| `[the recipe](../Recipes/Bread.md#Oven)` | A link to the heading Oven in that note |
+| `[the oven](#Oven)` | A link to a heading in the same note |
+| `[the tickets](Trips/Tickets.pdf)` | A link to another file of the notebook, which opens in Files |
+
+The ending is part of the name here, so `[the recipe](Bread)` opens nothing. A link that leads out of the notebook does not open, and Notes says so.
+
 **Linked from**, below a note, lists the notes that link to it. It names only notes you can open. A link you just wrote shows there within a few seconds.
 
 ![The note Bread with a tag. Below it, Linked from names Packing list in Trips](images/notes/linked.png)
@@ -76,7 +87,8 @@ Every save stays a version, for as long as the note exists. Versions use storage
 
 1. Open the note in **Files** and select **Details**.
 2. Under **Versions**, find the time you want. The saves of one person with less than 30 minutes between them are one line, such as "Today, 10:40 – 11:05, Anna · 60 saves".
-3. Select **Restore** to get the last text of that time. To choose a single save, or the text from before, select the line to open it.
+3. Select **Show** to read the last text of that time. To choose a single save, or the text from before, select the line to open it.
+4. Select **Restore** to bring that text back.
 
 The text you replace becomes a version too, so you can go back again.
 
@@ -112,9 +124,11 @@ The limits are the same as for a rename. When links in more than 200 notes would
 
 Notes keeps every save of a note. To see them, open the note and select **More** and **Versions**. Saves that one person made shortly after each other are one line. Select that line to see each of them.
 
-![The versions of the note Garden, each with Restore beside it](images/notes/versions.png)
+![The versions of the note Garden, each with Show beside it](images/notes/versions.png)
 
-Select **Restore** beside the version you want, and confirm. Everybody who can open the note then sees that text. The text you replace stays in the list, with everything you typed last.
+Select **Show** beside a version to read it. To bring it back, select **Restore** there. Everybody who can open the note then sees that text. The text you replace stays in the list, with everything you typed last.
+
+![The text of an earlier version, with Restore below it](images/notes/version-text.png)
 
 Who can see the versions of a note is the same as in Files. In your own Home, only you see them, even if you share the note.
 
@@ -179,7 +193,7 @@ The picture `picture.png` is `add-desktop-light-coming.png` of the same command 
 
 The picture `delete.png` is `delete-desktop-light.png` of that command with `notes-delete` in place of `notes.test`.
 
-The picture `versions.png` is `versions-desktop-light.png` of that command with `notes-versions` in place of `notes.test`.
+The pictures `versions.png` and `version-text.png` are `versions-desktop-light.png` and `versions-desktop-light-ask.png` of that command with `notes-versions` in place of `notes.test`.
 
 The picture `move.png` is `move-desktop-light.png` of that command with `notes-move` in place of `notes.test`.
 

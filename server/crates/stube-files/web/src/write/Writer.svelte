@@ -13,6 +13,7 @@
   import { dropCursor, EditorView, keymap, placeholder as hint } from "@codemirror/view";
   import { Icon, IconButton } from "@stube/ui";
   import { onMount, untrack } from "svelte";
+  import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
   import { type Adding, type Coming, insertion } from "../notes/adding.svelte.ts";
   import type { Offer } from "../notes/tree.ts";
@@ -83,7 +84,7 @@
     known?: (link: NoteLink) => boolean;
     /** What `known` and `picture` look into: another object when that changed. */
     notes?: object | undefined;
-    onfollow?: (link: NoteLink) => void;
+    onfollow?: (link: NoteLink | PathLink) => void;
     ontag?: (tag: string) => void;
     /** A checkbox was ticked, whose sign stands at `at` in the text. True when it is saved there. */
     ontick?: (at: number, done: boolean) => boolean;
@@ -476,7 +477,7 @@
 
   /** Whether there is a way to go there from here. */
   const leads = (to: Target | undefined): boolean =>
-    to?.is === "note"
+    to?.is === "note" || to?.is === "path"
       ? onfollow !== undefined
       : to?.is !== "tag" || ontag !== undefined;
 
@@ -600,6 +601,7 @@
 
   function follow(to: Target): void {
     if (to.is === "note") onfollow?.(to.link);
+    else if (to.is === "path") onfollow?.(to.to);
     else if (to.is === "tag") ontag?.(to.tag);
     else
       Object.assign(document.createElement("a"), {

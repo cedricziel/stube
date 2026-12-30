@@ -41,7 +41,7 @@ Stube takes names that differ only in capital letters for the same name. `Plan.m
 
 ![Choosing the folder My notes as a notebook](images/notes/use-folder.png)
 
-Nothing in the folder changes. Links such as `[[Lake]]` open the note, and pictures in the folder show in the notes. Notes does not open links such as `[the lake](Trips/Lake.md)` yet. They stay in your notes as they are, so other apps can still follow them. Text in a format that only the other app knows stays as it was typed.
+Nothing in the folder changes. Links between your notes work, both `[[Lake]]` and `[the lake](Trips/Lake.md)`, and pictures in the folder show in the notes. Text in a format that only the other app knows stays as it was typed.
 
 [Write and keep notes](notes.md) tells you what else you can do with them.
 

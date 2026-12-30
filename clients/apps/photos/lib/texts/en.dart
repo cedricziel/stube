@@ -70,52 +70,52 @@ class EnglishPhotosTexts extends PhotosTexts {
       "This server's sign-in setup is not the one you signed in to, so the app won't use it. Check the address.";
   @override
   String unreachable(Uri server) =>
-      "Couldn't reach $server. Check your connection and try again.";
+      "Couldn't reach ${shownAddress(server)}. Check your connection and try again.";
   @override
   String notStube(Uri server) =>
-      "$server didn't answer like a Stube server. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
+      "${shownAddress(server)} didn't answer like a Stube server. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
   @override
   String setupWrong(Uri server) =>
-      "$server's sign-in setup didn't look right just now. Try again, or use a different address.";
+      "${shownAddress(server)}'s sign-in setup didn't look right just now. Try again, or use a different address.";
   @override
   String insecure(Uri server) =>
-      "$server isn't secure, so the app won't use it.";
+      "${shownAddress(server)} isn't secure, so the app won't use it.";
   @override
   String notSaved(Uri server) =>
-      "Couldn't save $server on this $_device. Try again.";
+      "Couldn't save ${shownAddress(server)} on this $_device. Try again.";
   @override
   String unchecked(Uri server) =>
-      "Couldn't check $server right now. Try again.";
+      "Couldn't check ${shownAddress(server)} right now. Try again.";
   @override
   String insecureClaim(Uri server) =>
-      "$server pointed to an address that isn't secure. Use a different address.";
+      "${shownAddress(server)} pointed to an address that isn't secure. Use a different address.";
   @override
   String get savedHere => 'Saved on this $_device:';
   @override
   String get claimsNow => 'The server claims it is now at:';
   @override
-  String keep(Uri old) => 'Keep $old';
+  String keep(Uri old) => 'Keep ${shownAddress(old)}';
   @override
   String moved(Uri old, Uri moved) =>
-      "$old says it's now at $moved. Only continue if you expect this.";
+      "${shownAddress(old)} says it's now at ${shownAddress(moved)}. Only continue if you expect this.";
   @override
   String accountStays(Uri old, Uri moved) =>
-      'Your account on $old stays as it is. You would sign in again on $moved.';
+      'Your account on ${shownAddress(old)} stays as it is. You would sign in again on ${shownAddress(moved)}.';
   @override
   String kept(Uri old) =>
-      'Kept $old. Try again to check it, or use a different address.';
+      'Kept ${shownAddress(old)}. Try again to check it, or use a different address.';
   @override
   String switchFailed(Uri old, Uri moved) =>
-      "Couldn't switch $old to $moved right now. Try again.";
+      "Couldn't switch ${shownAddress(old)} to ${shownAddress(moved)} right now. Try again.";
   @override
   String movedNotStube(Uri moved) =>
-      "$moved didn't answer like a Stube server, so nothing changed. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
+      "${shownAddress(moved)} didn't answer like a Stube server, so nothing changed. If you're on a public Wi-Fi or behind a proxy, sign in to the network and try again, or use a different address.";
   @override
   String movedSetupWrong(Uri moved) =>
-      "$moved's sign-in setup can't be used, so nothing changed. Use a different address.";
+      "${shownAddress(moved)}'s sign-in setup can't be used, so nothing changed. Use a different address.";
   @override
   String followed(Uri old, Uri moved) =>
-      'You chose to follow $old to $moved. Sign in to $moved.';
+      'You chose to follow ${shownAddress(old)} to ${shownAddress(moved)}. Sign in to ${shownAddress(moved)}.';
   @override
   String get followsServer => 'You chose to follow this server.';
   @override
@@ -125,7 +125,7 @@ class EnglishPhotosTexts extends PhotosTexts {
       "Couldn't save your choice on this $_device. Try again.";
   @override
   String addedStillMoving(Uri added, String pending) =>
-      "Added $added. This phone couldn't forget that you were moving to $pending.";
+      "Added ${shownAddress(added)}. This phone couldn't forget that you were moving to ${shownAddress(Uri.parse(pending))}.";
   @override
   String get unnamedAccount => 'Account';
   @override

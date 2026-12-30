@@ -505,7 +505,7 @@ describe("the screens the guides show", () => {
     const page = await open([TRIP.name]);
     await option(page, NOTE.name).click();
     await toolbar(page, "Details");
-    await page.getByRole("button", { name: /^Restore/ }).first().scrollIntoViewIfNeeded();
+    await page.getByRole("button", { name: /^Show/ }).first().scrollIntoViewIfNeeded();
     await save(page, "files/versions.png");
   });
 

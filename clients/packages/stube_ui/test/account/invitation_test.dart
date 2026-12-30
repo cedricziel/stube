@@ -166,7 +166,7 @@ void main() {
     await paste(tester, link);
     expect(opened, isEmpty, reason: 'nothing before the answer');
 
-    await tap(tester, button('Use $moved'));
+    await tap(tester, button('Use ${shownAddress(Uri.parse(moved))}'));
 
     expect(opened, [Uri.parse('$moved/invite/$token')]);
     expect((await storage.load()).map((s) => '${s.origin}'), [moved]);

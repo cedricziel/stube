@@ -84,6 +84,12 @@ Requires: notes-app group 8
 - [x] 8a.3 Undo in one request; prove with `files_note_move.rs` `undo_puts_every_text_back`, `undo_keeps_a_change_made_meanwhile`, `undo_changes_no_note_i_may_not_edit`, `undo_takes_back_nothing_but_links`, `undo_puts_no_older_text_back_when_a_save_is_hidden` and `undo_to_a_taken_name_changes_nothing`.
 - [x] 8a.4 Move in Notes with the question and Undo, and the guide, which also says that a move in Files changes no links; prove with `web/test/notes-move.test.ts` `the_question_names_the_notes_that_stay`, `a_moved_note_comes_back_with_undo`, `only_folders_of_the_notebook_are_offered` and `who_may_only_view_cannot_move`, and in the page of Hub with `e2e/notes.test.ts` `a_note_moves_in_hub`.
 
+## 8b. Open ordinary links (scope `files`)
+
+Requires: notes-app group 8
+
+- [x] 8b.1 Open `[the recipe](../Recipes/Bread.md#Oven)` while reading and writing, in Notes and in Files, a file that is no note in Files, and nothing outside the notebook; prove with `web/test/note-paths.test.ts` `an_address_opens_its_note`, `a_link_goes_to_its_heading`, `another_file_opens_in_files`, `what_does_not_open_says_so`, `hidden_and_missing_take_the_same_steps` and `typed_text_is_saved_before_the_page_changes`, and `web/test/note-follow.test.ts` `an_ordinary_link_stays_in_the_notebook_or_the_folder`, and `server/crates/stube-files/tests/folders.rs` `a_hidden_name_is_answered_like_one_that_is_not_there`.
+
 ## 9. Notes in Hub (scope `app-files`)
 
 Requires: notes-app group 4

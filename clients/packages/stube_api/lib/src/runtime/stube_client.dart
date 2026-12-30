@@ -40,7 +40,19 @@ class StubeClient {
     this.bearerToken,
     this.defaultAbortTrigger,
     this.auth,
-  }) : _http = httpClient ?? http.Client();
+  }) : _http = httpClient ?? http.Client(),
+       _mutationKey = null,
+       _mutationUse = null;
+
+  StubeClient._(
+    this._http,
+    this._mutationKey,
+    this._mutationUse, {
+    required this.baseUrl,
+    this.bearerToken,
+    this.defaultAbortTrigger,
+    this.auth,
+  });
 
   /// The server's base URL, without a trailing slash requirement.
   final Uri baseUrl;
@@ -56,6 +68,53 @@ class StubeClient {
   final Future<void>? defaultAbortTrigger;
 
   final http.Client _http;
+  final String? _mutationKey;
+  final _MutationUse? _mutationUse;
+
+  /// A client for one generated or API JSON mutation with [key] as its
+  /// `Idempotency-Key`.
+  ///
+  /// The returned client shares this client's [baseUrl], transport, [bearerToken],
+  /// [auth] and [defaultAbortTrigger], quotes [key], and keeps it across the write's
+  /// retries. It allows one `post`, `put`, `patch` or `delete`; a second write or an
+  /// explicit `idempotencyKey` throws before any request. A `GET` does not consume the
+  /// key. [send] is a separate raw streaming method that does not use the key, so raw
+  /// writes on this client throw before transport. This client keeps no key of its own.
+  StubeClient forMutation(String key) => StubeClient._(
+    _http,
+    key,
+    _MutationUse(),
+    baseUrl: baseUrl,
+    bearerToken: bearerToken,
+    defaultAbortTrigger: defaultAbortTrigger,
+    auth: auth,
+  );
+
+  /// A client whose requests share this client's transport, session, auth and mutation
+  /// restrictions, and are aborted when either [abortTrigger] or this client's
+  /// [defaultAbortTrigger] completes. A call's explicit `abortTrigger` still overrides this
+  /// combined default, as it does on any client.
+  StubeClient withAbortTrigger(Future<void> abortTrigger) => StubeClient._(
+    _http,
+    _mutationKey,
+    _mutationUse,
+    baseUrl: baseUrl,
+    bearerToken: bearerToken,
+    defaultAbortTrigger: _combineAbortTriggers(
+      defaultAbortTrigger,
+      abortTrigger,
+    ),
+    auth: auth,
+  );
+
+  static Future<void>? _combineAbortTriggers(
+    Future<void>? first,
+    Future<void>? second,
+  ) {
+    if (first == null) return second;
+    if (second == null) return first;
+    return Future.any<void>([first, second]);
+  }
 
   /// `GET`, decoded by [decode]. Completing [abortTrigger] before the response arrives closes the
   /// connection and throws [http.RequestAbortedException].
@@ -228,6 +287,9 @@ class StubeClient {
     int? contentLength,
     Future<void>? abortTrigger,
   }) async {
+    if (_mutationKey != null && !_readMethods.contains(method.toUpperCase())) {
+      throw UnsupportedError('a mutation client does not support raw writes');
+    }
     abortTrigger ??= defaultAbortTrigger;
     final uri = _sameOriginUri(path);
     for (final name in headers.keys) {
@@ -289,6 +351,8 @@ class StubeClient {
     'te',
     'upgrade',
   };
+
+  static const _readMethods = {'GET', 'HEAD', 'OPTIONS', 'TRACE'};
 
   static http.BaseRequest _sendRequest(
     String method,
@@ -355,9 +419,24 @@ class StubeClient {
     abortTrigger ??= defaultAbortTrigger;
     final uri = _uri(path, query);
     final unsafe = method != 'GET';
+    final fixedKey = _mutationKey;
+    if (unsafe && fixedKey != null) {
+      if (idempotencyKey != null) {
+        throw ArgumentError.value(
+          idempotencyKey,
+          'idempotencyKey',
+          'a mutation client already sets the idempotency key',
+        );
+      }
+      final mutationUse = _mutationUse!;
+      if (mutationUse.used) {
+        throw StateError('this mutation client has already made a write');
+      }
+      mutationUse.used = true;
+    }
     // One key for the whole call, so a retry after a refresh is the same
     // request to the server.
-    final key = unsafe ? _quoted(idempotencyKey ?? _uuid4()) : null;
+    final key = unsafe ? _quoted(idempotencyKey ?? fixedKey ?? _uuid4()) : null;
     final encodedBody = body == null ? null : jsonEncode(body);
     var token = _token();
     var transportRetried = false;
@@ -494,6 +573,10 @@ class StubeClient {
     return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
         '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
   }
+}
+
+class _MutationUse {
+  bool used = false;
 }
 
 /// A request whose [body] is handed to the transport as is: nothing reads it until the

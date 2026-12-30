@@ -38,12 +38,23 @@ Requires: household-apps group 4; household-apps group 7
 
 - [x] 8.1 Fail `web_publish_launch_and_remove_inventory`, `web_owner_lookup_failure_is_unknown_and_retryable` and `web_publication_changes_use_narrow_invalidation` before adding owner publish and confirmed removal controls beside Share, retryable owner lookup and launcher refresh events. Check keyboard access, labels, compact and wide layouts, reader and editor roles, revoked links and resync. Update web instructions and stube-ui guidance.
 
-## 5. Open household apps in Hub
+## 5. Open authenticated published links in Hub
 
-Requires: household-tables group 6
+Requires: household-tables group 6; household-apps group 3
 
-- [ ] 5.1 Fail `hub_dynamic_apps_clear_on_switch_or_failure` before wiring authorized launcher entries, including late replies, invalid targets and disablement.
-- [ ] 5.2 Fail `hub_publish_open_remove_compact_and_wide` and `hub_revocation_clears_published_grid` before connecting owner controls and links to the original grid. Cover read-only and editor roles, accessibility and visual review. Update Hub instructions and run make check-dart-visuals.
+- [x] 5.1 Fail `hub_published_link_rechecks_grants_and_refresh` and `hub_published_link_rejects_malformed_target` before resolving `/app/<global app ID>` through Tables into the original native grid, validating the global app and local table IDs, rechecking on visibility and resume, and clearing rows, drafts and dialogs on denial or removal. Check owner, editor and reader grants, revoked links, direct table links and retry. Update Hub instructions and stube-module and stube-ui guidance.
+
+## 9. Discover household apps in Hub launchers
+
+Requires: household-apps group 1; household-apps group 5
+
+- [ ] 9.1 Fail `hub_dynamic_apps_clear_on_switch_or_failure`, `hub_dynamic_app_open_fails_closed_without_a_mount`, `hub_invalid_dynamic_targets_are_ignored`, `hub_dynamic_app_names_count_unicode_scalars`, `hub_static_module_launch_still_opens_the_browser`, `hub_opt_out_provider_is_not_fetched` and `hub_disabled_provider_is_not_fetched` before wiring session-only launcher entries, validated targets and fail-closed opening without external fallback. Check late replies, static navigation and session changes. Update Hub instructions and stube-ui guidance.
+
+## 10. Manage household apps from the Hub table
+
+Requires: household-apps group 5; household-apps group 9
+
+- [ ] 10.1 Fail `hub_publish_open_remove_compact_and_wide` and `hub_revocation_clears_published_grid` before adding owner publish and confirmed removal controls beside Share, retryable publication lookup, real native controls with English and German texts, and compact and wide evidence. Check editor and reader roles, revoked and removed links, keyboard labels and accessible tap targets. Update Hub instructions and run `make check-dart-visuals`.
 
 ## 6. Verify one inventory across clients
 

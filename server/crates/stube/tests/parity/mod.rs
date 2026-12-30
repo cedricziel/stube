@@ -818,6 +818,7 @@ impl Fixture {
                     "files_write".to_owned(),
                     "files_replace".to_owned(),
                     "files_versions".to_owned(),
+                    "files_version_text".to_owned(),
                     "files_sync_report".to_owned(),
                     "files_sync_pairings".to_owned(),
                     "files_stop_sync_pairing".to_owned(),

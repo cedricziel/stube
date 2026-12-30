@@ -142,6 +142,8 @@ describe("A formatted note", () => {
     );
     expect(all(el, "a")).toEqual(["Map (map.example)"]);
     expect(el.textContent).toContain("[Bad][b] and Packing");
+    // Without a place to go to, it is only its words.
+    expect(el.querySelector("[role=link]")).toBeNull();
   });
 
   it("a_picture_from_the_internet_is_a_link", () => {

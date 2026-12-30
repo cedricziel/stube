@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../account/shown_address.dart';
 import '../stube_icon.dart';
 import '../theme/tokens.dart';
 
@@ -87,6 +88,7 @@ class StubeValueTile extends StatelessWidget {
     this.onTap,
     this.destructive = false,
     this.enabled = true,
+    this.address = false,
     super.key,
   });
 
@@ -109,6 +111,9 @@ class StubeValueTile extends StatelessWidget {
   /// Whether the row can be chosen at all; a row that cannot is drawn and announced as off.
   final bool enabled;
 
+  /// Whether [value] names a server, so a long address breaks at its dots.
+  final bool address;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
@@ -125,6 +130,11 @@ class StubeValueTile extends StatelessWidget {
       ),
       subtitle: value == null
           ? null
+          : address
+          ? AddressText(
+              value!,
+              style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            )
           : Text(
               value!,
               style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
