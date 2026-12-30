@@ -9,18 +9,21 @@
 use std::net::SocketAddr;
 
 use axum::extract::ConnectInfo;
-use http::StatusCode;
+use http::{Method, StatusCode};
+use serde_json::json;
 use stube_identity::authn::ip::ClientIpConfig;
 use stube_identity::authn::session::{Amr, NewSession, Session};
 use stube_identity::clock::Clock;
 use stube_identity::oauth::clients::{
     GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN, GRANT_TOKEN_EXCHANGE, TV_CLIENT_ID,
 };
-use stube_identity::oauth::token::device::{DeviceGrants, DeviceRequest, UserCode};
-use stube_sdk::{AccountId, HouseholdId};
+use stube_identity::oauth::token::device::{
+    Approval, Decided, DeviceGrants, DeviceRequest, UserCode,
+};
+use stube_sdk::{AccountId, HouseholdId, Role};
 
 use super::Fixture;
-use super::oauth::{TokenAnswer, app_client, oauth_post};
+use super::oauth::{TokenAnswer, app_client, oauth_post, token_request};
 
 /// The device endpoints with a member of household "Home" who can answer.
 pub struct Tv {
@@ -75,6 +78,16 @@ pub fn peer() -> ConnectInfo<SocketAddr> {
 pub async fn start(router: &axum::Router, client: &str, scope: &str) -> TokenAnswer {
     let form = [("client_id", client), ("scope", scope)];
     oauth_post(router, "/oauth/device_authorization", &form, None).await
+}
+
+/// Polls with `device_code` as `client`.
+pub async fn poll(router: &axum::Router, client: &str, device_code: &str) -> TokenAnswer {
+    let form = [
+        ("grant_type", GRANT_DEVICE_CODE),
+        ("client_id", client),
+        ("device_code", device_code),
+    ];
+    token_request(router, &form, None).await
 }
 
 impl Tv {
@@ -148,5 +161,40 @@ impl Tv {
     pub async fn find(&self, codes: &Codes) -> Option<DeviceRequest> {
         let code = UserCode::parse(&codes.user).unwrap();
         self.devices.find(&code).await.unwrap()
+    }
+
+    /// The person's approval for `household`.
+    #[must_use]
+    pub fn approval(&self, household: HouseholdId) -> Approval {
+        Approval::new(
+            self.account,
+            household,
+            self.session.id,
+            self.session.auth_time,
+        )
+    }
+
+    /// The person allows `request` in their household.
+    pub async fn answer(&self, request: &DeviceRequest) -> Decided {
+        let approval = self.approval(self.household);
+        self.devices.approve(&request.id, &approval).await.unwrap()
+    }
+
+    /// The person allows the request behind `codes`.
+    pub async fn approve(&self, codes: &Codes) {
+        let request = self.find(codes).await.unwrap();
+        assert_eq!(self.answer(&request).await, Decided::Approved);
+    }
+
+    /// The person signs out on all devices, this one too.
+    pub async fn sign_out_everywhere(&self) {
+        let api = self.fx.api().await;
+        let household = Some((self.household, Role::Member));
+        let person = self.fx.principal(self.account, household, &["core:write"]);
+        let body = json!({ "keep_current": false });
+        let answer = api
+            .send(&person, Method::POST, "/me/sign-out", Some(body), &[])
+            .await;
+        assert_eq!(answer.status, StatusCode::NO_CONTENT, "{}", answer.text);
     }
 }

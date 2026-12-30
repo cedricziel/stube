@@ -41,13 +41,15 @@ use crate::crypto::{OpaqueKind, OpaqueToken};
 use crate::oauth::authorize::parse_role;
 use crate::oauth::clients::{
     AUTH_NONE, Client, ClientError, ClientKind, Clients, GRANT_AUTHORIZATION_CODE,
-    GRANT_REFRESH_TOKEN, GRANT_TOKEN_EXCHANGE,
+    GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN, GRANT_TOKEN_EXCHANGE,
 };
 use crate::oauth::consent::ConsentExtensions;
 use crate::oauth::metadata::issuer;
 use crate::oauth::no_store;
 use crate::oauth::scopes;
-use crate::tokens::jwt::{ACCESS_TYP, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign};
+use crate::tokens::jwt::{
+    ACCESS_TYP, AMR_DEVICE, AccessGrant, ID_TYP, TOKEN_LIFETIME, TokenKind, sign,
+};
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 
@@ -533,6 +535,10 @@ impl TokenEndpoint {
                 self.refresh_grant(&client, presented, form.get("scope")?, Caller::Http)
                     .await?
             }
+            GRANT_DEVICE_CODE => {
+                let code = form.require("device_code", "device_code is missing")?;
+                self.device_grant(&client, code).await?
+            }
             GRANT_TOKEN_EXCHANGE => {
                 if !exchange::may_exchange(&client) {
                     return Err(unauthorized_client());
@@ -709,36 +715,18 @@ impl TokenEndpoint {
         let Some(standing) = standing else {
             return Err(internal(&"standing checked above"));
         };
-        // `core:admin` follows the live role, which may have changed since
-        // consent.
-        let scopes = standing.allowed(row.scopes.clone());
-        let family_ends = now + REFRESH_ABSOLUTE;
-        insert_family(&mut tx, family, &client.id, &row, &scopes, now).await?;
-        let refresh = if offers_refresh(client, &scopes) {
-            Some(insert_refresh(&mut tx, family, now, family_ends).await?)
-        } else {
-            None
+        let grant = Grant {
+            account: row.account_id,
+            household: row.household_id,
+            resource: row.resource,
+            scopes: row.scopes,
+            auth_time: row.auth_time,
+            amr: row.amr,
+            nonce: row.nonce,
         };
-        mark_used(&mut tx, &client.id, now).await?;
+        let issued = grant.begin(&mut tx, client, family, standing, now).await?;
         let granted = self
-            .sign_tokens(
-                client,
-                Issued {
-                    account: row.account_id,
-                    household: row.household_id,
-                    resource: row.resource,
-                    scopes,
-                    family,
-                    auth_time: row.auth_time,
-                    amr: row.amr,
-                    nonce: row.nonce,
-                    at: now,
-                    answered_at: now,
-                    refresh,
-                    standing,
-                },
-                caller == Caller::Http,
-            )
+            .sign_tokens(client, issued, caller == Caller::Http)
             .await?;
         tx.commit().await?;
         Ok(granted)
@@ -894,6 +882,7 @@ impl TokenEndpoint {
             kind,
             sid: issued.family,
             auth_time: Some(issued.auth_time),
+            device: issued.amr.iter().any(|a| a == AMR_DEVICE),
         };
         let access_key = self.0.keys.active(KeyAlg::EdDSA).await?;
         let mut claims = access.claims(now);
@@ -1221,34 +1210,69 @@ pub(crate) async fn standing(
     }))
 }
 
-/// Starts the refresh family `family` for the grant of the code `row`,
-/// ending [`REFRESH_ABSOLUTE`] after `now`.
-async fn insert_family(
-    tx: &mut InstanceTx,
-    family: Uuid,
-    client: &str,
-    row: &CodeRow,
-    scopes: &[String],
-    now: OffsetDateTime,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
-           scopes, auth_time, created_at, absolute_expires_at, amr) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
-    )
-    .bind(family)
-    .bind(client)
-    .bind(row.account_id)
-    .bind(row.household_id)
-    .bind(&row.resource)
-    .bind(scopes)
-    .bind(row.auth_time)
-    .bind(now)
-    .bind(now + REFRESH_ABSOLUTE)
-    .bind(&row.amr)
-    .execute(tx.conn())
-    .await?;
-    Ok(())
+/// What a person approved, as the redeemed code recorded it.
+struct Grant {
+    account: AccountId,
+    household: Option<HouseholdId>,
+    resource: String,
+    scopes: Vec<String>,
+    auth_time: OffsetDateTime,
+    amr: Vec<String>,
+    nonce: Option<String>,
+}
+
+impl Grant {
+    /// Starts the refresh family `family` for `client`, ending
+    /// [`REFRESH_ABSOLUTE`] after `now`. `core:admin` follows the live role,
+    /// which may have changed since the approval.
+    async fn begin(
+        self,
+        tx: &mut InstanceTx,
+        client: &Client,
+        family: Uuid,
+        standing: Standing,
+        now: OffsetDateTime,
+    ) -> Result<Issued, Failure> {
+        let scopes = standing.allowed(self.scopes);
+        let family_ends = now + REFRESH_ABSOLUTE;
+        sqlx::query(
+            "INSERT INTO core.refresh_families (id, client_id, account_id, household_id, resource, \
+               scopes, auth_time, created_at, absolute_expires_at, amr) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        )
+        .bind(family)
+        .bind(&client.id)
+        .bind(self.account)
+        .bind(self.household)
+        .bind(&self.resource)
+        .bind(&scopes)
+        .bind(self.auth_time)
+        .bind(now)
+        .bind(family_ends)
+        .bind(&self.amr)
+        .execute(tx.conn())
+        .await?;
+        let refresh = if offers_refresh(client, &scopes) {
+            Some(insert_refresh(tx, family, now, family_ends).await?)
+        } else {
+            None
+        };
+        mark_used(tx, &client.id, now).await?;
+        Ok(Issued {
+            account: self.account,
+            household: self.household,
+            resource: self.resource,
+            scopes,
+            family,
+            auth_time: self.auth_time,
+            amr: self.amr,
+            nonce: self.nonce,
+            at: now,
+            answered_at: now,
+            refresh,
+            standing,
+        })
+    }
 }
 
 /// Revokes the refresh family `family` and the families linked to it, and

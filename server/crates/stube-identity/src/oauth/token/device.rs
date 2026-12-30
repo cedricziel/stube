@@ -21,21 +21,27 @@ use http::{Extensions, HeaderMap, StatusCode};
 use serde_json::json;
 use stube_db::DbError;
 use stube_sdk::sealer::Sealer;
-use time::Duration;
+use stube_sdk::{AccountId, HouseholdId, SessionId};
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{Failure, Form, MAX_BODY, TokenEndpoint, internal, oauth, read, unauthorized_client};
+use super::{
+    Failure, Form, Grant, Granted, MAX_BODY, TokenEndpoint, internal, invalid_grant, oauth, read,
+    standing_since, unauthorized_client,
+};
 use crate::authn::ip::ClientIpConfig;
 use crate::authn::throttle::{Bucket, ip_key};
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, fill_random};
 use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE};
 use crate::oauth::no_store;
+use crate::tokens::jwt::AMR_DEVICE;
 
 /// All a device may ever get.
 pub const DEVICE_SCOPES: [&str; 2] = ["photos:read", "music:read"];
 /// How long a person has to answer a request.
 pub const LIFETIME: Duration = Duration::minutes(10);
-/// The seconds between two polls.
+/// The seconds between two polls, and what each poll that comes too early adds.
 const INTERVAL_S: i32 = 5;
 /// The letters of a user code: no vowels, so no words, and none that look alike
 /// (RFC 8628 §6.1).
@@ -101,6 +107,46 @@ pub struct DeviceRequest {
     pub client: Client,
     /// What it asks for.
     pub scopes: Vec<String>,
+}
+
+/// A person's approval of a request.
+#[derive(Debug, Clone, Copy)]
+pub struct Approval {
+    account: AccountId,
+    household: HouseholdId,
+    session: SessionId,
+    auth_time: OffsetDateTime,
+}
+
+impl Approval {
+    /// `account` allows the request in `household`, from the browser sign-in
+    /// `session` made at `auth_time`.
+    #[must_use]
+    pub const fn new(
+        account: AccountId,
+        household: HouseholdId,
+        session: SessionId,
+        auth_time: OffsetDateTime,
+    ) -> Self {
+        Self {
+            account,
+            household,
+            session,
+            auth_time,
+        }
+    }
+}
+
+/// What became of an approval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Decided {
+    /// The device's next poll gets its tokens.
+    Approved,
+    /// The request expired or was answered already.
+    Gone,
+    /// The person may not use the household, or their sign-in ended.
+    NotAllowed,
 }
 
 /// A device request could not be read or answered.
@@ -278,6 +324,69 @@ impl DeviceGrants {
         Ok(client.map(|client| DeviceRequest { id, client, scopes }))
     }
 
+    /// Records that the person allowed the request `id`. The device gets its tokens
+    /// when it polls, if the person may still use the household then.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError`].
+    pub async fn approve(&self, id: &[u8], approval: &Approval) -> Result<Decided, DeviceError> {
+        let (account, household) = (approval.account, Some(approval.household));
+        let mut tx = self.endpoint.0.db.instance_tx().await?;
+        // Held until the approval is stored, so ending the sign-in waits for it
+        // and ends it too.
+        let signed_in: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.sessions WHERE id = $1 AND account_id = $2 FOR KEY SHARE",
+        )
+        .bind(approval.session)
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+        let standing =
+            standing_since(&mut tx, account, household, Some(approval.auth_time)).await?;
+        if signed_in.is_none() || standing.is_none() {
+            return Ok(Decided::NotAllowed);
+        }
+        let updated = sqlx::query(
+            "UPDATE core.device_authorizations \
+             SET status = 'approved', account_id = $2, household_id = $3, auth_time = $4 \
+             WHERE device_code_hash = $1 AND status = 'pending' AND expires_at > $5",
+        )
+        .bind(id)
+        .bind(account)
+        .bind(household)
+        .bind(approval.auth_time)
+        .bind(self.endpoint.0.clock.now())
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(if updated.rows_affected() == 1 {
+            Decided::Approved
+        } else {
+            Decided::Gone
+        })
+    }
+
+    /// Records that the person refused the request `id`; `false` when it expired or
+    /// was answered already.
+    ///
+    /// # Errors
+    ///
+    /// [`DeviceError`].
+    pub async fn deny(&self, id: &[u8]) -> Result<bool, DeviceError> {
+        let mut tx = self.endpoint.0.db.instance_tx().await?;
+        let updated = sqlx::query(
+            "UPDATE core.device_authorizations SET status = 'denied' \
+             WHERE device_code_hash = $1 AND status = 'pending' AND expires_at > $2",
+        )
+        .bind(id)
+        .bind(self.endpoint.0.clock.now())
+        .execute(tx.conn())
+        .await?;
+        tx.commit().await?;
+        Ok(updated.rows_affected() == 1)
+    }
+
     /// Deletes the requests that expired at least [`LIFETIME`] ago, so a device
     /// that still polls learns that its code expired; returns how many.
     ///
@@ -326,6 +435,102 @@ async fn authorize(
         endpoint.grants.begin(&headers, &form).await
     };
     answer.await.unwrap_or_else(IntoResponse::into_response)
+}
+
+#[derive(sqlx::FromRow)]
+struct Polled {
+    status: String,
+    scopes: Vec<String>,
+    resource: String,
+    interval_s: i32,
+    last_poll_at: Option<OffsetDateTime>,
+    expires_at: OffsetDateTime,
+    account_id: Option<AccountId>,
+    household_id: Option<HouseholdId>,
+    auth_time: Option<OffsetDateTime>,
+}
+
+impl TokenEndpoint {
+    /// Answers a poll of `client` with the device code `presented`.
+    pub(super) async fn device_grant(
+        &self,
+        client: &Client,
+        presented: &str,
+    ) -> Result<Granted, Failure> {
+        may_ask(client)?;
+        let not_valid = || invalid_grant("the device code is not valid");
+        let code = OpaqueToken::parse(OpaqueKind::Bare, presented).ok_or_else(not_valid)?;
+        let id = code.hash();
+        let mut tx = self.0.db.instance_tx().await?;
+        // Of two polls the second waits here and then finds the code used.
+        let row: Option<Polled> = sqlx::query_as(
+            "SELECT status, scopes, resource, interval_s, last_poll_at, expires_at, account_id, \
+               household_id, auth_time \
+             FROM core.device_authorizations \
+             WHERE device_code_hash = $1 AND client_id = $2 FOR UPDATE",
+        )
+        .bind(id.as_bytes().as_slice())
+        .bind(&client.id)
+        .fetch_optional(tx.conn())
+        .await?;
+        let row = row
+            .filter(|row| row.status != "consumed")
+            .ok_or_else(not_valid)?;
+        let now = self.0.clock.now();
+        if row.expires_at <= now {
+            return Err(oauth("expired_token", "nobody answered in time"));
+        }
+        if row.status == "denied" {
+            return Err(oauth("access_denied", "the person refused"));
+        }
+        let (Some(account), Some(auth_time)) = (row.account_id, row.auth_time) else {
+            let early = row
+                .last_poll_at
+                .is_some_and(|last| now - last < Duration::seconds(i64::from(row.interval_s)));
+            sqlx::query(
+                "UPDATE core.device_authorizations \
+                 SET last_poll_at = $2, interval_s = interval_s + $3 WHERE device_code_hash = $1",
+            )
+            .bind(id.as_bytes().as_slice())
+            .bind(now)
+            .bind(if early { INTERVAL_S } else { 0 })
+            .execute(tx.conn())
+            .await?;
+            tx.commit().await?;
+            return Err(if early {
+                oauth("slow_down", "wait 5 seconds longer between polls")
+            } else {
+                oauth("authorization_pending", "nobody has answered yet")
+            });
+        };
+        sqlx::query(
+            "UPDATE core.device_authorizations SET status = 'consumed' WHERE device_code_hash = $1",
+        )
+        .bind(id.as_bytes().as_slice())
+        .execute(tx.conn())
+        .await?;
+        let standing = standing_since(&mut tx, account, row.household_id, Some(auth_time)).await?;
+        let Some(standing) = standing else {
+            tx.commit().await?;
+            return Err(invalid_grant("the account may no longer use this grant"));
+        };
+        let grant = Grant {
+            account,
+            household: row.household_id,
+            resource: row.resource,
+            scopes: row.scopes,
+            auth_time,
+            amr: vec![AMR_DEVICE.to_owned()],
+            nonce: None,
+        };
+        let issued = grant
+            .begin(&mut tx, client, Uuid::now_v7(), standing, now)
+            .await?;
+        let granted = self.sign_tokens(client, issued, true).await?;
+        tx.commit().await?;
+        tracing::info!(client = %client.id, sid = %granted.issued.family, "a device signed in");
+        Ok(granted)
+    }
 }
 
 #[cfg(test)]
