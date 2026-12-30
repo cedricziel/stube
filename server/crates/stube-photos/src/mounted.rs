@@ -206,6 +206,8 @@ enum Turn {
     DiskAway,
     /// Something else is in the way, not the photo: it keeps its attempts.
     NotNow,
+    /// Stube's own storage takes no previews, so reading further photos would be for nothing.
+    StorageAway,
     /// Reading it failed; it has further attempts.
     Failed,
 }
@@ -236,7 +238,8 @@ impl Run<'_> {
             if files == share.files || started.elapsed() >= share.time {
                 break true;
             }
-            // The schedule asks again, so the reading goes on by itself when there is room.
+            // The schedule asks again, so the reading goes on by itself when there is room, and
+            // when the storage takes previews again.
             if !self.has_room().await? {
                 break false;
             }
@@ -248,6 +251,10 @@ impl Run<'_> {
                 Turn::Over => {}
                 Turn::DiskAway => self.skip_folder(asset).await?,
                 Turn::NotNow => self.not_counted(asset.id).await?,
+                Turn::StorageAway => {
+                    self.not_counted(asset.id).await?;
+                    break false;
+                }
                 Turn::Failed => self.give_up().await?,
             }
         };
@@ -418,7 +425,8 @@ fn turn(code: &str, asset: Uuid) -> Result<Turn, Broken> {
     let turn = match code {
         "database" => return Err(code.to_owned()),
         "source-unavailable" | "content-unavailable" => Turn::DiskAway,
-        "cancelled" | "blob-put" | "blobs-unavailable" => Turn::NotNow,
+        "blob-put" | "blobs-unavailable" => Turn::StorageAway,
+        "cancelled" => Turn::NotNow,
         scratch if scratch.starts_with("scratch-") => Turn::NotNow,
         _ => Turn::Failed,
     };

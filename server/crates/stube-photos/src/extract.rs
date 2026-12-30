@@ -1662,10 +1662,11 @@ pub(crate) mod tests {
     struct UnusedBlobs;
 
     #[derive(Debug, Default)]
-    /// What is stored, and the room a job is told of.
+    /// What is stored, the room a job is told of, and whether writes are refused.
     pub(crate) struct MemoryBlobs(
         Mutex<HashMap<BlobHash, Bytes>>,
         pub(crate) Mutex<Option<u64>>,
+        pub(crate) Mutex<bool>,
     );
 
     #[derive(Debug)]
@@ -1733,6 +1734,9 @@ pub(crate) mod tests {
             media_type: Option<&'a str>,
         ) -> BoxFuture<'a, Result<(BlobMeta, PutReceipt), BlobError>> {
             Box::pin(async move {
+                if *self.2.lock().unwrap() {
+                    return Err(BlobError::Backend("away".to_owned()));
+                }
                 let mut collected = Vec::new();
                 while let Some(chunk) = body.next().await {
                     let chunk = chunk.map_err(|error| BlobError::Backend(error.to_string()))?;

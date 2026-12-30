@@ -80,12 +80,28 @@ fn waiting() -> Photo {
 
 impl Home {
     async fn new() -> Self {
+        Self::with_config(pairing_off()).await
+    }
+
+    /// With stand-ins for the decoders, whose preview is the photo itself.
+    async fn with_decoders() -> Self {
+        let runner = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../stube/tests/data/photos-reading/runner.sh"
+        );
+        let mut config = pairing_off();
+        config["vips_path"] = "/usr/bin/true".into();
+        config["sandbox_runner_path"] = runner.into();
+        Self::with_config(config).await
+    }
+
+    async fn with_config(config: serde_json::Value) -> Self {
         let db = migrated().await;
         let id = household(db.db(), "Mounted photos").await;
         let (disk, jobs) = (Arc::new(Disk::default()), Arc::new(JobsRecorder::default()));
         let blobs = Arc::new(MemoryBlobs::default());
         let ctx = context_builder(
-            pairing_off(),
+            config,
             db.db(),
             disk.clone(),
             Arc::new(stube_testkit::fakes::AllModulesOn),
@@ -230,6 +246,34 @@ async fn a_nearly_full_disk_makes_the_reading_wait() {
     *home.blobs.1.lock().unwrap() = Some(ROOM);
     home.run(SHARE).await;
     assert!(home.was_read(photo).await);
+}
+
+#[tokio::test]
+async fn a_storage_that_refuses_previews_ends_the_run() {
+    let home = Home::with_decoders().await;
+    let mut photos = Vec::new();
+    for year in [2023, 2024, 2025] {
+        photos.push(home.photo("trip", year).await);
+    }
+    *home.blobs.2.lock().unwrap() = true;
+
+    home.run(SHARE).await;
+
+    let mut read = 0;
+    for photo in &photos {
+        let (state, _, attempts) = home.state(*photo).await;
+        assert_eq!((state.as_str(), attempts), ("pending", 0));
+        read += usize::from(home.was_read(*photo).await);
+    }
+    assert_eq!(read, 1);
+    assert!(home.queued().is_empty(), "the schedule asks again");
+
+    *home.blobs.2.lock().unwrap() = false;
+    home.run(SHARE).await;
+    for photo in photos {
+        let ready = ("ready".to_owned(), Some("Pixel 8".to_owned()), 0);
+        assert_eq!(home.state(photo).await, ready);
+    }
 }
 
 #[tokio::test]

@@ -8,7 +8,7 @@ Builds each household's photo and video library from the files Files holds, extr
 
 ### Requirement: Photos in mounted folders are read behind uploads
 
-One job per household SHALL read the photos on external mounts one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop before a photo when its previews would take room that is kept for uploads. No write SHALL be attempted on the mount.
+One job per household SHALL read the photos on external mounts one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
 
 #### Scenario: Folder attached long ago
 
@@ -29,6 +29,11 @@ One job per household SHALL read the photos on external mounts one at a time, ne
 
 - **WHEN** less is free than the reserve and the room kept for uploads, 10 GiB or a tenth of the disk or quota, whichever is less
 - **THEN** no further mounted photo is read, none is `failed`, uploads go on, and the reading goes on by itself when there is room
+
+#### Scenario: Server storage refuses previews
+
+- **WHEN** Stube's own storage is away or refuses writes while mounted photos wait
+- **THEN** the run ends after one photo, which loses no attempt, no further run is queued, and the schedule tries again
 
 #### Scenario: Access ended or folder detached
 
