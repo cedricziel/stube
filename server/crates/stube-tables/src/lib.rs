@@ -36,10 +36,11 @@ pub struct Tables(OnceLock<ModuleCtx>);
 impl Module for Tables {
     fn manifest(&self) -> Manifest {
         Manifest::new("tables", env!("CARGO_PKG_VERSION"))
-            .contract("^1.37")
+            .contract("^1.52")
             .default_enabled(false)
             .capabilities(&[
                 Capability::Records,
+                Capability::RecordComparisons,
                 Capability::Mcp,
                 Capability::Db,
                 Capability::Authz,
@@ -735,4 +736,29 @@ async fn revoke(
         saved,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_declares_records() {
+        assert!(
+            Tables::default()
+                .manifest()
+                .capabilities
+                .contains(&Capability::Records)
+        );
+    }
+
+    #[test]
+    fn manifest_declares_record_comparisons() {
+        assert!(
+            Tables::default()
+                .manifest()
+                .capabilities
+                .contains(&Capability::RecordComparisons)
+        );
+    }
 }
