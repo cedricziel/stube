@@ -609,7 +609,10 @@ void main() {
     await tester.tap(agree);
     await settleOrFail(
       tester,
-      done: () => find.text(photosSavedMessage).evaluate().isNotEmpty,
+      done: () => find
+          .text(const EnglishSendCopyWords().saved(SavedMotion.none))
+          .evaluate()
+          .isNotEmpty,
       what: 'the photo to be saved',
     );
     expect(

@@ -137,7 +137,10 @@ void main() {
       await done;
 
       expect(controller.phase, PhotosSendCopyPhase.idle);
-      expect(controller.notice, photosSavedMessage);
+      expect(
+        controller.notice,
+        const EnglishSendCopyWords().saved(SavedMotion.none),
+      );
       expect(controller.failure, isNull);
       expect(controller.busy, isFalse);
     },
