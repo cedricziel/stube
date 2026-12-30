@@ -32,7 +32,6 @@ class _LinkServer extends TablesServer {
   final apps = <String, Map<String, Object?>>{};
   final appCalls = <_AppCall>[];
   final requestLog = <({String method, String path, String account})>[];
-  Completer<void>? holdTableList;
   int? failNextAppLookupStatus;
   var _seq = 0;
 
@@ -80,7 +79,6 @@ class _LinkServer extends TablesServer {
     super.clearLog();
     appCalls.clear();
     requestLog.clear();
-    holdTableList = null;
     failNextAppLookupStatus = null;
   }
 
@@ -94,15 +92,7 @@ class _LinkServer extends TablesServer {
       account: account ?? '',
     ));
     if (!path.startsWith('/api/tables/v1/apps')) {
-      final response = await super.send(request);
-      if (request.method == 'GET' && path == '/api/tables/v1/tables') {
-        final hold = holdTableList;
-        if (hold != null) {
-          holdTableList = null;
-          await hold.future;
-        }
-      }
-      return response;
+      return super.send(request);
     }
     if (account == null) {
       unauthorized.add('${request.method} $path');
