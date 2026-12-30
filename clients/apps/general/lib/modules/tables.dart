@@ -161,6 +161,44 @@ String? _tableIdFromPath(String path) {
   return match?.group(1)?.toLowerCase();
 }
 
+final _appIdPattern = RegExp(
+  r'^stube:tables:app:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-'
+  r'[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
+);
+final _appPathPattern = RegExp(
+  r'^/app/(stube:tables:app:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-'
+  r'[89ab][0-9a-f]{3}-[0-9a-f]{12})$',
+);
+final _uuidPattern = RegExp(
+  r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-'
+  r'[0-9a-fA-F]{12}$',
+);
+const _notFoundProblem = StubeProblem(
+  type: 'urn:stube:problem:not-found',
+  title: 'Not found',
+  status: 404,
+);
+
+bool _isAppId(String id) => _appIdPattern.hasMatch(id);
+bool _isTableUuid(String id) => _uuidPattern.hasMatch(id);
+bool _isAppPath(String path) => path.startsWith('/app/');
+String? _appIdFromPath(String path) =>
+    _appPathPattern.firstMatch(path)?.group(1);
+String _localAppId(String id) => id.substring(id.length - 36);
+
+enum _RouteKind { discovery, table, app }
+
+({_RouteKind kind, String? appId, String? tableId}) _routeForPath(String path) {
+  if (_isAppPath(path)) {
+    return (kind: _RouteKind.app, appId: _appIdFromPath(path), tableId: null);
+  }
+  final tableId = _tableIdFromPath(path);
+  if (tableId != null) {
+    return (kind: _RouteKind.table, appId: null, tableId: tableId);
+  }
+  return (kind: _RouteKind.discovery, appId: null, tableId: null);
+}
+
 String _cellText(TableCell? cell) => switch (cell) {
   null => '',
   TableCellText(:final value) => value,
@@ -226,9 +264,11 @@ class _TablesState extends State<_Tables> {
   int _rowsRun = 0;
   int _openRowRun = 0;
   int _routeGeneration = 0;
+  _RouteKind _routeKind = _RouteKind.discovery;
 
   List<HouseholdTable>? _tables;
   String? _routeTableId;
+  String? _routeAppId;
   HouseholdTable? _table;
   bool _loadingDetail = false;
   StubeProblem? _problem;
@@ -271,11 +311,16 @@ class _TablesState extends State<_Tables> {
   _Sort? _sort;
 
   bool _alive() => mounted && !_ended;
+  bool get _inExplicitRoute => _routeKind != _RouteKind.discovery;
+  bool get _hasRouteTarget => _routeTableId != null || _routeAppId != null;
 
   @override
   void initState() {
     super.initState();
-    _routeTableId = _tableIdFromPath(widget.ctx.route.path);
+    final route = _routeForPath(widget.ctx.route.path);
+    _routeKind = route.kind;
+    _routeAppId = route.appId;
+    _routeTableId = route.tableId;
     _routes = widget.ctx.routeChanges.listen(_routeChanged);
     _lifecycle = AppLifecycleListener(
       onResume: () {
@@ -324,36 +369,98 @@ class _TablesState extends State<_Tables> {
   }
 
   void _start() {
-    final id = _routeTableId;
-    if (id != null) {
-      unawaited(_openTable(id));
-      unawaited(_loadList(quiet: true));
-    } else {
-      unawaited(_loadList());
+    switch (_routeKind) {
+      case _RouteKind.app:
+        final appId = _routeAppId;
+        if (appId == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        unawaited(_openTable(null, appId: appId));
+        unawaited(_loadList(quiet: true));
+        return;
+      case _RouteKind.table:
+        final id = _routeTableId;
+        if (id == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        unawaited(_openTable(id));
+        unawaited(_loadList(quiet: true));
+        return;
+      case _RouteKind.discovery:
+        unawaited(_loadList());
+        return;
     }
   }
 
   Future<void> _resync() async {
     if (!_alive()) return;
-    final id = _routeTableId;
-    if (id != null) {
-      await _openTable(id, refresh: true);
-    } else {
-      await _loadList(quiet: _tables != null);
+    switch (_routeKind) {
+      case _RouteKind.app:
+        final appId = _routeAppId;
+        if (appId == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        await _openTable(null, appId: appId, refresh: true);
+        return;
+      case _RouteKind.table:
+        final id = _routeTableId;
+        if (id == null) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        await _openTable(id, refresh: true);
+        return;
+      case _RouteKind.discovery:
+        await _loadList(quiet: _tables != null);
+        return;
     }
   }
 
   void _routeChanged(host.ModuleRoute route) {
     if (!_alive()) return;
-    final id = _tableIdFromPath(route.path);
-    if (id == null) {
-      if (_routeTableId == null && _table == null) return;
-      _closeTable();
-      unawaited(_loadList(quiet: _tables != null));
-      return;
+    final next = _routeForPath(route.path);
+    final previous = _routeKind;
+    _routeKind = next.kind;
+    switch (next.kind) {
+      case _RouteKind.app:
+        final appId = next.appId;
+        if (appId == null) {
+          if (previous == _RouteKind.app &&
+              _routeAppId == null &&
+              _table == null &&
+              _problem != null) {
+            return;
+          }
+          _routeAppId = null;
+          _routeTableId = null;
+          _lose(_notFoundProblem);
+          return;
+        }
+        if (previous == _RouteKind.app &&
+            appId == _routeAppId &&
+            (_table != null || _loadingDetail)) {
+          return;
+        }
+        unawaited(_openTable(null, appId: appId));
+        return;
+      case _RouteKind.table:
+        final id = next.tableId!;
+        if (previous == _RouteKind.table &&
+            id == _routeTableId &&
+            (_table != null || _loadingDetail)) {
+          return;
+        }
+        unawaited(_openTable(id));
+        return;
+      case _RouteKind.discovery:
+        if (previous == _RouteKind.discovery && _table == null) return;
+        _closeTable();
+        unawaited(_loadList(quiet: _tables != null));
+        return;
     }
-    if (id == _routeTableId && (_table != null || _loadingDetail)) return;
-    unawaited(_openTable(id));
   }
 
   void _closeTable() {
@@ -363,7 +470,9 @@ class _TablesState extends State<_Tables> {
     _openRowRun++;
     _closeDialogs();
     setState(() {
+      _routeKind = _RouteKind.discovery;
       _routeTableId = null;
+      _routeAppId = null;
       _table = null;
       _loadingDetail = false;
       _problem = null;
@@ -410,6 +519,9 @@ class _TablesState extends State<_Tables> {
       _problem = problem;
       _problemKind = null;
       _tables = <HouseholdTable>[];
+      if (_routeKind == _RouteKind.app) {
+        _routeTableId = null;
+      }
       _table = null;
       _loadingDetail = false;
       _notice = null;
@@ -466,7 +578,7 @@ class _TablesState extends State<_Tables> {
         _tables = page.items;
         _listNotice = null;
         _listNoticeKind = null;
-        if (_routeTableId == null) {
+        if (!_inExplicitRoute) {
           _problem = null;
           _problemKind = null;
         }
@@ -477,7 +589,7 @@ class _TablesState extends State<_Tables> {
         _lose(e);
         return;
       }
-      if (_routeTableId != null) return;
+      if (_inExplicitRoute) return;
       if (quiet && _tables != null) {
         final text = _problemText(e);
         setState(() {
@@ -493,7 +605,7 @@ class _TablesState extends State<_Tables> {
       });
     } on Object {
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
-      if (_routeTableId != null) return;
+      if (_inExplicitRoute) return;
       if (quiet && _tables != null) {
         setState(() {
           _listNotice = null;
@@ -509,9 +621,13 @@ class _TablesState extends State<_Tables> {
     }
   }
 
-  Future<void> _openTable(String id, {bool refresh = false}) async {
+  Future<void> _openTable(
+    String? id, {
+    bool refresh = false,
+    String? appId,
+  }) async {
     if (!_alive()) return;
-    final localId = _localId(id);
+    final localId = id == null ? null : _localId(id);
     final run = ++_tableRun;
     if (!refresh) {
       _routeGeneration++;
@@ -519,7 +635,9 @@ class _TablesState extends State<_Tables> {
       _openRowRun++;
       _closeDialogs();
       setState(() {
+        _routeKind = appId != null ? _RouteKind.app : _RouteKind.table;
         _routeTableId = localId;
+        _routeAppId = appId;
         _problem = null;
         _problemKind = null;
         _loadingDetail = true;
@@ -555,6 +673,12 @@ class _TablesState extends State<_Tables> {
       });
     } else {
       setState(() {
+        if (appId != null) {
+          _routeKind = _RouteKind.app;
+        } else if (_routeTableId != null) {
+          _routeKind = _RouteKind.table;
+        }
+        _routeAppId = appId;
         _notice = null;
         _noticeKind = null;
         _problem = null;
@@ -563,14 +687,35 @@ class _TablesState extends State<_Tables> {
       });
     }
     try {
-      final table = await _api.getTable(id: localId);
+      var tableId = id;
+      if (appId != null) {
+        if (!_isAppId(appId)) {
+          _routeAppId = null;
+          _lose(_notFoundProblem);
+          return;
+        }
+        final app = await _api.getTableApp(id: _localAppId(appId));
+        if (!_alive() || run != _tableRun) return;
+        if (app.id != appId || !_isTableUuid(app.tableId)) {
+          _lose(_notFoundProblem);
+          return;
+        }
+        tableId = app.tableId;
+      }
+      if (tableId == null) {
+        _lose(_notFoundProblem);
+        return;
+      }
+      final table = await _api.getTable(id: _localId(tableId));
       if (!_alive() || run != _tableRun) return;
+      final local = _localId(table.id);
       final previous = _table;
       final owner = table.role == TableRole.owner;
       final writer = table.role != TableRole.reader;
       if (!owner) _closeShare();
       setState(() {
-        _routeTableId = localId;
+        _routeTableId = local;
+        _routeAppId = appId;
         _table = table;
         _problem = null;
         _problemKind = null;
@@ -590,7 +735,7 @@ class _TablesState extends State<_Tables> {
         final list = _tables;
         if (list != null) {
           final next = [...list];
-          final index = next.indexWhere((t) => _localId(t.id) == localId);
+          final index = next.indexWhere((t) => _localId(t.id) == local);
           if (index >= 0) {
             next[index] = table;
           } else {
@@ -1135,8 +1280,11 @@ class _TablesState extends State<_Tables> {
           _problem = null;
           _problemKind = null;
         });
+        final appId = _routeAppId;
         final id = _routeTableId;
-        if (id != null) {
+        if (appId != null) {
+          unawaited(_openTable(null, appId: appId));
+        } else if (id != null) {
           unawaited(_openTable(id));
         } else {
           unawaited(_loadList());
@@ -1149,8 +1297,8 @@ class _TablesState extends State<_Tables> {
         'urn:stube:problem:conflict' => false,
         _ => true,
       };
-      final tableDenied =
-          _routeTableId != null &&
+      final routeDenied =
+          _hasRouteTarget &&
           _problem != null &&
           (_problem!.status == 403 || _problem!.status == 404) &&
           !sharedRetry;
@@ -1165,7 +1313,7 @@ class _TablesState extends State<_Tables> {
                 onRetry: retry,
               ),
             ),
-            if (tableDenied)
+            if (routeDenied)
               Padding(
                 padding: EdgeInsets.only(bottom: tokens.space6),
                 child: FilledButton.tonal(
@@ -1177,7 +1325,7 @@ class _TablesState extends State<_Tables> {
         ),
       );
     }
-    if (_routeTableId != null) {
+    if (_inExplicitRoute) {
       final table = _table;
       if (table == null) {
         return Center(child: StubeLoading(label: copy.loadingTable));
@@ -1240,7 +1388,7 @@ class _TablesState extends State<_Tables> {
             copy: copy,
             isCurrent: () =>
                 _alive() &&
-                _routeTableId == null &&
+                !_inExplicitRoute &&
                 _problem == null &&
                 _problemKind == null,
             onCancel: () {
@@ -1313,8 +1461,12 @@ class _TablesState extends State<_Tables> {
         Text(table.title, style: Theme.of(context).textTheme.titleLarge),
         OutlinedButton(
           onPressed: () {
-            if (_routeTableId != null) {
-              unawaited(_openTable(_routeTableId!, refresh: true));
+            final appId = _routeAppId;
+            final id = _routeTableId;
+            if (appId != null) {
+              unawaited(_openTable(null, appId: appId, refresh: true));
+            } else if (id != null) {
+              unawaited(_openTable(id, refresh: true));
             }
           },
           child: Text(copy.refresh),
