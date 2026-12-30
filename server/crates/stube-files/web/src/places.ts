@@ -87,6 +87,8 @@ export interface Entry {
   readonly meta: string;
   /** What opening it does; trashed entries open nothing. */
   readonly opens: ObjectRef | null;
+  /** The parent before trashing, when the server names it (trash entries only). */
+  readonly parent?: string | null | undefined;
 }
 
 export interface PlaceView {
@@ -198,6 +200,7 @@ async function trash(
       detail: node.original_path,
       meta: `Trashed ${formats.date(node.trashed_at)}`,
       opens: null,
+      parent: node.parent,
     })),
     more,
     onmore: () => void pages.more(),

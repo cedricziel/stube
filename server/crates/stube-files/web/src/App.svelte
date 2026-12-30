@@ -2064,7 +2064,9 @@
             <ProblemView problem={toProblem(error)} onretry={retry} />
           {/await}
         {:else}
-          <PlaceList place={view} onopen={openEntry} />
+          {#key route.path}
+            <PlaceList {ctx} place={view} onopen={openEntry} />
+          {/key}
         {/if}
       {:else}
         {@const folder = view.folder.id}
