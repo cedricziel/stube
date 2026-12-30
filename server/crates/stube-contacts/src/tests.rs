@@ -1,3 +1,4 @@
+mod access;
 mod birthdays;
 
 use super::{Books, COLLECTIONS, Card, Contacts};
@@ -101,7 +102,7 @@ async fn household_card_isolation() {
     let homes = Households::new(db.db().clone());
     for name in ["North", "South"] {
         let h = homes.create(name).await.unwrap().id;
-        let mut book = Books::open(&ctx, &user(h, Role::Member), true)
+        let mut book = Books::open(&ctx, &joined(&db, h).await, true)
             .await
             .unwrap();
         assert!(
@@ -141,7 +142,7 @@ async fn stale_phone_cannot_overwrite() {
         .await
         .unwrap()
         .id;
-    let mut book = Books::open(&ctx, &user(h, Role::Member), true)
+    let mut book = Books::open(&ctx, &joined(&db, h).await, true)
         .await
         .unwrap();
     let card = Card::parse(CARD).unwrap();
@@ -191,7 +192,7 @@ async fn stale_phone_cannot_overwrite() {
         .unwrap();
     book.commit().await.unwrap();
 
-    let mut second = Books::open(&ctx, &user(h, Role::Member), true)
+    let mut second = Books::open(&ctx, &joined(&db, h).await, true)
         .await
         .unwrap();
     assert_eq!(
@@ -281,7 +282,7 @@ async fn conditional_card_transfer() {
         .await
         .unwrap()
         .id;
-    let phone = app(&ctx, user(h, Role::Member));
+    let phone = app(&ctx, joined(&db, h).await);
     let created = send(&phone, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
     assert_eq!(created.status(), 201);
     let duplicate = send(
@@ -381,8 +382,8 @@ async fn discover_household_book() {
         .await
         .unwrap()
         .id;
-    let a = app(&ctx, user(h, Role::Member));
-    let b = app(&ctx, user(h, Role::Member));
+    let a = app(&ctx, joined(&db, h).await);
+    let b = app(&ctx, joined(&db, h).await);
     assert_eq!(
         send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD)
             .await
@@ -428,7 +429,7 @@ async fn capacity_preserves_export() {
         .await
         .unwrap()
         .id;
-    let mut book = Books::open(&ctx, &user(h, Role::Member), true)
+    let mut book = Books::open(&ctx, &joined(&db, h).await, true)
         .await
         .unwrap();
     sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), $2 FROM generate_series(1,10000) AS i")
@@ -464,8 +465,8 @@ async fn second_member_multiget() {
         .await
         .unwrap()
         .id;
-    let a = app(&ctx, user(h, Role::Member));
-    let b = app(&ctx, user(h, Role::Member));
+    let a = app(&ctx, joined(&db, h).await);
+    let b = app(&ctx, joined(&db, h).await);
     let created = send(&a, "PUT", SHOP, Some((IF_NONE_MATCH, "*")), CARD).await;
     let tag = created.headers()[ETAG].to_str().unwrap();
     let edited = CARD.replace("0100", "0101").replace("Café", "Café & Co.");
@@ -538,14 +539,14 @@ async fn a_large_multiget_answers_what_fits_and_the_rest_on_asking_again() {
         .await
         .unwrap()
         .id;
-    let mut book = Books::open(&ctx, &user(h, Role::Member), true)
+    let mut book = Books::open(&ctx, &joined(&db, h).await, true)
         .await
         .unwrap();
     sqlx::query("INSERT INTO cards SELECT $1, i::text, i::text, gen_random_uuid(), replace($2, 'UID:shop', 'UID:' || i) FROM generate_series(100,199) AS i")
         .bind(h.uuid()).bind(CARD.replace("unchanged", &"x".repeat(400_000)))
         .execute(book.tx.conn()).await.unwrap();
     book.commit().await.unwrap();
-    let phone = app(&ctx, user(h, Role::Member));
+    let phone = app(&ctx, joined(&db, h).await);
 
     let mut wanted: Vec<String> = (100..200).map(|i| i.to_string()).collect();
     let mut answers = 0;
@@ -783,20 +784,16 @@ async fn private_book_is_deleted_after_30_days() {
     assert_eq!(grants, 1);
 }
 
-async fn put(ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {
-    let mut book = Books::open(ctx, &user(h, Role::Member), true)
-        .await
-        .unwrap();
+async fn put(db: &TestDb, ctx: &ModuleCtx, h: HouseholdId, href: &str, source: &str) {
+    let mut book = Books::open(ctx, &joined(db, h).await, true).await.unwrap();
     book.create(book.shared().unwrap(), href, &Card::parse(source).unwrap())
         .await
         .unwrap();
     book.commit().await.unwrap();
 }
 
-async fn sql(ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
-    let mut book = Books::open(ctx, &user(h, Role::Member), true)
-        .await
-        .unwrap();
+async fn sql(db: &TestDb, ctx: &ModuleCtx, h: HouseholdId, statement: &'static str) {
+    let mut book = Books::open(ctx, &joined(db, h).await, true).await.unwrap();
     sqlx::query(statement)
         .execute(book.tx.conn())
         .await
@@ -817,12 +814,18 @@ async fn lists_older_cards_before_they_have_a_summary() {
     let h = homes.create("Home").await.unwrap().id;
     for n in 0..40 {
         let source = CARD.replace("shop", &format!("shop-{n}"));
-        put(&ctx, h, &format!("{n}.vcf"), &source).await;
+        put(&db, &ctx, h, &format!("{n}.vcf"), &source).await;
     }
-    sql(&ctx, h, "UPDATE cards SET summary=NULL WHERE href<>'7.vcf'").await;
+    sql(
+        &db,
+        &ctx,
+        h,
+        "UPDATE cards SET summary=NULL WHERE href<>'7.vcf'",
+    )
+    .await;
     assert_eq!(names(&ctx, h, "").await.len(), 40);
     // Two people can open the list at once, and the revisions stay.
-    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    sql(&db, &ctx, h, "UPDATE cards SET summary=NULL").await;
     let (one, two) = tokio::join!(names(&ctx, h, "cafe"), names(&ctx, h, "5550100"));
     assert_eq!((one.len(), two.len()), (40, 40));
 }
@@ -834,10 +837,10 @@ async fn a_slow_book_shows_what_is_read_so_far() {
     let h = homes.create("Home").await.unwrap().id;
     for n in 0..20 {
         let source = CARD.replace("shop", &format!("shop-{n}"));
-        put(&ctx, h, &format!("{n}.vcf"), &source).await;
+        put(&db, &ctx, h, &format!("{n}.vcf"), &source).await;
     }
-    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
-    let member = user(h, Role::Member);
+    sql(&db, &ctx, h, "UPDATE cards SET summary=NULL").await;
+    let member = joined(&db, h).await;
     for shown in [15, 20] {
         let none = std::time::Duration::ZERO;
         let found = super::summaries::find_within(&ctx, &member, None, "", none).await;
@@ -854,10 +857,11 @@ async fn an_unreadable_card_never_stops_the_list() {
     let odd = CARD
         .replace("X-NOTE", "\"x:y\".NOTE")
         .replace("shop", "odd");
-    put(&ctx, h, "odd.vcf", &odd).await;
-    put(&ctx, h, "shop.vcf", CARD).await;
-    sql(&ctx, h, "UPDATE cards SET summary=NULL").await;
+    put(&db, &ctx, h, "odd.vcf", &odd).await;
+    put(&db, &ctx, h, "shop.vcf", CARD).await;
+    sql(&db, &ctx, h, "UPDATE cards SET summary=NULL").await;
     sql(
+        &db,
         &ctx,
         h,
         "UPDATE cards SET payload='no card' WHERE href='shop.vcf'",
@@ -871,9 +875,9 @@ async fn list_does_not_read_photos() {
     let (db, ctx) = setup().await;
     let homes = Households::new(db.db().clone());
     let h = homes.create("Home").await.unwrap().id;
-    put(&ctx, h, "shop.vcf", CARD).await;
+    put(&db, &ctx, h, "shop.vcf", CARD).await;
     // Reading this card would fail.
-    sql(&ctx, h, "UPDATE cards SET payload='not a card'").await;
+    sql(&db, &ctx, h, "UPDATE cards SET payload='not a card'").await;
     assert_eq!(names(&ctx, h, "").await, ["Café"]);
 }
 
@@ -882,8 +886,9 @@ async fn searches_ten_thousand_contacts() {
     let (db, ctx) = setup().await;
     let homes = Households::new(db.db().clone());
     let h = homes.create("Home").await.unwrap().id;
-    put(&ctx, h, "shop.vcf", CARD).await;
+    put(&db, &ctx, h, "shop.vcf", CARD).await;
     sql(
+        &db,
         &ctx,
         h,
         "INSERT INTO cards SELECT household_id,n||'.vcf',n::text,etag,payload,

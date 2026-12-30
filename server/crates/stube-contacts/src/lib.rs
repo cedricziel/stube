@@ -33,7 +33,7 @@ pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.51")
+            .contract("^1.53")
             .protocols(&["carddav"])
             .capabilities(&[
                 Capability::Db,

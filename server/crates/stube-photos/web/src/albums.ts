@@ -37,11 +37,12 @@ export async function listAlbums(
   signal: AbortSignal,
   filter: "owned" | "shared" = "owned",
   limit?: number,
+  failure = "The albums could not be loaded",
 ): Promise<AlbumPage> {
   const { data } = await clientOf(api).GET("/api/photos/v1/albums", {
     params: { query: { filter, ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) } },
     signal,
-    failure: "The albums could not be loaded",
+    failure,
   });
   return { items: data.items, nextCursor: data.next_cursor ?? null };
 }
@@ -61,7 +62,8 @@ export const LIST_PAGE = 200;
 export const listShared = (
   api: ApiAccess,
   signal: AbortSignal,
-): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared");
+  failure?: string,
+): Promise<readonly AlbumSummary[]> => listEvery(api, signal, "shared", undefined, failure);
 
 /** Every album of a list, over every page; `limit` is the page size. */
 export async function listEvery(
@@ -69,12 +71,13 @@ export async function listEvery(
   signal: AbortSignal,
   filter: "owned" | "shared",
   limit?: number,
+  failure?: string,
 ): Promise<readonly AlbumSummary[]> {
   // A page can repeat an album that moved across the cursor; it is listed once.
   const found = new Map<string, AlbumSummary>();
   let cursor: string | null = null;
   do {
-    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit);
+    const page: AlbumPage = await listAlbums(api, cursor, signal, filter, limit, failure);
     for (const album of page.items) found.set(album.id, album);
     cursor = page.nextCursor;
   } while (cursor);
@@ -107,12 +110,13 @@ export async function createAlbum(
   draft: AlbumDraft,
   key: string,
   signal?: AbortSignal,
+  failure = "The album could not be created",
 ): Promise<AlbumSummary> {
   const { data: album } = await clientOf(api).POST("/api/photos/v1/albums", {
     params: { header: idempotent(key) },
     body: bodyFor(draft),
     ...(signal ? { signal } : {}),
-    failure: "The album could not be created",
+    failure,
   });
   return {
     id: album.id,
@@ -170,22 +174,6 @@ export type Validated =
   | { readonly ok: true; readonly value: AlbumDraft }
   | { readonly ok: false; readonly errors: DraftErrors };
 
-/** The length in characters (code points), as the server counts it. */
-const characters = (text: string): number => Array.from(text).length;
-
-/** The draft as it would be sent, or what is wrong with it. */
-export function validateDraft(draft: AlbumDraft): Validated {
-  const title = draft.title.trim();
-  const errors: DraftErrors = {};
-  if (title === "") errors.title = "Enter a title";
-  else if (characters(title) > MAX_TITLE)
-    errors.title = `A title is at most ${String(MAX_TITLE)} characters`;
-  if (characters(draft.description) > MAX_DESCRIPTION)
-    errors.description = `A description is at most ${String(MAX_DESCRIPTION)} characters`;
-  if (errors.title !== undefined || errors.description !== undefined) return { ok: false, errors };
-  return { ok: true, value: { title, description: draft.description } };
-}
-
 /**
  * Whether a photo listing refused its cursor: the album's sort changed since the cursor was made, so
  * no cursor of the old listing can be used again. A 400 for any other field is not this.
@@ -212,10 +200,6 @@ export function serverFieldErrors(problem: ProblemError): DraftErrors & { other?
   }
   return found;
 }
-
-/** "1 item" or "N items". */
-export const countLabel = (count: number): string =>
-  `${new Intl.NumberFormat("en").format(count)} ${count === 1 ? "item" : "items"}`;
 
 /** Whether the member may add to an album someone else shares with them. */
 export const mayContribute = (album: { readonly role: string }): boolean =>
@@ -259,10 +243,6 @@ export function audienceNote(
   return `${who} can see what you add. ${later}Originals include where a photo was taken.`;
 }
 
-/** The line under one of the member's own albums. */
-export const ownCaption = (album: AlbumSummary): string =>
-  album.shared ? `${countLabel(album.count)} · Shared` : countLabel(album.count);
-
 /** Who can view an album, as it tells a person who may add photos to it. */
 export type AlbumAudience = Schemas["PhotosAlbumAudience"];
 
@@ -283,11 +263,12 @@ export async function getAlbum(
   api: ApiAccess,
   id: string,
   signal: AbortSignal,
+  failure = "The album could not be loaded",
 ): Promise<AlbumDetail> {
   const { data } = await clientOf(api).GET("/api/photos/v1/albums/{id}", {
     params: { path: { id: localId(id) } },
     signal,
-    failure: "The album could not be loaded",
+    failure,
   });
   return data;
 }
@@ -331,17 +312,6 @@ export interface AlbumEdit {
   cover?: string | null;
 }
 
-/** The orders an album's photos can be in, by the names the server knows them under. */
-export const SORTS = [
-  { value: "taken_desc", label: "Newest taken first" },
-  { value: "taken_asc", label: "Oldest taken first" },
-  { value: "added_desc", label: "Recently added first" },
-] as const;
-
-/** What a sort is called to a member; a sort this client does not know is shown as the server names it. */
-export const sortLabel = (sort: string): string =>
-  SORTS.find((known) => known.value === sort)?.label ?? sort;
-
 /**
  * What saving `draft` over `album` sends. The same draft over the same album is the same bytes, so a
  * retry under the same `Idempotency-Key` is the same request; an empty edit sends nothing.
@@ -367,35 +337,12 @@ export function editBody(
  */
 export const coverEdit = (photo: string | null): AlbumEdit => ({ cover: photo });
 
-/** What the viewer says once the cover is chosen. */
-export const COVER_SET_MESSAGE = "Album cover set.";
-
-/**
- * What the viewer says when the album changed elsewhere before the choice arrived. The choice is
- * not sent again: the member decides once more, with the album as it is now.
- */
-export const COVER_CONFLICT_MESSAGE = "The album was changed elsewhere. Choose the cover again.";
-
 /** What a failed cover change means for the screen that asked. */
 export type CoverFailure =
   /** The album moved on since it was read: read it again and decide. */
   | { readonly kind: "stale" }
   /** The album is gone or no longer the member's, or the server refused the photo: say so. */
   | { readonly kind: "failed"; readonly message: string };
-
-export function coverFailure(error: unknown): CoverFailure {
-  const failure = editFailure(error);
-  switch (failure.kind) {
-    case "stale":
-      return { kind: "stale" };
-    case "gone":
-      return { kind: "failed", message: "This album isn't available any more" };
-    case "fields":
-      return { kind: "failed", message: "That photo can't be the album cover" };
-    case "failed":
-      return { kind: "failed", message: "The cover couldn't be set. Try again." };
-  }
-}
 
 /**
  * Edits an album's title and description. `revision` is the one the member last read: it goes out as
@@ -462,9 +409,9 @@ export type EditFailure =
   /** Anything else; `retry` when the same request may pass. */
   | { readonly kind: "failed"; readonly message: string; readonly retry: boolean };
 
-export function editFailure(error: unknown): EditFailure {
+export function editFailure(error: unknown, failed = "The album couldn't be saved. Try again."): EditFailure {
   if (!(error instanceof ProblemError) || retriesWithSameKey(error))
-    return { kind: "failed", message: "The album couldn't be saved. Try again.", retry: true };
+    return { kind: "failed", message: failed, retry: true };
   if (error.status === 412) return { kind: "stale" };
   if (error.status === 404 || error.status === 403) return { kind: "gone" };
   if (error.status === 400) {
@@ -633,79 +580,11 @@ export async function removeFromAlbum(
 /** One key per album and photo set, as for an add: the same set keeps its key, a changed one gets a new. */
 export const createRemoveKeyHolder = createAddKeyHolder;
 
-/** What the viewer says once a photo is out of the album; the photo itself is not deleted. */
-export const REMOVED_MESSAGE = "Removed from this album. It's still in your library.";
-
-/** What the owner is told of a photo that is in someone else's library. */
-export const REMOVED_OF_OTHERS_MESSAGE =
-  "Removed from this album. It's still in the library of the person who added it.";
-
-/** What the viewer says when the server did not find the photo in the album. */
-export const NOT_IN_ALBUM_MESSAGE = "That photo isn't in this album any more.";
-
 /** What removing one photo came to, for the screen that asked. */
 export type RemoveAnswer =
   | { readonly kind: "removed" | "gone"; readonly message: string }
   | { readonly kind: "failed"; readonly message: string };
 
-/**
- * What the answer to a removal of the single photo `id` is. The photo is `removed` or it was
- * `skipped`, which is `gone`: it was not in the album for the caller. Any other answer is not one
- * this client can tell more about, and is a failure that may be tried again.
- */
-export function removeAnswer(result: RemoveResult, id: string, own = true): RemoveAnswer {
-  if (result.removed.includes(id))
-    return { kind: "removed", message: own ? REMOVED_MESSAGE : REMOVED_OF_OTHERS_MESSAGE };
-  if (result.skipped.some((skipped) => skipped.id === id))
-    return { kind: "gone", message: NOT_IN_ALBUM_MESSAGE };
-  return { kind: "failed", message: "The photo couldn't be removed from the album" };
-}
-
-/**
- * What removing a selection did, in a sentence, built only from the server's own answer: the photos
- * it removed and the ones it did not find in the album (its only reason to skip). `notSent` counts
- * the selected photos that were left out of the request because a removal of them was already
- * pending; they are said as such and not counted as either. `own` is whether all of them are in
- * the member's library.
- */
-export function removeSummary(result: RemoveResult, notSent = 0, own = true): string {
-  const removed = result.removed.length;
-  const missing = result.skipped.length;
-  const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
-  const parts: string[] = [];
-  if (removed > 0) parts.push(`Removed ${photos(removed)} from this album.`);
-  if (missing > 0)
-    parts.push(`${photos(missing)} ${missing === 1 ? "was" : "were"} no longer in it.`);
-  if (notSent > 0)
-    parts.push(
-      `${photos(notSent)} already being removed ${notSent === 1 ? "was" : "were"} left out.`,
-    );
-  if (removed > 0)
-    parts.push(
-      own
-        ? removed === 1
-          ? "It's still in your library."
-          : "They're still in your library."
-        : "Whoever added a photo still has it.",
-    );
-  return parts.length > 0 ? parts.join(" ") : "No photos were removed from this album.";
-}
-
-/** What a failed removal of a selection says: the server's own title when it gave one. */
-export function bulkRemoveFailure(error: unknown): string {
-  if (error instanceof ProblemError && error.status !== 404 && error.status !== 403) {
-    const title = error.title.trim();
-    if (error.type !== "about:blank" && title !== "") return title;
-  }
-  return removeFailure(error).message;
-}
-
-/** What a failed removal says; a missing or forbidden album is gone for the member alike. */
-export function removeFailure(error: unknown): Extract<RemoveAnswer, { kind: "failed" }> {
-  if (error instanceof ProblemError && (error.status === 404 || error.status === 403))
-    return { kind: "failed", message: "This album isn't available any more" };
-  return { kind: "failed", message: "The photo couldn't be removed from the album" };
-}
 
 const photos = (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"}`;
 
@@ -806,91 +685,5 @@ export function readProblem(error: unknown, title: string): ProblemError {
   );
 }
 
-/** What the screens call the lists the switch chooses between. */
-export const MY_ALBUMS = "My albums";
-export const SHARED_WITH_ME = "Shared with me";
-
-/** The line under a shared album's title, or its count alone while the owner's name is not known. */
-export const sharedCaption = (album: AlbumSummary, names: ReadonlyMap<string, string>): string => {
-  const name = album.owner ? names.get(album.owner) : undefined;
-  return name ? `Shared by ${name} · ${countLabel(album.count)}` : countLabel(album.count);
-};
-
-/** Why others may not see every photo of an album. */
-const NOT_SHOWN_WHY = "They only see photos you can edit and have not hidden.";
-
-/**
- * What the share screen says of the photos others do not see, in the words of the Photos app.
- * Nothing while the server sends no count: that is so before the first share, and the album read
- * cannot tell it from a library too large to count.
- */
-export function notShownLabel(count: number | null | undefined): string | null {
-  if (count === null || count === undefined) return null;
-  if (count < 1) return "Others see every photo in this album.";
-  if (count === 1) return `1 photo is not shown to others. ${NOT_SHOWN_WHY}`;
-  const n = new Intl.NumberFormat("en").format(count);
-  return `${n} photos are not shown to others. ${NOT_SHOWN_WHY}`;
-}
-
-/** The roles an album is shared as where the server offers no other: looking only. */
-export const LOOKING: Readonly<Record<string, string>> = { viewer: "Can view" };
-/** The roles of an album people may be let add to; each gives more than the one before it. */
-export const LOOKING_AND_ADDING: Readonly<Record<string, string>> = {
-  ...LOOKING,
-  contributor: "Can view and add",
-};
-
 /** What all pages of an album hold together, as the server says it on the first one. */
 export type AlbumTotals = Schemas["PhotosAlbumTotals"];
-
-/** Keeps a number with its word and the date range together: a line breaks after "·" or ",". */
-const NBSP = "\u00a0";
-
-/** "Jul 12 – 14, 2026 · 2 photos, 1 video"; nothing for an empty album or one not known. */
-export function totalsLine(totals: AlbumTotals | null, locale: string): string {
-  if (!totals) return "";
-  const { photos, videos } = totals;
-  const [first, last] = [totals.first_taken, totals.last_taken].map((taken) =>
-    Date.parse(`${taken?.slice(0, 10) ?? ""}T00:00:00Z`),
-  );
-  const dates =
-    first === undefined || last === undefined || !Number.isFinite(first) || !Number.isFinite(last)
-      ? ""
-      : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
-          .formatRange(first, last)
-          // The dash keeps its thin spaces, and a line may not break after it either.
-          .replace(/–/g, "–\u2060")
-          .replace(/\u2009/g, "\u202f")
-          .replace(/ /g, NBSP);
-  const counted = (count: number, one: string): string =>
-    `${count.toLocaleString(locale)}${NBSP}${one}${count === 1 ? "" : "s"}`;
-  const counts = [
-    ...(photos > 0 ? [counted(photos, "photo")] : []),
-    ...(videos > 0 ? [counted(videos, "video")] : []),
-  ].join(", ");
-  return dates && counts ? `${dates}${NBSP}· ${counts}` : counts;
-}
-
-/** `contents` followed by what of the album is new to the member. */
-export function withNews(contents: string, totals: AlbumTotals | null): string {
-  const news = totals && newLabel({ never_opened: totals.never_opened, new_count: totals.new });
-  return [contents, news?.replace(" ", NBSP)].filter(Boolean).join(`${NBSP}· `);
-}
-
-/** [`totalsLine`] of a whole album's items. */
-export function contentsLine(items: readonly Pick<TimelineAsset, "kind" | "taken_local">[], locale: string): string {
-  // The day leads `taken_local` at a fixed width, so the text orders by day.
-  const days = items.map((item) => item.taken_local.slice(0, 10)).filter((day) => !Number.isNaN(Date.parse(day)));
-  const videos = items.filter((item) => item.kind === "video").length;
-  const totals: AlbumTotals = {
-    photos: items.length - videos,
-    videos,
-    new: 0,
-    never_opened: false,
-    ...(days.length > 0 && {
-      first_taken: days.reduce((first, day) => (day < first ? day : first)),
-      last_taken: days.reduce((last, day) => (day > last ? day : last)),
-    }),
-  };
-  return totalsLine(totals, locale);
-}

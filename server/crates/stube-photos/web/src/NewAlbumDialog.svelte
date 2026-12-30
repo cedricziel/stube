@@ -8,10 +8,11 @@
     createKeyHolder,
     retriesWithSameKey,
     serverFieldErrors,
-    validateDraft,
     type AlbumSummary,
     type DraftErrors,
   } from "./albums.ts";
+  import { validateDraft } from "./album-text.ts";
+  import { albumsTexts } from "./texts/albums-en.ts";
 
   let {
     open = $bindable(false),
@@ -32,6 +33,8 @@
     onfailed: (message: string) => void;
   } = $props();
 
+  const catalogue = albumsTexts();
+  const texts = catalogue.create;
   const formId = $props.id();
   const keys = createKeyHolder();
   let form: HTMLFormElement | undefined = $state();
@@ -97,20 +100,18 @@
 
   function describe(error: unknown): string {
     if (error instanceof ProblemError && error.status === 409 && error.type === "urn:stube:problem:conflict")
-      return "Still creating this album. Try again in a moment.";
-    if (error instanceof ProblemError && error.status === 403) return "You can't create albums";
+      return texts.pending;
+    if (error instanceof ProblemError && error.status === 403) return texts.notAllowed;
     if (error instanceof ProblemError && error.status < 500)
       return error.detail ?? error.title;
-    return error instanceof ProblemError
-      ? "The album could not be created. Try again."
-      : "The album could not be created. Check your connection and try again.";
+    return error instanceof ProblemError ? texts.failed : texts.offline;
   }
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (submitting) return;
     message = null;
-    const checked = validateDraft({ title, description });
+    const checked = validateDraft({ title, description }, catalogue);
     if (!checked.ok) {
       errors = checked.errors;
       await tick();
@@ -121,7 +122,7 @@
     const mine = session;
     pending = mine;
     try {
-      const album = await createAlbum(api, checked.value, keys.keyFor(checked.value), signal);
+      const album = await createAlbum(api, checked.value, keys.keyFor(checked.value), signal, texts.createFailed);
       // The screen was left while the album was made: it shows on the next visit.
       if (signal.aborted) return;
       // The album exists whatever became of the dialog; only a dialog still on screen is closed.
@@ -133,7 +134,7 @@
     } catch (error) {
       if (signal.aborted) return;
       if (mine !== session) {
-        onfailed("The album couldn't be created");
+        onfailed(texts.gone);
         return;
       }
       if (!retriesWithSameKey(error)) keys.reset();
@@ -152,10 +153,10 @@
   }
 </script>
 
-<Dialog bind:open title="New album" onclose={closed}>
+<Dialog bind:open title={texts.title} onclose={closed}>
   <form id={formId} bind:this={form} class="form" novalidate onsubmit={submit}>
     <TextField
-      label="Title"
+      label={texts.name}
       bind:value={title}
       error={errors.title}
       required
@@ -165,7 +166,7 @@
       }}
     />
     <TextField
-      label="Description"
+      label={texts.description}
       bind:value={description}
       error={errors.description}
       autocomplete="off"
@@ -182,9 +183,9 @@
       disabled={submitting}
       onclick={() => {
         open = false;
-      }}>Cancel</Button
+      }}>{texts.cancel}</Button
     >
-    <Button type="submit" form={formId} variant="primary" loading={submitting}>Create album</Button>
+    <Button type="submit" form={formId} variant="primary" loading={submitting}>{texts.submit}</Button>
   {/snippet}
 </Dialog>
 

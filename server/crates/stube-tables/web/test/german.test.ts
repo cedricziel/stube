@@ -114,8 +114,9 @@ test("shows the whole order of a sort in a narrow window", async () => {
 test("filters a column of yes and no in German", async () => {
   const fake = await open(household(), TABLE);
   await screen.findByText("Drill");
+  const search = screen.getByRole("search", { name: "Filtern und sortieren" });
   await userEvent.click(
-    screen.getByRole("combobox", { name: "Spalte filtern" }),
+    within(search).getByRole("combobox", { name: "Spalte filtern" }),
   );
   await userEvent.click(await screen.findByRole("option", { name: "Insured" }));
   const value = screen.getByLabelText("Gesuchter Wert");

@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { ALBUMS_PATH, albumPath, NOT_IN_ALBUM_MESSAGE, REMOVED_MESSAGE } from "../src/albums.ts";
+import { ALBUMS_PATH, albumPath } from "../src/albums.ts";
+import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { album, asset, detailOf, json, open, pageOf, problem } from "./albums-helpers.ts";
 import {
@@ -31,7 +32,7 @@ describe("Removing a photo from an album in the viewer", () => {
     expect(JSON.parse(s.sent[0]?.raw ?? "{}")).toEqual({ assets: [asset(2)] });
     expect(s.sent[0]?.key).toMatch(/^"[0-9a-f-]{36}"$/);
     expect(screen.getAllByRole("option")).toHaveLength(2);
-    expect(viewerStatusText()).toBe(REMOVED_MESSAGE);
+    expect(viewerStatusText()).toBe(albumPhotosEn.removed);
     // The viewer says it inside the dialog; the page says nothing while the viewer is on screen.
     expect(pageStatus().textContent).toBe("");
     // No confirmation was asked for, and nothing but membership changed.
@@ -61,7 +62,7 @@ describe("Removing a photo from an album in the viewer", () => {
     await settle();
     expect(screen.getByText("No photos in this album yet")).not.toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-    expect(status.stop().filter((text) => text !== "")).toEqual([REMOVED_MESSAGE]);
+    expect(status.stop().filter((text) => text !== "")).toEqual([albumPhotosEn.removed]);
   });
 
   it("closing_the_viewer_after_a_removal_puts_focus_on_the_neighbour_tile", async () => {
@@ -109,7 +110,7 @@ describe("Removing a photo from an album in the viewer", () => {
     await fireEvent.click(removeButton(view));
 
     await screen.findByRole("dialog", { name: label(3) });
-    expect(viewerStatusText()).toBe(NOT_IN_ALBUM_MESSAGE);
+    expect(viewerStatusText()).toBe(albumPhotosEn.notInAlbum);
     expect(screen.getAllByRole("option")).toHaveLength(2);
     expect(s.sent).toHaveLength(1);
   });
@@ -202,7 +203,7 @@ describe("Removing a photo from an album in the viewer", () => {
     expect(document.activeElement).toBe(
       screen.getByRole("listbox", { name: "Photos in this album" }),
     );
-    expect(status.stop().filter((text) => text !== "")).toEqual([REMOVED_MESSAGE]);
+    expect(status.stop().filter((text) => text !== "")).toEqual([albumPhotosEn.removed]);
   });
 
   it("an_answer_after_the_member_left_the_album_changes_nothing_and_steals_no_focus", async () => {

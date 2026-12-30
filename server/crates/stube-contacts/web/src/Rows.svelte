@@ -1,18 +1,22 @@
 <script lang="ts" generics="T extends { key: number; readable: boolean }">
   import { Button, IconButton } from "@stube/ui";
   import { tick, type Snippet } from "svelte";
+  import { texts } from "./texts/index.ts";
 
   let {
-    title,
-    one,
+    words: t,
     rows = $bindable(),
     disabled,
     add,
     row: fields,
   }: {
-    title: string;
-    /** What one of them is called. */
-    one: string;
+    words: {
+      title: string;
+      /** What a row is called, by its number. */
+      row: (at: number) => string;
+      remove: (at: number) => string;
+      add: string;
+    };
     rows: T[];
     disabled: boolean;
     /** A row to fill in. */
@@ -32,22 +36,21 @@
   }
 </script>
 
-<section bind:this={place} aria-label={title}>
-  <h3>{title}</h3>
+<section bind:this={place} aria-label={t.title}>
+  <h3>{t.title}</h3>
   {#each rows as row, at (row.key)}
-    {@const name = `${one} ${String(at + 1)}`}
-    <div class="row" data-row role="group" aria-label={name}>
+    <div class="row" data-row role="group" aria-label={t.row(at + 1)}>
       <div class="fields">
         {#if row.readable}
           {@render fields(row)}
         {:else}
-          <p>Saved by another app. Stube keeps it as it is.</p>
+          <p>{texts().form.keptAsIs}</p>
         {/if}
       </div>
       <span class="remove">
         <IconButton
           icon="trash"
-          label={`Remove ${name.toLowerCase()}`}
+          label={t.remove(at + 1)}
           {disabled}
           onclick={() => {
             rows = rows.filter(({ key }) => key !== row.key);
@@ -66,7 +69,7 @@
         void focus(rows.length - 1);
       }}
     >
-      Add {one.toLowerCase()}
+      {t.add}
     </Button>
   </span>
 </section>

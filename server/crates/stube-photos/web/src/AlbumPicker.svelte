@@ -4,15 +4,14 @@
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, focusedElement, Icon, ProblemView, Spinner } from "@stube/ui";
   import {
-    countLabel,
     listAlbums,
     listContributable,
     mayContribute,
-    SHARED_WITH_ME,
-    sharedCaption,
     type AlbumSummary,
     type PickerOutcome,
   } from "./albums.ts";
+  import { sharedCaption } from "./album-text.ts";
+  import { albumsTexts } from "./texts/albums-en.ts";
   import AudienceNote from "./AudienceNote.svelte";
   import { memberNames } from "./members.ts";
   import NewAlbumDialog from "./NewAlbumDialog.svelte";
@@ -33,6 +32,7 @@
     ondone?: (message: string) => void;
   } = $props();
 
+  const texts = albumsTexts();
   const group = $props.id();
   let form: HTMLFormElement | undefined = $state();
   let list: HTMLElement | undefined = $state();
@@ -343,7 +343,7 @@
       {:else}
         <fieldset class="albums">
           <legend class="legend">Choose an album</legend>
-          {#each items as album (album.id)}{@render row(album, countLabel(album.count))}{/each}
+          {#each items as album (album.id)}{@render row(album, texts.items(album.count))}{/each}
         </fieldset>
         <div role="status">
           {#if more === "error"}<p class="count">More albums could not be loaded.</p>{/if}
@@ -356,8 +356,8 @@
       {/if}
       {#if shared.length > 0}
         <fieldset class="albums">
-          <legend class="legend">{SHARED_WITH_ME}</legend>
-          {#each shared as album (album.id)}{@render row(album, sharedCaption(album, names))}{/each}
+          <legend class="legend">{texts.sharedWithMe}</legend>
+          {#each shared as album (album.id)}{@render row(album, sharedCaption(album, names, texts))}{/each}
         </fieldset>
       {:else if sharedFailed}
         <p class="count" role="status">Shared albums could not be loaded.</p>
