@@ -136,6 +136,8 @@ pub(crate) fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("PhotosAsset", PhotosAsset::schema()),
+        // What the same read answers a share link.
+        ("PhotosLinkAsset", link::PhotosLinkAsset::schema()),
         ("PhotosAssetCamera", PhotosAssetCamera::schema()),
         ("PhotosAssetSources", PhotosAssetSources::schema()),
         ("PhotosAssetAccountState", PhotosAssetAccountState::schema()),
@@ -196,6 +198,7 @@ fn output_schema() -> serde_json::Value {
     let mut defs = serde_json::to_value(components().schemas).unwrap_or_default();
     if let Some(defs) = defs.as_object_mut() {
         defs.remove("PhotosAsset");
+        defs.remove("PhotosLinkAsset");
     }
     if let Some(root) = root.as_object_mut() {
         root.insert("$defs".to_owned(), defs);

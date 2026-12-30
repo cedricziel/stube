@@ -6,6 +6,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Spinner } from "@stube/ui";
   import { onMount } from "svelte";
+  import type { Schemas } from "./client.ts";
   import { linkTexts } from "./link-texts.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -29,7 +30,7 @@
     phase = "opening";
     try {
       const signal = ctx.signal;
-      // eslint-disable-next-line stube/generated-client -- the link's shorter answer is not in the API document
+      // eslint-disable-next-line stube/generated-client -- a status and a body the typed client would not tell apart here
       const asset = await ctx.api.fetch(`/api/photos/v1/assets/${uuid}`, {
         signal,
       });
@@ -38,7 +39,7 @@
         return;
       }
       if (!asset.ok) throw new Error();
-      const { state } = (await asset.json()) as { state: string };
+      const { state } = (await asset.json()) as Schemas["PhotosLinkAsset"];
       // Never the original, whatever the preview's state.
       if (state !== "ready") {
         phase = "waiting";
