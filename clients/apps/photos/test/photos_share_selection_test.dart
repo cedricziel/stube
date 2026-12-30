@@ -303,6 +303,41 @@ void main() {
     );
   });
 
+  testWidgets('the choices are a sheet over the photos', (tester) async {
+    await open(tester, [jpegBaseline420, _png]);
+    await select(tester, [1, 2]);
+
+    await tap(tester, find.text('Share'));
+
+    expect(find.byType(StubeSheet), findsOneWidget);
+    // The photos stay behind it.
+    expect(tile(1), findsOneWidget);
+    expect(find.text('2 selected'), findsOneWidget);
+
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(find.text('2 selected'), findsOneWidget);
+    expect(sharer.sheets, isEmpty);
+  });
+
+  testWidgets('a tap beside the sheet cancels like Cancel', (tester) async {
+    await open(tester, [jpegBaseline420, _png]);
+    await select(tester, [1, 2]);
+    await tap(tester, find.text('Share'));
+
+    await tester.tapAt(const Offset(20, 20));
+    await settle(tester);
+
+    expect(find.byType(StubeSheet), findsNothing);
+    expect(find.text('2 selected'), findsOneWidget);
+
+    // And it opens again.
+    await tap(tester, find.text('Share'));
+    expect(find.byType(StubeSheet), findsOneWidget);
+  });
+
   testWidgets('the question fits large text on a narrow phone', (tester) async {
     await open(
       tester,

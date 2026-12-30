@@ -5,7 +5,6 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_add.dart';
-import 'album_page.dart';
 import 'photos_send_copy.dart';
 
 /// The reason shown beside a disabled Share when too many are chosen.
@@ -20,7 +19,6 @@ class PhotosShareSeveralPanel extends StatefulWidget {
     required this.client,
     required this.isCurrent,
     required this.close,
-    required this.fills,
     super.key,
   });
 
@@ -39,9 +37,6 @@ class PhotosShareSeveralPanel extends StatefulWidget {
   /// Returns to the photos. `keep` holds the ids to leave chosen: all of them when nothing
   /// was sent, those that failed after a share of the others, none once all were shared.
   final void Function(List<String> keep) close;
-
-  /// Whether this view owns the page scroll.
-  final bool fills;
 
   @override
   State<PhotosShareSeveralPanel> createState() =>
@@ -265,34 +260,39 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
         ),
       ];
     }
-    return AlbumPage(
-      fills: widget.fills,
-      bar: StubePageBar(
-        primary: widget.fills,
-        title: 'Share $items',
-        backLabel: 'Back to selection',
-        onBack: _close,
-        actions: const [],
-      ),
-      children: [
-        Padding(
-          padding: AlbumPage.inset(context),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: tokens.space3,
-            children: [
-              content,
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: tokens.space2,
-                runSpacing: tokens.space2,
-                children: buttons,
+    // In a sheet: a tap beside it or a system Back is Cancel.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: SingleChildScrollView(
+        child: StubeSheet(
+          title: 'Share $items',
+          children: [
+            Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.space4,
+                vertical: tokens.space2,
               ),
-            ],
-          ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: tokens.space3,
+                children: [
+                  content,
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: tokens.space2,
+                    runSpacing: tokens.space2,
+                    children: buttons,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
