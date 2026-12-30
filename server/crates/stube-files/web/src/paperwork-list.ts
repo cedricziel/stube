@@ -7,13 +7,15 @@ import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
 import { type FileNode, type Space, getPath } from "./api.ts";
 import { canonicalLink } from "./link.ts";
-import { type Paperwork, decimal, justNoted } from "./paperwork.ts";
+import { type Paperwork, decimal, isEmpty, justNoted } from "./paperwork.ts";
 import { locationOf } from "./search.ts";
 
 export interface Filter {
   /** Four digits, or empty for all years. */
   readonly year: string;
   readonly words: string;
+  /** Only letters without sender, date and amount, of every year. */
+  readonly bare: boolean;
 }
 export type PaperworkFile = components["schemas"]["FilesNode"] & { readonly paperwork: Paperwork };
 
@@ -26,25 +28,36 @@ const FOLDERS_AT_ONCE = 4;
 
 const PATH = "/paperwork";
 
-export function paperworkPath({ year, words }: Filter): string {
+export function paperworkPath({ year, words, bare }: Filter): string {
   const query = new URLSearchParams();
   if (year) query.set("year", year);
   if (words) query.set("q", words);
+  if (bare) query.set("details", "none");
   return query.size > 0 ? `${PATH}?${query.toString()}` : PATH;
 }
 export const filterOf = (query: URLSearchParams): Filter => ({
   year: /^\d{4}$/.exec(query.get("year") ?? "")?.[0] ?? "",
   words: query.get("q") ?? "",
+  bare: query.get("details") === "none",
 });
+
+export const isBare = ({ paperwork }: PaperworkFile): boolean => isEmpty(paperwork);
 
 const FILTERS = { type: "files/file", "facet.paperwork": "yes" };
 
-/** The years of the paperwork that the person can see, the newest first. */
-export async function yearsOf(api: ApiAccess, signal: AbortSignal): Promise<string[]> {
-  const query = { ...FILTERS, facets: "paperwork_year", limit: "1" };
+/** What the paperwork that the person can see may be narrowed to: its years, the newest first. */
+export async function choicesOf(
+  api: ApiAccess,
+  signal: AbortSignal,
+): Promise<{ readonly years: readonly string[]; readonly bare: boolean }> {
+  const query = { ...FILTERS, facets: "paperwork_year,paperwork_details", limit: "1" };
   const { data } = await createApiClient<paths>(api).GET("/api/v1/search", { params: { query }, signal });
-  const years = data.facets.find(({ key }) => key === "paperwork_year")?.values ?? [];
-  return years.map(({ value }) => value).sort((a, b) => b.localeCompare(a));
+  const valuesOf = (wanted: string): string[] =>
+    (data.facets.find(({ key }) => key === wanted)?.values ?? []).map(({ value }) => value);
+  return {
+    years: valuesOf("paperwork_year").sort((a, b) => b.localeCompare(a)),
+    bare: valuesOf("paperwork_details").includes("none"),
+  };
 }
 
 const wordsIn = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -103,6 +116,11 @@ export class PaperworkPages {
     while (this.more && this.rows.length === before) await this.#page();
   }
 
+  /** Puts what the person just saved into its row, so that nothing has to be read again. */
+  note(id: string, paperwork: Paperwork): void {
+    this.rows = this.rows.map((row) => (row.id === id ? { ...row, paperwork } : row));
+  }
+
   async all(): Promise<readonly PaperworkFile[]> {
     await this.first();
     while (this.more) await this.#page();
@@ -110,11 +128,12 @@ export class PaperworkPages {
   }
 
   async #page(): Promise<void> {
-    const { year, words } = this.filter;
+    const { year, words, bare } = this.filter;
     const query = {
       ...FILTERS,
       limit: String(PAGE),
       ...(year && { "facet.paperwork_year": year }),
+      ...(bare && { "facet.paperwork_details": "none" }),
       ...(words && { query: words, mode: "lexical" }),
       ...(this.#cursor !== null && { cursor: this.#cursor }),
     };
@@ -146,8 +165,9 @@ export class PaperworkPages {
       const item = known.get(id);
       const paperwork = item?.paperwork;
       if (!item || !paperwork) return [];
-      const { year } = this.filter;
-      return year && !paperwork.document_date?.startsWith(year) ? [] : [{ ...item, paperwork }];
+      const { year, bare } = this.filter;
+      const left = (year && !paperwork.document_date?.startsWith(year)) || (bare && !isEmpty(paperwork));
+      return left ? [] : [{ ...item, paperwork }];
     });
   }
 }

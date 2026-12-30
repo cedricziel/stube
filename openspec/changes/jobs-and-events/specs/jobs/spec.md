@@ -48,6 +48,15 @@ The system SHALL hand each pending job to exactly one worker at a time, so that 
 - **WHEN** two workers claim from a queue holding one pending job
 - **THEN** exactly one receives it and the other receives nothing
 
+### Requirement: Jobs follow their kind to a new queue
+
+A waiting job whose kind runs on another queue than the one it was written for SHALL move to the queue of its kind, so that an update that changes a kind's queue strands no job.
+
+#### Scenario: Update with waiting jobs
+
+- **WHEN** a server that runs a kind on its own queue starts while jobs of that kind wait on `default`
+- **THEN** those jobs run
+
 ### Requirement: Leases and heartbeats
 
 The system SHALL grant each claim a lease (default 60 s, configurable per kind) and a unique claim token; the worker extends the lease by heartbeat. Any heartbeat, completion or failure whose claim token is no longer current SHALL change nothing and stop the handler.

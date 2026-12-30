@@ -8,7 +8,7 @@ export const de: Texts = {
     create: "Erstellen",
     done: "Fertig",
     save: "Speichern",
-    tryAgain: "Erneut versuchen",
+    tryAgain: "Noch einmal versuchen",
   },
   problems: {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,

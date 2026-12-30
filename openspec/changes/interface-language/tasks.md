@@ -34,7 +34,7 @@ another, then both in German, then Settings, then Admin. German starts only when
 desktop has it. A person finds their way around the desktop in German.
 
 - [x] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as its texts move into a catalogue. The desktop is the first.
-- [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows with Files (group 6), and the list and grid with the first app that shows them.
+- [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows in 8.1f, and the list and grid with the first app that shows them.
 - [x] 3.2 Start with "opens the launcher in German". Translate the shell, provide the texts of `@stube/ui` in it, and load German on demand. "Shows the translated name of a module" belongs here: the desktop picks a German name once its own texts are German.
 - [x] 3.3 Start with `translated_name_is_published`. Add the names to `NavEntry` and its TypeScript type, and German names to each module. The Dart type follows in 4.1, where the apps can use it. Update the `stube-module` skill.
 - [x] 3.3a Start with `admin_sees_disabled_without_surface`. Publish the names of an app that is switched off too, so that Admin can list it in German.
@@ -109,6 +109,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.1a Keep the texts of the Calendar page, its day, week and month views, its list of calendars and its menus in one catalogue. The existing tests show that no word changed. German comes with 8.1c, because a window never mixes two languages.
 - [x] 8.1b The same for the questions and dialogs about an event or a calendar: deleting, moving, sharing, naming, leaving, taking over and restoring.
 - [x] 8.1e The same for the event form, the details of an event and importing a file, with `no-literal-text` turned on for Calendar. It comes before 8.1c.
+- [x] 8.1f Start with `share-panel-german.test.ts`. Show the sharing panel in German in a window that provides German, with view links, albums, lists and files. It comes before Calendar, which opens it. An app whose window is English keeps it in English.
 - [ ] 8.1c Start with "opens the month in German". Show Calendar in German, on the web and in Hub.
 - [x] 8.1f Keep every text of Contacts in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.1d, because a window never mixes two languages.
 - [ ] 8.1d Start with "opens a person in German". Show Contacts in German, on the web and in Hub.

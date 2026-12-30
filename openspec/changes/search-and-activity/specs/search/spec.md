@@ -73,6 +73,25 @@ Submissions SHALL be queued and applied by a background job. Several submissions
 - **WHEN** a batch contains one document whose text cannot be indexed in full
 - **THEN** the other documents of the batch are indexed and the failing one is indexed with its title and a truncated body
 
+### Requirement: A rebuild does not hold up other work
+
+A change a person makes SHALL be indexed while a rebuild of the search index runs, in the same household and in others. Rebuilds and index jobs SHALL NOT take the places of other background jobs. A change SHALL NOT be lost when an index job fails or the server stops.
+
+#### Scenario: A new file during a rebuild
+
+- **WHEN** a rebuild of a household runs and a member adds a file
+- **THEN** search finds the file before the rebuild ends
+
+#### Scenario: Another household
+
+- **WHEN** household A's rebuild runs and a member of household B adds a file
+- **THEN** B finds the file before A's rebuild ends
+
+#### Scenario: The server stops while it indexes
+
+- **WHEN** a change is written while an index job runs and the server stops before that job ends
+- **THEN** the change is indexed after the next start
+
 ### Requirement: Deleted objects leave the index
 
 The core SHALL remove an object's document and embeddings when its module calls remove or when an event `dev.stube.<module>.<type>.deleted` with that object as `subject` is delivered. A removal SHALL block later submissions for that object with a lower or equal revision for `[search] tombstone_days` (default 7).

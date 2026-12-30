@@ -7,7 +7,7 @@ export const de: Texts = {
     cancel: "Abbrechen",
     close: "Schließen",
     closeWindow: "Fenster schließen",
-    tryAgain: "Erneut versuchen",
+    tryAgain: "Noch einmal versuchen",
     launcher: "Startmenü",
     home: "Start",
     search: "Suchen",
