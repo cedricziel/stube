@@ -692,5 +692,5 @@ Requires: photos-album-leave-household group 1
 
 - [x] 66.1 Put Connect and Open invitation right after their field instead of at the far edge. Failing tests `connect_follows_the_field_on_a_tall_phone` and `open_invitation_follows_the_field` in `clients/packages/stube_ui/test/account/`.
 - [x] 66.2 Give New album and Edit album boxed fields and full-width buttons. Failing test `the_new_album_page_has_boxed_fields_and_full_width_buttons` in `clients/apps/photos/test/albums_list_screen_test.dart`.
-- [ ] 66.3 Make Delete album look like what it does, apart from Cancel and Save.
+- [x] 66.3 Make Delete album look like what it does, apart from Cancel and Save. Failing test `delete_album_stands_apart_in_the_danger_colour` in `clients/apps/photos/test/albums_list_screen_test.dart`.
 - [ ] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length.
