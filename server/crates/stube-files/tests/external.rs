@@ -11,11 +11,14 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_zip::base::read::seek::ZipFileReader;
 use common::{
-    FakeBlobs, RecordedJobs, app_with_tokens, context_with_recorders, home, household, link_to,
-    member, migrated, send,
+    FakeBlobs, RecordedJobs, Storage, account_of, app_with_tokens, context_with_recorders, grant,
+    home, household, link_to, member, migrated, revoke, send,
 };
+use futures_lite::io::{AsyncReadExt as _, Cursor};
 use http::{HeaderMap, Method, StatusCode, header};
+use stube_db::Db;
 use stube_db::testing::TestDb;
 use stube_files::external;
 use stube_sdk::authz::ObjectRef;
@@ -38,6 +41,7 @@ struct World {
     household: HouseholdId,
     owner: Principal,
     ctx: ModuleCtx,
+    _storage: Storage,
     jobs: Arc<RecordedJobs>,
     mount: Uuid,
     path: PathBuf,
@@ -68,6 +72,10 @@ fn state_of(path: &Path) -> Vec<OnDisk> {
 impl World {
     /// `media` with `album/song.txt`, attached and scanned.
     async fn new() -> Self {
+        Self::with_storage(Storage::unlimited).await
+    }
+
+    async fn with_storage(storage: impl FnOnce(&Db) -> Storage) -> Self {
         let db = migrated().await;
         let household = household(db.db(), "Home").await;
         let owner = member(db.db(), household, "owner").await;
@@ -86,8 +94,8 @@ impl World {
                 "path": path, "read_only": true, "households": [household.uuid()], "watch": false,
             }},
         });
-        let (ctx, _, jobs) =
-            context_with_recorders(db.db(), Arc::new(FakeBlobs::default()), section);
+        let storage = storage(db.db());
+        let (ctx, _, jobs) = context_with_recorders(db.db(), storage.handle(), section);
         let (_, root) = home(&ctx, &owner).await;
         let request = stube_files::mounts::AttachRequest {
             config_id: "media".to_owned(),
@@ -106,6 +114,7 @@ impl World {
             household,
             owner,
             ctx,
+            _storage: storage,
             jobs,
             mount,
             path,
@@ -226,12 +235,7 @@ impl World {
     async fn link(&self, node: Uuid) -> Principal {
         let id = Uuid::now_v7();
         link_to(self.db.db(), &self.owner, id, node).await;
-        Principal::mint_link(
-            GlobalId::from_parts("core", "link", id).unwrap(),
-            self.household,
-            Jti::new("link"),
-            ["files:read"].into_iter().collect(),
-        )
+        share_link(self, id)
     }
 
     /// The scans of one folder asked for since `before`.
@@ -260,6 +264,15 @@ impl stube_sdk::mcp::ToolCallCtx for ToolCaller<'_> {
 
 fn file_id(node: Uuid) -> GlobalId {
     GlobalId::from_parts("files", "file", node).unwrap()
+}
+
+fn share_link(world: &World, id: Uuid) -> Principal {
+    Principal::mint_link(
+        GlobalId::from_parts("core", "link", id).unwrap(),
+        world.household,
+        Jti::new("link"),
+        ["files:read"].into_iter().collect(),
+    )
 }
 
 fn item(node: Uuid) -> String {
@@ -685,10 +698,10 @@ async fn a_film_ends_at_the_next_range_once_its_folder_or_the_right_to_see_it_is
     let guest = member(world.db.db(), world.household, "member").await;
     let shared = || {
         let file = ObjectRef::new("files/file", song);
-        vec![(file, "viewer", common::account_of(&guest))]
+        vec![(file, "viewer", account_of(&guest))]
     };
     let mut tx = common::begin(world.db.db(), world.household).await;
-    common::grant(&mut tx, &world.owner, shared()).await;
+    grant(&mut tx, &world.owner, shared()).await;
     tx.commit().await.unwrap();
     let (first, next) = ([("range", "bytes=0-1")], [("range", "bytes=2-3")]);
     for person in [&guest, &world.owner] {
@@ -697,7 +710,7 @@ async fn a_film_ends_at_the_next_range_once_its_folder_or_the_right_to_see_it_is
     }
 
     let mut tx = common::begin(world.db.db(), world.household).await;
-    common::revoke(&mut tx, &world.owner, shared()).await;
+    revoke(&mut tx, &world.owner, shared()).await;
     tx.commit().await.unwrap();
     let (status, _, _) = world.send_as(&guest, Method::GET, &path, &next).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -727,4 +740,424 @@ async fn attaching_opening_and_detaching_change_nothing_on_the_disk() {
     world.detach().await;
     world.detached().await;
     assert_eq!(state_of(&world.path), world.untouched, "after detaching");
+}
+
+/// The folder the mount appears as.
+async fn mounted_as(world: &World) -> Uuid {
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let folder = sqlx::query_scalar("SELECT folder_id FROM m_files.mounts WHERE id = $1")
+        .bind(world.mount)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    folder
+}
+
+/// The entries of the ZIP of the folder the mount is in, as `person` gets it.
+async fn archive(world: &World, person: &Principal) -> Vec<(String, Vec<u8>)> {
+    let folder = mounted_as(world).await;
+    let path = format!("/api/files/v1/folders/{folder}/archive");
+    let (status, _, body) = world.send_as(person, Method::GET, &path, &[]).await;
+    if status != StatusCode::OK {
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        return Vec::new();
+    }
+    let mut zip = ZipFileReader::new(Cursor::new(body)).await.unwrap();
+    let count = zip.file().entries().len();
+    let mut entries = Vec::new();
+    for index in 0..count {
+        let mut reader = zip.reader_with_entry(index).await.unwrap();
+        let name = reader.entry().filename().as_str().unwrap().to_owned();
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).await.unwrap();
+        entries.push((name, bytes));
+    }
+    entries
+}
+
+fn entry<'a>(entries: &'a [(String, Vec<u8>)], name: &str) -> Option<&'a [u8]> {
+    entries
+        .iter()
+        .find(|(found, _)| found == name)
+        .map(|(_, bytes)| bytes.as_slice())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_reads_external_file_via_opener() {
+    let world = World::new().await;
+    // The archive holds what is on the disk now.
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    let entries = archive(&world, &world.owner).await;
+
+    assert_eq!(entry(&entries, "album/song.txt"), Some(&b"longer song"[..]));
+    assert_eq!(entry(&entries, "_stube-skipped.txt"), None);
+    for stranger in world.strangers().await {
+        assert_eq!(archive(&world, &stranger).await, Vec::new());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn archive_lists_external_open_failures() {
+    let world = World::new().await;
+    let song = world.path.join("album/song.txt");
+    let outside = world.path.with_file_name("outside.txt");
+    std::fs::rename(&song, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &song).unwrap();
+    let left_out = Some(&b"album/song.txt\n"[..]);
+
+    let entries = archive(&world, &world.owner).await;
+    assert_eq!(entry(&entries, "album/song.txt"), None);
+    assert_eq!(entry(&entries, "_stube-skipped.txt"), left_out);
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    let entries = archive(&world, &world.owner).await;
+    assert_eq!(entry(&entries, "_stube-skipped.txt"), left_out);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_links_archive_leaves_mounted_files_out() {
+    let world = World::new().await;
+    let folder = mounted_as(&world).await;
+    let id = Uuid::now_v7();
+    common::link_to_folder(world.db.db(), &world.owner, id, folder).await;
+    let link = share_link(&world, id);
+
+    let entries = archive(&world, &link).await;
+
+    assert_eq!(entry(&entries, "album/song.txt"), None);
+    assert_eq!(
+        entry(&entries, "_stube-skipped.txt"),
+        Some(&b"album/song.txt\n"[..])
+    );
+}
+
+/// A folder in the owner's home, outside the mount.
+async fn plain_folder(world: &World, name: &str) -> Uuid {
+    let (space, root) = home(&world.ctx, &world.owner).await;
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let folder = common::linked_folder(&mut tx, &world.owner, space, root, name).await;
+    tx.commit().await.unwrap();
+    folder
+}
+
+/// Asks to copy `node` into `parent`.
+async fn copy(
+    world: &World,
+    person: &Principal,
+    node: Uuid,
+    parent: Uuid,
+) -> (StatusCode, serde_json::Value) {
+    let app = app_with_tokens(&world.db, world.ctx.clone(), &[(OWNER, person.clone())]);
+    let body = serde_json::json!({"parent": format!("stube:files:folder:{parent}")}).to_string();
+    let key = format!("\"{}\"", Uuid::now_v7());
+    let key = [
+        ("idempotency-key", key.as_str()),
+        ("content-type", "application/json"),
+    ];
+    let path = format!("/api/files/v1/nodes/{node}/copy");
+    let (status, _, body) =
+        send(app, Method::POST, &path, OWNER, &key, Some(body.as_bytes())).await;
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+/// Every file below `folder` with its bytes; `None` for one that is not a managed file.
+async fn copied(world: &World, folder: Uuid) -> Vec<(String, Option<String>)> {
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let files: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "WITH RECURSIVE tree AS ( \
+           SELECT id, kind, origin, ''::text AS path FROM m_files.nodes WHERE id = $1 \
+           UNION ALL \
+           SELECT n.id, n.kind, n.origin, tree.path || '/' || n.name FROM m_files.nodes n \
+             JOIN tree ON n.parent_id = tree.id) \
+         SELECT id, path, origin FROM tree WHERE kind = 'file'",
+    )
+    .bind(folder)
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    let mut read = Vec::new();
+    for (id, path, origin) in files {
+        let (_, _, body) = world.send(Method::GET, &content(id), &[]).await;
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        read.push((path, (origin == "managed").then_some(text)));
+    }
+    read.sort();
+    read
+}
+
+fn listed(files: &[(&str, &str)]) -> Vec<(String, Option<String>)> {
+    files
+        .iter()
+        .map(|(path, text)| ((*path).to_owned(), Some((*text).to_owned())))
+        .collect()
+}
+
+/// The one queued copy, and the job's scope.
+fn queued(world: &World) -> (stube_files::copy::CopyPayload, TxScope) {
+    let jobs = world.jobs.of_kind("files.copy-tree");
+    assert_eq!(jobs.len(), 1);
+    (
+        serde_json::from_str(&jobs[0].payload).unwrap(),
+        TxScope::for_job(world.household, "files.copy-tree"),
+    )
+}
+
+/// How many blobs the household holds.
+async fn stored(world: &World) -> i64 {
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let count = sqlx::query_scalar(
+        "SELECT count(*) FROM core.blobs WHERE household_id = core.current_household()",
+    )
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    count
+}
+
+async fn finish(world: &World) -> Uuid {
+    let (payload, scope) = queued(world);
+    while !stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap()
+    {}
+    payload.target
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_external_into_home_creates_blob() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let target = plain_folder(&world, "Mine").await;
+    // The copy holds what is on the disk now.
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+
+    let (status, copy) = copy(&world, &world.owner, song, target).await;
+
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    assert_eq!(copy["origin"], "managed");
+    assert_eq!(copy["size"], 11);
+    std::fs::remove_file(world.path.join("album/song.txt")).unwrap();
+    let expected = listed(&[("/song.txt", "longer song")]);
+    assert_eq!(copied(&world, target).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn whoever_cannot_see_a_mounted_file_copies_none_of_it() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    for stranger in world.strangers().await {
+        let (_, root) = home(&world.ctx, &stranger).await;
+        for node in [song, mounted_as(&world).await] {
+            let (status, problem) = copy(&world, &stranger, node, root).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{problem}");
+        }
+    }
+    let target = plain_folder(&world, "Mine").await;
+    let link = world.link(song).await;
+    let (status, _) = copy(&world, &link, song, target).await;
+    assert!(status.is_client_error(), "{status}");
+    assert_eq!(copied(&world, target).await, listed(&[]));
+    assert_eq!(stored(&world).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mounted_file_that_cannot_be_read_is_not_copied() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let target = plain_folder(&world, "Mine").await;
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+
+    let (status, problem) = copy(&world, &world.owner, song, target).await;
+
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{problem}");
+    assert_eq!(copied(&world, target).await, listed(&[]));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn copy_folder_with_external_descendant_uses_safe_opener() {
+    let world = World::new().await;
+    let secret = world.path.with_file_name("outside");
+    std::fs::create_dir(&secret).unwrap();
+    std::fs::write(secret.join("song.txt"), b"secret").unwrap();
+    for (name, text) in [("B.txt", "big"), ("b.txt", "small"), (" edge ", "edge")] {
+        std::fs::write(world.path.join(name), text).unwrap();
+    }
+    stube_files::scan::scan_attachment(&world.ctx, &world.scope(), world.mount, None)
+        .await
+        .unwrap();
+    std::fs::rename(world.path.join("album"), world.path.with_file_name("old")).unwrap();
+    std::os::unix::fs::symlink(&secret, world.path.join("album")).unwrap();
+    let target = plain_folder(&world, "Mine").await;
+
+    let (status, answer) = copy(&world, &world.owner, mounted_as(&world).await, target).await;
+
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let folder = finish(&world).await;
+    let mut found = copied(&world, folder).await;
+    let renamed: Vec<_> = found
+        .extract_if(.., |(path, _)| path.to_lowercase().starts_with("/b"))
+        .collect();
+    let texts: std::collections::BTreeSet<_> = renamed.into_iter().map(|(_, text)| text).collect();
+    assert_eq!(
+        texts,
+        [Some("big".to_owned()), Some("small".to_owned())].into()
+    );
+    let expected = listed(&[
+        ("/_stube-skipped.txt", "album/song.txt: could not be read\n"),
+        ("/edge", "edge"),
+    ]);
+    assert_eq!(found, expected);
+    // The job may run again after it finished.
+    finish(&world).await;
+    assert_eq!(copied(&world, folder).await.len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_ends_when_there_is_no_room_for_the_list_of_what_it_left_out() {
+    let world = World::with_storage(|db| Storage::with_household_quota(db, 4)).await;
+    std::fs::write(world.path.join("big.txt"), b"does not fit").unwrap();
+    world.scan().await;
+    let (target, media) = (plain_folder(&world, "Mine").await, mounted_as(&world).await);
+
+    let (status, answer) = copy(&world, &world.owner, media, target).await;
+
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let folder = finish(&world).await;
+    let expected = listed(&[("/album/song.txt", "song")]);
+    assert_eq!(copied(&world, folder).await, expected);
+    // The job may run again after it finished.
+    finish(&world).await;
+    assert_eq!(copied(&world, folder).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webdav_says_when_there_is_no_room_for_the_list_of_what_a_copy_left_out() {
+    let world = World::with_storage(|db| Storage::with_household_quota(db, 4)).await;
+    std::fs::write(world.path.join("big.txt"), b"does not fit").unwrap();
+    world.scan().await;
+    let target = plain_folder(&world, "Mine").await;
+    let headers = [
+        ("host", "files.test"),
+        ("destination", "http://files.test/dav/files/home/Mine/Media"),
+    ];
+
+    let method = Method::from_bytes(b"COPY").unwrap();
+    let (status, _, body) = world.send(method, "/dav/files/home/Media", &headers).await;
+
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("507"), "{body}");
+    let expected = listed(&[("/Media/album/song.txt", "song")]);
+    assert_eq!(copied(&world, target).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_leaves_what_it_has_not_read_to_the_next_step() {
+    let world = World::new().await;
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(world.path.join(name), name).unwrap();
+    }
+    world.scan().await;
+    let target = plain_folder(&world, "Mine").await;
+    let (status, answer) = copy(&world, &world.owner, mounted_as(&world).await, target).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let (payload, scope) = queued(&world);
+
+    let mut read = Vec::new();
+    while !stube_files::copy::step_within(&world.ctx, &scope, &payload, 1)
+        .await
+        .unwrap()
+    {
+        read.push(stored(&world).await);
+    }
+
+    assert_eq!(read, [1, 2, 3], "one file in each step");
+    let expected = listed(&[
+        ("/a.txt", "a.txt"),
+        ("/album/song.txt", "song"),
+        ("/b.txt", "b.txt"),
+    ]);
+    assert_eq!(copied(&world, payload.target).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_copy_reads_nothing_for_someone_who_lost_access() {
+    let world = World::new().await;
+    let folder = mounted_as(&world).await;
+    let bob = member(world.db.db(), world.household, "member").await;
+    let (_, target) = home(&world.ctx, &bob).await;
+    let viewer = vec![(
+        ObjectRef::new("files/folder", folder),
+        "viewer",
+        account_of(&bob),
+    )];
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    grant(&mut tx, &world.owner, viewer.clone()).await;
+    tx.commit().await.unwrap();
+    let (status, answer) = copy(&world, &bob, folder, target).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let (payload, scope) = queued(&world);
+    // The folder is copied first; the file in it is in the second batch.
+    assert!(
+        !stube_files::copy::step(&world.ctx, &scope, &payload)
+            .await
+            .unwrap()
+    );
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    revoke(&mut tx, &world.owner, viewer).await;
+    tx.commit().await.unwrap();
+
+    let refused = stube_files::copy::step(&world.ctx, &scope, &payload)
+        .await
+        .unwrap_err();
+
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert_eq!(stored(&world).await, 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webdav_copies_a_mounted_file_and_folder() {
+    let world = World::new().await;
+    let target = plain_folder(&world, "Mine").await;
+    let copy = async |from: &str, to: &str, overwrite: &str| {
+        let to = format!("http://files.test/dav/files/home/Mine/{to}");
+        let headers = [
+            ("host", "files.test"),
+            ("destination", to.as_str()),
+            ("overwrite", overwrite),
+        ];
+        let from = format!("/dav/files/home/Media/{from}");
+        let method = Method::from_bytes(b"COPY").unwrap();
+        world.send(method, &from, &headers).await.0
+    };
+
+    assert_eq!(
+        copy("album/song.txt", "a.txt", "F").await,
+        StatusCode::CREATED
+    );
+    std::fs::write(world.path.join("album/song.txt"), b"longer song").unwrap();
+    let refused = copy("album/song.txt", "a.txt", "F").await;
+    assert_eq!(refused, StatusCode::PRECONDITION_FAILED);
+    assert_eq!(copied(&world, target).await, listed(&[("/a.txt", "song")]));
+    let replaced = copy("album/song.txt", "a.txt", "T").await;
+    assert_eq!(replaced, StatusCode::NO_CONTENT);
+    assert_eq!(copy("album", "b", "F").await, StatusCode::CREATED);
+
+    let mut found = copied(&world, target).await;
+    found.retain(|(_, text)| text.as_deref() == Some("longer song"));
+    let expected = listed(&[("/a.txt", "longer song"), ("/b/song.txt", "longer song")]);
+    assert_eq!(found, expected);
+
+    let song = world.path.join("album/song.txt");
+    std::fs::remove_file(&song).unwrap();
+    std::os::unix::fs::symlink(world.path.with_file_name("outside"), &song).unwrap();
+    assert_eq!(copy("album", "c", "F").await, StatusCode::CREATED);
+    let mut found = copied(&world, target).await;
+    found.retain(|(path, text)| path.starts_with("/c/") && text.is_some());
+    let expected = listed(&[("/c/_stube-skipped.txt", "song.txt: could not be read\n")]);
+    assert_eq!(found, expected);
 }

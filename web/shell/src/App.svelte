@@ -26,7 +26,13 @@
   import { compactQuery } from "./desktop/compact.ts";
   import { qualify } from "./context/windows.ts";
   import { syncLocation } from "./desktop/deeplink.ts";
-  import { type LauncherApp, launcherApps } from "./launcher/apps.ts";
+  import {
+    type LauncherApp,
+    launcherApps,
+    openLauncherApp,
+    withDynamicApps,
+  } from "./launcher/apps.ts";
+  import { DynamicApps } from "./launcher/dynamic.ts";
   import Launcher from "./launcher/Launcher.svelte";
   import { ShellKeys } from "./keys/keys.ts";
   import { cycleRegion } from "./keys/regions.ts";
@@ -97,6 +103,18 @@
   }
 
   const apps = $derived(launcherApps(booted.manifest));
+  const dynamic = untrack(
+    () => new DynamicApps(shell, booted.manifest.modules),
+  );
+  const allApps = $derived(withDynamicApps(apps, dynamic.apps));
+  $effect(() => {
+    untrack(() => {
+      dynamic.refresh();
+    });
+    return () => {
+      dynamic.dispose();
+    };
+  });
   let launcher = $state(false);
   let overview = $state(false);
 
@@ -130,7 +148,11 @@
   );
 
   function openApp(app: LauncherApp): void {
-    const module = app.module ?? systemModule(app);
+    if (app.module) {
+      openLauncherApp(shell.windows, app);
+      return;
+    }
+    const module = systemModule(app);
     if (module) shell.windows.open(module);
   }
   /** Resolved afresh, so that nothing whose access ended opens from an old answer. */
@@ -179,7 +201,7 @@
       >
         {#snippet empty()}
           <Home
-            {apps}
+            apps={allApps}
             name={booted.session.display_name}
             household={booted.manifest.household.name}
             locale={shell.locale}
@@ -290,7 +312,8 @@
 <Launcher
   {shell}
   bind:open={launcher}
-  {apps}
+  apps={allApps}
+  discovery={dynamic}
   onopen={openApp}
   fullscreen={compact.current}
 />

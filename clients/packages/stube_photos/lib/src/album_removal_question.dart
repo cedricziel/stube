@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/viewer_words.dart';
+
 /// Asks before something leaves an album, for the photo viewer and the video page.
 class AlbumRemovalQuestion extends StatelessWidget {
   /// Asks [question]. [error] says why the last try failed.
@@ -34,6 +36,7 @@ class AlbumRemovalQuestion extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final says = ViewerWords.of(context);
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return SafeArea(
       child: Padding(
@@ -49,7 +52,7 @@ class AlbumRemovalQuestion extends StatelessWidget {
             if (error case final error?)
               Semantics(liveRegion: true, child: Text(error)),
             if (removing)
-              const StubeLoading(label: 'Removing from album')
+              StubeLoading(label: says.removing)
             else
               Wrap(
                 alignment: WrapAlignment.end,
@@ -57,9 +60,9 @@ class AlbumRemovalQuestion extends StatelessWidget {
                   TextButton(
                     focusNode: cancelFocus,
                     onPressed: onCancel,
-                    child: const Text('Cancel'),
+                    child: Text(says.cancel),
                   ),
-                  TextButton(onPressed: onRemove, child: const Text('Remove')),
+                  TextButton(onPressed: onRemove, child: Text(says.remove)),
                 ],
               ),
           ],

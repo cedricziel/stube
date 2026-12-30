@@ -1,12 +1,17 @@
 <script lang="ts">
   import { ProblemError, type ModuleContext } from "@stube/sdk";
-  import { Button, Dialog } from "@stube/ui";
-  import { untrack } from "svelte";
-  import { signedOut, type Card, type Once, type Outcome, type Schemas } from "./api.ts";
+  import { Button, Dialog, unanswered } from "@stube/ui";
+  import { tick, type Snippet } from "svelte";
+  import {
+    newKey,
+    signedOut,
+    type Key,
+    type Outcome,
+    type Schemas,
+  } from "./api.ts";
 
   let {
     ctx,
-    card,
     request,
     title,
     description,
@@ -14,14 +19,15 @@
     danger = false,
     lost,
     told,
+    refused,
+    children,
     busy = $bindable(),
+    unknown = $bindable(false),
     done,
   }: {
     ctx: ModuleContext;
-    /** The contact in the revision that the person has seen. */
-    card: Card;
-    /** Does it, with the same headers each time. */
-    request: (header: Once) => Promise<Schemas["ContactMoved"] | undefined>;
+    /** Does it, with the same key each time. */
+    request: (key: Key) => Promise<Schemas["ContactMoved"] | undefined>;
     title: string;
     description: string;
     /** The words of the button that does it. */
@@ -31,23 +37,30 @@
     lost: { out: string; unknown: string };
     /** What to say for an answer of this kind. */
     told?: Record<number, string>;
+    /**
+     * For a request with fields: says what is wrong with them, unless a field does. The next
+     * request is then a new one.
+     */
+    refused?: (problem: ProblemError) => string | undefined;
+    /** The fields of the request. */
+    children?: Snippet;
     /** The request was sent and is not answered yet. */
     busy: boolean;
+    /** Nobody knows whether it was done. */
+    unknown?: boolean;
     done: (outcome: Outcome) => void;
   } = $props();
   let failed = $state<string>();
   // One key for every attempt, so that a retry after a lost answer does it once.
-  const header = untrack(() => ({
-    "If-Match": JSON.stringify(card.revision),
-    "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
-  }));
+  let key = newKey();
+  let form = $state<HTMLFormElement>();
 
   async function send() {
     if (busy) return;
     busy = true;
     failed = undefined;
     try {
-      const moved = await request(header);
+      const moved = await request(key);
       done({ result: "done", ...(moved && { moved }) });
     } catch (error) {
       if (ctx.signal.aborted) return;
@@ -57,10 +70,19 @@
       else if (status === 412) done({ result: "changed" });
       else if (signedOut(error)) failed = lost.out;
       else if (problem && status === 403) done({ result: "denied", problem });
-      else failed = told?.[status] ?? lost.unknown;
+      else if (problem && refused && !unanswered(problem)) {
+        key = newKey();
+        unknown = false;
+        failed = refused(problem);
+      } else {
+        unknown = !told?.[status];
+        failed = told?.[status] ?? lost.unknown;
+      }
     } finally {
       busy = false;
     }
+    await tick();
+    form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }
 </script>
 
@@ -75,6 +97,18 @@
   {title}
   {description}
 >
+  {#if children}
+    <form
+      bind:this={form}
+      novalidate
+      onsubmit={(event) => {
+        event.preventDefault();
+        void send();
+      }}
+    >
+      {@render children()}
+    </form>
+  {/if}
   {#if failed}
     <p role="alert">{failed}</p>
   {/if}
@@ -85,14 +119,14 @@
         done({ result: "cancelled" });
       }}
     >
-      Cancel
+      {unknown && !busy && children ? "Close" : "Cancel"}
     </Button>
     <Button
       variant={danger ? "danger" : "primary"}
       loading={busy}
       onclick={() => void send()}
     >
-      {action}
+      {unknown && !busy && children ? "Try again" : action}
     </Button>
   {/snippet}
 </Dialog>

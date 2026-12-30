@@ -2696,16 +2696,36 @@ class ContactAddressChange {
 
 /// An address book that the caller can read.
 class ContactBook {
-  const ContactBook({required this.id, required this.kind});
+  const ContactBook({
+    required this.contacts,
+    required this.id,
+    required this.kind,
+    required this.name,
+    this.restorableUntil,
+  });
 
   factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
+    contacts: json['contacts'] as int,
     id: json['id'] as String,
     kind: ContactBookKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
+    restorableUntil: json['restorable_until'] == null
+        ? null
+        : json['restorable_until'] as String,
   );
 
+  final int contacts;
   final String id;
   final ContactBookKind kind;
-  Map<String, dynamic> toJson() => {'id': id, 'kind': kind.toJson()};
+  final String name;
+  final String? restorableUntil;
+  Map<String, dynamic> toJson() => {
+    'contacts': contacts,
+    'id': id,
+    'kind': kind.toJson(),
+    'name': name,
+    if (restorableUntil != null) 'restorable_until': restorableUntil!,
+  };
 }
 
 /// Who an address book is for.
@@ -2727,6 +2747,17 @@ enum ContactBookKind {
 
   /// Encodes the wire value.
   String toJson() => wire;
+}
+
+/// What an added address book is called.
+class ContactBookName {
+  const ContactBookName({required this.name});
+
+  factory ContactBookName.fromJson(Map<String, dynamic> json) =>
+      ContactBookName(name: json['name'] as String);
+
+  final String name;
+  Map<String, dynamic> toJson() => {'name': name};
 }
 
 /// The address books that the caller can read.
@@ -5025,6 +5056,7 @@ class FilesTrashItem {
     required this.size,
     required this.space,
     required this.version,
+    this.originalAncestorIds,
     required this.originalPath,
     required this.purgeAt,
     required this.trashedAt,
@@ -5058,6 +5090,11 @@ class FilesTrashItem {
     size: json['size'] == null ? null : json['size'] as int,
     space: json['space'] as String,
     version: json['version'] as int,
+    originalAncestorIds: json['original_ancestor_ids'] == null
+        ? null
+        : (json['original_ancestor_ids'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     originalPath: json['original_path'] as String,
     purgeAt: DateTime.parse(json['purge_at'] as String),
     trashedAt: DateTime.parse(json['trashed_at'] as String),
@@ -5082,6 +5119,7 @@ class FilesTrashItem {
   final int? size;
   final String space;
   final int version;
+  final List<String>? originalAncestorIds;
   final String originalPath;
   final DateTime purgeAt;
   final DateTime trashedAt;
@@ -5105,6 +5143,10 @@ class FilesTrashItem {
     'size': size,
     'space': space,
     'version': version,
+    if (originalAncestorIds != null)
+      'original_ancestor_ids': originalAncestorIds!
+          .map((item) => item)
+          .toList(),
     'original_path': originalPath,
     'purge_at': purgeAt.toUtc().toIso8601String(),
     'trashed_at': trashedAt.toUtc().toIso8601String(),

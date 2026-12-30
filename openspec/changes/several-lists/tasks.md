@@ -63,15 +63,15 @@ Two pull requests, about 400 and 350 lines: reading any number of books, then ad
 assistant can add "Club", and its contacts are on the phone.
 
 - [x] 7.1 Start with `default_books_ignore_added_ones` and `existing_contacts_keep_book_and_etag`. Add the migration and the view, and take `Books` from two places to any number.
-- [ ] 7.2 Start with `create_book_parity`, `retried_creation_makes_one_book`, `added_book_is_unknown_to_others` over REST, MCP, CardDAV, import, export and `resolve`, `phone_finds_added_books_with_names`, `moved_contact_stays_on_the_phone`, `foreign_deleted_and_unknown_books_answer_alike` and `phone_cannot_rename_or_add_a_book`. Add creating, renaming, deleting and restoring, their tools and the addresses in one pull request.
+- [x] 7.2 Start with `create_book_parity`, `retried_creation_makes_one_book`, `added_book_is_unknown_to_others` over REST, MCP, CardDAV, import, export and `resolve`, `phone_finds_added_books_with_names`, `moved_contact_stays_on_the_phone`, `foreign_deleted_and_unknown_books_answer_alike` and `phone_cannot_rename_or_add_a_book`. Add creating, renaming, deleting and restoring, their tools and the addresses in one pull request.
 - [x] 7.3 Start with `account_export_holds_my_added_books` and `household_export_leaves_added_books_out`.
 
 ## 8. Address books on web and in Hub
 
 About 450 lines. A person keeps the club's numbers apart from the family's.
 
-- [ ] 8.1 Start with "adds a book that only you see", "offers every book in the form, the import and the move", "says the book of each contact", "keeps a hidden book hidden after a reload", "says how many contacts go and that they can come back" and "restores a book", at 360 pixels and with an axe check. Move the list at the side into `@stube/ui` when Calendar has it, with the `ui-components` skill.
-- [ ] 8.2 Start with the Hub test "adds a contact to an added book inside Hub". Let Hub save the new object type.
+- [x] 8.1 Start with "adds a book that only you see", "offers every book in the form, the import and the move", "says the book of each contact", "keeps a hidden book hidden after a reload", "says how many contacts go and that they can come back" and "restores a book", at 360 pixels and with an axe check. Move the window with deleted lists from Tasks into `@stube/ui` as `RestoreDialog` and use it in both.
+- [x] 8.2 Start with the Hub test "adds a contact to an added book inside Hub". Let Hub save the new object type.
 
 ## 9. Tasks in the phone's reminders
 

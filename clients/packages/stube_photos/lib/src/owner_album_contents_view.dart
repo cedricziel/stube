@@ -27,6 +27,7 @@ import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
+import 'texts/viewer_words.dart';
 
 /// What an album's page does as soon as its contents are there, asked for from the album's menu.
 enum AlbumStep {
@@ -777,25 +778,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _addedBy[assetId] == widget.session.record.accountId;
 
   /// Who added the photo, in words. An owner's own photos carry none.
-  String? _attribution(String assetId) {
+  ViewerText? _attribution(String assetId) {
     final adder = _addedBy[assetId];
     if (adder == null) return null;
-    if (_mine(assetId)) return _owned ? null : 'Added by you';
+    if (_mine(assetId)) return _owned ? null : (says) => says.addedByYou;
     final names = _names;
-    return names == null ? null : 'Added by ${albumPersonName(names, adder)}';
+    return names == null ? null : (says) => says.addedBy(names[adder]);
   }
 
-  String _removalQuestion(PhotosTimelineBucketItem asset) {
-    final what = asset.kind == 'video' ? 'video' : 'photo';
-    final clip = asset.hasMotion ? ' and its paired clip' : '';
+  ViewerText _removalQuestion(PhotosTimelineBucketItem asset) {
     final adder = _addedBy[asset.id];
-    final others = adder != null && !_mine(asset.id);
     final names = _names;
-    final by = others && names != null
-        ? ', added by ${albumPersonName(names, adder)},'
-        : '';
-    return 'Remove this $what$clip$by from “${widget.album.title}”? '
-        '${others ? 'It stays in their library.' : 'The $what stays in your library.'}';
+    return (says) => says.removalQuestion(
+      album: widget.album.title,
+      video: asset.kind == 'video',
+      clip: asset.hasMotion,
+      others: adder != null && !_mine(asset.id),
+      names: names != null,
+      adder: names?[adder],
+    );
   }
 
   /// Whether photos can be put into this album from here.
@@ -1202,8 +1203,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       sendCopy: widget.copies,
       order: _viewedOrder(asset),
       monthLabel: widget.album.title,
-      place: 'this album',
-      backLabel: 'Back to album contents',
+      place: ViewerPlace.album,
       // Someone else's photo is not in this library, so it is only looked at.
       viewOnly: _addedBy.containsKey(asset.id) ? !_mine(asset.id) : !_owned,
       removal: _owned || _mine(asset.id)
@@ -1215,8 +1215,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       notice: !_advance
           ? null
           : _loadingMore
-          ? 'Loading more photos…'
-          : 'Couldn’t load more photos',
+          ? (context) => ViewerWords.of(context).loadingMore
+          : (context) => ViewerWords.of(context).moreFailed,
       onMove: _moveViewer,
       now: () => _now,
     );
@@ -1395,8 +1395,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   }
 
   /// Takes [asset] out of the album and closes the viewer; else says why not.
-  Future<String?> _remove(PhotosTimelineBucketItem asset) async {
-    if (_remaining != null) return 'Try again later';
+  Future<ViewerText?> _remove(PhotosTimelineBucketItem asset) async {
+    if (_remaining != null) return (ViewerWords says) => says.removeLater;
     bool current() =>
         mounted &&
         (_viewed?.id == asset.id || _videoId == asset.id) &&
@@ -1439,7 +1439,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         widget.onRetryAfter(widget.session, _now.add(delay));
         _watchDeadline();
       }
-      return problem?.title ?? 'Could not remove this photo. Try again.';
+      return (ViewerWords says) => says.removalFailed(problem?.title);
     }
   }
 
@@ -2338,7 +2338,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                             ? 'Photo ${index + 1}'
                             : 'Item ${index + 1}',
                         ?photoCaptureTime(asset.takenLocal),
-                        ?_attribution(asset.id),
+                        ?_attribution(asset.id)
+                            ?.call(const EnglishViewerWords()),
                       ].join(', '),
                       favourite: asset.favourite,
                       hasMotion: asset.hasMotion,

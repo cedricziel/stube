@@ -63,7 +63,13 @@ describe("Admin: apps", () => {
       route: "/apps",
       api: { "GET /api/v1/household/modules": modules },
     });
-    expect((await row("Photos")).getByText("Can read: Files")).toBeTruthy();
+    await row("Photos");
+    expect(
+      screen.getByRole("switch", {
+        name: "Photos",
+        description: "Can read: Files",
+      }),
+    ).toBeTruthy();
     expect(screen.getByRole("switch", { name: "Photos" }).ariaChecked).toBe(
       "true",
     );
@@ -107,9 +113,9 @@ describe("Admin: apps", () => {
       api: { "GET /api/v1/household/modules": { items: [notes] } },
     });
     expect(await screen.findByRole("switch", { name: "Notes" })).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Delete data of Notes" }),
-    ).toBeTruthy();
+    // Quiet on the page; the filled red is for the question that follows.
+    const remove = screen.getByRole("button", { name: "Delete data of Notes" });
+    expect(remove.classList).toContain("danger-outline");
   });
 
   it("turning_off_puts_enabled_false", async () => {

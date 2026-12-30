@@ -226,7 +226,7 @@ test("leaves nothing behind for a person without access", async () => {
 test("a guest imports only into their own book", async () => {
   const { view, choose, text } = await start(
     [report({ added: 1 })],
-    [{ id: own, kind: "private" }],
+    [{ id: own, kind: "private", name: "Private", contacts: 0 }],
   );
   expect(view.queryByRole("radio")).toBeNull();
   await choose();

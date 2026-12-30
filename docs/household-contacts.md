@@ -5,7 +5,7 @@ slug: contacts
 
 # Household contacts
 
-Each member has two address books, on the web, in Hub and on a connected phone:
+Each member starts with two address books, on the web, in Hub and on a connected phone:
 
 - **Private** is only for you. No other member can find or open a contact there, not
   even the owner of the household. Whoever runs the server can reach the stored data.
@@ -20,9 +20,10 @@ Open **Contacts** on the web desktop or in Hub. If you signed in to Hub before
 Contacts became available, its tab says **Sign in again**. Choose it to give Hub
 access to your contacts.
 
-The list shows both address books together, and a lock with the word **Private** marks
-your private contacts. Clear **Private** or **Household** above the list to hide one of
-them.
+The list shows your address books together. A lock and the name of the address book mark
+the contacts that only you see. Clear **Private** or **Household** above the list to hide
+one of them. With more address books, choose the button above the list, for example
+**All 3 address books**. A hidden address book stays hidden in this browser or app.
 
 Contacts are sorted by name. A title such as "Dr." does not count. Search finds a name, a company, an email address or
 any of the phone numbers. A number is found with or without its spaces,
@@ -30,7 +31,7 @@ parentheses and dashes.
 
 Search in the web **Launcher** (**Ctrl+K** or **Command+K**) and **Search** on Hub's Home
 [find contacts too](general-modules.md#find-a-phone-number-in-hub), also by a nickname, a postal address or a word in the notes. It finds a number by all of its digits
-or the first ones. The line under the name says **Private** or **Household**. Choose the
+or the first ones. The line under the name says the address book. Choose the
 result to open the contact.
 
 - Everyone in your household except guests finds the shared contacts.
@@ -136,9 +137,28 @@ web address is not fetched. The file itself is not stored on the server.
 
 Keep the file until you have looked through your contacts in Stube.
 
+## Keep contacts in an address book of your own
+
+Use another address book to keep contacts apart, for example those of a club. Only you see
+it, as with **Private**.
+
+1. Choose **More actions → New address book** and give it a name.
+2. Choose it under **Address book** for a new contact or an import. To move a contact that
+   you have, open it and choose **Move to another address book**.
+
+Connected phones show the address book after their next refresh.
+
+![The window with all address books: Private, Sailing club and Household, each with a tick to show it, who sees it, and a menu](contacts/books.png)
+
+To rename or delete it, choose the button with the number of address books above the list,
+then the menu beside its name. Deleting it also deletes its contacts. **More actions →
+Deleted address books** restores it with its contacts for 30 days. **Private** and
+**Household** always stay.
+
 ## Save an address book as a file
 
-Choose **More actions → Save Private as a file** or **Save Household as a file**. On the web
+Choose **More actions → Save Private as a file** or **Save Household as a file**. With more
+than two address books, this is in the menu beside each name. On the web
 the browser downloads the file. Hub asks where to save it. It has every contact of that
 address book with its photo, also contacts that a search hides at the moment. Other
 address books, and Stube itself, can import it.
@@ -147,7 +167,8 @@ The file is not encrypted. Anyone who has it can read the contacts.
 
 ## Share a contact, or make it private
 
-Open the contact and choose **Move to Household** or **Move to Private**. Stube asks
+Open the contact and choose **Move to Household** or **Move to Private**. With more
+address books, choose **Move to another address book** and then where to. Stube asks
 first and says who will see the contact or no longer see it. Everything saved with it
 moves along.
 
@@ -160,6 +181,10 @@ Stube cannot take back what someone copied or exported before.
 | --- | --- | --- |
 | Find contacts | `GET /api/contacts/v1/cards` | `contacts_list_cards` |
 | List your address books | `GET /api/contacts/v1/books` | `contacts_list_books` |
+| Add an address book that only you see | `POST /api/contacts/v1/books` | `contacts_create_book` |
+| Rename one that you added | `PATCH /api/contacts/v1/books/{id}` | `contacts_rename_book` |
+| Delete one that you added, with its contacts | `DELETE /api/contacts/v1/books/{id}` | `contacts_delete_book` |
+| Restore one within 30 days | `POST /api/contacts/v1/books/{id}/restore` | `contacts_restore_book` |
 | Read a whole contact | `GET /api/contacts/v1/cards/{name}` | `contacts_get_card` |
 | Create a contact | `POST /api/contacts/v1/cards` | `contacts_create_card` |
 | Change any field | `PATCH /api/contacts/v1/cards/{name}` | `contacts_update_card` |
@@ -173,7 +198,12 @@ Name the address book with its `id` from the list of your address books: in the 
 **Household**. A new contact needs `book` in the body, so nothing is shared by accident.
 To find contacts in every address book of yours, use `book=all`. A move takes the new
 address book as `to`, and its answer holds the contact's new name and revision.
-An assistant always asks you before it moves a contact or imports a file.
+An assistant always asks you before it moves a contact, imports a file or deletes an address
+book.
+
+You can add 20 address books. A deleted one counts until it is gone for good, 30 days later.
+`?deleted=true` lists those that you can still restore. Connected phones show an added address
+book with its name after their next refresh. A phone cannot add or rename one.
 
 To import, send the `.vcf` file as the body with `Content-Type: text/vcard`. Add
 `?dry_run=true` to get the report without storing anything, and `?replace=true` to replace
@@ -351,7 +381,7 @@ beyond that so it can be asked for again. Clients requiring addressbook-query, i
 may fail. Keep the source contacts until you have checked the export.
 
 The synthetic gateway test runs with
-`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export`. It exercises
+`cargo test -p stube --test contacts --test contacts_read --test contacts_photo --test contacts_change --test contacts_private --test contacts_import --test contacts_export --test contacts_added`. It exercises
 two accounts, private address books and membership removal. The phone steps above remain a separate check.
 
 The pictures are the real page with synthetic contacts. To render them again, run

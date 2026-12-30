@@ -17,19 +17,40 @@ export const at = ({ book, href }: Ref) => ({
   query: book ? { book } : {},
 });
 
-/** What a change of a contact carries. Every try has the same, so that it is made once. */
-export interface Once {
-  "If-Match": string;
+/** What a change carries. Every try has the same, so that it is made once. */
+export interface Key {
   "Idempotency-Key": string;
 }
+export const newKey = (): Key => ({
+  "Idempotency-Key": JSON.stringify(crypto.randomUUID()),
+});
+/** A change of a contact in the revision that the person has seen. */
+export const once = (card: Card, key: Key) => ({
+  "If-Match": JSON.stringify(card.revision),
+  ...key,
+});
 
 /** An address book that this person can use. */
 export type Book = Schemas["ContactBook"];
-export const names = {
-  private: "Private",
-  shared: "Household",
-  added: "Added book",
-};
+const names = { private: "Private", shared: "Household" };
+export const nameOf = ({ kind, name }: Pick<Book, "kind" | "name">) =>
+  kind === "added" ? name : names[kind];
+/** Whether only this person sees what is in it. */
+export const isMine = ({ kind }: Pick<Book, "kind">) => kind !== "shared";
+export const count = ({ contacts }: Book, locale: string) =>
+  `${contacts.toLocaleString(locale)} ${contacts === 1 ? "contact" : "contacts"}`;
+/** The last part of an ID, which names an address book in a path. */
+export const local = (id: string) => id.slice(id.lastIndexOf(":") + 1);
+
+const BOOK = "stube:contacts:book:";
+const ADDED = "stube:contacts:added:";
+/** An address book in the route of a contact, and back. */
+export const partOf = (id: string) =>
+  (id.startsWith(ADDED) ? "added-" : "") + local(id);
+export const bookOf = (part: string) =>
+  part.startsWith("added-")
+    ? ADDED + part.slice("added-".length)
+    : BOOK + part;
 const onlyYou =
   "Only you see this contact in Stube. Whoever runs the server can reach the stored data.";
 /** Who sees a contact there. */
@@ -83,12 +104,17 @@ export async function request(
   return response;
 }
 
-/** Their own book comes first: a new contact starts there. */
-export async function books(ctx: ModuleContext) {
+const ranks = { private: 0, added: 1, shared: 2 };
+/** Their private book comes first: a new contact starts there. */
+export async function books(ctx: ModuleContext, deleted = false) {
   const { data } = await clientOf(ctx).GET("/api/contacts/v1/books", {
+    ...(deleted ? { params: { query: { deleted } } } : {}),
     signal: within(ctx),
   });
-  return data.items.sort((a, b) => a.kind.localeCompare(b.kind));
+  return data.items.sort(
+    (a, b) =>
+      ranks[a.kind] - ranks[b.kind] || nameOf(a).localeCompare(nameOf(b)),
+  );
 }
 
 export async function read(ctx: ModuleContext, contact: Ref): Promise<Card> {

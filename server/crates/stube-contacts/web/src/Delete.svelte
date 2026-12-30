@@ -1,6 +1,14 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { at, clientOf, within, type Card, type Once, type Outcome } from "./api.ts";
+  import {
+    at,
+    clientOf,
+    once,
+    within,
+    type Card,
+    type Key,
+    type Outcome,
+  } from "./api.ts";
   import Confirm from "./Confirm.svelte";
 
   let {
@@ -12,7 +20,7 @@
   }: {
     ctx: ModuleContext;
     card: Card;
-    /** It is in the person's private book. */
+    /** Only this person sees it. */
     own: boolean;
     busy: boolean;
     done: (outcome: Outcome) => void;
@@ -21,17 +29,16 @@
 
 <Confirm
   {ctx}
-  {card}
-  request={async (header: Once) => {
+  request={async (key: Key) => {
     await clientOf(ctx).DELETE("/api/contacts/v1/cards/{name}", {
-      params: { ...at(card), header },
+      params: { ...at(card), header: once(card, key) },
       signal: within(ctx),
     });
     return undefined;
   }}
   title={`Delete “${card.contact.name}”?`}
   description={own
-    ? "This deletes your private contact in Stube and on your phones."
+    ? "This deletes your contact in Stube and on your phones. Only you see it."
     : "This deletes the contact for everyone in the household and on their phones."}
   action="Delete contact"
   danger

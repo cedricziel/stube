@@ -41,6 +41,11 @@ pub struct TrashItem {
     pub node: NodeItem,
     /// The visible path it was trashed from; `…/` where ancestors are invisible.
     pub original_path: String,
+    /// Visible folder ancestors of the original parent, root first, as global folder IDs,
+    /// including the immediate parent when visible; empty when the immediate parent is
+    /// missing or not visible, even when a higher folder is visible.
+    #[schema(required = false)]
+    pub original_ancestor_ids: Vec<String>,
     /// When it was trashed.
     #[schema(format = DateTime)]
     pub trashed_at: String,
@@ -341,11 +346,13 @@ async fn list_in(
         {
             continue;
         }
-        let (original_path, parent) = original_path(tx, node.3, &view).await?;
+        let (original_path, parent, original_ancestor_ids) =
+            original_path(tx, node.3, &view).await?;
         let purge_at = trash.1 + Duration::days(retention);
         items.push(TrashItem {
             node: NodeItem::from_row(node)?.with_parent(parent),
             original_path,
+            original_ancestor_ids,
             trashed_at: format_time(trash.1)?,
             trashed_by: trash.2,
             purge_at: format_time(purge_at)?,
@@ -366,29 +373,35 @@ struct TrashKeyset {
     id: Uuid,
 }
 
-/// The visible path of `parent` and the parent's global ID when it is visible,
-/// `…/` cut where its ancestors are invisible.
+/// The visible path of `parent`, the parent's global ID when it is visible and the
+/// visible ancestor folder IDs root first; `…/` cut where its ancestors are invisible.
 async fn original_path(
     tx: &mut HouseholdTx,
     parent: Option<Uuid>,
     view: &AuthzView<'_>,
-) -> Result<(String, Option<String>), Problem> {
+) -> Result<(String, Option<String>, Vec<String>), Problem> {
     let Some(parent) = parent else {
-        return Ok((String::new(), None));
+        return Ok((String::new(), None, Vec::new()));
     };
     let Some(chain) = Chain::load(tx, parent).await? else {
-        return Ok((String::new(), None));
+        return Ok((String::new(), None, Vec::new()));
     };
     let Some(path) = chain.visible(tx, view).await? else {
-        return Ok(("…/".to_owned(), None));
+        return Ok(("…/".to_owned(), None, Vec::new()));
     };
     let names: Vec<&str> = path.nodes().iter().map(|node| node.name.as_str()).collect();
     let prefix = if path.is_cut() { "…/" } else { "" };
-    let visible_parent = path
+    let ancestor_ids: Vec<String> = path
         .nodes()
-        .last()
-        .map(|node| global_id(node.kind, node.id));
-    Ok((format!("{prefix}{}/", names.join("/")), visible_parent))
+        .iter()
+        .map(|node| global_id(node.kind, node.id))
+        .collect();
+    let visible_parent = ancestor_ids.last().cloned();
+    Ok((
+        format!("{prefix}{}/", names.join("/")),
+        visible_parent,
+        ancestor_ids,
+    ))
 }
 
 /// `POST /trash/{id}/restore`.

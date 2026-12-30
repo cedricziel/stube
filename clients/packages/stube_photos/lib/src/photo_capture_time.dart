@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/viewer_words.dart';
+
 /// Names an open photo by when it was taken: the date, with the time below it. Screen readers
-/// also get the day of the week. A photo without a date is "Photo".
+/// also get the day of the week. A photo without a date is named "Photo".
 class PhotoTakenTitle extends StatelessWidget {
   /// Creates the title for a photo taken at [takenLocal].
   const PhotoTakenTitle(this.takenLocal, {super.key});
@@ -14,7 +16,9 @@ class PhotoTakenTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     final clock = photoCaptureTime(takenLocal);
     final taken = clock == null ? null : DateTime.tryParse(clock);
-    if (taken == null) return const StubeBarTitle(title: 'Photo');
+    if (taken == null) {
+      return StubeBarTitle(title: ViewerWords.of(context).photo);
+    }
     final words = MaterialLocalizations.of(context);
     return StubeBarTitle(
       title: words.formatShortDate(taken),

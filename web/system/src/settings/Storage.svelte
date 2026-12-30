@@ -53,10 +53,10 @@
         <p class="type-body">
           {t.storage.used(size(usage.account.used_bytes))}
         </p>
-        <p class="type-meta muted">{t.storage.noLimit}</p>
+        <p class="type-body muted">{t.storage.noLimit}</p>
       {/if}
       {#if usage.account.reserved_bytes > 0}
-        <p class="type-meta muted">
+        <p class="type-body muted">
           {t.storage.reserved(size(usage.account.reserved_bytes))}
         </p>
       {/if}
@@ -67,7 +67,7 @@
             <p class="type-body">
               {room.full ? t.storage.full : t.storage.nearlyFull}
             </p>
-            <p class="type-meta">
+            <p class="type-body muted">
               {room.full
                 ? t.storage.fullEffect
                 : t.storage.largerRefused(size(room.left))}

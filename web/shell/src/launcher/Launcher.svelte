@@ -16,6 +16,7 @@
   } from "@stube/ui";
   import AppTile from "../apps/AppTile.svelte";
   import { type LauncherApp, filterApps } from "./apps.ts";
+  import type { DynamicApps } from "./dynamic.ts";
   import { type Hit, Details, isNote, shapeOf, splitPath } from "./details.ts";
   import { texts } from "../texts/index.ts";
 
@@ -24,18 +25,28 @@
   let {
     open = $bindable(false),
     apps,
+    discovery,
     shell,
     onopen,
     fullscreen = false,
   }: {
     open?: boolean;
+    /** All apps to list, including session-discovered entries. */
     apps: readonly LauncherApp[];
+    discovery: DynamicApps;
     shell: Pick<Shell, "api" | "locale" | "objects" | "windows">;
     /** Opens or focuses the chosen app. */
     onopen: (app: LauncherApp) => void;
     /** A full page with touch-sized rows, in compact mode. */
     fullscreen?: boolean;
   } = $props();
+
+  $effect(() => {
+    if (!open) return;
+    untrack(() => {
+      discovery.refresh();
+    });
+  });
 
   /** Wide enough for a panel, but without a key to close it: a phone held sideways, a tablet. */
   const finger = new MediaQuery("(pointer: coarse)");
