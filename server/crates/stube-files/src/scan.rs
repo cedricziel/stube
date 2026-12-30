@@ -30,11 +30,11 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::events::{
-    FILE_CREATED, FILE_DELETED, FILE_MOVED, FILE_UPDATED, FOLDER_CREATED, FOLDER_DELETED,
-    FOLDER_MOVED, MOUNT_UPDATED,
+    self, FILE_CREATED, FILE_MOVED, FILE_UPDATED, FOLDER_CREATED, FOLDER_MOVED, MOUNT_UPDATED, Verb,
 };
 use crate::external::{ExternalFs, Identity};
 use crate::file_id::{self, FileId};
+use crate::missing::{self, ByPath, Missing};
 use crate::names::name_key;
 use crate::offered::Offered;
 use crate::tree::{Kind, global_id, lock_nodes};
@@ -803,6 +803,7 @@ async fn scan_attempt(
         }
         let walked: BTreeSet<String> = entries.iter().map(|entry| entry.rel.clone()).collect();
         let rows_view = Rows::new(&rows, &walked);
+        let missing = crate::missing::by_path(ctx, scope, mount, &start).await?;
 
         let mut dirs: BTreeMap<String, Uuid> =
             BTreeMap::from([(String::new(), attachment.folder_id)]);
@@ -813,10 +814,13 @@ async fn scan_attempt(
         }
         for entry in entries.iter().filter(|entry| entry.kind == Kind::Folder) {
             // A folder that only moved keeps its committed id, so its children's inserts use
-            // the row the move commits; only a genuinely new folder gets a fresh id.
+            // the row the move commits, and one that was missing gets its id back; only a
+            // genuinely new folder gets a fresh id.
             let id = rows_view
                 .candidate(entry)
-                .map_or_else(Uuid::now_v7, |row| row.id);
+                .map(|row| row.id)
+                .or_else(|| Some(missing.get(&entry.place())?.id))
+                .unwrap_or_else(Uuid::now_v7);
             dirs.entry(entry.rel.clone()).or_insert(id);
         }
         let mut report = Report {
@@ -831,6 +835,7 @@ async fn scan_attempt(
         let view = View {
             rows: &rows_view,
             dirs: &dirs,
+            missing: &missing,
         };
         let mut by_parent: BTreeMap<String, Vec<&Entry>> = BTreeMap::new();
         for entry in &entries {
@@ -1500,6 +1505,13 @@ impl Entry {
     }
 }
 
+impl Entry {
+    /// What a missing item is found again by.
+    fn place(&self) -> (String, &'static str) {
+        (self.rel.clone(), self.kind.segment())
+    }
+}
+
 /// The number of path components of a mount-relative path.
 fn components(rel: &str) -> usize {
     rel.split('/').count()
@@ -1621,10 +1633,11 @@ impl<'a> Rows<'a> {
     }
 }
 
-/// What one batch reads: the rows, the paths the walk saw and the folder ids.
+/// What one batch reads: the rows, the paths the walk saw, the folder ids and what is missing.
 struct View<'a> {
     rows: &'a Rows<'a>,
     dirs: &'a BTreeMap<String, Uuid>,
+    missing: &'a ByPath,
 }
 
 /// What every batch of one scan writes.
@@ -1740,6 +1753,10 @@ async fn write_children(
                     move_row(ctx, &mut tx, scope, entry, row, parent_id, batch).await?;
                     report.moved += 1;
                     changes.push((gid(entry.kind, row.id)?, ChangeKind::Updated));
+                } else if let Some(missing) = view.missing.get(&entry.place()) {
+                    restore(ctx, &mut tx, scope, batch, entry, parent_id, missing).await?;
+                    report.created += 1;
+                    changes.push((gid(entry.kind, missing.id)?, ChangeKind::Created));
                 } else {
                     let id = view
                         .dirs
@@ -1882,6 +1899,58 @@ async fn insert(
     publish(ctx, tx, verb, entry.kind, id, version, &payload).await
 }
 
+/// Brings a missing item back with its id and publishes `restored`, then `updated` if the
+/// disk has other content than before.
+async fn restore(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    scope: &TxScope,
+    batch: &Batch,
+    entry: &Entry,
+    parent_id: Uuid,
+    missing: &Missing,
+) -> Result<(), Problem> {
+    let id = missing.id;
+    let row = Row {
+        id,
+        kind: entry.kind,
+        path: entry.rel.clone(),
+        parent_id: Some(parent_id),
+        dev: missing.ext_dev,
+        ino: missing.ext_ino,
+        mtime_ns: missing.ext_mtime_ns,
+        size: missing.size,
+        content_version: missing.content_version,
+        version: missing::restore(tx, id, batch.space_id, parent_id, &entry.name).await?,
+    };
+    if missing.parent_id != parent_id {
+        let parent = |folder| {
+            TupleKey::new(
+                object(entry.kind, id),
+                "parent",
+                SubjectRef::new("files/folder", folder),
+            )
+        };
+        ctx.authz()?
+            .write_scoped(
+                tx,
+                scope,
+                &[TupleWrite::permanent(parent(parent_id))],
+                &[parent(missing.parent_id)],
+            )
+            .await
+            .map_err(|error| Problem::internal(&error))?;
+    }
+    let payload = data(batch, entry, id, &entry.rel, parent_id, row.content_version);
+    let verb = events::verb(entry.kind, Verb::Restored);
+    publish(ctx, tx, verb, entry.kind, id, row.version, &payload).await?;
+    if changed(&row, entry) {
+        update_content(ctx, tx, entry, &row, batch).await
+    } else {
+        touch(tx, entry, id, batch.generation).await
+    }
+}
+
 /// Bumps a file's `content_version` after it changed on the host.
 async fn update_content(
     ctx: &ModuleCtx,
@@ -2018,25 +2087,15 @@ async fn move_row(
     publish(ctx, tx, verb, entry.kind, row.id, version, &payload).await
 }
 
-/// Deletes `row`, its tuples and its `deleted` event.
+/// Takes `row` out of the tree, as missing, and publishes `trashed`. Its permissions stay: it
+/// may come back.
 async fn remove_row(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    scope: &TxScope,
     row: &Row,
     batch: &Batch,
 ) -> Result<(), Problem> {
-    ctx.authz()?
-        .remove_object_scoped(tx, scope, &object(row.kind, row.id))
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    sqlx::query(
-        "DELETE FROM m_files.nodes WHERE household_id = core.current_household() AND id = $1",
-    )
-    .bind(row.id)
-    .execute(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+    let version = missing::hide(tx, row.id).await?;
     let entry = Entry {
         rel: row.path.clone(),
         name: row.path.rsplit('/').next().unwrap_or_default().to_owned(),
@@ -2055,14 +2114,11 @@ async fn remove_row(
         row.content_version,
     );
     payload["live"] = serde_json::json!(false);
-    let verb = match row.kind {
-        Kind::File => FILE_DELETED,
-        Kind::Folder => FOLDER_DELETED,
-    };
-    publish(ctx, tx, verb, row.kind, row.id, row.version, &payload).await
+    let verb = events::verb(row.kind, Verb::Trashed);
+    publish(ctx, tx, verb, row.kind, row.id, version, &payload).await
 }
 
-/// Deletes the rows the walk did not see: all external rows for a full scan, the walked
+/// Takes out the rows the walk did not see: all external rows for a full scan, the walked
 /// directory's rows for a targeted one, deepest first.
 async fn remove_unseen(
     ctx: &ModuleCtx,
@@ -2094,7 +2150,7 @@ async fn remove_unseen(
     delete_rows(ctx, scope, batch, query, how).await
 }
 
-/// Deletes `path`'s rows and those below it, deepest first; a replaced folder's
+/// Takes out `path`'s rows and those below it, deepest first; a replaced folder's
 /// descendants must go before the folder or the parent foreign key refuses.
 async fn remove_subtree(
     ctx: &ModuleCtx,
@@ -2128,8 +2184,8 @@ enum DeleteScope<'a> {
     Subtree(&'a str),
 }
 
-/// Deletes the rows `query` selects, at most [`BATCH`] per transaction, with their
-/// tuples, `deleted` events and change records. `query` binds the mount, then the scope
+/// Takes out the rows `query` selects, at most [`BATCH`] per transaction, with their
+/// `trashed` events and change records. `query` binds the mount, then the scope
 /// value, then the generation for `UnseenBelow`, then the limit.
 async fn delete_rows(
     ctx: &ModuleCtx,
@@ -2176,7 +2232,7 @@ async fn delete_rows(
                 content_version,
                 version,
             };
-            remove_row(ctx, &mut tx, scope, &row, batch).await?;
+            remove_row(ctx, &mut tx, &row, batch).await?;
             changes.push((gid(kind, id)?, ChangeKind::Destroyed));
             deleted += 1;
         }

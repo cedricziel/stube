@@ -1114,6 +1114,11 @@ pub async fn detach_step(ctx: &ModuleCtx, scope: &TxScope, mount: Uuid) -> Resul
         tx.commit().await?;
         return Ok(true);
     }
+    // First, while the mount's folder still says where they were.
+    if crate::missing::delete_batch(ctx, &mut tx, scope, mount, None).await? > 0 {
+        tx.commit().await?;
+        return Ok(false);
+    }
     let rows: Vec<(Uuid, String, Uuid)> = sqlx::query_as(
         "SELECT id, kind, space_id FROM m_files.nodes \
          WHERE household_id = core.current_household() AND mount_id = $1 \
