@@ -8,7 +8,7 @@
   import Download from "./Download.svelte";
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
-  import Albums from "./Albums.svelte";
+  import Lazy from "./Lazy.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
@@ -152,6 +152,15 @@
   provideCaller(untrack(() => ctx.session.accountId));
   /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
+  // The Albums screen is a part of its own, so that the window starts without it. It is asked for
+  // at once, to be there when it is wanted; a failure is said where it is shown.
+  const loadAlbums = (): Promise<typeof import("./Albums.svelte")> => import("./Albums.svelte");
+  let albumsPart: typeof import("./Albums.svelte") | undefined = $state.raw();
+  if (albumsAllowed)
+    loadAlbums().then(
+      (part) => (albumsPart = part),
+      () => undefined,
+    );
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
   const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
   const onAlbums = $derived(albumRoute !== null);
@@ -1719,30 +1728,34 @@
   <div class="main">
   {#if albumRoute}
     {#key created}
-    <Albums
-      {ctx}
-      api={ctx.api}
-      signal={ctx.signal}
-      route={albumRoute}
-      onnavigate={(path: string) => {
-        ctx.navigate(path);
-      }}
-      openFile={(id: string) => ctx.objects.open(id)}
-      onannounce={(message: string) => {
-        void announce(message);
-      }}
-      onchange={() => {
-        changes += 1;
-      }}
-      onmenu={askAlbum}
-      step={albumStep}
-      onstepped={() => {
-        albumStep = null;
-      }}
-      phones={compact ? foot : undefined}
-      tabs={compact && albumsAllowed ? albumTabs : undefined}
-      phonesFirst={phoneStatus?.attention ?? false}
-    />
+    <Lazy load={loadAlbums} loaded={albumsPart}>
+      {#snippet children({ default: Albums })}
+        <Albums
+          {ctx}
+          api={ctx.api}
+          signal={ctx.signal}
+          route={albumRoute}
+          onnavigate={(path: string) => {
+            ctx.navigate(path);
+          }}
+          openFile={(id: string) => ctx.objects.open(id)}
+          onannounce={(message: string) => {
+            void announce(message);
+          }}
+          onchange={() => {
+            changes += 1;
+          }}
+          onmenu={askAlbum}
+          step={albumStep}
+          onstepped={() => {
+            albumStep = null;
+          }}
+          phones={compact ? foot : undefined}
+          tabs={compact && albumsAllowed ? albumTabs : undefined}
+          phonesFirst={phoneStatus?.attention ?? false}
+        />
+      {/snippet}
+    </Lazy>
     {/key}
   {/if}
   {#if assetRoute}
