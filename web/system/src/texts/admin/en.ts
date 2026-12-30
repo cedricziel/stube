@@ -10,8 +10,17 @@ export const en = {
   admin: {
     label: "Admin",
     forbidden: "Only household owners and admins can use Admin",
+    groups: {
+      people: "Household",
+      safe: "Backups and storage",
+      setup: "Setup",
+    },
+    intros: {
+      members: "Who belongs to this household and what each person may do.",
+      invitations: "Let someone join this household with a link.",
+    },
     sections: {
-      overview: "Overview",
+      backups: "Backups",
       members: "Members",
       invitations: "Invitations",
       apps: "Apps",
@@ -24,7 +33,6 @@ export const en = {
   overview: {
     name: "Household name",
     renamed: "Household renamed.",
-    yourRole: (role: string) => `Your role: ${role}`,
   },
   members: {
     roleOf: (person: string) => `Role of ${person}`,

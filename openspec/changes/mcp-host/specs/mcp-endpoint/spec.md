@@ -254,12 +254,17 @@ Legacy sessions SHALL receive `-32002` instead of `-32602` for unknown resources
 
 ### Requirement: Problems the caller can act on
 
-A problem that the caller can act on SHALL be a tool error with the problem's type and detail, not a protocol error. This includes `not-ready` and `insufficient-storage`. Every other problem with a server status SHALL be `-32603`.
+A problem that the caller can act on SHALL be a tool error with the problem's type and detail, not a protocol error. This includes `not-ready`, `insufficient-storage` and `search:semantic-unavailable`. Every other problem with a server status SHALL be `-32603`.
 
 #### Scenario: No room for a write
 
 - **WHEN** a tool refuses a write with `insufficient-storage`, and the client repeats the call with the same idempotency key after room was made
 - **THEN** the first call is a tool error with the type `urn:stube:problem:insufficient-storage` and its detail, and the second call succeeds
+
+#### Scenario: Search by content while the worker is away
+
+- **WHEN** a client calls `core_search` with `mode: semantic` and the worker does not answer
+- **THEN** the call is a tool error with the type `urn:stube:problem:search:semantic-unavailable`, whose detail says that a search by words still works
 
 ### Requirement: Discovery document advertises MCP
 

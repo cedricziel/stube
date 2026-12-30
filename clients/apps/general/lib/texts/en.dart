@@ -190,4 +190,166 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get recoverySteps =>
       'A recorded success cannot confirm the copy still exists. Keep the old host offline. Have the operator run deep verification on a trusted copy on an empty replacement before restoring with the separately saved key. If either step fails, keep the replacement offline.\n\nLater changes will be lost. Reconnect external media separately. Review members, shares and sign-in methods. Revoke restored sessions and app passwords that should no longer work before reopening access.';
+
+  @override
+  String get home => 'Home';
+  @override
+  String get settings => 'Settings';
+  @override
+  String get accountAndSettings => 'Account and settings';
+  @override
+  String get search => 'Search';
+  @override
+  String get tasksInProgress => 'Tasks in progress';
+  @override
+  String returnTo(String app) => 'Return to $app';
+  @override
+  String turnedOff(String app) => '$app was turned off';
+  @override
+  String switchingTo(String household) => 'Switching to $household…';
+  @override
+  String notifications(int unread) =>
+      unread < 1 ? 'Notifications' : 'Notifications, $unread unread';
+  @override
+  String notificationsOver(int count) =>
+      'Notifications, more than $count unread';
+  @override
+  String greeting(int hour, String name) => _named(switch (hour) {
+    < 12 => 'Good morning',
+    < 18 => 'Good afternoon',
+    _ => 'Good evening',
+  }, name);
+  @override
+  String get noApps => 'No apps are turned on for this household.';
+  @override
+  String get recentFiles => 'Pick up where you left off';
+  @override
+  String changed(String age) => 'Changed · $age';
+  @override
+  String ago(Duration gap) => switch (gap) {
+    Duration(inMinutes: < 1) => 'just now',
+    Duration(inHours: < 1, :final inMinutes) => '$inMinutes min ago',
+    Duration(inDays: < 1, :final inHours) => '$inHours h ago',
+    Duration(:final inDays) => '$inDays ${inDays == 1 ? 'day' : 'days'} ago',
+  };
+  @override
+  String dateIn(String date, int year) => '$date, $year';
+  @override
+  String newPhotos(String? person) =>
+      person == null ? 'New photos' : 'New photos from $person';
+  @override
+  String newIn(int count, String album) => '$count new in $album';
+  @override
+  String get openAlbum => 'Open album';
+
+  @override
+  String get runsNative => 'Native';
+  @override
+  String get runsWeb => 'Web';
+  @override
+  String get runsInBrowser => 'Browser';
+  @override
+  String appDetails(String mode, String version) => '$mode · Version $version';
+  @override
+  String get appList => 'Modules';
+  @override
+  String get refreshApps => 'Refresh apps';
+  @override
+  String get refreshingApps => 'Refreshing apps';
+  @override
+  String get noAppsOn => 'No modules are turned on';
+  @override
+  String get noAppsOnMeaning => 'Modules your household turns on appear here.';
+  @override
+  String get filterApps => 'Filter modules';
+  @override
+  String get clearAppFilter => 'Clear module filter';
+  @override
+  String get noMatchingApps => 'No matching modules';
+  @override
+  String get offForHousehold => 'Off for this household';
+  @override
+  String get turnOn => 'Turn on';
+  @override
+  String turnOnApp(String app) => 'Turn on $app';
+  @override
+  String turnOnDenied(String app) =>
+      "You can't turn $app on. Ask a household owner or admin.";
+  @override
+  String turnOnWaits(String app) =>
+      "$app's data is still being deleted. Turn it on when that has finished.";
+  @override
+  String turnOnFailed(String app) => "$app couldn't be turned on. Try again.";
+  @override
+  String get openInHub => 'Open in Hub';
+  @override
+  String openAppInHub(String app) => 'Open $app in Hub';
+  @override
+  String get openInBrowser => 'Open in browser';
+  @override
+  String openAppInBrowser(String app) => 'Open $app in browser';
+  @override
+  String notOpenedInBrowser(String app) =>
+      "$app couldn't be opened in the browser.";
+  @override
+  String tryAgainWith(String app) => 'Try again with $app';
+  @override
+  String get opensInBrowser => 'Opens in your browser.';
+  @override
+  String get itOpensInBrowser => 'It opens in your browser.';
+  @override
+  String get browserIsSeparate =>
+      'Your browser signs in on its own and may be in a different household than Hub. Check the household there before you add or change anything.';
+  @override
+  String get copyShortcut => 'Copy shortcut link';
+  @override
+  String copyShortcutFor(String app) => 'Copy shortcut link for $app';
+  @override
+  String get shortcutCopied => 'Shortcut link copied';
+  @override
+  String get shortcutNotCopied => "Couldn't copy the shortcut link.";
+  @override
+  String openingApp(String app) => 'Opening $app…';
+  @override
+  String appNotOpened(String app) => "$app wasn't opened";
+  @override
+  String appCannotOpen(String app) => "$app couldn't be opened";
+  @override
+  String get webSignInDiffers =>
+      'The web sign-in on this phone belongs to another account or household than Hub, so nothing was loaded.';
+  @override
+  String get answerDiffers =>
+      'The server answered for another account or household than the one Hub is signed in to, so nothing was loaded.';
+  @override
+  String get checkConnection => 'Check your connection and try again.';
+  @override
+  String appSignInEnded(String app) => 'Your sign-in for $app ended.';
+  @override
+  String appAddedLater(String app) =>
+      'You signed in before $app was added. Sign in again to use it.';
+  @override
+  String noAccess(String app) => 'No access to $app';
+  @override
+  String noAccessMeaning(String app) =>
+      "You don't have access to $app in this household. Ask a household admin.";
+  @override
+  String appNotInHub(String app) =>
+      "$app isn't available in the app on this server.";
+  @override
+  String appNotOffered(String app) =>
+      "This server doesn't offer $app to this household.";
+  @override
+  String appNeedsUpdate(String app) => '$app needs a newer app.';
+  @override
+  String appClosed(String app) => '$app closed';
+  @override
+  String get webSessionEnded => 'Its web session ended.';
+  @override
+  String get oldWebDataLeft =>
+      "Web sign-in data from before couldn't be removed from this phone yet, so nothing was loaded.";
+  @override
+  String get noWebView => "Hub couldn't start the web view.";
 }
+
+String _named(String greeting, String name) =>
+    name.isEmpty ? greeting : '$greeting, $name';

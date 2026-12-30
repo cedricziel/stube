@@ -739,6 +739,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) => StubeProgressTray(
+        label: HubTexts.of(context).tasksInProgress,
         rows: [
           for (final entry in store.entries)
             Row(
@@ -754,7 +755,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 for (final module in modules)
                   if (module.id == entry.moduleId && module.id != _open)
                     IconButton(
-                      tooltip: 'Return to ${module.name}',
+                      tooltip: HubTexts.of(context).returnTo(module.name),
                       icon: const StubeIcon('chevron-right'),
                       onPressed: () {
                         if (!_isCurrentHousehold(store.householdId) ||
@@ -1088,62 +1089,68 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     final household = widget.session.tokens.household;
     final navigator = _navigator = Navigator.of(context);
     final route = MaterialPageRoute<void>(
-      builder: (context) => ListenableBuilder(
-        listenable: Listenable.merge([_modules, _mountChanges]),
-        builder: (context, _) {
-          final modules = _modules.value;
-          return Scaffold(
-            appBar: AppBar(
-              title: const Text('Modules'),
-              actions: [
-                ValueListenableBuilder<bool>(
-                  valueListenable: _refreshPending,
-                  builder: (context, pending, _) => IconButton(
-                    tooltip: pending ? 'Refreshing apps' : 'Refresh apps',
-                    onPressed: pending
-                        ? null
-                        : () {
-                            if (!_refreshPending.value) unawaited(_refresh());
-                          },
-                    icon: pending
-                        ? SizedBox.square(
-                            dimension: Theme.of(context)
-                                .extension<StubeTokens>()!
-                                .iconMd,
-                            child: const CircularProgressIndicator(
-                              semanticsLabel: 'Refreshing apps',
-                            ),
-                          )
-                        : const Icon(Icons.refresh),
+      builder: (context) => StubeTranslated(
+        child: ListenableBuilder(
+          listenable: Listenable.merge([_modules, _mountChanges]),
+          builder: (context, _) {
+            final modules = _modules.value;
+            return Scaffold(
+              appBar: AppBar(
+                title: Text(HubTexts.of(context).appList),
+                actions: [
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _refreshPending,
+                    builder: (context, pending, _) => IconButton(
+                      tooltip: pending
+                          ? HubTexts.of(context).refreshingApps
+                          : HubTexts.of(context).refreshApps,
+                      onPressed: pending
+                          ? null
+                          : () {
+                              if (!_refreshPending.value) unawaited(_refresh());
+                            },
+                      icon: pending
+                          ? SizedBox.square(
+                              dimension: Theme.of(context)
+                                  .extension<StubeTokens>()!
+                                  .iconMd,
+                              child: CircularProgressIndicator(
+                                semanticsLabel: HubTexts.of(context)
+                                    .refreshingApps,
+                              ),
+                            )
+                          : const Icon(Icons.refresh),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            body: modules == null
-                ? const StubeLoading()
-                : ModulesIndex(
-                    modules: modules,
-                    serverOrigin: widget.session.server.origin,
-                    hostModeOf: _hostModeOf,
-                    openInHub: household == null
-                        ? null
-                        : (module) {
-                            if (!_isCurrentHousehold(household) ||
-                                !context.mounted ||
-                                ModalRoute.isCurrentOf(context) != true ||
-                                !identical(modules, _modules.value) ||
-                                _hostModeOf(module) == ModuleHostMode.browser) {
-                              return;
-                            }
-                            if (_selectTab(module)) navigator.pop();
-                          },
-                    openInBrowser: _openModuleInBrowser,
-                    turnOn: household == null
-                        ? null
-                        : (module) => _turnOn(module, household),
-                  ),
-          );
-        },
+                ],
+              ),
+              body: modules == null
+                  ? StubeLoading(label: HubTexts.of(context).loading)
+                  : ModulesIndex(
+                      modules: modules,
+                      serverOrigin: widget.session.server.origin,
+                      hostModeOf: _hostModeOf,
+                      openInHub: household == null
+                          ? null
+                          : (module) {
+                              if (!_isCurrentHousehold(household) ||
+                                  !context.mounted ||
+                                  ModalRoute.isCurrentOf(context) != true ||
+                                  !identical(modules, _modules.value) ||
+                                  _hostModeOf(module) ==
+                                      ModuleHostMode.browser) {
+                                return;
+                              }
+                              if (_selectTab(module)) navigator.pop();
+                            },
+                      openInBrowser: _openModuleInBrowser,
+                      turnOn: household == null
+                          ? null
+                          : (module) => _turnOn(module, household),
+                    ),
+            );
+          },
+        ),
       ),
     );
     _modulesRoute = route;
@@ -2032,10 +2039,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   void _loaded(List<ModuleItem> items) {
     _rememberHousehold();
+    final language = StubeLanguageScope.of(context).tag;
     final found = moduleDestinations(items);
     final before = _modules.value == null
         ? null
-        : moduleDestinations(_modules.value!);
+        : moduleDestinations(_modules.value!, language: language);
     var turnedOff = '';
     var open = _open;
     final wasOpen = _open;
@@ -2062,8 +2070,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _open = open;
     });
     if (turnedOff.isNotEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('$turnedOff was turned off')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(HubTexts.of(context).turnedOff(turnedOff))),
+      );
     }
     _deliverShared();
     _deliverSharedFiles();
@@ -2120,7 +2129,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     final items = _modules.value;
     if (items == null) return const Scaffold(body: StubeLoading());
-    final modules = moduleDestinations(items);
+    final modules = moduleDestinations(
+      items,
+      language: StubeLanguageScope.of(context).tag,
+    );
     final enabled = items.where((module) => module.enabled).length;
     final hostsFiles = _hostsFiles;
     final says = HubTexts.of(context);
@@ -2259,7 +2271,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       actions: [
         ...bell,
         IconButton(
-          tooltip: 'Account and settings',
+          tooltip: says.accountAndSettings,
           onPressed: () => _selectDestination(_settingsId),
           icon: const StubeIcon('user'),
         ),
@@ -2279,19 +2291,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (searchable.isNotEmpty)
           HomeTile(
             id: 'search',
-            label: 'Search',
+            label: says.search,
             icon: 'search',
             onTap: _searchHousehold,
           ),
       ],
-      empty: modules.isEmpty
-          ? 'No apps are turned on for this household.'
-          : null,
+      empty: modules.isEmpty ? says.noApps : null,
     );
     final destinations = <StubeDestination>[
-      StubeDestination(label: 'Home', icon: 'household', page: home),
+      StubeDestination(
+        id: _homeId,
+        label: says.home,
+        icon: 'household',
+        page: home,
+      ),
       for (final module in modules)
         StubeDestination(
+          id: module.id,
           label: module.name,
           icon: module.icon,
           // A hosted module's webview stays mounted while another destination is open.
@@ -2335,32 +2351,35 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 ),
         ),
       StubeDestination(
-        label: 'Settings',
+        id: _settingsId,
+        label: says.settings,
         icon: 'settings',
-        title: 'Settings',
+        title: says.settings,
         page: settings,
       ),
     ];
     final ids = [_homeId, for (final module in modules) module.id, _settingsId];
     final current = ids.indexOf(_open).clamp(0, ids.length - 1);
     return _coverDuringAccountChange(
-      StubeScaffold(
-        actions: [
-          // Home has a tile for it.
-          if (searchable.isNotEmpty)
-            IconButton(
-              tooltip: 'Search household',
-              onPressed: _searchHousehold,
-              icon: const StubeIcon('search'),
-            ),
-          ...bell,
-        ],
-        // Home draws its own top line.
-        showBar: ids[current] != _homeId,
-        destinations: destinations,
-        current: current,
-        onSelected: (index) => _selectDestination(ids[index]),
-        aboveNavigation: _progressTray(modules),
+      StubeTranslated(
+        child: StubeScaffold(
+          actions: [
+            // Home has a tile for it.
+            if (searchable.isNotEmpty)
+              IconButton(
+                tooltip: says.searchHousehold,
+                onPressed: _searchHousehold,
+                icon: const StubeIcon('search'),
+              ),
+            ...bell,
+          ],
+          // Home draws its own top line.
+          showBar: ids[current] != _homeId,
+          destinations: destinations,
+          current: current,
+          onSelected: (index) => _selectDestination(ids[index]),
+          aboveNavigation: _progressTray(modules),
+        ),
       ),
     );
   }
@@ -2402,8 +2421,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
                 color: Theme.of(context).colorScheme.surface,
                 child: StubeLoading(
                   label: target == null
-                      ? 'Signing out…'
-                      : 'Switching to ${target.name}…',
+                      ? HubTexts.of(context).signingOut
+                      : HubTexts.of(context).switchingTo(target.name),
                 ),
               ),
             ),

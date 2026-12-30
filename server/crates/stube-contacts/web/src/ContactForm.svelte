@@ -891,4 +891,17 @@
     border-block-start: 1px solid var(--line);
     background: var(--surface);
   }
+  /* What has the focus is above that line. */
+  fieldset :global(:is(input, textarea, button, [role="combobox"])) {
+    scroll-margin-block-end: 5rem;
+  }
+  /* A phone held sideways has room only for the field above its keyboard. */
+  @container person (block-size < 8rem) {
+    .actions {
+      position: static;
+    }
+    fieldset :global(:is(input, textarea, button, [role="combobox"])) {
+      scroll-margin-block-end: 0;
+    }
+  }
 </style>

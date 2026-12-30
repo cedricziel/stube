@@ -89,6 +89,15 @@ bool eligibleDocument(FilesNode node, List<FilesNode> items) =>
             .length ==
         1;
 
+/// Downloaded bytes did not match the listed digest.
+final class DownloadMismatch extends StateError {
+  /// Record the digest that arrived for a fresh node comparison.
+  DownloadMismatch(this.received) : super('Changed during download');
+
+  /// BLAKE3 of the bytes received.
+  final String received;
+}
+
 /// Verify the actual stream regardless of its advertised length.
 Future<List<int>> verifiedDownload(
   StubeClient client,
@@ -106,8 +115,9 @@ Future<List<int>> verifiedDownload(
     }
     bytes.addAll(chunk);
   }
-  if (digest(bytes) != node.blake3) {
-    throw StateError('Changed during download');
+  final received = digest(bytes);
+  if (received != node.blake3) {
+    throw DownloadMismatch(received);
   }
   return bytes;
 }

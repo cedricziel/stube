@@ -364,6 +364,172 @@ void main() {
     },
   );
 
+  group('a person who has given up on an item', () {
+    late Directory staging;
+    late BackupLedger ledger;
+    late _Item item;
+    final sent = <String>[];
+    const key = AssetKey(
+      deviceId: 'dev-1',
+      localId: 'A/L0/001',
+      resource: 'photo',
+    );
+
+    Future<void> pass() => stageBackup(
+      source: source(),
+      ledger: ledger,
+      deviceId: 'dev-1',
+      directory: staging,
+      freeBytes: () async => 1 << 40,
+      onStaged: (staged) async {
+        sent.add(await staged.staged.file.readAsString());
+        await staged.staged.discard();
+      },
+    );
+
+    Future<AssetRow> row() async => (await ledger.asset(key))!;
+
+    setUp(() async {
+      sent.clear();
+      // Edited, and the edited version is never handed out.
+      item = _Item('A/L0/001', 'IMG_1.HEIC')..edit = 'cropped';
+      unrendered = true;
+      library = [item];
+      staging = Directory.systemTemp.createTempSync('staging');
+      addTearDown(() => staging.deleteSync(recursive: true));
+      const scope = AccountScope(
+        server: 'https://home.example',
+        account: 'ada',
+      );
+      ledger = await BackupLedger.open(NativeDatabase.memory(), scope);
+      addTearDown(ledger.close);
+      await ledger.registerDevice(
+        id: 'dev-1',
+        owner: scope,
+        household: 'h1',
+        name: 'iPhone',
+        createdAt: DateTime.utc(2026, 3, 1),
+      );
+    });
+
+    test('each_pass_that_cannot_read_it_is_counted', () async {
+      await pass();
+      await pass();
+      await pass();
+
+      expect((await row()).attempts, BackupLedger.maxAttempts);
+      expect((await row()).status, 'hashing');
+    });
+
+    test('its_original_is_sent_when_they_ask_for_it', () async {
+      await pass();
+      await ledger.chooseOriginal(key);
+      await pass();
+
+      expect(sent, ['original']);
+      expect((await row()).originalOnly, isTrue);
+      expect((await row()).attempts, 0);
+    });
+
+    test('left_out_it_is_not_tried_until_taken_back', () async {
+      await pass();
+      await ledger.leaveOut('dev-1', 'A/L0/001');
+      exportCalls.clear();
+      await pass();
+
+      expect(exportCalls, isEmpty);
+      expect((await row()).status, 'skipped');
+
+      await ledger.takeBack('dev-1', 'A/L0/001');
+      expect((await row()).status, 'pending');
+      expect((await row()).attempts, 0);
+    });
+
+    test('a_change_of_its_date_does_not_take_it_back', () async {
+      await pass();
+      await ledger.leaveOut('dev-1', 'A/L0/001');
+      item.modified += 60;
+      await pass();
+
+      expect((await row()).status, 'skipped');
+    });
+
+    Future<void> wholePass({DateTime? at, bool asked = false}) => stageBackup(
+      source: source(),
+      ledger: ledger,
+      deviceId: 'dev-1',
+      directory: staging,
+      freeBytes: () async => 1 << 40,
+      covers: (_) => true,
+      retrySharedNow: asked,
+      clock: () => at ?? DateTime.now(),
+      onStaged: (staged) async => staged.staged.discard(),
+    );
+
+    test('one_left_out_that_leaves_the_library_is_not_listed', () async {
+      Future<(int, int)> listed() async {
+        final status = await ledger.readStatus(
+          'dev-1',
+          listLimit: 5,
+          includeVideos: true,
+        );
+        return (status.leftOutByPerson, status.notBackedUp);
+      }
+
+      await pass();
+      await ledger.leaveOut('dev-1', 'A/L0/001');
+
+      library = [];
+      await wholePass();
+      expect(await listed(), (0, 0));
+
+      // Back again, as when its album is ticked again: the choice stands.
+      library = [item];
+      exportCalls.clear();
+      await wholePass();
+      expect(await listed(), (1, 1));
+      expect(exportCalls, isEmpty);
+    });
+
+    test('a_chosen_original_that_cannot_be_read_says_why', () async {
+      await pass();
+      await ledger.chooseOriginal(key);
+      exportFails = true;
+      addTearDown(() => exportFails = false);
+      exportCalls.clear();
+      for (var i = 0; i < BackupLedger.maxAttempts; i++) {
+        await pass();
+      }
+
+      expect(exportCalls, ['original', 'original', 'original']);
+      expect((await row()).lastProblem, contains('original-unavailable'));
+      expect((await row()).attempts, BackupLedger.maxAttempts);
+    });
+
+    test('an_edit_that_never_arrives_is_tried_once_a_day', () async {
+      await pass();
+      await ledger.chooseOriginal(key);
+      await pass();
+      await ledger.markLinking(key);
+      await ledger.markDone(
+        key,
+        fileId: 'stube:files:file:1',
+        fileName: 'IMG_1.HEIC',
+      );
+      final day = DateTime(2026, 4, 1, 12);
+      Future<int> tries(DateTime at, {bool asked = false}) async {
+        exportCalls.clear();
+        await wholePass(at: at, asked: asked);
+        return exportCalls.length;
+      }
+
+      expect(await tries(day), 1);
+      expect(await tries(day.add(const Duration(hours: 23))), 0);
+      expect(await tries(day.add(const Duration(hours: 1)), asked: true), 1);
+      expect(await tries(day.add(const Duration(hours: 26))), 1);
+    });
+  });
+
   group('an edited item with no rendered version', () {
     late Directory staging;
     late BackupLedger ledger;

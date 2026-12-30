@@ -18,7 +18,7 @@ The ML worker SHALL run as its own process (`stube-ml serve`), separate from the
 #### Scenario: Worker down does not fail server readiness
 
 - **WHEN** the worker is not running and the server starts
-- **THEN** the server's `/readyz` reports ready, and the `intelligence` section of `GET /api/photos/v1/status` reports `worker.state` `unreachable`
+- **THEN** the server's `/readyz` reports ready, and the `intelligence` section of `GET /api/photos/v1/status` reports `worker.state` `unreachable` to an admin
 
 ### Requirement: Every inference request is authenticated
 
@@ -237,6 +237,25 @@ In the MVP the worker SHALL run every catalog model on CPU and report device `cp
 
 - **WHEN** `STUBE_ML_DEVICE=cuda` is set
 - **THEN** `stube-ml serve` exits with status 2 naming the setting and stating that only `cpu` is supported
+
+### Requirement: The deployed worker stays within stated limits
+
+The Compose stack SHALL run the worker with at most 1.5 GB of memory and 2 CPU cores, at a quarter of the normal CPU weight, with 2 threads and `max_memory` 1 GiB, and SHALL start it only when the operator adds the profile `ml`. The values SHALL be changeable in `.env`. Starting the stack without the profile SHALL need neither the worker's image nor its models.
+
+#### Scenario: Reading within the limits
+
+- **WHEN** the worker reads 500 photos in batches of 16 while searches arrive
+- **THEN** it is not stopped for lack of memory, and its highest memory use is recorded in the guide
+
+#### Scenario: Update without the profile
+
+- **WHEN** an operator updates an installation whose `.env` names no profile
+- **THEN** no worker starts, no model is downloaded and the server becomes ready
+
+#### Scenario: Token for an existing installation
+
+- **WHEN** an installation without `/keys/ml/token` is updated
+- **THEN** the upgrade step creates a token of 32 random bytes that server and worker can read, and a later update keeps it
 
 ### Requirement: Container image without weights
 

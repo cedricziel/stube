@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.device.confirm }}{% endblock %}
+{% block density %} compact{% endblock %}
+{% block content %}
+<h1>{{ t.device.confirm }}</h1>
+<p class="intro">{{ t.device.asks_with }} <strong>{{ client_name }}</strong> {{ t.device.as_account }} <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} {{ t.device.in_household }} <strong>{{ households[0].name }}</strong>{% endif %}{{ t.device.sentence_end }}</p>
+<p>{{ t.device.it_may }}</p>
+<ul class="scopes">
+{% for line in scopes %}<li>{{ line }}</li>
+{% endfor %}</ul>
+<form method="post" action="/device/decision">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="request" value="{{ request }}">
+<input type="hidden" name="user_code" value="{{ code }}">
+{% if households.len() > 1 %}
+<fieldset>
+<legend>{{ t.proceed.household }}</legend>
+{% for household in households %}<label class="choice"><input type="radio" name="household" value="{{ household.id }}" required{% if loop.first %} checked{% endif %}> {{ household.name }}</label>
+{% endfor %}</fieldset>
+{% else %}{% for household in households %}<input type="hidden" name="household" value="{{ household.id }}">{% endfor %}
+{% endif %}
+<p class="warning">{{ t.device.in_front_of_you }}</p>
+<p class="question">{{ t.device.is_this_the_code }}</p>
+<p class="device-code">{{ code }}</p>
+<button type="submit" name="decision" value="allow" class="primary">{{ t.device.allow }}</button>
+<button type="submit" name="decision" value="deny" formnovalidate>{{ t.device.refuse }}</button>
+<button type="submit" name="decision" value="switch" formnovalidate>{{ t.proceed.other_account }}</button>
+</form>
+{% endblock %}

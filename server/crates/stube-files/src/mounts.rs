@@ -23,6 +23,7 @@ use stube_sdk::jobs::JobError;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
+use stube_sdk::mcp::ToolReplay;
 use stube_sdk::openapi::openapi::header::Header;
 use stube_sdk::openapi::openapi::path::{OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
@@ -193,10 +194,11 @@ pub(crate) async fn require_manage(ctx: &ModuleCtx, principal: &Principal) -> Re
     managed_household(ctx, principal).await.map(drop)
 }
 
-/// The UUID of a `stube:files:mount:<uuid>` attachment ID.
+/// The UUID of a `stube:files:mount:<uuid>` attachment ID, in its canonical spelling only:
+/// the question before a tool call names the mount of no other one.
 pub(crate) fn mount_uuid(id: &str) -> Option<Uuid> {
-    id.strip_prefix("stube:files:mount:")
-        .and_then(|raw| Uuid::parse_str(raw).ok())
+    let id: GlobalId = id.parse().ok()?;
+    (id.module() == crate::MODULE_ID && id.type_name() == "mount").then(|| id.uuid())
 }
 
 /// The household `principal`'s token is bound to, once `core/household#manage` holds;
@@ -755,6 +757,16 @@ pub async fn attach(
     principal: &Principal,
     request: AttachRequest,
 ) -> Result<MountItem, Problem> {
+    attach_once(ctx, principal, request, None).await
+}
+
+/// [`attach`], keeping the result for a repeated tool call.
+pub(crate) async fn attach_once(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    request: AttachRequest,
+    replay: Option<&ToolReplay>,
+) -> Result<MountItem, Problem> {
     let household = managed_household(ctx, principal).await?;
     let config_id = request.config_id.trim().to_owned();
     let mount = allowed_spec(ctx, household, &config_id)
@@ -765,6 +777,7 @@ pub async fn attach(
     let scope = TxScope::from_principal(principal)?;
     let mut tx = ctx.begin(&scope).await?;
     let item = attach_in(ctx, &mut tx, principal, parent, name, &config_id, &mount).await?;
+    keep(&mut tx, replay, &item).await?;
     tx.commit().await?;
     // Armed after the commit: a rollback must not leave a watcher on a root no attachment
     // points at. A failure here must not fail the request — the attachment and its first
@@ -773,6 +786,19 @@ pub async fn attach(
         tracing::warn!(problem = %error.type_uri(), "arming the mount watchers after attach failed");
     }
     Ok(item)
+}
+
+/// Stores `result` in `tx` for the call that `replay` may repeat.
+async fn keep(
+    tx: &mut HouseholdTx,
+    replay: Option<&ToolReplay>,
+    result: &impl Serialize,
+) -> Result<(), Problem> {
+    let Some(replay) = replay else {
+        return Ok(());
+    };
+    let value = serde_json::to_value(result).map_err(|error| Problem::internal(&error))?;
+    replay.complete(tx, &value).await
 }
 
 /// [`attach`] in `tx`.
@@ -979,6 +1005,16 @@ pub async fn detach(
     principal: &Principal,
     id: &str,
 ) -> Result<DetachAccepted, Problem> {
+    detach_once(ctx, principal, id, None).await
+}
+
+/// [`detach`], keeping the result for a repeated tool call.
+pub(crate) async fn detach_once(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    id: &str,
+    replay: Option<&ToolReplay>,
+) -> Result<DetachAccepted, Problem> {
     require_manage(ctx, principal).await?;
     let mount = mount_uuid(id).ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     let scope = TxScope::from_principal(principal)?;
@@ -1013,10 +1049,12 @@ pub async fn detach(
         )
         .await
         .map_err(JobError::into_problem)?;
-    tx.commit().await?;
-    Ok(DetachAccepted {
+    let accepted = DetachAccepted {
         job: job.to_string(),
-    })
+    };
+    keep(&mut tx, replay, &accepted).await?;
+    tx.commit().await?;
+    Ok(accepted)
 }
 
 /// `DELETE /mounts/{id}`.

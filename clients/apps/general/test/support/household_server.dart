@@ -41,13 +41,18 @@ Map<String, Object?> navModule(
   String id,
   String name, {
   String icon = 'grid',
+  String? german,
 }) => {
   'id': id,
   'version': '0.1.0',
   'protocols': <String>[],
   'enabled': true,
   'surface': {
-    'nav': {'name': name, 'icon': icon},
+    'nav': {
+      'name': name,
+      'icon': icon,
+      if (german != null) 'names': {'de': german},
+    },
     'routes': <String>[],
     'open_with': <Object>[],
     'share_targets': <Object>[],

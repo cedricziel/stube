@@ -1,9 +1,10 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { Button, Checkbox, Dialog, Select } from "@stube/ui";
+  import { Button, Checkbox, Dialog, Initial, Select } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
   import { apiClient, asProblem, explain } from "../api.ts";
   import Loaded from "../Loaded.svelte";
+  import HouseholdName from "./HouseholdName.svelte";
   import { adminTexts } from "../texts/admin/index.ts";
   import { texts } from "../texts/index.ts";
   import type { Schemas } from "../api.ts";
@@ -128,63 +129,78 @@
   }
 </script>
 
-{#if !readOnly}<h2 class="type-title">{t.admin.sections.members}</h2>{/if}
+{#if !readOnly}
+  <h2 class="type-title">{t.admin.sections.members}</h2>
+  <p class="intro">{t.admin.intros.members}</p>
+{/if}
 <Loaded {load}>
   {#if failure}
     <p class="error" role="alert">{failure}</p>
   {/if}
-  <ul class="list">
+  <ul class={["list", !readOnly && "card"]}>
     {#each members as member (member.id)}
       <li class="row">
-        <div class="text">
-          <span class="type-body-strong">{member.display_name}</span>
-          <span class="type-meta muted">
-            {[member.username, !readOnly && member.email]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </div>
-        {#if manageable(member)}
-          <div class="role">
-            <Select
-              label={t.members.roleOf(member.display_name)}
-              hideLabel
-              {options}
-              bind:value={member.role}
-              disabled={changing.has(member.id)}
-              onchange={(role: Role) => void changeRole(member, role)}
-            />
+        <Initial name={member.display_name} />
+        <div class="body">
+          <div class="text">
+            <span class="type-body-strong">{member.display_name}</span>
+            <span class="type-meta muted">
+              {[member.username, !readOnly && member.email]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+            {#if !manageable(member)}
+              <span class="type-meta">{roleOf(member)}</span>
+            {/if}
           </div>
-          <!-- A service account never signs in, so it could not come back. -->
-          {#if member.kind !== "service"}
-            <Button
-              aria-label={t.members.signOutOne(member.display_name)}
-              onclick={() => {
-                revokeCredentials = false;
-                refusal = null;
-                signingOut = member;
-              }}
-            >
-              {t.members.signOut}
-            </Button>
+          {#if manageable(member)}
+            <div class="controls">
+              <div class="role">
+                <Select
+                  label={t.members.roleOf(member.display_name)}
+                  hideLabel
+                  {options}
+                  bind:value={member.role}
+                  disabled={changing.has(member.id)}
+                  onchange={(role: Role) => void changeRole(member, role)}
+                />
+              </div>
+              <!-- A service account never signs in, so it could not come back. -->
+              {#if member.kind !== "service"}
+                <Button
+                  aria-label={t.members.signOutOne(member.display_name)}
+                  onclick={() => {
+                    revokeCredentials = false;
+                    refusal = null;
+                    signingOut = member;
+                  }}
+                >
+                  {t.members.signOut}
+                </Button>
+              {/if}
+              <Button
+                aria-label={t.members.removeOne(member.display_name)}
+                onclick={() => {
+                  removing = member;
+                }}
+              >
+                {t.members.remove}
+              </Button>
+            </div>
           {/if}
-          <Button
-            aria-label={t.members.removeOne(member.display_name)}
-            onclick={() => {
-              removing = member;
-            }}
-          >
-            {t.members.remove}
-          </Button>
-        {:else}
-          <span class="type-meta">
-            {roleOf(member)}
-          </span>
-        {/if}
+        </div>
       </li>
     {/each}
   </ul>
 </Loaded>
+{#if !readOnly}
+  <HouseholdName
+    {ctx}
+    onrenamed={(name: string) => {
+      household = name;
+    }}
+  />
+{/if}
 
 <Dialog
   bind:open={
@@ -258,26 +274,47 @@
     margin: 0;
     padding: 0;
     list-style: none;
+    container-type: inline-size;
   }
 
   .row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-4);
-    align-items: center;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-3);
+    align-items: start;
     padding-block: var(--space-3);
     border-block-end: 1px solid var(--line);
   }
 
+  .body,
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-4);
+    align-items: center;
+  }
+
   .text {
     display: grid;
-    /* On a phone the controls move below the name. */
     flex: 1 1 14rem;
     gap: var(--space-1);
+    overflow-wrap: anywhere;
   }
 
   .role {
     inline-size: 12rem;
+  }
+
+  /* On a phone the role takes its own line under the name, the two actions the next. */
+  @container (inline-size < 34rem) {
+    .controls {
+      flex: 1 1 100%;
+      gap: var(--space-2);
+    }
+
+    .role {
+      inline-size: 100%;
+    }
   }
 
   .muted {

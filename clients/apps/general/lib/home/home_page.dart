@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/hub_texts.dart';
+
 /// One tile of Home: an app of the household, or Search.
 @immutable
 class HomeTile {
@@ -102,15 +104,6 @@ class HomePage extends StatelessWidget {
   /// What to say when the household has no apps.
   final String? empty;
 
-  String _greeting(DateTime at) {
-    final part = switch (at.hour) {
-      < 12 => 'morning',
-      < 18 => 'afternoon',
-      _ => 'evening',
-    };
-    return name.isEmpty ? 'Good $part' : 'Good $part, $name';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -157,7 +150,7 @@ class HomePage extends StatelessWidget {
                         Semantics(
                           header: true,
                           child: Text(
-                            _greeting(at),
+                            HubTexts.of(context).greeting(at.hour, name),
                             style: theme.textTheme.displaySmall,
                           ),
                         ),
@@ -201,16 +194,11 @@ class HomePage extends StatelessWidget {
 
 /// How long ago; the date for one a week old or, by a wrong clock, still to come.
 String _age(BuildContext context, DateTime at, DateTime now) {
+  final says = HubTexts.of(context);
   final gap = now.difference(at);
-  if (!gap.isNegative && gap < const Duration(days: 7)) {
-    if (gap.inMinutes < 1) return 'just now';
-    if (gap.inHours < 1) return '${gap.inMinutes} min ago';
-    if (gap.inDays < 1) return '${gap.inHours} h ago';
-    final days = gap.inDays;
-    return '$days ${days == 1 ? 'day' : 'days'} ago';
-  }
+  if (!gap.isNegative && gap < const Duration(days: 7)) return says.ago(gap);
   final date = MaterialLocalizations.of(context).formatMediumDate(at);
-  return '$date${at.year == now.year ? '' : ', ${at.year}'}';
+  return at.year == now.year ? date : says.dateIn(date, at.year);
 }
 
 class _PickUp extends StatelessWidget {
@@ -231,7 +219,7 @@ class _PickUp extends StatelessWidget {
         Semantics(
           header: true,
           child: Text(
-            'Pick up where you left off',
+            HubTexts.of(context).recentFiles,
             style: theme.textTheme.titleMedium,
           ),
         ),
@@ -246,8 +234,8 @@ class _PickUp extends StatelessWidget {
             ),
             subtitle: Text(
               [
-                'Changed',
-                _age(context, file.changedAt, now),
+                HubTexts.of(context)
+                    .changed(_age(context, file.changedAt, now)),
                 ?file.folder,
               ].join(' \u00b7 '),
             ),
@@ -343,7 +331,7 @@ class _NewPhotosCard extends StatelessWidget {
               Semantics(
                 header: true,
                 child: Text(
-                  from == null ? 'New photos' : 'New photos from $from',
+                  HubTexts.of(context).newPhotos(from),
                   style: theme.textTheme.titleMedium,
                 ),
               ),
@@ -367,7 +355,7 @@ class _NewPhotosCard extends StatelessWidget {
               ),
               SizedBox(height: tokens.space2),
               Text(
-                '${photos.count} new in ${photos.title} \u00b7 '
+                '${HubTexts.of(context).newIn(photos.count, photos.title)} \u00b7 '
                 '${_age(context, photos.changedAt, now)}',
               ),
               SizedBox(height: tokens.space2),
@@ -376,7 +364,7 @@ class _NewPhotosCard extends StatelessWidget {
                 child: FilledButton.tonal(
                   onPressed: () => open(photos),
                   style: touchTarget(),
-                  child: const Text('Open album'),
+                  child: Text(HubTexts.of(context).openAlbum),
                 ),
               ),
             ],

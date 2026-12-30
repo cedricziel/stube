@@ -5,6 +5,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/automatic_backup.dart';
 import 'device_word.dart';
+import 'texts/photos_texts.dart';
 
 /// What to do about the phone's background schedule after saving a choice.
 extension ScheduleFailureMessage on ScheduleFailure {
@@ -114,21 +115,20 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final on = _on;
     final applied = _applied;
+    final words = PhotosTexts.of(context).backupWords.rules;
     final failure = _saving || on == null
         ? null
         : widget.control.scheduleFailure.value;
     final uploads = applied == null || applied.uploadsSettled
         ? null
         : applied.failed
-        ? 'Saved. It takes effect the next time Stube Photos starts.'
-        : applied.stillRunning == 1
-        ? 'Still stopping: one item is still being sent.'
-        : 'Still stopping: ${applied.stillRunning} items are still being sent.';
+        ? words.savedForNextStart
+        : words.stillStopping(applied.stillRunning);
     final note = _notSaved
-        ? "Couldn't save this. Try again."
+        ? words.switchNotSaved
         : failure == null
         ? uploads
-        : [failure.message, ?uploads].join(' ');
+        : [words.scheduleFailed(failure, deviceWord()), ?uploads].join(' ');
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -136,11 +136,8 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
         StubeSwitchTile(
           key: const ValueKey('photos-backup-automatic'),
           flush: true,
-          title: 'Keep backing up automatically',
-          subtitle: failure != null
-              ? null
-              : 'Your ${widget.phone} decides when; it can take hours. '
-                    'Stube Photos doesn’t need to be open.',
+          title: words.keepAutomatically,
+          subtitle: failure != null ? null : words.deviceDecides(widget.phone),
           value: on ?? false,
           onChanged: on == null || _saving ? null : _change,
         ),

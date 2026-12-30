@@ -6784,6 +6784,11 @@ export interface components {
             items: components["schemas"]["SearchItem"][];
             /** @description The opaque cursor for the next page, when present. */
             next_cursor?: string | null;
+            /**
+             * @description Whether the search also compared what photos show with the words. `false` for a search
+             *     by words only, also when the photo worker did not answer.
+             */
+            semantic?: boolean;
         };
         /** @description The body of search settings routes. */
         SearchSettings: {

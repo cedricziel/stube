@@ -8,7 +8,7 @@ Makes every photo findable by describing it in words, in the household's own lan
 
 ### Requirement: New and changed photos are embedded
 
-When Photos calls the intelligence hook's `preview_ready()` for an asset (new, or with a new revision) with `wants.embedding` set, photo-intelligence SHALL compute its image embedding with the active image-text model (`[modules.photos] clip_model`, default `clip-xlmr-b32`) in a background job on the `ml` queue, and store it with the model key and asset revision. Managed and external-mount assets SHALL be treated alike.
+When Photos calls the intelligence hook's `preview_ready()` for an asset (new, or with a new revision) with `wants.embedding` set, photo-intelligence SHALL compute its image embedding with the active image-text model (`[modules.photos] clip_model`, default `clip-xlmr-b32`) in a background job on the `ml` queue, and store it with the model key and asset revision. Managed and external-mount assets SHALL be treated alike. Videos and the paired clip of a Live Photo are not embedded.
 
 #### Scenario: Uploaded photo becomes searchable
 
@@ -23,7 +23,7 @@ When Photos calls the intelligence hook's `preview_ready()` for an asset (new, o
 #### Scenario: Existing library backfilled
 
 - **WHEN** the worker is first connected to an instance whose household already has 10,000 photos
-- **THEN** every asset with a ready preview is embedded without any user action, and the `intelligence` section of `GET /api/photos/v1/status` reports `semantic.pending` decreasing to 0
+- **THEN** every photo with a ready preview is embedded without any user action
 
 #### Scenario: Worker unavailable
 
@@ -38,12 +38,146 @@ When Photos calls the intelligence hook's `preview_ready()` for an asset (new, o
 #### Scenario: Household turned semantic search off
 
 - **WHEN** the household setting `semantic_search` is `false` and a photo's preview becomes ready
-- **THEN** `preview_ready()` queues no embedding for it
+- **THEN** no embedding is computed for it
 
 #### Scenario: Module disabled
 
 - **WHEN** the photos module is disabled for a household
 - **THEN** no embedding job runs for that household, and stored embeddings are kept until the module is turned on again or its data is purged
+
+### Requirement: On by default where a worker is configured
+
+The household setting `semantic_search` SHALL default to `true`, also for households that exist when the server is updated. Photos SHALL read photos only when `[modules.photos] ml_url` is set. A server without it SHALL start, search by words and read no photo.
+
+#### Scenario: Existing household after an update
+
+- **WHEN** a server with a household of 300 photos is updated, a worker is configured and nobody changes a setting
+- **THEN** the 300 photos are read in the background and can be found by what they show
+
+#### Scenario: No worker configured
+
+- **WHEN** the updated server has neither `ml_url` nor `ml_token`
+- **THEN** it becomes ready, `GET /api/v1/search` answers with word results, no photo is read, and the Photos status reports that no photos are being read
+
+#### Scenario: Worker without a token
+
+- **WHEN** `ml_url` is set and `ml_token` is missing or shorter than 32 bytes
+- **THEN** startup fails naming `modules.photos.ml_token`, without printing a value
+
+### Requirement: The first reading stays in the background
+
+Photos SHALL read an existing library in batches of at most 16 photos and 64 MiB of previews, one batch at a time per server, with new and changed photos first and the library's newest photos next. After a batch of library photos it SHALL rest at least as long as the batch took. Reading SHALL continue where it stopped after a restart, an update or a stopped worker.
+
+#### Scenario: Server restarted during the first reading
+
+- **WHEN** the server stops after 5,000 of 20,000 photos and starts again
+- **THEN** reading goes on with the remaining photos, and at most the photos of the interrupted batch are read twice
+
+### Requirement: Reading photos gives way to uploads and previews
+
+Photos SHALL NOT start a batch while previews of the household's photos are being made. A photo whose preview has made no progress for 10 minutes SHALL NOT hold it back. Reading SHALL use a queue of its own, and no database transaction SHALL be open while the worker computes.
+
+#### Scenario: A phone backup during the first reading
+
+- **WHEN** a member uploads 200 photos while the library is being read
+- **THEN** no new batch starts until the previews of those photos are made, and then those 200 photos are read before the rest of the library
+
+#### Scenario: A preview that never finishes
+
+- **WHEN** one photo has waited for its preview for 11 minutes because its disk is not connected, and no other preview was made in the last 2 minutes
+- **THEN** the reading goes on
+
+#### Scenario: Other jobs while the worker hangs
+
+- **WHEN** the worker accepts a batch and does not answer
+- **THEN** uploads, metadata, previews and notifications go on without waiting for it
+
+### Requirement: Switching the search off removes what was stored
+
+When a person with `manage` on `core/household` sets `semantic_search` to `false`, Photos SHALL within 2 minutes stop reading the household's photos and SHALL then delete the household's image vectors from Photos and from the search index, together with the reading state. Results of a batch that was running SHALL be discarded. This SHALL also work when no worker is configured any more. Searching by words SHALL be unaffected. Setting it to `true` again SHALL start a new first reading.
+
+#### Scenario: Admin switches it off
+
+- **WHEN** Alice, a household admin, sets `semantic_search` to `false` in a household with 1,000 photos that were read
+- **THEN** afterwards the household has no row in Photos' vector and reading tables and no vector in the search index, a search for `Hund` finds only photos with that word, and the photos themselves are unchanged
+
+#### Scenario: Batch running at that moment
+
+- **WHEN** the worker answers for a batch after the search was switched off
+- **THEN** none of its vectors is stored
+
+#### Scenario: Member denied
+
+- **WHEN** Bob, a member without `manage`, sets `semantic_search` to `false`
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and nothing is deleted
+
+#### Scenario: Another household
+
+- **WHEN** Alice switches it off in her household while another household of the server uses it
+- **THEN** the other household keeps its vectors and results
+
+#### Scenario: Worker removed first
+
+- **WHEN** the operator removes the worker from the configuration and Alice then switches the search off
+- **THEN** the stored vectors are deleted as well
+
+### Requirement: People learn that photos are still being read
+
+While a household's first reading is not complete, the Photos app and the web launcher SHALL show with the results of a photo search that photos are still being read and some may be missing. They SHALL learn this from `GET /api/photos/v1/status` and its MCP counterpart `photos_status`. The first reading is complete when every photo that was in the library when it began has been read or cannot be read. The answer SHALL carry no number, and photos added later SHALL NOT bring the notice back.
+
+#### Scenario: During the first reading
+
+- **WHEN** Bob searches for `Hund` in the Photos app while the library is being read
+- **THEN** he sees the results so far and "Your photos are still being read. Some may be missing here."
+
+#### Scenario: Someone else uploads later
+
+- **WHEN** the first reading is complete and Alice uploads 500 photos to her private library
+- **THEN** Bob sees no notice
+
+#### Scenario: Unreadable photo
+
+- **WHEN** every photo was read except one that the worker refused five times
+- **THEN** the first reading is complete and nobody sees the notice
+
+#### Scenario: No worker, or switched off
+
+- **WHEN** no worker is configured or `semantic_search` is `false`
+- **THEN** nobody sees the notice
+
+#### Scenario: Not a member
+
+- **WHEN** a person who is not a member of the household asks for its Photos status
+- **THEN** the request is refused as every other request to that household's photos, and says nothing about the reading
+
+### Requirement: Admins learn that no worker reads the photos
+
+While `semantic_search` is `true` and no worker is configured, or the configured worker has not answered for 10 minutes, System → Search SHALL show a person with `manage` on `core/household` one line that says so, with a link to the guide's step. For these persons only, the Photos status SHALL carry the worker's state over REST and MCP.
+
+#### Scenario: No worker configured
+
+- **WHEN** Alice, a household admin, opens System → Search on a server without a worker
+- **THEN** she reads that photos cannot be found by what they show because the photo worker is not set up, with a link to the guide's step, and `GET /api/photos/v1/status` and `photos_status` report `worker.state` `not-configured` to her
+
+#### Scenario: Worker gone for a while
+
+- **WHEN** the configured worker has not answered for 11 minutes
+- **THEN** Alice sees the line for a worker that does not answer, and the status reports `unreachable` to her
+
+#### Scenario: Short interruption
+
+- **WHEN** the worker restarts and answers again within a minute
+- **THEN** no line appears
+
+#### Scenario: Member sees nothing of it
+
+- **WHEN** Bob, a member without `manage`, uses search or reads the Photos status over REST or MCP on a server without a worker
+- **THEN** he sees no notice, and the answers carry no `worker` member
+
+#### Scenario: Switched off on purpose
+
+- **WHEN** `semantic_search` is `false` and no worker is configured
+- **THEN** Alice sees no such line
 
 ### Requirement: Model version tracking and re-embedding
 
@@ -83,6 +217,16 @@ The photos module SHALL register a query embedder for the active model's space (
 - **WHEN** Bob searches `beach` and the best-matching photo is in Alice's private library that Bob cannot view
 - **THEN** Bob's results do not contain it, and no snippet, facet count or rank reveals it
 
+#### Scenario: Nobody else finds a private photo
+
+- **WHEN** Alice's private photo of a dog was read, and `Hund` is searched by Bob (a member without access), by a guest, by a member whose share of the photo has ended, and by a member of another household
+- **THEN** none of them gets the photo or a sign that it exists, through `GET /api/v1/search`, `core_search`, the web launcher or the Photos app, while Alice finds it in all four
+
+#### Scenario: Household the caller is not in
+
+- **WHEN** a signed-in person searches with the ID of a household they are not a member of
+- **THEN** the request is refused before the search text is sent to the worker
+
 #### Scenario: Same result over REST and MCP
 
 - **WHEN** Alice searches `birthday cake` with `type=photos/asset` through `GET /api/v1/search` and through `core_search` with the same arguments
@@ -91,12 +235,12 @@ The photos module SHALL register a query embedder for the active model's space (
 #### Scenario: Query embedding fails
 
 - **WHEN** the worker is unreachable during a `hybrid` search
-- **THEN** the query embedder returns an error within 2 seconds, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
+- **THEN** the query embedder returns an error within 2 seconds, further searches in the next 30 seconds do not wait for the worker at all, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
 
 #### Scenario: Query text not retained
 
 - **WHEN** a member searches `Arztbrief Anna`
-- **THEN** the query text is not written to any photos table, job payload or log line by the photos module or the worker
+- **THEN** the query text is not written to any photos table, job payload or log line by the photos module or the worker, and it leaves the server neither from Stube nor from the worker
 
 ### Requirement: People are found through the person search source
 
@@ -153,12 +297,12 @@ Image embeddings SHALL be rebuildable from the photos and the models alone. They
 
 ### Requirement: Intelligence section of the Photos status
 
-Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/photos/v1/status` (and its MCP counterpart `photos_status`) through the intelligence hook: semantic availability and model key, face recognition state and model key, and the worker state (`ready`, `degraded`, `unreachable`). Only principals with `manage` on `core/household` SHALL also see processed, pending and failed counts and the active re-cluster run. Photo-intelligence SHALL add no status endpoint of its own.
+Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/photos/v1/status` (and its MCP counterpart `photos_status`) through the intelligence hook: semantic availability and model key, and face recognition state and model key. Only principals with `manage` on `core/household` SHALL also see the worker state, processed, pending and failed counts and the active re-cluster run. Photo-intelligence SHALL add no status endpoint of its own.
 
 #### Scenario: Member view
 
 - **WHEN** Bob, a member, reads `GET /api/photos/v1/status`
-- **THEN** its `intelligence` section has `semantic.enabled`, `semantic.model`, `faces.enabled`, `worker.state` and no `processed`, `pending` or `failed` members
+- **THEN** its `intelligence` section has `semantic.enabled`, `semantic.model`, `semantic.reading`, `faces.enabled` and no `worker`, `processed`, `pending` or `failed` members
 
 #### Scenario: Admin view
 
@@ -178,7 +322,7 @@ Photo-intelligence SHALL fill the `intelligence` section of Photos' `GET /api/ph
 #### Scenario: Worker down
 
 - **WHEN** the worker does not answer within 2 seconds while the status is read
-- **THEN** the status is 200 with `worker.state` `unreachable`
+- **THEN** the status is 200 for everybody, and an admin's carries `worker.state` `unreachable` once the worker has not answered for 10 minutes
 
 ### Requirement: Reprocessing on request
 
@@ -232,6 +376,53 @@ When a query embedder returns an error or takes longer than 2 seconds, search in
 
 - **WHEN** the worker is stopped and Bob searches for a term that matches Alice's private photo
 - **THEN** Bob's lexical results do not contain it
+
+### Requirement: A slow worker holds up no other request
+
+An omitted search mode SHALL behave as `hybrid` where a query embedder exists. The search text SHALL be embedded before the search opens its database transaction, and only when a searched type has vectors. `semantic` SHALL be `true` exactly when vectors took part in the search.
+
+#### Scenario: Files search without a mode while the worker is down
+
+- **WHEN** the worker is stopped and a member searches for a file name without naming a mode
+- **THEN** the response is 200 with the file within 3 seconds
+
+#### Scenario: Search in Files only
+
+- **WHEN** the worker hangs and a member searches with `type=files/file`
+- **THEN** the worker is not asked, and the answer carries `semantic: false`
+
+#### Scenario: Many searches while the worker hangs
+
+- **WHEN** more searches than the connection pool has connections wait for a worker that does not answer
+- **THEN** other requests still get a database connection
+
+### Requirement: A person's own matches are found behind other people's
+
+When the caller may open more objects than `[search] prefilter_limit`, the semantic list SHALL be searched outwards from the search text until 200 results the caller may view are found, the space's maximum distance is reached, or `[search] semantic_scan_max` candidates were examined. This amends search-and-activity's requirement "Ranking is computed over visible documents only" for the semantic list; the word list keeps its window.
+
+#### Scenario: Own match behind 600 private photos, large library
+
+- **WHEN** Bob may open more objects than `prefilter_limit`, 600 private photos of Alice are closer to `Hund` than Bob's own photo of a dog, and Bob searches `Hund`
+- **THEN** Bob's photo is in his results
+
+#### Scenario: Own match behind 600 private photos, small library
+
+- **WHEN** the same happens while Bob may open fewer objects than `prefilter_limit`
+- **THEN** Bob's photo is in his results
+
+### Requirement: Looking further reveals nothing
+
+Results, facet counts and continuation of a semantic search SHALL be the same whether or not the household holds closer objects the caller may not view, as long as `semantic_scan_max` is not reached. The answer SHALL NOT say that it was reached. It SHALL NOT be sent before the response floor, which SHALL cover the longest search the bound allows on the reference hardware.
+
+#### Scenario: Hidden photos change nothing
+
+- **WHEN** Bob runs the same search with and without Alice's 600 private photos in the household
+- **THEN** both answers have the same items in the same order, the same facet counts and the same continuation, over REST and MCP
+
+#### Scenario: Bound reached
+
+- **WHEN** more private photos than `semantic_scan_max` are closer than Bob's only match
+- **THEN** his match may be missing, and the answer looks like one without a match
 
 ### Requirement: Vectors of retired spaces are removed
 

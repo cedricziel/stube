@@ -152,6 +152,23 @@ void main() {
 
   HostController page() => platform.page;
 
+  /// The page of a mount that ended is gone, and nothing else can take its place.
+  Future<void> pageHasEnded(HostController gone) async {
+    expect(gone.shown, ModuleWebViewHandoff.blankPage);
+    for (final url in [
+      'about:blank',
+      'https://home.example.org/',
+      'https://home.example.org/app/files',
+      'https://example.com/',
+    ]) {
+      expect(
+        await gone.delegate.navigate(url),
+        NavigationDecision.prevent,
+        reason: url,
+      );
+    }
+  }
+
   /// What a page that is no longer the app's still posts reaches nobody.
   Future<void> lateMessageShowsNothing(
     WidgetTester tester,
@@ -580,6 +597,37 @@ void main() {
     expect(server.handoffs, [homeId]);
   });
 
+  testWidgets('a_page_that_cannot_open_says_so_in_german', (tester) async {
+    server.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder', german: 'Dateien'),
+    ];
+    server.handoffStatus = 503;
+    await open(tester, chosen: StubeLanguage.german);
+    await settle(
+      tester,
+      done: () => find
+          .text('Die App Dateien konnte nicht geöffnet werden')
+          .evaluate()
+          .isNotEmpty,
+    );
+
+    expect(
+      [
+        for (final text in tester.widgetList<Text>(find.byType(Text)))
+          text.data,
+      ],
+      unorderedEquals([
+        'Die App Dateien konnte nicht geöffnet werden',
+        'Prüfe deine Verbindung und versuche es noch einmal.',
+        'Erneut versuchen',
+        'Im Browser öffnen',
+        'Start',
+        'Dateien',
+        'Einstellungen',
+      ]),
+    );
+  });
+
   testWidgets('files_tab_denied_loads_nothing_and_offers_no_browser', (
     tester,
   ) async {
@@ -862,7 +910,7 @@ void main() {
 
     expect(find.text(message), findsNothing);
     expect(signedOut, [null]);
-    expect(files.html.last, ModuleWebViewHandoff.blankPage);
+    await pageHasEnded(files);
     files.post(
       bridgeChannelName,
       jsonEncode({
@@ -945,7 +993,7 @@ void main() {
       await idle(tester);
 
       expect(find.text(message), findsNothing);
-      expect(old.html.last, ModuleWebViewHandoff.blankPage);
+      await pageHasEnded(old);
       await lateMessageShowsNothing(tester, old);
       expect(cookies.clears, 1, reason: 'the switch clears the store once');
 

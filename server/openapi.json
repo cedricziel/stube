@@ -9520,6 +9520,10 @@
               "string",
               "null"
             ]
+          },
+          "semantic": {
+            "description": "Whether the search also compared what photos show with the words. `false` for a search\nby words only, also when the photo worker did not answer.",
+            "type": "boolean"
           }
         },
         "required": [

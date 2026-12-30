@@ -11,6 +11,7 @@
 pub(crate) mod app_links;
 mod authorize;
 pub mod csrf;
+mod device;
 mod device_setup;
 mod federation;
 mod invite;
@@ -47,6 +48,7 @@ use crate::authn::session::{Amr, NewSession, SESSION_COOKIE, Session, Sessions};
 use crate::authn::totp::TotpSecret;
 use crate::bootstrap::{Bootstrap, BootstrapError, FirstAdmin};
 use crate::clock::Clock;
+use crate::oauth::token::device::DeviceGrants;
 use stube_sdk::sealer::Sealer;
 use texts::Texts;
 
@@ -141,6 +143,8 @@ pub struct PageServices {
     pub federation: Option<crate::federation::flow::Federation>,
     /// Device setup links; without them none can be redeemed.
     pub device_setups: Option<crate::device_setup::DeviceSetups>,
+    /// Devices that sign in with a code; without them `/device` is not found.
+    pub devices: Option<DeviceGrants>,
 }
 
 impl std::fmt::Debug for PageServices {
@@ -173,6 +177,7 @@ impl PageServices {
             invitations: None,
             federation: None,
             device_setups: None,
+            devices: None,
         }
     }
 
@@ -194,6 +199,13 @@ impl PageServices {
     #[must_use]
     pub fn with_device_setups(mut self, setups: crate::device_setup::DeviceSetups) -> Self {
         self.device_setups = Some(setups);
+        self
+    }
+
+    /// The same services serving `/device` through `devices`.
+    #[must_use]
+    pub fn with_devices(mut self, devices: DeviceGrants) -> Self {
+        self.devices = Some(devices);
         self
     }
 
@@ -219,6 +231,7 @@ struct Inner {
     invitations: Option<crate::invitations::Invitations>,
     federation: Option<crate::federation::flow::Federation>,
     device_setups: Option<crate::device_setup::DeviceSetups>,
+    devices: Option<DeviceGrants>,
 }
 
 /// The sign-in pages.
@@ -250,6 +263,7 @@ impl Pages {
             invitations,
             federation,
             device_setups,
+            devices,
         } = services;
         Self(Arc::new(Inner {
             config,
@@ -265,6 +279,7 @@ impl Pages {
             invitations,
             federation,
             device_setups,
+            devices,
         }))
     }
 
@@ -294,6 +309,8 @@ impl Pages {
                 "/device-setup",
                 get(device_setup::page).post(device_setup::redeem),
             )
+            .route("/device", get(device::page).post(device::enter))
+            .route("/device/decision", post(device::decide))
             .route("/device-setup/details", post(device_setup::details))
             .route("/account/security", get(account_security))
             .route(
@@ -1251,6 +1268,16 @@ async fn require_session(pages: &Pages, headers: &HeaderMap) -> Result<Session, 
         Ok(None) => Err(Redirect::to("/login").into_response()),
         Err(()) => Err(unavailable()),
     }
+}
+
+/// An ID under which a session keeps a request while its page is shown.
+fn pending_id() -> Option<String> {
+    let mut id = [0u8; 16];
+    crate::crypto::fill_random(&mut id).ok()?;
+    Some(base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        id,
+    ))
 }
 
 /// How a refused change is answered: a page, or JSON for the scripts.

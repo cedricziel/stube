@@ -86,12 +86,14 @@ async fn read(
 
 /// Revokes the refresh families bound to `household` (only `account`'s,
 /// when given) and records their `sid`s, so their access tokens stop at once
-/// and come back with no later membership.
+/// and come back with no later membership. Device requests approved for it
+/// end first: one being redeemed holds its row, so its family is seen here.
 pub(crate) async fn revoke_families(
     tx: &mut InstanceTx,
     household: HouseholdId,
     account: Option<AccountId>,
 ) -> Result<(), AccountError> {
+    crate::sign_out::end_device_requests(tx, account, Some(household)).await?;
     crate::sign_out::lock_families(tx, account, Some(household)).await?;
     sqlx::query(
         "WITH revoked AS ( \

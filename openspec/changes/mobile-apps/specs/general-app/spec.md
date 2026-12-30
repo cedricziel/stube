@@ -351,6 +351,12 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** the person cancels the picker, or the mount ended, the account signed out or the household changed before or while it was open
 - **THEN** no file reaches the page, and the app opens no picker for a page that is no longer the verified Files page
 
+#### Scenario: Choosing files on a Mac
+
+- **WHEN** a hosted page on macOS asks for one file, several files or a folder, and it is still the verified page of the active account and household
+- **THEN** the file window of macOS opens for just that, one window at a time, the page can read what the person chose and nothing else, and cancelling tells the page so
+- **AND** a choice that comes back after the mount ended, the account signed out or the household changed reaches no page
+
 #### Scenario: Selection stays narrow
 
 - **WHEN** a page asks for a camera or capture, to save a file, or for a file by a path

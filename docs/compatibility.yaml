@@ -39,7 +39,8 @@ standards:
     status: Planned
   - name: OAuth device grant (RFC 8628)
     scope: Approve TV sign-in by phone
-    status: Planned
+    status: Implemented
+    test: server/crates/stube-identity/tests/device_page.rs
   - name: SMB 3.x
     scope: Mount a network folder
     status: Planned

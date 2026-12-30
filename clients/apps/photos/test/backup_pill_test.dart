@@ -18,11 +18,13 @@ void main() {
     PhotosBackupHold? hold,
     int waiting = 0,
     int failed = 0,
+    int leftOut = 0,
     DateTime? lastRun,
   }) => PhotosBackupStatus(
     phase: phase,
     hold: hold,
     waitingCount: waiting,
+    leftOutCount: leftOut,
     failedCount: failed,
     lastRun: lastRun,
   );
@@ -40,6 +42,14 @@ void main() {
       'a run that goes counts what is left': (
         summarizeBackup(status(waiting: 7, lastRun: ran), running: true),
         const BackupSummary(BackupPillKind.backingUp, count: 7),
+      ),
+      'only items left out on purpose leave the backup calm': (
+        summarizeBackup(status(waiting: 1, leftOut: 1, lastRun: ran)),
+        BackupSummary(BackupPillKind.backedUp, at: ran),
+      ),
+      'items left out are not counted as waiting': (
+        summarizeBackup(status(waiting: 3, leftOut: 1, lastRun: ran)),
+        const BackupSummary(BackupPillKind.waiting, count: 2),
       ),
       'items that wait are not backed up': (
         summarizeBackup(status(waiting: 3, lastRun: ran)),

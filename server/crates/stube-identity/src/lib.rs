@@ -231,6 +231,8 @@ pub const PAGE_PATHS: &[&str] = &[
     "/setup",
     "/invite/{*rest}",
     "/recover/{*rest}",
+    "/device",
+    "/device/{*rest}",
     "/device-setup",
     "/device-setup/{*rest}",
     "/account/security",
@@ -243,6 +245,7 @@ pub const PAGE_PATHS: &[&str] = &[
     "/oauth/revoke",
     "/oauth/introspect",
     "/oauth/userinfo",
+    "/oauth/device_authorization",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
     "/.well-known/oauth-protected-resource/api",
@@ -270,13 +273,14 @@ struct Background(Vec<tokio::task::AbortHandle>);
 impl Background {
     /// Starts the hourly signing key rotation and the 15-minute sweep of
     /// expired throttle counters, unused dynamic clients, token
-    /// revocations and device setup links.
+    /// revocations, device setup links and device requests.
     fn spawn(
         keys: tokens::keys::SigningKeys,
         throttle: authn::throttle::Throttle,
         clients: oauth::clients::Clients,
         verifiers: tokens::verify::TokenVerifiers,
         device_setups: device_setup::DeviceSetups,
+        devices: oauth::token::device::DeviceGrants,
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Self {
         let rotation = tokio::spawn(async move {
@@ -309,6 +313,10 @@ impl Background {
                     Ok(deleted) => tracing::debug!(deleted, "swept expired device setup links"),
                     Err(error) => tracing::warn!(%error, "could not sweep device setup links"),
                 }
+                match devices.sweep().await {
+                    Ok(deleted) => tracing::debug!(deleted, "swept expired device requests"),
+                    Err(error) => tracing::warn!(%error, "could not sweep device requests"),
+                }
             }
         });
         Self(vec![sweep.abort_handle(), rotation.abort_handle()])
@@ -336,6 +344,32 @@ fn device_setups(
         Some(modules) => setups.with_modules(modules.clone()),
         None => setups,
     }
+}
+
+/// Sign-in with a password or a recovery code.
+fn login(
+    db: &stube_db::Db,
+    sealer: &std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
+    clock: &std::sync::Arc<dyn clock::Clock>,
+) -> authn::login::Login {
+    let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
+    let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
+    authn::login::Login::new(db.clone(), passwords, recovery, clock.clone())
+}
+
+/// The signing keys. One exists before anything is served; afterwards `Background` checks hourly.
+async fn signing_keys(
+    db: &stube_db::Db,
+    sealer: &std::sync::Arc<dyn stube_sdk::sealer::Sealer>,
+    clock: &std::sync::Arc<dyn clock::Clock>,
+) -> Result<tokens::keys::SigningKeys, StartError> {
+    let keys = tokens::keys::SigningKeys::new(db.clone(), sealer.clone(), clock.clone());
+    keys.rotate().await?;
+    Ok(keys)
+}
+
+async fn method_not_allowed() -> stube_sdk::problem::Problem {
+    stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
 }
 
 /// The first-run setup, with its URL logged while nobody has an account.
@@ -406,9 +440,7 @@ impl Identity {
         server: ServerSettings,
         clock: std::sync::Arc<dyn clock::Clock>,
     ) -> Result<Self, StartError> {
-        let passwords = authn::password::Passwords::new(db.clone(), sealer.clone(), clock.clone());
-        let recovery = authn::recovery::RecoveryCodes::new(db.clone(), sealer.clone());
-        let login = authn::login::Login::new(db.clone(), passwords, recovery, clock.clone());
+        let login = login(&db, &sealer, &clock);
         let passkeys =
             authn::passkey::Passkeys::new(db.clone(), &server.public_url, clock.clone())?;
         let egress = std::sync::Arc::new(egress::Egress::new(config.egress_deny.clone())?);
@@ -445,8 +477,22 @@ impl Identity {
         let authorizer = authorizer_parts(&db, &clients, egress, &server, &sealer, &clock)?;
         let consent = authorizer.consent.clone();
         let server_url = server.public_url.clone();
+        let keys = signing_keys(&db, &sealer, &clock).await?;
+        let token_endpoint = oauth::token::TokenEndpoint::with_consent_extensions(
+            db.clone(),
+            clients.clone(),
+            keys.clone(),
+            &server_url,
+            clock.clone(),
+            consent.clone(),
+        );
+        let devices = oauth::token::device::DeviceGrants::new(
+            token_endpoint.clone(),
+            server.modules,
+            sealer.clone(),
+        );
         let mut page_config = pages::PagesConfig::new(server.public_url);
-        page_config.client_ip = client_ip;
+        page_config.client_ip = client_ip.clone();
         let pages = pages::Pages::new(
             page_config,
             pages::PageServices::new(
@@ -461,28 +507,17 @@ impl Identity {
             .with_authorizer(oauth::authorize::Authorizer::new(authorizer))
             .with_invitations(api.invitations())
             .with_device_setups(device_setups.clone())
+            .with_devices(devices.clone())
             .with_federation(federation),
-        );
-        let keys = tokens::keys::SigningKeys::new(db.clone(), sealer, clock.clone());
-        // Keys exist before anything is served; afterwards hourly checks.
-        keys.rotate().await?;
-        let token_endpoint = oauth::token::TokenEndpoint::with_consent_extensions(
-            db.clone(),
-            clients.clone(),
-            keys.clone(),
-            &server_url,
-            clock.clone(),
-            consent.clone(),
         );
         let web_tokens = token_endpoint.web_token_service();
         let verifiers = token_endpoint.token_verifiers();
         let protocol = oauth::metadata::router(&server_url, keys.clone())
             .merge(registration)
             .merge(token_endpoint.router())
+            .merge(devices.clone().router(client_ip.clone()))
             .merge(pages::app_links::router(config.app_links.as_ref()))
-            .method_not_allowed_fallback(|| async {
-                stube_sdk::problem::Problem::core(stube_sdk::problem::CoreProblem::MethodNotAllowed)
-            });
+            .method_not_allowed_fallback(method_not_allowed);
         let app_passwords = tokens::app_passwords::AppPasswords::new(db.clone(), clock.clone());
         let background = Background::spawn(
             keys,
@@ -490,6 +525,7 @@ impl Identity {
             clients,
             verifiers.clone(),
             device_setups,
+            devices,
             clock,
         );
         Ok(Self {

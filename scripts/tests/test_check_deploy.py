@@ -67,6 +67,16 @@ class ImageRulesTest(unittest.TestCase):
         self.assertIn("server/Dockerfile:1", errors[0])
         self.assertIn("rust:1-trixie", errors[0])
 
+    def test_the_worker_image_pins_its_bases_and_downloads(self) -> None:
+        path = "server/crates/stube-ml/Dockerfile"
+        dockerfile = (check_deploy.ROOT / path).read_text()
+        self.assertEqual(check_deploy.check_pins(path, dockerfile), [])
+        loose = dockerfile.replace("ADD --checksum=", "ADD --chown=0:0 --link=", 1) + "FROM debian:trixie-slim\n"
+        errors = check_deploy.check_pins(path, loose)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("has no --checksum", errors[0])
+        self.assertIn("`FROM debian:trixie-slim` has no sha256 digest", errors[1])
+
     def test_undeclared_package_fails_naming_it(self) -> None:
         dockerfile = DOCKERFILE + "RUN apt-get install -y --no-install-recommends ffmpeg tzdata\n"
         errors = image_errors(dockerfile)
@@ -371,6 +381,18 @@ class WorkflowTest(unittest.TestCase):
         )
         # A called workflow's own top-level permissions would cap the caller's grant.
         self.assertNotRegex((workflows / "images.yml").read_text(), r"(?m)^permissions:")
+
+    def test_the_worker_image_is_built_in_ci_and_published_from_main(self) -> None:
+        workflows = check_deploy.ROOT / ".github/workflows"
+        for workflow, packages in (("ci.yml", "read"), ("edge.yml", "write")):
+            text = (workflows / workflow).read_text()
+            self.assertIn("    uses: ./.github/workflows/ml-image.yml\n", text)
+            self.assertEqual(
+                check_deploy.job_permissions(text, "ml-image"), {"contents": "read", "packages": packages}
+            )
+        image = (workflows / "ml-image.yml").read_text()
+        self.assertIn("run: deploy/tests/ml_image_test.sh stube-ml:ci\n", image)
+        self.assertNotRegex(image, r"(?m)^permissions:")
 
     def test_job_permissions_reads_the_named_job_only(self) -> None:
         workflow = "jobs:\n  a:\n    permissions:\n      packages: write\n  b:\n    permissions:\n      packages: read\n"

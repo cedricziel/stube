@@ -1000,6 +1000,14 @@ impl Authorizer {
         Params::parse(query).canonical()
     }
 
+    /// Whether `query` carries the sign-in marker parameter, valid or not.
+    /// Decides whether to keep the consent page in the redirect chain; never
+    /// grants trust.
+    #[must_use]
+    pub(crate) fn has_sign_in_marker(query: &str) -> bool {
+        url::form_urlencoded::parse(query.as_bytes()).any(|(name, _)| name == RESUME_PARAM)
+    }
+
     /// When the person was sent to sign in for the request in `query`, if
     /// it carries a valid, recent marker.
     #[must_use]

@@ -1,4 +1,4 @@
-package stube:core@1.42.0;
+package stube:core@1.44.0;
 
 // The host binds actor, module, household and replay ticket at dispatch.
 interface records {
@@ -25,7 +25,12 @@ interface records {
     cursor: option<string>,
   }
   record page { items: list<row>, next-cursor: option<string> }
+  resource snapshot {
+    schema: func() -> list<u8>;
+    next: func() -> result<option<list<u8>>, problem>;
+  }
   resource collection {
+    %export: func() -> result<snapshot, problem>;
     query: func(options: query-options) -> result<page, problem>;
     insert: func(cells: list<tuple<string, cell-value>>) -> result<row, problem>;
     get: func(id: string) -> result<row, problem>;

@@ -91,7 +91,8 @@ notices about the sign-out, because the pages that show them do. Hub passes the
 choice to the web pages it shows as `session.locale`.
 
 iOS and Android show their own permission questions in the phone's language, whatever the
-choice in Stube is. The apps bring the reasons in German and English.
+choice in Stube is. On iOS the apps bring the reasons in German and English. The German ones
+address nobody, because the phone does not say whether a person chose "du" or "Sie".
 
 ### D6. Names of modules
 

@@ -40,6 +40,10 @@ pub enum TokenKind {
     Link,
 }
 
+/// The `amr` value of a sign-in that a person approved from another device. Stube's
+/// own: RFC 8176 registers none for it.
+pub const AMR_DEVICE: &str = "device";
+
 /// The claims of an access token; no other private claim is ever issued.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -70,6 +74,10 @@ pub struct AccessClaims {
     /// When the account authenticated, for interactive grants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_time: Option<i64>,
+    /// [`AMR_DEVICE`] for a device's sign-in, else empty: nobody authenticated on
+    /// the device, so its token never counts as a recent sign-in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub amr: Vec<String>,
 }
 
 impl AccessClaims {
@@ -105,6 +113,8 @@ pub struct AccessGrant<'a> {
     pub sid: Uuid,
     /// When the account authenticated, for interactive grants.
     pub auth_time: Option<OffsetDateTime>,
+    /// Whether a person approved the sign-in from another device.
+    pub device: bool,
 }
 
 impl AccessGrant<'_> {
@@ -124,6 +134,11 @@ impl AccessGrant<'_> {
             kind: self.kind,
             sid: self.sid,
             auth_time: self.auth_time.map(OffsetDateTime::unix_timestamp),
+            amr: self
+                .device
+                .then(|| AMR_DEVICE.to_owned())
+                .into_iter()
+                .collect(),
         }
     }
 }
@@ -294,6 +309,7 @@ mod tests {
             kind: TokenKind::User,
             sid,
             auth_time: Some(now - Duration::minutes(3)),
+            device: false,
         };
         let token = sign(&key, ACCESS_TYP, &grant.claims(now)).unwrap_or_else(|_| unreachable!());
         let verified = verify_signature(&token, &[jwk]).unwrap_or_else(|_| unreachable!());

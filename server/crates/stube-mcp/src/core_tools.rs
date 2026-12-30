@@ -379,9 +379,10 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
                 "items": {"type": "array", "items": {"type": "object"}},
                 "next_cursor": {"type": ["string", "null"]},
                 "facets": {"type": "array", "items": {"type": "object"}},
-                "facets_exact": {"type": "boolean"}
+                "facets_exact": {"type": "boolean"},
+                "semantic": {"type": "boolean"}
             },
-            "required": ["items", "next_cursor", "facets", "facets_exact"],
+            "required": ["items", "next_cursor", "facets", "facets_exact", "semantic"],
             "additionalProperties": false
     }))
     .annotations(annotations)

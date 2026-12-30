@@ -107,7 +107,7 @@ final class NativeModuleMount extends ChangeNotifier {
   final void Function(int? count)? onBadge;
 
   NativeMountPhase _phase = NativeMountPhase.idle;
-  String _notice = '';
+  bool _offered = true;
   host.NativeModule? _module;
   HubNativeContext? _ctx;
   host.ThemeState _theme = const host.ThemeState(
@@ -123,8 +123,9 @@ final class NativeModuleMount extends ChangeNotifier {
   /// Where the mount is.
   NativeMountPhase get phase => _phase;
 
-  /// Why the destination is the browser landing, when [phase] is [NativeMountPhase.browser].
-  String get notice => _notice;
+  /// Whether the household has the module, when [phase] is [NativeMountPhase.browser] and Hub cannot
+  /// show it.
+  bool get offered => _offered;
 
   /// The path a link asked for that the module hasn't taken, or empty.
   String get pendingPath => _pendingPath ?? '';
@@ -211,7 +212,7 @@ final class NativeModuleMount extends ChangeNotifier {
           .select(parsed)
           .where((h) => h.module.id == moduleId);
       if (chosen.isEmpty) {
-        _browser("This server doesn't offer $moduleId to this household.");
+        _browser(offered: false);
         return;
       }
       switch (chosen.first) {
@@ -220,7 +221,7 @@ final class NativeModuleMount extends ChangeNotifier {
           return;
         case host.BrowserHost():
         case host.WebHost():
-          _browser("$moduleId isn't available in the app on this server.");
+          _browser(offered: true);
           return;
         case host.NativeHost(:final native, module: final entry):
           final api = host.sessionApiClient(
@@ -324,8 +325,8 @@ final class NativeModuleMount extends ChangeNotifier {
         : null;
   }
 
-  void _browser(String notice) {
-    _notice = notice;
+  void _browser({required bool offered}) {
+    _offered = offered;
     _set(NativeMountPhase.browser);
   }
 

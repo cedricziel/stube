@@ -199,22 +199,35 @@ async fn client_credentials_registration_rejected() {
     assert_eq!(dynamic, 0);
 }
 
+/// Anybody can register under any name, so a stranger could ask for a sign-in
+/// as "Stube TV".
 #[tokio::test]
-async fn device_client_needs_no_redirect() {
+async fn device_grant_is_not_for_registered_clients() {
     let fx = Fixture::new().await;
-    let (status, _, doc) = post(
-        &router(&fx),
-        [192, 0, 2, 1],
-        &json!({
-            "client_name": "TV",
-            "grant_types": ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"],
-            "token_endpoint_auth_method": "none",
-        }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::CREATED, "{doc}");
-    assert_eq!(doc["redirect_uris"], json!([]));
-    assert_eq!(doc["response_types"], json!([]));
+    for grants in [
+        json!([
+            "urn:ietf:params:oauth:grant-type:device_code",
+            "refresh_token"
+        ]),
+        json!([
+            "authorization_code",
+            "urn:ietf:params:oauth:grant-type:device_code"
+        ]),
+    ] {
+        let (status, _, doc) = post(
+            &router(&fx),
+            [192, 0, 2, 1],
+            &json!({
+                "client_name": "Stube TV",
+                "grant_types": grants,
+                "redirect_uris": ["https://tool.example/cb"],
+                "token_endpoint_auth_method": "none",
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{doc}");
+        assert_eq!(doc["error"], "invalid_client_metadata");
+    }
 }
 
 #[tokio::test]

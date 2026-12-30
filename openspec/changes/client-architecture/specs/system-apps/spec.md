@@ -310,6 +310,44 @@ For instance admins, the Admin app SHALL list Files' external mounts without hos
 - **WHEN** a household owner without the instance-admin flag opens External storage
 - **THEN** the view shows the title of the server's 403 `urn:stube:problem:forbidden` answer and no mount
 
+### Requirement: Admin groups its sections and fits a phone
+
+Admin SHALL list its sections with icons under Household (Members, Invitations), Backups and storage (Backups, Storage, Household data) and Setup (Apps, Search, Sign-in), each only for who may use it. Below the compact breakpoint the root route SHALL show only that list and a section route only the section with a link back to it. Every section route SHALL keep working, `/overview` as the address of Backups.
+
+#### Scenario: Wide window for who runs the server
+
+- **WHEN** an instance admin opens Admin in a wide window
+- **THEN** the grouped list is beside the Backups section
+
+#### Scenario: Wide window for an owner who does not run the server
+
+- **WHEN** a household owner who is not an instance admin opens Admin
+- **THEN** Backups is not listed and Members is shown
+
+#### Scenario: Phone
+
+- **WHEN** an admin opens Admin in a 390 px window
+- **THEN** only the grouped list shows, and choosing a section shows it with a way back
+
+#### Scenario: An address from before
+
+- **WHEN** an instance admin opens `/app/system/admin/overview`
+- **THEN** the Backups section shows
+
+### Requirement: Admin sections read alike
+
+A section SHALL have one title and one sentence and group its contents in cards. Members SHALL show the people first, one row each with initial, name and role, and the household's name in its own card below, with Save only while the name differs. Below the compact breakpoint a person's role and actions SHALL sit under the name. Signing a person out and removing them SHALL still ask first.
+
+#### Scenario: Members on a phone
+
+- **WHEN** an owner opens Members in a 360 px window, in English or German
+- **THEN** every person's role sits under their name, with Sign out and Remove side by side where they may be used
+
+#### Scenario: Unchanged household name
+
+- **WHEN** the household's name is as saved
+- **THEN** no Save button shows
+
 ### Requirement: Settings groups its sections and fits a phone
 
 Settings SHALL list its sections with icons under You, This home and Stube. Below the compact breakpoint the root route SHALL show only that list, a section route only the section with a link back to it, and focus SHALL move with the view. Every section route SHALL keep working.

@@ -24,6 +24,7 @@ The contract is defined in `openspec/changes/core-foundation/design.md` (or `ope
 - **Records** (1.36) binds the manifest ID to `RecordStore` and its guarded transaction source. Keep operations in sync with `records.wit` and the testkit provider. A caller supplies neither module ID nor SQL. The host registers the collection authorization type per namespace. Change reader and editor tuples in one authorization write so each visibility change moves the ACL epoch once. Serialize schema and row writes on the collection lock. Keep managed provisioning host-only and preserve the ID and ordinal when renaming fields.
   - Publish Records events through the host-only registry with changed field IDs and no values. Write the structural parent, outbox, change log and replay response in the same transaction.
   - Bind Records continuations to the module, collection, revision, ACL epoch and query with the gateway cursor service. Reauthorize before opening a cursor. Bind field IDs and values as SQL parameters and keep blank cells last in both directions.
+  - Use a read-only repeatable-read transaction for Records exports. Check collection visibility in the same snapshot as the metadata and cells. Keep ordinary module writes on read committed for the commit guard.
 - **Transactional idempotency**: when a route mutation and its replay response must
   be atomic, complete the gateway-issued idempotency ticket on the route's existing
   transaction connection before commit. `StoredResponse::for_replay` is the shared

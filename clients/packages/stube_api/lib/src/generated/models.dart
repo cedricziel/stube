@@ -9512,6 +9512,7 @@ class SearchResponse {
     required this.facetsExact,
     required this.items,
     this.nextCursor,
+    this.semantic,
   });
 
   factory SearchResponse.fromJson(Map<String, dynamic> json) => SearchResponse(
@@ -9525,17 +9526,20 @@ class SearchResponse {
     nextCursor: json['next_cursor'] == null
         ? null
         : json['next_cursor'] as String,
+    semantic: json['semantic'] == null ? null : json['semantic'] as bool,
   );
 
   final List<SearchFacet> facets;
   final bool facetsExact;
   final List<SearchItem> items;
   final String? nextCursor;
+  final bool? semantic;
   Map<String, dynamic> toJson() => {
     'facets': facets.map((item) => item.toJson()).toList(),
     'facets_exact': facetsExact,
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+    if (semantic != null) 'semantic': semantic!,
   };
 }
 

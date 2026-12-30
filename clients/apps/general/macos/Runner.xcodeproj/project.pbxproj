@@ -28,6 +28,7 @@
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		B742FA6837C7A110B10F4332 /* CheckedCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B742FA6837C7A110B10F4331 /* CheckedCopy.swift */; };
+		D31A5C7E40F2B8160C9E7712 /* FileChooser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */; };
 		A762FD6737C7A110B10F4332 /* OfflineSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */; };
 		C2589BE9A336DD15E2EC6B12 /* PhotosExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -75,6 +76,7 @@
 		33CC10F72044A3C60003C045 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Runner/Info.plist; sourceTree = "<group>"; };
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		B742FA6837C7A110B10F4331 /* CheckedCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckedCopy.swift; sourceTree = "<group>"; };
+		D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileChooser.swift; sourceTree = "<group>"; };
 		A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSnapshot.swift; sourceTree = "<group>"; };
 		C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosExport.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
@@ -175,6 +177,7 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				B742FA6837C7A110B10F4331 /* CheckedCopy.swift */,
+				D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */,
 				A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */,
 				C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -365,6 +368,7 @@
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				B742FA6837C7A110B10F4332 /* CheckedCopy.swift in Sources */,
+				D31A5C7E40F2B8160C9E7712 /* FileChooser.swift in Sources */,
 				A762FD6737C7A110B10F4332 /* OfflineSnapshot.swift in Sources */,
 				C2589BE9A336DD15E2EC6B12 /* PhotosExport.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,

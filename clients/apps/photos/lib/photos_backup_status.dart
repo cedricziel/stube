@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
 
 import 'device_word.dart';
+import 'texts/backup_words.dart';
 
 /// Why the backup is not sending, or why one item is not backed up yet.
 ///
@@ -276,12 +277,17 @@ enum PhotosBackupHold {
   String get message => messageOn(defaultTargetPlatform);
 
   /// [messageOn] without its "Paused:" or "Waiting:", for under a headline that says so.
-  String reasonOn(TargetPlatform platform, {bool automatic = false}) {
-    final words = messageOn(
+  String reasonOn(
+    TargetPlatform platform, {
+    bool automatic = false,
+    BackupWords words = const EnglishBackupWords(),
+  }) {
+    final said = messageOn(
       platform,
       automatic: automatic,
-    ).replaceFirst(RegExp(r'^(Paused|Waiting): '), '');
-    return '${words[0].toUpperCase()}${words.substring(1)}';
+      words: words,
+    ).replaceFirst(RegExp(r'^(Paused|Waiting|Angehalten|Wartet): '), '');
+    return '${said[0].toUpperCase()}${said.substring(1)}';
   }
 
   /// The short form for a row in the "Not backed up" list, where a long [message] repeated
@@ -291,11 +297,33 @@ enum PhotosBackupHold {
   /// [message] as [platform] reads it, with the device's name: only Apple's have an iCloud.
   /// With [automatic] the phone also backs up by itself, so a hold that a later run can end
   /// says so.
-  String messageOn(TargetPlatform platform, {bool automatic = false}) =>
+  String messageOn(
+    TargetPlatform platform, {
+    bool automatic = false,
+    BackupWords words = const EnglishBackupWords(),
+  }) =>
+      words.hold(
+        this,
+        device: deviceWord(platform),
+        android: platform == TargetPlatform.android,
+        automatic: automatic,
+        short: false,
+      ) ??
       _on(platform, (automatic ? _automatic : null) ?? _message);
 
   /// [itemLabel] as [platform] reads it; for [automatic] see [messageOn].
-  String itemLabelOn(TargetPlatform platform, {bool automatic = false}) =>
+  String itemLabelOn(
+    TargetPlatform platform, {
+    bool automatic = false,
+    BackupWords words = const EnglishBackupWords(),
+  }) =>
+      words.hold(
+        this,
+        device: deviceWord(platform),
+        android: platform == TargetPlatform.android,
+        automatic: automatic,
+        short: true,
+      ) ??
       _on(platform, _short ?? (automatic ? _automatic : null) ?? _message);
 
   /// The words while the phone also backs up by itself; null where they are the same.
@@ -485,7 +513,15 @@ final class PhotosBackupWaitingItem {
     required this.hold,
     this.retryAt,
     this.detail,
+    this.canLeaveOut = false,
+    this.canUseOriginal = false,
   });
+
+  /// Whether it failed often enough that the person may leave it out.
+  final bool canLeaveOut;
+
+  /// Whether they may also back up the original instead of the edit.
+  final bool canUseOriginal;
 
   /// A stable key for the row.
   final String id;
@@ -528,6 +564,8 @@ final class PhotosBackupStatus {
     this.tooLarge = const [],
     this.withoutEditCount = 0,
     this.withoutEdit = const [],
+    this.leftOutCount = 0,
+    this.leftOut = const [],
     this.retryingFailed = false,
     this.retryError = false,
     this.lastRunError = false,
@@ -599,7 +637,14 @@ final class PhotosBackupStatus {
   final List<PhotosBackupWaitingItem> tooLarge;
 
   /// Items that will be backed up and are not yet: the ones to keep until they are.
-  int get stillToSend => max(waitingCount - tooLargeCount, 0);
+  int get stillToSend => max(waitingCount - tooLargeCount - leftOutCount, 0);
+
+  /// Items the person chose to leave out. They are among [waitingCount], as they are not
+  /// backed up, and no run sends them.
+  final int leftOutCount;
+
+  /// The left-out items the caller lists; they are not in [waiting].
+  final List<PhotosBackupWaitingItem> leftOut;
 
   /// Items whose bytes the system delivered and the app has not confirmed yet ("Sent,
   /// confirming"). They are not backed up: they stay in [waitingCount] until the offset and the
@@ -633,6 +678,8 @@ final class PhotosBackupStatus {
     withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
+    leftOutCount: leftOutCount,
+    leftOut: leftOut,
     retryingFailed: retrying,
     retryError: error,
     lastRunError: lastRunError,
@@ -666,6 +713,8 @@ final class PhotosBackupStatus {
     withoutEdit: withoutEdit,
     tooLargeCount: tooLargeCount,
     tooLarge: tooLarge,
+    leftOutCount: leftOutCount,
+    leftOut: leftOut,
     retryingFailed: retryingFailed,
     retryError: retryError,
     lastRunError: lastRunError,
@@ -693,7 +742,7 @@ final class PhotosBackupStatus {
         null
             when phase == PhotosBackupPhase.idle &&
                 (failedCount > 0 ||
-                    tooLargeCount > 0 && waitingCount == tooLargeCount) =>
+                    tooLargeCount + leftOutCount > 0 && stillToSend == 0) =>
           PhotosBackupMainAction.none,
         _ => PhotosBackupMainAction.backUp,
       };
