@@ -440,6 +440,46 @@ void main() {
       );
     });
 
+    testWidgets('answers in view of a person at the end of a long list', (
+      t,
+    ) async {
+      delete();
+      server.items.addAll([
+        for (var i = 1; i <= 30; i++)
+          {'id': 'n$i', 'label': 'Task $i', 'checked': false, 'revision': 1},
+      ]);
+      await open(t);
+      final button = find.text('Recently deleted');
+      await t.scrollUntilVisible(
+        button,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('New list').hitTestable(), findsNothing);
+      await tap(t, 'Recently deleted');
+      server
+        ..status = 404
+        ..problem = 'not-found';
+      await press(t, find.text('Restore').first);
+      final late = find.text('“Mlik” cannot be restored any more.');
+      expect(late.hitTestable(), findsOneWidget);
+      expect(find.text('New list').hitTestable(), findsNothing);
+      expect(
+        t
+            .widget<Semantics>(
+              find.ancestor(of: late, matching: find.byType(Semantics)).first,
+            )
+            .properties
+            .liveRegion,
+        isTrue,
+      );
+      server.status = 200;
+      await tap(t, 'Recently deleted');
+      await press(t, find.text('Restore').first);
+      expect(find.text('Restored “Mlik”.').hitTestable(), findsOneWidget);
+      expect(find.text('New list').hitTestable(), findsNothing);
+    });
+
     testWidgets('says when the server cannot tell', (t) async {
       server.recent = null;
       await open(t);
