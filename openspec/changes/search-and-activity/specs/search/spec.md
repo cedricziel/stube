@@ -189,7 +189,7 @@ Ranks SHALL be assigned after authorization filtering, so hidden documents never
 - **THEN** Bob's two documents keep their order and both remain in his results
 
 #### Scenario: Post-filter window limit
-- **WHEN** Carol can view more than `prefilter_limit` objects and more than `scan_window` hidden documents outrank her only visible match for a query
+- **WHEN** Carol can view more than `prefilter_limit` objects and more than `scan_window` hidden documents outrank her only visible match for a query by words (by meaning, photo-intelligence lets the search look further)
 - **THEN** that match may be missing from her results, and the response still reveals no hidden document, count or position
 
 #### Scenario: Fallback without embedder
