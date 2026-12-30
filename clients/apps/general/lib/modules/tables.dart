@@ -1023,7 +1023,9 @@ class _TablesState extends State<_Tables> {
       }
       _updateList(table);
     });
-    if (owner && !wasOwner) _reloadPublication();
+    if (owner && (!wasOwner || _publication.kind == _PublicationKind.unknown)) {
+      _reloadPublication();
+    }
   }
 
   void _tableRefreshed(HouseholdTable table) {
@@ -1048,7 +1050,9 @@ class _TablesState extends State<_Tables> {
       _table = table;
       _updateList(table);
     });
-    if (!wasOwner) _reloadPublication();
+    if (!wasOwner || _publication.kind == _PublicationKind.unknown) {
+      _reloadPublication();
+    }
   }
 
   void _reloadPublication() {
