@@ -47,6 +47,8 @@ If Files changed again, repeat the comparison. Restart the regular command after
 
 ## Stop or recover
 
+If Files refused an edit, restore the file or ask for access again before restarting sync. Keep the existing pairing so Stube can send the queued draft. If the edit was already stuck before you updated Stube, the server may repeat the earlier refusal once. Check that you can edit the file in Files, then restart sync one more time. If it still stops, keep your local copy and check the reported error.
+
 Press Ctrl+C to pause. Run `dart run bin/stube.dart disconnect` to forget the pairing offline. Confirm only after saving any unsent work. Any queued upload snapshots are saved in separate `Unsent-` folders under `~/.stube-linux`. Both the local documents and the files on the server remain. Access revocation also leaves local copies on this computer.
 
 After a remote update, check the printed `Previous-` folder for late saves from an editor that was already open. An interrupted exchange pauses that document. Copy both drafts somewhere safe, disconnect and pair again. Keep enough free space for snapshots and previous copies. Remove old comparison and previous copies manually only after closing editors and checking the contents.
