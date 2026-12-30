@@ -23,7 +23,12 @@ Map<String, NativeModuleFactory> hubModulesFor(
   SaveDialog? saveDialog,
 }) => {
   ...hubNativeModules,
-  'tables': _tables,
+  'tables': ({
+    required session,
+    required httpClient,
+    onSignInAgain,
+    openSourceFile,
+  }) => TablesModule(saveDialog: saveDialog),
   'photos':
       ({
         required session,

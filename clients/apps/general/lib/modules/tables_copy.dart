@@ -131,6 +131,66 @@ class _TablesCopy {
   String get no => german ? 'Nein' : 'No';
   String get tryAgain => german ? 'Erneut versuchen' : 'Try again';
   String get loadMore => german ? 'Mehr laden' : 'Load more';
+  String get blank => german ? 'Leer' : 'Blank';
+  String get share => german ? 'Teilen' : 'Share';
+  String shareTitle(String title) =>
+      german ? '„$title“ teilen' : 'Share “$title”';
+  String get shareDescription => german
+      ? 'Personen, mit denen du teilst, sehen diese Tabelle. Bearbeiter können auch Zeilen ändern.'
+      : 'People you share with can see this table. Editors can also change its rows.';
+  String get onlyYouShare =>
+      german ? 'Nur du siehst diese Tabelle.' : 'Only you can see this table.';
+  String get loadingSharing =>
+      german ? 'Freigabe wird geladen' : 'Loading sharing';
+  String get loadingMembers => german
+      ? 'Haushaltsmitglieder werden geladen'
+      : 'Loading household members';
+  String get couldNotLoadSharing => german
+      ? 'Freigabe konnte nicht geladen werden.'
+      : 'Could not load sharing.';
+  String get couldNotLoadMembers => german
+      ? 'Haushaltsmitglieder konnten nicht geladen werden.'
+      : 'Could not load household members.';
+  String get sharingNotRefreshed => german
+      ? 'Die Freigabe konnte nicht aktualisiert werden, daher ist unbestätigt, wer Zugriff hat. Lade neu, um es zu prüfen.'
+      : 'Sharing could not be refreshed, so who has access is unconfirmed. Reload to check again.';
+  String get sharingChanged => german
+      ? 'Jemand anderes hat diese Tabelle geändert. Die neuesten Freigaben werden angezeigt; versuche es erneut.'
+      : 'Someone else changed this table. The latest sharing settings are shown; try again.';
+  String get sharingFailed => german
+      ? 'Freigabe konnte nicht geändert werden. Prüfe deine Verbindung und versuche es noch einmal.'
+      : 'Could not change sharing. Check your connection and try again.';
+  String get reload => german ? 'Neu laden' : 'Reload';
+  String get reloadMembers =>
+      german ? 'Mitglieder neu laden' : 'Reload members';
+  String get peopleWithAccess =>
+      german ? 'Personen mit Zugriff' : 'People with access';
+  String get shareWith => german ? 'Teilen mit' : 'Share with';
+  String get noOneElse => german
+      ? 'Niemand sonst ist im Haushalt.'
+      : 'No one else is in the household.';
+  String get everyoneHasAccess => german
+      ? 'Alle im Haushalt haben bereits Zugriff.'
+      : 'Everyone in the household already has access.';
+  String removeAccess(String name) =>
+      german ? 'Zugriff für $name entfernen' : 'Remove access for $name';
+  String get export => german ? 'Exportieren' : 'Export';
+  String exportTitle(String title) =>
+      german ? '„$title“ exportieren' : 'Export “$title”';
+  String get exportDescription => german
+      ? 'Diese Tabelle wird als ZIP-Datei exportiert, einschließlich herausgefilterter Zeilen. Gespeicherte Kopien bleiben auf diesem Gerät, auch wenn der Zugriff widerrufen wird.'
+      : 'This exports the whole table as a ZIP file, including filtered-out rows. Saved copies remain on this device after access is revoked.';
+  String get couldNotExport => german
+      ? 'Die ZIP-Datei konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es noch einmal.'
+      : 'Could not save the ZIP. Check your connection and try again.';
+  String get exportEmpty => german
+      ? 'Der Export war leer. Nichts wurde gespeichert.'
+      : 'The export was empty. Nothing was saved.';
+  String get exportUnavailable => german
+      ? 'Dateien speichern ist auf diesem Gerät nicht verfügbar.'
+      : 'Saving files is not available on this device.';
+  String get saveCancelled =>
+      german ? 'Speichern abgebrochen.' : 'Save cancelled.';
 
   String role(String wire) => switch (wire) {
     'owner' => german ? 'Eigentümer' : 'Owner',

@@ -1,0 +1,476 @@
+part of 'tables.dart';
+
+class _SharePanel extends StatefulWidget {
+  const _SharePanel({
+    required this.api,
+    required this.client,
+    required this.copy,
+    required this.table,
+    required this.accountId,
+    required this.isCurrent,
+    required this.onUpdated,
+    required this.onLost,
+    required this.onClose,
+  });
+
+  final TablesApi api;
+  final StubeClient client;
+  final _TablesCopy copy;
+  final HouseholdTable table;
+  final String? accountId;
+  final bool Function() isCurrent;
+  final ValueChanged<HouseholdTable> onUpdated;
+  final void Function(StubeProblem) onLost;
+  final VoidCallback onClose;
+
+  @override
+  State<_SharePanel> createState() => _SharePanelState();
+}
+
+class _SharePanelState extends State<_SharePanel> {
+  late HouseholdTable _base = widget.table;
+  List<TableMember>? _grants;
+  bool _grantsLoading = true;
+  String? _grantsProblem;
+  List<HouseholdMember>? _roster;
+  bool _rosterLoading = true;
+  String? _rosterProblem;
+  bool _stale = false;
+  bool _busy = false;
+  String? _failed;
+  String? _picked;
+  TableGrantRole _role = TableGrantRole.reader;
+  int _grantsRun = 0;
+  int _rosterRun = 0;
+
+  bool _alive() => mounted && widget.isCurrent();
+
+  bool _active(int run) => _alive() && run == _grantsRun;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadGrants(markLoading: false));
+    unawaited(_loadRoster(markLoading: false));
+  }
+
+  @override
+  void didUpdateWidget(_SharePanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.table.id == _base.id && widget.table.revision > _base.revision) {
+      _base = widget.table;
+    }
+  }
+
+  Future<void> _loadGrants({bool markLoading = true}) async {
+    if (!_alive()) return;
+    final run = ++_grantsRun;
+    if (markLoading) {
+      setState(() {
+        _grantsLoading = true;
+        _grantsProblem = null;
+        _stale = false;
+      });
+    }
+    try {
+      final page = await widget.api.listTableMembers(id: _localId(_base.id));
+      if (!_active(run)) return;
+      setState(() {
+        _grants = page.items;
+        _grantsProblem = null;
+        _stale = false;
+      });
+    } on StubeProblem catch (e) {
+      if (!_active(run)) return;
+      if (_isDenied(e)) {
+        widget.onLost(e);
+        return;
+      }
+      setState(() {
+        _grants = null;
+        _grantsProblem = _problemText(e);
+      });
+    } on Object {
+      if (!_active(run)) return;
+      setState(() {
+        _grants = null;
+        _grantsProblem = widget.copy.couldNotLoadSharing;
+      });
+    } finally {
+      if (_active(run)) setState(() => _grantsLoading = false);
+    }
+  }
+
+  Future<void> _loadRoster({bool markLoading = true}) async {
+    if (!_alive()) return;
+    final run = ++_rosterRun;
+    if (markLoading) {
+      setState(() {
+        _rosterLoading = true;
+        _rosterProblem = null;
+      });
+    }
+    try {
+      final page = await CoreApi(widget.client).listHouseholdMembers();
+      if (!_alive() || run != _rosterRun) return;
+      setState(() {
+        _roster = page.items;
+        _rosterProblem = null;
+      });
+    } on StubeProblem catch (e) {
+      if (!_alive() || run != _rosterRun) return;
+      setState(() {
+        _roster = null;
+        _rosterProblem = _problemText(e);
+      });
+    } on Object {
+      if (!_alive() || run != _rosterRun) return;
+      setState(() {
+        _roster = null;
+        _rosterProblem = widget.copy.couldNotLoadMembers;
+      });
+    } finally {
+      if (_alive() && run == _rosterRun) {
+        setState(() => _rosterLoading = false);
+      }
+    }
+  }
+
+  Future<bool> _refreshAuthorized() async {
+    final run = ++_grantsRun;
+    try {
+      final detail = await widget.api.getTable(id: _localId(_base.id));
+      if (!_active(run)) return true;
+      if (detail.role != TableRole.owner) {
+        _base = detail;
+        _grants = null;
+        widget.onUpdated(detail);
+        return true;
+      }
+      _base = detail;
+      final page = await widget.api.listTableMembers(id: _localId(detail.id));
+      if (!_active(run)) return true;
+      setState(() {
+        _grants = page.items;
+        _grantsProblem = null;
+        _stale = false;
+        _failed = null;
+        _grantsLoading = false;
+      });
+      widget.onUpdated(detail);
+      return true;
+    } on StubeProblem catch (e) {
+      if (!_active(run)) return true;
+      if (_isDenied(e)) {
+        widget.onLost(e);
+        return false;
+      }
+      setState(() {
+        _grants = null;
+        _grantsProblem = null;
+        _stale = true;
+        _grantsLoading = false;
+        _failed = widget.copy.sharingNotRefreshed;
+      });
+      return false;
+    } on Object {
+      if (!_active(run)) return true;
+      setState(() {
+        _grants = null;
+        _grantsProblem = null;
+        _stale = true;
+        _grantsLoading = false;
+        _failed = widget.copy.sharingNotRefreshed;
+      });
+      return false;
+    }
+  }
+
+  Future<void> _reload() async {
+    if (_busy || !_alive()) return;
+    setState(() => _busy = true);
+    await _refreshAuthorized();
+    if (_alive()) setState(() => _busy = false);
+  }
+
+  Future<void> _mutate(String account, TableGrantRole? role) async {
+    if (_busy || !_alive()) return;
+    setState(() {
+      _busy = true;
+      _failed = null;
+    });
+    final id = _localId(_base.id);
+    final ifMatch = '"${_base.revision}"';
+    try {
+      final updated = role == null
+          ? await widget.api.revokeTable(
+              id: id,
+              account: account,
+              ifMatch: ifMatch,
+            )
+          : await widget.api.shareTable(
+              id: id,
+              account: account,
+              ifMatch: ifMatch,
+              body: TableGrant(role: role),
+            );
+      if (!_alive()) return;
+      setState(() {
+        _base = updated;
+        _picked = null;
+        _role = TableGrantRole.reader;
+      });
+      widget.onUpdated(updated);
+      final confirmed = await _refreshAuthorized();
+      if (confirmed && _alive()) widget.onClose();
+    } on StubeProblem catch (e) {
+      if (!_alive()) return;
+      if (_isDenied(e)) {
+        widget.onLost(e);
+        return;
+      }
+      if (e.status == 412) {
+        final ok = await _refreshAuthorized();
+        if (ok && _alive()) {
+          setState(() => _failed = widget.copy.sharingChanged);
+        }
+        return;
+      }
+      setState(() => _failed = _problemText(e));
+    } on Object {
+      if (!_alive()) return;
+      setState(() => _failed = widget.copy.sharingFailed);
+    } finally {
+      if (_alive()) setState(() => _busy = false);
+    }
+  }
+
+  String _labelOf(HouseholdMember member, List<HouseholdMember> roster) {
+    final duplicate = roster.any(
+      (other) =>
+          other.id != member.id && other.displayName == member.displayName,
+    );
+    return duplicate
+        ? '${member.displayName} (${member.username})'
+        : member.displayName;
+  }
+
+  String _nameOf(String account) {
+    final roster = _roster;
+    final member = roster?.where((one) => one.id == account).firstOrNull;
+    return member == null || roster == null
+        ? account
+        : _labelOf(member, roster);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final theme = Theme.of(context);
+    final copy = widget.copy;
+    final grants = _grants;
+    return AlertDialog(
+      scrollable: true,
+      title: Text(copy.shareTitle(_base.title)),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(copy.shareDescription, style: theme.textTheme.bodySmall),
+          SizedBox(height: tokens.space3),
+          if (_stale) ...[
+            Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.error(
+                message: _failed ?? copy.sharingNotRefreshed,
+              ),
+            ),
+            SizedBox(height: tokens.space2),
+            Wrap(
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: [
+                FilledButton(
+                  onPressed: _busy ? null : () => unawaited(_reload()),
+                  child: Text(copy.reload),
+                ),
+              ],
+            ),
+          ] else if (_grantsLoading && grants == null)
+            Center(child: StubeLoading(label: copy.loadingSharing))
+          else if (_grantsProblem != null && grants == null) ...[
+            Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.error(message: _grantsProblem!),
+            ),
+            SizedBox(height: tokens.space2),
+            Wrap(
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: [
+                TextButton(
+                  onPressed: _busy ? null : () => unawaited(_loadGrants()),
+                  child: Text(copy.tryAgain),
+                ),
+              ],
+            ),
+          ] else ...[
+            if ((grants ?? const <TableMember>[]).isEmpty)
+              Text(copy.onlyYouShare, style: theme.textTheme.bodyMedium)
+            else ...[
+              Text(copy.peopleWithAccess, style: theme.textTheme.labelLarge),
+              SizedBox(height: tokens.space1),
+              for (final grant in grants!) _grantRow(context, copy, grant),
+            ],
+            SizedBox(height: tokens.space3),
+            _rosterSection(context, copy, grants ?? const <TableMember>[]),
+            if (_failed != null) ...[
+              SizedBox(height: tokens.space3),
+              Semantics(
+                liveRegion: true,
+                child: StubeMessageBlock.error(message: _failed!),
+              ),
+            ],
+          ],
+        ],
+      ),
+      actions: [TextButton(onPressed: widget.onClose, child: Text(copy.close))],
+    );
+  }
+
+  Widget _grantRow(BuildContext context, _TablesCopy copy, TableMember grant) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final theme = Theme.of(context);
+    final name = _nameOf(grant.accountId);
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.space2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(name, style: theme.textTheme.bodyMedium),
+          SizedBox(height: tokens.space1),
+          Wrap(
+            spacing: tokens.space2,
+            runSpacing: tokens.space2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final role in TableGrantRole.values)
+                ChoiceChip(
+                  label: Text(copy.role(role.wire)),
+                  selected: grant.role == role,
+                  onSelected: _busy
+                      ? null
+                      : (_) {
+                          if (grant.role != role) {
+                            unawaited(_mutate(grant.accountId, role));
+                          }
+                        },
+                ),
+              IconButton(
+                tooltip: copy.removeAccess(name),
+                icon: const StubeIcon('close'),
+                onPressed: _busy
+                    ? null
+                    : () => unawaited(_mutate(grant.accountId, null)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _rosterSection(
+    BuildContext context,
+    _TablesCopy copy,
+    List<TableMember> grants,
+  ) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final theme = Theme.of(context);
+    final roster = _roster;
+    if (_rosterLoading && roster == null) {
+      return Center(child: StubeLoading(label: copy.loadingMembers));
+    }
+    if (_rosterProblem != null && roster == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.error(message: _rosterProblem!),
+          ),
+          SizedBox(height: tokens.space2),
+          TextButton(
+            onPressed: _busy ? null : () => unawaited(_loadRoster()),
+            child: Text(copy.reloadMembers),
+          ),
+        ],
+      );
+    }
+    if (roster == null) return const SizedBox.shrink();
+    final granted = {for (final grant in grants) grant.accountId};
+    final others = [
+      for (final member in roster)
+        if (member.id != widget.accountId) member,
+    ];
+    final candidates = [
+      for (final member in others)
+        if (!granted.contains(member.id)) member,
+    ];
+    if (candidates.isEmpty) {
+      return Text(
+        others.isEmpty ? copy.noOneElse : copy.everyoneHasAccess,
+        style: theme.textTheme.bodySmall,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(copy.shareWith, style: theme.textTheme.labelLarge),
+        SizedBox(height: tokens.space1),
+        Wrap(
+          spacing: tokens.space2,
+          runSpacing: tokens.space2,
+          children: [
+            for (final member in candidates)
+              ChoiceChip(
+                label: Text(_labelOf(member, roster)),
+                selected: _picked == member.id,
+                onSelected: _busy
+                    ? null
+                    : (_) => setState(() {
+                        _picked = _picked == member.id ? null : member.id;
+                      }),
+              ),
+          ],
+        ),
+        SizedBox(height: tokens.space2),
+        Wrap(
+          spacing: tokens.space2,
+          runSpacing: tokens.space2,
+          children: [
+            for (final role in TableGrantRole.values)
+              ChoiceChip(
+                label: Text(copy.role(role.wire)),
+                selected: _role == role,
+                onSelected: _busy ? null : (_) => setState(() => _role = role),
+              ),
+          ],
+        ),
+        SizedBox(height: tokens.space2),
+        Wrap(
+          spacing: tokens.space2,
+          runSpacing: tokens.space2,
+          children: [
+            FilledButton(
+              onPressed: _busy || _picked == null
+                  ? null
+                  : () => unawaited(_mutate(_picked!, _role)),
+              child: Text(copy.share),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}

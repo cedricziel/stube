@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
 import 'package:stube_api/stube_api.dart';
@@ -6,11 +7,16 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
 part 'tables_copy.dart';
+part 'tables_export.dart';
+part 'tables_share.dart';
 
 /// Household Tables in Hub: discovery, schema editing, the grid and row editing.
 class TablesModule implements host.NativeModule {
   /// Creates the native module.
-  const TablesModule();
+  const TablesModule({this.saveDialog});
+
+  /// Where an export is offered; absent when the host has no save dialog.
+  final host.SaveDialog? saveDialog;
 
   @override
   String get id => 'tables';
@@ -20,7 +26,7 @@ class TablesModule implements host.NativeModule {
 
   @override
   Widget build(BuildContext context, host.NativeModuleContext ctx) =>
-      _Tables(key: ObjectKey(ctx), ctx: ctx);
+      _Tables(key: ObjectKey(ctx), ctx: ctx, saveDialog: saveDialog);
 }
 
 enum _SchemaMode { renameTable, addField, renameField }
@@ -128,8 +134,9 @@ String _schemaDescription(_SchemaMode mode, _TablesCopy copy) => switch (mode) {
 };
 
 class _Tables extends StatefulWidget {
-  const _Tables({required this.ctx, super.key});
+  const _Tables({required this.ctx, this.saveDialog, super.key});
   final host.NativeModuleContext ctx;
+  final host.SaveDialog? saveDialog;
 
   @override
   State<_Tables> createState() => _TablesState();
@@ -158,6 +165,10 @@ class _TablesState extends State<_Tables> {
   StubeProblem? _problem;
   String? _notice;
   bool _creating = false;
+  bool _shareOpen = false;
+  bool _exportOpen = false;
+  Route<void>? _shareRoute;
+  Route<void>? _exportRoute;
 
   List<TableRow>? _rows;
   String? _nextCursor;
@@ -264,6 +275,7 @@ class _TablesState extends State<_Tables> {
     _tableRun++;
     _rowsRun++;
     _openRowRun++;
+    _closeDialogs();
     setState(() {
       _routeTableId = null;
       _table = null;
@@ -289,6 +301,8 @@ class _TablesState extends State<_Tables> {
       _sortFieldId = '';
       _sortDescending = false;
       _sort = null;
+      _shareOpen = false;
+      _exportOpen = false;
       _filterController.clear();
     });
   }
@@ -299,6 +313,7 @@ class _TablesState extends State<_Tables> {
     _tableRun++;
     _rowsRun++;
     _openRowRun++;
+    _closeDialogs();
     setState(() {
       _problem = problem;
       _tables = <HouseholdTable>[];
@@ -326,6 +341,8 @@ class _TablesState extends State<_Tables> {
       _sortFieldId = '';
       _sortDescending = false;
       _sort = null;
+      _shareOpen = false;
+      _exportOpen = false;
       _filterController.clear();
     });
   }
@@ -378,6 +395,7 @@ class _TablesState extends State<_Tables> {
     if (!refresh) {
       _rowsRun++;
       _openRowRun++;
+      _closeDialogs();
       setState(() {
         _routeTableId = localId;
         _problem = null;
@@ -403,6 +421,8 @@ class _TablesState extends State<_Tables> {
         _sortFieldId = '';
         _sortDescending = false;
         _sort = null;
+        _shareOpen = false;
+        _exportOpen = false;
         _filterController.clear();
       });
     } else {
@@ -415,11 +435,26 @@ class _TablesState extends State<_Tables> {
     try {
       final table = await _api.getTable(id: localId);
       if (!_alive() || run != _tableRun) return;
+      final previous = _table;
+      final owner = table.role == TableRole.owner;
+      final writer = table.role != TableRole.reader;
+      if (!owner) _closeShare();
       setState(() {
         _routeTableId = localId;
         _table = table;
         _problem = null;
         _loadingDetail = false;
+        if (!owner) {
+          _schemaMode = null;
+          _schemaField = null;
+          _shareOpen = false;
+        }
+        if (!writer) {
+          if (previous == null || previous.role != TableRole.reader) {
+            _editing = null;
+          }
+          _openingRowId = null;
+        }
         final list = _tables;
         if (list != null) {
           final next = [...list];
@@ -625,6 +660,7 @@ class _TablesState extends State<_Tables> {
 
   void _tableUpdated(HouseholdTable table) {
     if (!_alive()) return;
+    if (table.role != TableRole.owner) _closeShare();
     setState(() {
       _table = table;
       _schemaMode = null;
@@ -635,6 +671,16 @@ class _TablesState extends State<_Tables> {
 
   void _tableRefreshed(HouseholdTable table) {
     if (!_alive()) return;
+    if (table.role != TableRole.owner) {
+      _closeShare();
+      setState(() {
+        _table = table;
+        _schemaMode = null;
+        _schemaField = null;
+        _updateList(table);
+      });
+      return;
+    }
     setState(() {
       _table = table;
       _updateList(table);
@@ -672,8 +718,103 @@ class _TablesState extends State<_Tables> {
     _sort = null;
   }
 
+  void _openShare(HouseholdTable table) {
+    if (_shareOpen || !_alive() || _table?.id != table.id) return;
+    _shareOpen = true;
+    final navigator = Navigator.of(context);
+    late final DialogRoute<void> route;
+    route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _SharePanel(
+        api: _api,
+        client: widget.ctx.api,
+        copy: _copy,
+        table: table,
+        accountId: widget.ctx.session.accountId,
+        isCurrent: () =>
+            _alive() &&
+            _shareOpen &&
+            _routeTableId != null &&
+            _table?.id == table.id &&
+            _table?.role == TableRole.owner,
+        onUpdated: _tableRefreshed,
+        onLost: _lose,
+        onClose: _closeShare,
+      ),
+    );
+    _shareRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_shareRoute == route) {
+          _shareRoute = null;
+          _shareOpen = false;
+        }
+      }),
+    );
+  }
+
+  void _closeShare() {
+    if (!_shareOpen && _shareRoute == null) return;
+    _shareOpen = false;
+    final route = _shareRoute;
+    _shareRoute = null;
+    if (route != null && route.isActive) {
+      route.navigator?.removeRoute(route);
+    }
+  }
+
+  void _openExport(HouseholdTable table) {
+    if (_exportOpen || !_alive() || _table?.id != table.id) return;
+    _exportOpen = true;
+    final navigator = Navigator.of(context);
+    late final DialogRoute<void> route;
+    route = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ExportPanel(
+        api: _api,
+        copy: _copy,
+        table: table,
+        dialog: widget.saveDialog,
+        isCurrent: () =>
+            _alive() &&
+            _exportOpen &&
+            _routeTableId != null &&
+            _table?.id == table.id,
+        onLost: _lose,
+        onClose: _closeExport,
+      ),
+    );
+    _exportRoute = route;
+    unawaited(
+      navigator.push(route).whenComplete(() {
+        if (_exportRoute == route) {
+          _exportRoute = null;
+          _exportOpen = false;
+        }
+      }),
+    );
+  }
+
+  void _closeExport() {
+    if (!_exportOpen && _exportRoute == null) return;
+    _exportOpen = false;
+    final route = _exportRoute;
+    _exportRoute = null;
+    if (route != null && route.isActive) {
+      route.navigator?.removeRoute(route);
+    }
+  }
+
+  void _closeDialogs() {
+    _closeShare();
+    _closeExport();
+  }
+
   void _back() {
     if (!_alive()) return;
+    _closeDialogs();
     _closeTable();
     unawaited(_loadList(quiet: _tables != null));
   }
@@ -922,9 +1063,22 @@ class _TablesState extends State<_Tables> {
           child: Text(copy.refresh),
         ),
         if (editing == null && owner)
-          OutlinedButton(
-            onPressed: () => _openSchema(_SchemaMode.renameTable),
-            child: Text(copy.renameTable),
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
+              minimumSize: Size(tokens.space8, tokens.space10),
+            ),
+            onPressed: () => _openShare(table),
+            child: Text(copy.share),
+          ),
+        if (editing == null)
+          TextButton(
+            style: TextButton.styleFrom(
+              padding: EdgeInsets.symmetric(horizontal: tokens.space2),
+              minimumSize: Size(tokens.space8, tokens.space10),
+            ),
+            onPressed: () => _openExport(table),
+            child: Text(copy.export),
           ),
         if (editing == null && writer)
           FilledButton(
@@ -935,6 +1089,11 @@ class _TablesState extends State<_Tables> {
               _sortOpen = false;
             }),
             child: Text(copy.newRow),
+          ),
+        if (editing == null && owner)
+          OutlinedButton(
+            onPressed: () => _openSchema(_SchemaMode.renameTable),
+            child: Text(copy.renameTable),
           ),
       ],
     );
@@ -1453,7 +1612,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() => _failed = widget.copy.couldNotSave);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
   }
 
@@ -1622,7 +1781,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() => _failed = copy.couldNotSave);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
   }
 
@@ -1664,7 +1823,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() => _failed = widget.copy.couldNotReloadTable);
     } finally {
-      if (mounted) setState(() => _reloading = false);
+      if (mounted && widget.isCurrent()) setState(() => _reloading = false);
     }
   }
 
@@ -1796,7 +1955,7 @@ class _RowEditor extends StatefulWidget {
 class _RowEditorState extends State<_RowEditor> {
   late TableRow? _base = widget.row;
   final _controllers = <String, TextEditingController>{};
-  final _checks = <String, bool>{};
+  final _booleans = <String, bool?>{};
   bool _busy = false;
   bool _removing = false;
   bool _reloading = false;
@@ -1817,7 +1976,7 @@ class _RowEditorState extends State<_RowEditor> {
     for (final field in widget.table.fields) {
       if (field.kind == TableFieldKind.boolean) {
         final cell = row?.cells[field.id];
-        _checks[field.id] = cell is TableCellBoolean && cell.value;
+        _booleans[field.id] = cell is TableCellBoolean ? cell.value : null;
       } else {
         final cell = row?.cells[field.id];
         _controllers[field.id] = TextEditingController(
@@ -1841,8 +2000,8 @@ class _RowEditorState extends State<_RowEditor> {
     for (final field in widget.table.fields) {
       if (field.kind == TableFieldKind.boolean) {
         final old = base.cells[field.id];
-        final was = old is TableCellBoolean && old.value;
-        if ((_checks[field.id] ?? false) != was) return true;
+        final was = old is TableCellBoolean ? old.value : null;
+        if (_booleans[field.id] != was) return true;
       } else {
         final text = _editableText(field);
         if (text != _textOf(field, base)) return true;
@@ -1864,13 +2023,15 @@ class _RowEditorState extends State<_RowEditor> {
     return cell == null ? '' : _cellText(cell);
   }
 
-  TableCell _cellFor(TableField field) {
+  TableCell _textCellFor(TableField field) {
     final text = _editableText(field);
     return switch (field.kind) {
       TableFieldKind.decimal => TableCellDecimal(value: text),
       TableFieldKind.date => TableCellDate(value: text),
-      TableFieldKind.boolean => TableCellBoolean(value: false),
       TableFieldKind.text => TableCellText(value: text),
+      TableFieldKind.boolean => throw StateError(
+        'Boolean cells are chosen separately',
+      ),
     };
   }
 
@@ -1878,14 +2039,13 @@ class _RowEditorState extends State<_RowEditor> {
     final cells = <String, TableCell>{};
     for (final field in widget.table.fields) {
       if (field.kind == TableFieldKind.boolean) {
-        if (_checks[field.id] == true) {
-          cells[field.id] = TableCellBoolean(value: true);
-        }
+        final value = _booleans[field.id];
+        if (value != null) cells[field.id] = TableCellBoolean(value: value);
         continue;
       }
       final text = _editableText(field);
       if (text.isEmpty) continue;
-      cells[field.id] = _cellFor(field);
+      cells[field.id] = _textCellFor(field);
     }
     return cells;
   }
@@ -1897,16 +2057,16 @@ class _RowEditorState extends State<_RowEditor> {
     for (final field in widget.table.fields) {
       if (field.kind == TableFieldKind.boolean) {
         final old = base.cells[field.id];
-        final was = old is TableCellBoolean && old.value;
-        final now = _checks[field.id] ?? false;
+        final was = old is TableCellBoolean ? old.value : null;
+        final now = _booleans[field.id];
         if (now != was) {
-          cells[field.id] = TableCellBoolean(value: now);
+          cells[field.id] = now == null ? null : TableCellBoolean(value: now);
         }
         continue;
       }
       final text = _editableText(field);
       if (text == _textOf(field, base)) continue;
-      cells[field.id] = text.isEmpty ? null : _cellFor(field);
+      cells[field.id] = text.isEmpty ? null : _textCellFor(field);
     }
     return cells;
   }
@@ -1962,7 +2122,7 @@ class _RowEditorState extends State<_RowEditor> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() => _failed = copy.couldNotSave);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted && widget.isCurrent()) setState(() => _busy = false);
     }
   }
 
@@ -1985,7 +2145,7 @@ class _RowEditorState extends State<_RowEditor> {
         for (final field in widget.table.fields) {
           if (field.kind == TableFieldKind.boolean) {
             final cell = fresh.cells[field.id];
-            _checks[field.id] = cell is TableCellBoolean && cell.value;
+            _booleans[field.id] = cell is TableCellBoolean ? cell.value : null;
           } else {
             _controllers[field.id]?.text = _textOf(field, fresh);
           }
@@ -2006,7 +2166,7 @@ class _RowEditorState extends State<_RowEditor> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() => _failed = widget.copy.couldNotReloadRow);
     } finally {
-      if (mounted) setState(() => _reloading = false);
+      if (mounted && widget.isCurrent()) setState(() => _reloading = false);
     }
   }
 
@@ -2045,7 +2205,7 @@ class _RowEditorState extends State<_RowEditor> {
       if (!mounted || !widget.isCurrent()) return;
       setState(() => _failed = widget.copy.couldNotDelete);
     } finally {
-      if (mounted) setState(() => _removing = false);
+      if (mounted && widget.isCurrent()) setState(() => _removing = false);
     }
   }
 
@@ -2088,16 +2248,36 @@ class _RowEditorState extends State<_RowEditor> {
             else
               for (final field in widget.table.fields) ...[
                 if (field.kind == TableFieldKind.boolean)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    title: Text(field.name),
-                    value: _checks[field.id] ?? false,
-                    onChanged: enabled
-                        ? (value) => setState(() {
-                            _checks[field.id] = value ?? false;
-                          })
-                        : null,
+                  Padding(
+                    padding: EdgeInsets.only(bottom: tokens.space2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(field.name, style: theme.textTheme.labelLarge),
+                        SizedBox(height: tokens.space1),
+                        Wrap(
+                          spacing: tokens.space2,
+                          runSpacing: tokens.space2,
+                          children: [
+                            for (final (value, label) in [
+                              (null, copy.blank),
+                              (true, copy.yes),
+                              (false, copy.no),
+                            ])
+                              ChoiceChip(
+                                label: Text(label),
+                                selected: _booleans[field.id] == value,
+                                onSelected: enabled
+                                    ? (_) => setState(() {
+                                        _booleans[field.id] = value;
+                                        _refused = null;
+                                      })
+                                    : null,
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
                   )
                 else
                   Padding(
