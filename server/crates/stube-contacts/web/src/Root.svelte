@@ -778,7 +778,6 @@
   }
   .person {
     container: person / size;
-    block-size: calc(100% - var(--keyboard, 0px));
     overflow: auto;
   }
   .panes:not(.beside, .open) .person,
