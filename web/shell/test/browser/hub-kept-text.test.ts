@@ -63,8 +63,9 @@ afterEach(async () => {
   await Promise.all([anna, ben].map(forget));
 });
 
-// First, while no test has made the storage.
 it("hub_leaves_no_empty_storage_behind", async () => {
+  // Another test file in this browser may have made it.
+  await answer(indexedDB.deleteDatabase("stube-notes"));
   const names = async () =>
     (await indexedDB.databases()).map(({ name }) => name);
   expect(await names()).not.toContain("stube-notes");
