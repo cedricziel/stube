@@ -1,3 +1,4 @@
+import '../files_link.dart';
 import 'hub_texts.dart';
 
 /// Hub in English.
@@ -427,6 +428,104 @@ class EnglishHubTexts extends HubTexts {
   String get appsNotRefreshed => "Couldn't refresh your apps.";
   @override
   String get openOfflineFolder => 'Open offline folder';
+
+  @override
+  String get sharedTooLong =>
+      'The shared text is too long. Paste just the Files link.';
+  @override
+  String get link => 'Link';
+  @override
+  String get clearLink => 'Clear link';
+  @override
+  String get useLinkOnly => 'Use link only';
+  @override
+  String get opening => 'Opening…';
+  @override
+  String get reviewShortcut => 'Review shortcut';
+  @override
+  String get open => 'Open';
+  @override
+  String fileOrFolder({required bool folder}) =>
+      folder ? 'Files folder' : 'Files file';
+  @override
+  String get linkNotOpened => "Couldn't open that link. Try again.";
+  @override
+  String get linkNotInBrowser => "Couldn't open that link in the browser.";
+  @override
+  String get linkNotForHub =>
+      "That link isn't one Hub can open. Open it again from where you got it.";
+  @override
+  String get linkInOtherHousehold =>
+      'Open the link again in the current household.';
+  @override
+  String get appHasNoTab =>
+      'That app has no tab in Hub. Check Settings → Modules.';
+  @override
+  String get noMusicHere => 'Music is unavailable in this household.';
+  @override
+  String get pasteAppAddress =>
+      'Paste an app address from Settings → Modules on this server.';
+  @override
+  String get noFilesHere =>
+      "Hub can't open that link. Files isn't available here.";
+  @override
+  String linkIntro({
+    required String host,
+    required bool shared,
+    required bool files,
+    required bool photos,
+    required bool music,
+  }) {
+    final supported = switch ((files, photos)) {
+      (true, true) => 'an address from Modules, a Files link or a Photos link',
+      (true, false) => 'an address from Modules or a Files link',
+      (false, true) => 'an address from Modules or a Photos link',
+      (false, false) => 'an address from Modules',
+    };
+    final accepted = music ? '$supported or a Music track link' : supported;
+    return shared
+        ? 'Another app shared this. Check it is $accepted on $host, then open it.'
+        : 'Paste $accepted on $host.';
+  }
+
+  @override
+  String linkRefused(
+    FilesLinkRefusal refusal, {
+    required String host,
+    String? household,
+    bool pasted = true,
+  }) => switch (refusal) {
+    FilesLinkRefusal.empty =>
+      pasted
+          ? 'Paste an app address or Files link first.'
+          : "That link doesn't hold a web address Hub can open.",
+    FilesLinkRefusal.notALink =>
+      pasted
+          ? "That isn't a web link. Paste one whole link."
+          : "That link doesn't hold a web address Hub can open.",
+    FilesLinkRefusal.unsafe =>
+      "This link can't be opened: it carries a sign-in or isn't served the way "
+          '$host is. Copy it again from Files.',
+    FilesLinkRefusal.otherServer =>
+      'That link is for another server. Hub opens links to $host only.',
+    FilesLinkRefusal.notFiles =>
+      'Hub can’t open that link. Use a Files folder or file link.',
+    FilesLinkRefusal.notCanonical =>
+      "That isn't a Files folder or file link Hub can open. Copy it again from "
+          'the address bar in Files.',
+    FilesLinkRefusal.filesOff =>
+      "Files isn't turned on for ${household ?? 'this household'}.",
+    FilesLinkRefusal.filesUnsupported =>
+      "Files on this server can't open this link in Hub yet.",
+    FilesLinkRefusal.denied =>
+      "You don't have access to Files in ${household ?? 'this household'}. Ask a household admin.",
+    FilesLinkRefusal.notFound =>
+      "That folder or file isn't available in ${household ?? 'this household'}. It may have been "
+          'removed, not shared with you, or be in another household.',
+    FilesLinkRefusal.unavailable =>
+      "Couldn't check that link. Check your connection and try again.",
+    FilesLinkRefusal.signInAgain => 'Your sign-in ended. Sign in again.',
+  };
 }
 
 String _named(String greeting, String name) =>

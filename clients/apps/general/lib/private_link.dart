@@ -87,8 +87,3 @@ abstract final class PrivateLink {
     return bytes;
   }
 }
-
-/// What the person reads when a private-use link is not one Hub can open. It never repeats the
-/// link.
-const privateLinkRefusedMessage =
-    "That link isn't one Hub can open. Open it again from where you got it.";
