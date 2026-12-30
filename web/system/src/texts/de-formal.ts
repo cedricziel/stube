@@ -1,48 +1,9 @@
 import { de } from "./de.ts";
 import type { Texts } from "./index.ts";
 
-const server = de.problems.server;
-
 /** German with "Sie": only the texts that differ from `de.ts`. */
 export const deFormal: Texts = {
   ...de,
-  problems: {
-    ...de.problems,
-    server: server && {
-      ...server,
-      known: {
-        ...server.known,
-        unauthenticated: {
-          title: "Sie sind nicht mehr angemeldet",
-          detail: "Melden Sie sich an und versuchen Sie es noch einmal.",
-        },
-        "step-up-required": {
-          title: "Bestätigen Sie zuerst, dass Sie es sind",
-          detail:
-            "Melden Sie sich noch einmal an und versuchen Sie es dann erneut.",
-        },
-        "precondition-failed": {
-          title: "Das wurde inzwischen geändert",
-          detail:
-            "Jemand hat das inzwischen geändert. Sehen Sie es sich an und versuchen Sie es noch einmal.",
-        },
-        "rate-limited": {
-          title: "Zu oft versucht",
-          detail:
-            "Warten Sie einen Moment und versuchen Sie es dann noch einmal.",
-        },
-        "not-ready": {
-          title: "Stube startet noch",
-          detail: "Versuchen Sie es in einer Minute noch einmal.",
-        },
-        internal: {
-          title: "Auf dem Server ist etwas schiefgegangen",
-          detail:
-            "Auf dem Server ist etwas schiefgegangen. Versuchen Sie es später noch einmal.",
-        },
-      },
-    },
-  },
   settings: {
     ...de.settings,
     groups: { ...de.settings.groups, you: "Sie" },

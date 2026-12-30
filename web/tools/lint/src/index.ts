@@ -17,7 +17,28 @@ const TRANSLATED = [
   "web/system/src/settings",
   "web/system/src/settings/security",
   "web/system/src/admin",
+  "server/crates/stube-calendar/web/src",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
+/** The files of a module UI that is being translated; it moves to the list above once all are. */
+const TRANSLATED_FILES = [
+  "Lazy.svelte",
+  "download.ts",
+  "selection.ts",
+  "timeline.ts",
+  "bulk.ts",
+  "download.ts",
+  "item-actions.ts",
+  "timeline.ts",
+  "PhotoTile.svelte",
+  "DownloadButton.svelte",
+  "SelectionBar.svelte",
+  "Root.svelte",
+  "MorePhotos.svelte",
+  "NewCount.svelte",
+  "PhotosNav.svelte",
+  "PhotosSidebar.svelte",
+  "empty-state.ts",
+].map((file) => `server/crates/stube-photos/web/src/${file}`);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
  * apps use, which is translated with the first of them.
@@ -67,7 +88,7 @@ const styles: Linter.Config[] = [
     rules: { "stube/no-literal-colour": "error" },
   },
   {
-    files: TRANSLATED,
+    files: [...TRANSLATED, ...TRANSLATED_FILES],
     ignores: UNTRANSLATED,
     plugins: { stube: plugin },
     rules: { "stube/no-literal-text": "error" },

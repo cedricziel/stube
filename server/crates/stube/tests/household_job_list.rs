@@ -253,6 +253,15 @@ async fn saved_entries_are_not_in_the_household_job_list() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_household_job_list_shows_work_that_people_asked_for() {
     let f = fixture().await;
+    // The server gives waiting jobs to the queue of their kind. Those of this test stay where
+    // nobody runs them.
+    f.admin_sql(&[
+        "CREATE FUNCTION core.test_stay() RETURNS trigger LANGUAGE plpgsql \
+         AS $$ BEGIN RETURN NULL; END $$",
+        "CREATE TRIGGER test_stay BEFORE UPDATE OF queue ON core.jobs FOR EACH ROW \
+         WHEN (OLD.queue = 'nobody') EXECUTE FUNCTION core.test_stay()",
+    ])
+    .await;
     let manager = manager(&f);
     let admin = f.instance_admin_token(Duration::ZERO);
     let hidden = [

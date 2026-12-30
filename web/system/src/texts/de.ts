@@ -14,39 +14,6 @@ export const de: Texts = {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,
     unreachable: "Stube ist nicht erreichbar",
     unknown: "Etwas ist schiefgegangen",
-    server: {
-      known: {
-        unauthenticated: {
-          title: "Du bist nicht mehr angemeldet",
-          detail: "Melde dich an und versuche es noch einmal.",
-        },
-        "step-up-required": {
-          title: "Bestätige zuerst, dass du es bist",
-          detail: "Melde dich noch einmal an und versuche es dann erneut.",
-        },
-        "precondition-failed": {
-          title: "Das wurde inzwischen geändert",
-          detail:
-            "Jemand hat das inzwischen geändert. Sieh es dir an und versuche es noch einmal.",
-        },
-        "rate-limited": {
-          title: "Zu oft versucht",
-          detail: "Warte einen Moment und versuche es dann noch einmal.",
-        },
-        "not-ready": {
-          title: "Stube startet noch",
-          detail: "Versuche es in einer Minute noch einmal.",
-        },
-        internal: {
-          title: "Auf dem Server ist etwas schiefgegangen",
-          detail:
-            "Auf dem Server ist etwas schiefgegangen. Versuche es später noch einmal.",
-        },
-        validation: { title: "Etwas stimmt hier noch nicht" },
-      },
-      failed: (words) => `Das ging nicht: „${words}“`,
-      says: (words) => `Der Server meldet: „${words}“`,
-    },
   },
   settings: {
     label: "Einstellungen",

@@ -44,12 +44,10 @@ export const count = ({ events }: Calendar, locale: string) =>
   texts().events(events, events.toLocaleString(locale));
 /** The people who see a calendar that its owner shares with chosen ones. */
 export function people({ people, named = [] }: Calendar) {
-  if (!people) return "You and other people";
+  const t = texts().audience;
+  if (!people) return t.unknown;
   const shown = named.slice(0, 3);
-  const rest = people.length - shown.length;
-  const others = `${String(rest)} other ${rest === 1 ? "person" : "people"}`;
-  const all = ["You", ...shown, ...(rest ? [others] : [])];
-  return `${all.slice(0, -1).join(", ")} and ${all.at(-1) ?? ""}`;
+  return t.people(shown, people.length - shown.length);
 }
 /** Someone else added it and is still its owner. */
 export const ofOther = ({ owner, mine }: Calendar) =>
@@ -74,27 +72,22 @@ export function withPeople(
   };
 }
 /** Who sees `what` there. */
-export function audience(place: Calendar | undefined, what: string) {
+export function audience(
+  place: Calendar | undefined,
+  what: "event" | "events",
+) {
+  const t = texts().audience;
   const more =
-    place && ofOther(place) && place.can_change
-      ? ` ${place.whose ?? "Its owner"} can share this calendar with more people.`
-      : "";
-  if (place?.seen_by === "you")
-    return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;
-  if (place?.seen_by === "people")
-    return `${people(place)} can see ${what}.${more}`;
+    place && ofOther(place) && place.can_change ? t.more(place.whose) : "";
+  if (place?.seen_by === "you") return t.you(what);
+  if (place?.seen_by === "people") return t.chosen(people(place), what) + more;
   // Everyone who sees Household can change it too.
-  const change = place?.kind === "added" ? "" : " and change";
-  return `Everyone in your household except guests can see${change} ${what}.${more}`;
+  return t.household(what, place?.kind !== "added") + more;
 }
 
 /** For whom else a change there counts. */
 export const alsoFor = (place: Calendar | undefined) =>
-  place?.seen_by === "you"
-    ? ""
-    : place?.seen_by === "people"
-      ? ", for everyone who sees this calendar"
-      : ", for everyone in the household";
+  texts().audience.alsoFor[place?.seen_by ?? "household"];
 
 /** The custom properties with the colour of a calendar. Grey for one that is not known. */
 export const colours = (place: Calendar | undefined) => {

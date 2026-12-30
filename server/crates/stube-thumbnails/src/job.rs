@@ -41,6 +41,12 @@ const PDF_START: usize = 1024;
 /// the list of where everything is can lie in the last.
 const VIDEO_HEAD: u64 = 32 << 20;
 const VIDEO_TAIL: u64 = 16 << 20;
+/// The code of a file that was read and could not be made into a preview.
+const DECODE_FAILED: &str = "decode-failed";
+/// The code of a file whose content is lost, so that another try cannot help.
+const SOURCE_LOST: &str = "source-lost";
+/// The code of a file that cannot be read now, for example because storage is away.
+const SOURCE_UNAVAILABLE: &str = "source-unavailable";
 /// How often a preview is tried before the failure is taken to be the server's.
 const ATTEMPTS: u32 = 3;
 /// The wait between tries, short enough for a screen that is still asking.
@@ -158,6 +164,14 @@ fn retry(code: &'static str) -> JobOutcome {
     }
 }
 
+/// The code of a file that could not be opened.
+fn unread(error: &BlobError) -> &'static str {
+    match error {
+        BlobError::Corrupted => SOURCE_LOST,
+        _ => SOURCE_UNAVAILABLE,
+    }
+}
+
 fn is_pdf(head: &[u8]) -> bool {
     head[..head.len().min(PDF_START)]
         .windows(5)
@@ -234,8 +248,10 @@ pub(crate) struct Renderer {
 
 impl Renderer {
     /// Makes the preview of row `id`, unless it is no longer wanted. A failure on the
-    /// `last` attempt is remembered for a day. Nothing is run or remembered on a full disk,
-    /// nor for a `guest` when the file is not for guests: a member shares the row.
+    /// `last` attempt is remembered for a day, and a lost file at once. Storage or a
+    /// database that is away is not remembered: the next look asks again. Nothing is run
+    /// or remembered on a full disk, nor for a `guest` when the file is not for guests: a
+    /// member shares the row.
     pub(crate) async fn render(
         &self,
         scope: &TxScope,
@@ -265,8 +281,13 @@ impl Renderer {
         };
         match kept {
             Err(_) if !self.has_room() => self.remove(scope, id).await,
+            Err(SOURCE_LOST) => self.fail(scope, id, SOURCE_LOST, true).await,
             Err(failed) if last => {
-                self.fail(scope, id, failed, true).await?;
+                if matches!(failed, SOURCE_UNAVAILABLE | "database" | "storage") {
+                    self.remove(scope, id).await?;
+                } else {
+                    self.fail(scope, id, failed, true).await?;
+                }
                 Err(failed)
             }
             kept => kept,
@@ -356,13 +377,13 @@ impl Renderer {
             .store
             .read(scope, hash, ByteRange::Full)
             .await
-            .map_err(|_| "source-unavailable")?;
+            .map_err(|error| unread(&error))?;
         let length = read.meta.size;
         // Fused: a picture shorter than the header is read again for the rest.
         let mut body: ByteStream = Box::pin(read.body.fuse());
         let mut head = Vec::new();
         while head.len() < HEADER {
-            let Some(chunk) = body.try_next().await.map_err(|_| "source-unavailable")? else {
+            let Some(chunk) = body.try_next().await.map_err(|_| SOURCE_UNAVAILABLE)? else {
                 break;
             };
             head.extend_from_slice(&chunk);
@@ -406,17 +427,17 @@ impl Renderer {
             .await
             .map_err(|failure| {
                 tracing::warn!(?failure, "making a preview failed");
-                "decode-failed"
+                DECODE_FAILED
             })?;
         let bytes = directory
             .read_regular_file(OUTPUT, output_limit(asked))
             .await
-            .map_err(|_| "decode-failed")?;
+            .map_err(|_| DECODE_FAILED)?;
         // Whatever the installed libvips keeps of the picture's metadata, none is stored.
-        let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or("decode-failed")?;
+        let bytes = stube_image_size::webp::without_metadata(&bytes).ok_or(DECODE_FAILED)?;
         let (width, height) = stube_image_size::size(&bytes)
             .filter(|(width, height)| *width.max(height) <= u32::from(asked.pixels()))
-            .ok_or("decode-failed")?;
+            .ok_or(DECODE_FAILED)?;
         Ok(Some((bytes, width, height)))
     }
 
@@ -435,7 +456,7 @@ impl Renderer {
                 .read(scope, hash, ByteRange::Bounded { first, last })
                 .await
                 .map(|read| read.body)
-                .map_err(|_| "source-unavailable")
+                .map_err(|error| unread(&error))
         };
         let beginning = part(0, VIDEO_HEAD - 1).await?;
         let input = self.copy(work, &[], beginning).await?;
@@ -450,7 +471,7 @@ impl Renderer {
                 .await
                 .map_err(|_| "scratch")?;
             let mut end = part(start, length - 1).await?;
-            while let Some(chunk) = end.try_next().await.map_err(|_| "source-unavailable")? {
+            while let Some(chunk) = end.try_next().await.map_err(|_| SOURCE_UNAVAILABLE)? {
                 file.write_all(&chunk).await.map_err(|_| "scratch")?;
             }
             file.flush().await.map_err(|_| "scratch")?;
@@ -486,18 +507,18 @@ impl Renderer {
         }
         .map_err(|failure| {
             tracing::warn!(?failure, "drawing a PDF or a video failed");
-            "decode-failed"
+            DECODE_FAILED
         })?;
         let page = directory
             .read_regular_file(PAGE, PAGE_LIMIT)
             .await
-            .map_err(|_| "decode-failed")?;
+            .map_err(|_| DECODE_FAILED)?;
         // The program read a stranger's file, so what it wrote is checked before `vips` reads it.
         let expected = page.starts_with(b"\x89PNG\r\n\x1a\n")
             && stube_image_size::size(&page)
                 .is_some_and(|(width, height)| width.max(height) <= PAGE_SIDE);
         if !expected {
-            return Err("decode-failed");
+            return Err(DECODE_FAILED);
         }
         let picture = root.join(PAGE);
         tokio::fs::write(&picture, page)
@@ -515,7 +536,7 @@ impl Renderer {
         let name = format!("{work}/input");
         let mut file = self.scratch.create(&name).await.map_err(|_| "scratch")?;
         file.write_all(head).await.map_err(|_| "scratch")?;
-        while let Some(chunk) = rest.try_next().await.map_err(|_| "source-unavailable")? {
+        while let Some(chunk) = rest.try_next().await.map_err(|_| SOURCE_UNAVAILABLE)? {
             file.write_all(&chunk).await.map_err(|_| "scratch")?;
         }
         file.flush().await.map_err(|_| "scratch")?;
@@ -569,8 +590,8 @@ impl Renderer {
         .bind(tx.household())
         .bind(id)
         .bind(meta.hash.as_bytes().as_slice())
-        .bind(i32::try_from(width).map_err(|_| "decode-failed")?)
-        .bind(i32::try_from(height).map_err(|_| "decode-failed")?)
+        .bind(i32::try_from(width).map_err(|_| DECODE_FAILED)?)
+        .bind(i32::try_from(height).map_err(|_| DECODE_FAILED)?)
         .execute(tx.conn())
         .await
         .map_err(|_| "database")?;

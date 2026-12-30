@@ -279,6 +279,20 @@ A full-body read SHALL verify the BLAKE3 hash while streaming and SHALL NOT comp
 - **WHEN** blob B's object was altered on disk since the last scrub and an authorized client downloads B in full
 - **THEN** the client receives an incomplete response that ends in a transport error, B is marked corrupt, and the next request returns 500 with problem type `urn:stube:problem:blobs:blob-corrupted`
 
+### Requirement: Storage that is away is not a damaged file
+
+A read whose object is missing SHALL answer `blob-corrupted` only if the storage carries this server's marker. Without the marker it SHALL fail with a temporary error (500), and no blob SHALL be marked corrupt because its object is missing. The marker SHALL be looked up only when an object is missing, never on a normal read.
+
+#### Scenario: Disk not mounted
+
+- **WHEN** a member opens a file while the disk is not mounted
+- **THEN** the answer is a temporary error, the blob stays `present`, and the file opens again once the disk is back
+
+#### Scenario: One lost object
+
+- **WHEN** the marker is there and the object of one blob is missing
+- **THEN** reads of that blob answer `blob-corrupted` and other blobs are read as before
+
 ### Requirement: Streaming with bounded memory
 
 The system SHALL stream blob reads and upload bodies, holding at most 1 MiB of body data in memory per request, and SHALL stop reading from the backend or the client while the other side is not consuming (backpressure).

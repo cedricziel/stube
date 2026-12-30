@@ -60,7 +60,10 @@ export { focusedElement } from "./focus.ts";
 export { itemMenu, type ItemMenuOptions, type Point } from "./item-menu.ts";
 export { presentProblem, type ProblemPresentation } from "./problem.ts";
 export { tooOldToRepeat, unanswered } from "./retry.ts";
+export { catalogue } from "./texts/catalogue.ts";
 export { loadUiTexts, provideUiTexts, type UiTexts } from "./texts/index.ts";
+export { inPageLanguage } from "./texts/problems.ts";
+export { translateWindow } from "./texts/window.ts";
 export { swatches } from "./types.ts";
 export { aboveKeyboard, formAboveKeyboard } from "./keyboard.ts";
 export type {

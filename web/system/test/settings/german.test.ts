@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadTexts, texts } from "../../src/texts/index.ts";
 import { axeViolations } from "../axe.ts";
-import { sayingDu } from "../german.ts";
+import { sayingDu } from "../../../packages/ui/test/german.ts";
 import { json, openSettings, problem } from "./fixtures.ts";
 
 let handle: MountHandle | undefined;

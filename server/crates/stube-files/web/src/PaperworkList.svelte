@@ -2,6 +2,7 @@
   import type { ModuleContext, ProblemError } from "@stube/sdk";
   import {
     Button,
+    Checkbox,
     EmptyState,
     IconButton,
     ProblemView,
@@ -12,10 +13,11 @@
     type TableSort,
     TextField,
   } from "@stube/ui";
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { type Space, toProblem } from "./api.ts";
+  import DescribeLetters from "./DescribeLetters.svelte";
   import type { Formats } from "./format.ts";
-  import { onNoted, showAmount, showDay } from "./paperwork.ts";
+  import { type Paperwork, onNoted, showAmount, showDay } from "./paperwork.ts";
   import {
     BEST,
     type Column,
@@ -23,11 +25,12 @@
     type PaperworkFile,
     type Order,
     PaperworkPages,
+    choicesOf,
     filterOf,
+    isBare,
     paperworkPath,
     sorted,
     tableOf,
-    yearsOf,
   } from "./paperwork-list.ts";
   import { saveBlob } from "./save.ts";
   import { TYPING_DELAY } from "./search.ts";
@@ -66,7 +69,7 @@
   /** Hub saves only files that Stube has, by their ID, and no table that a page made. */
   const inBrowser = untrack(() => ctx.objects.save === undefined);
 
-  let years = $state.raw<readonly string[]>([]);
+  let choices = $state.raw<Awaited<ReturnType<typeof choicesOf>>>({ years: [], bare: false });
   let pages = $state.raw<PaperworkPages>();
   /** What `pages` held when it last changed. */
   let shown = $state.raw<Pick<PaperworkPages, "rows" | "more" | "cut" | "whole">>();
@@ -80,9 +83,12 @@
   /** Bumped to read the same filter again. */
   let attempt = $state(0);
 
+  /** The letter that **Add details** was selected on. */
+  let describing = $state.raw<PaperworkFile>();
   onDestroy(
     onNoted(() => {
-      attempt += 1;
+      // Reading again would lose the person's place in the list.
+      if (!describing) attempt += 1;
     }),
   );
   $effect(() => {
@@ -92,13 +98,14 @@
 
   const year = $derived(filter.year);
   const asked = $derived(filter.words);
+  const bare = $derived(filter.bare);
   let last = untrack(() => filter.words);
   $effect(() => {
     if (attempt < 0) return;
     const run = new AbortController();
     const typed = asked !== last;
     last = asked;
-    const next = new PaperworkPages(ctx.api, { year, words: asked }, AbortSignal.any([signal, run.signal]));
+    const next = new PaperworkPages(ctx.api, { year, words: asked, bare }, AbortSignal.any([signal, run.signal]));
     loading = true;
     const timer = setTimeout(() => void first(next, run.signal), typed ? TYPING_DELAY : 0);
     return () => {
@@ -108,9 +115,9 @@
   });
   $effect(() => {
     if (attempt < 0) return;
-    yearsOf(ctx.api, signal).then(
+    choicesOf(ctx.api, signal).then(
       (all) => {
-        years = all;
+        choices = all;
       },
       (error: unknown) => {
         if (!signal.aborted) console.error(error);
@@ -128,7 +135,7 @@
       await next.first();
       if (run.aborted) return;
       // Another filter starts in its own order; the same one keeps what the person chose.
-      if (next.filter.year !== pages?.filter.year || next.filter.words !== pages.filter.words)
+      if (next.filter.year !== pages?.filter.year || next.filter.words !== pages.filter.words || next.filter.bare !== pages.filter.bare)
         order =
           next.whole && next.filter.year && !next.filter.words
             ? { column: "date", direction: "descending" }
@@ -145,7 +152,14 @@
     loading = false;
   }
 
-  async function more(): Promise<void> {
+  /** The next page while it is read: the table and the form may both ask for it. */
+  let reading: Promise<void> | undefined;
+  function more(): Promise<void> {
+    return (reading ??= readMore().finally(() => {
+      reading = undefined;
+    }));
+  }
+  async function readMore(): Promise<void> {
     const from = pages;
     if (!from || loading) return;
     loading = true;
@@ -167,15 +181,21 @@
     attempt += 1;
   }
 
-  const rows = $derived(
+  const listed = $derived(
     order && shown ? sorted(shown.rows, order, formats.collator) : (shown?.rows ?? []),
   );
+  /** What got details here leaves the filter at once. */
+  const rows = $derived(bare ? listed.filter(isBare) : listed);
   /** Whether the rows are those of the filter, not of the one before it. */
-  const current = $derived(pages?.filter.year === year && pages.filter.words === asked);
+  const current = $derived(pages?.filter.year === year && pages.filter.words === asked && pages.filter.bare === bare);
   const filtered = $derived(year !== "" || asked.trim() !== "");
+  /** Search learns of a year that was just saved a moment later. */
+  const datesHere = $derived(
+    listed.flatMap(({ paperwork: { document_date: day } }) => (day ? [day.slice(0, 4)] : [])),
+  );
   const options = $derived([
     { value: "", label: "All years" },
-    ...[...new Set([...(year ? [year] : []), ...years])]
+    ...[...new Set([...(year ? [year] : []), ...choices.years, ...datesHere])]
       .sort((a, b) => b.localeCompare(a))
       .map((value) => ({ value, label: value })),
   ]);
@@ -199,6 +219,44 @@
       ] satisfies TableColumn<PaperworkFile>[]
     ).map((column) => ({ ...column, sortable: shown?.whole === true })),
   );
+
+  /** The next letter without details below the one with `id`, from pages not shown yet as well. */
+  async function letterAfter(id: string): Promise<PaperworkFile | undefined> {
+    for (;;) {
+      const at = listed.findIndex((row) => row.id === id);
+      const next = listed.slice(at + 1).find(isBare);
+      if (next || !shown?.more) return next;
+      // Another filter is being read, for example after Back.
+      if (loading && !reading) throw new Error("The list changed");
+      await more();
+      if (moreFailed) throw new Error("The rest of the list could not be read");
+    }
+  }
+  let list: HTMLElement | undefined = $state();
+  /** The button that opened the form may have left the list with its letter. */
+  async function described(id: string): Promise<void> {
+    describing = undefined;
+    // Search learns of it a moment later.
+    if (!asked && !year && !shown?.more && !listed.some(isBare)) choices = { ...choices, bare: false };
+    await tick();
+    const at = listed.findIndex((row) => row.id === id);
+    let next = listed.slice(at).find(isBare);
+    if (!next && shown?.more) {
+      list?.focus();
+      next = await letterAfter(id).catch(() => undefined);
+      await tick();
+      // The person went on meanwhile.
+      if (document.activeElement !== list) return;
+    }
+    next ??= listed.find(isBare);
+    const button = next && list?.querySelector<HTMLElement>(`[data-letter="${next.id}"]`);
+    (button ?? list?.querySelector<HTMLElement>("[data-done]") ?? list)?.focus();
+  }
+  function onsaved(id: string, values: Paperwork): void {
+    if (!pages) return;
+    pages.note(id, values);
+    take(pages);
+  }
 
   async function download(): Promise<void> {
     if (saving) return;
@@ -232,16 +290,28 @@
   }
 </script>
 
-<div class="paperwork">
+<div class="paperwork" role="group" aria-label="Paperwork" tabindex="-1" bind:this={list}>
   <div class="filter">
     <Select
       label="Year"
       {options}
       value={year}
       onchange={(value: string) => {
-        onfilter({ year: value, words: asked });
+        onfilter({ year: value, words: asked, bare: false });
       }}
     />
+    {#if choices.bare || bare}
+      <div class="bare">
+        <Checkbox
+          label="Without details"
+          checked={bare}
+          onchange={(on: boolean) => {
+            // A letter without a date belongs to no year.
+            onfilter({ year: on ? "" : year, words: asked, bare: on });
+          }}
+        />
+      </div>
+    {/if}
     <div class="words">
       <TextField
         label="Search paperwork"
@@ -251,7 +321,7 @@
         bind:value={words}
         oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
           sent = event.currentTarget.value;
-          onfilter({ year, words: sent });
+          onfilter({ year, words: sent, bare });
         }}
       />
     </div>
@@ -279,8 +349,12 @@
     {/if}
   {:else if !shown}
     <div class="center"><Spinner label="Loading" /></div>
-  {:else if rows.length === 0 && !loading}
-    {#if filtered}
+  {:else if rows.length === 0 && !loading && !shown.more}
+    {#if bare && !asked.trim()}
+      <div data-done tabindex="-1">
+        <EmptyState icon="check" title="All done" description="Every letter has a sender, a date or an amount." />
+      </div>
+    {:else if filtered || bare}
       <EmptyState icon="search" title="Nothing found" description="Try another year or other words." />
     {:else}
       <EmptyState
@@ -301,7 +375,7 @@
       {loading}
       hasMore={shown.more && !moreFailed}
       onLoadMore={() => void more()}
-      actionHeader="Folder"
+      actionHeader={rows.some(isBare) ? "Actions" : "Folder"}
     >
       {#snippet cell(column: TableColumn<PaperworkFile>, row: PaperworkFile)}
         {#if column.id === "name"}
@@ -320,13 +394,27 @@
         {/if}
       {/snippet}
       {#snippet actions(row: PaperworkFile)}
-        <IconButton
-          label="Show {row.name} in its folder"
-          icon="folder"
-          onclick={() => {
-            onfolder(row);
-          }}
-        />
+        <span class="actions">
+          <IconButton
+            label="Show {row.name} in its folder"
+            icon="folder"
+            onclick={() => {
+              onfolder(row);
+            }}
+          />
+          {#if isBare(row)}
+            <Button
+              size="sm"
+              aria-label="Add details to {row.name}"
+              data-letter={row.id}
+              onclick={() => {
+                describing = row;
+              }}
+            >
+              Add details
+            </Button>
+          {/if}
+        </span>
       {/snippet}
     </Table>
     {#if moreFailed}
@@ -337,6 +425,15 @@
     {/if}
   {/if}
 </div>
+{#if describing}
+  <DescribeLetters
+    {ctx}
+    first={describing}
+    {letterAfter}
+    {onsaved}
+    onclose={(id: string) => void described(id)}
+  />
+{/if}
 
 <style>
   .paperwork {
@@ -344,11 +441,20 @@
     overflow-y: auto;
     padding: var(--space-3);
   }
+  .paperwork:focus,
+  [data-done]:focus {
+    outline: none;
+  }
   .filter {
     display: flex;
     flex-wrap: wrap;
     align-items: end;
     gap: var(--space-3);
+  }
+  .bare {
+    display: grid;
+    align-items: center;
+    min-block-size: var(--space-10);
   }
   .words {
     flex: 1;
@@ -369,6 +475,12 @@
   .name {
     display: block;
     margin-inline-start: calc(-1 * var(--space-4));
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+    white-space: nowrap;
   }
   .center {
     display: grid;
