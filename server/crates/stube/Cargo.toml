@@ -103,6 +103,7 @@ opentelemetry_sdk = { workspace = true, default-features = false, features = ["t
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity = { workspace = true, features = ["testing"] }
 stube-image-size.workspace = true
+stube-ml-proto = { workspace = true, features = ["testing"] }
 stube-testkit = { workspace = true }
 tempfile = { workspace = true }
 time = { workspace = true }

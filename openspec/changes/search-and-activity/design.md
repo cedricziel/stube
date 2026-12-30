@@ -285,7 +285,7 @@ A query runs in one `HouseholdTx` minted from the principal (R21). The set of so
 
 - **Pre-filter:** `list_objects(tx, p, source.permission, type, cursor, 1000)` runs over `T`, paging until done or until the total exceeds `[search] prefilter_limit` (20,000). The visible IDs go into every candidate query as `object_id = ANY($ids)`. Ranks, windows, facets and browse order are then exact (`facets_exact: true`). Cost is O(A) listing plus index scans over A ≤ 20,000 IDs.
 - **Post-filter** (A > `prefilter_limit`):
-  - Each candidate list is fetched unfiltered (RLS still applies) up to `[search] scan_window` (500) rows.
+  - Each candidate list is fetched unfiltered (RLS still applies) up to `[search] scan_window` (500) rows. The semantic list looks at `semantic_scan_max` (3,000) and waits `semantic_floor_ms`, see photo-intelligence D20.
   - **All** fetched candidates are checked with `check_batch` in batches of up to 1000. The check count therefore depends only on the number of matches, never on how many pass.
   - Ranks are assigned to the visible survivors only.
   - The response is padded to `[search] post_filter_floor_ms` (250 ms), so check time does not reveal the match count.
@@ -386,8 +386,10 @@ Core types used: `validation` 400, `unauthenticated` 401, `forbidden` 403, `hous
 | ------------------------- | ------- | ---------------------------------------------------------------- |
 | `prefilter_limit`         | 20000   | 0–100,000                                                        |
 | `scan_window`             | 500     | 100–2,000                                                        |
+| `semantic_scan_max`       | 3000    | 2,000–20,000                                                     |
 | `check_budget`            | 2000    | 100–10,000                                                       |
 | `post_filter_floor_ms`    | 250     | 0–2,000                                                          |
+| `semantic_floor_ms`       | 1000    | 0–5,000                                                          |
 | `exact_scan_max`          | 50000   | ≥ 0                                                              |
 | `tombstone_days`          | 7       | ≥ 1                                                              |
 | `activity_retention_days` | 365     | ≥ 30, else startup fails naming `search.activity_retention_days` |

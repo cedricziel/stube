@@ -225,50 +225,57 @@ class SearchRig {
     ThemeData? theme,
     double textScale = 1,
     bool use24Hour = false,
-  }) => MaterialApp(
-    theme: theme ?? StubeTheme.light(),
-    builder: (context, child) => MediaQuery(
-      data: MediaQuery.of(context).copyWith(
-        textScaler: TextScaler.linear(textScale),
-        alwaysUse24HourFormat: use24Hour,
+    StubeLanguage language = StubeLanguage.english,
+  }) => StubeLanguageScope(
+    language: language,
+    chosen: language,
+    child: MaterialApp(
+      theme: theme ?? StubeTheme.light(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(
+          textScaler: TextScaler.linear(textScale),
+          alwaysUse24HourFormat: use24Hour,
+        ),
+        child: child!,
       ),
-      child: child!,
-    ),
-    home: PhotosSearchScreen(
-      accountKey: session.record.accountId,
-      session: session,
-      createVideoClient: ({required session, required isCurrent}) =>
-          OwnerAlbumContentsClient(
+      home: StubeTranslated(
+        child: PhotosSearchScreen(
+          accountKey: session.record.accountId,
+          session: session,
+          createVideoClient: ({required session, required isCurrent}) =>
+              OwnerAlbumContentsClient(
+                session: session,
+                httpClient: client,
+                isCurrent: isCurrent,
+                onAuthenticationFailure: (_) async {},
+                endSessionOnAuthenticationFailure: false,
+              ),
+          identity: identity,
+          snapshot: () => snapshot,
+          snapshots: snapshots.stream,
+          foregroundStarted: foregroundStart.stream,
+          foregroundConfirmed: foreground.stream,
+          gate: gate,
+          albums: albums ? albumsHost() : null,
+          now: now,
+          createClient: (generation) => PhotosSearchClient(
             session: session,
             httpClient: client,
-            isCurrent: isCurrent,
-            onAuthenticationFailure: (_) async {},
-            endSessionOnAuthenticationFailure: false,
+            isCurrent: () => current,
+            searchGeneration: () {
+              generationSeen = generation();
+              return generationSeen!;
+            },
+            snapshot: () => snapshot,
           ),
-      identity: identity,
-      snapshot: () => snapshot,
-      snapshots: snapshots.stream,
-      foregroundStarted: foregroundStart.stream,
-      foregroundConfirmed: foreground.stream,
-      gate: gate,
-      albums: albums ? albumsHost() : null,
-      now: now,
-      createClient: (generation) => PhotosSearchClient(
-        session: session,
-        httpClient: client,
-        isCurrent: () => current,
-        searchGeneration: () {
-          generationSeen = generation();
-          return generationSeen!;
-        },
-        snapshot: () => snapshot,
+          onRetryAvailability:
+              onRetryAvailability ??
+              () async {
+                retries++;
+              },
+          onReauthenticate: onReauthenticate ?? () => reauthentications++,
+        ),
       ),
-      onRetryAvailability:
-          onRetryAvailability ??
-          () async {
-            retries++;
-          },
-      onReauthenticate: onReauthenticate ?? () => reauthentications++,
     ),
   );
 
@@ -281,6 +288,7 @@ class SearchRig {
     double textScale = 1,
     bool use24Hour = false,
     Size size = const Size(390, 844),
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -294,6 +302,7 @@ class SearchRig {
         onRetryAvailability: onRetryAvailability,
         textScale: textScale,
         use24Hour: use24Hour,
+        language: language,
       ),
     );
   }

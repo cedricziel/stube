@@ -8,6 +8,9 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'album_page.dart';
 import 'album_sharing.dart';
+import 'texts/album_page_words.dart';
+import 'texts/album_share_words.dart';
+import 'texts/album_words.dart';
 
 /// What the share screen shows, read together so names, shares and the count agree.
 typedef _Sharing = ({
@@ -82,11 +85,9 @@ class AlbumShareView extends StatefulWidget {
 enum _BackupCheck { checking, failed, fills, clear }
 
 class _AlbumShareViewState extends State<AlbumShareView> {
-  static const _everyone = 'Everyone in the household';
-
   final _back = FocusNode();
   _Sharing? _sharing;
-  String? _notice;
+  AlbumShareText? _notice;
   bool _failed = false;
   bool _busy = false;
 
@@ -153,7 +154,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     super.dispose();
   }
 
-  static const _loadFailure = 'Could not read who can see this album.';
+  static String _loadFailure(AlbumShareWords says) => says.notRead;
 
   Future<_Sharing> _read() async {
     final (members, shares, album) = await (
@@ -178,8 +179,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   /// says. [done] is worded after that reading.
   Future<void> _run(
     Future<void> Function() change, {
-    required String failure,
-    String Function()? done,
+    required AlbumShareText failure,
+    AlbumShareText Function()? done,
     String? row,
   }) async {
     if (_busy || !widget.enabled) return;
@@ -208,7 +209,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       }
       // Who has access is no longer known once a change went through and the reading failed.
       if (message == _loadFailure) _sharing = null;
-      _notice = problem == null ? '$message Try again.' : problem.title;
+      final failed = message;
+      _notice = (says) => says.failure(problem, failed(says));
       _failed = true;
       _failedRow = row;
     } finally {
@@ -232,7 +234,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     _ => null,
   };
 
-  void _share(String subject, String name) {
+  void _share(String subject, String? name) {
     final role = _picked[subject] ?? AlbumRole.view;
     unawaited(
       _run(
@@ -244,68 +246,66 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           );
           _picked.remove(subject);
         },
-        failure: 'Could not share the album.',
-        done: () => role == AlbumRole.add
-            ? '$name can see this album and add to it now.'
-            : '$name can see this album now.',
+        failure: (says) => says.notShared,
+        done: () =>
+            (says) => says.canSee(name, add: role == AlbumRole.add),
       ),
     );
   }
 
-  Future<void> _remove(AlbumShare share, String name) async {
+  Future<void> _remove(AlbumShare share, String? name) async {
+    final says = AlbumShareWords.of(context);
+    final cancel = AlbumWords.of(context).cancel;
     final stop = await showDialog<bool>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(
-          _isHousehold(share.subject)
-              ? 'Stop sharing with everyone in the household?'
-              : 'Stop sharing with $name?',
+      barrierLabel: StubeTranslated.materialOf(context)
+          .modalBarrierDismissLabel,
+      builder: (dialog) => StubeTranslated(
+        child: AlertDialog(
+          title: Text(says.stopQuestion(name)),
+          content: Text(_afterStopping(share, says)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(cancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(says.stop),
+            ),
+          ],
         ),
-        content: Text(_afterStopping(share)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Stop sharing'),
-          ),
-        ],
       ),
     );
     if (!_current || stop != true) return;
     await _run(
       () => _repository.end(share.id),
-      failure: 'Could not remove access.',
+      failure: (says) => says.notRemoved,
       done: () => _removed(share.subject, name),
     );
   }
 
-  /// What to say once the share with [subject] is gone.
   /// Who keeps the album once [share] is gone, so the question claims no more than happens.
-  String _afterStopping(AlbumShare share) {
+  String _afterStopping(AlbumShare share, AlbumShareWords says) {
     final shares = _sharing?.shares ?? const <AlbumShare>[];
     if (_stillCovered(share.subject)) {
       final everyone = shares.firstWhere((s) => _isHousehold(s.subject));
-      final losesAdding =
-          share.role == AlbumRole.add && everyone.role == AlbumRole.view;
-      return 'They can still see the album through “$_everyone”.'
-          '${losesAdding ? ' They can no longer add to it.' : ''}';
+      return says.keepsThroughEveryone(
+        losesAdding:
+            share.role == AlbumRole.add && everyone.role == AlbumRole.view,
+      );
     }
-    if (_isHousehold(share.subject) &&
-        shares.any((s) => !_isHousehold(s.subject))) {
-      return 'People you chose by name keep the album. The others lose it, '
-          'and what they added is no longer shown. Copies they saved stay '
-          'with them.';
-    }
-    return 'They lose the album, and the others no longer see what they '
-        'added. Copies they saved stay with them.';
+    return _isHousehold(share.subject) &&
+            shares.any((s) => !_isHousehold(s.subject))
+        ? says.namedKeep
+        : says.accessEnds;
   }
 
-  String _removed(String subject, String name) => _stillCovered(subject)
-      ? '$name can still see this album through “$_everyone”.'
-      : 'The album is no longer shared with $name.';
+  /// What to say once the share with [subject] is gone.
+  AlbumShareText _removed(String subject, String? name) =>
+      _stillCovered(subject)
+      ? (says) => says.stillSees(name)
+      : (says) => says.noLongerShared(name);
 
   /// Whether the household's share reaches [subject], a person who is not a guest.
   bool _stillCovered(String subject) =>
@@ -316,25 +316,24 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           ) ??
           false);
 
-  Future<AlbumRole?> _chooseRole(String name, AlbumRole current) =>
-      showStubeChoiceSheet<AlbumRole, AlbumRole>(
-        context: context,
-        title: 'Access for $name',
-        choices: AlbumRole.values,
-        labelOf: (role) => role.label,
-        row: (sheet, role) => ListTile(
-          title: Text(role.label),
-          subtitle: Text(switch (role) {
-            AlbumRole.view => 'Look at and save the photos.',
-            AlbumRole.add => 'Also add their own photos and take them out.',
-          }),
-          selected: role == current,
-          trailing: role == current ? const StubeIcon('check') : null,
-          onTap: () => Navigator.pop(sheet, role),
-        ),
-      );
+  Future<AlbumRole?> _chooseRole(String? name, AlbumRole current) {
+    final says = AlbumShareWords.of(context);
+    return showStubeChoiceSheet<AlbumRole, AlbumRole>(
+      context: context,
+      title: says.access(name),
+      choices: AlbumRole.values,
+      labelOf: says.role,
+      row: (sheet, role) => ListTile(
+        title: Text(says.role(role)),
+        subtitle: Text(says.roleMeaning(role)),
+        selected: role == current,
+        trailing: role == current ? const StubeIcon('check') : null,
+        onTap: () => Navigator.pop(sheet, role),
+      ),
+    );
+  }
 
-  Future<void> _changeRole(AlbumShare share, String name) async {
+  Future<void> _changeRole(AlbumShare share, String? name) async {
     final current = share.role!;
     final role = await _chooseRole(name, current);
     if (!_current || role == null || role == current) return;
@@ -343,15 +342,14 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       () async {
         outcome = await _repository.setRole(widget.album.id, share, role);
       },
-      failure: 'The access for $name could not be changed.',
+      failure: (says) => says.notChanged(name),
       done: () => switch (outcome) {
-        RoleChange.done => '$name is set to “${role.label}”.',
-        RoleChange.removed => [
-          'Access for $name was removed meanwhile, so it was not changed.',
-          if (_stillCovered(share.subject)) _removed(share.subject, name),
-        ].join(' '),
-        RoleChange.changed =>
-          'Access for $name was changed meanwhile. Check it and choose again.',
+        RoleChange.done => (says) => says.roleSet(name, role),
+        RoleChange.removed when _stillCovered(share.subject) => (
+          says,
+        ) => '${says.removedMeanwhile(name)} ${says.stillSees(name)}',
+        RoleChange.removed => (says) => says.removedMeanwhile(name),
+        RoleChange.changed => (says) => says.changedMeanwhile(name),
       },
       row: share.id,
     );
@@ -364,13 +362,14 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     }
   }
 
-  Future<void> _pickRole(String subject, String name) async {
+  Future<void> _pickRole(String subject, String? name) async {
     final role = await _chooseRole(name, _picked[subject] ?? AlbumRole.view);
     if (mounted && role != null) setState(() => _picked[subject] = role);
   }
 
   @override
   Widget build(BuildContext context) {
+    final says = _says;
     final sharing = _sharing;
     final inset = _inset;
     return CallbackShortcuts(
@@ -383,8 +382,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
           fills: widget.fillsPage,
           bar: StubePageBar(
             primary: widget.fillsPage,
-            title: 'Share “${widget.album.title}”',
-            backLabel: 'Back to album',
+            title: says.title(widget.album.title),
+            backLabel: AlbumWords.of(context).backToAlbum,
             backFocus: _back,
             autofocusBack: true,
             onBack: widget.onBack,
@@ -394,12 +393,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
               Padding(
                 padding: inset,
                 child: Text(
-                  _adding
-                      ? 'People you share with can look at the photos and videos. '
-                            'With “Can view and add” they can also add their own '
-                            'and take those out again.'
-                      : 'People you share with can look at the photos and videos. '
-                            'They cannot add, change or remove any.',
+                  says.intro(adding: _adding),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -407,7 +401,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
               ),
             if (_notice case final notice?
                 when _failedRow == null || sharing == null)
-              _message(notice, error: _failed),
+              _message(notice(says), error: _failed),
             // Known from this phone, so said even when who has access could not be read.
             if (_backup == _BackupCheck.clear)
               Padding(
@@ -417,30 +411,22 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                   ),
                 ),
                 child: Text(
-                  'If a phone or tablet’s backup fills this album, new photos and '
-                  'videos are added and shared too, with their location.',
+                  says.backupMayFill,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
             if (_backup == _BackupCheck.checking && sharing != null)
-              _message(
-                'Checking whether backup adds photos and videos to this album…',
-                error: false,
-              ),
+              _message(says.checkingBackup, error: false),
             if (_backup == _BackupCheck.failed) ...[
-              _message(
-                'Could not check whether backup adds photos and videos to this album. '
-                'Check again before sharing with anyone new.',
-                error: true,
-              ),
+              _message(says.backupUnknown, error: true),
               TextButton(
                 onPressed: () {
                   setState(() => _backup = _BackupCheck.checking);
                   unawaited(_askBackup());
                 },
-                child: const Text('Retry backup check'),
+                child: Text(says.checkBackupAgain),
               ),
             ],
             if (_backup == _BackupCheck.fills)
@@ -452,16 +438,10 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                 ),
                 child: Semantics(
                   liveRegion: true,
-                  child: const StubeMessageBlock.info(
-                    message:
-                        'Backup adds new photos and videos from your phone or tablet’s '
-                        'album to this album. Everyone it is shared with sees them, '
-                        'with the location they carry.',
-                  ),
+                  child: StubeMessageBlock.info(message: says.backupFills),
                 ),
               ),
-            if (_busy && _changing == null)
-              const StubeLoading(label: 'Updating who can see it'),
+            if (_busy && _changing == null) StubeLoading(label: says.updating),
             if (sharing != null)
               ..._people(sharing)
             else if (!_busy)
@@ -469,13 +449,15 @@ class _AlbumShareViewState extends State<AlbumShareView> {
                 onPressed: widget.enabled
                     ? () => unawaited(_run(() async {}, failure: _loadFailure))
                     : null,
-                child: const Text('Retry'),
+                child: Text(AlbumWords.of(context).reload),
               ),
           ],
         ),
       ),
     );
   }
+
+  AlbumShareWords get _says => AlbumShareWords.of(context);
 
   /// The side margin of the rows, for everything between them.
   EdgeInsets get _inset => AlbumPage.inset(context);
@@ -514,17 +496,17 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     final offerEveryone = everyone == null && household != null;
     return [
       StubeSettingsGroup(
-        title: 'Who can see it',
+        title: _says.whoSees,
         children: [
           // Guest links are not listed here, so this speaks for home alone.
           if (shares.isEmpty)
-            const ListTile(title: Text('Not shared with anyone at home')),
+            ListTile(title: Text(AlbumPageWords.of(context).notShared)),
           for (final share in shares)
             _sharedRow(
               share,
               name: _isHousehold(share.subject)
-                  ? _everyone
-                  : members[share.subject]?.displayName ?? 'Someone else',
+                  ? null
+                  : members[share.subject]?.displayName ?? _says.someoneElse,
               householdAdds:
                   roles &&
                   everyone?.role == AlbumRole.add &&
@@ -536,17 +518,19 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       if (sharing.shares.isNotEmpty)
         Padding(
           padding: _inset,
-          child: StubeMessageBlock.info(message: _notShown(sharing.notShown)),
+          child: StubeMessageBlock.info(
+            message: _says.notShown(sharing.notShown),
+          ),
         ),
       if ((_backup == _BackupCheck.clear || _backup == _BackupCheck.fills) &&
           (offerEveryone || (offerPeople && others.isNotEmpty)))
         StubeSettingsGroup(
-          title: 'Share with',
+          title: _says.shareWith,
           children: [
             if (offerPeople)
               for (final member in others)
                 _candidateRow(member.id, member.displayName),
-            if (offerEveryone) _candidateRow(household, _everyone),
+            if (offerEveryone) _candidateRow(household, null),
           ],
         ),
     ];
@@ -554,7 +538,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
 
   Widget _sharedRow(
     AlbumShare share, {
-    required String name,
+    required String? name,
     required bool householdAdds,
   }) {
     final changing = _changing == share.id;
@@ -564,9 +548,8 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       children: [
         _row(
           name: name,
-          everyone: _isHousehold(share.subject),
-          action: 'Remove',
-          onPressed: (name) => unawaited(_remove(share, name)),
+          action: _says.remove,
+          onPressed: () => unawaited(_remove(share, name)),
         ),
         if (_adding)
           if (share.role case final role?)
@@ -583,34 +566,31 @@ class _AlbumShareViewState extends State<AlbumShareView> {
         if (householdAdds)
           Padding(
             padding: _inset,
-            child: const StubeMessageBlock.info(
-              message: 'Can view and add through “$_everyone”',
-            ),
+            child: StubeMessageBlock.info(message: _says.addsThroughEveryone),
           ),
         if (changing)
           Semantics(
             liveRegion: true,
             child: StubeProgressRow(
-              label: 'Changing access for $name',
+              label: _says.changing(name),
               done: 0,
               total: null,
             ),
           ),
         if (_failedRow == share.id)
-          if (_notice case final notice?) _message(notice, error: true),
+          if (_notice case final notice?) _message(notice(_says), error: true),
       ],
     );
   }
 
-  Widget _candidateRow(String subject, String name) => Column(
+  Widget _candidateRow(String subject, String? name) => Column(
     key: ValueKey(subject),
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _row(
         name: name,
-        everyone: _isHousehold(subject),
-        action: 'Share',
-        onPressed: (name) => _share(subject, name),
+        action: _says.share,
+        onPressed: () => _share(subject, name),
       ),
       if (_adding)
         _roleButton(
@@ -623,7 +603,7 @@ class _AlbumShareViewState extends State<AlbumShareView> {
     ],
   );
 
-  Widget _roleButton(String name, AlbumRole role, VoidCallback? onPressed) =>
+  Widget _roleButton(String? name, AlbumRole role, VoidCallback? onPressed) =>
       Padding(
         padding: _inset.copyWith(
           bottom: Theme.of(context).extension<StubeTokens>()!.space2,
@@ -638,8 +618,9 @@ class _AlbumShareViewState extends State<AlbumShareView> {
               children: [
                 Flexible(
                   child: Text(
-                    role.label,
-                    semanticsLabel: 'Access for $name: ${role.label}',
+                    _says.role(role),
+                    semanticsLabel:
+                        '${_says.access(name)}: ${_says.role(role)}',
                   ),
                 ),
                 const StubeIcon('chevron-down'),
@@ -650,35 +631,18 @@ class _AlbumShareViewState extends State<AlbumShareView> {
       );
 
   Widget _row({
-    required String name,
+    required String? name,
     required String action,
-    required ValueChanged<String> onPressed,
-    bool everyone = false,
+    required VoidCallback onPressed,
   }) => ListTile(
-    title: Text(name),
-    subtitle: everyone
-        ? const Text('Also people who join later. Guests cannot see it.')
-        : null,
+    title: Text(name ?? _says.everyone),
+    subtitle: name == null ? Text(_says.everyoneMeaning) : null,
     trailing: TextButton(
-      onPressed: _busy || !widget.enabled ? null : () => onPressed(name),
-      child: Text(action, semanticsLabel: '$action: $name'),
+      onPressed: _busy || !widget.enabled ? null : onPressed,
+      child: Text(action, semanticsLabel: '$action: ${name ?? _says.everyone}'),
     ),
   );
 
   static bool _isHousehold(String subject) =>
       subject.startsWith('stube:core:household:');
-
-  static String _notShown(int? count) => switch (count) {
-    // The server leaves the count out for a library too large to count.
-    null =>
-      'Others only see photos you can edit and have not hidden, so they may '
-          'not see all of them.',
-    0 => 'Others see every photo in this album.',
-    1 =>
-      '1 photo is not shown to others. They only see photos you can edit and '
-          'have not hidden.',
-    _ =>
-      '$count photos are not shown to others. They only see photos you can '
-          'edit and have not hidden.',
-  };
 }

@@ -636,7 +636,7 @@ async fn write_source(
     }
 }
 
-pub(super) fn cancellation_requested(job: &JobCtx) -> bool {
+pub(crate) fn cancellation_requested(job: &JobCtx) -> bool {
     job.cancelled().now_or_never().is_some()
 }
 

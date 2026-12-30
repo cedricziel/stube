@@ -114,6 +114,8 @@ pub(crate) async fn authorize_candidates(
             }
         }
     }
+    #[cfg(test)]
+    crate::testing::record_timing(crate::testing::TimingEvent::Pad);
     if let Some(remaining) = response_floor.checked_sub(started.elapsed()) {
         tokio::time::sleep(remaining).await;
     }

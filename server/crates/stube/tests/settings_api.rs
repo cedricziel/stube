@@ -513,7 +513,10 @@ async fn retried_settings_patch_replays() {
     // The late retry of an old request must not turn it on again.
     assert_eq!(
         rows(&fx, "photos").await,
-        vec![(None, json!({"face_recognition": false}))]
+        vec![(
+            None,
+            json!({"face_recognition": false, "semantic_search": true})
+        )]
     );
 }
 

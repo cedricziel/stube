@@ -48,6 +48,7 @@ mod pairing_plan;
 mod pairing_sweep;
 mod phone_backups;
 mod place;
+pub mod reading;
 mod resolver;
 mod search;
 pub mod settings;
@@ -126,7 +127,7 @@ impl Module for Photos {
         catch_up::contribute(contributions, self.0.clone(), &self.2);
         album_notices::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
-        search::contribute(contributions, self.0.clone());
+        search::contribute(contributions, self.0.clone())?;
         album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());
@@ -143,7 +144,12 @@ impl Module for Photos {
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
-        PhotosConfig::parse(section)?.validate()
+        let config = PhotosConfig::parse(section)?;
+        config.validate()?;
+        match &self.2 {
+            Some(intelligence) => intelligence.configure(&config),
+            None => Ok(()),
+        }
     }
 
     fn call_tool<'a>(

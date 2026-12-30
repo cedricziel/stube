@@ -11,6 +11,9 @@ pub struct SearchConfig {
     pub prefilter_limit: u32,
     /// How many unfiltered candidates a post-filter query fetches per list.
     pub scan_window: u32,
+    /// How many of the nearest candidates a post-filter query examines by meaning, to find
+    /// the caller's own behind those they may not view.
+    pub semantic_scan_max: u32,
     /// How many authorization checks a browse query may spend.
     pub check_budget: u32,
     /// How many unshown candidates one ranked query examines while looking for items its
@@ -18,6 +21,8 @@ pub struct SearchConfig {
     pub ranked_render_budget: u32,
     /// The shortest time a post-filter response takes, in milliseconds.
     pub post_filter_floor_ms: u32,
+    /// The same for a post-filter search by meaning, which looks at more candidates.
+    pub semantic_floor_ms: u32,
     /// Above this many vectors in a space, semantic search uses HNSW instead of a scan.
     pub exact_scan_max: u64,
     /// How long a removal blocks later submissions for the object.
@@ -52,6 +57,13 @@ impl SearchConfig {
                 "must be 100 to 2000",
             ));
         }
+        if !(2_000..=20_000).contains(&self.semantic_scan_max) {
+            return Err(invalid(
+                "search.semantic_scan_max",
+                "STUBE_SEARCH__SEMANTIC_SCAN_MAX",
+                "must be 2000 to 20000",
+            ));
+        }
         if !(100..=10_000).contains(&self.check_budget) {
             return Err(invalid(
                 "search.check_budget",
@@ -71,6 +83,13 @@ impl SearchConfig {
                 "search.post_filter_floor_ms",
                 "STUBE_SEARCH__POST_FILTER_FLOOR_MS",
                 "must be at most 2000",
+            ));
+        }
+        if self.semantic_floor_ms > 5_000 {
+            return Err(invalid(
+                "search.semantic_floor_ms",
+                "STUBE_SEARCH__SEMANTIC_FLOOR_MS",
+                "must be at most 5000",
             ));
         }
         if self.tombstone_days == 0 {
@@ -104,9 +123,11 @@ impl Default for SearchConfig {
         Self {
             prefilter_limit: 20_000,
             scan_window: 500,
+            semantic_scan_max: 3_000,
             check_budget: 2_000,
             ranked_render_budget: 600,
             post_filter_floor_ms: 250,
+            semantic_floor_ms: 1_000,
             exact_scan_max: 50_000,
             tombstone_days: 7,
             activity_retention_days: 365,
@@ -141,9 +162,11 @@ mod tests {
         assert_eq!(config, SearchConfig::default());
         assert_eq!(config.prefilter_limit, 20_000);
         assert_eq!(config.scan_window, 500);
+        assert_eq!(config.semantic_scan_max, 3_000);
         assert_eq!(config.check_budget, 2_000);
         assert_eq!(config.ranked_render_budget, 600);
         assert_eq!(config.post_filter_floor_ms, 250);
+        assert_eq!(config.semantic_floor_ms, 1_000);
         assert_eq!(config.exact_scan_max, 50_000);
         assert_eq!(config.tombstone_days, 7);
         assert_eq!(config.activity_retention_days, 365);
@@ -181,8 +204,11 @@ mod tests {
             ("prefilter_limit", 100_001),
             ("scan_window", 99),
             ("scan_window", 2_001),
+            ("semantic_scan_max", 1_999),
+            ("semantic_scan_max", 20_001),
             ("check_budget", 10_001),
             ("post_filter_floor_ms", 2_001),
+            ("semantic_floor_ms", 5_001),
             ("tombstone_days", 0),
         ] {
             let config = parse(serde_json::json!({ key: value }));
