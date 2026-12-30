@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Checkbox, MenuButton, type MenuItem } from "@stube/ui";
-  import { isMine, nameOf, type Book } from "./api.ts";
+  import { nameOf, ofOther, people, type Book } from "./api.ts";
 
   let {
     places,
@@ -15,6 +15,14 @@
     /** What can be done with one, each with a button of its own. */
     actions?: (book: Book) => MenuItem[];
   } = $props();
+  function about(book: Book) {
+    if (ofOther(book))
+      return `${book.whose ? `From ${book.whose}` : "Shared with you"}${book.can_change ? "" : ", only to look at"}`;
+    if (book.seen_by === "you") return "Only you";
+    return book.seen_by === "people"
+      ? people(book)
+      : "Everyone in your household except guests";
+  }
 </script>
 
 <div
@@ -28,13 +36,7 @@
       <span class="name">
         <Checkbox
           label={nameOf(book)}
-          {...actions
-            ? {
-                description: isMine(book)
-                  ? "Only you"
-                  : "Everyone in your household except guests",
-              }
-            : {}}
+          {...actions ? { description: about(book) } : {}}
           bind:checked={
             () => !hidden.includes(book.id),
             (shown) => {

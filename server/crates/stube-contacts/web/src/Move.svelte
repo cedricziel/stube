@@ -4,6 +4,7 @@
     at,
     clientOf,
     isMine,
+    people,
     nameOf,
     once,
     within,
@@ -32,6 +33,24 @@
     done: (outcome: Outcome) => void;
   } = $props();
   const name = $derived(nameOf(to));
+  /** What those lose who see it now. */
+  const loss = $derived(
+    from && isMine(from)
+      ? ""
+      : " Who sees only the old address book will no longer see this contact. Copies on their phones go away at the next refresh.",
+  );
+  const description = $derived.by(() => {
+    if (isMine(to))
+      return from && isMine(from)
+        ? "Only you see it there, as now."
+        : "The others will no longer see this contact. Copies on their phones go away at the next refresh.";
+    // Everyone who could see it before sees the household's too.
+    if (to.kind === "shared")
+      return "Everyone in your household except guests will see and can change this contact.";
+    return to.seen_by === "people"
+      ? `${people(to)} will see this contact.${loss}`
+      : `Everyone in your household except guests will see this contact.`;
+  });
 </script>
 
 <Confirm
@@ -48,11 +67,7 @@
     return data;
   }}
   title={`Move “${card.contact.name}” to ${name}?`}
-  description={!isMine(to)
-    ? "Everyone in your household except guests will see and can change this contact."
-    : from && isMine(from)
-      ? "Only you see it there, as now."
-      : "The others will no longer see this contact. Copies on their phones go away at the next refresh."}
+  {description}
   action={`Move to ${name}`}
   lost={{
     out: "You are signed out, so nothing can be moved here. Reload the page and sign in again.",

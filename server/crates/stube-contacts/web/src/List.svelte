@@ -11,6 +11,7 @@
   let {
     rows,
     mark,
+    alone,
     selected,
     letters,
     photo,
@@ -19,8 +20,10 @@
     menu,
   }: {
     rows: Row[];
-    /** What to call the book of a contact that only this person sees. */
+    /** What to call the book of a contact that is not in the household's. */
     mark: (contact: Row) => string | undefined;
+    /** Whether only this person sees a contact. */
+    alone: (contact: Row) => boolean;
     selected: Ref | undefined;
     /** Shows where each letter starts. */
     letters: boolean;
@@ -97,7 +100,7 @@
       </span>
       {@const book = mark(contact)}
       {#if book}
-        <span class="own"><Icon name="lock" size="sm" /> <bdi>{book}</bdi></span>
+        <span class="own">{#if alone(contact)}<Icon name="lock" size="sm" />{/if} <bdi>{book}</bdi></span>
       {/if}
     {/snippet}
   </ListView>

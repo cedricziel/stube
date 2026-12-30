@@ -45,6 +45,7 @@ fn interfaces(resolve: &wit_parser::Resolve, package: wit_parser::PackageId) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wit_parser::{Type, TypeDefKind};
 
     #[test]
     fn search_and_activity_wit_parses() {
@@ -154,6 +155,39 @@ mod tests {
         assert!(source.contains(
             "worker-context-ready: func(ctx: own<module-context>) -> result<_, string>;"
         ));
+    }
+
+    #[test]
+    fn records_wit_declares_comparison_source_string_ids() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "records")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("records", source);
+        let interface = resolve.packages[package]
+            .interfaces
+            .values()
+            .map(|id| &resolve.interfaces[*id])
+            .find(|interface| interface.name.as_deref() == Some("records"))
+            .expect("`records` interface");
+        let TypeDefKind::Record(record) = &resolve.types[interface.types["comparison-source"]].kind
+        else {
+            panic!("comparison-source must be a record");
+        };
+        assert_eq!(record.fields.len(), 4);
+        let mut fields = Vec::new();
+        for field in &record.fields {
+            assert_eq!(
+                field.ty,
+                Type::String,
+                "comparison-source field `{}` must be a string ID",
+                field.name
+            );
+            fields.push(field.name.as_str());
+        }
+        fields.sort_unstable();
+        assert_eq!(fields, ["collection", "minimum", "row", "stock"]);
     }
 
     #[test]

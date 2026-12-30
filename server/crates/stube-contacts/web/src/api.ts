@@ -1,6 +1,7 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
+import { youAnd } from "@stube/ui";
 
 export type Schemas = components["schemas"];
 
@@ -30,13 +31,44 @@ export const once = (card: Card, key: Key) => ({
   ...key,
 });
 
-/** An address book that this person can use. */
-export type Book = Schemas["ContactBook"];
+/** An address book that this person can use, and what this page adds to it. */
+export type Book = Schemas["ContactBook"] & {
+  /** This person added it, so they can share, rename and delete it. */
+  mine?: boolean;
+  /** The name of its owner, when that is someone else and the name is known. */
+  whose?: string;
+  /** The names of `people`, as far as they are known. */
+  named?: string[];
+  /** The share that names this person, which they can end. */
+  share?: string;
+};
 const names = { private: "Private", shared: "Household" };
 export const nameOf = ({ kind, name }: Pick<Book, "kind" | "name">) =>
   kind === "added" ? name : names[kind];
 /** Whether only this person sees what is in it. */
-export const isMine = ({ kind }: Pick<Book, "kind">) => kind !== "shared";
+export const isMine = ({ seen_by }: Pick<Book, "seen_by">) => seen_by === "you";
+/** Somebody else added it and lets this person see it. */
+export const ofOther = ({ kind, mine }: Book) => kind === "added" && !mine;
+/** The people who see one that is shared with chosen people. */
+export const people = ({ people, named = [] }: Book) =>
+  youAnd(people?.length, named);
+/** Adds the names of the people in it, by account ID, and the share with this person, by book. */
+export function withPeople(
+  book: Book,
+  names: ReadonlyMap<string, string>,
+  shares: ReadonlyMap<string, string>,
+): Book {
+  const whose = ofOther(book) && book.owner ? names.get(book.owner) : undefined;
+  const share = ofOther(book) ? shares.get(book.id) : undefined;
+  return {
+    ...book,
+    ...(whose === undefined ? {} : { whose }),
+    ...(share === undefined ? {} : { share }),
+    ...(book.people
+      ? { named: book.people.flatMap((id) => names.get(id) ?? []) }
+      : {}),
+  };
+}
 export const count = ({ contacts }: Book, locale: string) =>
   `${contacts.toLocaleString(locale)} ${contacts === 1 ? "contact" : "contacts"}`;
 /** The last part of an ID, which names an address book in a path. */
@@ -51,15 +83,22 @@ export const bookOf = (part: string) =>
   part.startsWith("added-")
     ? ADDED + part.slice("added-".length)
     : BOOK + part;
-const onlyYou =
-  "Only you see this contact in Stube. Whoever runs the server can reach the stored data.";
-/** Who sees a contact there. */
-export const audience = {
-  private: onlyYou,
-  added: onlyYou,
-  shared:
-    "Everyone in your household except guests can see and change this contact.",
-};
+/** Who sees `what` there, and what this person can do with it. */
+export function audience(book: Book | undefined, what = "this contact") {
+  if (book?.seen_by === "you")
+    return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;
+  const who =
+    book?.seen_by === "people"
+      ? people(book)
+      : "Everyone in your household except guests";
+  const change = !book || book.kind === "shared" ? " and change" : "";
+  const only = book?.can_change === false ? " You can only look at it." : "";
+  const more =
+    book && ofOther(book) && book.can_change
+      ? ` ${book.whose ?? "Its owner"} can share this address book with more people.`
+      : "";
+  return `${who} can see${change} ${what}.${only}${more}`;
+}
 
 /** A contact in the list, which is in the order of `sort_name`. */
 export type Row =
@@ -111,7 +150,12 @@ export async function books(ctx: ModuleContext, deleted = false) {
     ...(deleted ? { params: { query: { deleted } } } : {}),
     signal: within(ctx),
   });
-  return data.items.sort(
+  const { accountId } = ctx.session;
+  const all: Book[] = data.items.map((book) => ({
+    ...book,
+    mine: book.owner !== undefined && book.owner === accountId,
+  }));
+  return all.sort(
     (a, b) =>
       ranks[a.kind] - ranks[b.kind] || nameOf(a).localeCompare(nameOf(b)),
   );
