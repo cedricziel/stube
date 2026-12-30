@@ -18,7 +18,7 @@ class _ExportControl {
 
 class _ExportPanel extends StatefulWidget {
   const _ExportPanel({
-    required this.api,
+    required this.client,
     required this.copy,
     required this.control,
     required this.table,
@@ -28,7 +28,7 @@ class _ExportPanel extends StatefulWidget {
     required this.onClose,
   });
 
-  final TablesApi api;
+  final StubeClient client;
   final _TablesCopy copy;
   final _ExportControl control;
   final HouseholdTable table;
@@ -108,8 +108,8 @@ class _ExportPanelState extends State<_ExportPanel> {
       final already = stopping;
       if (already != null) return already;
       final iterator = chunks;
+      if (iterator == null) return Future<void>.value();
       chunks = null;
-      if (iterator == null) return stopping = Future<void>.value();
       return stopping = () async {
         try {
           await iterator.cancel();
@@ -128,16 +128,23 @@ class _ExportPanelState extends State<_ExportPanel> {
       }();
     }
 
-    void cancelActive() => unawaited(stopRead());
+    final abort = Completer<void>();
+    void cancelActive() {
+      if (!abort.isCompleted) abort.complete();
+      unawaited(stopRead());
+    }
+
     _ExportFailure? failure;
     StubeProblem? failureProblem;
     StubeProblem? lost;
     var cancelled = false;
     var saved = false;
     try {
-      final stream = await widget.api.readTable(id: _localId(widget.table.id));
-      chunks = StreamIterator<List<int>>(stream);
       _cancelActive = cancelActive;
+      final stream = await TablesApi(
+        widget.client.withAbortTrigger(abort.future),
+      ).readTable(id: _localId(widget.table.id));
+      chunks = StreamIterator<List<int>>(stream);
       pending = chunks!.moveNext();
       unawaited(
         pending!.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
