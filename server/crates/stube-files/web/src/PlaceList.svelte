@@ -59,6 +59,7 @@
   );
   const ready = $derived(one !== undefined && may[one.id] === "yes");
   const checkFailed = $derived(one !== undefined && may[one.id] === "failed");
+  const denied = $derived(one !== undefined && may[one.id] === "no");
   $effect(() => {
     const ids = new Set(entries.map((entry) => entry.id));
     if (selected.some((key) => !ids.has(key)))
@@ -207,6 +208,12 @@
         <Button size="sm" variant="secondary" onclick={retryPermission}>
           Try again
         </Button>
+      </Toolbar>
+    </div>
+  {:else if isTrash && denied}
+    <div class="selection">
+      <Toolbar label="Trash selection">
+        <span class="count">You can’t restore this item.</span>
       </Toolbar>
     </div>
   {/if}

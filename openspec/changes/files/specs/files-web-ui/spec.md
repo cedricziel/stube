@@ -51,7 +51,7 @@ The Trash list SHALL let a member select and restore one item from a visible con
 #### Scenario: A person who may not restore
 
 - **WHEN** the server answers that the caller does not hold `delete` on the trashed item
-- **THEN** the window offers no **Restore** action, and the server still decides any refused request
+- **THEN** the selection area says `You can’t restore this item.`, no **Restore** action is offered, and the server still decides any refused request
 
 #### Scenario: Permission check pending or failed
 

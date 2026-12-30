@@ -93,7 +93,7 @@ Some editors save by writing a second file and moving or copying it over the not
 
 To recover another file, such as a household budget, press and hold it in **Home**, or right-click it with a mouse, and choose **Details**. Under **Previous save**, check the size and when the contents were replaced. Choose **Restore previous save**. Anyone who can already open the file will see the restored contents. Choose **Cancel** to leave it alone or **Restore** to replace the current contents. Only the Home owner can see this previous save, and moving the file out of Home removes it. After a restore, **Undo restore** brings back the contents you just replaced until someone saves another change.
 
-Open **Trash** in Files on the web or in Hub, select one item and choose **Restore** below the list. The item returns to its original folder, or to the space's main folder when that folder is gone; a taken name is kept with a number such as `report (1).pdf` instead of overwriting, and the restored item follows the destination folder's existing access. Files checks whether you may restore the item; if that check fails, choose **Try again**.
+Open **Trash** in Files on the web or in Hub, select one item and choose **Restore** below the list. The item returns to its original folder, or to the space's main folder when that folder is gone; a taken name is kept with a number such as `report (1).pdf` instead of overwriting, and the restored item follows the destination folder's existing access. Files checks whether you may restore the item, says so when you can’t, and offers **Try again** if that check fails.
 
 If someone saved another change while you were deciding, choose **Refresh history** and check the new details.
 

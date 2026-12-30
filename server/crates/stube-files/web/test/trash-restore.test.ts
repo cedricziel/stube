@@ -157,7 +157,11 @@ describe("Restoring one item from the trash", () => {
       within(hidden.el).queryByRole("button", { name: "Restore" }),
     ).toBeNull();
     answerViewer?.(Response.json({ allowed: false }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await waitFor(() => {
+      expect(
+        within(hidden.el).getByText("You can’t restore this item."),
+      ).toBeTruthy();
+    });
     expect(
       within(hidden.el).queryByRole("button", { name: "Restore" }),
     ).toBeNull();
