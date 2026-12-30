@@ -331,6 +331,10 @@ int _appDetailReads(_AppServer server, String local, {String? account}) =>
         )
         .length;
 
+int _appListReads(_AppServer server) => server.appCalls
+    .where((call) => call.method == 'GET' && call.path == '/api/tables/v1/apps')
+    .length;
+
 Future<void> _loadMaterialIcons() async {
   final flutterRoot = Platform.environment['FLUTTER_ROOT'];
   if (flutterRoot == null) {
@@ -557,6 +561,55 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(state);
     }
     await settle(tester);
+  }
+
+  Future<({_Seed seed, Completer<void> listHold})>
+  openOwnerGridWithHeldPublication(WidgetTester tester) async {
+    final seed = await _seedInventory(server);
+    server.clearLog();
+    await openHub(tester);
+    await tester.tap(destination('Tables'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables list',
+    );
+    final listHold = Completer<void>();
+    addTearDown(() {
+      if (!listHold.isCompleted) listHold.complete();
+    });
+    server.holdNextAppList = listHold;
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Drill').evaluate().isNotEmpty &&
+          server.appCalls.any(
+            (call) =>
+                call.method == 'GET' && call.path == '/api/tables/v1/apps',
+          ),
+      what: 'owner grid with held publication check',
+    );
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('Publish as app'), findsNothing);
+    return (seed: seed, listHold: listHold);
+  }
+
+  Future<Completer<void>> holdTableRefresh(WidgetTester tester) async {
+    final refreshHold = Completer<void>();
+    addTearDown(() {
+      if (!refreshHold.isCompleted) refreshHold.complete();
+    });
+    server.holdTableRead = refreshHold;
+    final readsBefore = server.tableReads.length;
+    await tapText(tester, 'Refresh');
+    await settleOrFail(
+      tester,
+      done: () => server.tableReads.length > readsBefore,
+      what: 'held refresh table detail',
+    );
+    expect(refreshHold.isCompleted, isFalse);
+    return refreshHold;
   }
 
   testWidgets('hub_publish_open_remove_compact_and_wide', (tester) async {
@@ -1171,6 +1224,109 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('hub_refresh_schema_save_reloads_unknown_publication', (
+    tester,
+  ) async {
+    final opened = await openOwnerGridWithHeldPublication(tester);
+    final seed = opened.seed;
+    final listHold = opened.listHold;
+    final refreshHold = await holdTableRefresh(tester);
+    final listsBefore = _appListReads(server);
+
+    await tapText(tester, 'Columns');
+    await tapText(tester, 'Rename table');
+    await tester.enterText(field('Table name'), 'Pantry');
+    await tapText(tester, 'Save', last: true);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.calls.any(
+            (call) =>
+                call.method == 'PATCH' &&
+                call.path == '/api/tables/v1/tables/${seed.tableId}',
+          ) &&
+          find.widgetWithText(TextField, 'Table name').evaluate().isEmpty,
+      what: 'schema save while refresh held',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(refreshHold.isCompleted, isFalse);
+    await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
+    await settle(tester);
+
+    refreshHold.complete();
+    listHold.complete();
+    await settleOrFail(
+      tester,
+      done: () => find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'publication after schema save during refresh',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(_appListReads(server), greaterThan(listsBefore));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Remove app'), findsNothing);
+    expect(find.text('Pantry'), findsOneWidget);
+    await tapText(tester, 'Columns');
+    expect(find.text('Drill'), findsOneWidget);
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_refresh_share_update_reloads_unknown_publication', (
+    tester,
+  ) async {
+    final opened = await openOwnerGridWithHeldPublication(tester);
+    final seed = opened.seed;
+    final listHold = opened.listHold;
+    final refreshHold = await holdTableRefresh(tester);
+    final listsBefore = _appListReads(server);
+
+    await tapText(tester, 'Share');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Sam Reed').evaluate().isNotEmpty &&
+          server.calls.any(
+            (call) => call.method == 'GET' && call.path.endsWith('/members'),
+          ),
+      what: 'share panel while refresh held',
+    );
+    await tapText(tester, 'Sam Reed');
+    final dialogShare = find.descendant(
+      of: find.byType(Dialog),
+      matching: find.widgetWithText(FilledButton, 'Share'),
+    );
+    expect(dialogShare, findsOneWidget);
+    await tester.tap(dialogShare);
+    await settle(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.memberWrites.any(
+            (write) => write.account == TablesServer.memberAccount,
+          ) &&
+          find.byType(Dialog).evaluate().isEmpty,
+      what: 'sharing update while refresh held',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(refreshHold.isCompleted, isFalse);
+
+    refreshHold.complete();
+    listHold.complete();
+    await settleOrFail(
+      tester,
+      done: () => find.text('Publish as app').evaluate().isNotEmpty,
+      what: 'publication after sharing update during refresh',
+      timeout: const Duration(seconds: 5),
+    );
+    expect(_appListReads(server), greaterThan(listsBefore));
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'reader');
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('Remove app'), findsNothing);
+    expect(find.text('Drill'), findsOneWidget);
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('hub_duplicate_publish_conflict_reconciles_existing_app', (
     tester,
