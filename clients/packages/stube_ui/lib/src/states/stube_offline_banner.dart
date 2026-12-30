@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
 /// "Offline, showing saved items": the banner a screen shows while requests fail with network
@@ -14,11 +15,10 @@ class StubeOfflineBanner extends StatelessWidget {
   /// Runs the failed request again; without it the banner carries no button.
   final VoidCallback? onRetry;
 
-  /// What the banner says.
-  static const message = 'Offline, showing saved items';
-
   @override
   Widget build(BuildContext context) {
+    final says = StubeTexts.ofScreen(context);
+    final message = says.offlineSaved;
     final tokens = Theme.of(context).extension<StubeTokens>();
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
@@ -50,7 +50,7 @@ class StubeOfflineBanner extends StatelessWidget {
               ),
             ),
             if (onRetry != null)
-              TextButton(onPressed: onRetry, child: const Text('Retry')),
+              TextButton(onPressed: onRetry, child: Text(says.retry)),
           ],
         ),
       ),

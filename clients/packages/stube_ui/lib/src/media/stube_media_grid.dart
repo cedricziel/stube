@@ -8,6 +8,7 @@ import 'package:stube_tokens/stube_tokens.dart';
 
 import '../layout/stube_item_menu.dart';
 import '../stube_icon.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 import 'media_duration.dart';
 import 'thumbhash.dart';
@@ -365,7 +366,7 @@ class _StubeMediaGridDensityState extends State<StubeMediaGridDensity> {
     child: Semantics(
       container: true,
       explicitChildNodes: true,
-      label: 'Photos per row',
+      label: StubeTexts.ofScreen(context).photosPerRow,
       value: '$columns',
       onIncrease: _canAdd ? _moreColumns : null,
       increasedValue: _canAdd ? '${steps[_step + 1]}' : null,

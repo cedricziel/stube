@@ -172,6 +172,10 @@ class GermanTexts extends StubeTexts {
   @override
   String get retry => 'Erneut versuchen';
   @override
+  String get photosPerRow => 'Fotos pro Reihe';
+  @override
+  String get offlineSaved => 'Offline. Zu sehen ist, was hier gespeichert ist';
+  @override
   String retryIn(int seconds) => 'Erneut versuchen in $seconds s';
   @override
   String traceId(String id) => 'Fehler-ID: $id';

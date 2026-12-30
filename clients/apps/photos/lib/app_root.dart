@@ -3786,53 +3786,58 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       );
     }
     final filter = chosen.$2;
-    return PhotosLibraryScreen(
-      session: session,
-      filter: filter,
-      offline: library.offline,
-      createLoader: (activeSession) {
-        // A loader reads one filter for as long as it lives.
-        final shown = filter.value;
-        return PhotosLibraryMonthLoader(
-          readBuckets: () => library.listTimelineBuckets(filter: shown),
-          readMonth: (key) => library.getTimelineBucket(key, filter: shown),
-          isSessionCurrent: () =>
-              identical(activeSession, session) && _isActiveSession(session),
-          refreshGeneration: () => _libraryRequestGenerationFor(session),
-        );
-      },
-      isSessionActive: _isActiveSession,
-      createThumbnailLoader: (activeSession, _) => PhotosLibraryThumbnailLoader(
-        accountKey: activeSession.record.accountId,
-        fetch:
-            ({
-              required assetId,
-              required thumbV,
-              required transfer,
-              required canSendRequest,
-            }) => library.getAssetThumbnail(
-              assetId: assetId,
-              thumbV: thumbV,
-              transfer: transfer,
-              canSendRequest: canSendRequest,
+    return StubeTranslated(
+      child: PhotosLibraryScreen(
+        session: session,
+        filter: filter,
+        offline: library.offline,
+        createLoader: (activeSession) {
+          // A loader reads one filter for as long as it lives.
+          final shown = filter.value;
+          return PhotosLibraryMonthLoader(
+            readBuckets: () => library.listTimelineBuckets(filter: shown),
+            readMonth: (key) => library.getTimelineBucket(key, filter: shown),
+            isSessionCurrent: () =>
+                identical(activeSession, session) && _isActiveSession(session),
+            refreshGeneration: () => _libraryRequestGenerationFor(session),
+          );
+        },
+        isSessionActive: _isActiveSession,
+        createThumbnailLoader: (activeSession, _) =>
+            PhotosLibraryThumbnailLoader(
+              accountKey: activeSession.record.accountId,
+              fetch:
+                  ({
+                    required assetId,
+                    required thumbV,
+                    required transfer,
+                    required canSendRequest,
+                  }) => library.getAssetThumbnail(
+                    assetId: assetId,
+                    thumbV: thumbV,
+                    transfer: transfer,
+                    canSendRequest: canSendRequest,
+                  ),
+              now: widget.now,
             ),
+        sendCopy: _sendCopy,
+        createPreviewClient: _previewClientFor(activeSession),
         now: widget.now,
+        readSucceeded: _searchScopeOf(session)?.libraryRead,
+        refreshRequest: _libraryRefreshRequestFor(session),
+        currentRefreshRequest: () => _libraryRefreshRequestFor(session),
+        newPhotosRequest: _newPhotosRequest,
+        onRefreshStarted: () => _beginLibraryRefresh(session),
+        onDestinationVisibilityChanged: (visible) =>
+            _libraryDestinationVisibilityChanged(session, visible),
+        onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
+        onOpenBackup: _backupAllowed
+            ? () => _openBackup(
+                session,
+                onLeft: () => _onLibraryReturned(session),
+              )
+            : null,
       ),
-      sendCopy: _sendCopy,
-      createPreviewClient: _previewClientFor(activeSession),
-      now: widget.now,
-      readSucceeded: _searchScopeOf(session)?.libraryRead,
-      refreshRequest: _libraryRefreshRequestFor(session),
-      currentRefreshRequest: () => _libraryRefreshRequestFor(session),
-      newPhotosRequest: _newPhotosRequest,
-      onRefreshStarted: () => _beginLibraryRefresh(session),
-      onDestinationVisibilityChanged: (visible) =>
-          _libraryDestinationVisibilityChanged(session, visible),
-      onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
-      onOpenBackup: _backupAllowed
-          ? () =>
-                _openBackup(session, onLeft: () => _onLibraryReturned(session))
-          : null,
     );
   }
 

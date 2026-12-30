@@ -12,6 +12,7 @@ import 'photos_library_timeline_handle.dart';
 import 'photos_library_visibility.dart';
 import 'photos_timeline_layout.dart';
 import 'photos_timeline_rows.dart';
+import 'texts/library_words.dart';
 
 part 'photos_library_tile.dart';
 
@@ -494,6 +495,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
 
   @override
   Widget build(BuildContext context) {
+    final says = LibraryWords.of(context);
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     return LayoutBuilder(
@@ -515,7 +517,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
             // As high as the theme's button is around its label.
             final button = math.max(
               kMinInteractiveDimension,
-              _textSize('Select', theme.textTheme.labelLarge, inner).height +
+              _textSize(says.select, theme.textTheme.labelLarge, inner).height +
                   tokens.space2 * 2,
             );
             // A heading's labels share their line with its button, whose
@@ -525,11 +527,18 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                 (actions
                     ? math.max(
                         kMinInteractiveDimension + tokens.space5,
-                        _textSize(
-                              'Select',
-                              theme.textTheme.labelLarge,
-                              inner,
-                            ).width +
+                        math.max(
+                              _textSize(
+                                says.select,
+                                theme.textTheme.labelLarge,
+                                inner,
+                              ).width,
+                              _textSize(
+                                says.retry,
+                                theme.textTheme.labelLarge,
+                                inner,
+                              ).width,
+                            ) +
                             tokens.space5 * 2,
                       )
                     : 0);
@@ -549,7 +558,10 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
             final meta = widget.months.any((m) => m.note != null)
                 ? Size(labelWidth, count.height * 2)
                 : _textSize(
-                    _countLabel(MaterialLocalizations.of(context), 88888),
+                    says.items(
+                      88888,
+                      MaterialLocalizations.of(context).formatDecimal(88888),
+                    ),
                     theme.textTheme.bodySmall,
                     labelWidth,
                   );
@@ -686,6 +698,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     bool compact,
     bool stacked,
   ) {
+    final says = LibraryWords.of(context);
     final month = widget.months[row.month];
     final localizations = MaterialLocalizations.of(context);
     final theme = Theme.of(context);
@@ -706,14 +719,16 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           child: _PhotosLibraryMonthBlock(
             stacked: stacked,
             monthLabel: _monthName(month.key),
-            count: month.note ?? _countLabel(localizations, shown),
+            count:
+                month.note ??
+                says.items(shown, localizations.formatDecimal(shown)),
             compact: compact,
             headingFocus: month.key == widget.headingMonth
                 ? widget.headingFocus
                 : null,
             actionLabel: month.onRetry == null && !month.retryWaiting
-                ? 'Select'
-                : 'Retry',
+                ? says.select
+                : says.retry,
             actionWaiting: month.retryWaiting,
             onAction:
                 month.onRetry ??
