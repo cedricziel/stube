@@ -113,7 +113,7 @@ describe("Admin navigation in a narrow app window", () => {
     ["/members", 2],
     ["/invitations", 2],
     ["/overview", 1],
-    ["/storage", 3],
+    ["/storage", 2],
     ["/data", 2],
     ["/apps", 1],
     ["/search", 2],
@@ -125,7 +125,7 @@ describe("Admin navigation in a narrow app window", () => {
 
       await waitFor(() => {
         expect(
-          el.querySelectorAll(".content .card:not(.card .card)"),
+          el.querySelectorAll(".content .card:not(.card .card, .stat)"),
         ).toHaveLength(cards);
       });
       expect(el.querySelectorAll(".content > .intro")).toHaveLength(1);
@@ -185,4 +185,28 @@ describe("Admin navigation in a narrow app window", () => {
       await loadAdminTexts("en");
     },
   );
+
+  it("storage_keeps_one_gap_between_its_figures_and_cards", async () => {
+    const { el } = onPhone("/storage", lists);
+    const found = (selector: string, count: number) => {
+      const all = [...el.querySelectorAll(selector)];
+      expect(all).toHaveLength(count);
+      return all.map((element) => element.getBoundingClientRect());
+    };
+    await waitFor(() => {
+      expect(el.querySelector(".frame.single")).not.toBeNull();
+      found(".content .stat", 3);
+      found(".content .card:not(.card .card, .stat)", 2);
+    });
+    const tiles = found(".content .stat", 3);
+    const cards = found(".content .card:not(.card .card, .stat)", 2);
+    const gap = (above?: DOMRect, below?: DOMRect) =>
+      Math.round((below?.top ?? 0) - (above?.bottom ?? 0));
+
+    // Tiles of a row line up, and no card holds them.
+    expect(tiles[1]?.top).toBeCloseTo(tiles[0]?.top ?? 0, 0);
+    expect(el.querySelector(".content .card .stat")).toBeNull();
+    expect(gap(tiles.at(-1), cards[0])).toBe(16);
+    expect(gap(cards[0], cards[1])).toBe(16);
+  });
 });

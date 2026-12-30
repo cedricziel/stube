@@ -236,9 +236,7 @@
   {/if}
   <div class="content">
     {#if stats.length}
-      <div class="card">
-        <StatGrid columns={3} {stats} />
-      </div>
+      <StatGrid columns={3} {stats} />
     {/if}
     {#snippet cellContent(column: TableColumn<Account>, account: Account)}
       {#if column.id === "used"}
