@@ -1,0 +1,533 @@
+// Household Tables G6 widget tests for clients/apps/general/test/, beside
+// tables_fixture.dart. G6 hosts Tables natively in Hub (generalOAuthApp.modules,
+// module routes `/` and `/table/<local UUID>`).
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/app_root.dart' show generalOAuthApp;
+import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/native_modules.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_api/stube_api.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/platform_save_dialog.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'support/native_server.dart';
+import 'tables_fixture.dart';
+
+TablesApi _api(TablesServer server, {String account = subject}) => TablesApi(
+  StubeClient(
+    baseUrl: Uri.parse(home),
+    httpClient: server,
+    bearerToken: () => accessFor(homeId, account: account),
+  ),
+);
+
+typedef _Seed = ({
+  String tableId,
+  String nameField,
+  String priceField,
+  String locationField,
+  String drillId,
+});
+
+Future<_Seed> _seedInventory(TablesServer server) async {
+  final api = _api(server);
+  var table = await api.createTable(body: const TableTitle(title: 'Inventory'));
+  final tableId = table.id;
+
+  Future<TableField> field(String name, TableFieldKind kind) async {
+    table = await api.addTableField(
+      id: tableId,
+      ifMatch: table.etag,
+      body: NewTableField(kind: kind, name: name),
+    );
+    return table.fields.last;
+  }
+
+  final name = await field('Name', TableFieldKind.text);
+  final price = await field('Price', TableFieldKind.decimal);
+  final purchased = await field('Purchased', TableFieldKind.date);
+  final location = await field('Location', TableFieldKind.text);
+
+  final drill = await api.addTableRow(
+    id: tableId,
+    body: NewTableRow(
+      cells: {
+        name.id: TableCellText(value: 'Drill'),
+        price.id: TableCellDecimal(value: '12.30'),
+        purchased.id: TableCellDate(value: '2026-12-20'),
+        location.id: TableCellText(value: 'Garage'),
+      },
+    ),
+  );
+  await api.addTableRow(
+    id: tableId,
+    body: NewTableRow(
+      cells: {
+        name.id: TableCellText(value: 'Saw'),
+        price.id: TableCellDecimal(value: '45.00'),
+        purchased.id: TableCellDate(value: '2026-01-15'),
+        location.id: TableCellText(value: 'Loft'),
+      },
+    ),
+  );
+  server.clearLog();
+  return (
+    tableId: tableId,
+    nameField: name.id,
+    priceField: price.id,
+    locationField: location.id,
+    drillId: drill.id,
+  );
+}
+
+void main() {
+  late Phone phone;
+  late ServerRegistry registry;
+  late HouseholdServer households;
+  late TablesServer server;
+  late AccountSessions sessions;
+  late AccountSession session;
+
+  setUp(() async {
+    phone = await Phone.create();
+    households = HouseholdServer();
+    households.roster.add(
+      rosterMember(TablesServer.memberAccount, 'sam', 'Sam Reed', 'member'),
+    );
+    final tablesModule = navModule(
+      'tables',
+      'Tables',
+      icon: 'grid',
+      german: 'Tabellen',
+    );
+    final tablesSurface = tablesModule['surface']! as Map<String, Object?>;
+    tablesSurface['routes'] = ['/tables', '/tables/table/{id}'];
+    tablesSurface['dynamic_apps'] = true;
+    households.modules[homeId] = [tablesModule];
+    // The G5 manifest entry: nav Tables/grid and module-qualified routes.
+    households.extraManifestModules.add({
+      'id': 'tables',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {
+          'name': 'Tables',
+          'icon': 'grid',
+          'names': {'de': 'Tabellen'},
+        },
+        'routes': ['/tables', '/tables/table/{id}'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+        'dynamic_apps': true,
+      },
+      'bundle': null,
+      'content_reads': <String>[],
+    });
+    server = TablesServer(households);
+    final signed = await signInTo(
+      phone,
+      server,
+      moreScopes: const ['tables:read', 'tables:write'],
+    );
+    sessions = signed.sessions;
+    session = signed.session;
+    registry = ServerRegistry.release(
+      httpClient: server,
+      storage: FileServerStorage(File('${phone.root.path}/servers.json')),
+    );
+    await registry.load();
+  });
+
+  tearDown(() => phone.dispose());
+
+  Future<void> openHub(
+    WidgetTester tester, {
+    AccountSessions? usingSessions,
+    AccountSession? asSession,
+    PlatformSaveDialog? picker,
+    Size size = const Size(390, 844),
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: ModuleShell(
+          session: asSession ?? session,
+          sessions: usingSessions ?? sessions,
+          httpClient: server,
+          webSession: WebSessionCleanup(FakeCookieStore()),
+          nativeModules: hubModulesFor(registry, saveDialog: picker),
+          openInBrowser: (_) => fail('browser handoff'),
+          onSignInAgain: () {},
+          onSignedOut: (_, _) {},
+        ),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.byType(StubeScaffold).evaluate().isNotEmpty,
+      what: 'signed-in Hub shell',
+    );
+    expect(generalOAuthApp.modules, contains('tables'));
+    expect(households.modulesRequests(), greaterThan(0));
+  }
+
+  Future<void> tapText(
+    WidgetTester tester,
+    String text, {
+    bool last = false,
+  }) async {
+    final finder = find.text(text);
+    expect(finder, findsWidgets, reason: 'missing text: $text');
+    final target = last ? finder.last : finder.first;
+    await tester.ensureVisible(target);
+    await tester.tap(target);
+    await settle(tester);
+  }
+
+  Future<void> openGrid(WidgetTester tester, _Seed seed) async {
+    final nav = find.descendant(
+      of: find.byType(NavigationBar),
+      matching: find.text('Tables'),
+    );
+    expect(nav, findsOneWidget);
+    await tester.tap(nav);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Inventory').evaluate().isNotEmpty,
+      what: 'Tables discovery list',
+    );
+    await tapText(tester, 'Inventory');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'Inventory grid',
+    );
+    // The native module opens `/table/<local UUID>` over the session bearer;
+    // REST paths never carry a global ID.
+    expect(server.tableReads.where((r) => r.id == seed.tableId), isNotEmpty);
+    expect(server.tableReads.last.account, isNotNull);
+    expect(
+      server.calls.every((c) => !c.path.contains('stube:tables:table:')),
+      isTrue,
+    );
+    expect(server.unauthorized, isEmpty);
+  }
+
+  Future<void> openSharePanel(WidgetTester tester) async {
+    await tapText(tester, 'Share');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Sam Reed').evaluate().isNotEmpty &&
+          server.calls.any(
+            (c) => c.method == 'GET' && c.path.endsWith('/members'),
+          ),
+      what: 'share panel',
+    );
+  }
+
+  Finder field(String label) => find.widgetWithText(TextField, label);
+
+  Future<void> openRowEditor(WidgetTester tester, String row) async {
+    await tapText(tester, row);
+    if (find.text('Edit').evaluate().isNotEmpty) await tapText(tester, 'Edit');
+    await settleOrFail(
+      tester,
+      done: () => find.byType(TextField).evaluate().isNotEmpty,
+      what: 'row editor',
+    );
+  }
+
+  Future<void> saveRow(WidgetTester tester) async {
+    await tapText(tester, 'Save', last: true);
+    await settle(tester);
+  }
+
+  Future<void> backgroundAndBack(WidgetTester tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await settle(tester);
+  }
+
+  testWidgets('hub_inventory_compact_and_wide', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    // Row editor labels follow the table's column names.
+    for (final label in ['Name', 'Price', 'Purchased', 'Location']) {
+      expect(field(label), findsOneWidget, reason: label);
+    }
+    await tester.enterText(field('Price'), '13.00');
+    await saveRow(tester);
+
+    final saved = await _api(server)
+        .getTableRow(id: seed.tableId, row: seed.drillId);
+    expect((saved.cells[seed.priceField]! as TableCellDecimal).value, '13.00');
+    final patch = server.calls.singleWhere((c) => c.method == 'PATCH');
+    expect(
+      patch.path,
+      '/api/tables/v1/tables/${seed.tableId}/rows/${seed.drillId}',
+    );
+    expect(patch.account, subject);
+    expect(patch.key, isNotNull);
+    expect(patch.match, '"1"');
+
+    // Wide keeps the same grid mounted and shows every column.
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pump();
+    await settle(tester);
+    expect(find.byType(NavigationRail), findsOneWidget);
+    const columns = ['Drill', 'Saw', 'Name', 'Price', 'Purchased', 'Location'];
+    for (final title in columns) {
+      expect(find.text(title), findsWidgets, reason: title);
+    }
+    expect(tester.takeException(), isNull);
+
+    // Filter/Sort controls apply G2 query params, not client-side.
+    await tapText(tester, 'Filter');
+    await tapText(tester, 'Location');
+    await tester.enterText(find.byType(TextField).last, 'Garage');
+    await tapText(tester, 'Apply');
+    await tapText(tester, 'Sort');
+    await tapText(tester, 'Price');
+    await tapText(tester, 'Descending');
+    await tapText(tester, 'Apply');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Saw').evaluate().isEmpty,
+      what: 'filtered rows',
+    );
+    final query = server.queries.last.queryParameters;
+    expect(query, containsPair('filter_field', seed.locationField));
+    expect(query, containsPair('filter_kind', 'text'));
+    expect(query, containsPair('filter_value', 'Garage'));
+    expect(query, containsPair('sort_field', seed.priceField));
+    expect(query, containsPair('descending', 'true'));
+    expect(find.text('Drill'), findsOneWidget);
+  });
+
+  testWidgets('hub_conflict_keeps_input', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Name'), 'Cordless drill');
+
+    // Another client edits the row through the generated G2 client.
+    await _api(server).editTableRow(
+      id: seed.tableId,
+      row: seed.drillId,
+      ifMatch: '"1"',
+      body: TablePatch(
+        cells: {seed.nameField: const TableCellText(value: 'Hammer')},
+      ),
+    );
+    final beforeSave = server.calls.length;
+    await saveRow(tester);
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.calls.skip(beforeSave).any((c) => c.method == 'PATCH') &&
+          find.textContaining('changed').evaluate().isNotEmpty,
+      what: 'stale save conflict',
+    );
+
+    final stale = server.calls
+        .skip(beforeSave)
+        .singleWhere((c) => c.method == 'PATCH');
+    expect(stale.match, '"1"');
+    expect(stale.key, isNotNull);
+    expect(find.widgetWithText(TextField, 'Cordless drill'), findsOneWidget);
+    final serverRow = await _api(server)
+        .getTableRow(id: seed.tableId, row: seed.drillId);
+    expect((serverRow.cells[seed.nameField]! as TableCellText).value, 'Hammer');
+
+    // Conflict copy offers Reload latest instead of overwriting.
+    await tapText(tester, 'Reload latest');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(TextField, 'Hammer').evaluate().isNotEmpty,
+      what: 'reloaded row',
+    );
+  });
+
+  testWidgets('hub_share_export_and_clear_revoked_grid', (tester) async {
+    final seed = await _seedInventory(server);
+    final saved = <({String name, List<int> bytes})>[];
+    final picker = PlatformSaveDialog(
+      cacheDirectory: () async => phone.root,
+      showDialog: (params) async {
+        final source = params.sourceFilePath!;
+        saved.add((
+          name: source.split(Platform.pathSeparator).last,
+          bytes: File(source).readAsBytesSync(),
+        ));
+        return 'saved';
+      },
+    );
+    await openHub(tester, picker: picker);
+    await openGrid(tester, seed);
+
+    await openSharePanel(tester);
+    await tapText(tester, 'Sam Reed');
+    await tapText(tester, 'Editor');
+    await tapText(tester, 'Share', last: true);
+    await settleOrFail(
+      tester,
+      done: () => server.memberWrites.isNotEmpty,
+      what: 'member grant',
+    );
+    final grant = server.memberWrites.single;
+    expect(grant.account, TablesServer.memberAccount);
+    expect(grant.body, {'role': 'editor'});
+    final put = server.calls.lastWhere((c) => c.method == 'PUT');
+    expect(put.key, isNotNull);
+    expect(put.match, isNotNull);
+
+    // Export reads the generated readTable stream and saves through SaveDialog.
+    await tapText(tester, 'Export');
+    expect(
+      find.textContaining(RegExp('revok', caseSensitive: false)),
+      findsOneWidget,
+      reason: 'explain that saved copies remain outside revocation',
+    );
+    await tapText(tester, 'Export', last: true);
+    await settleOrFail(
+      tester,
+      done: () => saved.isNotEmpty,
+      what: 'saved export',
+    );
+    expect(server.exportReads, [seed.tableId]);
+    expect(saved.single.bytes, NativeServer.zip);
+    expect(saved.single.name, endsWith('.zip'));
+    expect(
+      server.calls.lastWhere((c) => c.path.endsWith('/export')).account,
+      subject,
+    );
+    final copy = await (await _api(server).readTable(id: seed.tableId))
+        .toList();
+    expect(copy.expand((chunk) => chunk).toList(), NativeServer.zip);
+
+    // A second session is the editor whose open grid the owner revokes.
+    await tester.pumpWidget(const SizedBox.shrink());
+    final sam = await signInTo(
+      phone,
+      server,
+      account: TablesServer.memberAccount,
+      moreScopes: const ['tables:read', 'tables:write'],
+    );
+    server.clearLog();
+    await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
+    await openGrid(tester, seed);
+    expect(find.text('Share'), findsNothing, reason: 'grants are owner-only');
+    expect(server.tableReads.last.account, TablesServer.memberAccount);
+    expect(server.unauthorized, isEmpty);
+
+    server.revokeOnServer(seed.tableId, TablesServer.memberAccount);
+    await backgroundAndBack(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isEmpty,
+      what: 'cleared revoked grid',
+    );
+    expect(find.text('Saw'), findsNothing);
+    expect(server.unauthorized, isEmpty);
+  });
+
+  testWidgets('hub_share_refresh_failure_recovers_without_regrant', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    await openSharePanel(tester);
+
+    final revision = server.revisionOf(seed.tableId);
+    await tapText(tester, 'Sam Reed');
+    await tapText(tester, 'Editor');
+    // The grant PUT succeeds and persists; the following membership GET fails.
+    server.failMemberReadAfterGrant = true;
+    await tapText(tester, 'Share', last: true);
+
+    final unconfirmed = RegExp(
+      r'unconfirmed|could not (be )?refresh',
+      caseSensitive: false,
+    );
+    await settleOrFail(
+      tester,
+      done: () =>
+          server.failedMemberReads == 1 &&
+          find.textContaining(unconfirmed).evaluate().isNotEmpty,
+      what: 'unconfirmed membership after failed refresh',
+    );
+    expect(server.memberWrites.single.account, TablesServer.memberAccount);
+    expect(server.memberWrites.single.body, {'role': 'editor'});
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'editor');
+    expect(server.revisionOf(seed.tableId), revision + 1);
+    final put = server.calls.singleWhere((c) => c.method == 'PUT');
+    expect(put.key, isNotNull);
+    expect(put.match, '"$revision"');
+
+    // Unreadable membership is not rendered as private or as stale grants.
+    expect(
+      find.textContaining(
+        RegExp(
+          r'only you can see|no one else|not shared|no access|'
+          r'private to you|private table|this table is private',
+          caseSensitive: false,
+        ),
+      ),
+      findsNothing,
+    );
+    expect(find.text('Sam Reed'), findsNothing);
+    expect(find.text('Editor'), findsNothing);
+    expect(find.text('Reload'), findsOneWidget);
+
+    final memberPath = '/api/tables/v1/tables/${seed.tableId}/members';
+    final beforeCalls = server.calls.length;
+    final beforeWrites = server.memberWrites.length;
+    await tapText(tester, 'Reload');
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.text('Sam Reed').evaluate().isNotEmpty &&
+          find.text('Editor').evaluate().isNotEmpty &&
+          find.text('Reload').evaluate().isEmpty,
+      what: 'confirmed membership after reload',
+    );
+
+    final retry = server.calls.skip(beforeCalls).toList();
+    expect(retry, isNotEmpty);
+    expect(
+      retry.every((c) => c.method == 'GET'),
+      isTrue,
+      reason: 'reload is read-only',
+    );
+    expect(retry.where((c) => c.path == memberPath), isNotEmpty);
+    expect(server.memberWrites, hasLength(beforeWrites));
+    expect(server.revisionOf(seed.tableId), revision + 1);
+    expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'editor');
+
+    final members = await _api(server).listTableMembers(id: seed.tableId);
+    expect(members.items.single.accountId, TablesServer.memberAccount);
+    expect(members.items.single.role, TableGrantRole.editor);
+    expect(server.unauthorized, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+}

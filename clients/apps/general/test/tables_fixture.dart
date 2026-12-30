@@ -1,0 +1,299 @@
+// In-memory Tables API for tables_hub_test.dart. Uses the real generated client
+// contract: bearer auth, local UUID paths, If-Match revisions, Idempotency-Key
+// mutations, row query parameters, export and the one-shot 503 refresh case.
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+import 'support/fixture.dart';
+import 'support/household_server.dart';
+import 'support/native_server.dart';
+
+typedef TableCall = ({
+  String method,
+  String path,
+  String account,
+  String? key,
+  String? match,
+});
+
+class TablesServer extends NativeServer {
+  TablesServer(super.households) {
+    photosEnabled[homeId] = false;
+  }
+
+  static const memberAccount =
+      'stube:core:account:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d5';
+
+  final _tables = <String, Map<String, dynamic>>{};
+  final _rows = <String, Map<String, Map<String, dynamic>>>{};
+  final _grants = <String, Map<String, String>>{};
+  var _next = 1;
+
+  final calls = <TableCall>[];
+  final unauthorized = <String>[];
+  final tableReads = <({String id, String account})>[];
+  final queries = <Uri>[];
+  final exportReads = <String>[];
+  final memberWrites = <({String account, Map<String, dynamic> body})>[];
+
+  /// Arms one 503 for the first membership GET after the next successful grant.
+  bool failMemberReadAfterGrant = false;
+  int failedMemberReads = 0;
+  var _failNextMemberRead = false;
+
+  String _id() =>
+      '018f0f3e-8b2a-7c11-9a4d-6d10a2b3${(_next++).toRadixString(16).padLeft(4, '0')}';
+
+  int revisionOf(String id) => _tables[id]!['revision'] as int;
+
+  String? grantOf(String id, String account) => _grants[id]?[account];
+
+  /// Simulates the owner revoking [account] from another client.
+  void revokeOnServer(String id, String account) {
+    _grants[id]?.remove(account);
+    _tables[id]!['revision'] = revisionOf(id) + 1;
+  }
+
+  void clearLog() {
+    calls.clear();
+    unauthorized.clear();
+    tableReads.clear();
+    queries.clear();
+    exportReads.clear();
+    memberWrites.clear();
+    failedMemberReads = 0;
+    failMemberReadAfterGrant = false;
+    _failNextMemberRead = false;
+  }
+
+  String? _accountOf(http.BaseRequest request) {
+    final header = request.headers['authorization'];
+    for (final account in [subject, memberAccount]) {
+      if (header == 'Bearer ${accessFor(homeId, account: account)}') {
+        return account;
+      }
+    }
+    return null;
+  }
+
+  String? _role(String id, String account) => _tables[id] == null
+      ? null
+      : account == subject
+      ? 'owner'
+      : _grants[id]?[account];
+
+  Map<String, dynamic> _table(String id, String account) => {
+    'id': id,
+    'title': _tables[id]!['title'],
+    'revision': _tables[id]!['revision'],
+    'role': _role(id, account),
+    'fields': _tables[id]!['fields'],
+  };
+
+  int? _revision(http.BaseRequest request) => int.tryParse(
+    (request.headers['if-match'] ?? '').replaceAll(
+      RegExp(r'^"|"$|-(gzip|br|zstd)$'),
+      '',
+    ),
+  );
+
+  http.StreamedResponse _json(
+    int status,
+    Object body, {
+    int? etag,
+    String type = 'application/json',
+  }) => http.StreamedResponse(
+    Stream.value(utf8.encode(jsonEncode(body))),
+    status,
+    headers: {'content-type': type, if (etag != null) 'etag': '"$etag"'},
+  );
+
+  http.StreamedResponse _ok(Object body, {int? etag}) =>
+      _json(200, body, etag: etag);
+
+  http.StreamedResponse _problem(int status, String type) => _json(status, {
+    'type': 'urn:stube:problem:$type',
+    'title': type,
+    'status': status,
+  }, type: 'application/problem+json');
+
+  Future<Map<String, dynamic>> _body(http.BaseRequest request) async {
+    final text = await request.finalize().bytesToString();
+    return text.isEmpty
+        ? <String, dynamic>{}
+        : jsonDecode(text) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    if (!path.startsWith('/api/tables/v1/tables')) {
+      return super.send(request);
+    }
+    final account = _accountOf(request);
+    if (account == null) {
+      unauthorized.add('${request.method} $path');
+      return _problem(401, 'unauthenticated');
+    }
+    final key = request.headers['idempotency-key'];
+    calls.add((
+      method: request.method,
+      path: path,
+      account: account,
+      key: key,
+      match: request.headers['if-match'],
+    ));
+    if (request.method != 'GET' && key == null) {
+      return _problem(400, 'validation');
+    }
+
+    final tail = request.url.pathSegments.skip(4).toList();
+    if (tail.isEmpty) {
+      if (request.method == 'GET') {
+        return _ok({
+          'items': [
+            for (final id in _tables.keys)
+              if (_role(id, account) != null) _table(id, account),
+          ],
+        });
+      }
+      final body = await _body(request);
+      final id = _id();
+      _tables[id] = <String, dynamic>{
+        'title': body['title'],
+        'revision': 1,
+        'fields': <Object>[],
+      };
+      _rows[id] = {};
+      _grants[id] = {};
+      return _ok(_table(id, account), etag: 1);
+    }
+
+    final id = tail[0];
+    final role = _role(id, account);
+    if (role == null) return _problem(404, 'not-found');
+    if (tail.length == 1) {
+      if (request.method != 'GET') return _problem(404, 'not-found');
+      tableReads.add((id: id, account: account));
+      return _ok(_table(id, account), etag: revisionOf(id));
+    }
+
+    if (tail[1] == 'fields') {
+      if (role != 'owner') return _problem(403, 'forbidden');
+      if (_revision(request) != revisionOf(id)) {
+        return _problem(412, 'precondition-failed');
+      }
+      final body = await _body(request);
+      (_tables[id]!['fields'] as List).add(<String, dynamic>{
+        'id': _id(),
+        'name': body['name'],
+        'kind': body['kind'],
+      });
+      _tables[id]!['revision'] = revisionOf(id) + 1;
+      return _ok(_table(id, account), etag: revisionOf(id));
+    }
+
+    if (tail[1] == 'members') {
+      if (role != 'owner') return _problem(403, 'forbidden');
+      if (tail.length == 2 && request.method == 'GET') {
+        if (_failNextMemberRead) {
+          _failNextMemberRead = false;
+          failedMemberReads++;
+          return _problem(503, 'unavailable');
+        }
+        final accounts = _grants[id]!.keys.toList()..sort();
+        return _ok({
+          'items': [
+            for (final accountId in accounts)
+              {'account_id': accountId, 'role': _grants[id]![accountId]},
+          ],
+        });
+      }
+      if (tail.length == 3 && request.method == 'PUT') {
+        if (_revision(request) != revisionOf(id)) {
+          return _problem(412, 'precondition-failed');
+        }
+        final body = await _body(request);
+        final target = tail[2];
+        _grants[id]![target] = body['role'] as String;
+        memberWrites.add((account: target, body: body));
+        if (failMemberReadAfterGrant) {
+          failMemberReadAfterGrant = false;
+          _failNextMemberRead = true;
+        }
+        _tables[id]!['revision'] = revisionOf(id) + 1;
+        return _ok(_table(id, account), etag: revisionOf(id));
+      }
+      return _problem(404, 'not-found');
+    }
+
+    if (tail[1] == 'rows') {
+      if (tail.length == 2 && request.method == 'GET') {
+        queries.add(request.url);
+        var rows = _rows[id]!.values.toList();
+        final q = request.url.queryParameters;
+        final filterField = q['filter_field'];
+        final filterValue = q['filter_value'];
+        if (filterField != null && filterValue != null) {
+          rows = rows.where((row) {
+            final cell = (row['cells'] as Map)[filterField] as Map?;
+            return '${cell?['value']}' == filterValue;
+          }).toList();
+        }
+        return _ok({'items': rows, 'next_cursor': null});
+      }
+      if (tail.length == 2 && request.method == 'POST') {
+        if (role != 'owner' && role != 'editor') {
+          return _problem(403, 'forbidden');
+        }
+        final body = await _body(request);
+        final rowId = _id();
+        final row = <String, dynamic>{
+          'id': rowId,
+          'revision': 1,
+          'cells': body['cells'],
+        };
+        _rows[id]![rowId] = row;
+        return _ok(row, etag: 1);
+      }
+      if (tail.length == 3) {
+        final row = _rows[id]![tail[2]];
+        if (row == null) return _problem(404, 'not-found');
+        if (request.method == 'GET') {
+          return _ok(row, etag: row['revision'] as int);
+        }
+        if (request.method != 'PATCH') return _problem(404, 'not-found');
+        if (role != 'owner' && role != 'editor') {
+          return _problem(403, 'forbidden');
+        }
+        if (_revision(request) != row['revision']) {
+          return _problem(412, 'precondition-failed');
+        }
+        final body = await _body(request);
+        final merged = Map<String, dynamic>.from(row['cells'] as Map);
+        for (final entry in (body['cells'] as Map<String, dynamic>).entries) {
+          if (entry.value == null) {
+            merged.remove(entry.key);
+          } else {
+            merged[entry.key] = entry.value;
+          }
+        }
+        row['cells'] = merged;
+        row['revision'] = (row['revision'] as int) + 1;
+        return _ok(row, etag: row['revision'] as int);
+      }
+      return _problem(404, 'not-found');
+    }
+
+    if (tail.length == 2 && tail[1] == 'export' && request.method == 'GET') {
+      exportReads.add(id);
+      return http.StreamedResponse(
+        Stream.value(NativeServer.zip),
+        200,
+        headers: {'content-type': 'application/zip'},
+      );
+    }
+    return _problem(404, 'not-found');
+  }
+}
