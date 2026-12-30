@@ -10,8 +10,9 @@ struct HubWatch: App {
     WindowGroup {
       ShoppingView(phone: phone)
         .privacySensitive()
+        .onDisappear { phone.transition(to: .background) }
         .onChange(of: phase, initial: true) { _, phase in
-          phone.setActive(phase == .active)
+          phone.transition(to: phase)
         }
     }
   }
@@ -20,6 +21,7 @@ struct HubWatch: App {
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var shopping = Shopping()
   private var active = false
+  private var retry: Task<Void, Never>?
   private var lastInvalidation: String?
   private let session = WCSession.default
 
@@ -29,28 +31,54 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     session.activate()
   }
 
-  func setActive(_ active: Bool) {
-    self.active = active
-    if active { refresh() } else { shopping.close() }
+  func transition(to phase: ScenePhase) {
+    retry?.cancel()
+    active = phase == .active
+    switch phase {
+    case .active: refresh()
+    case .inactive: shopping.suspend()
+    default: shopping.close()
+    }
   }
 
-  func refresh(list: String? = nil) {
+  func refresh(list: String? = nil, canRetry: Bool = true) {
     guard active else { return }
-    guard session.activationState == .activated, session.isCompanionAppInstalled else {
+    retry?.cancel()
+    shopping.expire(at: .now)
+    guard session.activationState == .activated else {
+      if session.activationState == .notActivated && canRetry { session.activate() }
+      disconnected(list: list, canRetry: canRetry)
+      return
+    }
+    guard session.isCompanionAppInstalled else {
       shopping.clear("Open Hub on your paired iPhone.")
       return
     }
     guard session.isReachable else {
-      shopping.disconnect(at: .now)
+      disconnected(list: list, canRetry: canRetry)
       return
     }
     let request = shopping.begin(list: list)
     session.sendMessage(request.arguments) { response in
-      DispatchQueue.main.async { self.shopping.receive(response, for: request, at: .now) }
+      DispatchQueue.main.async {
+        let rediscover = self.shopping.receive(response, for: request, at: .now)
+        if rediscover { self.refresh(canRetry: false) }
+      }
     } errorHandler: { _ in
       DispatchQueue.main.async {
-        self.shopping.receive(["status": "offline"], for: request, at: .now)
+        guard self.shopping.isPending(request) else { return }
+        self.disconnected(list: list, canRetry: canRetry)
       }
+    }
+  }
+
+  private func disconnected(list: String?, canRetry: Bool) {
+    shopping.disconnect(at: .now)
+    guard canRetry else { return }
+    retry = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(1))
+      guard !Task.isCancelled else { return }
+      self.refresh(list: list, canRetry: false)
     }
   }
 
@@ -63,11 +91,19 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     _ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState,
     error: Error?
   ) {
-    DispatchQueue.main.async { self.refresh() }
+    DispatchQueue.main.async {
+      if activationState == .activated && !self.shopping.loading { self.refresh() }
+    }
   }
 
   func sessionReachabilityDidChange(_ session: WCSession) {
-    DispatchQueue.main.async { self.refresh() }
+    DispatchQueue.main.async {
+      if !session.isReachable {
+        self.shopping.disconnect(at: .now)
+      } else if !self.shopping.loading {
+        self.refresh()
+      }
+    }
   }
 
   func sessionCompanionAppInstalledDidChange(_ session: WCSession) {
@@ -86,12 +122,15 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       guard let id = message["invalidate"] as? String, id != self.lastInvalidation else { return }
       self.lastInvalidation = id
       self.shopping.clear("Hub access changed. Refresh to reconnect.")
+      self.refresh(canRetry: false)
     }
   }
 }
 
 struct ShoppingView: View {
   @ObservedObject var phone: Phone
+  @Environment(\.scenePhase) private var phase
+  @FocusState private var scrollFocused: Bool
   private var shopping: Shopping { phone.shopping }
 
   var body: some View {
@@ -106,11 +145,20 @@ struct ShoppingView: View {
         Text(page.household).font(.headline)
         if let name = page.name {
           Text(name).accessibilityAddTraits(.isHeader)
-          if page.items.isEmpty { Text("No items") }
+          if shopping.showsEmpty { Text("No items") }
           ForEach(page.items) { item in
             Label(item.label, systemImage: item.checked ? "checkmark.circle.fill" : "circle")
               .accessibilityLabel(Text(item.label))
               .accessibilityValue(item.checked ? "Checked" : "Unchecked")
+          }
+          ForEach(page.chores ?? []) { chore in
+            VStack(alignment: .leading) {
+              Text(chore.title)
+              Text("Due \(chore.dueDate)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+            .accessibilityElement(children: .combine)
           }
         } else if page.lists.isEmpty {
           Text("No shared shopping lists")
@@ -126,6 +174,13 @@ struct ShoppingView: View {
         Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh() }
       }
     }
+    .focused($scrollFocused)
+    .defaultFocus($scrollFocused, true)
+    .task(id: shopping.updated) {
+      await Task.yield()
+      if phase == .active && !Task.isCancelled { scrollFocused = true }
+    }
+    .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
     .navigationTitle("Shopping")
     .task(id: shopping.deadline) {
       guard let deadline = shopping.deadline else { return }
