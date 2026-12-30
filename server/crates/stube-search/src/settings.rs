@@ -232,7 +232,7 @@ mod tests {
             let mut kinds = KindRegistry::default();
             kinds.register(
                 stube_sdk::CORE_ID,
-                JobKind::new("core.search-reindex", Arc::new(Noop)),
+                JobKind::new(crate::reindex::RUN_JOB, Arc::new(Noop)),
             );
             SearchService::new(
                 self.test_db.db().clone(),

@@ -30,12 +30,12 @@ Risk: unknown-length table exports need streaming without a multi-GB buffer or a
 
 Requires: structured-records group 6 ("Portable snapshot"); household-tables group 8 ("Stream unknown-length ZIP entries")
 
-- [ ] 4.1 Fail `export_archive_parity`, `revoked_resource_link_is_denied` and `oversized_mcp_resource_directs_to_rest_export` before serving the archive and authorized MCP resource.
+- [x] 4.1 Fail `export_archive_parity`, `revoked_resource_link_is_denied` and `oversized_mcp_resource_directs_to_rest_export` before serving the archive and authorized MCP resource.
 
 ## 5. Build a table on web
 
-- [ ] 5.1 Fail `web_inventory_schema_and_rows` before adding discovery, table and column editing, grid and row detail.
-- [ ] 5.2 Fail `web_filter_sort_share_export_and_revoke` and `web_stale_edit_keeps_draft` before completing controls and resync.
+- [x] 5.1 Fail `web_inventory_schema_and_rows` before adding discovery, table and column editing, grid and row detail.
+- [x] 5.2 Fail `web_filter_sort_share_export_and_revoke` and `web_stale_edit_keeps_draft` before completing controls and resync.
 
 ## 6. Maintain inventory in Hub
 

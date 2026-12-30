@@ -1,3 +1,5 @@
+import '../texts/import_words.dart';
+
 /// One reason the import pauses or waits for, in the person's words.
 final class ImportReason {
   /// A reason said as [words]; [byItself] is whether the engine retries it without the person.
@@ -230,7 +232,18 @@ abstract final class ImportReasons {
 
   /// The words of [reason]. A reason the app does not know is never guessed at: it says to
   /// resume, unless the engine says it goes on by itself ([byItself]).
-  static String words(String? reason, {bool byItself = false}) =>
-      of(reason)?.words ??
-      (byItself ? 'Waiting to try again.' : 'Resume to try again.');
+  static String words(
+    String? reason, {
+    bool byItself = false,
+    ImportWords says = const EnglishImportWords(),
+  }) =>
+      known(reason, says) ??
+      (byItself ? says.waitingToTryAgain : says.resumeToTryAgain);
+
+  /// The words of [reason] in the language of [says], or null when the app does not know it.
+  static String? known(String? reason, ImportWords says) => of(reason) == null
+      ? null
+      : says.reason(
+          table.containsKey(reason) ? reason! : 'insufficient_storage',
+        );
 }

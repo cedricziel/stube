@@ -72,6 +72,14 @@ impl KindRegistry {
         self.default_off.iter().copied()
     }
 
+    /// The kinds whose jobs those who manage the household see, in name order.
+    pub fn household_visible(&self) -> impl Iterator<Item = &str> {
+        self.kinds
+            .values()
+            .filter(|info| info.kind.household_visible)
+            .map(|info| info.kind.kind.as_str())
+    }
+
     /// Every queue a registered kind runs on, in name order.
     pub fn queues(&self) -> impl Iterator<Item = &str> {
         let queues: BTreeSet<&str> = self
@@ -135,7 +143,6 @@ mod tests {
             "photos",
             JobKind::new("photos.index", Arc::new(Handler)).queue("photos"),
         );
-
         assert_eq!(
             registry.modules_on_queues(["files"].into_iter()),
             ["files"].into()
@@ -143,6 +150,21 @@ mod tests {
         assert_eq!(
             registry.modules_on_queues(["files", "photos"].into_iter()),
             ["files", "photos"].into()
+        );
+    }
+
+    #[test]
+    fn a_kind_is_shown_only_when_it_says_so() {
+        let mut registry = KindRegistry::default();
+        registry.register("files", JobKind::new("files.index", Arc::new(Handler)));
+        registry.register(
+            "music",
+            JobKind::new("music.rescan", Arc::new(Handler)).household_visible(),
+        );
+
+        assert_eq!(
+            registry.household_visible().collect::<Vec<_>>(),
+            ["music.rescan"]
         );
     }
 }

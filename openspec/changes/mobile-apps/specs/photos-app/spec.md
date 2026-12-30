@@ -1284,7 +1284,7 @@ The app SHALL offer up to 50 chosen photos and videos, of at most 500 MB togethe
 
 ### Requirement: Share chosen photos
 
-The Library and album selections SHALL offer Share for the chosen items, ask for Original or Preview before anything is requested, show how many are prepared with Cancel, and keep or end the selection by how the run ends.
+The Library and album selections SHALL offer Share for the chosen items, ask for Original or Preview before anything is requested, in a sheet over the photos, show how many are prepared with Cancel, and keep or end the selection by how the run ends. A tap beside the sheet and a system Back SHALL do what Cancel does.
 
 #### Scenario: Not allowed or too many
 

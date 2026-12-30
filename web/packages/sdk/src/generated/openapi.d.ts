@@ -417,6 +417,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/v1/files/{id}/note-move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Moves a note to another folder of its notebook. When the caller may view the whole notebook, links are changed where needed, in every note there the caller may edit and in the note itself, so that each leads to the same note or file as before. Each changed note keeps its earlier version. Notes with a link that may lead elsewhere are named in `kept`. Otherwise, or with `change_links` false, only the note is moved and `links_checked` is false. A folder outside the notebook is refused with `files:other-notebook`, more than 200 other notes with `files:too-many-links`; nothing is moved then. `dry_run` only says what would change. To undo a move, move the note back and give the `changes` of the first answer as `undo`. */
+        post: operations["moveNote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files/v1/files/{id}/note-rename": {
         parameters: {
             query?: never;
@@ -1594,6 +1611,22 @@ export interface paths {
         options?: never;
         head?: never;
         patch: operations["renameTable"];
+        trace?: never;
+    };
+    "/api/tables/v1/tables/{id}/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readTable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/tables/v1/tables/{id}/fields": {
@@ -4878,6 +4911,7 @@ export interface components {
         };
         FilesCopyAccepted: {
             folder: components["schemas"]["FilesNode"];
+            /** @description The job that fills the folder. It cannot be looked up; the folder shows the state. */
             job: string;
         };
         /** @enum {string} */
@@ -5162,6 +5196,12 @@ export interface components {
         };
         /** @description One trashed node as `GET /spaces/{id}/trash` returns it. */
         FilesTrashItem: components["schemas"]["FilesNode"] & {
+            /**
+             * @description Visible folder ancestors of the original parent, root first, as global folder IDs,
+             *     including the immediate parent when visible; empty when the immediate parent is
+             *     missing or not visible, even when a higher folder is visible.
+             */
+            original_ancestor_ids?: string[];
             /** @description The visible path it was trashed from; `…/` where ancestors are invisible. */
             original_path: string;
             /**
@@ -5748,6 +5788,53 @@ export interface components {
              * @description Rows whose content changed.
              */
             updated: number;
+        };
+        /** @description What a move did, or would do. */
+        MovedNote: {
+            /** @description How many notes have changed links, the moved one included. */
+            changed: number;
+            /** @description The notes that were saved, for `undo`. Empty for `dry_run`. */
+            changes: components["schemas"]["SavedNote"][];
+            /** @description The note's global ID. */
+            id: string;
+            /** @description These notes, by name; at most 200. */
+            kept: components["schemas"]["LinkedNote"][];
+            /**
+             * @description Whether links were looked for. `false` when the caller did not want them changed or may
+             *     not view the whole notebook, or the note is in none; the last two are not told apart.
+             */
+            links_checked: boolean;
+            /**
+             * @description How many notes have a link that may lead elsewhere now: the caller may not change them,
+             *     somebody saved them meanwhile, there were too many, or the link would need a folder that
+             *     it cannot name.
+             */
+            not_changed: number;
+            /** @description The folder it is in now, or would be in. */
+            parent: string;
+            /**
+             * @description Whether more notes would change than one move can. Only `dry_run` says so: the move itself
+             *     is refused unless `change_links` is `false`.
+             */
+            too_many_links: boolean;
+        };
+        /** @description The body of `POST /files/{id}/note-move`. */
+        MoveNote: {
+            /**
+             * @description Whether links are changed so that they lead where they led. With `false` only the note is
+             *     moved.
+             * @default true
+             */
+            change_links?: boolean;
+            /** @description Only answer what would change. */
+            dry_run?: boolean;
+            /** @description The global ID of the folder it goes to, in the same notebook. */
+            parent: string;
+            /**
+             * @description To undo a move: its `changes`. Each of these notes gets its text from before, unless
+             *     somebody saved it since or that text differs in more than what links and pictures lead to.
+             */
+            undo?: components["schemas"]["SavedNote"][];
         };
         MoveTask: {
             /** Format: uuid */
@@ -6692,7 +6779,7 @@ export interface components {
         };
         /** @description The answer of an accepted rescan. */
         RescanAccepted: {
-            /** @description The scan job the attachment runs. */
+            /** @description The scan job the attachment runs. It cannot be looked up; the mount shows the state. */
             job: string;
         };
         RescanJob: {
@@ -6734,6 +6821,16 @@ export interface components {
         RotatedSecret: {
             client_id: string;
             client_secret: string;
+        };
+        /** @description A note that a move saved. */
+        SavedNote: {
+            /** @description The note's global ID. */
+            id: string;
+            /**
+             * Format: int64
+             * @description The content version it got.
+             */
+            version: number;
         };
         SavedVersion: {
             replaced_at: string;
@@ -7046,6 +7143,10 @@ export interface components {
             cells: {
                 [key: string]: null | components["schemas"]["TableCell"];
             };
+        };
+        TableResourceLink: {
+            /** @description Global table resource URI in the form stube:tables:collection:<UUID> */
+            uri: string;
         };
         /** @enum {string} */
         TableRole: "owner" | "editor" | "reader";
@@ -9609,6 +9710,90 @@ export interface operations {
             };
             /** @description No such note */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    moveNote: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The file's UUID, not its full ID `stube:files:file:<uuid>` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveNote"];
+            };
+        };
+        responses: {
+            /** @description What was moved and changed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MovedNote"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller may only view the note or the folder */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such note or folder */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The name is taken there, the folder is not in the notebook (`files:other-notebook`), or too many notes would change (`files:too-many-links`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -16105,6 +16290,56 @@ export interface operations {
             };
         };
     };
+    readTable: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Table UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Download a table's schema and rows as a ZIP archive by UUID */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     addTableField: {
         parameters: {
             query?: never;
@@ -21541,7 +21776,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description A page of household jobs */
+            /** @description A page of the household jobs that people asked for */
             200: {
                 headers: {
                     [name: string]: unknown;

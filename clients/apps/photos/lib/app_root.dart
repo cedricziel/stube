@@ -64,6 +64,7 @@ import 'sign_out_import_hook.dart';
 import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
 import 'texts/en.dart';
+import 'texts/import_words.dart';
 import 'texts/photos_texts.dart';
 import 'texts/share_words.dart';
 
@@ -1900,28 +1901,21 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       return;
     }
     final shown = _recoveryShown;
+    final says = ImportWords.inLanguage(StubeLanguageScope.of(context));
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         scrollable: true,
-        title: const Text('Remove unfinished imports?'),
-        content: Text(
-          'Stube Photos cannot tell whether what was shared to this account was '
-          'cleaned up when it was signed out, so it keeps those copies and adds '
-          'nothing new. Removing them deletes the unfinished import copies '
-          'Stube Photos holds on this ${deviceWord()} for this account. Shared '
-          'items that were not added yet are lost and would need sharing again. '
-          'Your originals on the ${deviceWord()} are not touched, and photos '
-          'already in your Stube library stay.',
-        ),
+        title: Text(says.removeUnfinishedTitle),
+        content: Text(says.removeUnfinishedNote(deviceWord())),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialog).pop(false),
-            child: const Text('Cancel'),
+            child: Text(says.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.of(dialog).pop(true),
-            child: const Text('Remove'),
+            child: Text(says.remove),
           ),
         ],
       ),
@@ -1941,16 +1935,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
             _isActiveSession(session) &&
             identical(_recoveryOffer.value, session),
       );
-      _tellShare(switch (outcome) {
-        ImportRecoveryOutcome.cleared => 'Unfinished imports removed.',
-        ImportRecoveryOutcome.notNeeded => 'There was nothing to remove.',
-        ImportRecoveryOutcome.inUse => 'Stube Photos is busy with this account, so nothing was removed. Try again in a moment.',
-        ImportRecoveryOutcome.cannotCheck => 'Stube Photos could not check this account, so nothing was removed. Try again later.',
-        ImportRecoveryOutcome.changed =>
-          'Something changed for this account, so nothing was removed.',
-        ImportRecoveryOutcome.failed =>
-          'Some unfinished imports could not be removed yet. Try again later.',
-      });
+      _tellShare(says.removal(outcome));
       if (identical(_owedPassFor, session)) _owedPassFor = null;
       if (mounted && _isActiveSession(session)) {
         await _offerRecovery(

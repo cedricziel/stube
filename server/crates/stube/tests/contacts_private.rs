@@ -709,6 +709,103 @@ async fn calendar_and_contacts_work_without_each_other() {
     f.stop().await;
 }
 
+/// The core indexes again by itself after an upgrade. That is its own work: it announces no
+/// such run and answers nobody about one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn runs_the_core_starts_are_not_announced() {
+    const EVENTS: &str = "SELECT count(*) FROM core.events";
+    const REBUILT: &str = "SELECT count(DISTINCT kind) FROM core.search_reindex_runs
+        WHERE state='completed' AND kind IN ('calendar/event','contacts/card')";
+    let f = Fixture::with_modules(vec![
+        Box::new(stube_contacts::Contacts::default()),
+        Box::new(stube_calendar::Calendar::default()),
+    ])
+    .await;
+    let anna = f.new_member().await;
+    f.approve_account(anna).await;
+    role(&f, f.account, "owner").await;
+    switch(&f, "calendar", true).await;
+    let scopes = "core:read contacts:read contacts:write calendar:read calendar:write";
+    let token = f.token_for(anna, "user", scopes, "/api");
+    let own = |path: &str| {
+        let listed = f.rest(&token, "GET", path, None);
+        listed.body["items"][1]["id"].as_str().unwrap().to_owned()
+    };
+    let card = contact(&own(BOOKS), SECRET);
+    let at = |time| json!({"date_time": time, "time_zone": "Europe/Berlin"});
+    let event = json!({
+        "calendar": own("/api/calendar/v1/calendars"), "title": SECRET,
+        "start": at("2027-03-23T10:00:00"), "end": at("2027-03-23T11:00:00"),
+    });
+    for (path, entry) in [(CARDS, card), ("/api/calendar/v1/events", event)] {
+        let made = f.rest_with_idempotency(&token, "POST", path, Some(entry), &fresh());
+        assert_eq!(made.status, 201, "{}", made.text);
+    }
+    let documents = "SELECT count(*) FROM core.search_documents";
+    reaches(&f, documents, 2).await;
+    let manager = f.token("user", "core:read core:write core:admin", "/api", f.home);
+    let seen = || {
+        [
+            ("/api/v1/activity", "orderedItems"),
+            ("/api/v1/search?mode=lexical&query=clinic", "items"),
+        ]
+        .map(|(path, items)| {
+            let answer = f.rest(&manager, "GET", path, None);
+            assert_eq!(answer.status, 200, "{}", answer.text);
+            answer.body[items].clone()
+        })
+    };
+    let before = seen();
+    assert_eq!(before, [json!([]), json!([])]);
+
+    f.admin_sql(&[
+        "DELETE FROM core.search_source_versions WHERE kind IN ('calendar/event','contacts/card')",
+        "UPDATE core.job_schedules SET next_run_at=now() WHERE name='core.search-versions'",
+    ])
+    .await;
+    reaches(&f, REBUILT, 2).await;
+    assert_eq!(count(&f, EVENTS).await, 0);
+    assert_eq!(seen(), before);
+
+    let pool = f.admin_pool().await;
+    let runs: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM core.search_reindex_runs")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    let state = |id: &str| {
+        let path = format!("/api/v1/search/reindex/{id}");
+        f.rest(&manager, "GET", &path, None)
+    };
+    for run in runs {
+        let run = run.to_string();
+        assert_eq!(shape(&state(&run), &run), {
+            let nothing = fresh();
+            shape(&state(&nothing), &nothing)
+        });
+        assert_eq!(state(&run).problem(), NOT_FOUND);
+    }
+
+    // A run that a person starts is announced, with the run and its type.
+    let path = "/api/v1/search/reindex";
+    let input = json!({"type": "contacts/card"});
+    let started = f.rest_with_idempotency(&manager, "POST", path, Some(input), &fresh());
+    assert_eq!(started.status, 202, "{}", started.text);
+    reaches(&f, EVENTS, 1).await;
+    let run = started.body["id"].as_str().unwrap();
+    assert_eq!(state(run).body["state"], "completed");
+    let data: String = sqlx::query_scalar("SELECT (envelope->'data')::text FROM core.events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let data: Value = serde_json::from_str(&data).unwrap();
+    assert_eq!(
+        data,
+        json!({"id": started.body["id"], "kind": "contacts/card"})
+    );
+    f.stop().await;
+}
+
 const HOME: &str = "/dav/contacts/";
 const PRIVATE: &str = "/dav/contacts/private/";
 const VCARD: (&str, &str) = ("Content-Type", "text/vcard");

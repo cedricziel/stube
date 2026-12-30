@@ -44,7 +44,8 @@ pub fn contribute(contributions: &mut Contributions) {
         JobKind::typed(rescan_job)
             .queue("media")
             .lease(Duration::from_secs(300))
-            .max_attempts(5),
+            .max_attempts(5)
+            .household_visible(),
     );
 }
 

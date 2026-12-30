@@ -4,9 +4,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'album_add.dart';
-import 'album_page.dart';
 import 'photos_send_copy.dart';
+import 'texts/share_several_words.dart';
 
 /// The reason shown beside a disabled Share when too many are chosen.
 const photosShareTooMany = 'Choose $photosShareMaxItems or fewer to share.';
@@ -20,7 +19,6 @@ class PhotosShareSeveralPanel extends StatefulWidget {
     required this.client,
     required this.isCurrent,
     required this.close,
-    required this.fills,
     super.key,
   });
 
@@ -40,9 +38,6 @@ class PhotosShareSeveralPanel extends StatefulWidget {
   /// was sent, those that failed after a share of the others, none once all were shared.
   final void Function(List<String> keep) close;
 
-  /// Whether this view owns the page scroll.
-  final bool fills;
-
   @override
   State<PhotosShareSeveralPanel> createState() =>
       _PhotosShareSeveralPanelState();
@@ -61,9 +56,19 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
   PhotosSendSeveralResult? _result;
   final _confirm = GlobalKey();
 
+  /// The sheet this is in, which stays on screen for a moment after it is dismissed.
+  ModalRoute<void>? _route;
+  bool get _leaving => !(_route?.isActive ?? true);
+
   int get _total => widget.items.length;
   bool get _video => widget.items.any((item) => item.video);
   List<String> get _ids => [for (final item in widget.items) item.assetId];
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
 
   @override
   void dispose() {
@@ -72,13 +77,13 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
   }
 
   Future<void> _share() async {
-    if (_transfer != null || !widget.isCurrent()) return;
+    if (_transfer != null || _leaving || !widget.isCurrent()) return;
     final box = _confirm.currentContext?.findRenderObject() as RenderBox?;
     final origin = box == null
         ? null
         : box.localToGlobal(Offset.zero) & box.size;
     final transfer = ThumbnailTransfer();
-    bool active() => mounted && identical(transfer, _transfer);
+    bool active() => mounted && !_leaving && identical(transfer, _transfer);
     setState(() {
       _transfer = transfer;
       _done = 0;
@@ -88,7 +93,7 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
       client: widget.client,
       items: widget.items,
       transfer: transfer,
-      isCurrent: () => mounted && widget.isCurrent(),
+      isCurrent: () => mounted && !_leaving && widget.isCurrent(),
       origin: origin,
       preview: _preview,
       removeMetadata: !_preview && _removeMetadata,
@@ -124,6 +129,7 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
   }
 
   void _close() {
+    if (_leaving) return;
     _transfer?.cancel();
     final result = _result;
     widget.close(
@@ -139,52 +145,49 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
     unawaited(_share());
   }
 
-  String _words(PhotosSendSeveralResult result) {
+  String _words(ShareSeveralWords says, PhotosSendSeveralResult result) {
     final failed = result.failed.length;
     return switch (result.status) {
-      PhotosSendCopyStatus.shared =>
-        'Shared ${_total - failed} of $_total. The other $failed could not '
-            'be fetched and stay selected.',
-      PhotosSendCopyStatus.tooLarge =>
-        _preview ? 'Too large to share at once. Choose fewer videos.' : 'Too large to share at once. Choose fewer items or share previews.',
-      PhotosSendCopyStatus.metadataNotRemoved =>
-        '$failed of $_total could not be cleaned of metadata. Nothing was '
-            'shared.',
-      PhotosSendCopyStatus.unconfirmed =>
-        'Your device did not say whether they were sent.',
-      PhotosSendCopyStatus.signInRequired =>
-        'Sign in again to share. Nothing was shared.',
-      PhotosSendCopyStatus.unavailable =>
-        'These are not available right now. Nothing was shared.',
-      _ => 'They could not be prepared. Nothing was shared. Try again.',
+      PhotosSendCopyStatus.shared => says.sharedSome(_total - failed, _total),
+      PhotosSendCopyStatus.tooLarge => says.tooLarge(previews: _preview),
+      PhotosSendCopyStatus.metadataNotRemoved => says.notCleaned(
+        failed,
+        _total,
+      ),
+      PhotosSendCopyStatus.unconfirmed => says.unconfirmed,
+      PhotosSendCopyStatus.signInRequired => says.signInAgain,
+      PhotosSendCopyStatus.unavailable => says.unavailable,
+      _ => says.failed,
     };
   }
 
+  // The sheet is over a page that may still be in English; it is a page of its own.
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _sheet));
+
+  Widget _sheet(BuildContext context) {
+    final says = ShareSeveralWords.of(context);
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final items = albumItemWords(_total, video: _video);
     final result = _result;
-    const videos =
-        'Videos are sent as originals and can include location data.';
     final Widget content;
     final List<Widget> buttons;
     if (_partial case (:final ready, answer: _)) {
       content = Semantics(
         liveRegion: true,
-        child: Text('$ready of $_total are ready. Share those?'),
+        child: Text(says.someReady(ready, _total)),
       );
       buttons = [
-        TextButton(onPressed: _close, child: const Text('Cancel')),
+        TextButton(onPressed: _close, child: Text(says.cancel)),
         FilledButton(
           onPressed: () => _answer(share: true),
-          child: Text('Share $ready'),
+          child: Text(says.shareReady(ready)),
         ),
       ];
     } else if (_transfer != null) {
       final words = _done < _total
-          ? 'Preparing ${_done + 1} of $_total'
-          : 'Opening the share sheet';
+          ? says.preparing(_done + 1, _total)
+          : says.opening;
       content = Column(
         mainAxisSize: MainAxisSize.min,
         spacing: tokens.space2,
@@ -193,7 +196,7 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
           Semantics(liveRegion: true, child: Text(words)),
         ],
       );
-      buttons = [TextButton(onPressed: _close, child: const Text('Cancel'))];
+      buttons = [TextButton(onPressed: _close, child: Text(says.cancel))];
     } else if (result != null) {
       final previews =
           !_preview &&
@@ -204,16 +207,16 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: tokens.space2,
         children: [
-          Semantics(liveRegion: true, child: Text(_words(result))),
-          if (previews && _video) const Text(videos),
+          Semantics(liveRegion: true, child: Text(_words(says, result))),
+          if (previews && _video) Text(says.videosNote),
         ],
       );
       buttons = [
-        TextButton(onPressed: _close, child: const Text('Back')),
+        TextButton(onPressed: _close, child: Text(says.back)),
         if (previews)
           FilledButton(
             onPressed: _sharePreviews,
-            child: const Text('Share previews instead'),
+            child: Text(says.sharePreviews),
           ),
       ];
     } else {
@@ -223,9 +226,9 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
         spacing: tokens.space3,
         children: [
           SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: false, label: Text('Original')),
-              ButtonSegment(value: true, label: Text('Preview')),
+            segments: [
+              ButtonSegment(value: false, label: Text(says.original)),
+              ButtonSegment(value: true, label: Text(says.preview)),
             ],
             selected: {_preview},
             onSelectionChanged: (choice) =>
@@ -233,66 +236,64 @@ class _PhotosShareSeveralPanelState extends State<PhotosShareSeveralPanel> {
           ),
           StubeMessageBlock.info(
             message: _preview
-                ? 'Smaller copies of the photos go to the app you choose, '
-                      'without location or camera data.'
+                ? says.previewNote
                 : _removeMetadata
-                ? 'Copies without location or camera data go to the app you '
-                      'choose.'
-                : 'The original files go to the app you choose, unchanged. '
-                      'They can include location data.',
+                ? says.cleanedNote
+                : says.originalNote,
           ),
-          if (_preview && _video) const Text(videos),
+          if (_preview && _video) Text(says.videosNote),
           if (!_preview)
             StubeSwitchTile(
-              title: 'Remove metadata (JPEG only)',
+              title: says.removeMetadata,
               value: _removeMetadata,
               onChanged: (value) => setState(() => _removeMetadata = value),
             ),
-          if (!_preview && _removeMetadata)
-            const Text(
-              'This works for JPEG photos only. If any chosen one cannot be '
-              'cleaned, nothing is shared.',
-            ),
+          if (!_preview && _removeMetadata) Text(says.removeMetadataNote),
         ],
       );
       buttons = [
-        TextButton(onPressed: _close, child: const Text('Cancel')),
+        TextButton(onPressed: _close, child: Text(says.cancel)),
         FilledButton(
           key: _confirm,
           autofocus: true,
           onPressed: () => unawaited(_share()),
-          child: const Text('Choose where to send'),
+          child: Text(says.chooseWhere),
         ),
       ];
     }
-    return AlbumPage(
-      fills: widget.fills,
-      bar: StubePageBar(
-        primary: widget.fills,
-        title: 'Share $items',
-        backLabel: 'Back to selection',
-        onBack: _close,
-        actions: const [],
-      ),
-      children: [
-        Padding(
-          padding: AlbumPage.inset(context),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: tokens.space3,
-            children: [
-              content,
-              Wrap(
-                alignment: WrapAlignment.end,
-                spacing: tokens.space2,
-                runSpacing: tokens.space2,
-                children: buttons,
+    // In a sheet: a tap beside it or a system Back is Cancel.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: StubeSheet(
+        title: says.title(_total, video: _video),
+        children: [
+          Flexible(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: tokens.space4,
+                vertical: tokens.space2,
               ),
-            ],
+              child: content,
+            ),
           ),
-        ),
-      ],
+          // Below what scrolls, so they stay in reach at large text.
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: tokens.space4,
+              vertical: tokens.space2,
+            ),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: tokens.space2,
+              runSpacing: tokens.space2,
+              children: buttons,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -1,5 +1,6 @@
 /** The share page (design D27): what `/s/` loads for somebody who was sent a link. */
 import "@stube/tokens/tokens.css";
+import "@stube/tokens/typography.css";
 import "@stube/tokens/fonts.css";
 import "../shell.css";
 import { mount } from "svelte";
