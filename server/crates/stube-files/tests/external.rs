@@ -18,6 +18,7 @@ use common::{
 };
 use futures_lite::io::{AsyncReadExt as _, Cursor};
 use http::{HeaderMap, Method, StatusCode, header};
+use stube_db::Db;
 use stube_db::testing::TestDb;
 use stube_files::external;
 use stube_sdk::authz::ObjectRef;
@@ -71,6 +72,10 @@ fn state_of(path: &Path) -> Vec<OnDisk> {
 impl World {
     /// `media` with `album/song.txt`, attached and scanned.
     async fn new() -> Self {
+        Self::with_storage(Storage::unlimited).await
+    }
+
+    async fn with_storage(storage: impl FnOnce(&Db) -> Storage) -> Self {
         let db = migrated().await;
         let household = household(db.db(), "Home").await;
         let owner = member(db.db(), household, "owner").await;
@@ -89,7 +94,7 @@ impl World {
                 "path": path, "read_only": true, "households": [household.uuid()], "watch": false,
             }},
         });
-        let storage = Storage::unlimited(db.db());
+        let storage = storage(db.db());
         let (ctx, _, jobs) = context_with_recorders(db.db(), storage.handle(), section);
         let (_, root) = home(&ctx, &owner).await;
         let request = stube_files::mounts::AttachRequest {
@@ -1009,6 +1014,74 @@ async fn copy_folder_with_external_descendant_uses_safe_opener() {
     // The job may run again after it finished.
     finish(&world).await;
     assert_eq!(copied(&world, folder).await.len(), 4);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_ends_when_there_is_no_room_for_the_list_of_what_it_left_out() {
+    let world = World::with_storage(|db| Storage::with_household_quota(db, 4)).await;
+    std::fs::write(world.path.join("big.txt"), b"does not fit").unwrap();
+    world.scan().await;
+    let (target, media) = (plain_folder(&world, "Mine").await, mounted_as(&world).await);
+
+    let (status, answer) = copy(&world, &world.owner, media, target).await;
+
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let folder = finish(&world).await;
+    let expected = listed(&[("/album/song.txt", "song")]);
+    assert_eq!(copied(&world, folder).await, expected);
+    // The job may run again after it finished.
+    finish(&world).await;
+    assert_eq!(copied(&world, folder).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn webdav_says_when_there_is_no_room_for_the_list_of_what_a_copy_left_out() {
+    let world = World::with_storage(|db| Storage::with_household_quota(db, 4)).await;
+    std::fs::write(world.path.join("big.txt"), b"does not fit").unwrap();
+    world.scan().await;
+    let target = plain_folder(&world, "Mine").await;
+    let headers = [
+        ("host", "files.test"),
+        ("destination", "http://files.test/dav/files/home/Mine/Media"),
+    ];
+
+    let method = Method::from_bytes(b"COPY").unwrap();
+    let (status, _, body) = world.send(method, "/dav/files/home/Media", &headers).await;
+
+    assert_eq!(status, StatusCode::MULTI_STATUS);
+    let body = String::from_utf8_lossy(&body);
+    assert!(body.contains("507"), "{body}");
+    let expected = listed(&[("/Media/album/song.txt", "song")]);
+    assert_eq!(copied(&world, target).await, expected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_leaves_what_it_has_not_read_to_the_next_step() {
+    let world = World::new().await;
+    for name in ["a.txt", "b.txt"] {
+        std::fs::write(world.path.join(name), name).unwrap();
+    }
+    world.scan().await;
+    let target = plain_folder(&world, "Mine").await;
+    let (status, answer) = copy(&world, &world.owner, mounted_as(&world).await, target).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+    let (payload, scope) = queued(&world);
+
+    let mut read = Vec::new();
+    while !stube_files::copy::step_within(&world.ctx, &scope, &payload, 1)
+        .await
+        .unwrap()
+    {
+        read.push(stored(&world).await);
+    }
+
+    assert_eq!(read, [1, 2, 3], "one file in each step");
+    let expected = listed(&[
+        ("/a.txt", "a.txt"),
+        ("/album/song.txt", "song"),
+        ("/b.txt", "b.txt"),
+    ]);
+    assert_eq!(copied(&world, payload.target).await, expected);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -9,7 +9,7 @@ A mounted folder is a folder that already exists on the server, such as a media 
 
 You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Photos and Music do not read these files yet, so they show no previews or songs from them.
 
-When you copy a folder or download it as a ZIP, `_stube-skipped.txt` in it lists the files that Files could not include.
+When you copy a folder or download it as a ZIP, `_stube-skipped.txt` in it lists the files that Files could not include. If Stube has no space left even for this list, the copy has none.
 
 ![The Mounts page: Media is attached with 1,204 items, the disk of Old scans is not connected, and Music archive can be attached](images/files/mounts.png)
 

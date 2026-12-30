@@ -963,6 +963,20 @@ pub async fn step(
     scope: &TxScope,
     request: &CopyPayload,
 ) -> Result<bool, Problem> {
+    Box::pin(step_within(ctx, scope, request, STAGE_BYTES)).await
+}
+
+/// [`step`], which stops reading from a disk once it has read `stage_bytes`.
+///
+/// # Errors
+///
+/// As [`step`].
+pub async fn step_within(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    request: &CopyPayload,
+    stage_bytes: u64,
+) -> Result<bool, Problem> {
     let mut tx = ctx.begin(scope).await?;
     let mut space = lock_target(&mut tx, request).await?;
     let mut rows = copy_batch(&mut tx, request).await?;
@@ -971,7 +985,7 @@ pub async fn step(
         // Nothing is read for someone who may not see it any more.
         authorize_batch(ctx, &mut tx, request, &rows).await?;
         tx.rollback().await?;
-        staged = stage_batch(ctx, scope, &rows).await?;
+        staged = stage_batch(ctx, scope, &rows, stage_bytes).await?;
         tx = ctx.begin(scope).await?;
         space = lock_target(&mut tx, request).await?;
         rows = copy_batch(&mut tx, request).await?;
@@ -1046,11 +1060,12 @@ async fn lock_target(tx: &mut HouseholdTx, request: &CopyPayload) -> Result<Uuid
     .ok_or_else(forbidden)
 }
 
-/// Reads the mounted files among `rows`, in their order, until [`STAGE_BYTES`] are read.
+/// Reads the mounted files among `rows`, in their order, until `limit` bytes are read.
 async fn stage_batch(
     ctx: &ModuleCtx,
     scope: &TxScope,
     rows: &[CopyBatchRow],
+    limit: u64,
 ) -> Result<StagedBatch, Problem> {
     let mut staged = StagedBatch::new();
     let mut bytes = 0;
@@ -1066,7 +1081,7 @@ async fn stage_batch(
             bytes += read.meta.size;
         }
         staged.insert(row.id, read);
-        if bytes >= STAGE_BYTES {
+        if bytes >= limit {
             break;
         }
     }
@@ -1158,7 +1173,21 @@ async fn left_out(
     .map_err(|e| Problem::internal(&e))
 }
 
-/// Puts a text file into the finished copy that names what it left out.
+/// Removes the notes about the files `request` left out, and answers how many there were.
+async fn forget_left_out(tx: &mut HouseholdTx, request: &CopyPayload) -> Result<u64, Problem> {
+    let forgotten = sqlx::query(
+        "DELETE FROM m_files.copy_nodes WHERE household_id = core.current_household() \
+         AND target_root = $1 AND skipped IS NOT NULL",
+    )
+    .bind(request.target)
+    .execute(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    Ok(forgotten.rows_affected())
+}
+
+/// Puts a text file into the finished copy that names what it left out. Without room for it,
+/// a job finishes the copy without the list, and a person who waits gets the problem.
 async fn list_left_out(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -1189,23 +1218,28 @@ async fn list_left_out(
         depth: 0,
     };
     let body = Box::pin(futures_util::stream::iter([Ok(text.into())]));
-    let bytes = store(ctx, scope, body, list.media_type.as_deref()).await?;
+    let stored = store(ctx, scope, body, list.media_type.as_deref()).await;
     let mut tx = ctx.begin(scope).await?;
     let space = lock_target(&mut tx, request).await?;
-    let listed = sqlx::query(
-        "DELETE FROM m_files.copy_nodes WHERE household_id = core.current_household() \
-         AND target_root = $1 AND skipped IS NOT NULL",
-    )
-    .bind(request.target)
-    .execute(tx.conn())
-    .await
-    .map_err(|e| Problem::internal(&e))?;
-    if listed.rows_affected() == 0 {
+    let author = Copier::of(scope);
+    let bytes = match stored {
+        Ok(bytes) => bytes,
+        Err(problem) if matches!(Skipped::of(&problem), Some(Skipped::NoRoom)) => {
+            let files = forget_left_out(&mut tx, request).await?;
+            tx.commit().await?;
+            tracing::warn!(target_folder = %request.target, files, "no room to list what a copy left out");
+            return match author {
+                Copier::Job(_) => Ok(()),
+                Copier::Person(_) => Err(problem),
+            };
+        }
+        Err(problem) => return Err(problem),
+    };
+    if forget_left_out(&mut tx, request).await? == 0 {
         // Another run of the job wrote the list.
         return Ok(());
     }
     lock_nodes(&mut tx, &[request.target]).await?;
-    let author = Copier::of(scope);
     let name = free_name(&mut tx, request.target, list.copy_name()?, Kind::File).await?;
     let source = Source {
         row: &list,

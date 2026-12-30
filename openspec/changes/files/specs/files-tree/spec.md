@@ -338,6 +338,15 @@ A folder copy with an external descendant SHALL run as a job, however small it i
 - **WHEN** the requester loses access to the mount after the copy was accepted
 - **THEN** the job stops and reads no file
 
+### Requirement: No room for the list of left out files
+
+When the store has no room for `_stube-skipped.txt` either, the job SHALL end without the list and keep what it copied. The log SHALL hold the number of left out files and none of their names.
+
+#### Scenario: Full store
+
+- **WHEN** a file is left out because the store is full, and the list of left out files does not fit either
+- **THEN** the job ends, the other files stay in the copy, and the log holds no file name
+
 ### Requirement: Large folder copies run as jobs
 
 A folder copy of at most 500 nodes SHALL complete in the request with 201; a larger one SHALL create the top folder at once and answer 202 with the folder and a job that copies the rest in batches of at most 500 nodes per transaction.
