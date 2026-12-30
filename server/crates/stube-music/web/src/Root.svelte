@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import {
     isGlobalId,
     matchRoute,
@@ -11,6 +11,8 @@
   import type { components, paths } from "@stube/sdk/openapi";
   import {
     Button,
+    Cover,
+    CoverGrid,
     IconButton,
     itemMenu,
     Menu,
@@ -23,6 +25,7 @@
   } from "@stube/ui";
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
+  import { artworkUrl } from "./artwork.ts";
   import type { PlayerHandle } from "./player.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
@@ -34,6 +37,7 @@
       Schemas["TrackDetail"],
       "title" | "artists" | "album" | "file_name" | "year"
     > &
+      Pick<Schemas["AlbumSummary"], "artwork"> &
       Pick<
         Schemas["ArtistDetail"],
         "name" | "albums" | "appears_on" | "track_count"
@@ -51,6 +55,8 @@
   let cursor = $state<string>();
   let problem = $state<ProblemError>();
   let loading = $state(false);
+  /** The next page did not come. It waits for a click then, so that it is not asked for again and again. */
+  let stalled = $state(false);
   let generation = 0;
   let player: PlayerHandle;
   const albumTracks = $derived<Entry[]>(
@@ -59,17 +65,21 @@
 
   /** Counts what they chose to hear. An album that answers after a later choice stays silent. */
   let choice = 0;
-  function play(tracks: Entry[], start = 0) {
+  function play(tracks: Entry[], start = 0, artwork = detail?.artwork) {
     choice++;
     player.play(
       tracks.map((track) => ({
         id: track.id,
         title: track.title ?? "",
         artists: track.artists?.map((a) => a.name).join(", ") ?? "",
+        artwork: track.album?.artwork ?? artwork ?? null,
       })),
       start,
     );
   }
+
+  const tracks = (count?: number) =>
+    count === undefined ? "" : `${String(count)} ${count === 1 ? "track" : "tracks"}`;
 
   function open(item: Entry) {
     ctx.navigate("/" + (item.id.split(":")[2] ?? "") + "/" + item.id);
@@ -83,7 +93,12 @@
         params: { path: { id: album.id } },
         signal: ctx.signal,
       });
-      if (mine === choice) play(data.discs.flatMap((disc) => disc.tracks));
+      if (mine === choice)
+        play(
+          data.discs.flatMap((disc) => disc.tracks),
+          0,
+          data.artwork,
+        );
     } catch (error) {
       if (ctx.signal.aborted || mine !== choice) return;
       const gone =
@@ -121,7 +136,10 @@
               id: "play",
               label: "Play",
               onselect: () => {
-                play(trackList, trackList.indexOf(item));
+                play(
+                  trackList,
+                  trackList.findIndex(({ id }) => id === item.id),
+                );
               },
             },
           ]
@@ -156,13 +174,12 @@
     return (await client.GET("/api/music/v1/albums/{id}", options)).data;
   }
 
-  /** The next page of the list they look at. */
-  async function page(): Promise<{
+  /** A page of the list they look at. */
+  async function page(from: { cursor?: string; limit?: number }): Promise<{
     items: Entry[];
     next_cursor?: string | null;
   }> {
     const { signal } = ctx;
-    const from = cursor ? { cursor } : {};
     if (collection === "tracks") {
       const search = { ...(file ? { file } : {}), ...(query ? { q: query } : {}) };
       const params = { query: { ...search, ...from } };
@@ -174,51 +191,159 @@
     return (await client.GET("/api/music/v1/albums", { params, signal })).data;
   }
 
-  async function load(more = false) {
+  /** A list as they left it, and what they opened from it. */
+  interface Place {
+    query: string;
+    rows: Entry[];
+    cursor: string | undefined;
+    top: number;
+    opened: string;
+  }
+  let view: HTMLElement;
+  /** The last place in each list, so that going back does not start at the top. */
+  let places: Record<string, Place> = {};
+
+  function leave(opened: string) {
+    if (id || file || !rows.length) return;
+    places[collection] = { query, rows, cursor, top: view.scrollTop, opened };
+  }
+
+  /** Shows the list where they left it, and asks the server whether it still holds. */
+  async function comeBack(place: Place) {
     const current = ++generation;
     problem = undefined;
-    loading = true;
-    if (!more) {
-      rows = [];
-      detail = undefined;
-      cursor = undefined;
+    stalled = false;
+    loading = false;
+    detail = undefined;
+    rows = place.rows;
+    cursor = place.cursor;
+    await tick();
+    if (current !== generation) return;
+    view.scrollTop = place.top;
+    if (place.opened) {
+      const item = view.querySelector<HTMLElement>(
+        `button[data-item="${CSS.escape(place.opened)}"]`,
+      );
+      // The window may have another size by now.
+      item?.scrollIntoView({ block: "nearest" });
+      if (document.activeElement === document.body)
+        item?.focus({ preventScroll: true });
     }
-    if (!collection) {
-      loading = false;
-      return;
-    }
+    await refresh();
+  }
+
+  const refusal = (error: unknown) =>
+    error instanceof ProblemError && [401, 403, 404].includes(error.status);
+
+  async function load() {
+    const current = ++generation;
+    problem = undefined;
+    stalled = false;
+    rows = [];
+    detail = undefined;
+    cursor = undefined;
+    loading = collection !== "";
+    if (!loading) return;
     try {
       if (id) {
         const found = await one();
         if (current === generation) detail = found;
         return;
       }
-      const { items, next_cursor } = await page();
+      const { items, next_cursor } = await page({});
       if (current !== generation) return;
       if (file && items[0]) {
         ctx.navigate("/track/" + items[0].id, { replace: true });
         return;
       }
+      rows = items;
+      cursor = next_cursor ?? undefined;
+    } catch (error) {
+      if (current === generation) fail(error);
+    } finally {
+      if (current === generation) loading = false;
+    }
+  }
+
+  function fail(error: unknown) {
+    // Without access to one list, theirs to the others may have ended too.
+    const status = error instanceof ProblemError ? error.status : 0;
+    if (!id || status === 401 || status === 403) places = {};
+    rows = [];
+    cursor = undefined;
+    detail = undefined;
+    problem =
+      error instanceof ProblemError
+        ? error
+        : new ProblemError(
+            { type: "urn:stube:problem:internal", title: "Couldn’t load music" },
+            new Response(null, { status: 500 }),
+          );
+  }
+
+  async function more() {
+    if (loading || !cursor) return;
+    const current = ++generation;
+    loading = true;
+    stalled = false;
+    try {
+      const { items, next_cursor } = await page({ cursor });
+      if (current !== generation) return;
       rows = [...rows, ...items];
       cursor = next_cursor ?? undefined;
     } catch (error) {
       if (current !== generation) return;
-      rows = [];
-      cursor = undefined;
-      detail = undefined;
-      problem =
-        error instanceof ProblemError
-          ? error
-          : new ProblemError(
-              {
-                type: "urn:stube:problem:internal",
-                title: "Couldn’t load music",
-              },
-              new Response(null, { status: 500 }),
-            );
+      if (refusal(error)) fail(error);
+      else stalled = true;
     } finally {
       if (current === generation) loading = false;
     }
+  }
+
+  /**
+   * Reads again what is on screen, and as much of it. It stays until the answer, so that nobody
+   * loses their place, and goes only when the server refuses it.
+   */
+  async function refresh() {
+    if (loading) return;
+    if (problem || (!detail && !rows.length)) return load();
+    const current = ++generation;
+    try {
+      if (id) {
+        const found = await one();
+        if (current === generation) detail = found;
+        return;
+      }
+      const again: Entry[] = [];
+      let next: string | undefined;
+      do {
+        const answer = await page({ ...(next ? { cursor: next } : {}), ...(rows.length > 50 ? { limit: 200 } : {}) });
+        if (current !== generation) return;
+        again.push(...answer.items);
+        next = answer.next_cursor ?? undefined;
+      } while (next && again.length < rows.length);
+      rows = again;
+      cursor = next;
+    } catch (error) {
+      if (current === generation && refusal(error)) fail(error);
+    }
+  }
+
+  /** Asks for the next page a little before somebody reaches the end of this one. */
+  function near(button: HTMLElement) {
+    const observer = new IntersectionObserver(
+      (seen) => {
+        // A busy browser reports several changes at once; the last one holds.
+        if (seen.at(-1)?.isIntersecting && !stalled) void more();
+      },
+      { root: button.closest(".view"), rootMargin: "600px" },
+    );
+    observer.observe(button);
+    return {
+      destroy: () => {
+        observer.disconnect();
+      },
+    };
   }
 
   function show(route: Route) {
@@ -227,6 +352,7 @@
       route.path,
     );
     const candidate = match?.params["id"];
+    leave(candidate ?? "");
     const kind = match?.pattern.split("/")[1] ?? "";
     file =
       candidate &&
@@ -256,29 +382,52 @@
         ? (route.query.get("q") ?? "")
         : "";
     draft = query;
-    void load();
+    const place = id || file ? undefined : places[collection];
+    if (place?.query === query) void comeBack(place);
+    else {
+      view.scrollTop = 0;
+      void load();
+    }
   }
   onMount(() => {
     const off = ctx.onRouteChange(show);
     show(ctx.route);
-    function refresh() {
-      void load();
+    function back() {
+      void refresh();
       void player.check();
     }
     const unfocus = ctx.window.onStateChange((state) => {
-      if (state.focused) refresh();
+      if (state.focused) back();
     });
-    window.addEventListener("focus", refresh);
+    window.addEventListener("focus", back);
     return () => {
       generation++;
       off();
       unfocus();
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", back);
     };
   });
 </script>
 
+{#snippet albums(items: Entry[])}
+  <CoverGrid
+    icon="music"
+    keyAttribute="data-item"
+    items={items.map((album) => ({
+      key: album.id,
+      title: album.title ?? "",
+      caption: album.year ? String(album.year) : tracks(album.track_count),
+      cover: artworkUrl(ctx.api, album.artwork, 300),
+    }))}
+    onopen={(key: string) => {
+      const album = items.find((item) => item.id === key);
+      if (album) open(album);
+    }}
+  />
+{/snippet}
+
 {#snippet entry(item: Entry)}
+  {@const artwork = item.album ? item.album.artwork : item.artwork}
   <Button
     class="music-item"
     variant="quiet"
@@ -287,16 +436,18 @@
       open(item);
     }}
   >
+    {#if artwork !== undefined}
+      <span class="small">
+        <Cover src={artworkUrl(ctx.api, artwork, 128)} icon="music" />
+      </span>
+    {/if}
     <span class="row">
       <span class="title">{item.title ?? item.name}</span>
       {#if item.artists?.length}<span>
           {item.artists.map((a) => a.name).join(", ")}
         </span>
       {:else if item.year}<span>{item.year}</span>
-      {:else if item.track_count !== undefined}<span>
-          {item.track_count}
-          {item.track_count === 1 ? "track" : "tracks"}
-        </span>{/if}
+      {:else if item.track_count !== undefined}<span>{tracks(item.track_count)}</span>{/if}
     </span>
   </Button>
 {/snippet}
@@ -318,6 +469,7 @@
 <section class="music" aria-label="Music library">
   <div
     class="view"
+    bind:this={view}
     use:itemMenu={{
       items: "[data-item]",
       ask: (element, at) => {
@@ -367,42 +519,50 @@
         description="Choose a library view to continue."
       />
     {:else if detail}
-      <h2>{detail.title ?? detail.name}</h2>
-      {#if detail.year}<p>{detail.year}</p>{/if}
-      <div>
-        {#if albumTracks.length}
-          <Button
-            variant="primary"
-            onclick={() => {
-              play(albumTracks);
-            }}
-          >
-            Play album
-          </Button>
-        {:else if detail.file_name}
-          <Button
-            variant="primary"
-            onclick={() => {
-              if (detail) play([detail]);
-            }}
-          >
-            Play
-          </Button>
+      <div class="head">
+        {#if detail.discs}
+          <div class="large">
+            <Cover
+              src={artworkUrl(ctx.api, detail.artwork, 600)}
+              icon="music"
+            />
+          </div>
         {/if}
+        <div class="about">
+          <h2>{detail.title ?? detail.name}</h2>
+          {#if detail.year}<p>{detail.year}</p>{/if}
+          <div>
+            {#if albumTracks.length}
+              <Button
+                variant="primary"
+                onclick={() => {
+                  play(albumTracks);
+                }}
+              >
+                Play album
+              </Button>
+            {:else if detail.file_name}
+              <Button
+                variant="primary"
+                onclick={() => {
+                  if (detail) play([detail]);
+                }}
+              >
+                Play
+              </Button>
+            {/if}
+          </div>
+        </div>
       </div>
       {#each detail.artists ?? [] as artist, position (position)}{@render entry(
           artist,
         )}{/each}
       {#if detail.album}{@render entry(detail.album)}{/if}
       {#if detail.file_name}<p>{detail.file_name}</p>{/if}
-      {#each detail.albums ?? [] as album (album.id)}{@render entry(
-          album,
-        )}{/each}
+      {#if detail.albums?.length}{@render albums(detail.albums)}{/if}
       {#if detail.appears_on?.length}
         <h3>Appears on</h3>
-        {#each detail.appears_on as album (album.id)}{@render entry(
-            album,
-          )}{/each}
+        {@render albums(detail.appears_on)}
       {/if}
       {#each detail.discs ?? [] as disc (disc.number)}
         <h3>Disc {disc.number}</h3>
@@ -411,14 +571,23 @@
         {/each}
       {/each}
     {:else}
-      {#each rows as row (row.id)}
-        {#if collection === "tracks"}{@render playable(row, rows)}
-        {:else}{@render entry(row)}{/if}
-      {/each}
+      {#if collection === "albums"}
+        {#if rows.length}{@render albums(rows)}{/if}
+      {:else}
+        {#each rows as row (row.id)}
+          {#if collection === "tracks"}{@render playable(row, rows)}
+          {:else}{@render entry(row)}{/if}
+        {/each}
+      {/if}
       {#if loading}<Spinner label="Loading music" />
-      {:else if cursor}<Button onclick={() => void load(true)}>
-          Show more
-        </Button>
+      {:else if cursor}
+        {#if stalled}<p role="alert">Couldn’t load more.</p>{/if}
+        {#key cursor}
+          <!-- A new one for each page: an observer says nothing while its button stays in sight. -->
+          <div use:near>
+            <Button onclick={() => void more()}>Show more</Button>
+          </div>
+        {/key}
       {:else if !rows.length}
         <EmptyState
           icon="music"
@@ -465,6 +634,28 @@
   .view > :global(*) {
     flex: none;
   }
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: var(--space-4);
+  }
+  .about {
+    /* Beside the cover where there is room, else below it, however long the title is. */
+    flex: 1 1 calc(var(--space-16) * 2.5);
+    display: grid;
+    justify-items: start;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  .large {
+    inline-size: calc(var(--space-16) * 3.5);
+    max-inline-size: 100%;
+  }
+  .small {
+    flex: none;
+    inline-size: var(--space-12);
+  }
   .track {
     display: flex;
     align-items: center;
@@ -475,7 +666,8 @@
     min-width: 0;
   }
   .view :global(button.music-item) {
-    justify-content: space-between;
+    justify-content: start;
+    gap: var(--space-3);
     min-height: var(--control-lg);
     height: auto;
     padding-block: var(--space-2);
@@ -494,7 +686,7 @@
   }
   .row {
     display: grid;
-    width: 100%;
+    flex: 1;
     text-align: start;
     gap: var(--space-1);
     font: var(--type-meta);

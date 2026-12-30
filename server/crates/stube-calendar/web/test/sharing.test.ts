@@ -124,9 +124,11 @@ async function pick(view: View, menu: string, name: string) {
   await fireEvent.click(await view.findByRole("button", { name: menu }));
   await fireEvent.click(await view.findByRole("menuitem", { name }));
 }
-const offered = async (view: View, name: string) => {
+/** What the menu `name` offers, once it offers `last`: that may wait for an answer of the server. */
+const offered = async (view: View, name: string, last?: string) => {
   const button = await view.findByRole("button", { name });
   await fireEvent.click(button);
+  if (last) await view.findByRole("menuitem", { name: last });
   const names = view.getAllByRole("menuitem").map((item) => item.textContent.trim());
   await userEvent.keyboard("{Escape}");
   return names;
@@ -451,13 +453,11 @@ test("leaves a calendar that was shared by name", async () => {
     return new Response(null, { status: 204 });
   };
   const view = fake.open();
-  await waitFor(async () => {
-    expect(await offered(view, "More for Club")).toEqual([
-      "Change colour for you",
-      "Save as a file",
-      "Leave calendar",
-    ]);
-  });
+  expect(await offered(view, "More for Club", "Leave calendar")).toEqual([
+    "Change colour for you",
+    "Save as a file",
+    "Leave calendar",
+  ]);
   await pick(view, "More for Club", "Leave calendar");
   const dialog = await view.findByRole("dialog");
   expect(dialog.textContent).toContain("Leave “Club”?");
@@ -486,13 +486,11 @@ test("says that I still see a household calendar after I leave it", async () => 
       next_cursor: null,
     });
   const view = fake.open();
-  await waitFor(async () => {
-    expect(await offered(view, "More for Club")).toEqual([
-      "Change colour for you",
-      "Save as a file",
-      "Leave calendar",
-    ]);
-  });
+  expect(await offered(view, "More for Club", "Leave calendar")).toEqual([
+    "Change colour for you",
+    "Save as a file",
+    "Leave calendar",
+  ]);
   await pick(view, "More for Club", "Leave calendar");
   expect((await view.findByRole("dialog")).textContent).toContain(
     "This ends only the share with your name. You still see “Club”, because the whole household has it, but you may no longer be able to change it.",

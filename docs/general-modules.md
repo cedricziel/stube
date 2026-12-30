@@ -177,7 +177,7 @@ In **Settings → Open a link**, paste the address copied from **Modules** and c
 
 ## Find a track in Music
 
-Open **Music** in Hub or on the web. Choose **Artists** to browse an artist’s albums, then open an album and choose a track. To search by title, choose **Tracks**, enter part of the title and select **Find**. **Show more** loads the next page.
+Open **Music** in Hub or on the web. **Albums** shows each album with its cover, taken from the songs or from a picture such as `cover.jpg` in the album’s folder. An album without a cover shows a note. If the picture lies in a folder that you can’t open, you see the note too. Choose **Artists** to browse an artist’s albums, then open an album and choose a track. To search by title, choose **Tracks**, enter part of the title and select **Find**. More albums, artists and tracks load as you scroll; if that fails, choose **Show more**. When you go back to a list, it is where you left it.
 
 To open the same track on your phone, copy its web address while viewing its details. In Hub, go to **Settings → Open a link**, paste `https://<your server>/app/music/track/stube:music:track:<uuid>` with the track’s actual ID and choose **Open**. Use the same server and household. The link gives nobody access. If the source file is no longer shared with you, the track is unavailable. If the connection fails, choose **Try again**.
 

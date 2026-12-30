@@ -257,7 +257,9 @@ pub(crate) async fn lookup(
           AND t.account_id = $3 \
          WHERE a.household_id = $1 AND a.content_blake3 = ANY($2) \
            AND a.trashed_at IS NULL \
-         ORDER BY a.content_blake3, COALESCE(s.hidden, false) DESC, a.state = 'failed', a.id"
+         ORDER BY a.content_blake3, COALESCE(s.hidden, false) DESC, ",
+        crate::copies::rank!("a"),
+        ", a.id"
     ))
     .bind(tx.household())
     .bind(&hashes)
@@ -869,7 +871,7 @@ mod tests {
         assert_eq!(
             body,
             serde_json::json!({
-                "found": { hash(0x73): global(mounted), hash(0x74): global(twin) },
+                "found": { hash(0x73): global(mounted), hash(0x74): global(stored) },
                 "own": { hash(0x74): global(stored) },
             })
         );

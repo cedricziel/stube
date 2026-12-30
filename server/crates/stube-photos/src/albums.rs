@@ -939,7 +939,7 @@ struct Held {
 #[derive(Default)]
 struct Members {
     cover: Option<Uuid>,
-    items: Vec<(Uuid, bool)>,
+    items: Vec<(Uuid, i32)>,
 }
 
 /// The count and cover of each of `albums` over the photos the caller lists. An item counts
@@ -955,26 +955,28 @@ async fn held_items(
     listed: &Listed,
     choices: &HashMap<Uuid, Uuid>,
 ) -> Result<HashMap<Uuid, Held>, Problem> {
-    let rows: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
-        "SELECT al.id, a.id, a.state = 'failed' \
+    let rows: Vec<(Uuid, Uuid, i32)> = sqlx::query_as(concat!(
+        "SELECT al.id, a.id, ",
+        crate::copies::rank!("a"),
+        " \
            FROM albums al \
            JOIN (SELECT household_id, album_id, asset_id FROM album_items \
                   WHERE album_id = ANY($1) AND added_by = $2) i \
              ON i.household_id = al.household_id AND i.album_id = al.id \
            JOIN assets a ON a.household_id = i.household_id AND a.id = i.asset_id \
           WHERE al.id = ANY($1) AND a.trashed_at IS NULL \
-          ORDER BY a.taken_local DESC, a.id DESC",
-    )
+          ORDER BY a.taken_local DESC, a.id DESC"
+    ))
     .bind(albums)
     .bind(account)
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
     let mut albums: HashMap<Uuid, Members> = HashMap::new();
-    for (album, id, failed) in rows {
+    for (album, id, rank) in rows {
         let members = albums.entry(album).or_default();
         members.cover = choices.get(&album).copied();
-        members.items.push((id, failed));
+        members.items.push((id, rank));
     }
     let mut held = HashMap::new();
     for (album, members) in albums {
@@ -1013,7 +1015,7 @@ async fn held_items(
 async fn own_copy(
     tx: &mut HouseholdTx,
     chosen: Uuid,
-    items: &[(Uuid, bool)],
+    items: &[(Uuid, i32)],
     shown: &HashSet<Uuid>,
 ) -> Result<Option<Uuid>, Problem> {
     if items.iter().any(|(id, _)| *id == chosen) {
@@ -1027,7 +1029,7 @@ async fn own_copy(
     Ok(items
         .iter()
         .filter(|(id, _)| shown.contains(id) && content.get(id) == Some(wanted))
-        .min_by_key(|(id, failed)| (*failed, *id))
+        .min_by_key(|(id, rank)| (*rank, *id))
         .map(|(id, _)| *id))
 }
 
@@ -1070,15 +1072,17 @@ async fn cover_for(
         .into_values()
         .flatten()
         .collect();
-    let (hidden, shown): (bool, Option<Uuid>) = sqlx::query_as(
+    let (hidden, shown): (bool, Option<Uuid>) = sqlx::query_as(concat!(
         "SELECT EXISTS (SELECT 1 FROM m_photos.asset_account_state \
                          WHERE asset_id = ANY($2) AND account_id = $3 AND hidden), \
            (SELECT a.id FROM album_items i JOIN assets a \
               ON a.household_id = i.household_id AND a.id = i.asset_id \
              WHERE i.album_id = $1 AND i.added_by = $3 AND a.id = ANY($2) \
                AND a.trashed_at IS NULL \
-             ORDER BY a.state = 'failed', a.id LIMIT 1)",
-    )
+             ORDER BY ",
+        crate::copies::rank!("a"),
+        ", a.id LIMIT 1)"
+    ))
     .bind(album)
     .bind(&copies)
     .bind(account)

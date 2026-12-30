@@ -373,7 +373,8 @@
         The folder disappears from Files and from the apps that show its files, for everyone. Shares
         and links to its files stop working.
       </p>
-      <p><strong>The files on the disk stay as they are.</strong> You can attach the folder again.</p>
+      <p><strong>The files on the disk stay as they are.</strong></p>
+      <p>Favourites and places in albums are lost for these files, also if you attach it again.</p>
     {:else}
       <p>
         Do this only if the folder is meant to be empty. If its disk is just not connected, connect it

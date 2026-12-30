@@ -80,9 +80,8 @@ test("tells who manages the household how far Music is with mounted folders", as
 test("music_library_navigation", async () => {
   const { ctx, ui, el, click, close } = open();
   await ui.findByText(album.title);
-  expect(asked(ctx)).toHaveLength(1);
-  await click("Show more");
   await ui.findByText("Second Arc");
+  expect(asked(ctx)).toHaveLength(2);
   await click("Artists");
   await click(artist.name);
   await click(album.title);

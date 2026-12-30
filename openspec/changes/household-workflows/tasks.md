@@ -10,7 +10,7 @@ Requires: tasks-shopping group 2 ("Add and read groceries in the shared service"
 
 ## 2. Add the item once
 
-- [ ] 2.1 Fail `shopping_action_rechecks_member_and_list`, `foreign_action_denied` and `lost_ack_after_purchase_never_readds` before contributing the Tasks action with atomic receipt and tenant purge.
+- [x] 2.1 Fail `shopping_action_rechecks_member_and_list`, `foreign_action_denied` and `lost_ack_after_purchase_never_readds` before contributing the Tasks action with atomic receipt and tenant purge.
 
 ## 3. Bind a pantry comparison
 

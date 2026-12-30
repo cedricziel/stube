@@ -46,12 +46,17 @@ Grouping SHALL use only assets the viewer may see in that surface. No response, 
 
 ### Requirement: The shown copy is stable
 
-The shown copy SHALL be the visible copy with the smallest id whose state is not `failed`, else the smallest id. Every copy SHALL stay readable by its id.
+The shown copy SHALL be the visible copy with the smallest id among those whose state is not `failed`, else among all; in either case one stored in Stube SHALL come before one in a mounted folder. Every copy SHALL stay readable by its id.
 
 #### Scenario: Later backup
 
 - **WHEN** a second copy of a listed photo arrives
 - **THEN** the listed id, its month and the bucket etag are unchanged
+
+#### Scenario: Uploaded after it was in a mounted folder
+
+- **WHEN** a photo of a mounted folder is listed and the member uploads the same photo
+- **THEN** the uploaded copy is listed in its place, with the favourite and the album places of the other
 
 #### Scenario: Shown file deleted in Files
 
