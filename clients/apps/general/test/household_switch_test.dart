@@ -110,9 +110,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('the account page is in German and Home stays in English', (
-    tester,
-  ) async {
+  testWidgets('the account page and Home are in German', (tester) async {
     server.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
       navModule('photos', 'Photos', icon: 'photos'),
@@ -175,7 +173,7 @@ void main() {
 
     tester.widget<StubeScaffold>(find.byType(StubeScaffold)).onSelected(0);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Switch household'), findsOneWidget);
+    expect(find.byTooltip('Haushalt wechseln'), findsOneWidget);
   });
 
   testWidgets('roster_reload_is_single_flight', (tester) async {
