@@ -62,7 +62,7 @@ pub struct MoveNote {
     #[schema(default = true)]
     pub change_links: bool,
     /// To undo a move: its `changes`. Each of these notes gets its text from before, unless
-    /// somebody saved it since.
+    /// somebody saved it since or that text differs in more than what links and pictures lead to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub undo: Vec<SavedNote>,
 }
@@ -127,6 +127,8 @@ fn other_notebook() -> Problem {
 /// What a move has to do.
 #[derive(Default)]
 struct Plan {
+    /// The notebook, once links were looked for in it.
+    book: Option<Uuid>,
     changes: Vec<Change>,
     /// The notes with a link that may lead elsewhere afterwards.
     kept: HashSet<Uuid>,
@@ -486,6 +488,7 @@ async fn plan(
         return Ok(plan);
     }
     plan.links_checked = true;
+    plan.book = Some(place.root);
     let from = chain.node().parent.ok_or_else(missing)?;
     let key = note_marks::key(&chain.node().name);
     let now = targets(ctx, &mut tx, principal, &place, &key).await?;
@@ -511,7 +514,9 @@ async fn plan(
         .extend(found.keys().filter(|note| !ids.contains(note)));
     if ids.iter().filter(|note| **note != id).count() > LIMIT {
         if !request.dry_run {
-            return Err(too_many(found.len()));
+            return Err(too_many(
+                shared::seen(ctx, &mut tx, principal, found.keys()).await?,
+            ));
         }
         plan.kept.extend(found.keys());
         plan.too_many = true;
@@ -565,7 +570,24 @@ async fn plan(
     Ok(plan)
 }
 
+/// Those of `notes` that are live notes of the notebook.
+async fn of_book(tx: &mut HouseholdTx, book: Uuid, notes: &[Uuid]) -> Result<Vec<Uuid>, Problem> {
+    let chains = Chain::load_many(tx, notes).await?;
+    let inside = |chain: &Chain| {
+        chain.is_live()
+            && note_marks::is_note(&chain.node().name)
+            && chain.nodes()[1..].iter().any(|folder| folder.id == book)
+    };
+    let mut notes = notes.to_vec();
+    notes.retain(|id| chains.get(id).is_some_and(inside));
+    Ok(notes)
+}
+
 /// Puts the texts from before a move into `plan`, for the notes nobody saved since.
+///
+/// The list comes from the caller and proves nothing. So a text comes back only in a note of this
+/// notebook, and only when it differs from the present one in nothing but the targets of links.
+/// Any other note stays as `plan` has it: with its text, and its links corrected.
 async fn undo(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -578,7 +600,11 @@ async fn undo(
         versions.insert(crate::nodes::node_id(&note.id)?, note.version);
     }
     let mut tx = ctx.begin(scope).await?;
+    let Some(book) = plan.book else {
+        return Ok(());
+    };
     let ids = editable(ctx, &mut tx, principal, versions.keys()).await?;
+    let ids = of_book(&mut tx, book, &ids).await?;
     let now = stored(&mut tx, &ids).await?;
     tx.commit().await?;
     let mut bytes = 0;
@@ -590,6 +616,10 @@ async fn undo(
         let before = crate::versions::text_before(ctx, scope, principal, note.id, version);
         let Some(text) = before.await? else { continue };
         bytes += text.len();
+        let present = note_index::content(ctx, scope, &note).await?;
+        if !present.is_some_and(|present| note_marks::same_words(&text, &present)) {
+            continue;
+        }
         plan.kept.remove(&note.id);
         plan.changes.retain(|change| change.id != note.id);
         plan.changes.push(Change {
@@ -799,8 +829,13 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
 
 /// What the person is asked to agree to, then the note's name when the caller may view it.
 pub(crate) async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String {
+    let back = args["undo"]
+        .as_array()
+        .is_some_and(|notes| !notes.is_empty());
     let what = if args["change_links"] == false {
         "Only this note, links may stop working"
+    } else if back {
+        "Take a move back: this note, and links in it and in other notes"
     } else {
         "This note, and links in it and in other notes"
     };

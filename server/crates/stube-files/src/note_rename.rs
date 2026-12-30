@@ -105,7 +105,19 @@ fn missing() -> Problem {
     Problem::core(CoreProblem::NotFound)
 }
 
-/// `409 files:too-many-links`: nothing was changed.
+/// How many of `notes` the caller may view. No answer counts another one.
+pub(crate) async fn seen(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    notes: impl Iterator<Item = &Uuid>,
+) -> Result<usize, Problem> {
+    let object = |id: &Uuid| ObjectRef::new(Kind::File.type_name(), *id);
+    let notes = notes.map(object).collect();
+    Ok(viewable(ctx, tx, principal, notes).await?.len())
+}
+
+/// `409 files:too-many-links`: nothing was changed. `notes` are those the caller may view.
 pub(crate) fn too_many(notes: usize) -> Problem {
     Problem::module(
         "files",
@@ -114,9 +126,8 @@ pub(crate) fn too_many(notes: usize) -> Problem {
         "Too many notes link to this note",
     )
     .with_detail(format!(
-        "{notes} notes link to this note, and one rename can change at most {LIMIT}. \
-         Nothing was renamed. You can rename only the note. Links to the old name then stop \
-         working."
+        "{notes} notes have links to change, and at most {LIMIT} can change at once. Nothing was \
+         changed. You can change only this note. Links in the others may then stop working."
     ))
     .with_extension("notes", notes)
     .with_extension("limit", LIMIT)
@@ -451,17 +462,18 @@ async fn plan(
             .map(|source| (source.id, source.folder)),
     );
     let ids = editable(ctx, &mut tx, principal, from.keys()).await?;
+    let seen = seen(ctx, &mut tx, principal, from.keys()).await?;
     if ids.len() > LIMIT {
         if !request.dry_run {
-            return Err(too_many(from.len()));
+            return Err(too_many(seen));
         }
-        plan.not_changed = from.len();
+        plan.not_changed = seen;
         plan.too_many = true;
         return Ok(plan);
     }
     let notes = stored(&mut tx, &ids).await?;
     tx.commit().await?;
-    plan.not_changed = from.len() - notes.len();
+    plan.not_changed = seen.saturating_sub(notes.len());
     let change = |note: Uuid, text: &str, most: usize| {
         let folder = from.get(&note).copied().flatten()?;
         let named = |link: &Link| {

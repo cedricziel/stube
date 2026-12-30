@@ -5792,7 +5792,7 @@ export interface components {
             parent: string;
             /**
              * @description To undo a move: its `changes`. Each of these notes gets its text from before, unless
-             *     somebody saved it since.
+             *     somebody saved it since or that text differs in more than what links and pictures lead to.
              */
             undo?: components["schemas"]["SavedNote"][];
         };

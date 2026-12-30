@@ -6557,7 +6557,7 @@
             "type": "string"
           },
           "undo": {
-            "description": "To undo a move: its `changes`. Each of these notes gets its text from before, unless\nsomebody saved it since.",
+            "description": "To undo a move: its `changes`. Each of these notes gets its text from before, unless\nsomebody saved it since or that text differs in more than what links and pictures lead to.",
             "items": {
               "$ref": "#/components/schemas/SavedNote"
             },

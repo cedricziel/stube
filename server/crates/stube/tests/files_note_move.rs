@@ -284,12 +284,12 @@ async fn too_many_links_are_refused_before_anything_changes() {
     let trip = n.note(&book, "Trip.md", "[a](List.md)");
     let dry = json!({"parent": old, "dry_run": true});
     assert_eq!(counts(&n.try_move(&n.user, &list, dry.clone())), (1, 0));
-    // The same note 200 times more, already read for links.
+    // The same note 201 times more, already read for links, and one of them hidden.
     n.f.admin_sql(&[
         "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
            'id', gen_random_uuid(), 'name', 'Trip ' || g || '.md', \
            'name_key', 'trip ' || g || '.md'))).* \
-         FROM m_files.nodes n, generate_series(1, 200) g WHERE n.name = 'Trip.md'",
+         FROM m_files.nodes n, generate_series(1, 201) g WHERE n.name = 'Trip.md'",
         "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
            'id', gen_random_uuid(), 'object_id', copy.id))).* \
          FROM core.authz_tuples t \
@@ -301,6 +301,8 @@ async fn too_many_links_are_refused_before_anything_changes() {
         "INSERT INTO m_files.note_index (household_id, note_id, content_version, rules) \
          SELECT household_id, id, content_version, 1000 FROM m_files.nodes \
          WHERE name LIKE 'Trip %'",
+        "DELETE FROM core.authz_tuples WHERE object_id = \
+           (SELECT id FROM m_files.nodes WHERE name = 'Trip 201.md')",
     ])
     .await;
     let asked = n.try_move(&n.user, &list, dry);
@@ -311,6 +313,7 @@ async fn too_many_links_are_refused_before_anything_changes() {
     assert_eq!(refused.status, 409, "{}", refused.text);
     let kind = "urn:stube:problem:files:too-many-links";
     assert_eq!(refused.body["type"], kind);
+    assert_eq!(refused.body["notes"], 201);
     assert_eq!(n.parent(&list), book);
     let alone = json!({"parent": old, "change_links": false});
     let done = n.try_move(&n.user, &list, alone);
@@ -479,6 +482,69 @@ async fn undo_changes_no_note_i_may_not_edit() {
     assert!(!done.text.contains("Secret"), "{}", done.text);
     assert_eq!(n.text(&mine), "second");
     assert_eq!(n.text(&secret), "second");
+    n.f.stop().await;
+}
+
+/// The list comes from the caller, so it may name files that no move has changed.
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_takes_back_nothing_but_links() {
+    let n = Notes::new().await;
+    let book = n.book();
+    let old = n.folder(&book, "Old");
+    let bread = n.note(&book, "Bread.md", "rye");
+    let edited = n.note(&book, "Edited.md", "first [a](Bread.md)");
+    let other = n.folder(&n.home, "Other");
+    n.mark(&n.user, &other);
+    let away = n.note(&other, "Away.md", "[a](One.md)");
+    let args = json!({"parent": book, "name": "Plain.txt", "content": "[a](One.md)"});
+    let made = n.f.mcp_call(&n.agent, "files_write", &args);
+    let plain = made.structured()["id"].as_str().unwrap().to_owned();
+    assert_eq!(n.moved(&bread, &old).status, 200);
+    n.write(&edited, "second [a](Old/Bread.md)");
+    n.write(&away, "[a](Two.md)");
+    n.write(&plain, "[a](Two.md)");
+    let all = "SELECT 'stube:files:file:' || id, content_version FROM m_files.nodes \
+               WHERE kind = 'file'";
+    let versions: Vec<(String, i64)> = sqlx::query_as(all)
+        .fetch_all(&n.f.admin_pool().await)
+        .await
+        .unwrap();
+    let undo: Vec<Value> = versions
+        .iter()
+        .map(|(id, version)| json!({"id": id, "version": version}))
+        .collect();
+    let back = n.try_move(&n.user, &bread, json!({"parent": book, "undo": undo}));
+    assert_eq!(back.status, 200, "{}", back.text);
+    assert_eq!(n.text(&edited), "second [a](Bread.md)");
+    assert_eq!(n.text(&away), "[a](Two.md)");
+    assert_eq!(n.text(&plain), "[a](Two.md)");
+    n.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn undo_puts_no_older_text_back_when_a_save_is_hidden() {
+    let n = Notes::new().await;
+    let (account, ..) = n.other().await;
+    let book = n.book();
+    let old = n.folder(&book, "Old");
+    let bread = n.note(&book, "Bread.md", "rye");
+    let trip = n.note(&book, "Trip.md", "first [a](Bread.md)");
+    n.write(&trip, "second [a](Bread.md)");
+    let done = n.moved(&bread, &old);
+    assert_eq!(n.text(&trip), "second [a](Old/Bread.md)");
+    // The save just before the move belongs to somebody else's Home.
+    let hide = "UPDATE m_files.note_versions SET owner_account = $1::text::uuid \
+                WHERE content_version = (SELECT max(content_version) \
+                  FROM m_files.note_versions WHERE file_id = $2::text::uuid)";
+    let hidden = sqlx::query(hide)
+        .bind(account.uuid().to_string())
+        .bind(local(&json!(trip)))
+        .execute(&n.f.admin_pool().await)
+        .await
+        .unwrap();
+    assert_eq!(hidden.rows_affected(), 1);
+    n.undone(&bread, &book, &done);
+    assert_eq!(n.text(&trip), "second [a](Bread.md)");
     n.f.stop().await;
 }
 

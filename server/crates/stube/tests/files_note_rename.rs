@@ -603,12 +603,12 @@ async fn too_many_links_are_refused_before_anything_changes() {
     let trip = n.note(&book, "Trip.md", "[[List]]");
     let dry = json!({"name": "Shoes", "dry_run": true});
     assert_eq!(counts(&n.rename(&n.user, &list, dry.clone())), (1, 0));
-    // The same note 200 times more, already read for links.
+    // The same note 201 times more, already read for links, and one of them hidden.
     n.f.admin_sql(&[
         "INSERT INTO m_files.nodes SELECT (jsonb_populate_record(n, jsonb_build_object( \
            'id', gen_random_uuid(), 'name', 'Trip ' || g || '.md', \
            'name_key', 'trip ' || g || '.md'))).* \
-         FROM m_files.nodes n, generate_series(1, 200) g WHERE n.name = 'Trip.md'",
+         FROM m_files.nodes n, generate_series(1, 201) g WHERE n.name = 'Trip.md'",
         "INSERT INTO core.authz_tuples SELECT (jsonb_populate_record(t, jsonb_build_object( \
            'id', gen_random_uuid(), 'object_id', copy.id))).* \
          FROM core.authz_tuples t \
@@ -620,6 +620,8 @@ async fn too_many_links_are_refused_before_anything_changes() {
         "INSERT INTO m_files.note_index (household_id, note_id, content_version, rules) \
          SELECT household_id, id, content_version, 1000 FROM m_files.nodes \
          WHERE name LIKE 'Trip %'",
+        "DELETE FROM core.authz_tuples WHERE object_id = \
+           (SELECT id FROM m_files.nodes WHERE name = 'Trip 201.md')",
     ])
     .await;
     let asked = n.rename(&n.user, &list, dry);
