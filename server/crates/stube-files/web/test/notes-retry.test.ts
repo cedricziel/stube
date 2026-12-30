@@ -1,7 +1,8 @@
 import { fireEvent } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { pathId } from "../src/api.ts";
-import { Desk, type Draft } from "../src/notes/desk.ts";
+import { type Request, save } from "../src/note-save.ts";
+import { Desk, type Draft, join } from "../src/notes/desk.ts";
 import { PAUSE_MS } from "../src/notes/pace.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "./notes-server.ts";
@@ -437,6 +438,27 @@ describe("Continuing after a lost reply", () => {
     expect(server.files.size).toBe(3);
   });
 
+  it("an_unknown_version_never_sends_an_empty_etag", async () => {
+    const server = fresh("Beans in June\n\nWater daily");
+    garden(server, "Beans in June\n\nWater twice daily", 2);
+    let empty = 0;
+    intercept(server, async (method, path, init, go) => {
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match")) empty += 1;
+      return go();
+    });
+    const request: Request = {
+      base: { file: GARDEN, etag: "", text: "Beans in June\n\nWater daily" },
+      parent: BOOK,
+      name: "Garden.md",
+      text: "Beans in July\n\nWater daily",
+      join,
+    };
+    const saved = await save(server.api, request);
+    expect(empty).toBe(0);
+    expect(saved.written?.base?.text).toBe("Beans in July\n\nWater twice daily");
+    expectFile(server, "Beans in July\n\nWater twice daily", 3);
+  });
+
   it("a_later_conflict_keeps_its_new_copy", async () => {
     const server = fresh();
     const firstCopy = fileId(503);
@@ -759,5 +781,126 @@ describe("Lost notes in the page", () => {
     await settle();
     expectFile(server, july.replace("Peas", "Peas THEIRS"), 4);
     expect(server.files.size).toBe(3);
+  });
+
+  async function newNoteOwnLine(leave: boolean, failUpload = false): Promise<void> {
+    const server = filled();
+    let freeCreate = (): void => undefined;
+    const createGate = new Promise<void>((resolve) => {
+      freeCreate = resolve;
+    });
+    let freeJoin = (): void => undefined;
+    const joinGate = new Promise<void>((resolve) => {
+      freeJoin = resolve;
+    });
+    let creates = 0;
+    let puts = 0;
+    let uploadFails = 0;
+    let bad = 0;
+    intercept(server, async (method, path, init, go) => {
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match")) bad += 1;
+      if (
+        failUpload &&
+        puts > 0 &&
+        method === "POST" &&
+        path.includes("/uploads") &&
+        uploadFails++ === 0
+      )
+        lost();
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        changeTheirLine(server);
+        await createGate;
+      }
+      if (isPut(method, path) && puts++ === 0) await joinGate;
+      return response;
+    });
+    const opened = await newPage(server);
+    write(opened.area, ST);
+    await pass(PAUSE_MS + 200);
+    write(opened.area, sMine);
+    freeCreate();
+    for (let i = 0; i < 40 && puts === 0; i++) {
+      await pass(500);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    const box = shopBox(opened.ui);
+    write(box, sMine.replace("Bread", "Bread MINE"));
+    freeJoin();
+    if (leave) {
+      for (
+        let i = 0;
+        i < 80 &&
+        !(
+          shopBox(opened.ui).textContent.includes("MINE") &&
+          !opened.ui.queryByText("Saving…")
+        );
+        i++
+      ) {
+        await pass(500);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      await opened.unmount();
+    }
+    await settle();
+    await settle();
+    const all = shopFiles(server);
+    expect({
+      n: all.length,
+      theirs: all.some(([, text]) => (text ?? "").includes("Bread THEIRS")),
+      mine: all.some(([, text]) => (text ?? "").includes("Bread MINE")),
+      bad,
+    }).toEqual({ n: 2, theirs: true, mine: true, bad: 0 });
+  }
+
+  it.each([
+    ["staying", false, false],
+    ["staying_after_a_failed_try", false, true],
+    ["leaving", true, false],
+  ] as const)(
+    "typing_on_their_line_while_a_new_note_join_is_on_its_way_%s_keeps_both",
+    async (_name, leave, failUpload) => {
+      await newNoteOwnLine(leave, failUpload);
+    },
+  );
+
+  it("typing_on_their_line_while_an_existing_join_is_on_its_way_keeps_both", async () => {
+    const base = "Beans in May\n\nWater daily\n\nPeas";
+    const server = fresh(base);
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let puts = 0;
+    let bad = 0;
+    intercept(server, async (method, path, init, go) => {
+      if (isPut(method, path) && !new Headers(init?.headers).get("if-match")) bad += 1;
+      const response = await go();
+      if (isPut(method, path) && puts++ === 1) await gate;
+      return response;
+    });
+    const { area } = await page(server);
+    garden(server, base.replace("Peas", "Peas THEIRS"), 2);
+    write(area, base.replace("May", "June"));
+    await pass(PAUSE_MS + 200);
+    for (let i = 0; i < 40 && puts < 2; i++) {
+      await pass(500);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    write(area, base.replace("May", "June").replace("Peas", "Peas MINE"));
+    free();
+    await settle();
+    await settle();
+    expect(bad).toBe(0);
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Garden"))
+        .map(({ name, text }) => [name, text])
+        .sort(),
+    ).toEqual([
+      ["Garden (1).md", "Beans in June\n\nWater daily\n\nPeas MINE"],
+      ["Garden.md", "Beans in June\n\nWater daily\n\nPeas THEIRS"],
+    ]);
+    expect(server.files.size).toBe(4);
   });
 });

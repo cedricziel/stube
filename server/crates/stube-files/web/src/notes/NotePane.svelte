@@ -661,7 +661,8 @@
     }
     if (shown === undefined) {
       // Typed next to their change. The next save finds that out, and keeps both.
-      if (base) base = { ...base, text: sent };
+      // A new note has no older version: none is named, so the save reads the file first.
+      base = { ...(base ?? { file: next.file, etag: "" }), text: sent };
       follow(sent);
       pace.typed();
       return;

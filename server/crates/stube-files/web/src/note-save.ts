@@ -264,7 +264,7 @@ async function write(
     message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
     written: { base: next, name: now },
   });
-  if (!reconcile) {
+  if (!reconcile && base.etag) {
     try {
       const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
       return saved(
