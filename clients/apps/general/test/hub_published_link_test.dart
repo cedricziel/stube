@@ -648,4 +648,95 @@ void main() {
     expect(find.text('New table'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  for (final status in [401, 403, 404]) {
+    testWidgets('hub_direct_table_late_list_${status}_clears_grid_and_draft', (
+      tester,
+    ) async {
+      final seed = await _seedInventory(server);
+      await _share(server, seed.tableId, TableGrantRole.editor);
+      server.clearLog();
+
+      final signed = await real(
+        tester,
+        () => signInTo(
+          phone,
+          server,
+          account: TablesServer.memberAccount,
+          moreScopes: const ['tables:read', 'tables:write'],
+        ),
+      );
+      final listHold = Completer<void>();
+      server.holdTableList = listHold;
+      server.failNextTableListStatus = status;
+      await openLink(
+        tester,
+        session: signed.session,
+        path: '/table/${seed.tableId}',
+      );
+      await settleOrFail(
+        tester,
+        done: () =>
+            find.text('Drill').evaluate().isNotEmpty &&
+            server.requestLog.any(
+              (r) => r.method == 'GET' && r.path == '/api/tables/v1/tables',
+            ),
+        what: '$status direct table grid while list is held',
+      );
+
+      await tester.tap(find.text('Drill'));
+      await settleOrFail(
+        tester,
+        done: () => find.byType(TextField).evaluate().isNotEmpty,
+        what: '$status row editor',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Location'),
+        'Basement',
+      );
+      await tester.pump();
+      expect(find.text('Basement'), findsOneWidget);
+
+      listHold.complete();
+      await settleOrFail(
+        tester,
+        done: () =>
+            server.tableListReplies == 1 &&
+            find.byType(StubeProblemView).evaluate().isNotEmpty,
+        what: '$status late list denial',
+      );
+      expect(find.text('Drill'), findsNothing);
+      expect(find.text('Inventory'), findsNothing);
+      expect(find.text('Basement'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+
+      final beforeRetry = server.calls.length;
+      await tester.tap(find.text('Retry'));
+      await settleOrFail(
+        tester,
+        done: () => find.text('Drill').evaluate().isNotEmpty,
+        what: '$status direct table retry',
+      );
+      expect(find.byType(StubeProblemView), findsNothing);
+      expect(find.text('All tables'), findsOneWidget);
+      expect(find.text('Basement'), findsNothing);
+      final retryCalls = server.calls.skip(beforeRetry).toList();
+      expect(
+        retryCalls.any(
+          (c) =>
+              c.method == 'GET' &&
+              c.path == '/api/tables/v1/tables/${seed.tableId}',
+        ),
+        isTrue,
+      );
+      expect(
+        retryCalls.any(
+          (c) => c.method == 'GET' && c.path == '/api/tables/v1/tables',
+        ),
+        isFalse,
+      );
+      expect(server.unauthorized, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

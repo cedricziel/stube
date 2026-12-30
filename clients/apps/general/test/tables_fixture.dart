@@ -57,6 +57,9 @@ class TablesServer extends NativeServer {
   /// Holds the next row patch after it was accepted and before it is applied.
   Completer<void>? holdRowPatch;
 
+  /// Holds the next schema patch reply after the change was stored.
+  Completer<void>? holdTablePatch;
+
   /// How many create-table replies are lost after the table was stored.
   int lostCreateReplies = 0;
 
@@ -77,6 +80,9 @@ class TablesServer extends NativeServer {
 
   /// Fails the next table-list GET with this HTTP status (a problem body).
   int? failNextTableListStatus;
+
+  /// Throws a transport failure on the next table-list GET.
+  bool failNextTableListTransport = false;
 
   /// How many table-list GETs answered (after any hold and failure).
   int tableListReplies = 0;
@@ -142,9 +148,12 @@ class TablesServer extends NativeServer {
     exportListened = false;
     exportCancelled = false;
     holdRowList = null;
+    holdRowPatch = null;
+    holdTablePatch = null;
     holdTableRead = null;
     holdTableList = null;
     failNextTableListStatus = null;
+    failNextTableListTransport = false;
     tableListReplies = 0;
     holdRowGet = null;
     failNextTableReadStatus = null;
@@ -289,6 +298,10 @@ class TablesServer extends NativeServer {
             failureStatus == 503 ? 'unavailable' : 'failed',
           );
         }
+        if (failNextTableListTransport) {
+          failNextTableListTransport = false;
+          throw http.ClientException('connection lost');
+        }
         return _ok(snapshot);
       }
       final body = await _body(request);
@@ -333,6 +346,11 @@ class TablesServer extends NativeServer {
         final body = await _body(request);
         _tables[id]!['title'] = body['title'];
         _tables[id]!['revision'] = revisionOf(id) + 1;
+        final patchHold = holdTablePatch;
+        if (patchHold != null) {
+          holdTablePatch = null;
+          await patchHold.future;
+        }
         return _ok(_table(id, account), etag: revisionOf(id));
       }
       if (request.method != 'GET') return _problem(404, 'not-found');

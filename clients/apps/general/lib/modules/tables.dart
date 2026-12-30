@@ -275,6 +275,8 @@ class _TablesState extends State<_Tables> {
   _TablesText? _problemKind;
   String? _notice;
   _TablesText? _noticeKind;
+  String? _listNotice;
+  _TablesText? _listNoticeKind;
   bool _creating = false;
   bool _shareOpen = false;
   bool _exportOpen = false;
@@ -477,6 +479,8 @@ class _TablesState extends State<_Tables> {
       _problemKind = null;
       _notice = null;
       _noticeKind = null;
+      _listNotice = null;
+      _listNoticeKind = null;
       _rows = null;
       _nextCursor = null;
       _rowsLoading = false;
@@ -522,6 +526,8 @@ class _TablesState extends State<_Tables> {
       _loadingDetail = false;
       _notice = null;
       _noticeKind = null;
+      _listNotice = null;
+      _listNoticeKind = null;
       _creating = false;
       _rows = null;
       _nextCursor = null;
@@ -561,6 +567,8 @@ class _TablesState extends State<_Tables> {
         _tables = null;
         _notice = null;
         _noticeKind = null;
+        _listNotice = null;
+        _listNoticeKind = null;
       });
     }
     try {
@@ -568,6 +576,8 @@ class _TablesState extends State<_Tables> {
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
       setState(() {
         _tables = page.items;
+        _listNotice = null;
+        _listNoticeKind = null;
         if (!_inExplicitRoute) {
           _problem = null;
           _problemKind = null;
@@ -575,16 +585,16 @@ class _TablesState extends State<_Tables> {
       });
     } on StubeProblem catch (e) {
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
-      if (_inExplicitRoute) return;
       if (_isDenied(e)) {
         _lose(e);
         return;
       }
+      if (_inExplicitRoute) return;
       if (quiet && _tables != null) {
         final text = _problemText(e);
         setState(() {
-          _notice = text;
-          _noticeKind = text == null ? _TablesText.couldNotLoadTable : null;
+          _listNotice = text;
+          _listNoticeKind = text == null ? _TablesText.couldNotLoadTable : null;
         });
         return;
       }
@@ -596,7 +606,13 @@ class _TablesState extends State<_Tables> {
     } on Object {
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
       if (_inExplicitRoute) return;
-      if (quiet && _tables != null) return;
+      if (quiet && _tables != null) {
+        setState(() {
+          _listNotice = null;
+          _listNoticeKind = _TablesText.couldNotLoadTable;
+        });
+        return;
+      }
       setState(() {
         _problem = null;
         _problemKind = _TablesText.couldNotLoadTable;
@@ -627,6 +643,8 @@ class _TablesState extends State<_Tables> {
         _loadingDetail = true;
         _notice = null;
         _noticeKind = null;
+        _listNotice = null;
+        _listNoticeKind = null;
         _table = null;
         _rows = null;
         _nextCursor = null;
@@ -1227,12 +1245,13 @@ class _TablesState extends State<_Tables> {
 
   void _openSchema(_SchemaMode mode, {TableField? field}) {
     if (!_alive()) return;
+    final sameTarget = _schemaMode == mode && _schemaField?.id == field?.id;
     _openRowRun++;
     setState(() {
       _openingRowId = null;
       _schemaMode = mode;
       _schemaField = field;
-      _schemaEditorKey = GlobalKey();
+      if (!sameTarget) _schemaEditorKey = GlobalKey();
       _filterOpen = false;
       _sortOpen = false;
     });
@@ -1240,6 +1259,10 @@ class _TablesState extends State<_Tables> {
 
   String? _noticeFor(_TablesCopy copy) =>
       _notice ?? (_noticeKind == null ? null : _tablesText(copy, _noticeKind!));
+
+  String? _listNoticeFor(_TablesCopy copy) =>
+      _listNotice ??
+      (_listNoticeKind == null ? null : _tablesText(copy, _listNoticeKind!));
 
   @override
   Widget build(BuildContext context) {
@@ -1350,6 +1373,8 @@ class _TablesState extends State<_Tables> {
                 _creating = true;
                 _notice = null;
                 _noticeKind = null;
+                _listNotice = null;
+                _listNoticeKind = null;
               }),
               child: Text(copy.newTable),
             ),
@@ -1384,6 +1409,7 @@ class _TablesState extends State<_Tables> {
             onLost: _lose,
           ),
         if (_creating) SizedBox(height: tokens.space4),
+        _noticeBlock(_listNoticeFor(copy)),
         _noticeBlock(_noticeFor(copy)),
         if (tables.isEmpty)
           StubeEmptyState(
