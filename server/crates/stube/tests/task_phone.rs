@@ -64,10 +64,11 @@ fn hrefs(text: &str) -> Vec<&str> {
 }
 
 fn multiget(files: &[String]) -> String {
-    let files: String = files
+    let files = files
         .iter()
         .map(|file| format!("<D:href>{file}</D:href>"))
-        .collect();
+        .collect::<Vec<_>>()
+        .concat();
     format!(
         r#"<C:calendar-multiget xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop>{files}</C:calendar-multiget>"#
     )
