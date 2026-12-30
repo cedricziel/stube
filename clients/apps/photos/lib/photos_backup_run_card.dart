@@ -7,6 +7,7 @@ import 'backup/item_picture.dart';
 import 'photos_backup_status.dart';
 import 'texts/backup_list_words.dart';
 import 'texts/photos_texts.dart';
+import 'when_words.dart';
 
 /// How far the run in progress is: a ring, how many of its items are saved, over what and
 /// since when. The ring turns without figures while the total is not known.
@@ -34,10 +35,7 @@ class BackupRunHeader extends StatelessWidget {
     // Rounded down: never 100% while something is left.
     final percent = done == null ? null : '${(done * 100).floor()}%';
     final since = switch (progress.startedAt) {
-      final at? => words.startedAt(
-        MaterialLocalizations.of(context)
-            .formatTimeOfDay(TimeOfDay.fromDateTime(at)),
-      ),
+      final at? => words.startedAt(clockWords(context, at)),
       null => null,
     };
     final how = [?network, ?since].join(' · ');

@@ -1235,6 +1235,31 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });
 
+    testWidgets('the_start_time_follows_the_phones_clock_setting', (
+      tester,
+    ) async {
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.backingUp,
+        progress: PhotosBackupProgress(
+          doneItems: 286,
+          totalItems: 1327,
+          startedAt: DateTime(2026, 12, 19, 17, 45),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+            child: child!,
+          ),
+          home: PhotosBackupStatusScreen(status: status, onRetryFailed: () {}),
+        ),
+      );
+
+      expect(find.text('started 17:45'), findsOneWidget);
+    });
+
     testWidgets('while_the_library_is_read_nothing_is_counted', (tester) async {
       await show(
         tester,
