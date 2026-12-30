@@ -726,7 +726,9 @@ impl AuthzError {
     #[doc(hidden)]
     #[must_use]
     pub fn of_wait(error: &sqlx::Error) -> Self {
-        let code = error.as_database_error().and_then(|error| error.code());
+        let code = error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code);
         match code.as_deref() {
             // `query_canceled` by the statement timeout, `lock_not_available`.
             Some("57014" | "55P03") => Self::Busy,

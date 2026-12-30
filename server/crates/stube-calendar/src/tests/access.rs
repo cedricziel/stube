@@ -55,7 +55,8 @@ async fn save(ctx: &ModuleCtx, bert: &Principal, club: Uuid, way: Way) -> u16 {
             module.start(ctx.clone()).await.unwrap();
             let id = format!("stube:calendar:event:{id}");
             let input = json!({"calendar": calendar, "id": id, "ical": PICKUP});
-            let answer = module.call_tool(&call(bert.clone()), "put_event", input);
+            let bert = call(bert.clone());
+            let answer = module.call_tool(&bert, "put_event", input);
             answer.await.map_or_else(|e| e.status().as_u16(), |_| 201)
         }
         Way::Phone => {
@@ -96,10 +97,11 @@ async fn waiting_request_gets_the_access_of_now() {
                 Change::Lowered => vec![TupleWrite::permanent(viewer)],
                 _ => Vec::new(),
             };
+            let gone = [key];
             match change {
                 Change::Ended | Change::Lowered => {
                     let authz = ctx.authz().unwrap();
-                    let done = authz.write_scoped(&mut sharing, &scope, &views, &[key]);
+                    let done = authz.write_scoped(&mut sharing, &scope, &views, &gone);
                     done.await.unwrap();
                 }
                 Change::Guest | Change::Left => {
@@ -175,6 +177,21 @@ async fn people_who_save_do_not_wait_for_each_other() {
     let second = in_time(Store::open(&ctx, &bert, true)).await.unwrap();
     first.commit().await.unwrap();
     second.commit().await.unwrap();
+}
+
+/// Hiding or colouring a calendar changes only what one person sees.
+#[tokio::test]
+async fn own_display_does_not_wait_for_people_who_save() {
+    let (_db, ctx, [anna, bert], _) = exporting().await;
+    let club = club(&ctx, &bert).await;
+    let module = Calendar::default();
+    module.start(ctx.clone()).await.unwrap();
+    let saving = Store::open(&ctx, &anna, true).await.unwrap();
+    let input = json!({"calendar": format!("stube:calendar:added:{club}"), "hidden": true});
+    let bert = call(bert);
+    let hidden = in_time(module.call_tool(&bert, "set_display", input)).await;
+    assert_eq!(hidden.unwrap()["hidden"], true);
+    saving.commit().await.unwrap();
 }
 
 /// Each of these changes access itself, so it holds access alone from the start.

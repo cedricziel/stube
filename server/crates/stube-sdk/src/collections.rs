@@ -425,6 +425,8 @@ impl Collections {
             .ok_or_else(|| Problem::core(CoreProblem::Validation))?
             .uuid();
         if event.type_ == ACCOUNT_DELETED {
+            // Before search, as every request that writes.
+            write(ctx, tx, Actor::Module(scope), &[]).await?;
             return self.delete(ctx, tx, scope, Some(account)).await;
         }
         let removed = event.type_ == REMOVED;
