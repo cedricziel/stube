@@ -75,7 +75,7 @@
                 onopen(app);
               }}
             >
-              <AppTile app={app.id} icon={app.icon} large />
+              <AppTile app={app.module?.id ?? app.id} icon={app.icon} large />
               <span class="name">{app.name}</span>
             </button>
           </li>

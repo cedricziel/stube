@@ -24,13 +24,13 @@ Requires: household-tables group 3
 
 Requires: household-tables group 5; household-apps group 3
 
-- [ ] 4.1 Fail `web_reader_cannot_manage_or_edit` and `web_app_link_validates_table_id_before_fetching_grid` before registering `/tables/app/{id}` and resolving authenticated links through the app detail route into the existing `/table/<local UUID>` grid. Check editor and reader roles, revoked links, invalid IDs, resync on visibility and focus, compact and wide layouts. Update web instructions and stube-ui guidance.
+- [x] 4.1 Fail `web_reader_cannot_manage_or_edit` and `web_app_link_validates_table_id_before_fetching_grid` before registering `/tables/app/{id}` and resolving authenticated links through the app detail route into the existing `/table/<local UUID>` grid. Check editor and reader roles, revoked links, invalid IDs, resync on visibility and focus, compact and wide layouts. Update web instructions and stube-ui guidance.
 
 ## 7. Discover household apps in web launchers
 
 Requires: household-apps group 1; household-apps group 4
 
-- [ ] 7.1 Fail `web_dynamic_apps_clear_on_switch_or_failure` and `a_household_app_opens_and_reuses_the_tables_window` before discovering authorized session entries in the web launcher and Home, opening them through the declaring bundle. Check late replies, invalid targets, static navigation, disablement and session changes. Update web instructions and stube-ui guidance.
+- [x] 7.1 Fail `web_dynamic_apps_clear_on_switch_or_failure` and `a_household_app_opens_and_reuses_the_tables_window` before discovering authorized session entries in the web launcher and Home, opening them through the declaring bundle. Check late replies, invalid targets, static navigation, disablement and session changes. Update web instructions and stube-ui guidance.
 
 ## 8. Manage household apps from the web table
 

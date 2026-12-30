@@ -42,6 +42,8 @@ The Flutter workspace has no tvOS target. In `clients/apps/tv` use SwiftUI syste
 
 A module never ships navigation code. It declares a `ClientSurface` (nav entry, deep-link routes, "open with" handlers by MIME type, share targets) and a `SettingsSchema` (JSON Schema). The clients render navigation and settings from these. See core-foundation design D14 and D16.
 
+The web shell lists dynamic launcher apps only for authorized modules that declare `dynamic_apps`, fetches entries from the declaring module in the active session, validates global app IDs and built-in icons, opens them through the declaring bundle, keeps static navigation when a provider fails, and clears entries on sign-out, household switch or disablement.
+
 ## Web UI for a module
 
 A module's web UI lives in `server/crates/stube-<module>/web/`, a pnpm workspace package with `src/index.ts` as its entry. The entry exports `mount(el, ctx)` and optionally `backgrounds`, typed by `@stube/sdk` (client-architecture design D3). Build it with `@stube/vite-plugin` in `vite.config.ts`:
