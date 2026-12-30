@@ -50,8 +50,8 @@ About 300 lines. Unblocks group 6. Hub refuses the step from a birthday to its c
 
 About 460 lines and pictures. A person opens the calendar and sees the birthdays of their contacts.
 
-- [ ] 6.1 Start with "shows a birthday with and without an age", "says Birthday in words" and "hides birthdays" in the tests of the calendar page, in month, week, day and day list, at 360 pixels and with an axe check. Add the group "From Contacts", and keep its four phrases in one file, chosen by the field `birthdays`.
-- [ ] 6.2 Start with "opens the contact of a birthday", "offers no change of a birthday" and the Hub test "goes from a birthday to the contact and back". Open the contact.
-- [ ] 6.3 Start with "never offers Birthdays to write into", which opens the form for a new event, the menu of an empty day, moving and importing, once with another calendar and once with Birthdays alone, and "offers only the colour for Birthdays", without export and lock.
-- [ ] 6.4 Describe birthdays in `docs/calendar/README.md` and `docs/household-contacts.md`, with one picture and its command: whose birthdays a person sees, that the contact is the place to change them, and that phones show them from the contacts.
-- [ ] 6.5 Add a step to the device checklist in #1829, and run the `verify` skill and applicable CI.
+- [x] 6.1 Start with "shows a birthday with and without an age", "says Birthday in words" and "hides birthdays" in the tests of the calendar page, in month, week, day and day list, at 360 pixels and with an axe check. Add the group "From Contacts", and keep its four phrases in one file, chosen by the field `birthdays`.
+- [x] 6.2 Start with "opens the contact of a birthday", "offers no change of a birthday" and the Hub test "goes from a birthday to the contact and back". Open the contact.
+- [x] 6.3 Start with "never offers Birthdays to write into", which opens the form for a new event, the menu of an empty day, moving and importing, once with another calendar and once with Birthdays alone, and "offers only the colour for Birthdays", without export and lock.
+- [x] 6.4 Describe birthdays in `docs/calendar/README.md` and `docs/household-contacts.md`, with one picture and its command: whose birthdays a person sees, that the contact is the place to change them, and that phones show them from the contacts.
+- [x] 6.5 Add a step to the device checklist in #1829, and run the `verify` skill and applicable CI.

@@ -679,6 +679,7 @@ Requires: photos-album-leave-household group 1
 - [x] 63.4 Keep the Library's title and the backup's words whole on a narrow phone at large text, and wrap the filter chips. Failing tests `the Library header` in `clients/apps/photos/test/large_text_test.dart` and `large_text_wraps_every_pill_into_view` in `clients/packages/stube_photos/test/photos_choice_pills_test.dart`.
 - [x] 63.5 Give the photo date its own line below the viewer's bar at large text. Failing test `the_date_is_no_smaller_than_the_position_at_large_text` in `clients/apps/photos/test/photos_library_still_navigation_chrome_test.dart`.
 - [x] 63.6 Show albums in one column at large text, keep the sort order's name inside the line and give the motion photo's title its own line. Failing tests `albums_are_one_column_on_a_phone_with_large_text` in `clients/apps/photos/test/albums_list_screen_test.dart` and `the motion player` in `clients/apps/photos/test/large_text_test.dart`.
+- [x] 63.7 Let the Library's filter chips scroll away with the photos at large text. Failing tests `the_chips_scroll_away_with_the_photos_at_large_text` in `clients/apps/photos/test/photos_library_filter_test.dart` and `a_header_scrolls_with_the_list_and_months_are_still_found` in `photos_library_timeline_grid_test.dart`. Selecting moves no photo: `selecting_below_the_chips_moves_no_photo_at_large_text`.
 
 ## 64. Photos app: a locked account at app start (scope `app-photos`)
 
@@ -694,8 +695,8 @@ Requires: photos-album-leave-household group 1
 - [x] 66.2 Give New album and Edit album boxed fields and full-width buttons. Failing test `the_new_album_page_has_boxed_fields_and_full_width_buttons` in `clients/apps/photos/test/albums_list_screen_test.dart`.
 - [x] 66.3 Make Delete album look like what it does, apart from Cancel and Save. Failing test `delete_album_stands_apart_in_the_danger_colour` in `clients/apps/photos/test/albums_list_screen_test.dart`.
 - [x] 66.4 Keep the people of Share album on screen at large text, whatever the explanations' length. Failing test `people_come_before_the_explanations_at_large_text` in `clients/apps/photos/test/album_share_view_test.dart`.
+- [x] 66.5 Box every field through the theme, keeping the line on search and filter fields. Failing tests `text_fields_are_boxed_and_filter_fields_are_not_light` and `_dark` in `clients/packages/stube_ui/test/theme_test.dart`.
 
 ## 67. Photos app: a link to one photo (scope `app-photos`)
 
 - [x] 67.1 Share link from the viewer: the sheet, its rules and words; prove with failing tests `photos_library_link_test.dart` and `sharing_client_test.dart::a_link_is_asked_for_made_listed_and_ended`.
-

@@ -115,7 +115,7 @@ describe("listAlbumAssets", () => {
 
     const page = await listAlbumAssets(access, ALBUM, "a b&c", new AbortController().signal);
 
-    expect(access.fetch.mock.calls[0]?.[0]).toBe(`/api/photos/v1/albums/${UUID}/assets?cursor=a+b%26c`);
+    expect(access.fetch.mock.calls[0]?.[0]).toBe(`/api/photos/v1/albums/${UUID}/assets?cursor=a+b%26c&limit=200`);
     expect(page.nextCursor).toBeNull();
   });
 

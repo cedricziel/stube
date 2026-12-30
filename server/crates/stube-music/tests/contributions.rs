@@ -203,13 +203,15 @@ fn assert_music_jobs(collected: &Collected) {
             stube_music::index::INDEX_JOB,
             stube_music::library::RESCAN_JOB,
             "music.catch-up",
+            "music.covers",
             "music.mounted",
         ]),
         "Music contributes its jobs"
     );
     assert!(
         jobs.iter()
-            .filter(|job| !["music.catch-up", "music.mounted"].contains(&job.kind.as_str()))
+            .filter(|job| !["music.catch-up", "music.covers", "music.mounted"]
+                .contains(&job.kind.as_str()))
             .all(|job| job.queue == "media" && job.max_attempts == 5)
     );
     // Uploads do not wait for songs in mounted folders.

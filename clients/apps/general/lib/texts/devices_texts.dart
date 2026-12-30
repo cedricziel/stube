@@ -74,8 +74,14 @@ abstract class DevicesTexts {
   /// The address works on the server alone, or is not [secure].
   String unreachable({required bool secure});
 
-  /// The steps on [system].
-  List<String> steps(PhoneSystem system, String app, String account);
+  /// The steps on [system]. The lists of Tasks go to the app for [reminders], everything else to
+  /// the app of the same name.
+  List<String> steps(
+    PhoneSystem system,
+    String app,
+    String account, {
+    bool reminders = false,
+  });
 
   /// Android needs an app for [account].
   String androidNeeds(String account);
@@ -173,6 +179,9 @@ abstract class DevicesTexts {
   /// The connection [name] stays.
   String keeps(String name);
 
+  /// An app that is not chosen leaves an Apple device, because a new file replaces the old one.
+  String get leftOut;
+
   /// While the setup opens.
   String get openingSetUp;
 
@@ -257,7 +266,13 @@ class EnglishDevicesTexts extends DevicesTexts {
       'The person who runs this server can change it.';
 
   @override
-  List<String> steps(PhoneSystem system, String app, String account) {
+  List<String> steps(
+    PhoneSystem system,
+    String app,
+    String account, {
+    bool reminders = false,
+  }) {
+    if (reminders) return _reminders(system);
     final contacts = account == 'CardDAV';
     // A phone saves a new contact where it likes. Only a look in Stube shows where.
     const check =
@@ -292,6 +307,26 @@ class EnglishDevicesTexts extends DevicesTexts {
     };
   }
 
+  List<String> _reminders(PhoneSystem system) => switch (system) {
+    PhoneSystem.iphone => const [
+      'Open the iPhone’s Settings, then Apps, Reminders and Reminders Accounts.',
+      'Tap Add Account, then Other, then Add CalDAV Account.',
+      'Enter the server address, username and app password. Turn on Reminders, then save.',
+      'Your lists appear in Reminders with the names they have in Stube. Decline any offer to merge or upload.',
+    ],
+    PhoneSystem.mac => const [
+      'Open System Settings on the Mac, then Internet Accounts.',
+      'Click Add Account, then Add Other Account, then CalDAV account.',
+      'Enter the username, app password and server address. If the Mac asks for an account type, choose Manual.',
+      'Turn on Reminders. Your lists appear there with the names they have in Stube. Decline any offer to merge or upload.',
+    ],
+    PhoneSystem.android => const [
+      'Install the apps DAVx5 and Tasks.org. DAVx5 syncs your lists, and Tasks.org shows them.',
+      'In DAVx5, add an account with the server address, username and app password.',
+      'Select your lists and let DAVx5 sync. They then appear in Tasks.org.',
+    ],
+  };
+
   @override
   String androidNeeds(String account) =>
       'Android has no $account account of its own, so it needs an extra app.';
@@ -310,7 +345,7 @@ class EnglishDevicesTexts extends DevicesTexts {
   String get disconnectPhone => 'Disconnect phone';
   @override
   String get setUpAdvice =>
-      'Set up this device adds your calendars and contacts to the apps that are already on it. You type no address and no password. Photos and Files have their own Stube apps.';
+      'Set up this device connects the apps that are already on it, such as its calendar. You choose what they show, and type no address and no password. Photos and Files have their own Stube apps.';
   @override
   String get setUpContinues =>
       'The setup continues in your browser. Follow the steps there.';
@@ -362,7 +397,7 @@ class EnglishDevicesTexts extends DevicesTexts {
       : 'The setup continues in your default browser, which must be Safari. The page there gives you a file for this device and shows how to install it.';
   @override
   String get removeOld =>
-      'If you added Calendar or Contacts to this device by hand before, remove those accounts from it first. Otherwise you see everything twice.';
+      'If you added one of these apps to this device by hand before, remove that account from it first. Otherwise you see everything twice.';
   @override
   String get deviceName => 'Device name';
   @override
@@ -371,6 +406,9 @@ class EnglishDevicesTexts extends DevicesTexts {
   @override
   String keeps(String name) =>
       'A connection called $name opens an app that you did not choose here, so it stays. You can disconnect it in the list of connected phones.';
+  @override
+  String get leftOut =>
+      'An app that you leave out is removed from this device if a setup added it before.';
   @override
   String get openingSetUp => 'Opening the setup';
   @override

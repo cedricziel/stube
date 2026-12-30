@@ -78,6 +78,8 @@ In Library selection mode, keep the count in one live region. Give each still it
 
 Use `showStubeChoiceSheet` for saved servers and households. Keep the scrollable All apps sheet owned by the scaffold so a refresh or loss of access can dismiss that route. Use the module’s advertised navigation icon in All apps and Send to, leaving unknown names to the shared fallback. It keeps choices above the keyboard and filters three or more by the supplied label. Leave `filterLabel` out for short lists such as years and months.
 
+The Flutter theme boxes every `TextField`, so a screen sets no border of its own. A search field sets `border: const UnderlineInputBorder()` to keep its line, as `StubeFilterField` does.
+
 Use `StubeFilterField` for local filtering of loaded lists. The list owns the controller and matching rules. The field handles Clear and Escape. Supply `onSubmitted` only when the current results support a Go action, as in Hub’s Modules filter and the Albums list. Keep Add to album explicit. Wrap the list in `StubeFilterField.withEscape` when Escape should also clear the filter from a result action. `slim: true` is the lower field with a search icon that sits on a list's own line, as on the Albums tab.
 
 Pass the timeline’s `hasMotion` flag to `StubeMediaItem` for Library and album tiles. The tile owns the badge and spoken label. Keep Library Home and End jumps within the current authorized month and disable them while zoomed. In the Library viewer, show the motion title only while the preview is visible and guard it with the same paint gate.
@@ -86,7 +88,7 @@ Use `photoFindShortcuts` for keyboard Find in both Photos Libraries and on the s
 
 Use `PhotosLibraryStillPreview` for every photo opened full screen, from the Library or an album. An album passes its order (`more` while a page is missing, which hides the total), `place`, `backLabel` and `notice`; `removal` for its owner adds More actions with Add to album and Remove from album; `viewOnly` for a shared album leaves zoom, motion, navigation and Save to device. Its client must not end the session on an authentication failure. Arrow keys work as soon as it opens.
 
-Use `PhotosChoicePills` from `stube_photos` for the choice of what a Photos tab shows (the Library's filters, My albums or Shared with me). It scrolls sideways and brings the chosen pill fully into view without moving the page.
+Use `PhotosChoicePills` from `stube_photos` for the choice of what a Photos tab shows (the Library's filters, My albums or Shared with me). It scrolls sideways and brings the chosen pill fully into view without moving the page. At large text the Library's pills wrap and lead `PhotosLibraryTimelineGrid` as its `header`, so they scroll away with the photos.
 
 The public link of one photo is `PhotosLinkSheet` in `stube_photos`, opened by `PhotosLibraryStillPreview` for a member who may share the photo. `PhotosSheetOver` takes `held` for a sheet that a tap beside must not close, such as one showing an address for the only time or holding a typed password.
 

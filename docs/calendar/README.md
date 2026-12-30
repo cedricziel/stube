@@ -157,6 +157,27 @@ says when events are missing because they need too much work. An event that repe
 often to work out appears once, marked **Repeats too often to show**. Personal calendars
 on your device stay separate.
 
+### Birthdays of your contacts
+
+**Birthdays**, under **From Contacts**, shows the birthdays of the people in your address books.
+You enter nothing again: a birthday is there as soon as its contact has one.
+
+![Calendar showing March 2027 with a cake beside Kim Example and Robin Example on March 17, the list of that day with Kim Example, Birthday, and Robin Example, Birthday, turns 40, and at the left Birthdays under From Contacts](birthdays.png)
+
+- You see the birthdays of the contacts that you can see, and nobody else learns of the ones in
+  your own address books. A shared book shows its birthdays to everyone it is shared with.
+- The age is there when the contact has a year of birth. Someone born on February 29 is shown on
+  February 28 in other years.
+- Choose a birthday to open the contact. That is the place to change or remove it. **Back** in
+  Hub leads to the calendar again.
+- Clear **Birthdays** to hide them, or choose **Change colour for you** in its menu. Both count
+  for you alone, on all your devices.
+- Birthdays are not in the calendars of a connected phone. A phone that has your Stube contacts
+  shows their birthdays itself.
+- An assistant or app needs access to your contacts as well as to your calendar to list them.
+
+Stube does not remind you of birthdays yet.
+
 <!-- contributors -->
 
 ### Render the pictures again
@@ -165,7 +186,7 @@ The picture is the real page with synthetic events. To render it again, run `mak
 then this from the repository root, and copy `week-wide-light.png` to
 `docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
 `calendar-wide-light.png` to `docs/calendar/calendar.png`, `calendars-phone-light.png` to
-`docs/calendar/calendars.png`, `which-phone-light.png` to `docs/calendar/which.png` and
+`docs/calendar/calendars.png`, `birthdays-wide-light.png` to `docs/calendar/birthdays.png`, `which-phone-light.png` to `docs/calendar/which.png` and
 `following-phone-light.png` to `docs/calendar/following.png`:
 
 ```sh
@@ -643,18 +664,18 @@ Your server needs HTTPS. Each person connects with their own account.
 No one has tried this on a real device yet. The words on your device can differ. If a
 step fails, connect by hand as described below.
 
-If you added Calendar or Contacts of this household to the device by hand before, remove
-those accounts from the device first. Otherwise you see everything twice.
+If you added Calendar, Contacts or Tasks of this household to the device by hand before,
+remove those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Calendar** in Hub or on the web in Safari. Choose
    **More actions**, then **Connect a phone** and **Set up this device**. Hub continues in your default
    browser, which must be Safari.
-2. Check the device name and the apps. Calendar and Contacts are both selected. The server may
+2. Check the device name and the apps. Every app that is on is selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
    connection as soon as the device uses the new one. A connection that also opens an app
    you did not choose stays. You can disconnect it in **Connected phones**.
 3. The next page names the server, the account and the device. Check that the account is
-   yours. With someone else's link, what you add to your calendar and contacts goes to
+   yours. With someone else's link, what you add to these apps on the device goes to
    them. Choose **Download setup file**. The link works once and for 10 minutes. It also
    ends when you sign out of Stube or change your password. If no file arrives, choose
    **No file arrived** on the same page.

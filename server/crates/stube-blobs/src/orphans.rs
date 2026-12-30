@@ -479,6 +479,8 @@ impl BlobStore {
         &self,
         stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Orphans, BlobError> {
+        // Another server's files would all look like orphans.
+        self.check_storage().await?;
         let mut tx = self.instance_tx().await?;
         let households: Vec<HouseholdId> = sqlx::query_scalar("SELECT id FROM core.households")
             .fetch_all(tx.conn())
