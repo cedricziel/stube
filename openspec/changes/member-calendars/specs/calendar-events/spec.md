@@ -304,10 +304,18 @@ change SHALL make an event of its own that has that day and all later ones, in o
 - **WHEN** a guest, somebody who can only see the calendar, a caller without `calendar:write`, or a member who names a private event of somebody else sends such a change or deletion
 - **THEN** they get the answer of any other change to that event, and neither event is created or changed
 
+#### Scenario: A caller who may change but not read
+
+- **WHEN** a caller with `calendar:write` and without `calendar:read` deletes a day and all later ones, and the event is missing, has another revision, does not have that day or cannot be split there
+- **THEN** the answer is the same 412 `urn:stube:problem:precondition-failed` in every case, and nothing changes
+- **AND** a change is answered with 403, because its answer would show the event
+- **AND** only a caller who may read gets the 400 for a series that cannot be split and the 409 with the number of changed days
+
 #### Scenario: Question before an assistant does it
 
 - **WHEN** a person is asked to approve such a change or deletion
-- **THEN** the question says from which day on, in which calendar and the title
+- **THEN** the question says from which day on, in which calendar and the title, when the caller may read that event
+- **AND** without `calendar:read`, for an unknown ID and for a private event of somebody else, it only says "One day and all following ones", the same in every case
 - **AND** when the new event has a reminder and others have the calendar, the question always comes, also after the person allowed the assistant to act without asking
 
 ### Requirement: Tell whether anything changed

@@ -368,7 +368,8 @@ it, and Stube shows it on its first day only.
   rules, an exception rule or no rule, and a day that is not one of its rule. The answer says
   that this day or all days can still be changed. After each split `stube-ical` compares the days
   of both parts, two years around the day, with those of the series, and refuses when one is
-  missing or there twice. So a rule that nobody thought of cannot lose a day.
+  missing or there twice. So a rule that nobody thought of cannot lose a day. Without
+  `calendar:read` a deletion that is refused for any of this gets the 412 of another revision.
 
 A change answers with the event that has the chosen day, and names the old series in `ended`
 with its new revision. The `ETag` header is that of the event in the path, so of the old one.
