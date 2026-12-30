@@ -20,6 +20,7 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     registerPhotosExport(messenger: flutterViewController.engine.binaryMessenger)
     CheckedCopy.register(flutterViewController.engine.binaryMessenger)
+    FileChooser.register(flutterViewController.engine.binaryMessenger, views: flutterViewController)
     registerOffline(messenger: flutterViewController.engine.binaryMessenger)
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
 

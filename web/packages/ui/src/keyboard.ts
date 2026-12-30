@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { zoomedIn } from "./zoom.ts";
 
 /**
@@ -42,5 +43,36 @@ export function aboveKeyboard(area: HTMLElement): (() => void) | undefined {
     laid.disconnect();
     room.removeAttribute("data-low");
     area.style.removeProperty("--keyboard");
+  };
+}
+
+/**
+ * The same for a scroll area with a form, which also keeps the field with the focus in view while
+ * the area changes its height. A form that is low enough is shown whole, with its buttons.
+ */
+export function formAboveKeyboard(area: HTMLElement): () => void {
+  const height = (): number => area.getBoundingClientRect().height;
+  let before = height();
+  const follow = async (): Promise<void> => {
+    const room = height();
+    // It was hidden before, when it had no height.
+    const less = room < before || !before;
+    before = room;
+    // A title bar that gives up its room for the keyboard moves the field too.
+    if (!less && !area.closest("[data-low]")) return;
+    // What the page changes for its new height comes first.
+    await tick();
+    const field = (area.getRootNode() as Document | ShadowRoot).activeElement;
+    if (!field || field === area || !area.contains(field)) return;
+    const form = field.closest("form");
+    const whole = form && form.getBoundingClientRect().height <= room;
+    (whole ? form : field).scrollIntoView({ block: "nearest" });
+  };
+  const size = new ResizeObserver(() => void follow());
+  size.observe(area);
+  const release = aboveKeyboard(area);
+  return () => {
+    size.disconnect();
+    release?.();
   };
 }

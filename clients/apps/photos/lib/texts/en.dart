@@ -1,5 +1,6 @@
 import '../account_selection.dart' show SignOutRecoveryStatus;
 import '../device_word.dart';
+import 'backup_words.dart';
 import 'photos_texts.dart';
 
 /// Photos in English.
@@ -8,6 +9,9 @@ class EnglishPhotosTexts extends PhotosTexts {
   const EnglishPhotosTexts();
 
   static String get _device => deviceWord();
+
+  @override
+  BackupWords get backupWords => const EnglishBackupWords();
 
   @override
   String get welcome =>

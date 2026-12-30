@@ -59,7 +59,8 @@ German.
 - [x] 4.1f Start with `home_and_the_navigation_are_in_german`. Add the names of `NavEntry` to its Dart type and show them, together with the other names in the navigation of Hub and with Home, which is on screen with them.
 - [x] 4.2a Start with `offers four languages and saves the choice` in both apps. Add **Language** to the account page of Hub and, as a group of its own between Account and About, to the Settings page of Photos.
 - [x] 4.2b Start with `files_tab_opens_in_the_chosen_language`. Pass the choice to the web pages in Hub as `session.locale`.
-- [ ] 4.3 Start with `explains photo access in German`. Translate the setup of the backup, the texts for permissions on iPhone and Android, and Android's backup notification. The setup of the backup waits for the redesigned settings of the backup, which share its words.
+- [x] 4.3a Start with `info_plist_reasons_are_all_in_german_too`. Give the reasons that Hub and Photos bring for the permissions on iPhone in German. Android words its questions itself.
+- [ ] 4.3b Translate the setup of the backup, Android's notifications and the running backup that iPhone shows. They wait for the redesigned settings of the backup, which share their words.
 
 ## 5. The rest of the apps in German
 

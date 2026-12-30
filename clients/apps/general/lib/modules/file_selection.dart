@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 /// Opens the system document picker and returns what the person chose (mobile-apps task 25.7).
 abstract interface class DocumentPicker {
@@ -105,16 +107,57 @@ final class FileSelection {
   }
 }
 
-/// Answers the file input of [controller]'s page with [selection] when it runs on Android.
+/// Lets macOS open its file window for the file inputs of hosted pages (`FileChooser.swift`).
+///
+/// A web view opens none by itself there. The window, what may be chosen in it and what the page
+/// gets stay on the native side; it only asks here, before it opens the window and again before it
+/// hands anything over, whether the page that asked is still the current one.
+abstract final class MacFileChooser {
+  /// The channel `FileChooser.swift` answers and asks on.
+  static const channel = MethodChannel('dev.stube.general/file_chooser');
+
+  static final _pages = <int, bool Function()>{};
+
+  /// Lets the page in the web view [view] choose files while [isCurrent] says so, until the
+  /// returned function is called.
+  static void Function() attach(int view, bool Function() isCurrent) {
+    channel.setMethodCallHandler(_answer);
+    _pages[view] = isCurrent;
+    unawaited(_attach(view));
+    return () => _pages.remove(view);
+  }
+
+  static Future<void> _attach(int view) async {
+    try {
+      await channel.invokeMethod<bool>('attach', view);
+    } on Object {
+      // Without it a file input does nothing, as it did before.
+    }
+  }
+
+  static Future<bool> _answer(MethodCall call) async =>
+      call.method == 'mayChoose' && (_pages[call.arguments]?.call() ?? false);
+}
+
+/// Answers the file input of [controller]'s page with [selection] on Android and macOS, until the
+/// returned function is called.
 ///
 /// Other platforms keep their own picker: nothing is registered there.
-void attachFileSelection(
+void Function() attachFileSelection(
   WebViewController controller,
   FileSelection selection,
 ) {
   final platform = controller.platform;
-  if (platform is! AndroidWebViewController) return;
-  unawaited(_register(platform, selection));
+  if (platform is AndroidWebViewController) {
+    unawaited(_register(platform, selection));
+  } else if (platform is WebKitWebViewController &&
+      defaultTargetPlatform == TargetPlatform.macOS) {
+    return MacFileChooser.attach(
+      platform.webViewIdentifier,
+      selection.isCurrent,
+    );
+  }
+  return () {};
 }
 
 Future<void> _register(

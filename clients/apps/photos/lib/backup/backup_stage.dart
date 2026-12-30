@@ -97,6 +97,9 @@ final class StageCounts {
   );
 }
 
+// How long an edit that did not arrive is left alone.
+const _editRetry = Duration(days: 1);
+
 /// How a pass ended.
 sealed class StagePassOutcome {
   const StagePassOutcome();
@@ -309,6 +312,13 @@ Future<StagePassOutcome> stageBackup({
         }
         if (!missingEdit) turn = key;
         final notBefore = row.retryNotBefore;
+        // An edit that did not arrive is downloaded at most once a day, and when asked.
+        if (missingEdit &&
+            !retrySharedNow &&
+            notBefore != null &&
+            notBefore > clock().millisecondsSinceEpoch) {
+          continue;
+        }
         if (asset.shared &&
             !retrySharedNow &&
             row.lastProblem == BackupLedger.sharedUnreadable &&
@@ -375,9 +385,20 @@ Future<StagePassOutcome> stageBackup({
               rethrow;
             } on StagingSpaceFailure {
               return stopped(StageStopReason.waitingForSpace);
+            } on LibraryOriginalUnavailable catch (waiting) {
+              // Only what was fetched is put off: not what was never asked of iCloud.
+              if (!waiting.noRender &&
+                  waiting.reason != OriginalWait.notAllowed &&
+                  waiting.reason != OriginalWait.offline) {
+                await ledger.deferEdit(key, clock().add(_editRetry));
+              }
+              continue;
             } on Object {
               continue;
             }
+          } else if (BackupLedger.isOriginalChosen(row.lastProblem)) {
+            originalOnly = true;
+            result = await read('$uneditedResource${resource.resource}');
           } else {
             try {
               result = await read(resource.resource);
@@ -549,6 +570,11 @@ Future<StagePassOutcome> stageBackup({
     passed();
     if (scan case ScanCompleted(access: LibraryAccess.full)
         when continued == null && covers != null) {
+      await ledger.noteListedLeftOut(
+        deviceId,
+        listed: (row) =>
+            listed.contains((localId: row.localId, resource: row.resource)),
+      );
       await ledger.noteListedWithoutEdit(
         deviceId,
         listed: (row) =>

@@ -9,6 +9,8 @@ import 'backup/backup_policy.dart';
 import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
 import 'photos_backup_automatic_tile.dart';
+import 'texts/backup_rules_words.dart';
+import 'texts/backup_rules_words_en.dart';
 
 /// What a set-up phone backs up, and when.
 @immutable
@@ -378,7 +380,14 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
 /// Says which of the albums backup fills others see, or that this could not be asked.
 class SharedPhoneAlbumsNotice extends StatelessWidget {
   /// The notice over what is being read.
-  const SharedPhoneAlbumsNotice(this.shared, {super.key});
+  const SharedPhoneAlbumsNotice(
+    this.shared, {
+    this.words = const EnglishBackupRulesWords(),
+    super.key,
+  });
+
+  /// The words, in the screen's language.
+  final BackupRulesWords words;
 
   /// The albums that are shared.
   final Future<List<SharedPhoneAlbum>> shared;
@@ -394,17 +403,16 @@ class SharedPhoneAlbumsNotice extends StatelessWidget {
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: tokens.space4),
           child: read.hasError
-              ? const StubeMessageBlock.error(
-                  message:
-                      'Stube couldn’t check whether these albums are shared.',
-                )
+              ? StubeMessageBlock.error(message: words.couldNotCheckShared)
               : StubeMessageBlock.info(
                   message: [
                     for (final album in albums)
-                      '“${album.title}” is shared with '
-                          '${sharedAlbumAudience(album)}.',
-                    'New photos from these albums are shared automatically, '
-                        'with the location they carry.',
+                      words.isShared(
+                        album.title,
+                        household: album.household,
+                        people: album.people,
+                      ),
+                    words.newFromTheseAreShared,
                   ].join('\n'),
                 ),
         );

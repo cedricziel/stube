@@ -22,6 +22,7 @@ The contract lives in the core-foundation change (`openspec/changes/core-foundat
    For runtime-defined collections, declare `Capability::Records` (contract 1.36) and call `ctx.records()?` with the verified principal. The host binds your namespace and transaction. Pass the gateway completion on mutations. Before returning a stored result call `open` and recheck the required role. Only owners can inspect `grants` or call `grant` with the current revision. Pass `None` to revoke. Hidden IDs return 404 and visible collections with insufficient rights return 403. Use `alter` with the current collection revision. Key cells by field ID and render fields in the returned order. Renames preserve IDs. See `FieldKind::accepts` for value bounds.
    For row writes, use `insert`, `patch` and `delete`. Pass the row revision for edits and deletion. An omitted patch key stays unchanged and `None` clears the cell. The host already publishes record events.
    Pass the same typed filter, sort field and direction on each `query` page. Use `next_cursor` unchanged. The default is 50 rows and the maximum is 100. Start over when schema or access changes invalidate a cursor.
+   Call `export` with the verified principal on every download. Write `schema()` to schema.json and concatenate `next()` chunks into rows.jsonl until EOF. Drop the snapshot on cancellation.
 5. **Contribute, don't call.** Register everything through `contribute()`:
 
    | Need                          | Contribution                                                                   | Defined in                   |
@@ -218,8 +219,10 @@ Test with an owner, an admin, a guest, a former member and another household, as
 `stube/tests/calendar_private.rs`.
 For collections that people add themselves, each with a name, use `collections::added::Added`
 (module contract 1.42) beside it, as Calendar does. It makes, changes, deletes and restores
-them, keeps the limit for each person and follows who leaves. The module decides about names,
-refuses guests before `create`, and passes columns of its own, such as a colour, as `Columns`.
+them, keeps the limit for each person and follows who leaves. The module refuses guests before
+`create`, and passes columns of its own, such as a colour, as `Columns`. Check each name with
+`added::valid_name` (module contract 1.44), which says why it refuses one; the words for a
+person are the module's.
 To make the items of a collection searchable, name the collection types with
 `SearchSource::audience` (module contract 1.28) and the collection of each document with
 `IndexDocument::audience`. An item without one is a mistake and an error, so index the items

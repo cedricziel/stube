@@ -6,7 +6,7 @@ export default defineConfig({
     stube({
       id: "contacts",
       contract: "^1.3",
-      windows: { multi: false, default_size: [900, 640], min_size: [320, 320] },
+      windows: { multi: false, default_size: [900, 640], min_size: [320, 280] },
     }),
   ],
 });

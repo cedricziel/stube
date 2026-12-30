@@ -280,6 +280,34 @@ void main() {
     expect(unauthenticated, 0);
   });
 
+  test('an_ended_navigation_lets_only_the_blank_page_through_once', () async {
+    await install();
+    navigation.dispose();
+
+    for (final url in [
+      'https://home.example.test/',
+      'https://home.example.test/app/files',
+      'https://example.com/',
+      'about:srcdoc',
+      'about:blank#x',
+      'about:blank?x',
+      'data:text/html,x',
+      '',
+    ]) {
+      expect(await go(url), NavigationDecision.prevent, reason: url);
+    }
+    expect(await go('about:blank', main: false), NavigationDecision.prevent);
+    expect(await go('about:blank'), NavigationDecision.navigate);
+
+    // A load that began before the end finishes late: the blank page still waits.
+    fake.delegate.onPageFinished!('https://home.example.test/');
+    expect(await go('about:blank'), NavigationDecision.navigate);
+
+    fake.delegate.onPageFinished!('about:blank');
+    expect(await go('about:blank'), NavigationDecision.prevent);
+    expect(opened, isEmpty);
+  });
+
   test('install_after_dispose_installs_nothing', () async {
     final disposed = ModuleWebViewNavigation(
       origin: origin,

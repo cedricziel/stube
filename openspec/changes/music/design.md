@@ -21,7 +21,7 @@ Other MVP changes (`files`, `client-architecture`, `mobile-apps`, `distribution`
 
 **Goals:**
 
-- A household music library that appears without user action from the audio files in Files (managed and external mounts), stays current as files change, and never stores a second copy of the audio.
+- A household music library that appears without user action from the audio files in Files (managed files now, external mounts with #2824), stays current as files change, and never stores a second copy of the audio.
 - Correct metadata from real-world tags: ID3v2.3/2.4, Vorbis comments (FLAC, Ogg Vorbis, Opus), MP4 atoms, FLAC metadata blocks; MusicBrainz ids; multi-artist credits; compilations.
 - Playback that works in every browser and in Subsonic clients: byte-range streaming of originals and on-the-fly transcoding with a bounded cache.
 - One authorization model: a track is visible exactly when its source file is.
@@ -88,7 +88,7 @@ No `SnapshotSource`: no module derives data from music objects in the MVP.
 
 ### D3. Source content through `ctx.content()`
 
-A track's bytes live in Files, managed or on an external mount (brief decisions 2 and 3). Music reads **every** file's content, managed and external alike, through the SDK's object content service (Files D15): `ctx.content().read(scope, &file_gid, range)` returns `ContentRead { meta: {size, media_type, etag, modified_at}, range, body }`. Music stores only the file's id (`file_id`), never a blob hash, mount id or path on the host, and holds no blob reference to the audio (reconciliation F13). The manifest declares `content_reads: ["files/file"]` (F21), and the `music.files` subscriber is the declared consumer that lets job and event scopes read; request paths read with the caller's `TxScope`, so the service checks the caller's `view` on the file.
+A track's bytes live in Files, managed or on an external mount (brief decisions 2 and 3). Music reads **every** file's content, managed and external alike, through the SDK's object content service (Files D15): `ctx.content().read(scope, &file_gid, range)` returns `ContentRead { meta: {size, media_type, etag, modified_at}, range, body }`. Music stores only the file's id (`file_id`), never a blob hash, mount id or path on the host, and holds no blob reference to the audio (reconciliation F13). The manifest declares `content_reads: ["files/file"]` (F21), and the `music.files` subscriber is the declared consumer that lets job and event scopes read; request paths read with the caller's `TxScope`, so the service checks the caller's `view` on the file. Files does not serve external files to other modules until #2824, so those tracks are not indexed yet.
 
 `RangedSource` adapts `Content::read` to `std::io::Read + Seek` for `lofty` with a 256 KiB block cache and at most 64 range reads per parse, so tag reading fetches the head and tail of a file, not the whole file. `files:mount-unavailable` (an offline mount, or an entry that vanished underneath) maps to 503 `urn:stube:problem:music:source-unavailable`; the track stays in the library. `meta.etag` is the content version Music keys caches and `ETag`s on (D8).
 

@@ -278,6 +278,18 @@ describe("Recordings", () => {
     fireEvent.error(video);
   };
 
+  it("a_member_plays_a_film_of_a_mounted_folder_and_a_guest_does_not", async () => {
+    const film = { ...FILM, origin: "external" as const };
+    const { el } = open(film, {});
+    const video = await found<HTMLVideoElement>(el, "video");
+    // Played from its address, so the browser asks for the parts it needs.
+    expect(video.src).toContain(`${pathId(film.id)}/content?disposition=inline`);
+
+    const guest = open(film, {}, true);
+    await says(guest.el, "Can't be downloaded from this link");
+    expect(guest.el.querySelector("video")).toBeNull();
+  });
+
   it.each([
     { code: 3, probed: false },
     { code: 4, probed: true },

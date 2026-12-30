@@ -68,25 +68,40 @@ def installed_packages(line: str) -> list[str]:
     return names
 
 
+def check_pins(dockerfile_path: str, dockerfile: str) -> list[str]:
+    """Every base image has a digest and every download a checksum."""
+    errors: list[str] = []
+    stages: set[str] = set()
+    for number, line in logical_lines(dockerfile):
+        words = line.split()
+        if not words:
+            continue
+        args = [word for word in words[1:] if not word.startswith("--")]
+        if words[0].upper() == "FROM":
+            image = args[0]
+            if image not in stages and image != "scratch" and not re.search(r"@sha256:[0-9a-f]{64}$", image):
+                errors.append(f"{dockerfile_path}:{number}: `FROM {image}` has no sha256 digest")
+            if len(args) >= 3 and args[1].upper() == "AS":
+                stages.add(args[2])
+        elif words[0].upper() == "ADD" and "://" in args[0]:
+            if not any(re.fullmatch(r"--checksum=sha256:[0-9a-f]{64}", word) for word in words):
+                errors.append(f"{dockerfile_path}:{number}: `ADD {args[0]}` has no --checksum")
+    return errors
+
+
 def check_image(dockerfile_path: str, dockerfile: str, packages_text: str, versions: dict) -> list[str]:
     """The image rules: digest-pinned `FROM`, declared packages, client major equals database major."""
     errors: list[str] = []
     packages_path = "deploy/image/runtime-packages.txt"
     declared, errors_in_list = declared_packages(packages_path, packages_text)
     errors += errors_in_list
-    stages: set[str] = set()
+    errors += check_pins(dockerfile_path, dockerfile)
     pg_major: str | None = None
     # Only the last stage ships; build stages may install what they need.
     runtime_installs: list[tuple[int, str]] = []
     for number, line in logical_lines(dockerfile):
         words = line.split()
         if words and words[0].upper() == "FROM":
-            args = [word for word in words[1:] if not word.startswith("--")]
-            image = args[0]
-            if image not in stages and image != "scratch" and not re.search(r"@sha256:[0-9a-f]{64}$", image):
-                errors.append(f"{dockerfile_path}:{number}: `FROM {image}` has no sha256 digest")
-            if len(args) >= 3 and args[1].upper() == "AS":
-                stages.add(args[2])
             runtime_installs = []
             pg_major = None
         if match := re.match(r"\s*ARG\s+PG_MAJOR=(\S+)", line):
@@ -250,6 +265,8 @@ def main() -> int:
         (ROOT / "deploy/image/runtime-packages.txt").read_text(),
         versions,
     )
+    worker = "server/crates/stube-ml/Dockerfile"
+    errors += check_pins(worker, (ROOT / worker).read_text())
     errors += check_node_version(dockerfile, (ROOT / dockerfile).read_text(), (ROOT / ".nvmrc").read_text())
     if shutil.which("docker") is None:
         print("deploy-check: skipped the Compose rules, the docker CLI is not installed", file=sys.stderr)

@@ -105,8 +105,8 @@ async fn read(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     let scope = TxScope::from_principal(principal)?;
-    let (node, hash) = authorized_file(ctx, principal, &scope, id).await?;
-    if !readable(node.media_type(), &node.name) {
+    let file = authorized_file(ctx, principal, &scope, id).await?;
+    if !readable(file.node.media_type(), &file.node.name) {
         return Err(no_text());
     }
     let reader = ctx
@@ -117,19 +117,16 @@ async fn read(
     let Ok(permit) = Arc::clone(&gate.0).try_acquire_owned() else {
         return Ok(Answer::Waiting);
     };
-    let blob = ctx
-        .blobs()
-        .map_err(|error| Problem::internal(&error))?
-        .read(&scope, &owner_of(id)?, &hash, ByteRange::Full)
-        .await
-        .map_err(Problem::from)?;
-    if blob.meta.size > MAX_FILE {
+    let (size, _, body) = file
+        .read(ctx, &scope, &owner_of(id)?, ByteRange::Full)
+        .await?;
+    if size > MAX_FILE {
         return Err(no_text());
     }
     // A task of its own, so that it can stop the program and clean up when the caller leaves:
     // dropping `_stay` tells it.
     let (_stay, left) = oneshot::channel();
-    tokio::spawn(run(ctx.clone(), reader, blob.body, left, permit))
+    tokio::spawn(run(ctx.clone(), reader, body, left, permit))
         .await
         .map_err(|error| Problem::internal(&error))?
         .map(Answer::Text)

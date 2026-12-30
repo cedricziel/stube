@@ -5,13 +5,17 @@
 pub mod common;
 
 use http::StatusCode;
-use stube_sdk::HouseholdId;
+use stube_identity::authn::totp::TotpSecret;
+use stube_identity::clock::Clock;
+use stube_sdk::{AccountId, HouseholdId};
 
 use common::Fixture;
 use common::consent::{
     Answering, CHOICE, CHOICE_LABEL, READ_TITLE, READ_TOOL, Spy, WRITE_TITLE, WRITE_TOOL, approvals,
 };
-use common::oauth::{Browser, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client};
+use common::oauth::{
+    Browser, ISSUER, TOOL, TOOL_REDIRECT, codes, dynamic_client, params, web_client,
+};
 use stube_identity::oauth::clients::{APP_CLIENT_ID, APP_PRIVATE_USE_REDIRECT};
 
 async fn signed_in_member(fx: &Fixture) -> (Browser, HouseholdId) {
@@ -707,7 +711,7 @@ async fn legacy_grant_authorizes_neither_resource_and_is_kept() {
     let (browser, household) = signed_in_member(&fx).await;
     {
         let mut tx = fx.db().instance_tx().await.unwrap();
-        let account: stube_sdk::AccountId =
+        let account: AccountId =
             sqlx::query_scalar("SELECT id FROM core.accounts WHERE username = 'alice'")
                 .fetch_one(tx.conn())
                 .await
@@ -762,6 +766,198 @@ fn resumed(answer: &common::oauth::Answer) -> String {
     let next = answer.param("next").unwrap();
     assert!(next.starts_with("/oauth/authorize?"), "{next}");
     next
+}
+
+const PASSWORD: &str = "correct horse battery";
+
+/// `alice` in "Home", with a password and TOTP; the clock has moved to the step after setup.
+async fn member_with_password(fx: &Fixture) -> (AccountId, TotpSecret) {
+    dynamic_client(fx).await;
+    let household = fx.household("Home").await;
+    let account = fx.account("alice").await;
+    fx.member(household, account, "member").await;
+    let secret = TotpSecret::generate().unwrap();
+    let code = secret.code_at(fx.clock.now_unix());
+    fx.passwords()
+        .set(account, PASSWORD, &secret, &code)
+        .await
+        .unwrap();
+    fx.clock.advance_secs(30);
+    (account, secret)
+}
+
+/// Signs `account` in and approves `TOOL` for `files:read`, leaving a saved grant.
+async fn save_grant(fx: &Fixture, account: AccountId) {
+    let request = params(TOOL, TOOL_REDIRECT, "files:read");
+    let mut browser = Browser::new(fx);
+    browser.sign_in(fx, account).await;
+    let page = browser.authorize(&request).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let answer = browser.decide(&page, "allow", None).await;
+    assert!(answer.param("code").is_some(), "{:?}", answer.location);
+    assert_eq!(codes(fx).await.len(), 1);
+}
+
+/// A fresh browser signs in with password and TOTP for `request` and returns
+/// the browser and what its resumed authorization request answered.
+async fn resume_with_password(
+    fx: &Fixture,
+    request: &[(&str, &str)],
+    secret: &TotpSecret,
+) -> (Browser, common::oauth::Answer) {
+    resume_with_password_after(fx, request, secret, 1).await
+}
+
+/// [`resume_with_password`] after the given seconds between opening the request
+/// and finishing password and TOTP sign-in.
+async fn resume_with_password_after(
+    fx: &Fixture,
+    request: &[(&str, &str)],
+    secret: &TotpSecret,
+    wait_secs: i64,
+) -> (Browser, common::oauth::Answer) {
+    let mut fresh = Browser::new(fx);
+    let login = fresh.authorize(request).await;
+    let next = resumed(&login);
+    fx.clock.advance_secs(wait_secs);
+    let code = secret.code_at(fx.clock.now_unix());
+    let sign_in = fresh
+        .sign_in_with_password(&next, "alice", PASSWORD, &code)
+        .await;
+    assert_eq!(sign_in.status, StatusCode::SEE_OTHER, "{}", sign_in.body);
+    assert_eq!(sign_in.location.as_deref(), Some(next.as_str()));
+    let page = fresh.get(&next).await;
+    (fresh, page)
+}
+
+#[tokio::test]
+async fn resumed_sign_in_shows_allow_even_with_saved_grant() {
+    let fx = Fixture::new().await;
+    let (account, secret) = member_with_password(&fx).await;
+    // The same client, server and account already approved `/api`.
+    let request = params(TOOL, TOOL_REDIRECT, "files:read");
+    save_grant(&fx, account).await;
+
+    // A fresh browser signs in with password and TOTP for the same request.
+    let (fresh, page) = resume_with_password(&fx, &request, &secret).await;
+    assert_eq!(
+        page.status,
+        StatusCode::OK,
+        "{:?} {}",
+        page.location,
+        page.body
+    );
+    assert!(page.body.contains("Allow Tool?"), "{}", page.body);
+    assert!(
+        page.csp
+            .contains("form-action 'self' https://tool.example;"),
+        "{}",
+        page.csp
+    );
+    assert_eq!(codes(&fx).await.len(), 1, "no code before Allow");
+
+    let answer = fresh.decide(&page, "allow", None).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    let location = answer.location.as_deref().unwrap();
+    assert!(
+        location.starts_with("https://tool.example/cb?"),
+        "{location}"
+    );
+    assert!(answer.param("code").is_some());
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 2);
+
+    // The same signed-in session reuses the saved approval without a page.
+    let again = fresh.authorize(&request).await;
+    assert_eq!(again.status, StatusCode::SEE_OTHER, "{}", again.body);
+    assert!(again.param("code").is_some(), "{:?}", again.location);
+    assert_eq!(again.param("state").as_deref(), Some("xyz"));
+    assert_eq!(again.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 3);
+}
+
+#[tokio::test]
+async fn resumed_sign_in_after_marker_lifetime_still_shows_allow() {
+    let fx = Fixture::new().await;
+    let (account, secret) = member_with_password(&fx).await;
+    let request = params(TOOL, TOOL_REDIRECT, "files:read");
+    save_grant(&fx, account).await;
+
+    // The sign-in marker is past its ten-minute lifetime when sign-in finishes.
+    let (fresh, page) = resume_with_password_after(&fx, &request, &secret, 11 * 60).await;
+    assert_eq!(
+        page.status,
+        StatusCode::OK,
+        "{:?} {}",
+        page.location,
+        page.body
+    );
+    assert!(page.body.contains("Allow Tool?"), "{}", page.body);
+    assert!(
+        page.csp
+            .contains("form-action 'self' https://tool.example;"),
+        "{}",
+        page.csp
+    );
+    assert_eq!(codes(&fx).await.len(), 1, "no code before Allow");
+
+    let answer = fresh.decide(&page, "allow", None).await;
+    assert_eq!(answer.status, StatusCode::SEE_OTHER);
+    let location = answer.location.as_deref().unwrap();
+    assert!(
+        location.starts_with("https://tool.example/cb?"),
+        "{location}"
+    );
+    assert!(answer.param("code").is_some());
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn prompt_none_keeps_silent_with_saved_grant_and_marker() {
+    let fx = Fixture::new().await;
+    let (account, _) = member_with_password(&fx).await;
+    save_grant(&fx, account).await;
+    let mut browser = Browser::new(&fx);
+    browser.sign_in(&fx, account).await;
+
+    let mut request = params(TOOL, TOOL_REDIRECT, "files:read");
+    request.push(("prompt", "none"));
+    request.push(("stube_login", "expired.unsigned"));
+    let answer = browser.authorize(&request).await;
+
+    assert_eq!(answer.status, StatusCode::SEE_OTHER, "{}", answer.body);
+    assert!(answer.param("code").is_some(), "{:?}", answer.location);
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert_eq!(codes(&fx).await.len(), 2);
+}
+
+#[tokio::test]
+async fn resumed_sign_in_deny_redirects_access_denied() {
+    let fx = Fixture::new().await;
+    let (account, secret) = member_with_password(&fx).await;
+    let request = params(TOOL, TOOL_REDIRECT, "files:read");
+    save_grant(&fx, account).await;
+
+    let (fresh, page) = resume_with_password(&fx, &request, &secret).await;
+    assert_eq!(page.status, StatusCode::OK, "{:?}", page.location);
+    assert!(page.body.contains("Allow Tool?"), "{}", page.body);
+
+    let answer = fresh.decide(&page, "deny", None).await;
+    let location = answer.location.as_deref().unwrap();
+    assert!(
+        location.starts_with("https://tool.example/cb?"),
+        "{location}"
+    );
+    assert_eq!(answer.param("error").as_deref(), Some("access_denied"));
+    assert_eq!(answer.param("state").as_deref(), Some("xyz"));
+    assert_eq!(answer.param("iss").as_deref(), Some(ISSUER));
+    assert!(answer.param("code").is_none());
+    assert_eq!(codes(&fx).await.len(), 1);
+    assert_eq!(grants(&fx).await, [vec!["files:read".to_owned()]]);
 }
 
 #[tokio::test]

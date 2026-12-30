@@ -1,4 +1,5 @@
 //! Household transactions for the Records service, bound at registration.
+mod export;
 mod query;
 mod rows;
 mod schema;
@@ -7,7 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use stube_sdk::authz::{Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::records::{Collection, Field, Grant, Records, Role, SchemaChange};
-use stube_sdk::records::{Deleted, Page, Query, Row, Value};
+use stube_sdk::records::{Deleted, Page, Query, Row, Snapshot, Value};
 use stube_sdk::{
     AccountId, BoxFuture, CoreProblem, HouseholdTx, IdempotencyCompletion, Principal, Problem,
     StoredResponse, TxScope, TxSource,
@@ -56,12 +57,17 @@ impl RecordStore {
         })
     }
 
-    async fn begin(&self, actor: &Principal) -> Result<(HouseholdTx, AccountId), Problem> {
+    fn scope(actor: &Principal) -> Result<(TxScope, AccountId), Problem> {
         let scope = TxScope::from_principal(actor)?;
         let account = actor
             .account_id()
             .filter(|_| actor.membership_role().is_some())
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
+        Ok((scope, account))
+    }
+
+    async fn begin(&self, actor: &Principal) -> Result<(HouseholdTx, AccountId), Problem> {
+        let (scope, account) = Self::scope(actor)?;
         Ok((self.source.begin(&scope).await?, account))
     }
 
@@ -189,6 +195,13 @@ fn owner(collection: &Collection) -> Result<(), Problem> {
 }
 
 impl Records for RecordStore {
+    fn export<'a>(
+        &'a self,
+        actor: &'a Principal,
+        id: Uuid,
+    ) -> BoxFuture<'a, Result<Box<dyn Snapshot>, Problem>> {
+        Box::pin(self.snapshot(actor, id))
+    }
     fn query<'a>(
         &'a self,
         actor: &'a Principal,

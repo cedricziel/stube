@@ -137,6 +137,40 @@ impl Browser {
         self.cookie = Some(token.expose().to_owned());
     }
 
+    /// Signs in through `/login/password` with password and TOTP, carrying
+    /// `next` as the form does, and keeps the session cookie it sets.
+    pub async fn sign_in_with_password(
+        &mut self,
+        next: &str,
+        username: &str,
+        password: &str,
+        code: &str,
+    ) -> Answer {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("username", username)
+            .append_pair("password", password)
+            .append_pair("code", code)
+            .append_pair("next", next)
+            .finish();
+        let answer = self
+            .send(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/login/password")
+                    .header(header::ORIGIN, ISSUER)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded"),
+                Body::from(form),
+            )
+            .await;
+        if let Some(set_cookie) = answer.set_cookie.as_deref() {
+            let pair = set_cookie.split(';').next().unwrap_or_default();
+            if let Some(value) = pair.strip_prefix("__Host-stube_session=") {
+                self.cookie = Some(value.to_owned());
+            }
+        }
+        answer
+    }
+
     async fn send(&self, request: http::request::Builder, body: Body) -> Answer {
         let mut request = request.extension(axum::extract::ConnectInfo(
             std::net::SocketAddr::from(([192, 0, 2, self.host], 40000)),
