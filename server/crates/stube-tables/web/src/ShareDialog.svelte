@@ -23,6 +23,7 @@
     type TableMember,
   } from "./client.ts";
   import { roleLabel } from "./model.ts";
+  import { texts } from "./texts/index.ts";
 
   type Action =
     | { kind: "grant"; account: string; role: TableGrantRole }
@@ -43,6 +44,7 @@
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
   let base = $state.raw<Table>(untrack(() => table));
   let grants = $state.raw<TableMember[]>();
   let grantsLoading = $state(true);
@@ -161,7 +163,7 @@
       grants = data.items;
     } catch (error) {
       if (stopped(current)) return;
-      const problem = problemFrom(error, "Could not load sharing");
+      const problem = problemFrom(error, t.share.loadFailed);
       if (isDenied(problem)) {
         ondenied(problem);
         return;
@@ -184,7 +186,7 @@
       roster = data.items;
     } catch (error) {
       if (!alive || current !== rosterGen || ctx.signal.aborted) return;
-      const problem = problemFrom(error, "Could not load household members");
+      const problem = problemFrom(error, t.share.membersFailed);
       roster = undefined;
       rosterProblem = problem.detail ?? problem.title;
     } finally {
@@ -223,7 +225,7 @@
       return true;
     } catch (error) {
       if (stopped(current)) return true;
-      const problem = problemFrom(error, "Could not refresh sharing");
+      const problem = problemFrom(error, t.share.refreshFailed);
       if (isDenied(problem)) {
         ondenied(problem);
         return false;
@@ -231,9 +233,7 @@
       stale = true;
       const reason = problem.detail ?? problem.title;
       failed =
-        reason === ""
-          ? "Sharing could not be refreshed."
-          : `Sharing could not be refreshed. ${reason}`;
+        reason === "" ? t.share.notRefreshed : t.share.notRefreshedWhy(reason);
       return false;
     }
   }
@@ -254,8 +254,7 @@
     failed = "";
     if (pending && tooOldToRepeat(pending.started)) {
       pending = undefined;
-      failed =
-        "This change is too old to repeat. Review who has access and try again.";
+      failed = t.share.tooOld;
       return;
     }
     const request = pending ?? (pending = prepare(action));
@@ -271,24 +270,20 @@
       if (stopped()) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed =
-          "Could not change sharing. Check your connection and try again.";
+        failed = t.share.noAnswer;
       } else if (isDenied(problem)) {
         pending = undefined;
         ondenied(problem);
       } else if (problem.status === 412) {
         pending = undefined;
         const ok = await refreshAuthorized();
-        if (ok && !stopped())
-          failed =
-            "Someone else changed this table. The latest sharing settings are shown; try again.";
+        if (ok && !stopped()) failed = t.share.conflict;
       } else if (!unanswered(problem)) {
         pending = undefined;
         const details = problem.errors.map(({ detail }) => detail).join(" ");
         failed = details !== "" ? details : (problem.detail ?? problem.title);
       } else {
-        failed =
-          "Could not confirm the change. Try again: it is made only once.";
+        failed = t.share.notConfirmed;
       }
     } finally {
       if (alive) busy = false;
@@ -316,33 +311,35 @@
       if (!open) onclose();
     }
   }
-  title={`Share “${base.title}”`}
-  description="People you share with can see this table. Editors can also change its rows."
+  title={t.share.title(base.title)}
+  description={t.share.about}
 >
   {#if stale}
     <div class="problem">
       <p role="alert">{failed}</p>
       <Button loading={busy} disabled={busy} onclick={() => void reload()}>
-        Reload
+        {t.buttons.reload}
       </Button>
     </div>
   {:else if grantsLoading && grants === undefined}
-    <div class="center"><Spinner label="Loading sharing" /></div>
+    <div class="center"><Spinner label={t.share.loading} /></div>
   {:else if grantsProblem && grants === undefined}
     <div class="problem">
       <p role="alert">{grantsProblem}</p>
-      <Button size="sm" onclick={() => void loadGrants()}>Try again</Button>
+      <Button size="sm" onclick={() => void loadGrants()}>
+        {t.buttons.tryAgain}
+      </Button>
     </div>
   {:else}
     <div class="sharing">
       {#if grants !== undefined && grants.length > 0}
-        <ul class="grants" aria-label="People with access">
+        <ul class="grants" aria-label={t.share.people}>
           {#each grants as grant (grant.account_id)}
             {@const who = nameOf(grant.account_id)}
             <li>
               <span class="who">{who}</span>
               <Select
-                label={`Access for ${who}`}
+                label={t.share.accessOf(who)}
                 hideLabel
                 options={roleOptions}
                 value={grant.role}
@@ -356,7 +353,7 @@
                 }}
               />
               <IconButton
-                label={`Remove access for ${who}`}
+                label={t.share.remove(who)}
                 icon="close"
                 size="sm"
                 disabled={locked}
@@ -368,23 +365,23 @@
           {/each}
         </ul>
       {:else}
-        <p class="note">Only you can see this table.</p>
+        <p class="note">{t.share.onlyYou}</p>
       {/if}
 
       {#if rosterLoading && roster === undefined}
-        <p class="note">Loading household members…</p>
+        <p class="note">{t.share.loadingMembers}</p>
       {:else if rosterProblem}
         <div class="problem">
           <p role="alert">{rosterProblem}</p>
           <Button size="sm" onclick={() => void loadRoster()}>
-            Reload members
+            {t.share.reloadMembers}
           </Button>
         </div>
       {:else if personOptions.length > 0}
         <div class="add">
           <Select
-            label="Person"
-            placeholder="Choose person"
+            label={t.share.person}
+            placeholder={t.share.choosePerson}
             options={personOptions}
             value={person}
             disabled={locked}
@@ -393,7 +390,7 @@
             }}
           />
           <Select
-            label="Access"
+            label={t.share.access}
             options={roleOptions}
             bind:value={role}
             disabled={locked}
@@ -406,14 +403,12 @@
                 void execute({ kind: "grant", account: person, role });
             }}
           >
-            Share
+            {t.buttons.share}
           </Button>
         </div>
       {:else if roster !== undefined}
         <p class="note">
-          {others.length === 0
-            ? "No one else is in the household."
-            : "Everyone in the household already has access."}
+          {others.length === 0 ? t.share.noOneElse : t.share.everyone}
         </p>
       {/if}
 
@@ -425,7 +420,7 @@
               size="sm"
               onclick={() => pending && void execute(pending.action)}
             >
-              Try again
+              {t.buttons.tryAgain}
             </Button>
           {/if}
         </div>
@@ -433,7 +428,9 @@
     </div>
   {/if}
   {#snippet actions()}
-    <Button variant="primary" disabled={busy} onclick={onclose}>Done</Button>
+    <Button variant="primary" disabled={busy} onclick={onclose}>
+      {t.share.done}
+    </Button>
   {/snippet}
 </Dialog>
 

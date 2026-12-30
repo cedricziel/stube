@@ -4,6 +4,7 @@
   import { Button, Dialog } from "@stube/ui";
   import { isDenied, problemFrom, type Table } from "./client.ts";
   import { archiveName, exportPath } from "./export.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -17,6 +18,7 @@
     onclose: () => void;
   } = $props();
 
+  const t = texts().export;
   const path = untrack(() => exportPath(table.id));
   let busy = $state(false);
   let failed = $state("");
@@ -61,11 +63,8 @@
       if (stopped(current)) return;
       if (!response.ok) {
         const problem =
-          (await ProblemError.fromResponse(
-            response,
-            "Could not export the table",
-          )) ??
-          new ProblemError({ title: "Could not export the table" }, response);
+          (await ProblemError.fromResponse(response, t.failed)) ??
+          new ProblemError({ title: t.failed }, response);
         if (stopped(current)) return;
         if (isDenied(problem)) {
           ondenied(problem);
@@ -78,20 +77,20 @@
       const type = response.headers.get("content-type") ?? "";
       if (!/^application\/zip\s*(;|$)/i.test(type)) {
         void response.body?.cancel().catch(() => undefined);
-        failed = "The server did not send a ZIP archive. Nothing was saved.";
+        failed = t.noArchive;
         return;
       }
       const blob = await response.blob();
       if (stopped(current)) return;
       if (blob.size === 0) {
-        failed = "The export was empty. Nothing was saved.";
+        failed = t.empty;
         return;
       }
       hand(blob);
       onclose();
     } catch (error) {
       if (stopped(current)) return;
-      const problem = problemFrom(error, "Could not export the table");
+      const problem = problemFrom(error, t.failed);
       if (isDenied(problem)) {
         ondenied(problem);
         return;
@@ -119,16 +118,16 @@
       if (!open) onclose();
     }
   }
-  title={`Export “${table.title}”`}
-  description="This exports the whole table as a ZIP file, including filtered-out rows. Downloaded copies remain on this device after access is revoked."
+  title={t.title(table.title)}
+  description={t.about}
 >
   {#if failed}
     <p class="problem" role="alert">{failed}</p>
   {/if}
   {#snippet actions()}
-    <Button disabled={busy} onclick={onclose}>Cancel</Button>
+    <Button disabled={busy} onclick={onclose}>{texts().buttons.cancel}</Button>
     <Button variant="primary" loading={busy} onclick={() => void save()}>
-      Save ZIP
+      {t.action}
     </Button>
   {/snippet}
 </Dialog>
