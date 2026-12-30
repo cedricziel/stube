@@ -13,7 +13,7 @@ use stube_sdk::scope::TxScope;
 
 use super::*;
 use crate::extract::tests::{
-    JobControl, JobsRecorder, MemoryBlobs, configured_context, insert_asset,
+    JobControl, JobsRecorder, MemoryBlobs, StoredSettings, configured_context, insert_asset,
 };
 use crate::search::tests::Queue;
 use crate::test_support::{begin, household, migrated};
@@ -33,6 +33,7 @@ struct World {
     blobs: Arc<MemoryBlobs>,
     jobs: Arc<JobsRecorder>,
     search: Arc<Queue>,
+    settings: Arc<StoredSettings>,
     worker: FakeWorker,
     reading: Reading,
 }
@@ -68,12 +69,13 @@ impl World {
         let service: Arc<dyn Blobs> = blobs.clone();
         let jobs = Arc::new(JobsRecorder::default());
         let search = Arc::new(Queue::default());
+        let settings = Arc::new(StoredSettings(Mutex::new(settings)));
         let ctx = configured_context(
             config,
             test_db.db(),
             Vec::new(),
             service,
-            Some(settings),
+            Some(Arc::clone(&settings)),
             Arc::clone(&jobs),
             Arc::clone(&search),
         );
@@ -84,6 +86,7 @@ impl World {
             blobs,
             jobs,
             search,
+            settings,
             worker,
             reading: Reading::new(store),
         }
@@ -184,12 +187,39 @@ impl World {
     }
 
     fn queued(&self) -> bool {
+        self.queued_job(PROCESS, "process").is_some()
+    }
+
+    fn queued_job(&self, kind: &str, dedup_key: &str) -> Option<EnqueueRequest> {
         let jobs = self.jobs.0.lock().unwrap();
-        assert!(
-            jobs.iter()
-                .all(|job| job.dedup_key.as_deref() == Some("process"))
-        );
-        jobs.iter().any(|job| job.kind == PROCESS)
+        let job = jobs.iter().find(|job| job.kind == kind)?;
+        assert_eq!(job.dedup_key.as_deref(), Some(dedup_key));
+        Some(job.clone())
+    }
+
+    fn switch(&self, on: bool) {
+        *self.settings.0.lock().unwrap() = json!({"semantic_search": on});
+    }
+
+    /// Runs `photos.ml-kick` and says when it wants `photos.ml-forget` to run, if at all.
+    async fn kick_to_forget(&self) -> Option<OffsetDateTime> {
+        self.kick().await;
+        self.queued_job(FORGET, "forget")?.run_at
+    }
+
+    async fn forget(&self) {
+        let forget = forget::Handler(self.reading.clone());
+        let outcome = forget.run(self.job(FORGET), "{}".to_owned()).await;
+        assert_eq!(outcome, JobOutcome::Done);
+    }
+
+    /// The rows left in any table of the reading.
+    async fn left(&self) -> i64 {
+        self.vectors().await
+            + self.rows().await
+            + self
+                .count("SELECT count(*) FROM m_photos.ml_household_state")
+                .await
     }
 
     async fn process(&self) -> JobOutcome {
@@ -1085,4 +1115,157 @@ async fn the_next_job_waits_for_the_rest_that_does_not_fit_in_this_one() {
     world.process_for(Duration::ZERO).await;
     let jobs = std::mem::take(&mut *world.jobs.0.lock().unwrap());
     assert_eq!(jobs[0].run_at, None, "new photos need no rest");
+}
+
+#[tokio::test]
+async fn switching_off_removes_vectors_state_and_the_vectors_of_the_documents() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.library_photo("Strand").await;
+    world.kick().await;
+    world.process().await;
+    let waiting = world.photo("Hund").await;
+    let revisions = world.documents();
+    assert_eq!(revisions.len(), 2);
+
+    world.switch(false);
+    let start = world.kick_to_forget().await.unwrap();
+    assert!(!world.queued());
+    // A document that was built just before still reaches the queue, and is replaced.
+    assert!(start > OffsetDateTime::now_utc() + Duration::from_secs(20));
+    world.forget().await;
+
+    assert_eq!(world.left().await, 0);
+    let documents = world.documents();
+    let without = revisions
+        .into_iter()
+        .map(|(id, revision, _)| (id, revision, None));
+    assert_eq!(documents, without.collect::<Vec<_>>());
+    assert!(documents.iter().any(|(id, ..)| *id == photo));
+    assert_eq!(world.row(waiting).await, None);
+    assert_eq!(world.kick_to_forget().await, None, "nothing is left");
+}
+
+#[tokio::test]
+async fn more_vectors_than_one_step_deletes_are_all_deleted() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    let copies = "INSERT INTO m_photos.ml_asset_embeddings \
+                    (household_id, asset_id, model_key, asset_revision, embedding) \
+                  SELECT core.current_household(), $1, 'older@' || n, 1, '{1}' \
+                  FROM generate_series(1, 450) n";
+    world.run(copies, photo).await;
+    world.kick().await;
+
+    world.switch(false);
+    world.kick().await;
+    world.forget().await;
+
+    assert_eq!(world.left().await, 0);
+}
+
+#[tokio::test]
+async fn other_household_keeps_its_vectors() {
+    let mut world = World::new().await;
+    world.photo("Hund").await;
+    world.kick().await;
+    world.process().await;
+    let home = world.home;
+    world.home = household(world.test_db.db(), "Others").await;
+    let theirs = world.photo("Hund").await;
+    world.kick().await;
+    world.process().await;
+    let others = std::mem::replace(&mut world.home, home);
+
+    world.switch(false);
+    world.kick().await;
+    world.forget().await;
+
+    assert_eq!(world.left().await, 0);
+    world.home = others;
+    assert_eq!(world.vector(theirs).await, Some(dog()));
+    assert_eq!(world.left().await, 3);
+}
+
+#[tokio::test]
+async fn switching_off_works_without_a_worker() {
+    let world = World::with(json!({}), false).await;
+    let photo = world.photo("Hund").await;
+    world.run(VECTOR, photo).await;
+    world.kick().await;
+
+    world.switch(false);
+    assert!(world.kick_to_forget().await.is_some());
+    world.forget().await;
+
+    assert_eq!(world.left().await, 0);
+}
+
+#[tokio::test]
+async fn switched_off_before_the_first_kick_leaves_no_row() {
+    let world = World::new().await;
+    world.photo("Hund").await;
+
+    world.switch(false);
+    assert!(world.kick_to_forget().await.is_some());
+    world.forget().await;
+
+    assert_eq!(world.left().await, 0);
+}
+
+#[tokio::test]
+async fn switching_on_again_reads_the_library_again() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    world.process().await;
+    world.kick().await;
+    assert!(world.library_is_read().await);
+    world.switch(false);
+    world.kick().await;
+
+    // On again before the deletion ran: that ends first.
+    world.switch(true);
+    assert!(world.kick_to_forget().await.is_some());
+    assert!(!world.queued());
+    world.forget().await;
+    assert_eq!(world.left().await, 0);
+
+    assert!(world.kick().await);
+    assert!(!world.library_is_read().await);
+    world.process().await;
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn a_late_deletion_leaves_what_was_read_since() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+    world.process().await;
+
+    world.forget().await;
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
+#[tokio::test]
+async fn results_from_before_the_deletion_are_discarded_though_it_is_on_again() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.kick().await;
+
+    let outcome = world
+        .during(async {
+            world.switch(false);
+            world.kick().await;
+            world.forget().await;
+            world.switch(true);
+            world.kick().await;
+        })
+        .await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    assert_eq!(world.worker.batches(), [1, 1], "it was read again");
+    assert_eq!(world.vector(photo).await, Some(dog()));
 }

@@ -1840,7 +1840,7 @@ pub(crate) mod tests {
     }
 
     /// Household settings as stored by an admin.
-    struct StoredSettings(serde_json::Value);
+    pub(crate) struct StoredSettings(pub(crate) Mutex<serde_json::Value>);
 
     impl stube_sdk::settings::Settings for StoredSettings {
         fn effective<'a>(
@@ -1849,7 +1849,9 @@ pub(crate) mod tests {
         ) -> BoxFuture<'a, Result<stube_sdk::settings::EffectiveSettings, Problem>> {
             let schema = crate::settings::schema();
             let compiled = stube_sdk::CompiledSettings::compile("photos", &schema).unwrap();
-            let household = compiled.household().effective(Some(&self.0));
+            let household = compiled
+                .household()
+                .effective(Some(&self.0.lock().unwrap()));
             Box::pin(async move {
                 Ok(stube_sdk::settings::EffectiveSettings {
                     household,
@@ -1869,6 +1871,7 @@ pub(crate) mod tests {
     ) -> ModuleCtx {
         let config = crate::test_support::pairing_off();
         let (jobs, search) = (Arc::default(), Arc::default());
+        let settings = settings.map(|settings| Arc::new(StoredSettings(Mutex::new(settings))));
         configured_context(config, db, content, blobs, settings, jobs, search)
     }
 
@@ -1879,7 +1882,7 @@ pub(crate) mod tests {
         db: &stube_db::Db,
         content: Vec<u8>,
         blobs: Arc<dyn Blobs>,
-        settings: Option<serde_json::Value>,
+        settings: Option<Arc<StoredSettings>>,
         jobs: Arc<JobsRecorder>,
         search: Arc<crate::search::tests::Queue>,
     ) -> ModuleCtx {
@@ -1900,7 +1903,7 @@ pub(crate) mod tests {
         )
         .search(search);
         match settings {
-            Some(settings) => builder.settings(Arc::new(StoredSettings(settings))),
+            Some(settings) => builder.settings(settings),
             None => builder,
         }
         .build()

@@ -4,9 +4,11 @@
 //! `photos.ml-kick` adds the photos that were there before (`library`), looks for such rows
 //! every minute and starts `photos.ml-process` (`batch`), which asks the photo worker about
 //! them. Without a worker nothing is read, and
-//! the rows wait.
+//! the rows wait. When the household switches the search off, `photos.ml-forget` (`forget`)
+//! deletes everything that was read.
 
 mod batch;
+mod forget;
 mod library;
 
 use std::sync::Arc;
@@ -31,6 +33,11 @@ use crate::timeline::AssetKind;
 
 const KICK: &str = "photos.ml-kick";
 const PROCESS: &str = "photos.ml-process";
+const FORGET: &str = "photos.ml-forget";
+
+/// How long the deletion waits after the search was switched off. A search document that was
+/// built with its vector just before is queued by then, and the deletion replaces it.
+const SETTLE: Duration = Duration::from_secs(30);
 
 /// The queue of everything that asks the photo worker.
 const QUEUE: &str = "ml";
@@ -89,19 +96,8 @@ impl Reading {
         let on = wants.map_err(|_| retry("settings"))?.embedding;
         let has_worker = self.worker().await?.is_some();
         let mut tx = ctx.begin(&scope).await.map_err(|_| database())?;
-        sqlx::query(
-            "INSERT INTO m_photos.ml_household_state AS h (household_id, semantic_on) \
-             VALUES ($1, $2) \
-             ON CONFLICT (household_id) DO UPDATE \
-               SET semantic_on = excluded.semantic_on, updated_at = now() \
-             WHERE h.semantic_on <> excluded.semantic_on",
-        )
-        .bind(tx.household())
-        .bind(on)
-        .execute(tx.conn())
-        .await
-        .map_err(|_| database())?;
-        if on && has_worker {
+        let reads = follow(ctx, &mut tx, on).await?;
+        if reads && has_worker {
             library::add_next(&mut tx).await.map_err(|_| database())?;
             library::wake_restored(&mut tx)
                 .await
@@ -113,6 +109,53 @@ impl Reading {
             .map_err(|_| retry("lease-lost"))?;
         tx.commit().await.map_err(|_| database())
     }
+}
+
+/// Brings the household's row in line with the setting `on`, and says whether its photos may be
+/// read. The row is made when the reading begins, and only the deletion removes it. So a
+/// household that switches the search on again waits until the deletion has ended.
+async fn follow(ctx: &ModuleCtx, tx: &mut HouseholdTx, on: bool) -> Result<bool, JobOutcome> {
+    let was_on: Option<bool> = sqlx::query_scalar(
+        "SELECT semantic_on FROM m_photos.ml_household_state WHERE household_id = $1",
+    )
+    .bind(tx.household())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|_| database())?;
+    let statement = match (on, was_on) {
+        (true, Some(true)) => return Ok(true),
+        (true, None) => {
+            "INSERT INTO m_photos.ml_household_state (household_id, semantic_on) \
+             VALUES ($1, true) ON CONFLICT DO NOTHING"
+        }
+        // Rows can be there without one of the household: photos were uploaded, and the search
+        // switched off, before this job ran for the first time.
+        (false, None) => {
+            "INSERT INTO m_photos.ml_household_state (household_id) \
+             SELECT $1 WHERE EXISTS (SELECT FROM m_photos.ml_asset_state WHERE household_id = $1) \
+                OR EXISTS (SELECT FROM m_photos.ml_asset_embeddings WHERE household_id = $1) \
+             ON CONFLICT DO NOTHING"
+        }
+        (_, Some(_)) => {
+            "UPDATE m_photos.ml_household_state SET semantic_on = false, updated_at = now() \
+             WHERE household_id = $1 AND semantic_on"
+        }
+    };
+    let changed = sqlx::query(statement)
+        .bind(tx.household())
+        .execute(tx.conn())
+        .await
+        .map_err(|_| database())?;
+    if on && was_on.is_none() {
+        return Ok(true);
+    }
+    if was_on.is_some() || changed.rows_affected() > 0 {
+        let request = EnqueueRequest::new(FORGET, "{}")
+            .dedup_key("forget")
+            .run_at(OffsetDateTime::now_utc() + SETTLE);
+        enqueue(ctx, tx, request).await?;
+    }
+    Ok(false)
 }
 
 /// Queues `photos.ml-process`, to start after `rest`, when a photo can be read now. One that
@@ -136,9 +179,17 @@ async fn start_if_due(
     if !rest.is_zero() {
         request = request.run_at(OffsetDateTime::now_utc() + rest);
     }
+    enqueue(ctx, tx, request.dedup_key("process")).await
+}
+
+async fn enqueue(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    request: EnqueueRequest,
+) -> Result<(), JobOutcome> {
     ctx.jobs()
         .map_err(|_| retry("jobs-unavailable"))?
-        .enqueue(tx, request.dedup_key("process"))
+        .enqueue(tx, request)
         .await
         .map_err(|_| retry("ml-enqueue"))?;
     Ok(())
@@ -166,6 +217,12 @@ impl PhotoIntelligence for Reading {
         contributions.add(
             JobKind::new(PROCESS, Arc::new(batch::Handler::new(self.clone())))
                 .queue(QUEUE)
+                .priority(-1)
+                .lease(Duration::from_secs(300))
+                .max_attempts(20),
+        );
+        contributions.add(
+            JobKind::new(FORGET, Arc::new(forget::Handler(self.clone())))
                 .priority(-1)
                 .lease(Duration::from_secs(300))
                 .max_attempts(20),
