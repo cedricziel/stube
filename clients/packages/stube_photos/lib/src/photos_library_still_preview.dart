@@ -1697,9 +1697,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (dateBelow)
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: tokens.space5),
-                child: Semantics(header: true, child: date),
+              // Clear of a cutout at the side, as the bar above is.
+              SafeArea(
+                top: false,
+                bottom: false,
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+                  child: Semantics(header: true, child: date),
+                ),
               ),
             Expanded(
               child: Stack(

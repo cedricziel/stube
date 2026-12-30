@@ -2,6 +2,8 @@
 export { default as Breadcrumbs } from "./Breadcrumbs.svelte";
 export { default as Button } from "./Button.svelte";
 export { default as Checkbox } from "./Checkbox.svelte";
+export { default as Cover } from "./Cover.svelte";
+export { default as CoverGrid } from "./CoverGrid.svelte";
 export { default as Dialog } from "./Dialog.svelte";
 export { default as RestoreDialog } from "./RestoreDialog.svelte";
 export { default as EmptyState } from "./EmptyState.svelte";
@@ -65,6 +67,7 @@ export type {
   ButtonProps,
   CollectionProps,
   ControlSize,
+  CoverItem,
   IconButtonProps,
   IconName,
   MenuItem,

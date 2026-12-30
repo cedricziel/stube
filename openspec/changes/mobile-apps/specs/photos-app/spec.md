@@ -949,6 +949,11 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** a photo is open on a phone with text at twice the size
 - **THEN** the date and time have their own line below the bar, so the bar's buttons do not shrink them below the position under the photo
 
+#### Scenario: Albums with large text on a narrow phone
+
+- **WHEN** the person opens their albums on a narrow phone with text at twice the size
+- **THEN** the albums are one to a line, and the order's name and the motion photo's title are shown whole
+
 #### Scenario: An album that cannot be read
 
 - **WHEN** an album's photos cannot be read and the person still may see the album
