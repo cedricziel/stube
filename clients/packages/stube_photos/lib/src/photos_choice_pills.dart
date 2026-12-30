@@ -43,11 +43,21 @@ class PhotosChoicePills<T> extends StatefulWidget {
 class _PhotosChoicePillsState<T> extends State<PhotosChoicePills<T>> {
   final _scroll = ScrollController();
   final _pills = <T, GlobalKey>{};
+  bool? _wrapped;
 
   @override
   void initState() {
     super.initState();
     _showChosen();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wrapped = stubeLargeText(context);
+    // Back on one line, the row starts at its beginning again.
+    if (_wrapped == true && !wrapped) _showChosen();
+    _wrapped = wrapped;
   }
 
   @override

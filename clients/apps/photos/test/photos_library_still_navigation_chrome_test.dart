@@ -334,6 +334,24 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the_date_keeps_clear_of_a_side_cutout', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _Rig.open(
+      tester,
+      size: const Size(600, 390),
+      padding: const FakeViewPadding(left: 44),
+      shows: true,
+    );
+    await tester.runAsync(loadBundledFont);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getRect(find.text('Apr 5, 2026')).left,
+      greaterThanOrEqualTo(44),
+    );
+  });
+
   testWidgets('photos_library_still_is_titled_with_when_it_was_taken', (
     tester,
   ) async {
