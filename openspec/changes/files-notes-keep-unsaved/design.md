@@ -22,6 +22,12 @@ A locked copy with a passphrase stays the choice for a device others can open.
 
 The browser separates servers by their address. Within one, a record is found only by a hash of server, account and household. Notes asks for the signed-in person's records and for no others, and never counts or mentions the rest. A record is opened only after the session was checked.
 
+Only Stube's own pages may read the storage or use the key. The web interfaces of modules are part of those pages and trusted, as `client-architecture` says. Everything else must stay outside:
+
+- A stored file that the browser opens as a page runs no script and has no access to storage. The gateway sends every stored file with a sandbox policy.
+- A household app of today is a table with data and has no code.
+- An app with pages of its own, made by a person or an assistant, needs an address or a sandbox of its own before it may run. This holds for each later change that brings one.
+
 ## D4. Two tabs
 
 Each open draft has its own record and holds a browser lock while its page lives. Another tab leaves a locked record alone. When a page is gone, the next Notes window takes its record over. So no tab replaces the text of another.
@@ -38,9 +44,9 @@ Notes reads the note from the server first.
 
 ## D6. Signing out
 
-The person is asked: "This text is only on this device." **Save first** opens Notes, which sends the text. **Sign out and delete** deletes the person's records. **Cancel** stays signed in. A session that merely ended deletes nothing.
+The person is asked: "Text in 2 notes is only on this device." It says how many notes, and no title. **Cancel** has the focus. **Save first** opens Notes, which sends the text. **Sign out and delete** deletes the person's records. **Cancel** stays signed in. A session that merely ended deletes nothing.
 
-The shell knows only whether the signed-in person has such records and how to delete them. Saving stays in Files. Hub learns the same yes or no from the page, because its sign-out also works while no page is open. It deletes the records through its empty page at the server's address. It never deletes those of another person.
+The shell knows only how many such records the signed-in person has and how to delete them. Saving stays in Files. Hub learns the same number from the page, because its sign-out also works while no page is open. It deletes the records through its empty page at the server's address. It never deletes those of another person.
 
 Switching households keeps the records.
 
@@ -53,5 +59,5 @@ Some browsers delete the storage of a site that was not used for a while, and an
 ## Risks
 
 - The words typed in the last moment before a crash can be missing.
-- Text of a person who never signs in again stays, encrypted, until the browser's data is deleted.
+- Text of a person who does not sign in again stays, encrypted, with no time limit. Signing in and out again removes it, and so does deleting the browser's data for the address. The guide says so.
 - Hub on iOS and Android must be checked on a simulator or a device, since the tests run in Chromium.

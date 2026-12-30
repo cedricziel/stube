@@ -70,6 +70,11 @@ not protect against someone who controls the browser or copies its data.
 - **THEN** Notes shows neither the text nor that there is any
 - **AND** it is there again when the first person signs in to the same household
 
+#### Scenario: A page that is not from Stube
+
+- **WHEN** a stored file, or a page that a person or an assistant made, is opened in the browser
+- **THEN** it can neither read the kept text nor use the key
+
 #### Scenario: Access to the note ended
 
 - **WHEN** the server answers HTTP 403 or 404 for the note of a kept text
@@ -86,7 +91,9 @@ not protect against someone who controls the browser or copies its data.
 ### Requirement: Ask before signing out with unsaved text
 
 The web shell and Hub SHALL ask before a sign-out while the signed-in person has
-unsaved text on the device, and SHALL offer to save it first. A session that
+unsaved text on the device, and SHALL offer to save it first. The question SHALL
+say how many notes are affected, without titles, and the focus SHALL be on
+Cancel. A session that
 ended by itself SHALL delete nothing.
 
 #### Scenario: Sign out and delete
