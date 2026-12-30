@@ -8,6 +8,10 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[expect(
+    dead_code,
+    reason = "a computer with files, not the calendar phone the helper starts with"
+)]
 #[path = "common/phone.rs"]
 mod phone;
 
