@@ -12,8 +12,9 @@ import {
   problem,
 } from "./fixtures.ts";
 
-const trip = node(folderId(42), "Trip");
-const archive = `GET /api/files/v1/folders/${pathId(trip.id)}/archive`;
+const TRIP = node(folderId(42), "Trip");
+const MOUNTED = { ...TRIP, origin: "external" as const };
+const archive = `GET /api/files/v1/folders/${pathId(TRIP.id)}/archive`;
 const cleanup: (() => unknown)[] = [];
 
 afterEach(async () => {
@@ -27,6 +28,7 @@ async function detailsFor(
   response: Response,
   save?: () => Promise<{ saved: boolean }>,
   folderArchives = false,
+  trip = TRIP,
 ) {
   const saved: string[] = [];
   const opened: string[] = [];
@@ -125,7 +127,7 @@ it.each(["cancel", "denied"])(
     const button = await ui.findByRole("button", { name: "Download ZIP" });
     fireEvent.click(button);
     await waitFor(() => {
-      expect(ctx.calls.saves).toEqual([trip.id]);
+      expect(ctx.calls.saves).toEqual([TRIP.id]);
       expect(button.hasAttribute("disabled")).toBe(false);
     });
     expect(ctx.calls.api).not.toContain(archive);
@@ -147,5 +149,30 @@ it("file_only_host_hides_zip", async () => {
   const { ui } = await detailsFor(new Response("PK"), () =>
     Promise.resolve({ saved: true }),
   );
+  expect(ui.queryByRole("button", { name: "Download ZIP" })).toBeNull();
+});
+
+it("mounted_folder_offers_the_zip_and_no_export", async () => {
+  vi.stubGlobal("showDirectoryPicker", vi.fn());
+  const { ui, saved, opened } = await detailsFor(
+    new Response("PK"),
+    undefined,
+    false,
+    MOUNTED,
+  );
+  expect(ui.queryByRole("button", { name: "Export folder…" })).toBeNull();
+  fireEvent.click(ui.getByRole("button", { name: "Download ZIP" }));
+  await waitFor(() => {
+    expect(saved).toEqual(["Trip.zip"]);
+  });
+  expect(opened).toEqual([archive.slice("GET ".length)]);
+});
+
+it("mounted_folder_that_is_not_reachable_offers_no_zip", async () => {
+  const { ui } = await detailsFor(new Response("PK"), undefined, false, {
+    ...MOUNTED,
+    available: false,
+  });
+  expect(ui.getByText("Unavailable")).toBeTruthy();
   expect(ui.queryByRole("button", { name: "Download ZIP" })).toBeNull();
 });
