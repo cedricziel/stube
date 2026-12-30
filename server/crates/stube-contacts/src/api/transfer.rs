@@ -130,15 +130,12 @@ pub(super) async fn call(
 }
 
 /// The book that a move goes to and who sees it, if the caller may change that book.
-pub(super) async fn destination(
-    ctx: &ModuleCtx,
-    p: &Principal,
-    args: &Value,
-) -> Option<&'static str> {
+pub(super) async fn destination(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Option<String> {
     let books = Books::open(ctx, p, true).await.ok()?;
     let place = books.named(args["to"].as_str()?).ok()?;
+    let words = books.words(place);
     books.commit().await.ok()?;
-    Some(place.words())
+    Some(words)
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {

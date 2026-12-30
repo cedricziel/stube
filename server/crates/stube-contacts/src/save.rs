@@ -7,7 +7,12 @@
 //! MCP parity exemption: a file download is for a person's device, and an agent reads the
 //! same contacts with `contacts_list_cards` and `contacts_get_card`. `ParityExemption` names a
 //! tool without a route, so it cannot record this.
-use crate::{Books, Place, export::gap, storage::database_error};
+use crate::{
+    Books, Place,
+    books::{ADDED, ContactBookKind},
+    export::gap,
+    storage::database_error,
+};
 use axum::{
     body::{Body, Bytes},
     extract::{Path, State},
@@ -31,15 +36,16 @@ const PATH: &str = "/books/{id}/export";
 const PART: i64 = 8 * 1024 * 1024;
 
 /// What the book is called outside Stube, where "Private" alone says too little.
-const fn title(private: bool) -> &'static str {
-    if private {
-        "Private contacts"
-    } else {
-        "Household contacts"
+const fn title(kind: ContactBookKind) -> &'static str {
+    match kind {
+        ContactBookKind::Shared => "Household contacts",
+        ContactBookKind::Private => "Private contacts",
+        ContactBookKind::Added => "Contacts",
     }
 }
 
-/// The cards after this one, and the name of the last of them. Nothing at the end.
+/// The cards of the book with this ID after this one, and the name of the last of them. Nothing
+/// at the end.
 async fn part(
     ctx: &ModuleCtx,
     p: &Principal,
@@ -47,7 +53,7 @@ async fn part(
     after: &str,
 ) -> Result<(Place, Option<(Bytes, String)>), Problem> {
     let mut books = Books::open(ctx, p, false).await?;
-    let place = books.named(book)?;
+    let place = books.numbered(book)?;
     books.still(ctx, p, place, "view").await?;
     let cards: Vec<(String, String)> = sqlx::query_as(
         "SELECT href,payload FROM (
@@ -83,12 +89,11 @@ async fn save(
     p: HouseholdPrincipal,
     Path(id): Path<String>,
 ) -> Result<Response, Problem> {
-    let book = format!("stube:contacts:book:{id}");
-    let (place, first) = part(&ctx, &p, &book, "").await?;
+    let (place, first) = part(&ctx, &p, &id, "").await?;
     let caller: Principal = (*p).clone();
     let (first, last) = first.unzip();
     let rest = stream::try_unfold(last, move |last| {
-        let (ctx, caller, book) = (ctx.clone(), caller.clone(), book.clone());
+        let (ctx, caller, book) = (ctx.clone(), caller.clone(), id.clone());
         async move {
             let Some(last) = last else { return Ok(None) };
             let (_, next) = part(&ctx, &caller, &book, &last)
@@ -100,7 +105,7 @@ async fn save(
     let mut answer = Response::new(Body::from_stream(
         stream::iter(first.map(Ok::<_, std::io::Error>)).chain(rest),
     ));
-    let name = format!("attachment; filename=\"{}.vcf\"", title(place.is_private()));
+    let name = format!("attachment; filename=\"{}.vcf\"", title(place.kind()));
     let headers = answer.headers_mut();
     headers.insert(
         CONTENT_TYPE,
@@ -124,12 +129,17 @@ pub(super) fn route() -> Result<RouteSpec, ModuleError> {
     Ok(RouteSpec::new(1, Method::GET, PATH, get(save), operation))
 }
 
-/// Names an address book for a host that saves it. The core has checked who may see it.
-pub(super) struct BookResolver;
+/// Names address books of one type for a host that saves them. The core has checked who may see
+/// them.
+pub(super) struct BookResolver(ContactBookKind);
+
+impl BookResolver {
+    pub(super) const ALL: [Self; 2] = [Self(ContactBookKind::Shared), Self(ContactBookKind::Added)];
+}
 
 impl ObjectResolver for BookResolver {
     fn object_type(&self) -> &'static str {
-        "contacts/book"
+        self.0.object_type()
     }
 
     fn resolve<'a>(
@@ -141,29 +151,33 @@ impl ObjectResolver for BookResolver {
         Box::pin(async move {
             let ids: Vec<_> = ids.iter().map(GlobalId::uuid).collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, bool, OffsetDateTime)> = sqlx::query_as(
-                "SELECT id,account_id IS NOT NULL,now() FROM books
-                 WHERE household_id=$1 AND id=ANY($2)",
+            let rows: Vec<(Uuid, bool, Option<String>, OffsetDateTime)> = sqlx::query_as(
+                "SELECT id,account_id IS NOT NULL,name,now() FROM books
+                 WHERE household_id=$1 AND id=ANY($2) AND added=$3 AND deleted_at IS NULL",
             )
             .bind(tx.household().uuid())
             .bind(ids)
+            .bind(self.0.type_name() == ADDED.name())
             .fetch_all(tx.conn())
             .await
             .map_err(database_error)?;
             tx.commit().await?;
-            let summary = |(id, private, read)| {
-                let global = GlobalId::from_parts("contacts", "book", id)
-                    .map_err(|e| Problem::internal(&e))?;
-                Ok(ObjectSummary::new(
-                    global,
-                    self.object_type(),
-                    title(private),
-                    "contacts",
-                    read,
-                    "/contacts/cards",
-                )
-                .with_mime("text/vcard"))
-            };
+            let summary =
+                |(id, private, name, read): (Uuid, bool, Option<String>, OffsetDateTime)| {
+                    let global = GlobalId::from_parts("contacts", self.0.type_name(), id)
+                        .map_err(|e| Problem::internal(&e))?;
+                    Ok(ObjectSummary::new(
+                        global,
+                        self.object_type(),
+                        name.unwrap_or_else(|| {
+                            title(ContactBookKind::of(false, private)).to_owned()
+                        }),
+                        "contacts",
+                        read,
+                        "/contacts/cards",
+                    )
+                    .with_mime("text/vcard"))
+                };
             rows.into_iter().map(summary).collect()
         })
     }

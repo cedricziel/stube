@@ -661,10 +661,10 @@ pub(crate) async fn call(
 pub(crate) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> String {
     let (book, choices) = asked(args);
     let place = match Books::open(ctx, p, true).await {
-        Ok(books) => books.named(&book).ok(),
+        Ok(books) => books.named(&book).ok().map(|place| books.words(place)),
         Err(_) => None,
     };
-    let counts = match place {
+    let counts = match &place {
         Some(_) => text(ctx, p, args, true).await.ok(),
         None => None,
     }
@@ -686,7 +686,7 @@ pub(crate) async fn target(ctx: &ModuleCtx, p: &Principal, args: &Value) -> Stri
         || "the file could not be checked".to_owned(),
         |counts| format!("leaves out {}", counts.left_out),
     ));
-    let book = place.map_or("another book", Place::words);
+    let book = place.unwrap_or_else(|| "another book".to_owned());
     format!("{book}: {}", words.join(", "))
 }
 
