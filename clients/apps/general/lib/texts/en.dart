@@ -348,6 +348,9 @@ class EnglishHubTexts extends HubTexts {
   String get oldWebDataLeft =>
       "Web sign-in data from before couldn't be removed from this phone yet, so nothing was loaded.";
   @override
+  String get lastPageOpen =>
+      "The page from before hasn't closed yet, so nothing was loaded.";
+  @override
   String get noWebView => "Hub couldn't start the web view.";
 }
 

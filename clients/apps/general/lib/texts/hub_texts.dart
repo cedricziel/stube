@@ -462,6 +462,9 @@ abstract class HubTexts {
   /// Old sign-in data is still on the device.
   String get oldWebDataLeft;
 
+  /// The page a person left is still being closed, so no new one was opened.
+  String get lastPageOpen;
+
   /// Hub could not show a web page.
   String get noWebView;
 }

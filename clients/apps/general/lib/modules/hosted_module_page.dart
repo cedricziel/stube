@@ -210,7 +210,9 @@ class _HostedModulePageState extends State<HostedModulePage> {
           case WebMountPhase.cleanupPending:
             return _page(
               title: _says.appNotOpened(_name),
-              description: _says.oldWebDataLeft,
+              description: mount.webSession.pageOpen
+                  ? _says.lastPageOpen
+                  : _says.oldWebDataLeft,
               actions: <Widget>[_tryAgain(() => unawaited(mount.restart()))],
             );
           case WebMountPhase.unavailable:

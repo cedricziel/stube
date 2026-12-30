@@ -397,6 +397,13 @@ The General app SHALL show the Files destination as the real Files web bundle wh
 - **WHEN** the person signs out, switches household, Files is turned off, or the shell is closed
 - **THEN** the Files page is blank at once, no later reply of it shows anything, a sign-out or switch clears the cookie store as before, and the next mount opens a new web session for the account and household then active
 
+#### Scenario: The next page waits until the last one has closed
+
+- **WHEN** the person opens a module while the page of an ended mount is still there
+- **THEN** no web session and no page is opened until that page is gone, and the app keeps closing it meanwhile
+- **AND** when it is still there after a short limit, nothing is opened and the page says so with "Try again", which closes it again first
+- **AND** a sign-out and a household switch finish without waiting for it, and after a second switch only the household then active is opened
+
 #### Scenario: A late end cannot clear the next sign-in
 
 - **WHEN** a mount that ended finishes ending after the person signed in again
