@@ -495,6 +495,80 @@ describe("UploadQueue", () => {
     });
   });
 
+  describe("a folder that is uploaded again", () => {
+    const again = (parallel = 1) => {
+      const server = fakeServer();
+      const said: string[] = [];
+      const queue = new UploadQueue({
+        parallel,
+        chunkSize: 4,
+        hash: async (file) => hashOf([new Uint8Array(await file.arrayBuffer())]),
+        retryDelay: () => 0,
+      });
+      queue.attach({
+        api: server.api,
+        progress: () => undefined,
+        uploaded: (message) => said.push(message),
+      });
+      return { server, queue, said };
+    };
+    const tree = (sizes: readonly number[]) =>
+      sizes.map((size, at) => ({
+        file: fileOf(`n${String(at)}.md`, size),
+        parent: DOCS,
+        path: ["Notes"],
+      }));
+    const sent = (server: FakeServer) =>
+      server.log.filter((line) => line.startsWith("PATCH")).length;
+
+    it("sends_only_what_is_missing_and_says_so_once", async () => {
+      const { server, queue, said } = again();
+      queue.add(tree([1, 2, 3]));
+      await queue.idle();
+      // A new folder has nothing to ask about.
+      expect(server.log.filter((l) => l === "POST /api/files/v1/files")).toHaveLength(3);
+      expect(said).toEqual([]);
+
+      const before = sent(server);
+      queue.add(tree([1, 2, 3, 4, 5]));
+      await queue.idle();
+      expect(server.files.map((f) => f.name)).toEqual(["n0.md", "n1.md", "n2.md", "n3.md", "n4.md"]);
+      // Only the two new files are sent, the one of five bytes in two parts.
+      expect(sent(server) - before).toBe(3);
+      expect(said).toEqual(["2 files added, 3 were already here."]);
+
+      queue.add(tree([1]));
+      await queue.idle();
+      expect(said.at(-1)).toBe("1 file was already here.");
+      expect(queue.items).toEqual([]);
+    });
+
+    it("adds_a_changed_file_under_a_new_name_as_before", async () => {
+      const { server, queue, said } = again();
+      queue.add(tree([1]));
+      await queue.idle();
+      queue.add(tree([2]));
+      await queue.idle();
+      expect(server.files.map((f) => [f.name, f.on_conflict])).toEqual([
+        ["n0.md", "rename"],
+        ["n0.md", "rename"],
+      ]);
+      expect(said).toEqual([]);
+    });
+
+    it("adds_a_single_chosen_file_again", async () => {
+      const { server, queue, said } = again();
+      const one = { file: fileOf("one.md", 3), parent: DOCS };
+      queue.add([one]);
+      await queue.idle();
+      queue.add([one]);
+      await queue.idle();
+      expect(server.files).toHaveLength(2);
+      expect(server.files.some((f) => "skip_same" in f)).toBe(false);
+      expect(said).toEqual([]);
+    });
+  });
+
   it("add_answers_the_item_ids_in_order", () => {
     const { queue } = setup();
     const ids = queue.add([

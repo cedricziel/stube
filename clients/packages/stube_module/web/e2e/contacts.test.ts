@@ -181,6 +181,56 @@ test.skipIf(!contactsBuilt)("moves a contact to the private book inside Hub", as
   }
 });
 
+const club = { id: "stube:contacts:added:2222", kind: "added", name: "Sailing club", contacts: 0 };
+
+test.skipIf(!contactsBuilt)("adds a contact to an added book inside Hub", async () => {
+  const items = [...both.body.items] as object[];
+  const cards = [row];
+  const sent: { path: string; body: unknown }[] = [];
+  const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path, method, body }) => {
+    const asset = contactsAsset(path);
+    if (asset) return asset;
+    if (method === "POST") sent.push({ path, body: JSON.parse(body) });
+    if (path.endsWith("/books") && method === "POST") {
+      items.push(club);
+      return { status: 201, body: club };
+    }
+    if (path.endsWith("/books")) return { body: { items } };
+    if (method === "POST") {
+      cards.push({ ...row, book: club.id, href: "new.vcf", name: "Grace Example", sort_name: "Grace Example" });
+      return { status: 201, body: cards[1] };
+    }
+    if (bare(path) === `${CARDS}/new.vcf`) return { body: { book: club.id, href: "new.vcf", revision: "one", contact: { ...contact, name: "Grace Example" } } };
+    if (bare(path) === CARDS) return { body: { items: cards, next_cursor: null } };
+    return undefined;
+  }});
+  const browser = await chromium.launch();
+  try {
+    const { page, posted, errors } = await openFilesHost(browser, backend, { width: 360, height: 740 });
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "New address book" }).click();
+    await page.getByLabel("Name", { exact: true }).fill("Sailing club");
+    await page.getByRole("button", { name: "Add address book" }).click();
+    await page.getByRole("button", { name: "All 3 address books" }).waitFor({ timeout: 5000 });
+    await page.getByRole("button", { name: "New contact" }).click();
+    await page.getByRole("radio", { name: "Sailing club" }).check();
+    await page.getByLabel("First name").fill("Grace");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+    await page.getByRole("button", { name: "Save" }).click();
+    await page.getByRole("article").getByText("Sailing club.").waitFor({ timeout: 5000 });
+    expect(sent.map(({ path }) => path)).toEqual(["/api/contacts/v1/books", CARDS]);
+    expect(sent[0]?.body).toEqual({ name: "Sailing club" });
+    expect(sent[1]?.body).toMatchObject({ book: club.id, first_name: "Grace" });
+    expect(posted.filter((call) => call.method === "navigate").at(-1)?.args["path"]).toBe("/contact/added-2222/new.vcf");
+    await page.getByRole("button", { name: "Back to contacts" }).click();
+    await page.getByRole("option", { name: /Grace Example.*Sailing club/ }).waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+    await backend.close();
+  }
+});
+
 const none = { added: 0, unchanged: 0, kept: 0, replaced: 0, left_out: 0, filled: 0, converted: 0 };
 const VCF = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:J\u00f6rg Example\r\nEND:VCARD\r\n";
 
@@ -238,9 +288,10 @@ test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async (
     filled: [],
     different: [note(1, "Ada Example", "different"), note(38, "Ben Muster", "different")],
   };
+  let named = false;
   const backend = await startBackend({ hostPage: contactsHostPage(), api: ({ path }) => contactsAsset(path)
     ?? (bare(path).endsWith("/import") ? { body: report } : undefined)
-    ?? (path.endsWith("/books") ? both : undefined)
+    ?? (path.endsWith("/books") ? (named ? { body: { items: [...both.body.items, club] } } : both) : undefined)
     ?? (bare(path) === `${CARDS}/0.vcf` ? { body: { book: shared, href: "0.vcf", revision: "one", contact } } : path.startsWith(CARDS) ? { body: { items, next_cursor: null } } : undefined) });
   const browser = await chromium.launch();
   try {
@@ -252,12 +303,23 @@ test.skipIf(!contactsBuilt || !shots)("draws the pictures of the guide", async (
     await page.getByLabel("First name").fill("Finn");
     await page.screenshot({ path: `${shots ?? ""}/form.png` });
     await page.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Discard" }).click();
     await page.setViewportSize({ width: 900, height: 860 });
     await page.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Import contacts" }).click();
     await page.getByLabel("Contacts file").setInputFiles({ name: "contacts.vcf", mimeType: "text/vcard", buffer: Buffer.from(VCF) });
     await page.getByText(/12 contacts will be added/).waitFor();
     await page.screenshot({ path: `${shots ?? ""}/import.png`, animations: "disabled" });
+    await page.getByRole("button", { name: "Cancel" }).click();
+    // On a phone, with one of the contacts in an address book that was added.
+    named = true;
+    await page.setViewportSize({ width: 390, height: 640 });
+    await page.getByRole("button", { name: "Back to contacts" }).click();
+    await page.getByRole("button", { name: "More actions" }).click();
+    await page.getByRole("menuitem", { name: "Refresh" }).click();
+    await page.getByRole("button", { name: "All 3 address books" }).click();
+    await page.getByRole("dialog").getByText("Sailing club", { exact: true }).waitFor();
+    await page.screenshot({ path: `${shots ?? ""}/books.png`, animations: "disabled" });
   } finally {
     await browser.close();
     await backend.close();

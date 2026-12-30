@@ -250,6 +250,74 @@ change does not name SHALL keep its bytes, apart from `DTSTAMP`, `LAST-MODIFIED`
 - **WHEN** another member names a private event, or a former member uses an old session
 - **THEN** the answer is 404 `urn:stube:problem:not-found` or 401, and the event stays
 
+### Requirement: Change or delete a series from one day on
+
+`PATCH`, `DELETE` and `GET /api/calendar/v1/events/{id}`, `calendar_update_event`,
+`calendar_delete_event` and `calendar_get_event` SHALL act on one day and all later ones when
+`and_following` is true beside `recurrence_id`. The series SHALL end before that day, and a
+change SHALL make an event of its own that has that day and all later ones, in one step.
+
+#### Scenario: A weekly class moves
+
+- **WHEN** a member changes the time of a weekly event from one day in the middle on
+- **THEN** every day before it stays as it was, every day from it on has the new time, and no day is missing or there twice, on web, in Hub and on the phone
+- **AND** the answer names both events, and the new one is in the same calendar with the same reminders
+
+#### Scenario: Every kind of repeat
+
+- **WHEN** a series repeats every second week, on the last Friday of the month, on whole days or through a change of the clocks, and is split at a day in its middle
+- **THEN** both parts together have exactly the days that it had, before the change is applied
+
+#### Scenario: A number of times
+
+- **WHEN** an event that happens ten times is split after four of them
+- **THEN** the first part happens four times and the second six, and left-out days count as they did
+
+#### Scenario: Days that were changed one by one
+
+- **WHEN** the start and the repeat stay the same
+- **THEN** each changed, left-out or added day goes to the part that has its original date, byte for byte
+- **AND** with another start or repeat, the answer is 409 `urn:stube:problem:calendar:changed-days` with the number of those from the chosen day on, and `discard_changed_days` true makes the change
+
+#### Scenario: The first day
+
+- **WHEN** the chosen day is the first of the series, or every day before it was left out
+- **THEN** the event keeps its ID, and nothing else is created
+
+#### Scenario: Delete from a day on
+
+- **WHEN** a member deletes a day and all later ones
+- **THEN** the days before it stay, no event is created, and the event is deleted when it has no day left
+
+#### Scenario: A series that cannot be split
+
+- **WHEN** another program changed "this and all later days" of the series, or its rule cannot be read as one that goes on from the chosen day
+- **THEN** the answer is 400 `urn:stube:problem:validation`, says that this day or all days can still be changed, and nothing changes
+
+#### Scenario: Two people at once
+
+- **WHEN** two members change the same series from a day on, both from the same revision
+- **THEN** one succeeds, the other gets 412 `urn:stube:problem:precondition-failed`, and there is one new event
+
+#### Scenario: Denied
+
+- **WHEN** a guest, somebody who can only see the calendar, a caller without `calendar:write`, or a member who names a private event of somebody else sends such a change or deletion
+- **THEN** they get the answer of any other change to that event, and neither event is created or changed
+
+#### Scenario: A caller who may change but not read
+
+- **WHEN** a caller with `calendar:write` and without `calendar:read` deletes a day and all later ones, and the event is missing, has another revision, does not have that day or cannot be split there
+- **THEN** the answer is the same 412 `urn:stube:problem:precondition-failed` in every case, and nothing changes
+- **AND** a change is answered with 403, because its answer would show the event
+- **AND** only a caller who may read gets the 400 for a series that cannot be split and the 409 with the number of changed days
+
+#### Scenario: Question before an assistant does it
+
+- **WHEN** a person is asked to approve such a change or deletion
+- **THEN** the question says from which day on, in which calendar and the title, when the caller may read that event
+- **AND** without `calendar:read`, for an unknown ID and for a private event of somebody else, it only says "One day and all following ones", the same in every case
+- **AND** when the new event has a reminder and others have the calendar, the question always comes, also after the person allowed the assistant to act without asking
+
 ### Requirement: Tell whether anything changed
 
 CalDAV and CardDAV SHALL answer `getctag` for each calendar and address book that the caller can

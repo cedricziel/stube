@@ -22,6 +22,20 @@ describe("Switch", () => {
     expect(onchange.mock.calls).toEqual([[true], [false], [true]]);
   });
 
+  it("a_description_describes_the_switch", async () => {
+    const { container } = render(Switch, {
+      label: "Photos",
+      description: "Can read: Files",
+    });
+    expect(
+      screen.getByRole("switch", {
+        name: "Photos",
+        description: "Can read: Files",
+      }),
+    ).toBeTruthy();
+    expect(await axeViolations(container)).toEqual([]);
+  });
+
   it("axe_clean", async () => {
     const { container } = render(Switch, {
       label: "Notifications",

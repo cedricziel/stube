@@ -135,7 +135,7 @@
 
 <section class="card" aria-labelledby="tokens-heading">
   <h3 id="tokens-heading" class="type-heading">{t.tokens.title}</h3>
-  <p class="type-meta muted">
+  <p class="type-body muted">
     {t.tokens.intro}
   </p>
   <Loaded {load}>
@@ -168,7 +168,7 @@
       {/each}
     </ul>
     {#if tokens.length === 0}
-      <p class="type-meta">{t.tokens.none}</p>
+      <p class="type-body muted">{t.tokens.none}</p>
     {/if}
     <div>
       <Button onclick={startCreate}>{t.tokens.create}</Button>

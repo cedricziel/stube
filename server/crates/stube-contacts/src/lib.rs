@@ -9,6 +9,7 @@ mod dav;
 mod details;
 mod export;
 mod import;
+mod manage;
 mod photo;
 mod save;
 mod search;
@@ -31,7 +32,7 @@ pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.42")
+            .contract("^1.44")
             .protocols(&["carddav"])
             .capabilities(&[
                 Capability::Db,

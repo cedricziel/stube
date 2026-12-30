@@ -44,8 +44,11 @@ void main() {
       DefaultTextStyle.of(tester.element(words)).style.fontWeight,
       theme.textTheme.bodyLarge!.fontWeight,
     );
-    await tester.tap(find.text('Cancel'));
-    await tester.tap(find.text('Turn off'));
+    for (final label in ['Cancel', 'Turn off']) {
+      await tester.ensureVisible(find.text(label));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+    }
     expect(answers, [false, true]);
     expect(tester.takeException(), isNull);
   });

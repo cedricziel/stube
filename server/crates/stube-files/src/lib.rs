@@ -192,6 +192,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "note_addresses",
         sql: include_str!("../migrations/0023_note_addresses.sql"),
     },
+    Migration {
+        version: 24,
+        name: "copy_skipped",
+        sql: include_str!("../migrations/0024_copy_skipped.sql"),
+    },
 ];
 
 /// The Files module.
@@ -260,6 +265,9 @@ impl Module for Files {
         contributions.add(mounts::instance_settings_schema());
         for route in trash::routes() {
             contributions.add(path_ids::describe(route));
+        }
+        for tool in trash::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
         }
         for route in purge::routes() {
             contributions.add(path_ids::describe(route));
@@ -361,6 +369,7 @@ impl Module for Files {
                 "rename_note" => Some(note_rename::target(module, ctx.principal(), args).await),
                 "mount_attach" => Some(mount_tools::target(module, ctx.principal(), args).await),
                 "move_note" => Some(note_move::target(module, ctx.principal(), args).await),
+                "restore" => Some(trash::target(module, ctx.principal(), args).await),
                 _ => None,
             }
         })
@@ -398,6 +407,7 @@ impl Module for Files {
                 "move_note" => note_move::call(module, ctx, args).await,
                 "list_note_tags" => note_tags::call(module, ctx, &args).await,
                 "versions" | "restore_version" => versions::call(module, ctx, action, args).await,
+                "list_trash" | "restore" => trash::call(module, ctx, action, args).await,
                 _ => mcp::call(module, ctx, action, args).await,
             }
         })

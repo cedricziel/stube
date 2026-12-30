@@ -21,15 +21,16 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'album_removal_question.dart';
-import 'byte_size.dart';
 import 'device_word.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photo_zoom_pivot.dart';
+import 'photos_link_problem.dart' show ViewerProblemView;
 import 'photos_send_copy.dart';
 import 'photos_send_copy_panel.dart';
 import 'photos_video_page.dart';
+import 'texts/viewer_words.dart';
 
 /// Where to move among the Library's stills.
 enum PhotosLibraryStillDirection {
@@ -119,8 +120,12 @@ class PhotosLibraryStillPreviewDriver {
 }
 
 /// Takes the open photo out of the album it was opened from, once the person agreed to [question].
-/// [run] answers with why it failed; after a removal the viewer's owner closes it.
-typedef AlbumPhotoRemoval = ({String question, Future<String?> Function() run});
+/// [run] answers with why it failed; after a removal the viewer's owner closes it. Both are worded
+/// in the language of the page.
+typedef AlbumPhotoRemoval = ({
+  ViewerText question,
+  Future<ViewerText?> Function() run,
+});
 
 /// Creates the account-bound client used to read a Library still preview.
 typedef PhotosLibraryPreviewClientFactory = OwnerAlbumContentsClient Function({
@@ -259,8 +264,8 @@ class PhotosLibraryStillPreview extends StatefulWidget {
     this.onAutomaticRetire = _noRetireHook,
     this.order,
     this.monthLabel = '',
-    this.place = 'this month',
-    this.backLabel = 'Back to Library',
+    this.month,
+    this.place = ViewerPlace.library,
     this.viewOnly = false,
     this.removal,
     this.onSetCover,
@@ -327,14 +332,14 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   /// The stills of [item]'s month in grid order; none shows no navigation.
   final PhotosLibraryStillOrder? order;
 
-  /// The month heading the position is exposed with.
+  /// The heading the position is exposed with, unless [month] gives it.
   final String monthLabel;
 
-  /// What [order] covers, for the words at its first and last photo.
-  final String place;
+  /// The month shown, named in the language of the viewer.
+  final DateTime? month;
 
-  /// Names the arrow by where it leads.
-  final String backLabel;
+  /// What [order] covers, for the words at its first and last photo and on the arrow back.
+  final ViewerPlace place;
 
   /// Whether the photo is shared with the person, who may look at it and save it but not change
   /// or pass it on.
@@ -347,10 +352,11 @@ class PhotosLibraryStillPreview extends StatefulWidget {
   final VoidCallback? onSetCover;
 
   /// A short word from the viewer's owner over the photo, such as that more photos are loading.
-  final String? notice;
+  /// It gets the context of the viewer, for the names of months.
+  final String Function(BuildContext context)? notice;
 
   /// Who added the photo to the shared album it was opened from.
-  final String? attribution;
+  final ViewerText? attribution;
 
   /// Moves to the adjacent still, the one path Previous, Next and a swipe call.
   final bool Function(PhotosLibraryStillDirection direction)? onMove;
@@ -395,12 +401,12 @@ const _fit = (scale: 1.0, pivot: Alignment.center);
 
 /// "Photo 3 of 42", "Photo 3" while the total is unknown, or null when [order]
 /// offers no navigation: the shown still has left its set or is the only one.
-String? _positionOf(PhotosLibraryStillOrder? order) =>
-    order == null || !(order.hasPrevious || order.hasNext)
+String? _positionOf(
+  PhotosLibraryStillOrder? order, [
+  ViewerWords says = const EnglishViewerWords(),
+]) => order == null || !(order.hasPrevious || order.hasNext)
     ? null
-    : order.totalKnown
-    ? 'Photo ${order.index + 1} of ${order.count}'
-    : 'Photo ${order.index + 1}';
+    : says.position(order.index + 1, order.totalKnown ? order.count : null);
 
 void _noHold(DateTime _) {}
 
@@ -427,7 +433,13 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   final _keepFocus = FocusNode(debugLabel: 'keep in album');
   bool _askingRemoval = false;
   bool _removing = false;
-  String? _removalError;
+  ViewerText? _removalError;
+
+  /// The viewer's content, kept while it moves between a page of its own and the pane.
+  final _content = GlobalKey();
+
+  /// The words of the page around [_content], as last built.
+  ViewerWords _says = const EnglishViewerWords();
   final _sendFocus = FocusNode(debugLabel: 'send copy');
   final _saveFocus = FocusNode(debugLabel: 'save to device');
   final _sendKey = GlobalKey();
@@ -519,7 +531,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final moved =
         oldWidget.item.id != widget.item.id ||
         oldWidget.item.thumbV != widget.item.thumbV;
-    final newMonth = widget.monthLabel != oldWidget.monthLabel;
+    final newMonth =
+        widget.monthLabel != oldWidget.monthLabel ||
+        widget.month != oldWidget.month;
     if (newMonth || _positionOf(widget.order) != _positionOf(oldWidget.order)) {
       _announce(moved: moved, newMonth: newMonth);
     }
@@ -529,23 +543,26 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   /// Says the position once the frame is built, plus the edge a move reached.
   void _announce({bool moved = false, bool newMonth = false}) {
     final order = widget.order;
-    final position = _positionOf(order);
-    if (order == null || position == null) return;
+    if (order == null || _positionOf(order) == null) return;
     final edge = !moved || newMonth
         ? null
         // An unknown total with nothing loaded ahead is not the end.
         : order.next == null && (order.totalKnown || !order.moreAfter)
-        ? 'Last photo in ${widget.place}'
+        ? PhotosLibraryStillDirection.last
         : order.previous == null
-        ? 'First photo in ${widget.place}'
+        ? PhotosLibraryStillDirection.first
         : null;
-    final message = newMonth
-        ? '$position, ${widget.monthLabel}'
-        : edge == null
-        ? position
-        : '$position. $edge';
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _closed || _retired) return;
+      final position = _positionOf(order, _says)!;
+      final message = newMonth
+          ? '$position, ${_heading()}'
+          : switch (edge) {
+              null => position,
+              PhotosLibraryStillDirection.first =>
+                '$position. ${_says.first(widget.place)}',
+              _ => '$position. ${_says.last(widget.place)}',
+            };
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
@@ -555,6 +572,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       );
     });
   }
+
+  /// What the shown photos belong to: the month in the viewer's language, or the album.
+  String _heading() => switch (widget.month) {
+    null => widget.monthLabel,
+    final month => MaterialLocalizations.of(
+      _content.currentContext ?? context,
+    ).formatMonthYear(month),
+  };
 
   /// Only a focused Previous or Next that this update removes hands its focus on,
   /// once the frame is built, to the opposite control. None survives only when
@@ -671,7 +696,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          'Zoomed in. Reset zoom is available.',
+          _says.zoomedIn,
           Directionality.of(context),
         ),
       );
@@ -846,13 +871,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       });
     } on Object catch (error) {
       if (!_isCurrent(generation)) return;
-      final problem = error is StubeProblem
-          ? error
-          : const StubeProblem(
-              type: 'urn:stube:problem:internal',
-              title: 'Could not load preview',
-              status: 500,
-            );
+      final problem = error is StubeProblem ? error : ViewerProblem.preview;
       if (_handleReadProblem(problem)) return;
       setState(() {
         _problem = problem;
@@ -972,13 +991,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       if (current()) setState(() => _info = info);
     } on Object catch (error) {
       if (!current()) return;
-      final problem = error is StubeProblem
-          ? error
-          : const StubeProblem(
-              type: 'urn:stube:problem:internal',
-              title: 'Could not load photo info',
-              status: 500,
-            );
+      final problem = error is StubeProblem ? error : ViewerProblem.info;
       if (_handleReadProblem(problem)) return;
       setState(() => _infoProblem = problem);
     }
@@ -988,17 +1001,17 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final info = _info;
     final problem = _infoProblem;
     if (problem != null) {
-      return StubeProblemView(
+      return ViewerProblemView(
         problem: problem,
         onRetry: _readInfo,
         now: widget.now,
       );
     }
-    if (info == null) return const StubeLoading(label: 'Loading photo info');
+    if (info == null) return StubeLoading(label: _says.loadingInfo);
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
     final taken = _takenWords(context, info.takenLocal);
-    final size = [?info.dimensions, byteSize(info.bytes)].join(' · ');
+    final size = [?info.dimensions, _says.size(info.bytes)].join(' · ');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1038,7 +1051,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   ? null
                   : () => _openFile(info.sourceFile!),
               icon: const Icon(Icons.folder_outlined),
-              label: Text(_openingFile ? 'Opening Files…' : 'Open in Files'),
+              label: Text(
+                _openingFile ? _says.openingFiles : _says.openInFiles,
+              ),
             ),
           ),
         if (_fileFailed)
@@ -1046,7 +1061,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             liveRegion: true,
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-              child: const Text('Could not open this file.'),
+              child: Text(_says.fileFailed),
             ),
           ),
         SizedBox(height: tokens.space4),
@@ -1082,12 +1097,12 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         scopesRoute: true,
         namesRoute: true,
         explicitChildNodes: true,
-        label: 'Photo info',
+        label: _says.info,
         child: Stack(
           children: [
             ModalBarrier(
               color: theme.colorScheme.scrim.withValues(alpha: 0.32),
-              semanticsLabel: 'Close photo info',
+              semanticsLabel: _says.closeInfo,
               onDismiss: close,
             ),
             NotificationListener<DraggableScrollableNotification>(
@@ -1117,11 +1132,11 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                         primary: false,
                         automaticallyImplyLeading: false,
                         backgroundColor: theme.colorScheme.surfaceContainerLow,
-                        title: const Text('Photo info'),
+                        title: Text(_says.info),
                         actions: [
                           IconButton(
                             autofocus: true,
-                            tooltip: 'Close photo info',
+                            tooltip: _says.closeInfo,
                             onPressed: close,
                             icon: const Icon(Icons.close),
                           ),
@@ -1363,9 +1378,21 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       autofocus: true,
       // The photo takes its keys as soon as it opens, before anything else is focused.
       onKeyEvent: _onKey,
-      child: _page(context),
+      child: _inLanguage(
+        Builder(
+          key: _content,
+          builder: (context) {
+            _says = ViewerWords.of(context);
+            return _page(context);
+          },
+        ),
+      ),
     ),
   );
+
+  /// A page of its own is translated; the pane beside the grid speaks as the grid does.
+  Widget _inLanguage(Widget content) =>
+      widget.beside ? content : StubeTranslated(child: content);
 
   void _askRemoval() {
     if (!_isCurrent(_generation)) return;
@@ -1407,8 +1434,8 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   }
 
   Widget _removalQuestion(AlbumPhotoRemoval removal) => AlbumRemovalQuestion(
-    question: removal.question,
-    error: _removalError,
+    question: removal.question(_says),
+    error: _removalError?.call(_says),
     removing: _removing,
     cancelFocus: _keepFocus,
     onCancel: _keepInAlbum,
@@ -1441,7 +1468,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _control(
         tokens,
         focusNode: _infoFocus,
-        tooltip: 'Photo info',
+        tooltip: _says.info,
         onPressed: (_sendCopy?.busy ?? false) ? null : _readInfo,
         icon: const Icon(Icons.info_outline),
       ),
@@ -1452,7 +1479,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   Widget _albumButton(StubeTokens tokens) => _control(
     tokens,
     focusNode: _albumFocus,
-    tooltip: 'Add to album',
+    tooltip: _says.addToAlbum,
     onPressed: (_sendCopy?.busy ?? false) ? null : _chooseAlbum,
     icon: const Icon(Icons.playlist_add),
   );
@@ -1470,23 +1497,20 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       childFocusNode: _moreFocus,
       menuChildren: [
         if (widget.onSetCover case final setCover?)
-          MenuItemButton(
-            onPressed: setCover,
-            child: const Text('Set as album cover'),
-          ),
+          MenuItemButton(onPressed: setCover, child: Text(_says.setCover)),
         if (!widget.viewOnly)
           MenuItemButton(
             onPressed: _chooseAlbum,
-            child: const Text('Add to album'),
+            child: Text(_says.addToAlbum),
           ),
         MenuItemButton(
           onPressed: _askRemoval,
-          child: const Text('Remove from album'),
+          child: Text(_says.removeFromAlbum),
         ),
       ],
       builder: (context, menu, _) => IconButton(
         focusNode: _moreFocus,
-        tooltip: 'More actions',
+        tooltip: _says.more,
         iconSize: tokens.targetMin,
         style: IconButton.styleFrom(
           minimumSize: Size.square(tokens.touchTarget),
@@ -1512,22 +1536,25 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       session: widget.session,
       isCurrent: current,
     );
-    return _panel(
-      'Add to album',
-      back,
-      OwnerAlbumsSection(
-        addAssetIds: [widget.item.id],
-        pickerBack: _pickerBack,
-        session: widget.session,
-        httpClient: client.httpClient,
-        isSessionActive: (session) =>
-            identical(session, widget.session) && current(),
-        onAuthenticationFailure: (_) async {
-          if (current()) _endForSignIn();
-        },
-        retryDeadline: (_) => _albumRetryAfter,
-        onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
-        now: widget.now,
+    // The albums themselves are not translated yet.
+    return StubeUntranslated(
+      child: _panel(
+        const EnglishViewerWords().addToAlbum,
+        back,
+        OwnerAlbumsSection(
+          addAssetIds: [widget.item.id],
+          pickerBack: _pickerBack,
+          session: widget.session,
+          httpClient: client.httpClient,
+          isSessionActive: (session) =>
+              identical(session, widget.session) && current(),
+          onAuthenticationFailure: (_) async {
+            if (current()) _endForSignIn();
+          },
+          retryDeadline: (_) => _albumRetryAfter,
+          onRetryAfter: (_, deadline) => _albumRetryAfter = deadline,
+          now: widget.now,
+        ),
       ),
     );
   }
@@ -1572,7 +1599,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         info &&
         MediaQuery.sizeOf(context).shortestSide < tokens.breakpointCompact;
     if (info && !sheet) {
-      return _panel('Photo info', _closeInfo, _infoPanel(context));
+      return _panel(_says.info, _closeInfo, _infoPanel(context));
     }
     if (showImage && _choosingAlbum) return _albumPicker();
     final motion = showImage && widget.item.hasMotion;
@@ -1586,7 +1613,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
           leading: _control(
             tokens,
             focusNode: _backFocus,
-            tooltip: beside ? 'Close photo' : widget.backLabel,
+            tooltip: beside ? _says.closePhoto : _says.back(widget.place),
             onPressed: _removing ? null : _back,
             icon: Icon(beside ? Icons.close : Icons.arrow_back),
           ),
@@ -1613,7 +1640,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     tokens,
                     key: const ValueKey('photos-library-still-send-copy'),
                     focusNode: _sendFocus,
-                    tooltip: 'Send copy',
+                    tooltip: _says.sendCopy,
                     onPressed: _sendCopy!.busy ? null : _sendCopy!.ask,
                     icon: StubeIcon('share', size: tokens.targetMin),
                   ),
@@ -1628,7 +1655,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   tokens,
                   key: const ValueKey('photos-library-still-save-to-device'),
                   focusNode: _saveFocus,
-                  tooltip: 'Save to ${deviceWord()}',
+                  tooltip: _says.saveTo(deviceWord()),
                   onPressed: _sendCopy!.busy
                       ? null
                       : () => _sendCopy!.ask(
@@ -1686,12 +1713,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                       : _imageStop(
                           tokens,
                           _loading
-                              ? const StubeLoading(label: 'Loading photo')
+                              ? StubeLoading(label: _says.loadingPhoto)
                               : _image != null
                               ? Semantics(
                                   image: true,
-                                  label: 'Photo preview',
-                                  hint: _zoomed ? 'Reset zoom' : 'Zoom in',
+                                  label: _says.picture,
+                                  hint: _zoomed
+                                      ? _says.resetZoom
+                                      : _says.zoomIn,
                                   onTap: _toggleCenteredZoom,
                                   child: KeyedSubtree(
                                     key: const ValueKey(
@@ -1727,16 +1756,18 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     child: FilledButton.tonalIcon(
                       onPressed: _playMotion,
                       icon: const Icon(Icons.motion_photos_on),
-                      label: const Text('Play motion'),
+                      label: Text(_says.playMotion),
                     ),
                   ),
                 ),
               ),
-            if (canRender && (widget.notice ?? _originalNotice) != null)
-              Align(
-                alignment: Alignment.topCenter,
-                child: _noticeOf(tokens, widget.notice ?? _originalNotice!),
-              ),
+            if (canRender)
+              if (widget.notice?.call(context) ?? _originalNotice
+                  case final notice?)
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: _noticeOf(tokens, notice),
+                ),
             if (canRender)
               Align(
                 alignment: Alignment.bottomCenter,
@@ -1744,7 +1775,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (widget.attribution case final line?)
-                      _noticeOf(tokens, line),
+                      _noticeOf(tokens, line(_says)),
                     if (_sendCopy case final copy?)
                       Flexible(
                         child: PhotosSendCopyPanel(
@@ -1817,9 +1848,9 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
   String? get _originalNotice => !_zoomed
       ? null
       : switch (_originalState) {
-          _Original.loading => 'Loading full detail…',
-          _Original.failed => 'Couldn’t load full detail',
-          _Original.unshowable => 'Full detail isn’t available for this photo',
+          _Original.loading => _says.loadingDetail,
+          _Original.failed => _says.detailFailed,
+          _Original.unshowable => _says.detailUnavailable,
           _Original.none || _Original.shown => null,
         };
 
@@ -1983,7 +2014,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     bool showReset,
   ) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final position = _positionOf(order)!;
+    final position = _positionOf(order, _says)!;
     Widget slot(Widget? control) =>
         SizedBox.square(dimension: tokens.touchTarget, child: control);
     Widget button(PhotosLibraryStillDirection direction) {
@@ -1992,7 +2023,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
         tokens,
         key: ValueKey('photos-library-still-${next ? 'next' : 'previous'}'),
         focusNode: next ? _nextFocus : _previousFocus,
-        tooltip: next ? 'Next photo' : 'Previous photo',
+        tooltip: next ? _says.next : _says.previous,
         onPressed: () => _move(direction),
         icon: StubeIcon(
           next ? 'chevron-right' : 'chevron-left',
@@ -2021,7 +2052,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                 child: Semantics(
                   container: true,
                   excludeSemantics: true,
-                  label: '$position, ${widget.monthLabel}',
+                  label: '$position, ${_heading()}',
                   child: Text(
                     position,
                     key: const ValueKey('photos-library-still-position'),
@@ -2048,7 +2079,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       tokens,
       key: const ValueKey('photos-library-still-reset'),
       focusNode: _resetFocus,
-      tooltip: 'Reset zoom',
+      tooltip: _says.resetZoom,
       onPressed: _resetZoom,
       icon: const Icon(Icons.zoom_out_map),
     ),
@@ -2078,11 +2109,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       _clearZoom();
       setState(() {
         _image = null;
-        _problem = const StubeProblem(
-          type: 'urn:stube:problem:internal',
-          title: 'Could not display preview',
-          status: 500,
-        );
+        _problem = ViewerProblem.display;
       });
     });
   }
@@ -2093,7 +2120,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
       container: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
-        child: StubeProblemView(
+        child: ViewerProblemView(
           problem: problem,
           onRetry: _retry,
           now: widget.now,

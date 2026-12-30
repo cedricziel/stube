@@ -943,6 +943,8 @@ void main() {
     expect(tester.takeException(), isNull);
     final screen = tester.getRect(find.byType(Scaffold));
     for (final button in [_settings, _again, _skip]) {
+      await tester.ensureVisible(button);
+      await tester.pump();
       expect(screen.contains(tester.getCenter(button)), isTrue);
     }
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));

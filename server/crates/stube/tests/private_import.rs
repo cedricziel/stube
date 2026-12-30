@@ -10,6 +10,8 @@ mod net;
 mod parity;
 #[path = "private_import/sync_pairings.rs"]
 mod sync_pairings;
+#[path = "private_import/trash.rs"]
+mod trash;
 
 use parity::Fixture;
 use serde_json::{Value, json};

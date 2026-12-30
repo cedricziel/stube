@@ -25,6 +25,9 @@ use std::{
 };
 use stube_content_lines::{Line, fold, lines};
 
+mod following;
+pub use following::{Following, change_following, delete_following, details_following};
+
 const TIME: Duration = Duration::from_secs(2);
 const TIMES: [&str; 3] = ["DTSTART", "DTEND", "DURATION"];
 const RULES: [&str; 2] = ["RRULE", "EXRULE"];
@@ -580,7 +583,11 @@ impl<'a> File<'a> {
     /// The name that [`occurrences`] gives to the day of a changed part.
     fn name(&self, part: &Part<'_>) -> Option<(String, Point)> {
         let day = point(part.first("RECURRENCE-ID")?)?;
-        let series = self.main.map_or(part, |main| &self.parts[main]);
+        self.name_of(day, self.main.map_or(part, |main| &self.parts[main]))
+    }
+
+    /// The same for a day that an event names in any way that programs have for it.
+    fn name_of(&self, day: Point, series: &Part<'_>) -> Option<(String, Point)> {
         let start = point(series.first("DTSTART")?)?;
         let name = match &start {
             Point::Day(_) => day.date().to_string(),

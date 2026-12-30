@@ -60,6 +60,10 @@ pub struct NewFile {
     /// What to do when a live sibling holds the name.
     #[serde(default)]
     pub on_conflict: OnConflict,
+    /// Write nothing when the folder has a file of that name with these bytes that the caller may
+    /// view. The answer is `200` with that file, also for a hash the caller uploaded nothing of.
+    #[serde(default)]
+    pub skip_same: bool,
     /// When the file was last modified on the client.
     #[serde(default, with = "stube_sdk::time::serde::rfc3339::option")]
     #[schema(value_type = Option<String>, format = DateTime)]
@@ -106,16 +110,8 @@ async fn create_with_ticket(
     let name = Name::parse(&request.name, "/name")?;
 
     let mut tx = ctx.begin(&scope).await?;
-    if request.private_home_only {
-        private_parent(ctx, &mut tx, principal, parent, request.on_conflict).await?;
-    }
-    let chain = editable_parent(ctx, &mut tx, principal, parent).await?;
-    // A create that committed its row and reference but failed before settling leaves a
-    // file with no size or media type. The same request retried completes it instead of
-    // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
-    if !request.private_home_only
-        && let Some((existing, version)) = pending(&mut tx, parent, name.key(), &hash).await?
-    {
+    let before = look(ctx, &mut tx, principal, &request, parent, &name, &hash).await?;
+    if let Some((existing, version)) = before.unsettled {
         tx.rollback().await?;
         let item = settle(
             ctx,
@@ -128,6 +124,10 @@ async fn create_with_ticket(
             Verb::Created,
         )
         .await?;
+        return Ok((StatusCode::OK, item));
+    }
+    if let Some(item) = before.same {
+        tx.rollback().await?;
         return Ok((StatusCode::OK, item));
     }
     let (status, id, verb) =
@@ -144,7 +144,7 @@ async fn create_with_ticket(
                     request.modified_at,
                 )
                 .await?;
-                let hint = hint(&mut tx, &chain, name.as_str()).await?;
+                let hint = hint(&mut tx, &before.chain, name.as_str()).await?;
                 attach(
                     ctx,
                     &mut tx,
@@ -202,6 +202,63 @@ async fn create_with_ticket(
     )
     .await?;
     Ok((status, item))
+}
+
+/// `skip_same`, which a private Home import must not ask for.
+pub(crate) fn skips(skip_same: bool, private_home_only: bool) -> Result<bool, Problem> {
+    if skip_same && private_home_only {
+        return Err(Problem::validation([FieldError::new(
+            "/skip_same",
+            "must not be used with private_home_only",
+        )]));
+    }
+    Ok(skip_same)
+}
+
+/// What an upload finds before it writes anything.
+struct Before {
+    chain: Chain,
+    /// What a create of these bytes left that failed before it settled, with its version.
+    unsettled: Option<(Uuid, i64)>,
+    /// What `skip_same` answers.
+    same: Option<NodeItem>,
+}
+
+async fn look(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    request: &NewFile,
+    parent: Uuid,
+    name: &Name,
+    hash: &BlobHash,
+) -> Result<Before, Problem> {
+    let skip = skips(request.skip_same, request.private_home_only)?;
+    if request.private_home_only {
+        private_parent(ctx, tx, principal, parent, request.on_conflict).await?;
+    }
+    if skip {
+        crate::dav::locks::lock_node(tx, parent).await?;
+    }
+    let chain = editable_parent(ctx, tx, principal, parent).await?;
+    let same = if skip {
+        same_file(ctx, tx, principal, parent, name, hash).await?
+    } else {
+        None
+    };
+    // A create that committed its row and reference but failed before settling leaves a
+    // file with no size or media type. The same request retried completes it instead of
+    // reporting a name conflict, so a `500` here is recoverable (design D7's settle step).
+    let unsettled = if request.private_home_only || (skip && same.is_none()) {
+        None
+    } else {
+        pending(tx, parent, name.key(), hash).await?
+    };
+    Ok(Before {
+        chain,
+        unsettled,
+        same,
+    })
 }
 
 /// The key names only this committed reference. Never infer ownership of an
@@ -572,6 +629,7 @@ pub async fn write(
             name,
             media_type,
             on_conflict,
+            skip_same: false,
             if_match: None,
             private_home_only: false,
             if_none_match: None,
@@ -597,6 +655,8 @@ pub struct WriteOptions<'a> {
     pub media_type: Option<&'a str>,
     /// How to resolve an existing sibling.
     pub on_conflict: OnConflict,
+    /// Write nothing when the same file is there, as [`NewFile::skip_same`] says.
+    pub skip_same: bool,
     /// The `If-Match` condition, when the protocol supplies one.
     pub if_match: Option<&'a IfMatch>,
     /// The `If-None-Match` condition, when the protocol supplies one.
@@ -663,27 +723,20 @@ async fn write_inner(
     let chain = editable_parent(ctx, &mut tx, principal, options.parent).await?;
     let submitted = evaluate_dav_if(dav, ctx, &mut tx, principal).await?;
     let parent = options.parent;
+    if options.skip_same
+        && let Some(item) = same_file(ctx, &mut tx, principal, parent, &name, &meta.hash).await?
+    {
+        complete(&mut tx, replay, &item).await?;
+        tx.commit().await?;
+        return Ok((StatusCode::OK, item));
+    }
     let resolved = resolve_name(&mut tx, parent, name, None, options.on_conflict, true).await?;
     let (status, id, verb) = match resolved {
         Resolved::Free(name) => {
-            crate::dav::locks::check_write_access(
-                &mut tx,
-                principal,
-                options.parent,
-                submitted.as_ref(),
-            )
-            .await?;
+            crate::dav::locks::check_write_access(&mut tx, principal, parent, submitted.as_ref())
+                .await?;
             check_conditions(options.if_match, options.if_none_match, None)?;
-            let id = insert_file(
-                ctx,
-                &mut tx,
-                principal,
-                options.parent,
-                &name,
-                &meta.hash,
-                None,
-            )
-            .await?;
+            let id = insert_file(ctx, &mut tx, principal, parent, &name, &meta.hash, None).await?;
             let hint = hint(&mut tx, &chain, name.as_str()).await?;
             attach(
                 ctx,
@@ -739,12 +792,22 @@ async fn write_inner(
     store_meta(&mut tx, id, &meta, version, options.media_type).await?;
     published(ctx, &mut tx, principal, id, verb).await?;
     let item = NodeItem::from_row(crate::nodes::row(&mut tx, id).await?)?;
-    if let Some(replay) = replay {
-        let value = serde_json::to_value(&item).map_err(|e| Problem::internal(&e))?;
-        replay.complete(&mut tx, &value).await?;
-    }
+    complete(&mut tx, replay, &item).await?;
     tx.commit().await?;
     Ok((status, item))
+}
+
+/// Keeps `item` as the answer to a tool call that is sent again.
+async fn complete(
+    tx: &mut HouseholdTx,
+    replay: Option<&stube_sdk::mcp::ToolReplay>,
+    item: &NodeItem,
+) -> Result<(), Problem> {
+    if let Some(replay) = replay {
+        let value = serde_json::to_value(item).map_err(|e| Problem::internal(&e))?;
+        replay.complete(tx, &value).await?;
+    }
+    Ok(())
 }
 
 async fn evaluate_dav_if(
@@ -1209,6 +1272,44 @@ async fn remember_media_type(
     Ok(())
 }
 
+/// The file `name` below `parent` when it holds the bytes of `hash` and the caller may view it.
+/// None for a hidden file too: the caller then gets what a taken name gives, and learns no more.
+/// The caller holds the lock of `parent`. A mounted file has no stored hash, so it never matches.
+async fn same_file(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    parent: Uuid,
+    name: &Name,
+    hash: &BlobHash,
+) -> Result<Option<NodeItem>, Problem> {
+    let same: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_files.nodes \
+         WHERE household_id = core.current_household() AND parent_id = $1 AND name_key = $2 \
+           AND trashed_at IS NULL AND NOT purging AND kind = 'file' AND origin = 'managed' \
+           AND blob_hash = $3 AND guarded_version IS DISTINCT FROM 0",
+    )
+    .bind(parent)
+    .bind(name.key())
+    .bind(hash.as_bytes().as_slice())
+    .fetch_optional(tx.conn())
+    .await
+    .map_err(|e| Problem::internal(&e))?;
+    let Some(id) = same else {
+        return Ok(None);
+    };
+    let seen = ctx
+        .authz()?
+        .check(tx, principal, "view", &node_object(id))
+        .await?;
+    if !seen {
+        return Ok(None);
+    }
+    crate::nodes::item_in(ctx, tx, principal, id)
+        .await
+        .map(Some)
+}
+
 /// The file a create left in the pre-settlement state: same parent and name, same blob, no
 /// size or media type yet. `settle` always writes both, so this state only exists between
 /// the insert and the settlement of one create.
@@ -1458,7 +1559,7 @@ pub fn routes() -> Vec<RouteSpec> {
                 .request_body(Some(body::<NewFile>()))
                 .response(
                     "200",
-                    answer::<NodeItem>("With `on_conflict` `replace`, the file with its new content"),
+                    answer::<NodeItem>("With `on_conflict` `replace`, the file with its new content. With `skip_same`, the file that was there"),
                 )
                 .response("201", answer::<NodeItem>("The new file"))
                 .response("403", problem_response("The caller may not add to the folder"))

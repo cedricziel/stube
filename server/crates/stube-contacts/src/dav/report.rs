@@ -43,7 +43,7 @@ fn is_served(element: &BytesStart<'_>) -> bool {
     })
 }
 
-fn parse(folder: Folder, body: &[u8]) -> Result<Selection, Refused> {
+fn parse(folder: &Folder, body: &[u8]) -> Result<Selection, Refused> {
     use Refused::{Unreadable, Version};
     let mut reader = NsReader::from_reader(body);
     reader.config_mut().expand_empty_elements = true;
@@ -102,7 +102,7 @@ fn parse(folder: Folder, body: &[u8]) -> Result<Selection, Refused> {
 
 pub(super) async fn multiget(
     books: &mut Books,
-    folder: Folder,
+    folder: &Folder,
     body: &[u8],
 ) -> Result<Response, Response> {
     let selection = parse(folder, body).map_err(IntoResponse::into_response)?;

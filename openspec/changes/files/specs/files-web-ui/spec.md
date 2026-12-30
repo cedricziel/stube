@@ -29,6 +29,16 @@ The Files window SHALL show a sidebar (Home, shared spaces, Shared with me, Tras
 - **WHEN** a user opens "Shared with me"
 - **THEN** the view lists files and folders shared with the user, with the sharer's name, and opening one shows its contents
 
+#### Scenario: Place list fails to load
+
+- **WHEN** the Files window opens a place whose list module or data fails to load
+- **THEN** it shows the error state with **Try again**, and retrying loads the place list once both are ready
+
+#### Scenario: Navigation focuses a place list
+
+- **WHEN** focus is in a folder list and the person navigates to Trash
+- **THEN** once the Trash place list mounts, focus moves to its listbox
+
 #### Scenario: Unavailable mount
 
 - **WHEN** an attached mount is unavailable
@@ -245,6 +255,12 @@ Until event delivery is available, a visible tab SHALL also check the space ten 
 
 - **WHEN** a shared upload triggers a listing and the server temporarily returns 503
 - **THEN** the window retries and displays the upload when the server recovers
+
+#### Scenario: Session ended while a folder is open
+
+- **WHEN** the session ended or the server was restored and the next `/changes` request returns HTTP 401 `urn:stube:problem:unauthenticated`
+- **THEN** the window lists the folder again and replaces the previous listing with the sign-in problem
+- **AND** an unsaved local note stays available
 
 #### Scenario: Private upload during a shared folder visit
 

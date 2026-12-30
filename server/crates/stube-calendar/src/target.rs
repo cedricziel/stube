@@ -1,6 +1,7 @@
 //! What a person is asked before an assistant saves, changes, moves or deletes an event.
 use crate::{
-    Store, api::named, calendars::short, deleted, fields::CalendarEventFields, manage, reminders,
+    Store, api::named, calendars::short, deleted, edit::Days, fields::CalendarEventFields, manage,
+    reminders,
 };
 use serde::Deserialize as _;
 use serde_json::Value;
@@ -100,7 +101,7 @@ async fn added(args: &Value) -> String {
     });
     let found = read(move || {
         let source = create("new", Timestamp::now(), &fields.ok()?, &[]).ok()?;
-        describe(&source, None, "Repeats from", "")
+        describe(&source, &Days::All, "Repeats from", "")
     });
     found.await.unwrap_or_else(|| "A new event".to_owned())
 }
@@ -111,27 +112,34 @@ async fn new_event(args: &Value) -> String {
     let found = read(move || {
         // The limits that every stored event has passed.
         Resource::parse(&source)?;
-        describe(&source, None, "Repeats from", "")
+        describe(&source, &Days::All, "Repeats from", "")
     });
     found.await.unwrap_or_else(|| "A new event".to_owned())
 }
 
 /// The event that the arguments name, and with `placed` the calendar that it is in.
 async fn existing(ctx: &ModuleCtx, principal: &Principal, args: &Value, placed: bool) -> String {
-    let day = args["recurrence_id"].as_str();
-    let said = match day {
-        Some(_) => "Only one day",
-        None => "The whole event",
-    };
-    let found = known(ctx, principal, args, day.map(str::to_owned), placed).await;
+    // A call that names no day for the following ones is refused.
+    let days = Days::of(args).unwrap_or(Days::All);
+    let said = unread(&days);
+    let found = known(ctx, principal, args, days, placed).await;
     found.unwrap_or_else(|| said.to_owned())
+}
+
+/// Which days, when nobody may say more.
+fn unread(days: &Days) -> &'static str {
+    match days {
+        Days::All => "The whole event",
+        Days::Only(_) => "Only one day",
+        Days::From(_) => "One day and all following ones",
+    }
 }
 
 async fn known(
     ctx: &ModuleCtx,
     principal: &Principal,
     args: &Value,
-    day: Option<String>,
+    days: Days,
     placed: bool,
 ) -> Option<String> {
     let id = named(args).ok()?;
@@ -144,15 +152,7 @@ async fn known(
         String::new()
     };
     store.commit().await.ok()?;
-    read(move || {
-        describe(
-            &event.payload,
-            day.as_deref(),
-            "The whole series, first on",
-            &place,
-        )
-    })
-    .await
+    read(move || describe(&event.payload, &days, "The whole series, first on", &place)).await
 }
 
 /// The text comes from outside, so it is not read on a thread that answers requests.
@@ -161,19 +161,25 @@ async fn read(work: impl FnOnce() -> Option<String> + Send + 'static) -> Option<
 }
 
 /// The days, with `series` before the first of several, then `place` and the title.
-fn describe(source: &str, day: Option<&str>, series: &str, place: &str) -> Option<String> {
+fn describe(source: &str, days: &Days, series: &str, place: &str) -> Option<String> {
     let whole = details(source, None).map(|found| found.fields);
-    let (days, title) = match (day, whole) {
-        (Some(day), whole) => match details(source, Some(day)) {
-            Ok(found) => (
-                format!("Only {}", found.fields.start.words()),
-                found.fields.title,
-            ),
-            Err(_) => ("Only one day".to_owned(), whole.ok()?.title),
+    let (days, title) = match (days, whole) {
+        (Days::Only(_) | Days::From(_), whole) => match days.details(source) {
+            Ok(found) => {
+                let start = found.fields.start.words();
+                let said = match days {
+                    Days::From(_) => format!("All days from {start} on"),
+                    _ => format!("Only {start}"),
+                };
+                (said, found.fields.title)
+            }
+            Err(_) => (unread(days).to_owned(), whole.ok()?.title),
         },
-        (None, Ok(event)) if event.repeat == Repeat::Never => (event.start.words(), event.title),
-        (None, Ok(event)) => (format!("{series} {}", event.start.words()), event.title),
-        (None, Err(_)) => {
+        (Days::All, Ok(event)) if event.repeat == Repeat::Never => {
+            (event.start.words(), event.title)
+        }
+        (Days::All, Ok(event)) => (format!("{series} {}", event.start.words()), event.title),
+        (Days::All, Err(_)) => {
             let (title, start) = first_day(source)?;
             (
                 format!("The whole event, first on {}", start.words()),

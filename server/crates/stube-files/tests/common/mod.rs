@@ -991,6 +991,18 @@ impl Storage {
         )
     }
 
+    /// A store whose households may hold at most `bytes` bytes.
+    #[must_use]
+    pub fn with_household_quota(db: &Db, bytes: u64) -> Self {
+        Self::new(
+            db,
+            DefaultQuotas {
+                household: Quota::Bytes(bytes),
+                account: Quota::Unlimited,
+            },
+        )
+    }
+
     /// A store that takes no file larger than `bytes` bytes.
     #[must_use]
     pub fn with_max_size(db: &Db, bytes: u64) -> Self {
@@ -1852,18 +1864,34 @@ pub async fn external_file(tx: &mut HouseholdTx, space: Uuid, parent: Uuid, name
 
 /// A live share link `link` that lets its visitor view the file `id`.
 pub async fn link_to(db: &Db, actor: &Principal, link: Uuid, id: Uuid) {
+    link_to_object(db, actor, link, "files/file", id).await;
+}
+
+/// A live share link `link` that lets its visitor view the folder `id`.
+pub async fn link_to_folder(db: &Db, actor: &Principal, link: Uuid, id: Uuid) {
+    link_to_object(db, actor, link, "files/folder", id).await;
+}
+
+async fn link_to_object(
+    db: &Db,
+    actor: &Principal,
+    link: Uuid,
+    object_type: &'static str,
+    id: Uuid,
+) {
     let household = actor.household_id().unwrap();
     let mut tx = db.instance_tx().await.unwrap();
     sqlx::query(
         "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
            token_hash, expires_at, created_by) \
-         VALUES ($1, $2, 'files/file', $3, 'viewer', $4, now() + interval '1 day', $5)",
+         VALUES ($1, $2, $6, $3, 'viewer', $4, now() + interval '1 day', $5)",
     )
     .bind(link)
     .bind(household)
     .bind(id)
     .bind([7u8; 32].to_vec())
     .bind(Uuid::now_v7())
+    .bind(object_type)
     .execute(tx.conn())
     .await
     .unwrap();
@@ -1873,7 +1901,7 @@ pub async fn link_to(db: &Db, actor: &Principal, link: Uuid, id: Uuid) {
         &mut tx,
         actor,
         vec![(
-            ObjectRef::new("files/file", id),
+            ObjectRef::new(object_type, id),
             "viewer",
             SubjectRef::new("core/link", link),
         )],

@@ -39,6 +39,8 @@ export interface AccountEnv {
   readonly windowStorage: WindowLayoutStorage;
   /** Asks the open windows' close guards; false when one keeps its window open. */
   readonly mayLeave: () => Promise<boolean>;
+  /** Called after the server accepted a household switch or sign-out. */
+  readonly onSessionChange?: (() => void) | undefined;
 }
 
 export function createAccount({
@@ -47,6 +49,7 @@ export function createAccount({
   assign,
   mayLeave,
   windowStorage,
+  onSessionChange,
 }: AccountEnv): Account {
   return {
     async households() {
@@ -71,6 +74,7 @@ export function createAccount({
         "switching households",
       );
       sessionChanged();
+      onSessionChange?.();
       reload();
     },
     async signOut() {
@@ -80,6 +84,7 @@ export function createAccount({
         "signing out",
       );
       sessionChanged();
+      onSessionChange?.();
       clearWindowLayouts(windowStorage);
       // Boot finds no session at `/` and sends the browser to sign in.
       assign("/");

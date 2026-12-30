@@ -1,8 +1,8 @@
 mod contribute;
 mod transfer;
-mod write;
+pub(crate) mod write;
 use crate::{
-    Place, books, details, import, photo, save,
+    Place, books, details, import, manage, photo, save,
     summaries::{self, Summary},
 };
 use axum::{
@@ -103,6 +103,9 @@ pub(super) async fn target(
     if action == "import_cards" {
         return Some(import::target(ctx, p, args).await);
     }
+    if let Some(question) = manage::question(ctx, p, action, args).await {
+        return Some(question);
+    }
     let href = args["card"].as_str().or_else(|| args["href"].as_str())?;
     let found = details::name_of(ctx, p, args["book"].as_str(), href).await;
     if action == "move_card" {
@@ -120,14 +123,17 @@ pub(super) async fn call(
     ctx: &ModuleCtx,
     call: &dyn ToolCallCtx,
     action: &str,
-    args: Value,
+    mut args: Value,
 ) -> Result<Value, Problem> {
+    if let Some(done) = manage::call(ctx, call, action, &mut args).await {
+        return done;
+    }
     match action {
         "list_cards" => {
             let search = serde_json::from_value(args).map_err(|e| invalid(&e))?;
             Ok(json!(directory(ctx, call.principal(), search).await?))
         }
-        "list_books" => books::call(ctx, call.principal()).await,
+        "list_books" => books::call(ctx, call.principal(), args).await,
         "get_card" => details::call(ctx, call.principal(), &args).await,
         "import_cards" => import::call(ctx, call, args).await,
         "move_card" => transfer::call(ctx, call, args).await,
@@ -160,6 +166,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     out.add(RouteSpec::new(1, Method::GET, PATH, get(list), op));
     out.add(books::route());
     out.add(books::tool().map_err(|e| ModuleError(e.to_string()))?);
+    manage::contribute(out)?;
     out.add(details::route());
     out.add(photo::route());
     out.add(save::route()?);

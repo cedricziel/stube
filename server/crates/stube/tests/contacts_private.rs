@@ -584,7 +584,8 @@ async fn guest_keeps_their_private_book_only() {
     set_role(&f, anna.account, "guest").await;
 
     let listed = anna.rest(&f, "GET", BOOKS, "", &Value::Null);
-    let only = json!({"items": [{"id": private, "kind": "private"}]});
+    let only = json!({"items": [{"id": private, "kind": "private",
+                                "name": "Private", "contacts": 1}]});
     assert_eq!(listed.body, only);
     let tool = anna.tool(&f, "list_books", &json!({}));
     assert_eq!(tool.structured(), &only);

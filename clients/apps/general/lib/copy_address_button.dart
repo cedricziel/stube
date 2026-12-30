@@ -67,8 +67,8 @@ class CopyAddressButton extends StatelessWidget {
     final says = HubTexts.ofScreen(context);
     final (success, failure) = switch ((shortcut, appName)) {
       _ when label != null => (
-        '$label copied',
-        "Couldn't copy the ${label.toLowerCase()}.",
+        says.valueCopied(label),
+        says.valueNotCopied(label),
       ),
       (true, _) => (says.shortcutCopied, says.shortcutNotCopied),
       _ => (
@@ -100,7 +100,7 @@ class CopyAddressButton extends StatelessWidget {
         : IconButton(
             tooltip: label == null
                 ? HubTexts.ofScreen(button).copyAddress(appName)
-                : 'Copy ${label!.toLowerCase()}',
+                : HubTexts.ofScreen(button).copyValue(label!),
             onPressed: enabled
                 ? () => copyAddress(
                     button,

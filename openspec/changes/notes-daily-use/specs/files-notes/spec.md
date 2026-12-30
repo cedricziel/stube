@@ -285,6 +285,31 @@ A folder of Markdown notes with folders and pictures SHALL keep names, order of 
 - **WHEN** the member downloads that folder as a ZIP
 - **THEN** every note and picture is byte-identical to the uploaded one, and links between them work in another Markdown app
 
+#### Scenario: A browser that can write into a folder
+
+- **WHEN** the member opens the details of that folder in such a browser
+- **THEN** **Export folder…** comes first and **Download ZIP** below it, and the ZIP keeps the date of each file
+
+#### Scenario: A name that is taken
+
+- **WHEN** the member uploads a note whose name differs from one in the folder at most in case or in how its letters are encoded
+- **THEN** no file is overwritten, and the new one gets a number
+
+#### Scenario: An upload that stopped halfway
+
+- **WHEN** the member uploads the same folder to the same place again
+- **THEN** every file is there once, only the bytes of missing files are sent, and Files says how many were added and how many were already there
+
+#### Scenario: What a second upload must not tell
+
+- **WHEN** a member who may add to the folder asks with a name and a hash, and the file is hidden from them, holds other bytes, is in the trash or does not exist
+- **THEN** the answer is the same `404` `urn:stube:problem:not-found` each time, and with the bytes sent a hidden name is a taken one
+
+#### Scenario: Settings of the other app
+
+- **WHEN** the export has a folder whose name starts with a dot
+- **THEN** it is kept and is in the ZIP, and Notes does not list it
+
 #### Scenario: A folder that is not theirs
 
 - **WHEN** a member without access uploads into the folder or downloads it

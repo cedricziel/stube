@@ -62,13 +62,15 @@ void main() {
   for (final dark in [false, true]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'fits_320dp_${dark ? 'dark' : 'light'}_at_${scale.toInt()}x_with_both_actions_in_view',
+        'fits_320dp_${dark ? 'dark' : 'light'}_at_${scale.toInt()}x_with_both_actions_in_reach',
         (tester) async {
           phone(tester, textScale: scale);
           await pumpPage(tester, dark: dark);
 
           expect(tester.takeException(), isNull, reason: 'no overflow');
           for (final label in ['Main', 'Quiet']) {
+            await tester.ensureVisible(find.text(label));
+            await tester.pump();
             final rect = tester.getRect(find.text(label));
             expect(rect.left, greaterThanOrEqualTo(0));
             expect(rect.right, lessThanOrEqualTo(320));
@@ -78,6 +80,76 @@ void main() {
       );
     }
   }
+
+  testWidgets('at_large_text_the_actions_follow_a_long_body', (tester) async {
+    phone(tester, textScale: 2);
+    await pumpPage(tester);
+
+    expect(find.byType(SingleChildScrollView), findsOneWidget);
+    expect(
+      tester.getRect(find.text('Main')).top,
+      greaterThan(tester.getRect(find.text('End')).bottom),
+    );
+  });
+
+  testWidgets('at_large_text_a_short_page_keeps_the_actions_at_the_bottom', (
+    tester,
+  ) async {
+    phone(tester, height: 1200, textScale: 2);
+    await pumpPage(tester, paragraphs: 0);
+
+    expect(tester.getRect(find.text('Quiet')).bottom, greaterThan(1100));
+  });
+
+  testWidgets('a_field_keeps_its_state_while_the_keyboard_comes_and_goes', (
+    tester,
+  ) async {
+    phone(tester, textScale: 2);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: StubeActionPage(
+            body: const Column(children: <Widget>[Text(_lead), TextField()]),
+            actions: <Widget>[
+              FilledButton(onPressed: () {}, child: const Text('Main')),
+              TextButton(onPressed: () {}, child: const Text('Quiet')),
+            ],
+          ),
+        ),
+      ),
+    );
+    final field = find.byType(EditableText);
+    await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
+    await tester.tap(field);
+    await tester.enterText(field, 'home');
+    final state = tester.state<EditableTextState>(field);
+
+    for (final keyboard in [300.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+
+      expect(tester.state<EditableTextState>(field), same(state));
+      expect(state.textEditingValue.text, 'home');
+      expect(state.widget.focusNode.hasFocus, isTrue);
+      expect(tester.testTextInput.hasAnyClients, isTrue);
+      if (keyboard > 0) {
+        // Pinned over the keyboard, although the page was built without one.
+        expect(
+          tester.getRect(find.widgetWithText(TextButton, 'Quiet')).bottom,
+          lessThanOrEqualTo(640 - keyboard),
+        );
+      }
+      expect(tester.getRect(field).top, greaterThanOrEqualTo(0));
+      expect(
+        tester.getRect(field).bottom,
+        lessThanOrEqualTo(640 - keyboard),
+        reason: 'what is typed stays above the keyboard',
+      );
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('only_the_body_is_attached_to_the_primary_scroll_controller', (
     tester,
@@ -156,9 +228,9 @@ void main() {
   });
 
   testWidgets(
-    'many_actions_at_2x_scroll_in_a_region_of_at_most_half_the_page',
+    'many_actions_below_large_text_scroll_in_a_region_of_at_most_half_the_page',
     (tester) async {
-      phone(tester, textScale: 2);
+      phone(tester, textScale: 1.4);
       await tester.pumpWidget(
         MaterialApp(
           theme: StubeTheme.light(),

@@ -1,4 +1,6 @@
 import '../files_link.dart';
+import 'devices_texts.dart';
+import 'devices_texts_de.dart';
 import 'hub_texts.dart';
 import 'members_texts.dart';
 import 'members_texts_de.dart';
@@ -12,6 +14,14 @@ class GermanHubTexts extends HubTexts {
 
   @override
   MembersTexts get members => const GermanMembersTexts();
+  @override
+  DevicesTexts get devices => const GermanDevicesTexts();
+  @override
+  String copyValue(String label) => '$label kopieren';
+  @override
+  String valueCopied(String label) => '$label kopiert';
+  @override
+  String valueNotCopied(String label) => '$label: Kopieren ging nicht.';
   @override
   TasksTexts get tasksTexts => const GermanTasksTexts();
   @override
@@ -559,6 +569,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
 
   @override
   MembersTexts get members => const GermanMembersTexts(formal: true);
+  @override
+  DevicesTexts get devices => const GermanDevicesTexts(formal: true);
   @override
   TasksTexts get tasksTexts => const FormalGermanTasksTexts();
   @override

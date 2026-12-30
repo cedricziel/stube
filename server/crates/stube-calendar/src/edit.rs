@@ -18,7 +18,10 @@ use axum::{
 use http::{HeaderMap, Method};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use stube_ical::{Refusal, Reminder, Timestamp, change, create, delete_day, details};
+use stube_ical::{
+    Details, Refusal, Reminder, Timestamp, change, change_following, create, delete_day,
+    delete_following, details, details_following,
+};
 use stube_sdk::{
     CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta,
     RouteSpec, StoredResponse,
@@ -58,6 +61,43 @@ struct CalendarEvent {
 #[serde(deny_unknown_fields)]
 struct OneDay {
     recurrence_id: Option<String>,
+    #[serde(default)]
+    and_following: bool,
+}
+
+/// How much of an event a request is about.
+pub(crate) enum Days {
+    All,
+    Only(String),
+    /// This day and all following ones.
+    From(String),
+}
+
+impl Days {
+    pub(crate) fn named(day: Option<String>, and_following: bool) -> Result<Self, Problem> {
+        match (day, and_following) {
+            (None, false) => Ok(Self::All),
+            (Some(day), false) => Ok(Self::Only(day)),
+            (Some(day), true) => Ok(Self::From(day)),
+            (None, true) => Err(fields::invalid(
+                "and_following",
+                "Name the day in recurrence_id from which on it counts.",
+            )),
+        }
+    }
+
+    pub(crate) fn of(args: &Value) -> Result<Self, Problem> {
+        let day = args["recurrence_id"].as_str().map(str::to_owned);
+        Self::named(day, args["and_following"] == true)
+    }
+
+    pub(crate) fn details(&self, source: &str) -> Result<Details, Refusal> {
+        match self {
+            Self::All => details(source, None),
+            Self::Only(day) => details(source, Some(day)),
+            Self::From(day) => details_following(source, day),
+        }
+    }
 }
 
 /// An event after a change.
@@ -68,10 +108,26 @@ struct CalendarSavedEvent {
     /// The new revision, to send in `If-Match`.
     etag: String,
     event: CalendarEventFields,
+    /// The event that ended, when this one is new and has its following days.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    ended: Option<CalendarEndedEvent>,
+}
+
+/// An event that now ends before a day from which on another one goes on.
+#[derive(Debug, Serialize, ToSchema)]
+struct CalendarEndedEvent {
+    /// The event's global ID.
+    id: String,
+    /// Its new revision, to send in `If-Match`.
+    etag: String,
 }
 
 fn schemas() -> Vec<(&'static str, RefOr<Schema>)> {
-    let mut schemas = vec![("CalendarSavedEvent", CalendarSavedEvent::schema())];
+    let mut schemas = vec![
+        ("CalendarSavedEvent", CalendarSavedEvent::schema()),
+        ("CalendarEndedEvent", CalendarEndedEvent::schema()),
+    ];
     schemas.extend(fields::schemas());
     schemas
 }
@@ -94,7 +150,7 @@ async fn read(
     ctx: &ModuleCtx,
     principal: &Principal,
     id: Uuid,
-    day: Option<String>,
+    days: Days,
 ) -> Result<CalendarEvent, Problem> {
     let mut store = Store::open(ctx, principal, false).await?;
     store.readable()?;
@@ -103,7 +159,7 @@ async fn read(
     let (tag, ical) = (event.etag, event.payload);
     store.commit().await?;
     let source = ical.clone();
-    let found = match work(move || details(&source, day.as_deref())).await? {
+    let found = match work(move || days.details(&source)).await? {
         Ok(found) => Some(found),
         Err(Refusal::NoSuchDay) => return Err(missing()),
         Err(_) => None,
@@ -143,34 +199,67 @@ async fn update(
     wanted: CalendarEventChange,
 ) -> Result<CalendarSavedEvent, Problem> {
     let edit = wanted.read()?;
+    let days = Days::named(wanted.recurrence_id, wanted.and_following)?;
     let (place, source) = seen(store, id, expected).await?;
-    let (source, found) = work(move || {
-        let day = wanted.recurrence_id.as_deref();
-        let changed = change(&source, day, Timestamp::now(), &edit)?;
-        let found = details(&changed, day)?;
-        Ok((changed, found))
+    let new = Uuid::now_v7();
+    if let Days::From(_) = &days {
+        // Before any event is written, in the order of an import.
+        store.lock(place).await?;
+    }
+    let (ended, source, found) = work(move || {
+        let now = Timestamp::now();
+        let (ended, changed) = match &days {
+            Days::All => (None, change(&source, None, now, &edit)?),
+            Days::Only(day) => (None, change(&source, Some(day), now, &edit)?),
+            Days::From(day) => {
+                let split = change_following(&source, day, &new.to_string(), now, &edit)?;
+                (split.ended, split.event)
+            }
+        };
+        let found = match &days {
+            Days::Only(day) => details(&changed, Some(day)),
+            Days::All | Days::From(_) => details(&changed, None),
+        }?;
+        Ok((ended, changed, found))
     })
     .await?
     .map_err(refusal)?;
-    let tag = store.put(place, id, Some(expected), &source).await?;
+    let global = |id| format!("stube:calendar:event:{id}");
+    let (id, tag, ended) = if let Some(ended) = ended {
+        let old = store.put(place, id, Some(expected), &ended).await?;
+        let ended = CalendarEndedEvent {
+            id: global(id),
+            etag: format!("\"{old}\""),
+        };
+        let tag = store.put(place, new, None, &source).await?;
+        (new, tag, Some(ended))
+    } else {
+        let tag = store.put(place, id, Some(expected), &source).await?;
+        (id, tag, None)
+    };
     Ok(CalendarSavedEvent {
-        id: format!("stube:calendar:event:{id}"),
+        id: global(id),
         etag: format!("\"{tag}\""),
         event: CalendarEventFields::of(place.global(), &found.fields, &found.reminders),
+        ended,
     })
 }
 
-/// Deletes an event, or one of its days. Returns the revision of what is left.
+/// Deletes an event or some of its days. Returns the revision of what is left.
 async fn delete_event(
     store: &mut Store,
     (id, expected): (Uuid, Uuid),
-    day: Option<String>,
+    days: Days,
 ) -> Result<Option<String>, Problem> {
-    if let Some(day) = day {
+    if !matches!(days, Days::All) {
         let (place, source) = seen(store, id, expected).await?;
-        let left = work(move || delete_day(&source, &day, Timestamp::now()))
-            .await?
-            .map_err(|refused| store.refusal(refusal(refused)))?;
+        let left = work(move || match days {
+            Days::All => Ok(None),
+            Days::Only(day) => delete_day(&source, &day, Timestamp::now()),
+            Days::From(day) => delete_following(&source, &day, Timestamp::now()),
+        })
+        .await?
+        .map_err(|refused| store.refusal(refusal(refused)))?;
         if let Some(left) = left {
             let tag = store.put(place, id, Some(expected), &left).await?;
             return Ok(Some(format!("\"{tag}\"")));
@@ -202,6 +291,7 @@ async fn add(
         id: format!("stube:calendar:event:{id}"),
         etag: format!("\"{tag}\""),
         event: CalendarEventFields::of(place.global(), &fields, &reminders),
+        ended: None,
     })
 }
 
@@ -262,27 +352,28 @@ async fn export(
     Path(id): Path<Uuid>,
     query: Result<Query<OneDay>, QueryRejection>,
 ) -> Result<Json<CalendarEvent>, Problem> {
-    let day = one_day(&ctx, &p, false, query).await?;
-    read(&ctx, &p, id, day).await.map(Json)
+    let days = queried(&ctx, &p, false, query).await?;
+    read(&ctx, &p, id, days).await.map(Json)
 }
 
-/// The day in a query. Access comes before a problem with it.
-async fn one_day(
+/// The days in a query. Access comes before a problem with them.
+async fn queried(
     ctx: &ModuleCtx,
     principal: &Principal,
     write: bool,
     query: Result<Query<OneDay>, QueryRejection>,
-) -> Result<Option<String>, Problem> {
-    match query {
-        Ok(Query(query)) => Ok(query.recurrence_id),
-        Err(error) => {
-            Store::open(ctx, principal, write).await?;
-            Err(Problem::validation([FieldError::new(
-                "",
-                error.to_string(),
-            )]))
-        }
+) -> Result<Days, Problem> {
+    let days = match query {
+        Ok(Query(query)) => Days::named(query.recurrence_id, query.and_following),
+        Err(error) => Err(Problem::validation([FieldError::new(
+            "",
+            error.to_string(),
+        )])),
+    };
+    if days.is_err() {
+        Store::open(ctx, principal, write).await?;
     }
+    days
 }
 
 /// Whether an earlier answer may be given again: who has lost the calendar since gets the
@@ -311,7 +402,12 @@ async fn patch_event(
         let expected = revision(if_match(&headers)?.ok_or_else(invalid)?)?;
         let wanted = input(serde_json::from_slice(&body))?;
         let saved = update(&mut store, (id, expected), wanted).await?;
-        let response = revision_answer(200, &saved.etag, &saved)?;
+        // The header is about the event in the path.
+        let etag = saved
+            .ended
+            .as_ref()
+            .map_or(&saved.etag, |ended| &ended.etag);
+        let response = revision_answer(200, etag, &saved)?;
         if let Some(Extension(ticket)) = completion {
             ticket.complete(store.tx.conn(), &response).await?;
         }
@@ -330,13 +426,13 @@ async fn remove(
     completion: Option<Extension<IdempotencyCompletion>>,
     replay: Option<Extension<StoredResponse>>,
 ) -> Result<Response, Problem> {
-    let day = one_day(&ctx, &p, true, query).await?;
+    let days = queried(&ctx, &p, true, query).await?;
     let mut store = Store::open(&ctx, &p, true).await?;
     let stored = if let Some(Extension(stored)) = replay {
         stored
     } else {
         let expected = revision(if_match(&headers)?.ok_or_else(invalid)?)?;
-        let left = delete_event(&mut store, (id, expected), day).await?;
+        let left = delete_event(&mut store, (id, expected), days).await?;
         let response = StoredResponse {
             status: 204,
             headers: left.map(|etag| ("etag".into(), etag)).into_iter().collect(),
@@ -358,8 +454,9 @@ pub(super) async fn call_read(
 ) -> Result<Value, Problem> {
     // Access comes before a problem with the question.
     Store::open(ctx, principal, false).await?;
-    let day = args["recurrence_id"].as_str().map(str::to_owned);
-    Ok(json!(read(ctx, principal, named(args)?, day).await?))
+    Ok(json!(
+        read(ctx, principal, named(args)?, Days::of(args)?).await?
+    ))
 }
 
 pub(crate) fn if_match_argument(args: &Value) -> Result<Uuid, Problem> {
@@ -404,8 +501,7 @@ pub(super) async fn call_delete(
         value.clone()
     } else {
         let target = (named(args)?, if_match_argument(args)?);
-        let day = args["recurrence_id"].as_str().map(str::to_owned);
-        let left = delete_event(&mut store, target, day).await?;
+        let left = delete_event(&mut store, target, Days::of(args)?).await?;
         let mut value = json!({"deleted": true});
         if let Some(etag) = left {
             value["etag"] = etag.into();
@@ -425,6 +521,16 @@ fn one_day_parameter() -> Parameter {
     let mut day = parameter("recurrence_id", ParameterIn::Query, Required::False);
     day.description = Some(ONE_DAY.into());
     day
+}
+
+const FOLLOWING: &str =
+    "The day in recurrence_id and all following ones. On the first day, the whole event";
+
+fn following_parameter() -> Parameter {
+    let mut following = parameter("and_following", ParameterIn::Query, Required::False);
+    following.description = Some(FOLLOWING.into());
+    following.schema = Some(bool::schema());
+    following
 }
 
 pub(crate) fn if_match_parameter() -> Parameter {
@@ -456,23 +562,27 @@ pub(super) fn routes() -> [RouteSpec; 4] {
         false,
     )
     .parameter(event_id())
-    .parameter(one_day_parameter());
+    .parameter(one_day_parameter())
+    .parameter(following_parameter());
     let changed = operation(
         "updateCalendarEvent",
         "CalendarSavedEvent",
-        "The event, or the day, after the change. The quoted ETag identifies this revision",
+        "The event, or the day, after the change. The quoted ETag identifies this revision. With and_following it is that of the event in the path, and the answer has both",
         true,
     )
-    .description(Some("Changes the named fields of an event or of one of its days. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true"))
+    .description(Some("Changes the named fields of an event, of one of its days, or of a day and all following ones, which then become an event of their own. Everything else that a calendar app stored stays as it is. A new start or repeat that would lose days that were changed one by one answers 409 until discard_changed_days is true"))
     .parameter(event_id())
     .parameter(if_match_parameter())
     .request_body(Some(json_body("CalendarEventChange")));
     let deleted = OperationBuilder::new()
         .operation_id(Some("deleteCalendarEvent"))
         .tag("calendar")
-        .description(Some("Deletes the event with all its days, or one of them"))
+        .description(Some(
+            "Deletes the event with all its days, one of them, or one and all following ones",
+        ))
         .parameter(event_id())
         .parameter(one_day_parameter())
+        .parameter(following_parameter())
         .parameter(if_match_parameter())
         .response(
             "204",
@@ -504,6 +614,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     let schemas = schemas();
     let id = json!({"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"});
     let day = json!({"type":"string","description":ONE_DAY});
+    let following = json!({"type":"boolean","description":FOLLOWING});
     let if_match = json!({"type":"string","description":"The current quoted etag, from calendar_get_event or calendar_list_occurrences"});
     let mut change_schemas = schemas.clone();
     change_schemas.push(("CalendarEventChange", CalendarEventChange::schema()));
@@ -528,9 +639,9 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "get_event",
             "Read a calendar event",
-            "Read an event or one of its days: title, start, end, repeat, place, notes and reminders, its current quoted etag, and the whole event as iCalendar text.",
+            "Read an event or one of its days, or the event as it goes on from a day with and_following: title, start, end, repeat, place, notes and reminders, its current quoted etag, and the whole event as iCalendar text.",
         )
-        .input_schema(json!({"type":"object","properties":{"id":id,"recurrence_id":day},"required":["id"],"additionalProperties":false}))
+        .input_schema(json!({"type":"object","properties":{"id":id,"recurrence_id":day,"and_following":following},"required":["id"],"additionalProperties":false}))
         .output_schema(inline("CalendarEvent", &read_schemas()))
         .output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(true, false, true, false))
@@ -539,7 +650,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "update_event",
             "Change a calendar event",
-            "Change the named fields of an event, or of one day when recurrence_id is given, for everyone who can see it and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true. The list of reminders replaces the old one: send the id of each that stays. The person is asked first when a new or moved one rings for others.",
+            "Change the named fields of an event, or of one day when recurrence_id is given, or of that day and all following ones with and_following, for everyone who can see it and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true. The list of reminders replaces the old one: send the id of each that stays. The person is asked first when a new or moved one rings for others. With and_following, the event ends before that day and the answer names a new event for the rest; its reminders count as new.",
         )
         .input_schema(change)
         .output_schema(inline("CalendarSavedEvent", &schemas))
@@ -552,9 +663,9 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
         ToolSpec::builder(
             "delete_event",
             "Delete a calendar event",
-            "Delete an event with all its days, or one day when recurrence_id is given, for everyone who can see it, also on their phones. This cannot be undone. The etag in the answer is the new revision when other days are left.",
+            "Delete an event with all its days, or one day when recurrence_id is given, or that day and all following ones with and_following, for everyone who can see it, also on their phones. This cannot be undone. The etag in the answer is the new revision when other days are left.",
         )
-        .input_schema(json!({"type":"object","properties":{"id":id,"if_match":if_match,"recurrence_id":day},"required":["id","if_match"],"additionalProperties":false}))
+        .input_schema(json!({"type":"object","properties":{"id":id,"if_match":if_match,"recurrence_id":day,"and_following":following},"required":["id","if_match"],"additionalProperties":false}))
         .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"},"etag":{"type":"string"}},"required":["deleted"]}))
         .output_trust(OutputTrust::Trusted)
         .annotations(ToolAnnotations::new(false, true, true, false))
