@@ -211,6 +211,8 @@ pub struct ShareRole {
     pub relation: String,
     /// The permission the role grants, e.g. `view`.
     pub implies: String,
+    /// Only a share link may hold the role: no account, group or household.
+    pub link_only: bool,
 }
 
 /// An object type a module declares, as plain data (design D2). Its local name is
@@ -353,7 +355,24 @@ impl AuthzTypeDef {
         self.share_roles.push(ShareRole {
             relation: relation.into(),
             implies: implies.into(),
+            link_only: false,
         });
+        self
+    }
+
+    /// Adds a share role that only a share link may hold. Its relation must accept links
+    /// and nothing else, so that no share, role change or tuple write gives it to a person,
+    /// a group or a household.
+    #[must_use]
+    pub fn link_share_role(
+        mut self,
+        relation: impl Into<String>,
+        implies: impl Into<String>,
+    ) -> Self {
+        self = self.share_role(relation, implies);
+        if let Some(role) = self.share_roles.last_mut() {
+            role.link_only = true;
+        }
         self
     }
 

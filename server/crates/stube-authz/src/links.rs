@@ -1367,7 +1367,8 @@ mod tests {
     };
     use crate::engine::Engine;
     use crate::http::{Api, ApiHandle};
-    use crate::shares::ShareObjects;
+    use crate::shares::tests::{account, if_match, request as share_request};
+    use crate::shares::{Audience, ShareObjects, ShareUpdate};
     use crate::test_support::{Fixture, context, test_schema};
     use stube_sdk::{IssuedToken, LinkLookup, LinkTokenIssuer};
 
@@ -2420,6 +2421,74 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(unknown.type_uri(), CoreProblem::NotFound.type_uri());
+    }
+
+    /// A role only links may hold reaches no person, group or household by any path.
+    #[tokio::test]
+    async fn link_only_role_is_held_by_links_alone() {
+        let fx = Fixture::new().await;
+        let h = fx.household("H").await;
+        let print = ObjectRef::new("files/print", Uuid::now_v7());
+        let owner = owner(&fx, h, &print).await;
+        let member = fx.member(h, "member").await;
+        let guest = fx.member(h, "guest").await;
+        let api = handle(catalog(&[&print]));
+        let api = api.get().unwrap();
+        let ctx = context(&fx, &[]);
+        let household = ObjectRef::new("core/household", h.uuid()).to_string();
+
+        for (subject, audience) in [
+            (account(&member), None),
+            (account(&guest), None),
+            (household, Some(Audience::Members)),
+        ] {
+            let mut request = share_request(&print, &subject, "peeker");
+            request.audience = audience;
+            let refused = crate::shares::create(&ctx, api, &owner, &request)
+                .await
+                .unwrap_err();
+            assert_eq!(refused.type_uri(), CoreProblem::Validation.type_uri());
+            assert!(
+                format!("{refused:?}").contains("/role"),
+                "{subject}: {refused:?}"
+            );
+        }
+        let group = SubjectRef::new("core/group", Uuid::now_v7()).with_relation("member");
+        for subject in [
+            SubjectRef::new("core/account", member.account_id().unwrap().uuid()),
+            group,
+        ] {
+            let mut tx = fx.tx(h).await;
+            let tuple = TupleWrite::permanent(TupleKey::new(print.clone(), "peeker", subject));
+            let written = crate::write::write(&mut tx, &test_schema(), &owner, &[tuple], &[]).await;
+            assert!(written.is_err(), "the tuple itself is refused");
+        }
+
+        let normal = share_request(&print, &account(&member), "viewer");
+        let share = crate::shares::create(&ctx, api, &owner, &normal)
+            .await
+            .unwrap();
+        let change = ShareUpdate {
+            role: Some("peeker".to_owned()),
+            ..ShareUpdate::default()
+        };
+        let refused = crate::shares::update(
+            &ctx,
+            api,
+            &owner,
+            &share.id,
+            &if_match(&share.etag).await,
+            &change,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.type_uri(), CoreProblem::Validation.type_uri());
+
+        for role in ["peeker", "viewer"] {
+            create(&ctx, api, &owner, &link_request(&print, role))
+                .await
+                .unwrap();
+        }
     }
 
     #[tokio::test]

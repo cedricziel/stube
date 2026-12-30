@@ -32,7 +32,7 @@ interface authz-types {
   record relation-def { name: string, allowed: list<subject-type> }
   variant term { ref(string), arrow(tuple<string, string>), household(string) }
   record permission-def { name: string, union: list<term> }
-  record share-role { relation: string, implies: string }
+  record share-role { relation: string, implies: string, link-only: bool }
   record authz-type-def {
     name: string,
     relations: list<relation-def>,
