@@ -6,7 +6,9 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'modules_index.dart' show ModuleBrowserLauncher;
-import 'step_up_message.dart';
+import 'texts/devices_texts.dart';
+import 'texts/hub_texts.dart';
+import 'texts/problem_words.dart';
 
 bool get _android => defaultTargetPlatform == TargetPlatform.android;
 
@@ -15,10 +17,6 @@ bool get canSetUpThisDevice =>
     _android ||
     defaultTargetPlatform == TargetPlatform.iOS ||
     defaultTargetPlatform == TargetPlatform.macOS;
-
-/// A module named by its [id], as on the web: `music` is Music.
-String moduleLabel(String id) =>
-    '${id.substring(0, 1).toUpperCase()}${id.substring(1)}';
 
 /// Names this device, makes its setup link and opens that in the browser. Pops with true then.
 class DeviceSetupPage extends StatefulWidget {
@@ -50,6 +48,8 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   bool _busy = false;
   bool _signingIn = false;
   String? _failure;
+
+  DevicesTexts get _says => HubTexts.of(context).devices;
 
   @override
   void initState() {
@@ -83,9 +83,11 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     try {
       setup = await widget.client.readDeviceSetup();
     } on StubeProblem catch (problem) {
-      failure = problem.detail ?? problem.title;
+      if (!mounted) return;
+      failure = problemWords(context, problem);
     } on Object {
-      failure = 'Could not load what this device can use.';
+      if (!mounted) return;
+      failure = _says.setUpNotLoaded;
     }
     if (!mounted) return;
     setState(() {
@@ -138,19 +140,22 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
       }
       if (!mounted) return;
       if (!widget.client.isCurrent()) {
-        failure = stepUpMessage(StepUpProblem.abandoned, household: '');
+        failure = _says.stepUp(StepUpProblem.abandoned);
       } else if (await widget.openInBrowser(url)) {
         if (mounted) Navigator.of(context).pop(true);
         return;
       } else {
-        failure = 'Could not open the browser. Try again.';
+        failure = _says.browserNotOpened;
       }
     } on StepUpStopped catch (stop) {
-      failure = stepUpMessage(stop.problem, household: 'this household');
+      if (!mounted) return;
+      failure = _says.stepUp(stop.problem);
     } on StubeProblem catch (problem) {
-      failure = problem.detail ?? problem.title;
+      if (!mounted) return;
+      failure = problemWords(context, problem);
     } on Object {
-      failure = 'The setup could not start. Try again.';
+      if (!mounted) return;
+      failure = _says.setUpNotStarted;
     }
     if (!mounted) return;
     setState(() {
@@ -164,31 +169,19 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
     final name = _name.text.trim();
     final connected = setup.connected(name, _chosen);
     return [
-      Text(
-        _android
-            ? 'Android needs an extra app for this. Install the app DAVx5 '
-                  'first. The setup continues in your browser, and the page '
-                  'there opens DAVx5 with everything filled in.'
-            : 'The setup continues in your default browser, which must be '
-                  'Safari. The page there gives you a file for this device and '
-                  'shows how to install it.',
-      ),
-      const Text(
-        'If you added Calendar or Contacts to this device by hand before, '
-        'remove those accounts from it first. Otherwise you see everything '
-        'twice.',
-      ),
+      Text(_says.setUpHow(android: _android)),
+      Text(_says.removeOld),
       TextField(
         controller: _name,
         enabled: !_busy,
-        decoration: const InputDecoration(labelText: 'Device name'),
+        decoration: InputDecoration(labelText: _says.deviceName),
         onChanged: (_) => setState(() {}),
       ),
       for (final app in setup.apps)
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
           controlAffinity: ListTileControlAffinity.leading,
-          title: Text(moduleLabel(app)),
+          title: Text(_says.app(app)),
           value: _chosen.contains(app),
           onChanged: _busy
               ? null
@@ -199,21 +192,10 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
       if (connected.ends.isNotEmpty)
         Semantics(
           liveRegion: true,
-          child: Text(
-            '${connected.ends.first.name} is already connected. This setup '
-            'replaces that connection once the device uses it. For another '
-            'device, enter another name.',
-          ),
+          child: Text(_says.replaces(connected.ends.first.name)),
         ),
       if (connected.stays)
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            'A connection called $name opens an app that you did not choose '
-            'here, so it stays. You can disconnect it in the list of '
-            'connected phones.',
-          ),
-        ),
+        Semantics(liveRegion: true, child: Text(_says.keeps(name))),
     ];
   }
 
@@ -223,14 +205,14 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
         if (_failure != null)
           FilledButton(
             onPressed: () => unawaited(_load()),
-            child: const Text('Try again'),
+            child: Text(_says.tryAgain),
           ),
       ];
     }
     if (_busy) {
       return [
         StubeLoading(
-          label: _signingIn ? 'Waiting for your sign-in' : 'Opening the setup',
+          label: _signingIn ? _says.waitingForSignIn : _says.openingSetUp,
         ),
       ];
     }
@@ -241,9 +223,7 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
             ? null
             : () => unawaited(_continue(setup)),
         child: Text(
-          setup.connected(name, _chosen).ends.isEmpty
-              ? 'Continue'
-              : 'Replace and continue',
+          _says.goOn(replaces: setup.connected(name, _chosen).ends.isNotEmpty),
         ),
       ),
     ];
@@ -253,9 +233,9 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
   Widget build(BuildContext context) {
     final setup = _setup;
     return Scaffold(
-      appBar: AppBar(title: const Text('Set up this device')),
+      appBar: AppBar(title: Text(_says.setUpTitle)),
       body: setup == null && _failure == null
-          ? const StubeLoading(label: 'Loading')
+          ? StubeLoading(label: _says.loading)
           : StubeActionPage(
               body: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

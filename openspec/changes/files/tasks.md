@@ -368,3 +368,14 @@ Photos needs it to catch up after it was off (photos SA-12); Music keeps rows of
 
 - [x] 45.1 Add `Content::presence` and `ContentSource::presence` (D15, module contract 1.45) and answer them for `files/file` from the rows; prove with `stube-blobs` `tests/content.rs::presence_answers_the_job_of_a_subscribing_module_only`, `presence_is_unknown_while_the_owner_is_off_or_the_type_has_no_source`, `presence_passes_an_error_of_the_source_on` and `stube-files` `tests/mount_loss.rs::only_a_file_without_a_row_is_gone`.
 - [x] 45.2 Share the steps of catching up as `stube_sdk::catch_up` (module contract 1.46) for Photos and Music; prove with the unchanged outcomes of `stube-photos` `catch_up::tests`.
+
+## 46. Mounted files in Photos and Music
+
+Requires: files group 24 ("External mounts: safe opener").
+
+Design D29, issue #2824.
+
+- [x] 46.1 Tell a content source who reads (D15, module contract 1.48); prove with `stube-blobs` `tests/content.rs::a_source_learns_who_reads`
+- [ ] 46.2 Serve mounted files through `files/file`: to accounts, to background readers with one turn per disk and only for modules that are ready, and to no link; add the switch per mount to the Mounts page, REST and MCP. Prove with `photos_style_job_reads_external_file_via_ctx_content`, `a_link_and_an_unknown_reader_get_no_mounted_original`, `a_person_reads_while_a_job_holds_its_turn`, `a_mount_switched_off_opens_no_further_file` and a denied test for a member without access and for an admin of another household
+- [ ] 46.3 Read mounted photos and films in Photos from the list in its rows, in bounded runs behind uploads, with progress for admins. Prove with `an_upload_gets_its_preview_while_mounted_files_wait`, `a_disk_that_was_away_leaves_no_photo_failed`, `photos_that_failed_before_are_read`, `a_film_waits_for_scratch_space`, `a_run_ends_after_its_share_and_queues_itself`, `a_detached_folder_leaves_no_photo_and_no_preview`, `a_member_whose_access_ended_sees_no_mounted_photo`, `an_album_link_shows_the_preview_and_not_the_original` and `a_files_link_shows_no_preview_of_a_mounted_photo`; measure one file at a time
+- [ ] 46.4 Read mounted songs in Music in the same way. Prove with `an_uploaded_song_is_indexed_while_mounted_songs_wait`, `a_disk_that_was_away_leaves_no_song_failed`, `songs_that_failed_before_are_read` and `a_detached_folder_leaves_no_song`

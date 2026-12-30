@@ -13,6 +13,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/german_screen.dart';
 import 'support/home.dart';
 import 'support/household_server.dart';
 
@@ -436,6 +437,45 @@ void main() {
     await tester.ensureVisible(tile);
     await tester.tap(tile);
     await tester.pumpAndSettle();
+  }
+
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('the_sign_ins_are_in_${language.name}', (tester) async {
+      void check() =>
+          expectGerman(tester, formal: language == StubeLanguage.germanFormal);
+      Future<void> tap(String label) async {
+        final button = find.text(label);
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+      }
+
+      await open(tester, textScale: scale, language: language);
+      await chooseSettings(tester);
+      await settle(
+        tester,
+        done: () => find.text('Haushalt').evaluate().isNotEmpty,
+      );
+      await tester.pumpAndSettle();
+      await tap('Sitzungen und Geräte');
+      expect(find.textContaining('Dieses Gerät'), findsOneWidget);
+      check();
+      await tap('Abmelden');
+      expect(find.textContaining('Stube web abmelden,'), findsOneWidget);
+      check();
+      await tap('Jetzt abmelden');
+      expect(server.sessionDeletes, 1);
+      check();
+      for (final status in [403, 500]) {
+        server.listSessionsStatus = status;
+        await tap('Neu laden');
+        expect(find.byType(StubeMessageBlock), findsOneWidget);
+        check();
+      }
+    });
   }
 
   testWidgets('review_and_end_another_session', (tester) async {
