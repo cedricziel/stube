@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_api/stube_api.dart';
 
 import '../stube_icon.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
 /// A server problem as a screen state: its title, its detail, an icon and the actions that fit
@@ -11,10 +12,13 @@ import '../theme/tokens.dart';
 ///
 /// A forbidden or missing object offers no retry — the answer would not change. A rate-limited
 /// problem offers one only when its `Retry-After` has passed, counted down on the button.
+///
+/// Its words are in the language of the screen around it, like every shared part.
 class StubeProblemView extends StatefulWidget {
   /// Creates the view; [onRetry] is offered for the problem types that can succeed later.
   const StubeProblemView({
     required this.problem,
+    this.unanswered,
     this.onRetry,
     this.now = DateTime.now,
     super.key,
@@ -22,6 +26,10 @@ class StubeProblemView extends StatefulWidget {
 
   /// The problem the server answered.
   final StubeProblem problem;
+
+  /// What the screen could not do, said when no server answered and the app made the problem
+  /// itself (`unavailable`). Without it, the problem's own title is shown.
+  final String? unanswered;
 
   /// Runs the request again; without it no retry is offered.
   final VoidCallback? onRetry;
@@ -90,6 +98,17 @@ class _StubeProblemViewState extends State<StubeProblemView> {
     final scheme = Theme.of(context).colorScheme;
     final style = Theme.of(context).textTheme;
     final problem = widget.problem;
+    final says = StubeTexts.ofScreen(context);
+    final unanswered = problem.type == 'urn:stube:problem:unavailable'
+        ? widget.unanswered
+        : null;
+    final (:title, :detail) = unanswered == null
+        ? says.problem(
+            problem.type,
+            title: problem.title,
+            detail: problem.detail,
+          )
+        : (title: unanswered, detail: null);
     final trace = problem.extensions['trace_id'];
     final canRetry = _canRetry(problem.type) && widget.onRetry != null;
     return Padding(
@@ -104,15 +123,11 @@ class _StubeProblemViewState extends State<StubeProblemView> {
             color: scheme.onSurfaceVariant,
           ),
           SizedBox(height: tokens?.space3 ?? 0),
-          Text(
-            problem.title,
-            style: style.titleMedium,
-            textAlign: TextAlign.center,
-          ),
-          if (problem.detail != null) ...<Widget>[
+          Text(title, style: style.titleMedium, textAlign: TextAlign.center),
+          if (detail != null) ...<Widget>[
             SizedBox(height: tokens?.space2 ?? 0),
             Text(
-              problem.detail!,
+              detail,
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
@@ -120,7 +135,7 @@ class _StubeProblemViewState extends State<StubeProblemView> {
           if (trace != null) ...<Widget>[
             SizedBox(height: tokens?.space2 ?? 0),
             SelectableText(
-              'Trace ID: $trace',
+              says.traceId('$trace'),
               style: style.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               textAlign: TextAlign.center,
             ),
@@ -131,8 +146,8 @@ class _StubeProblemViewState extends State<StubeProblemView> {
               onPressed: _wait == Duration.zero ? widget.onRetry : null,
               child: Text(
                 _wait == Duration.zero
-                    ? 'Retry'
-                    : 'Retry in ${_wait.inSeconds.toString()} s',
+                    ? says.retry
+                    : says.retryIn(_wait.inSeconds),
               ),
             ),
           ],

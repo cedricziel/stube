@@ -118,4 +118,17 @@ abstract class StubeTexts {
   String get allApps;
   String countNew(int count);
   String moreThanNew(int count);
+
+  // A request that failed.
+  String get retry;
+  String retryIn(int seconds);
+  String traceId(String id);
+
+  /// What a server's problem says: by its [type] where this language knows it, else in the
+  /// server's own words, [title] and [detail], which are English (design D7).
+  ({String title, String? detail}) problem(
+    String type, {
+    required String title,
+    String? detail,
+  });
 }

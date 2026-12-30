@@ -216,12 +216,11 @@ class GermanHubTexts extends HubTexts {
   @override
   String switchingTo(String household) => 'Wechsel zu $household …';
   @override
-  String notifications(int unread) => unread < 1
-      ? 'Benachrichtigungen'
-      : 'Benachrichtigungen, $unread ungelesen';
+  String notifications(int unread) =>
+      unread < 1 ? 'Mitteilungen' : 'Mitteilungen, $unread ungelesen';
   @override
   String notificationsOver(int count) =>
-      'Benachrichtigungen, mehr als $count ungelesen';
+      'Mitteilungen, mehr als $count ungelesen';
   @override
   String greeting(int hour, String name) => _named(switch (hour) {
     < 12 => 'Guten Morgen',
@@ -368,6 +367,89 @@ class GermanHubTexts extends HubTexts {
       'Die vorige Seite ist noch nicht geschlossen. Deshalb wurde nichts geladen.';
   @override
   String get noWebView => 'Hub konnte keine Webseite anzeigen.';
+
+  @override
+  String get notificationSettings => 'Einstellungen für Mitteilungen';
+  @override
+  String get loadingNotifications => 'Mitteilungen werden geladen';
+  @override
+  String get notificationsNotLoaded =>
+      'Die Mitteilungen konnten nicht geladen werden';
+  @override
+  String get moreNotificationsNotLoaded =>
+      'Weitere Mitteilungen konnten nicht geladen werden.';
+  @override
+  String get notificationsNotRefreshed =>
+      'Die Liste konnte nicht aktualisiert werden und ist vielleicht veraltet.';
+  @override
+  String get markAllRead => 'Alle als gelesen markieren';
+  @override
+  String get notMarkedRead =>
+      'Die Mitteilungen konnten nicht als gelesen markiert werden.';
+  @override
+  String get noNotifications => 'Keine Mitteilungen';
+  @override
+  String get showMore => 'Mehr anzeigen';
+  @override
+  String fromPerson(String name) => 'Von $name';
+  @override
+  String get fromFormerMember => 'Von einem früheren Mitglied';
+  @override
+  String get unread => 'Ungelesen';
+  @override
+  String dismiss(String notice) => 'Entfernen: $notice';
+  @override
+  String get notDismissed => 'Die Mitteilung konnte nicht entfernt werden.';
+  @override
+  String get noLongerAvailable => 'Das ist nicht mehr verfügbar';
+  @override
+  String get notOpened =>
+      'Das konnte nicht geöffnet werden. Versuche es noch einmal.';
+  @override
+  String get loadingNotificationSettings =>
+      'Einstellungen für Mitteilungen werden geladen';
+  @override
+  String get notificationSettingsNotLoaded =>
+      'Die Einstellungen für Mitteilungen konnten nicht geladen werden';
+  @override
+  String get settingNotChanged =>
+      'Die Einstellung konnte nicht geändert werden.';
+  @override
+  String get nothingToSwitch => 'Noch nichts zum Einstellen';
+  @override
+  String get notifyAbout => 'Worüber möchtest du informiert werden?';
+  @override
+  String get searchWords => 'Suchbegriffe';
+  @override
+  String get startSearch => 'Suchen';
+  @override
+  String get notSearched => 'Der Haushalt konnte nicht durchsucht werden';
+  @override
+  String get resultNotOpened => 'Das Ergebnis konnte nicht geöffnet werden.';
+  @override
+  String get someResultsElsewhere =>
+      'Einige Ergebnisse lassen sich nicht in Hub öffnen.';
+  @override
+  String get nextResults => 'Weitere Ergebnisse';
+  @override
+  String get noMatches => 'Keine Treffer';
+  @override
+  String get note => 'Notiz';
+  @override
+  String get taskList => 'Liste';
+  @override
+  String get album => 'Album';
+  @override
+  String get track => 'Titel';
+  @override
+  String get artist => 'Interpret';
+  @override
+  String get appsNotLoaded => 'Deine Apps konnten nicht geladen werden';
+  @override
+  String get appsNotRefreshed =>
+      'Deine Apps konnten nicht aktualisiert werden.';
+  @override
+  String get openOfflineFolder => 'Offline-Ordner öffnen';
 }
 
 /// Hub in German with "Sie": only the texts that differ.
@@ -482,6 +564,16 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String noAccessMeaning(String app) =>
       'Sie haben in diesem Haushalt keinen Zugriff auf $app. Bitten Sie einen Admin des Haushalts darum.';
+
+  @override
+  String get notOpened =>
+      'Das konnte nicht geöffnet werden. Versuchen Sie es noch einmal.';
+  @override
+  String get notifyAbout => 'Worüber möchten Sie informiert werden?';
+  @override
+  String get appsNotLoaded => 'Ihre Apps konnten nicht geladen werden';
+  @override
+  String get appsNotRefreshed => 'Ihre Apps konnten nicht aktualisiert werden.';
 }
 
 String _named(String greeting, String name) =>

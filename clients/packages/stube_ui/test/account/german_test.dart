@@ -89,7 +89,7 @@ void main() {
 
   test('sie_never_says_du', () {
     final du = RegExp(
-      r'(?<!\p{L})(du|dich|dir|dein\p{L}*|euer\p{L}*|eur\p{L}+|bist|hast|kannst|gib|füge|komm|melde|prüfe|kehre|versuche|verwende|finde|frage)(?!\p{L})',
+      r'(?<!\p{L})(du|dich|dir|dein\p{L}*|euer\p{L}*|eur\p{L}+|bist|hast|kannst|gib|füge|komm|melde|prüfe|kehre|versuche|verwende|finde|frage|warte)(?!\p{L})',
       unicode: true,
       caseSensitive: false,
     );
@@ -109,8 +109,9 @@ void main() {
       expect(du.allMatches(formal).map((m) => m[0]), isEmpty, reason: path);
       // A text that says "du" has another one with "Sie".
       for (final text in own.first.split('@override').skip(1)) {
-        final name = RegExp(r'(?:get (\w+)|String (\w+)\()').firstMatch(text)!;
-        final member = name[1] ?? name[2]!;
+        final name = RegExp(r'(?:get|String|\)) (\w+)(?:\(| =>)')
+            .firstMatch(text)!;
+        final member = name[1]!;
         if (du.hasMatch(text.split(RegExp('=>|{')).skip(1).join())) {
           expect(formal, contains(' $member'), reason: '$path: $member');
         }
