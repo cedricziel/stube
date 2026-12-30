@@ -59,6 +59,7 @@ export function occurrence(
     end: all_day ? end : local(end),
     all_day,
     repeats: false,
+    first: false,
     changed: false,
     recurrence_id: null,
     too_often: false,

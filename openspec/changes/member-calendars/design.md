@@ -362,21 +362,23 @@ it, and Stube shows it on its first day only.
   event keeps its own as long as its start and repeat stay as they were. Otherwise the answer
   is the 409 `changed-days` of decision 9 with the number of those days alone.
 - **One event** remains when no day is left before the chosen one, as on the first day of the
-  series, and when the change changes nothing.
+  series, and when the change changes nothing. The list of days marks that day with `first`, so
+  that web and Hub do not offer the choice there.
 - **Refused with 400:** a series that another program changed from some day on, one with several
   rules, an exception rule or no rule, and a day that is not one of its rule. The answer says
   that this day or all days can still be changed. After each split `stube-ical` compares the days
   of both parts, two years around the day, with those of the series, and refuses when one is
   missing or there twice. So a rule that nobody thought of cannot lose a day.
 
-A change answers with the event that has the chosen day, and names the old series in `ended`.
+A change answers with the event that has the chosen day, and names the old series in `ended`
+with its new revision. The `ETag` header is that of the event in the path, so of the old one.
 Both are written in one transaction that locks the calendar first, as an import does, so of two
 people who change one series at once the second gets 412 and leaves no event behind.
 
 The two parts are not linked. There is no undo, as for every other change: a person deletes the
 new event and lets the old one go on, and changed days after the split are then lost. An
 assistant always asks first when the new event has a reminder and others have the calendar,
-because it is a new event that rings for them.
+because it is a new event that rings for them. Reminders of changed days that go along count.
 
 ### 10. Import in two requests, without a staging area
 

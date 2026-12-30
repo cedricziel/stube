@@ -112,6 +112,10 @@ pub enum Moment {
 
 /// One day on which an event happens.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent facts about one day"
+)]
 pub struct Occurrence {
     /// Where it stands between the others: its start in the zone of the question.
     pub at: Timestamp,
@@ -127,6 +131,8 @@ pub struct Occurrence {
     pub recurrence_id: Option<String>,
     /// Whether the event has more days than this one.
     pub repeats: bool,
+    /// Whether the series starts with this day, also when it was changed.
+    pub first: bool,
     /// Whether this day differs from its series.
     pub changed: bool,
     /// Set when the event repeats too often to list its days. This is then its first
@@ -151,10 +157,18 @@ fn expand(source: &str, window: &Window, budget: &Budget) -> Option<Vec<Occurren
     let own = match rewrite_own_zones(&mut calendar, window, &mut steps, budget) {
         Ok(own) => own,
         // Shown by the clocks of the question, because its own are not known.
-        Err(_) if steps.exceeded => return Days { window, own: None }.first_only(&calendar),
+        Err(_) if steps.exceeded => {
+            let days = Days {
+                window,
+                own: None,
+                first: None,
+            };
+            return days.first_only(&calendar);
+        }
         Err(_) => return None,
     };
-    let days = Days { window, own };
+    let first = first_start(&calendar, if own.is_some() { Tz::UTC } else { window.tz });
+    let days = Days { window, own, first };
     if guard::prepare(&mut calendar, window, &mut steps) {
         return days.first_only(&calendar);
     }
@@ -302,6 +316,8 @@ struct Days<'a> {
     window: &'a Window,
     /// The zone that the file defines for its series, when no name we know fits it.
     own: Option<Zone>,
+    /// When the series starts, as the library names its days.
+    first: Option<Timestamp>,
 }
 
 impl Days<'_> {
@@ -349,6 +365,10 @@ impl Days<'_> {
             place: text(ICalendarProperty::Location),
             recurrence_id,
             repeats: series.is_some(),
+            first: event
+                .recurrence_id
+                .as_ref()
+                .is_some_and(|original| Some(original.timestamp()) == self.first),
             changed: event.recurrence_id.is_some() && series != Some(event.comp_id),
             too_often: false,
         })
@@ -418,6 +438,19 @@ impl Days<'_> {
             Vec::new()
         })
     }
+}
+
+/// When the series starts. `floating` is for one without a zone.
+fn first_start(calendar: &ICalendar, floating: Tz) -> Option<Timestamp> {
+    let series = calendar.components.iter().find(|part| {
+        part.component_type == ICalendarComponentType::VEvent
+            && part.property(&ICalendarProperty::RecurrenceId).is_none()
+    })?;
+    let zone = series.property(&ICalendarProperty::Dtstart)?.tz_id();
+    let zones = calendar.build_tz_resolver().with_default(floating);
+    let (at, _) = start(series)?;
+    let at = at.to_date_time_with_tz(zones.resolve_or_default(zone))?;
+    Some(at.timestamp())
 }
 
 fn start(part: &ICalendarComponent) -> Option<(&PartialDateTime, bool)> {

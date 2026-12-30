@@ -153,6 +153,9 @@ struct CalendarOccurrence {
     all_day: bool,
     /// Whether the event has other days.
     repeats: bool,
+    /// Whether the series starts with this day. From there on, `and_following` is the whole
+    /// event.
+    first: bool,
     /// Whether this day differs from its series.
     changed: bool,
     /// Which day of the series this is. It stays the same when the day is moved.
@@ -239,6 +242,7 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> Day {
         end: window.show(day.end),
         all_day,
         repeats: day.repeats,
+        first: day.first,
         changed: day.changed,
         recurrence_id: day.recurrence_id,
         too_often: day.too_often,
