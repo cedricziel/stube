@@ -12,6 +12,7 @@
     ViewLink,
   } from "./submission.ts";
   import type { Grant } from "./share/redeem.ts";
+  import { browserLanguage, words } from "./share/words.ts";
   import { uploadWithProgress } from "./upload.ts";
   /** The most one file may hold, as the server takes it. */
   const LIMIT = 100 * 1048576;
@@ -70,18 +71,31 @@
     });
   let message = $state("");
 
-  const titles = {
-    checking: "Opening your link",
-    password: "Password needed",
-    ready: "Add files",
-    sending: "Add files",
-    sent: "Add files",
-    full: "Add files",
-    closed: "This link does not work",
-    reopen: "Open your link again",
-    failed: "Could not open the link",
-    busy: "Please wait",
-  } as const;
+  // Before the link is known the page follows the browser. What a request for files says
+  // once it is open is English only, and so is its frame.
+  const browser = browserLanguage();
+  const w = words(browser);
+  const uploading = $derived(
+    phase === "ready" ||
+      phase === "sending" ||
+      phase === "sent" ||
+      phase === "full",
+  );
+  $effect(() => {
+    document.documentElement.lang = uploading ? "en" : browser;
+  });
+  const title = $derived(
+    uploading
+      ? "Add files"
+      : {
+          checking: w.openingTitle,
+          password: w.passwordTitle,
+          closed: w.deadTitle,
+          reopen: w.reopenTitle,
+          failed: w.failedTitle,
+          busy: w.busyTitle,
+        }[phase as "checking"],
+  );
   const count = (files: number) =>
     files === 1 ? "1 file" : `${String(files)} files`;
 
@@ -117,7 +131,7 @@
       phase = "ready";
     } catch (error) {
       if (error instanceof PasswordRequired) {
-        message = password ? "That password is not right. Try again." : "";
+        message = password ? w.wrongPassword : "";
         phase = "password";
       } else if (error instanceof ViewLink && onview)
         onview(error.grant, password || undefined);
@@ -210,21 +224,15 @@
   <section aria-labelledby="heading">
     <header>
       <span class="mark"><Mark /></span>
-      <h1 id="heading">{titles[phase]}</h1>
+      <h1 id="heading">{title}</h1>
       {#if phase === "ready" || phase === "sending"}
         <p>You can add photos and files here.</p>
       {/if}
     </header>
     {#if phase === "closed"}
-      <p role="status">
-        Open it again from the message you got. If it still does not work, ask
-        the person who sent it for a new one.
-      </p>
+      <p role="status">{w.dead}</p>
     {:else if phase === "reopen"}
-      <p role="status">
-        To keep your link private, this page does not remember it. Open it again
-        from the message you got.
-      </p>
+      <p role="status">{w.reopen}</p>
     {:else if phase === "full"}
       <p role="status" tabindex="-1" use:land>
         There is no space left for this upload. Tell the person who sent you the
@@ -232,19 +240,21 @@
       </p>
       {#if sent > 0}<p>{count(sent)} arrived before that.</p>{/if}
     {:else if phase === "checking"}
-      <p role="status">Checking the link…</p>
+      <p role="status">{w.checking}</p>
     {:else if phase === "failed"}
-      <p role="alert">Check your connection, then try again.</p>
-      <Button variant="primary" onclick={() => void open()}>Try again</Button>
+      <p role="alert">{w.checkConnection}</p>
+      <Button variant="primary" onclick={() => void open()}>
+        {w.tryAgain}
+      </Button>
     {:else if phase === "busy"}
       <p role="alert">
-        Too many tries.
+        {w.tooMany}
         {#if wait === undefined}
-          Wait a few minutes, then try again.
+          {w.waitMinutes}
         {:else if wait > 0}
-          Try again in {wait === 1 ? "a minute" : `${String(wait)} minutes`}.
+          {w.tryIn(wait)}
         {:else}
-          You can try again now.
+          {w.tryNow}
         {/if}
       </p>
       <Button
@@ -252,13 +262,10 @@
         disabled={(wait ?? 0) > 0}
         onclick={() => void open()}
       >
-        Try again
+        {w.tryAgain}
       </Button>
     {:else if phase === "password"}
-      <p>
-        This link has a password. The person who sent it can tell you what it
-        is.
-      </p>
+      <p>{w.password}</p>
       <form
         onsubmit={(event) => {
           event.preventDefault();
@@ -267,10 +274,10 @@
       >
         <TextField
           type="password"
-          label="Password for this link"
+          label={w.passwordLabel}
           bind:value={password}
         />
-        <Button variant="primary" type="submit">Continue</Button>
+        <Button variant="primary" type="submit">{w.continue}</Button>
       </form>
     {:else if phase === "sent"}
       <p role="status" tabindex="-1" use:land>

@@ -612,7 +612,22 @@
     row?.closest("li")?.scrollIntoView({ block: "nearest" });
   }
 
+  /** The contact is where a birthday changes. The calendar stays as it is behind it. */
+  function openContact({ id, title }: Occurrence) {
+    notice = undefined;
+    ctx.openModule("contacts", `/contact/${id}`).catch((error: unknown) => {
+      // The host already told the person about its window limit.
+      if ((error as Error).name === "QuotaExceededError") return;
+      listing = undefined;
+      notice = `Could not open the contact “${title}”. Try again.`;
+    });
+  }
+
   function pick(event: Occurrence) {
+    if (event.birthday) {
+      openContact(event);
+      return;
+    }
     listing = undefined;
     // Too many days to name one, or only one there is.
     if (event.repeats && !event.too_often && event.recurrence_id)
@@ -621,6 +636,10 @@
   }
 
   async function open(row: Occurrence, days: Days) {
+    if (row.birthday) {
+      openContact(row);
+      return;
+    }
     choosing = undefined;
     listing = undefined;
     const opened = await look(row, days);
@@ -927,6 +946,7 @@
         },
         // Whoever has a list of calendars finds this there.
         ...(places?.length === 1 ? places : [])
+          .filter(({ birthdays }) => !birthdays)
           .map((place) => ({
             id: place.id,
             label: `Save ${place.name} as a file`,

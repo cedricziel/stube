@@ -247,6 +247,14 @@ impl Files {
             );
     }
 
+    /// Takes the content of a file away, as a mount that goes offline.
+    pub fn lose(&self, household: HouseholdId, file_id: uuid::Uuid) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((household, file_id), Stored::Offline);
+    }
+
     /// Adds a file whose mount is offline.
     #[must_use]
     pub fn offline(&self, household: HouseholdId) -> GlobalId {

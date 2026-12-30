@@ -78,6 +78,8 @@ struct Inner {
     /// What the last collection could free.
     reclaimable: crate::gc::Reclaimable,
     orphans: crate::orphans::State,
+    /// The id of the storage's marker, once the storage was recognized.
+    storage_id: OnceLock<uuid::Uuid>,
 }
 
 impl fmt::Debug for Inner {
@@ -158,6 +160,7 @@ impl BlobStore {
                 events: OnceLock::new(),
                 reclaimable: crate::gc::Reclaimable::default(),
                 orphans: crate::orphans::State::default(),
+                storage_id: OnceLock::new(),
             }),
         }
     }
@@ -200,6 +203,10 @@ impl BlobStore {
             .instance_tx()
             .await
             .map_err(|error| BlobError::Backend(error.to_string()))
+    }
+
+    pub(crate) fn storage_id(&self) -> &OnceLock<uuid::Uuid> {
+        &self.inner.storage_id
     }
 
     pub(crate) fn orphan_state(&self) -> &crate::orphans::State {
@@ -276,6 +283,7 @@ impl BlobStore {
         let scope = TxScope::for_job(commit.household, "core.blobs.commit");
         let hash = commit.staged.digests.blake3;
 
+        self.check_storage().await?;
         let mut tx = self.begin(&scope).await?;
         if matches!(self.decide(&mut tx, &commit).await?, Decision::Publish) {
             // Committing releases the advisory lock; the bytes go out without it.
@@ -352,7 +360,10 @@ impl BlobStore {
             }
             Some("present") => {
                 let key = object_key(household, &hash);
-                match self.inner.backend.store().head(&key).await {
+                let found = self.inner.backend.store().head(&key).await;
+                // The disk may have gone since the commit began.
+                self.check_storage().await?;
+                match found {
                     Ok(object) if object.size == staged.len => Ok(Decision::Deduplicated),
                     Ok(_) | Err(object_store::Error::NotFound { .. }) => {
                         set_pending(conn, household, &hash).await?;
@@ -409,6 +420,9 @@ impl BlobStore {
             }
             writer.finish().await.map_err(os)?;
         }
+        // Looked for after the marker: what went below an absent disk is hidden once the
+        // disk is back.
+        self.check_storage().await?;
         let stored = store.head(&key).await.map_err(os)?;
         if stored.size == staged.len {
             Ok(())

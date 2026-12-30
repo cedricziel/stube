@@ -165,7 +165,26 @@ volumes:
 
 ## Without an internet connection
 
-Only the first start needs the internet. For a server without it, start the worker once on another computer, copy the content of its volume `models` to the volume of the same name on your server, and then start the worker there. It checks the files and downloads nothing.
+Only the first start needs the internet. For a server without it, start the worker once on another computer and copy its models. The names below are those of the Compose files of this repository. With a file of your own, use the name that `docker volume ls` shows for `models`.
+
+1. On the other computer, pack the models into a file of about 680 MB, and the worker's image into a second one:
+
+   ```sh
+   docker run --rm --entrypoint tar -v stube_models:/models:ro \
+     ghcr.io/cedricziel/stube-ml:edge -C /models -cf - . > models.tar
+   docker save ghcr.io/cedricziel/stube-ml:edge > worker.tar
+   ```
+
+2. Bring `models.tar` and `worker.tar` to your server.
+3. On your server, load the image and unpack the models before you start the worker:
+
+   ```sh
+   docker load < worker.tar
+   docker run --rm -i --entrypoint tar -v stube_models:/models \
+     ghcr.io/cedricziel/stube-ml:edge -C /models -xf - < models.tar
+   ```
+
+4. Start the worker as above. It checks the files and downloads nothing.
 
 ## The first reading
 
@@ -189,4 +208,14 @@ Open **System → Search** and switch off **Find photos by what they show**. You
 
 You can stop the worker at any time. Search goes on with words. To delete what was read as well, switch the search off for each household first, as above.
 
-To remove the worker, take out what you added, start Stube again and delete the volume `models`.
+To remove the worker, take out what you added. Its containers stay until you remove them, and they keep the volume in use.
+
+With the Compose files of this repository:
+
+```sh
+docker compose --profile ml rm --stop --force ml ml-models
+docker compose up -d --wait
+docker volume rm stube_models
+```
+
+With a Compose file of your own, `docker compose up -d --remove-orphans` starts Stube again and removes the worker's containers. It removes every container of the same Compose project that is not in the file you start, so leave the option out if you run other services in that project from another file, and remove the containers of `ml`, `ml-models` and `ml-token` with `docker rm --force` instead. Then delete the volumes `models` and `ml_token`. Compose puts the name of your project before theirs; `docker volume ls` shows them.

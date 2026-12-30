@@ -366,6 +366,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     debugLabel: 'photos-library-month-heading',
     skipTraversal: true,
   );
+  final _chipsKey = GlobalKey();
   final _regionFocus = FocusNode(
     debugLabel: 'photos-library-region',
     skipTraversal: true,
@@ -1763,9 +1764,10 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     );
   }
 
-  Widget _scrollableStatus(Widget child) => CustomScrollView(
+  Widget _scrollableStatus(Widget child, {Widget? header}) => CustomScrollView(
     physics: const AlwaysScrollableScrollPhysics(),
     slivers: <Widget>[
+      if (header != null) SliverToBoxAdapter(child: header),
       SliverFillRemaining(hasScrollBody: false, child: Center(child: child)),
     ],
   );
@@ -1877,7 +1879,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         );
   }
 
-  Widget _list(List<PhotosLibraryTimelineMonth> months) {
+  Widget _list(List<PhotosLibraryTimelineMonth> months, Widget? header) {
     final owner = _loader;
     final session = widget.session;
     final generation = _loadGeneration;
@@ -1930,6 +1932,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       headingMonth: _headingMonth,
       isVisible: _isDestinationVisible,
       now: widget.now,
+      header: header,
     );
     final saving = selection?.saving;
     final choosing = selection != null && selection.choosing;
@@ -1959,6 +1962,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               onClose: _closeSelection,
             ),
           Expanded(
+            // Both neighbours change as a selection starts; without a key the
+            // list would be built afresh and lose the person's place.
+            key: const ValueKey('photos-library-list'),
             child: MediaQuery.removePadding(
               context: context,
               // The bars above and below keep clear of the system's.
@@ -2248,6 +2254,9 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         for (final key in _loader.monthKeys) (key, _loader.countOf(key)),
       ];
     }
+    // At large text the chips lead the list and scroll away with it.
+    final chips = _filterChips();
+    final leading = stubeLargeText(context) ? chips : null;
     Widget content;
     if (!_isCurrentSession() || _reauthenticationRequired) {
       content = _reauthenticationMessage();
@@ -2260,6 +2269,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
               : null,
           now: widget.now,
         ),
+        header: leading,
       );
     } else if (_libraryIsEmpty) {
       content = _scrollableStatus(
@@ -2267,10 +2277,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           status: const PhotosLibraryEmpty(),
           onOpenBackup: widget.onOpenBackup,
         ),
+        header: leading,
       );
       if (_filter != PhotosLibraryFilter.all) {
         content = _scrollableStatus(
           StubeEmptyState(title: _says.nothingIn(_filter), icon: 'photos'),
+          header: leading,
         );
       }
     } else {
@@ -2278,6 +2290,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       if (months.isEmpty) {
         content = _scrollableStatus(
           const PhotosLibraryStatusView(status: PhotosLibraryLoading()),
+          header: leading,
         );
       } else {
         _monthsShown = _indexAccepted;
@@ -2294,7 +2307,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           bindings: listShown ? _listKeys : const {},
           child: FocusScope.withExternalFocusNode(
             focusScopeNode: _gridScope,
-            child: _list(months),
+            child: _list(months, leading),
           ),
         );
       }
@@ -2308,25 +2321,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: _withOfflineBanner(content),
       ),
     );
-    final filter = widget.filter;
-    final body =
-        filter == null ||
-            !_isCurrentSession() ||
-            _reauthenticationRequired ||
-            (_status != null && _filter == PhotosLibraryFilter.all)
+    final body = chips == null
         ? library
         : Column(
             children: [
               // Both keep their place, so the grid under them keeps its own.
-              if (_selectionHasBars)
-                const SizedBox.shrink()
-              else
-                PhotosLibraryFilterChips(
-                  selected: filter.value,
-                  onSelected: _selection == null
-                      ? (chosen) => filter.value = chosen
-                      : null,
-                ),
+              if (leading == null) chips else const SizedBox.shrink(),
               Expanded(child: library),
             ],
           );
@@ -2358,6 +2358,30 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           ],
         ),
       ),
+    );
+  }
+
+  /// The filter's chips, keyed so that they keep focus as they move; null without a filter.
+  Widget? _filterChips() {
+    final filter = widget.filter;
+    if (filter == null ||
+        !_isCurrentSession() ||
+        _reauthenticationRequired ||
+        (_status != null && _filter == PhotosLibraryFilter.all)) {
+      return null;
+    }
+    return KeyedSubtree(
+      key: _chipsKey,
+      // At large text they are part of the list, switched off while selecting:
+      // taking them away would move every photo under the finger.
+      child: _selectionHasBars && !stubeLargeText(context)
+          ? const SizedBox.shrink()
+          : PhotosLibraryFilterChips(
+              selected: filter.value,
+              onSelected: _selection == null
+                  ? (chosen) => filter.value = chosen
+                  : null,
+            ),
     );
   }
 

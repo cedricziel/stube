@@ -1578,6 +1578,17 @@ class BlobUploadCompletion {
   };
 }
 
+/// What a birthday says beside its name and day.
+class CalendarBirthday {
+  const CalendarBirthday({required this.age});
+
+  factory CalendarBirthday.fromJson(Map<String, dynamic> json) =>
+      CalendarBirthday(age: json['age'] == null ? null : json['age'] as int);
+
+  final int? age;
+  Map<String, dynamic> toJson() => {'age': age};
+}
+
 /// What changes for everyone who sees the calendar.
 class CalendarChange {
   const CalendarChange({this.colour, this.name});
@@ -2066,6 +2077,7 @@ class CalendarImportReport {
 /// A calendar that the caller can read.
 class CalendarInfo {
   const CalendarInfo({
+    this.birthdays,
     this.calendarColour,
     required this.canChange,
     this.canTakeOver,
@@ -2082,6 +2094,7 @@ class CalendarInfo {
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
+    birthdays: json['birthdays'] == null ? null : json['birthdays'] as bool,
     calendarColour: json['calendar_colour'] == null
         ? null
         : CalendarColour.fromJson(json['calendar_colour'] as String),
@@ -2107,6 +2120,7 @@ class CalendarInfo {
     seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool? birthdays;
   final CalendarColour? calendarColour;
   final bool canChange;
   final bool? canTakeOver;
@@ -2121,6 +2135,7 @@ class CalendarInfo {
   final String? restorableUntil;
   final CalendarSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    if (birthdays != null) 'birthdays': birthdays!,
     if (calendarColour != null) 'calendar_colour': calendarColour!.toJson(),
     'can_change': canChange,
     if (canTakeOver != null) 'can_take_over': canTakeOver!,
@@ -2229,10 +2244,11 @@ class CalendarMovedEvent {
   };
 }
 
-/// One day on which an event happens.
+/// One day on which an event happens, or a birthday.
 class CalendarOccurrence {
   const CalendarOccurrence({
     required this.allDay,
+    this.birthday,
     required this.calendar,
     required this.changed,
     required this.end,
@@ -2250,6 +2266,11 @@ class CalendarOccurrence {
   factory CalendarOccurrence.fromJson(Map<String, dynamic> json) =>
       CalendarOccurrence(
         allDay: json['all_day'] as bool,
+        birthday: json['birthday'] == null
+            ? null
+            : CalendarBirthday.fromJson(
+                json['birthday'] as Map<String, dynamic>,
+              ),
         calendar: json['calendar'] as String,
         changed: json['changed'] as bool,
         end: json['end'] as String,
@@ -2267,6 +2288,7 @@ class CalendarOccurrence {
       );
 
   final bool allDay;
+  final CalendarBirthday? birthday;
   final String calendar;
   final bool changed;
   final String end;
@@ -2281,6 +2303,7 @@ class CalendarOccurrence {
   final bool tooOften;
   Map<String, dynamic> toJson() => {
     'all_day': allDay,
+    if (birthday != null) 'birthday': birthday!.toJson(),
     'calendar': calendar,
     'changed': changed,
     'end': end,
@@ -2766,34 +2789,54 @@ class ContactAddressChange {
 /// An address book that the caller can read.
 class ContactBook {
   const ContactBook({
+    required this.canChange,
     required this.contacts,
     required this.id,
     required this.kind,
     required this.name,
+    this.owner,
+    this.people,
     this.restorableUntil,
+    required this.seenBy,
   });
 
   factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
+    canChange: json['can_change'] as bool,
     contacts: json['contacts'] as int,
     id: json['id'] as String,
     kind: ContactBookKind.fromJson(json['kind'] as String),
     name: json['name'] as String,
+    owner: json['owner'] == null ? null : json['owner'] as String,
+    people: json['people'] == null
+        ? null
+        : (json['people'] as List<dynamic>)
+              .map((item) => item as String)
+              .toList(),
     restorableUntil: json['restorable_until'] == null
         ? null
         : json['restorable_until'] as String,
+    seenBy: ContactBookSeenBy.fromJson(json['seen_by'] as String),
   );
 
+  final bool canChange;
   final int contacts;
   final String id;
   final ContactBookKind kind;
   final String name;
+  final String? owner;
+  final List<String>? people;
   final String? restorableUntil;
+  final ContactBookSeenBy seenBy;
   Map<String, dynamic> toJson() => {
+    'can_change': canChange,
     'contacts': contacts,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
+    if (owner != null) 'owner': owner!,
+    if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
+    'seen_by': seenBy.toJson(),
   };
 }
 
@@ -2827,6 +2870,27 @@ class ContactBookName {
 
   final String name;
   Map<String, dynamic> toJson() => {'name': name};
+}
+
+/// Who sees an address book now.
+enum ContactBookSeenBy {
+  you('you'),
+  household('household'),
+  people('people');
+
+  const ContactBookSeenBy(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static ContactBookSeenBy fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown ContactBookSeenBy: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// The address books that the caller can read.
@@ -8649,6 +8713,40 @@ class PhotosLeftBehindPage {
   Map<String, dynamic> toJson() => {
     'items': items.map((item) => item.toJson()).toList(),
     if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// What `GET /assets/{id}` answers a share link instead of `PhotosAsset`: enough to show the
+/// picture and nothing else, so a new field there never reaches a link.
+class PhotosLinkAsset {
+  const PhotosLinkAsset({
+    this.height,
+    required this.id,
+    required this.kind,
+    required this.state,
+    this.width,
+  });
+
+  factory PhotosLinkAsset.fromJson(Map<String, dynamic> json) =>
+      PhotosLinkAsset(
+        height: json['height'] == null ? null : json['height'] as int,
+        id: json['id'] as String,
+        kind: json['kind'] as String,
+        state: json['state'] as String,
+        width: json['width'] == null ? null : json['width'] as int,
+      );
+
+  final int? height;
+  final String id;
+  final String kind;
+  final String state;
+  final int? width;
+  Map<String, dynamic> toJson() => {
+    if (height != null) 'height': height!,
+    'id': id,
+    'kind': kind,
+    'state': state,
+    if (width != null) 'width': width!,
   };
 }
 

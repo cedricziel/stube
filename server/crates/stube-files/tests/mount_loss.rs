@@ -252,7 +252,7 @@ async fn unmounted_dataset_marks_unavailable_without_deletes() {
 
     assert_eq!(world.state().await, "unavailable");
     assert_eq!(world.rows().await, rows, "no row is deleted");
-    let deleted = world.events.of_type("dev.stube.files.file.deleted");
+    let deleted = world.events.of_type("dev.stube.files.file.trashed");
     assert_eq!(deleted.len(), 0);
 }
 
@@ -279,7 +279,7 @@ async fn empty_root_marks_unavailable_without_deletes() {
     assert_eq!(world.state().await, "unavailable");
     assert_eq!(world.rows().await, rows, "no row is deleted");
     assert_eq!(
-        world.events.of_type("dev.stube.files.file.deleted").len(),
+        world.events.of_type("dev.stube.files.file.trashed").len(),
         0
     );
 }
@@ -534,7 +534,7 @@ async fn removing_60_percent_holds_removals() {
     assert_eq!(world.state().await, "removal_held");
     assert_eq!(world.held().await, Some(130));
     assert_eq!(world.rows().await, 202, "nothing is deleted while held");
-    let deleted = world.events.of_type("dev.stube.files.file.deleted");
+    let deleted = world.events.of_type("dev.stube.files.file.trashed");
     assert_eq!(deleted.len(), 0);
 }
 
@@ -571,7 +571,7 @@ async fn confirm_with_wrong_count_is_removal_count_changed() {
         "the folders and the kept files remain"
     );
     assert_eq!(
-        world.events.of_type("dev.stube.files.file.deleted").len(),
+        world.events.of_type("dev.stube.files.file.trashed").len(),
         130
     );
 }
@@ -863,8 +863,12 @@ async fn only_a_file_without_a_row_is_gone() {
 
     let world = World::new().await;
     world.write("a.txt", b"a");
+    world.write("b.txt", b"b");
     world.scan().await;
     let mounted = world.row("a.txt").await.unwrap();
+    let missing = world.row("b.txt").await.unwrap();
+    std::fs::remove_file(world.host("b.txt")).unwrap();
+    world.scan().await;
     let (space, root) = home(&world.ctx, &world.owner).await;
     let mut tx = common::begin(world.db.db(), world.household).await;
     let folder = common::folder(&mut tx, space, root, "Old").await;
@@ -886,13 +890,14 @@ async fn only_a_file_without_a_row_is_gone() {
         .map(|(_, source)| source)
         .find(|source| source.object_type() == "files/file")
         .unwrap();
-    let files = [live, inside, mounted, Uuid::now_v7()]
+    let files = [live, inside, mounted, missing, Uuid::now_v7()]
         .map(|id| GlobalId::from_parts("files", "file", id).unwrap());
     let answer = source.presence(&world.ctx, &world.scope(), &files).await;
     let expected = [
         Presence::Present,
         Presence::Trashed,
         Presence::Present,
+        Presence::Trashed,
         Presence::Gone,
     ];
     assert_eq!(answer.unwrap(), expected);
@@ -900,5 +905,5 @@ async fn only_a_file_without_a_row_is_gone() {
     let empty = household(world.db.db(), "Empty").await;
     let scope = TxScope::for_job(empty, SCAN_JOB);
     let answer = source.presence(&world.ctx, &scope, &files).await;
-    assert_eq!(answer.unwrap(), [Presence::Unknown; 4], "no space at all");
+    assert_eq!(answer.unwrap(), [Presence::Unknown; 5], "no space at all");
 }

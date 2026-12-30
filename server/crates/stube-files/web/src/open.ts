@@ -46,6 +46,7 @@ const IMAGES = [
 /** Read as text; `note-read.ts` says which of them a member sees formatted. */
 const TEXTS = ["text/plain", "text/markdown", "text/x-markdown"];
 
+/** Shown as a picture the server makes, to members and to guests of a view link. */
 const MADE = ["image/heic", "image/heif"];
 
 /** What the server reads the text of; `document_text.rs` has the same names and types. */
@@ -106,7 +107,6 @@ export function memberPreviewOf(file: {
   if (dot >= 0 && TEXT_NAMES.has(file.name.slice(dot + 1).toLowerCase()))
     return "text";
   const mime = bare(file.media_type ?? "");
-  if (MADE.includes(mime)) return "picture";
   if (LETTERS.includes(mime) || LETTER_NAMES.test(file.name) || isWorkbook(file))
     return "letter";
   if (MEMBER_TEXTS.includes(mime)) return "text";
@@ -121,6 +121,7 @@ export function previewOf(type: string | null): Preview | null {
   if (type === null) return null;
   const mime = bare(type);
   if (IMAGES.includes(mime)) return "image";
+  if (MADE.includes(mime)) return "picture";
   if (mime.startsWith("audio/")) return "audio";
   if (mime.startsWith("video/")) return "video";
   if (mime === "application/pdf") return "pdf";

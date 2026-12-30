@@ -18,6 +18,7 @@
   import { createLinkContext } from "./context.ts";
   import { startMedia } from "./media.ts";
   import { type Grant, LinkSession, redeem } from "./redeem.ts";
+  import { browserLanguage, translated, words } from "./words.ts";
 
   let {
     secret,
@@ -28,7 +29,15 @@
   let phase = $state<"opening" | "open" | "gone" | "failed" | "closed">(
     "opening",
   );
-  let title = $state("Shared with you");
+  // What is shown is known from the grant; a link that is over shows nothing.
+  // svelte-ignore state_referenced_locally
+  const own = translated(grant.object) ? browserLanguage() : "en";
+  const language = $derived(phase === "gone" ? browserLanguage() : own);
+  const w = $derived(words(language));
+  $effect(() => {
+    document.documentElement.lang = language;
+  });
+  let title = $state<string>();
   let module = $state.raw<ManifestModule>();
   let tasks = $state.raw<readonly ProgressTask[]>([]);
 
@@ -45,7 +54,7 @@
   );
   // What lets a recording play without being held: absent where the browser cannot.
   const media = startMedia(link, () => {
-    toasts.show("Too many requests just now. Try again in a minute.", {
+    toasts.show(words(own).tooManyRequests, {
       kind: "error",
     });
   });
@@ -145,22 +154,28 @@
   <header>
     <span class="mark"><Mark /></span>
     <div>
-      <h1>{phase === "gone" ? "This link does not work" : title}</h1>
+      <h1>{phase === "gone" ? w.deadTitle : (title ?? w.shared)}</h1>
       {#if phase === "open"}
-        <p>Somebody shared this with you. You can look and download.</p>
+        <!-- A photo may turn out to be over or without a picture: it promises nothing. -->
+        <p>
+          {w.sharedBy}
+          {#if !translated(grant.object)}You can look and download.{/if}
+        </p>
       {/if}
     </div>
   </header>
   <main>
     {#if phase === "opening"}
-      <p role="status">Opening your link…</p>
+      <p role="status">{w.opening}</p>
     {:else if phase === "gone"}
-      <p role="status">Ask the person who sent it to you for a new one.</p>
+      <p role="status">{w.askAgain}</p>
     {:else if phase === "failed"}
-      <p role="alert">Check your connection, then try again.</p>
-      <Button variant="primary" onclick={() => void open()}>Try again</Button>
+      <p role="alert">{w.checkConnection}</p>
+      <Button variant="primary" onclick={() => void open()}>
+        {w.tryAgain}
+      </Button>
     {:else if phase === "closed"}
-      <p role="status">You can close this tab.</p>
+      <p role="status">{w.closed}</p>
     {:else if module}
       <ModuleView
         {module}
@@ -169,9 +184,9 @@
         context={context(module)}
         onclose={() => (phase = "closed")}
         words={{
-          loading: "Opening your link…",
-          failed: "This did not load",
-          advice: "Check your connection, then try again.",
+          loading: w.opening,
+          failed: w.didNotLoad,
+          advice: w.checkConnection,
         }}
       />
     {/if}

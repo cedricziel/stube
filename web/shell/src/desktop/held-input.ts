@@ -1,9 +1,10 @@
 /**
  * Whether a window holds input a link must not replace: text the person typed and has not
  * cleared, or an open dialog. Apps render in shadow roots and need not report either.
+ * A search is no such input: it is typed again in a moment.
  */
 
-/** Controls without text to lose. A search is typed again in a moment. */
+/** Controls without text to lose. */
 const TEXTLESS = new Set([
   "button",
   "checkbox",
@@ -22,6 +23,10 @@ const holdsText = (el: EventTarget): el is HTMLElement =>
   el instanceof HTMLTextAreaElement ||
   (el instanceof HTMLInputElement && !TEXTLESS.has(el.type)) ||
   (el instanceof HTMLElement && el.isContentEditable);
+
+const isSearch = (el: EventTarget): boolean =>
+  el instanceof Element &&
+  (el.localName === "search" || el.getAttribute("role") === "search");
 
 const textOf = (el: HTMLElement): string =>
   el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement
@@ -42,8 +47,9 @@ export function watchInput(frame: HTMLElement): {
   const typed = new Set<HTMLElement>();
   const note = (event: Event): void => {
     // The first of the path is the field itself, also from inside a shadow root.
-    const [field] = event.composedPath();
-    if (field && holdsText(field)) typed.add(field);
+    const path = event.composedPath();
+    const [field] = path;
+    if (field && holdsText(field) && !path.some(isSearch)) typed.add(field);
   };
   frame.addEventListener("input", note, true);
   return {

@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { album, detailOf, json, open, photo, photoLabel, problem } from "./albums-helpers.ts";
+import { nearEnd } from "./near-end.ts";
 
 beforeAll(polyfillDialog);
 
@@ -65,7 +66,7 @@ describe("The viewer from an album", () => {
       assets: (url) => (url.searchParams.get("cursor") === "c1" ? page([day(3)]) : page([day(1), day(2)], "c1")),
     });
     await grid();
-    await fireEvent.click(screen.getByRole("button", { name: "Show more photos" }));
+    nearEnd();
     await waitFor(() => {
       expect(screen.getAllByRole("option")).toHaveLength(3);
     });
@@ -78,7 +79,7 @@ describe("The viewer from an album", () => {
     await waitFor(() => {
       expect(app.photoRequests().slice(before)).toEqual([
         `/api/photos/v1/albums/${A.slice(A.lastIndexOf(":") + 1)}/assets`,
-        `/api/photos/v1/albums/${A.slice(A.lastIndexOf(":") + 1)}/assets?cursor=c1`,
+        `/api/photos/v1/albums/${A.slice(A.lastIndexOf(":") + 1)}/assets?cursor=c1&limit=200`,
       ]);
     });
     expect(screen.getAllByRole("option")).toHaveLength(3);

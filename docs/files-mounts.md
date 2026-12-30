@@ -51,13 +51,23 @@ The page says what is wrong and what you can do. Nothing you see in Files is del
 
 Files notices most changes by itself. To look at once, select **Scan again**.
 
+## When a file is deleted on the disk
+
+A file that is no longer on the disk disappears from Files and the apps at the next scan. It does not go to the trash, and you cannot restore it in Stube.
+
+If the file is back in the same place within 30 days, everything you did with it is back too, such as favourites and its places in albums. In another place, or later, it counts as a new file.
+
+During these 30 days Stube keeps the previews and tags of the deleted file on the server, although nobody can see them. To remove them at once, [detach the folder](#detach-a-folder).
+
 ## Choose whether Music reads a folder
 
 Music reads the songs in a mounted folder in the background, one at a time, to find their titles, artists and albums. It never changes them. To stop this, turn off **Read for Music** next to the folder. Songs that Music has already found stay in Music, and you can still play them.
 
 ## Detach a folder
 
-Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. The files on the disk stay as they are, and you can attach the folder again.
+Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. The files on the disk stay as they are. Favourites and places in albums are lost for these files, also if you attach the folder again.
+
+![The question before Media is detached, on a phone](images/files/mount-detach-phone.png)
 
 ## Offer a folder to a household
 

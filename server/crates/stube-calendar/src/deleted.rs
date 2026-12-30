@@ -2,6 +2,7 @@
 use crate::{
     Store,
     api::{components, inline, operation, parameter, respond},
+    birthdays::Entry,
     calendars::{ADDED, CalendarInfo, CalendarKind, CalendarSeenBy, schemas},
     display::forget_lost,
     fields::invalid,
@@ -42,6 +43,14 @@ impl Named<'_> {
         match self {
             Self::Path(id) => store.numbered(id),
             Self::Tool(args) => store.named(args["calendar"].as_str().unwrap_or_default()),
+        }
+    }
+
+    /// Whether it is the entry with the birthdays, which [`Self::find`] never finds.
+    pub(crate) fn is(self, entry: Entry) -> bool {
+        match self {
+            Self::Path(id) => id == entry.id,
+            Self::Tool(args) => args["calendar"] == entry.global(),
         }
     }
 }

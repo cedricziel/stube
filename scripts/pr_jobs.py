@@ -31,6 +31,7 @@ def decodes(path: str) -> bool:
             "server/crates/stube-photos-sandbox/",
             "server/crates/stube-document-text/",
             "server/crates/stube-thumbnails/src/decode.rs",
+            "server/crates/stube-thumbnails/src/job",
             "server/crates/stube-thumbnails/testdata/",
             "server/crates/stube-image-size/",
             "server/crates/stube-photos/src/derive/",

@@ -637,6 +637,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       openProgress: _openProgress,
       saveDialog: widget.saveDialog,
       onConnectPhone: () => _connectPhone(id),
+      onOpenContact: (path) => _openContact(id, path),
       isBusy: () => _hasRunningTask(id),
     )..addListener(_mountChanged);
   }
@@ -872,6 +873,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     _clearFailedPrivatePendingPath(next);
     _refreshOnEntry(next);
     if (next != _open) _tabChoices++;
+    _behind = null;
     setState(() => _open = next);
     if (next == _homeId) {
       unawaited(_loadRecent());
@@ -1114,6 +1116,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   bool _selectTab(ModuleItem module) {
     if (moduleDestination(module) == null) return false;
     _selectDestination(module.id);
+    return true;
+  }
+
+  /// The app whose page opened a contact, and the route of that contact. While it shows, Back
+  /// leads to the app.
+  ({String from, String path})? _behind;
+
+  bool _openContact(String from, String path) {
+    if (_open != from ||
+        from == 'contacts' ||
+        !_hostsContacts ||
+        !isContactPath(path)) {
+      return false;
+    }
+    unawaited(_showWebRoute('contacts', path));
+    if (_open != 'contacts') return false;
+    _behind = (from: from, path: path);
     return true;
   }
 
@@ -1991,6 +2010,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return false;
     }
     final mount = _mountFor(id);
+    _behind = null;
     setState(() => _open = id);
     await mount.openRoute(path);
     return true;
@@ -2599,6 +2619,14 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   VoidCallback? _backInside(String id) {
     final mount = _mounts[id];
+    final behind = _behind;
+    if (id == 'contacts' && behind != null && mount?.route == behind.path) {
+      return () {
+        _behind = null;
+        if (mount!.canGoBack) unawaited(mount.goBack());
+        setState(() => _open = behind.from);
+      };
+    }
     if (mount == null || !mount.canGoBack) return null;
     return () => unawaited(mount.goBack());
   }

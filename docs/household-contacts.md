@@ -90,7 +90,9 @@ least a name, a company, a number or an email address. Everything else is option
 - **Phone, Email and Address:** **Add number**, **Add email** and **Add address**
   add another entry. Give each one a label, or choose **Own words** and write your
   own. The bin removes an entry.
-- **Birthday:** the year can stay empty.
+- **Birthday:** the year can stay empty. The
+  [calendar](calendar/README.md#birthdays-of-your-contacts) shows it to everyone who can see
+  the contact.
 
 Choose **Save**. Only what you changed is written. Everything else that a phone or
 another app saved stays as it is. **Saved by another app** marks a value that you can

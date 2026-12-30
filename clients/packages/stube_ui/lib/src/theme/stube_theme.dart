@@ -64,6 +64,10 @@ abstract final class StubeTheme {
         style: padded(tokens.space6),
       ),
       textButtonTheme: TextButtonThemeData(style: padded(tokens.space3)),
+      // Fields are boxed. A search or filter field keeps its line.
+      inputDecorationTheme: const InputDecorationThemeData(
+        border: OutlineInputBorder(),
+      ),
       // The accent is hard to read on a toast's inverse surface.
       snackBarTheme: SnackBarThemeData(
         actionTextColor: scheme.onInverseSurface,
