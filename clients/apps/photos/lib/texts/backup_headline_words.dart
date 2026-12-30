@@ -162,6 +162,20 @@ abstract class BackupHeadlineWords {
   /// [n] items are on the server, under the bar.
   String saved(int n);
 
+  /// Opens the question about mobile data.
+  String get useMobileData;
+
+  /// The button that allows mobile data for photos.
+  String get allowMobileData;
+
+  /// Asked before photos may go over mobile data: [photos] wait, or [items] when it is not
+  /// known how many of them are photos. [setting] is where it is turned off again.
+  String mobileDataQuestion({
+    required int items,
+    required int? photos,
+    required String setting,
+  });
+
   /// A held backup needs a press.
   String get pressToCarryOn;
 
@@ -400,6 +414,27 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String saved(int n) => '$n saved';
+
+  @override
+  String get useMobileData => 'Use mobile data…';
+
+  @override
+  String get allowMobileData => 'Use mobile data';
+
+  @override
+  String mobileDataQuestion({
+    required int items,
+    required int? photos,
+    required String setting,
+  }) =>
+      '${switch (photos) {
+        null => '${_items(items)} ${items == 1 ? 'is' : 'are'} waiting.',
+        1 => '1 photo is waiting.',
+        _ => '$photos photos are waiting.',
+      }} '
+      'Send photos over mobile data? This uses your data plan. Videos keep '
+      'waiting for Wi-Fi. You can turn it off again on this page under '
+      '“$setting”.';
 
   @override
   String get pressToCarryOn => 'Press “Back up now” to carry on';

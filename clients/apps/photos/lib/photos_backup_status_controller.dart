@@ -546,6 +546,7 @@ class PhotosBackupStatusController {
       ],
       waitingCount: snapshot.notBackedUp,
       savedCount: snapshot.done,
+      waitingPhotoCount: snapshot.queuedPhotos,
       waiting: [
         for (final row in snapshot.openRows) _waitingItem(row, parts(row), now),
       ],

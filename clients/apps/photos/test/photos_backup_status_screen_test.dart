@@ -99,6 +99,55 @@ void main() {
     expect(find.textContaining('915 items aren’t'), findsOneWidget);
   });
 
+  testWidgets('mobile_data_is_offered_with_photos_counted_only_when_known', (
+    tester,
+  ) async {
+    final asked = <(int, int?)>[];
+    Future<void> offer(
+      PhotosBackupStatus shown, {
+      required int? notRecorded,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: ValueNotifier(shown),
+            onRetryFailed: () {},
+            onUseMobileData: (items, photos) => asked.add((items, photos)),
+            notRecorded: notRecorded,
+          ),
+        ),
+      );
+    }
+
+    final use = find.byKey(const ValueKey('photos-backup-use-mobile-data'));
+    PhotosBackupStatus waitingFor(
+      PhotosBackupHold hold, {
+      bool ended = false,
+    }) => PhotosBackupStatus(
+      phase: PhotosBackupPhase.waiting,
+      hold: hold,
+      holdEnded: ended,
+      waitingCount: 915,
+      waitingPhotoCount: 900,
+    );
+
+    await offer(waitingFor(PhotosBackupHold.waitingForWifi), notRecorded: 0);
+    await tester.tap(use);
+    await offer(waitingFor(PhotosBackupHold.waitingForWifi), notRecorded: 5);
+    await tester.tap(use);
+    expect(asked, [(915, 900), (920, null)]);
+
+    // Nothing goes on by itself: "Back up now" is what to press.
+    await offer(
+      waitingFor(PhotosBackupHold.waitingForWifi, ended: true),
+      notRecorded: 0,
+    );
+    expect(use, findsNothing);
+    await offer(waitingFor(PhotosBackupHold.offline), notRecorded: 0);
+    expect(use, findsNothing);
+  });
+
   testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
     tester,
   ) async {

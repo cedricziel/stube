@@ -382,6 +382,17 @@ While a backup waits or is paused, the Backup screen SHALL set the status mark a
 - **WHEN** the backup waits and the library is being counted
 - **THEN** no number of saved items is given
 
+### Requirement: Mobile data is offered where a backup waits for Wi-Fi
+While a backup that goes on by itself waits for Wi-Fi and mobile data is not allowed, the Backup screen SHALL offer to use mobile data. Before anything is saved it SHALL say how many items wait, as photos where that is known, that videos keep waiting, and where to turn it off. Confirming SHALL allow mobile data for photos only.
+
+#### Scenario: Cancel
+- **WHEN** the person cancels the question
+- **THEN** the saved rules are unchanged and nothing is sent
+
+#### Scenario: Confirmed
+- **WHEN** the person confirms with a photo and a video waiting
+- **THEN** the photo is sent and the video waits for Wi-Fi
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

@@ -255,6 +255,28 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String saved(int n) => '$n gesichert';
 
   @override
+  String get useMobileData => 'Mobile Daten nutzen …';
+
+  @override
+  String get allowMobileData => 'Mobile Daten nutzen';
+
+  @override
+  String mobileDataQuestion({
+    required int items,
+    required int? photos,
+    required String setting,
+  }) =>
+      '${switch (photos) {
+        null => '${items == 1 ? '1 Element wartet' : '$items Elemente warten'}.',
+        1 => '1 Foto wartet.',
+        _ => '$photos Fotos warten.',
+      }} '
+      'Fotos über mobile Daten senden? Das verbraucht '
+      '${_say('dein', 'Ihr')} Datenvolumen. Videos warten weiter auf WLAN. '
+      '${_say('Du kannst', 'Sie können')} es auf dieser Seite unter '
+      '„$setting“ wieder ausschalten.';
+
+  @override
   String get pressToCarryOn => _say(
     'Tippe auf „Jetzt sichern“, um weiterzumachen',
     'Tippen Sie auf „Jetzt sichern“, um weiterzumachen',

@@ -42,6 +42,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.onTryAgain,
     this.downloading,
     this.onReload,
+    this.onUseMobileData,
     this.actions,
     this.bottom,
     this.start = const BackupStartsAllTime(),
@@ -95,6 +96,11 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
+
+  /// The person asked to let photos go over mobile data, with how many items wait and how
+  /// many of them are photos, where that is known. Offered while the backup waits for Wi-Fi;
+  /// null where mobile data is allowed already or cannot be changed.
+  final void Function(int items, int? photos)? onUseMobileData;
 
   /// Account-wide actions available from Backup.
   final List<Widget>? actions;
@@ -152,6 +158,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onTryAgain: onTryAgain,
                 downloading: downloading,
                 onReload: onReload,
+                onUseMobileData: onUseMobileData,
                 now: now,
                 start: start,
                 selection: selection,
@@ -181,6 +188,7 @@ class _Body extends StatelessWidget {
     required this.onTryAgain,
     required this.downloading,
     required this.onReload,
+    required this.onUseMobileData,
     required this.now,
     required this.start,
     required this.selection,
@@ -211,6 +219,7 @@ class _Body extends StatelessWidget {
   final ValueChanged<String>? onTryAgain;
   final ValueListenable<ICloudDownload?>? downloading;
   final VoidCallback? onReload;
+  final void Function(int items, int? photos)? onUseMobileData;
   final DateTime Function() now;
 
   final BackupStart start;
@@ -372,6 +381,7 @@ class _Body extends StatelessWidget {
                   _StatusCard(
                     child: _Headline(
                       onRetryFailed: onRetryFailed,
+                      onUseMobileData: onUseMobileData,
                       status: status,
                       destination: destination,
                       pictures: pictures,
@@ -564,6 +574,7 @@ class _Body extends StatelessWidget {
 class _Headline extends StatelessWidget {
   const _Headline({
     required this.onRetryFailed,
+    required this.onUseMobileData,
     required this.status,
     required this.now,
     required this.start,
@@ -579,6 +590,7 @@ class _Headline extends StatelessWidget {
 
   final BackupItemPictures? pictures;
   final VoidCallback onRetryFailed;
+  final void Function(int items, int? photos)? onUseMobileData;
   final bool unchecked;
   final String? destination;
   final PhotosBackupRange? range;
@@ -941,6 +953,29 @@ class _Headline extends StatelessWidget {
             ),
           ],
           if (running) BackupRunItem(progress: progress!, pictures: pictures),
+          // Only where backup goes on by itself; else "Back up now" is what to press.
+          if (hold == PhotosBackupHold.waitingForWifi &&
+              (automatic || !status.holdEnded))
+            if (onUseMobileData case final use?) ...<Widget>[
+              SizedBox(height: tokens.space3),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  key: const ValueKey('photos-backup-use-mobile-data'),
+                  onPressed: () {
+                    // What the record does not hold yet is not known to be a photo.
+                    final unrecorded = progress == null ? notRecorded ?? 0 : 0;
+                    use(
+                      status.stillToSend + unrecorded,
+                      progress != null || notRecorded == 0
+                          ? status.waitingPhotoCount
+                          : null,
+                    );
+                  },
+                  child: Text(words.useMobileData),
+                ),
+              ),
+            ],
           if (status.failedCount > 0) ...<Widget>[
             if (status.retryError) ...<Widget>[
               SizedBox(height: tokens.space3),

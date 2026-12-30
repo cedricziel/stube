@@ -23,6 +23,7 @@ import 'device_word.dart';
 import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
+import 'photos_backup_mobile_data.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_rules.dart';
 import 'photos_backup_settings_page.dart';
@@ -138,6 +139,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
 
   // How often the settings were left: what they changed is read again here.
   var _settingsVisits = 0;
+
+  /// The mobile data backup may use, as saved; null while that is not known.
+  CellularUse? _cellular;
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
 
@@ -325,6 +329,40 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     _ => null,
   };
 
+  /// Asks before photos go over mobile data, and saves that one rule. A run that is waiting
+  /// reads it and goes on; with none going one is started.
+  Future<void> _useMobileData(int items, int? photos) async {
+    final settings = _settings;
+    if (settings == null) return;
+    final words = _words;
+    final allowed = await askForMobileData(
+      context,
+      words: words,
+      items: items,
+      photos: photos,
+    );
+    if (!allowed || !mounted || settings != _settings) return;
+    try {
+      final saved = await settings.read();
+      await settings.saveRules(
+        cellular: CellularUse.photos,
+        onlyWhileCharging: saved.onlyWhileCharging,
+        includeVideos: saved.includeVideos,
+      );
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(words.rules.notSaved)));
+      }
+      return;
+    }
+    if (!mounted || settings != _settings) return;
+    // The rules below read what is saved now.
+    setState(() => _settingsVisits++);
+    await _readSetup();
+    if (mounted && !(widget.backup?.busy ?? true)) await _backUpNow();
+  }
+
   void _startWaitChanged() {
     if (!mounted) return;
     final wait = widget.backup?.startWait.value;
@@ -355,9 +393,21 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       // Turning it off stopped the run; the screen already says it is off.
       if (off) _notice = null;
     });
+    unawaited(_readCellular());
     // A run that ended may have checked.
     await _readRestore();
     unawaited(_count());
+  }
+
+  Future<void> _readCellular() async {
+    final settings = _settings;
+    CellularUse? cellular;
+    try {
+      cellular = (await settings?.read())?.cellular;
+    } on Object {
+      // Nothing is offered over what cannot be read.
+    }
+    if (mounted && settings == _settings) setState(() => _cellular = cellular);
   }
 
   /// Reads where the check after a restore of the server stands.
@@ -556,6 +606,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       // Turning it off stopped the run; the screen already says it is off.
       if (off) _notice = null;
     });
+    unawaited(_readCellular());
     unawaited(_count());
     _restoreCheck = _checkRestore();
     await _close(old);
@@ -812,6 +863,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        onUseMobileData:
+            _cellular == CellularUse.never && _pending == null && !_off
+            ? (items, photos) => unawaited(_useMobileData(items, photos))
+            : null,
         onLeaveOut: controller.leaveOut,
         onTakeBack: (id) => unawaited(controller.leaveOut(id, back: true)),
         onUseOriginal: (id) => unawaited(_useOriginal(id)),
