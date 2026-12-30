@@ -25,19 +25,24 @@ pub struct ReindexRun {
     pub state: String,
 }
 
-/// The household job that pages its enabled search sources and refreshes the index.
+/// The job of a run that a person started: it pages the household's enabled search sources
+/// and refreshes the index.
+pub(crate) const RUN_JOB: &str = "core.search-run";
+/// The same job for a run that the core started. Older servers used it for every run.
 pub(crate) const REINDEX_JOB: &str = "core.search-reindex";
 const REINDEX_COMPLETED: &str = "dev.stube.core.reindex.completed";
 const REINDEX_IN_PROGRESS: &str = "reindex-in-progress";
 const MAX_ATTEMPTS: u32 = 10;
 
-/// Registers the reindex job and its completion event.
+/// Registers the two reindex jobs and the completion event.
 pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
-    contributions.add(
-        JobKind::new(REINDEX_JOB, Arc::new(ReindexJob(handle.clone())))
-            .lease(Duration::from_secs(300))
-            .max_attempts(MAX_ATTEMPTS),
-    );
+    for kind in [RUN_JOB, REINDEX_JOB] {
+        contributions.add(
+            JobKind::new(kind, Arc::new(ReindexJob(handle.clone())))
+                .lease(Duration::from_secs(300))
+                .max_attempts(MAX_ATTEMPTS),
+        );
+    }
     contributions
         .add(stube_sdk::events::EventType::new(REINDEX_COMPLETED).client_visible("manage"));
 }
@@ -112,7 +117,8 @@ impl SearchService {
         Ok(true)
     }
 
-    /// Reads a run after checking `manage` in the same household transaction.
+    /// Reads a run that a person started, after checking `manage` in the same household
+    /// transaction. The runs of the core are not found.
     pub(crate) async fn reindex_run(
         &self,
         principal: &Principal,
@@ -128,10 +134,12 @@ impl SearchService {
             return Err(Problem::core(CoreProblem::Forbidden));
         }
         let state: Option<String> = sqlx::query_scalar(
-            "SELECT state FROM core.search_reindex_runs WHERE household_id = $1 AND id = $2",
+            "SELECT state FROM core.search_reindex_runs \
+             WHERE household_id = $1 AND id = $2 AND requested_by <> $3",
         )
         .bind(scope.household())
         .bind(id)
+        .bind(SYSTEM_REQUESTER)
         .fetch_optional(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
@@ -166,10 +174,15 @@ impl SearchService {
         .execute(tx.conn())
         .await
         .map_err(|error| reindex_write_problem(&error))?;
+        let job = if requester == SYSTEM_REQUESTER {
+            REINDEX_JOB
+        } else {
+            RUN_JOB
+        };
         self.jobs
             .enqueue(
                 tx,
-                EnqueueRequest::new(REINDEX_JOB, json!({"run_id": id}).to_string())
+                EnqueueRequest::new(job, json!({"run_id": id}).to_string())
                     .dedup_key(format!("reindex:{}", kind.unwrap_or("*"))),
             )
             .await
@@ -492,27 +505,30 @@ impl SearchService {
             .await
             .map_err(|error| error.to_string())?;
         }
-        let event = NewEvent::new(
-            REINDEX_COMPLETED,
-            GlobalId::from_parts(stube_sdk::CORE_ID, "household", household.uuid())
-                .map_err(|error| error.to_string())?,
-            json!({"id": run_id, "kind": kind, "generation": generation}).to_string(),
-        );
-        self.events
-            .as_ref()
-            .ok_or("search events service is not configured")?
-            .publish(&mut tx, event)
-            .await
-            .map_err(|error| error.to_string())?;
-        sqlx::query(
+        let requester: Uuid = sqlx::query_scalar(
             "UPDATE core.search_reindex_runs SET state = 'completed', finished_at = now(), error = NULL \
-             WHERE household_id = $1 AND id = $2",
+             WHERE household_id = $1 AND id = $2 RETURNING requested_by",
         )
         .bind(household)
         .bind(run_id)
-        .execute(tx.conn())
+        .fetch_one(tx.conn())
         .await
         .map_err(|error| error.to_string())?;
+        // Runs that the core starts are its own work and are not announced.
+        if requester != SYSTEM_REQUESTER {
+            let event = NewEvent::new(
+                REINDEX_COMPLETED,
+                GlobalId::from_parts(stube_sdk::CORE_ID, "household", household.uuid())
+                    .map_err(|error| error.to_string())?,
+                json!({"id": run_id, "kind": kind}).to_string(),
+            );
+            self.events
+                .as_ref()
+                .ok_or("search events service is not configured")?
+                .publish(&mut tx, event)
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         ctx.complete_in(&mut tx)
             .await
             .map_err(|error| error.to_string())?;
@@ -629,6 +645,8 @@ mod tests {
 
     const MODULE: &str = "notes";
     const REINDEX_JOB: &str = "core.search-reindex";
+    const RUN_JOB: &str = "core.search-run";
+    const REINDEX_IN_PROGRESS: &str = "reindex-in-progress";
     const REINDEX_COMPLETED: &str = "dev.stube.core.reindex.completed";
 
     #[derive(Default)]
@@ -781,10 +799,12 @@ mod tests {
                 stube_sdk::CORE_ID,
                 JobKind::new(crate::index::SEARCH_INDEX_JOB, Arc::new(Noop)),
             );
-            kinds.register(
-                stube_sdk::CORE_ID,
-                JobKind::new(REINDEX_JOB, Arc::new(super::ReindexJob(handle.clone()))),
-            );
+            for kind in [REINDEX_JOB, RUN_JOB] {
+                kinds.register(
+                    stube_sdk::CORE_ID,
+                    JobKind::new(kind, Arc::new(super::ReindexJob(handle.clone()))),
+                );
+            }
             let service = Arc::new(
                 SearchService::new(
                     db.db().clone(),
@@ -1296,6 +1316,59 @@ mod tests {
         .await
         .expect("the runs never finished");
         assert!(matches!(finished, (JobOutcome::Done, JobOutcome::Done)));
+    }
+
+    #[tokio::test]
+    async fn a_person_can_start_a_run_beside_one_of_the_core() {
+        let fixture = Fixture::new().await;
+        let id = Uuid::now_v7();
+        fixture.seed(id, "old").await;
+        fixture.source.replace(vec![note(id, 2, "new")]);
+        let gate = fixture.source.pause_first_page();
+        let core = fixture.spawn_run(fixture.queue_run("notes/note").await);
+        gate.entered.wait().await;
+
+        let kind = Some("notes/note");
+        let admin = fixture.admin();
+        let own = fixture.service.start_reindex(&admin, kind).await.unwrap();
+        assert_eq!(own.state, "queued");
+        let second = fixture.service.start_reindex(&admin, kind).await;
+        assert!(
+            second
+                .unwrap_err()
+                .type_uri()
+                .ends_with(REINDEX_IN_PROGRESS)
+        );
+        let own = own.id.parse().unwrap();
+        assert!(matches!(fixture.run(own).await, JobOutcome::Done));
+        gate.release.wait().await;
+        assert!(matches!(core.await.unwrap(), JobOutcome::Done));
+
+        assert_eq!(fixture.document(id).await.unwrap().0, "new");
+        let mut tx = fixture.household_tx().await;
+        let states: Vec<String> =
+            sqlx::query_scalar("SELECT state FROM core.search_reindex_runs ORDER BY id")
+                .fetch_all(tx.conn())
+                .await
+                .unwrap();
+        assert_eq!(states, ["completed", "completed"]);
+    }
+
+    /// Before `core.search-run`, a person's run was a job of the other kind.
+    #[tokio::test]
+    async fn a_run_queued_by_an_older_server_still_ends() {
+        let fixture = Fixture::new().await;
+        let run = fixture.start().await;
+        let mut tx = fixture.household_tx().await;
+        let kinds: Vec<String> = sqlx::query_scalar("SELECT kind FROM core.jobs")
+            .fetch_all(tx.conn())
+            .await
+            .unwrap();
+        drop(tx);
+        assert_eq!(kinds, [RUN_JOB]);
+
+        // `run` hands it to the handler as a job of the older kind.
+        assert!(matches!(fixture.run(run).await, JobOutcome::Done));
     }
 
     #[tokio::test]
