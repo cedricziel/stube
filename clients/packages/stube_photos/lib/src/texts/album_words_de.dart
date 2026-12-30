@@ -129,9 +129,8 @@ class GermanAlbumWords extends AlbumWords {
   @override
   String get formerMember => 'Jemand, der nicht mehr dabei ist';
   @override
-  String? newMark(PhotosAlbumSummary album) {
-    if (album.neverOpened ?? false) return 'Neu';
-    final count = album.newCount ?? 0;
+  String? newWords({required bool neverOpened, required int count}) {
+    if (neverOpened) return 'Neu';
     return count < 1 ? null : '${count > 99 ? '99+' : count} neu';
   }
 

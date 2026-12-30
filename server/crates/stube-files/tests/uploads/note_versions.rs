@@ -358,10 +358,18 @@ impl World {
         let (status, body) = self.listed(p, id, "").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let items = body["items"].as_array().unwrap();
-        items
+        let shown: Vec<i64> = items
             .iter()
             .map(|v| v["version"].as_i64().unwrap())
-            .collect()
+            .collect();
+        // Exactly the listed saves can be read.
+        for version in 1..=i64::try_from(self.versions(id).await.len()).unwrap() + 1 {
+            let (status, body) = self.told(p, id, version).await;
+            let listed = shown.contains(&version);
+            assert_eq!(status == StatusCode::OK, listed, "{version} {body}");
+            assert!(listed || status == StatusCode::NOT_FOUND, "{status}");
+        }
+        shown
     }
 
     async fn restore(&self, p: &Principal, id: Uuid, version: i64) -> StatusCode {
@@ -386,6 +394,27 @@ impl World {
         )
         .await
         .0
+    }
+
+    /// The text of an earlier save, by REST; MCP must say the same.
+    async fn told(&self, p: &Principal, id: Uuid, version: i64) -> (StatusCode, serde_json::Value) {
+        let (status, _, body) = request(
+            self.app(p),
+            Method::GET,
+            &format!("{FILES}/{id}/versions/{version}/text"),
+            TOKEN,
+            &[],
+        )
+        .await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let args = serde_json::json!({"id": format!("stube:files:file:{id}"), "version": version});
+        match self.tool(p, "version_text", args).await {
+            Ok(answer) => assert_eq!((status, &body), (StatusCode::OK, &answer)),
+            // REST turns away who has no session before it looks for the file.
+            Err(_) if status == StatusCode::UNAUTHORIZED => {}
+            Err(problem) => assert_eq!(status, problem.status()),
+        }
+        (status, body)
     }
 
     async fn text(&self, id: Uuid) -> Vec<u8> {
@@ -414,6 +443,9 @@ impl World {
         let (status, body) = self.listed(p, id, "").await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
         assert!(body.get("items").is_none());
+        let (status, body) = self.told(p, id, version).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+        assert!(body.get("text").is_none());
         assert_eq!(self.restore(p, id, version).await, StatusCode::NOT_FOUND);
         let restore = serde_json::json!({
             "id": args["id"], "version": version, "if_match": "\"1\""
@@ -423,6 +455,62 @@ impl World {
             assert_eq!(error.status(), StatusCode::NOT_FOUND, "{action}");
         }
         assert_eq!((self.text(id).await, self.versions(id).await), before);
+    }
+}
+
+#[tokio::test]
+async fn an_earlier_text_is_read_without_a_change() {
+    let world = World::home().await;
+    let id = create_file(&world, "plan.md", "Größe 1".as_bytes()).await;
+    for body in [&b"\xff\xfe"[..], b"", b"now"] {
+        assert_eq!(
+            world.overwrite(&world.alice, id, body).await,
+            StatusCode::OK
+        );
+    }
+    let before = world.versions(id).await;
+    let (status, first) = world.told(&world.alice, id, 1).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first, serde_json::json!({"version": 1, "text": "Größe 1"}));
+    // What is no text says so and stays a version that can come back.
+    let (_, broken) = world.told(&world.alice, id, 2).await;
+    assert_eq!(broken, serde_json::json!({"version": 2, "text": null}));
+    let (_, empty) = world.told(&world.alice, id, 3).await;
+    assert_eq!(empty["text"], "");
+    // The present text is no earlier save, and neither is a number nobody has.
+    for version in [0, 4, 99, -1] {
+        let (status, _) = world.told(&world.alice, id, version).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{version}");
+    }
+    assert_eq!(world.text(id).await, b"now");
+    assert_eq!(world.versions(id).await, before);
+}
+
+#[tokio::test]
+async fn a_version_that_cannot_be_shown_can_come_back() {
+    let world = World::home().await;
+    let large = vec![b'a'; 1024 * 1024 + 1];
+    let id = create_file(&world, "plan.md", &large).await;
+    for body in [&large[1..], b"\x89PNG\xff", b"now"] {
+        assert_eq!(
+            world.overwrite(&world.alice, id, body).await,
+            StatusCode::OK
+        );
+    }
+    // One byte more than 1 MiB, exactly 1 MiB, and no text.
+    let mut shown = Vec::new();
+    for version in 1..=3 {
+        let (status, body) = world.told(&world.alice, id, version).await;
+        assert_eq!(status, StatusCode::OK);
+        shown.push(body["text"].as_str().map(str::len));
+    }
+    assert_eq!(shown, [None, Some(1024 * 1024), None]);
+    for (version, body) in [(1, &large[..]), (3, b"\x89PNG\xff")] {
+        assert_eq!(
+            world.restore(&world.alice, id, version).await,
+            StatusCode::OK
+        );
+        assert_eq!(world.text(id).await, body);
     }
 }
 

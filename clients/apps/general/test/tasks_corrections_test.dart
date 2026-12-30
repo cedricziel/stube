@@ -55,6 +55,9 @@ class _Server extends NativeServer {
   /// Task reads are refused, as after the member lost access.
   bool forbidden = false;
 
+  /// Which list holds the tasks.
+  String filled = 'home';
+
   final items = <_Row>[
     {'id': 'milk', 'label': 'Mlik', 'checked': false, 'revision': 1},
   ];
@@ -179,7 +182,7 @@ class _Server extends NativeServer {
       if (broken && parts.first == 'shopping') {
         return _json({'title': 'Broken', 'status': 500}, 500);
       }
-      final home = request.url.queryParameters['list_id'] == 'home';
+      final here = request.url.queryParameters['list_id'] == filled;
       return _json({
         'items': switch (parts.first) {
           'lists'
@@ -204,8 +207,8 @@ class _Server extends NativeServer {
                 'kind': 'private',
               },
           ],
-          'shopping' => home ? items : <_Row>[],
-          _ => home ? chores : <_Row>[],
+          'shopping' => here ? items : <_Row>[],
+          _ => here ? chores : <_Row>[],
         },
         'next_cursor': null,
       });
@@ -697,6 +700,50 @@ void main() {
       await moveTo(t, 'Bins', 'Trip');
       expect(find.text('It becomes your task.'), findsOneWidget);
     });
+
+    testWidgets('says that notes from the phone go along', (t) async {
+      const notes =
+          'What you added on your phone, such as notes, goes with it.';
+      for (final row in [...server.items, ...server.chores]) {
+        row['has_phone_notes'] = true;
+      }
+      await open(t);
+      await moveTo(t, 'Mlik', 'Private');
+      expect(find.text(lost), findsOneWidget);
+      await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+      await tap(t, 'Cancel');
+      server.filled = 'own';
+      await select(t, 'Private');
+      for (final task in ['Mlik', 'Bins']) {
+        await moveTo(t, task, 'Trip');
+        expect(find.textContaining(notes), findsOneWidget);
+        await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+        await tap(t, 'Cancel');
+      }
+    });
+
+    testWidgets('says why another repeat cannot be ticked off', (t) async {
+      server.items.single['repeats_on_phone'] = true;
+      await open(t);
+      expect(find.text('Tick it off on your phone.'), findsOneWidget);
+      final done = find.widgetWithText(TextButton, 'Done');
+      expect(t.widget<TextButton>(done).enabled, isFalse);
+      await rightClick(t, find.text('Mlik'));
+      expect(offered(t), ['Edit', 'Move to …', 'Delete']);
+    });
+
+    for (final (language, told) in [
+      (StubeLanguage.english, 'Reopen it on your phone.'),
+      (StubeLanguage.german, 'Öffne sie auf dem Telefon wieder.'),
+      (StubeLanguage.germanFormal, 'Öffnen Sie sie auf dem Telefon wieder.'),
+    ]) {
+      testWidgets('says where a done repeat is reopened: $told', (t) async {
+        server.items.single['repeats_on_phone'] = true;
+        server.items.single['checked'] = true;
+        await open(t, language: language);
+        expect(find.text(told), findsOneWidget);
+      });
+    }
 
     testWidgets('moves a task from its menu', (t) async {
       await open(t);

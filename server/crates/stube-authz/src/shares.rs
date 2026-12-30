@@ -1035,7 +1035,7 @@ fn member_role<'a>(
     name: &str,
 ) -> Result<&'a stube_sdk::authz::ShareRole, Problem> {
     let role = share_role(engine, object, name)?;
-    if role.implies == "submit" {
+    if role.implies == "submit" || role.link_only {
         return Err(Problem::validation([FieldError::new(
             "/role",
             "this role is for links only",

@@ -8,7 +8,7 @@ import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { type NoteLink, marks } from "./note-marks.ts";
-import { addressOf, decode } from "./address.ts";
+import { type PathLink, addressOf, decode, pathOf } from "./address.ts";
 
 /** Parts that only hold other parts, named by their element. */
 export type Holder =
@@ -25,6 +25,8 @@ export type NotePart =
   | { readonly is: "a"; readonly href: string; readonly target: string | null; readonly parts: readonly NotePart[] }
   /** A link to another note, by its name; `NoteView` says what it leads to. */
   | { readonly is: "note"; readonly link: NoteLink }
+  /** An ordinary link to a file beside the note, or to a place in it. */
+  | { readonly is: "path"; readonly to: PathLink | NoteLink; readonly parts: readonly NotePart[] }
   /** A `#tag`, without the sign. */
   | { readonly is: "tag"; readonly tag: string }
   /** A picture beside the note, by its relative address. */
@@ -101,7 +103,10 @@ function convert(source: string, from: number): NotePart[] {
     if (linked) return parts;
     const found = url === undefined ? "unsafe" : addressOf(url);
     if (found === "unsafe") return [{ is: "text", text: typed(node) }];
-    if (found === "relative") return parts;
+    if (found === "relative") {
+      const to = url !== undefined && !node.type.startsWith("image") && pathOf(url);
+      return to ? [{ is: "path", to, parts }] : parts;
+    }
     const target = plain(words) === plain(found.href) ? null : found.says;
     return [{ is: "a", href: found.href, target, parts }];
   }

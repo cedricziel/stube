@@ -5990,13 +5990,17 @@ name = "stube-tasks"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "blake3",
  "futures-util",
  "http",
+ "quick-xml 0.43.0",
  "serde",
  "serde_json",
  "stube-authz",
+ "stube-dav",
  "stube-db",
  "stube-gateway",
+ "stube-ical",
  "stube-identity",
  "stube-sdk",
  "stube-testkit",

@@ -553,6 +553,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/files/v1/files/{id}/versions/{version}/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["readFileVersionText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/files/v1/folders": {
         parameters: {
             query?: never;
@@ -7075,9 +7091,13 @@ export interface components {
         };
         ShoppingItem: {
             checked: boolean;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
             label: string;
+            /** @description True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here. */
+            repeats_on_phone?: boolean;
             /** Format: int64 */
             revision: number;
         };
@@ -7480,11 +7500,19 @@ export interface components {
          * @enum {string}
          */
         UpdateOutcome: "copied" | "no_destination" | "without_copy" | "no_step";
+        VersionText: {
+            /** @description Null when the save is no UTF-8 text, is longer than 1 MiB or cannot be read now. */
+            text?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
         WeeklyChore: {
             /** @description Global account ID from the household member list. */
             assignee: string | null;
             /** Format: date */
             due_on: string;
+            /** @description True when a phone added something that is not shown here, such as notes, a place or a reminder. It goes along when the task moves. */
+            has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
             /** Format: int64 */
@@ -10508,6 +10536,65 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readFileVersionText: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The file’s UUID */
+                id: string;
+                /** @description A save number listed for this file UUID */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The text of that save */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionText"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such save that you may see */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {

@@ -147,6 +147,12 @@ abstract class TasksTexts {
   /// Others gain sight of it.
   String get moveShows;
 
+  /// Others also get what the phone added to it.
+  String get moveNotes;
+
+  /// Why a task cannot be ticked off here, or reopened when it is done.
+  String onPhone({required bool done});
+
   /// The person has to do it then.
   String get becomesYours;
 
@@ -366,6 +372,12 @@ class EnglishTasksTexts extends TasksTexts {
   @override
   String get moveShows =>
       'Everyone in this household except guests will see and can change it.';
+  @override
+  String get moveNotes =>
+      'What you added on your phone, such as notes, goes with it.';
+  @override
+  String onPhone({required bool done}) =>
+      done ? 'Reopen it on your phone.' : 'Tick it off on your phone.';
   @override
   String get becomesYours => 'It becomes your task.';
   @override

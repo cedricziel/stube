@@ -275,12 +275,12 @@ async fn shopping_json_preserves_state() {
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&archive.0).unwrap(),
-        json!([{"id":milk.uuid(),"label":"Milk","checked":true,"revision":1,"list_id":null},
-               {"id":tent,"label":"Tent","checked":false,"revision":0,"list_id":id}])
+        json!([{"id":milk.uuid(),"label":"Milk","checked":true,"revision":1,"list_id":null,"ical":null},
+               {"id":tent,"label":"Tent","checked":false,"revision":0,"list_id":id,"ical":null}])
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&archive.1).unwrap(),
-        json!([{"id":bins.uuid(),"title":"Bins","due_on":"2026-12-29","assignee":null,"frequency":"weekly","list_id":null}])
+        json!([{"id":bins.uuid(),"title":"Bins","due_on":"2026-12-29","assignee":null,"frequency":"weekly","list_id":null,"ical":null}])
     );
 }
 

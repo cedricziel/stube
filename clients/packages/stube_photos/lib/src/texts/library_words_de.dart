@@ -165,27 +165,8 @@ class GermanLibraryWords extends LibraryWords {
     PhotosSelectionKind.saveZip || PhotosSelectionKind.saveZipToFiles => 'ZIP',
   };
 
-  static String? _length(Duration? length) {
-    final total = length?.inSeconds ?? 0;
-    if (total <= 0) return null;
-    String unit(int count, String name) =>
-        '$count $name${count == 1 ? '' : 'n'}';
-    return [
-      if (total >= 3600) unit(total ~/ 3600, 'Stunde'),
-      if (total % 3600 >= 60) unit(total % 3600 ~/ 60, 'Minute'),
-      if (total % 60 > 0) unit(total % 60, 'Sekunde'),
-    ].join(' ');
-  }
-
   @override
-  String caption(StubeMediaItem item) => [
-    ?item.caption,
-    if (item.failed) 'nicht geladen',
-    if (item.video) 'Video' else if (item.hasMotion) 'Foto mit Bewegung',
-    if (item.video) ?_length(item.duration),
-    if (item.favourite) 'Favorit',
-    if (item.isNew) 'neu',
-  ].join(', ');
+  String caption(StubeMediaItem item) => const GermanTexts().mediaLabel(item);
   @override
   String tile(String caption, {required bool video, required bool? selected}) =>
       switch (selected) {
@@ -194,5 +175,6 @@ class GermanLibraryWords extends LibraryWords {
         true => '${video ? 'Video' : 'Foto'} abwählen, $caption',
       };
   @override
-  String retryTile(String caption) => 'Kleines Bild neu laden, $caption';
+  String retryTile(String caption) =>
+      const GermanTexts().retryThumbnail(caption);
 }

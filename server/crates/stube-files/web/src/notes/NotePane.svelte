@@ -30,6 +30,7 @@
   import { pictureOf } from "../previews.ts";
   import { type Coming, isPicture, named as pictureNamed } from "./adding.svelte.ts";
   import { type Entry, listNotes } from "./api.ts";
+  import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
   import { type Desk, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
@@ -101,7 +102,7 @@
     /** Where a note opens: a new object for each time a link was followed. */
     spot: { readonly heading: string | undefined };
     /** Opens the note that a link names, or starts it. */
-    onfollow: (link: NoteLink, from: string) => void;
+    onfollow: (link: NoteLink | PathLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
     onopen?: (id: string) => void;
@@ -1003,8 +1004,8 @@
         picture={pictureAt}
         {...adding && { adding, onpictures: addPictures }}
         notes={known}
-        onfollow={(link: NoteLink) => {
-          if (link.name) onfollow(link, place);
+        onfollow={(link: NoteLink | PathLink) => {
+          if ("path" in link || link.name) onfollow(link, place);
           else if (link.heading) area?.goTo(link.heading);
         }}
         {...ontag && { ontag }}
@@ -1028,8 +1029,8 @@
         titled={begins}
         known={({ name }: NoteLink) =>
           !name || tree?.resolve(name, place) !== undefined}
-        onfollow={(link: NoteLink) => {
-          if (link.name) onfollow(link, place);
+        onfollow={(link: NoteLink | PathLink) => {
+          if ("path" in link || link.name) onfollow(link, place);
           else goToHeading(page, link.heading);
         }}
         {ontag}

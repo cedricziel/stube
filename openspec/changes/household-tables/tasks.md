@@ -39,8 +39,8 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 
 ## 6. Maintain inventory in Hub
 
-- [ ] 6.1 Fail `hub_inventory_compact_and_wide` before wiring discovery, table and field management, row editing and queries in Hub.
-- [ ] 6.2 Fail `hub_share_export_and_clear_revoked_grid` and `hub_conflict_keeps_input` before completing grants, save and recovery.
+- [x] 6.1 Fail `hub_inventory_compact_and_wide` before wiring discovery, table and field management, row editing and queries in Hub.
+- [x] 6.2 Fail `hub_share_export_and_clear_revoked_grid` and `hub_conflict_keeps_input` before completing grants, save and recovery.
 
 ## 7. Prove the household workflow
 

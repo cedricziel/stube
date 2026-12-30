@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
 /// Lets the frame around a page know that the page is selecting, so that it puts its own top bar
@@ -95,7 +96,9 @@ class StubeSelectionBar extends StatelessWidget {
         automaticallyImplyLeading: false,
         leading: IconButton(
           focusNode: closeFocus,
-          tooltip: back ? 'Back' : 'Cancel',
+          tooltip: back
+              ? StubeTexts.ofScreen(context).back
+              : StubeTexts.ofScreen(context).cancel,
           onPressed: onClose,
           icon: Icon(back ? Icons.arrow_back : Icons.close),
         ),
@@ -149,6 +152,7 @@ class StubeSelectionActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final style = Theme.of(context).textTheme.labelMedium;
+    final more = StubeTexts.ofScreen(context).more;
     final scaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
     double width(String words) {
@@ -177,7 +181,7 @@ class StubeSelectionActions extends StatelessWidget {
               short ? action.shortLabel : action.visibleLabel;
           var shown = actions.length;
           if (sum(actions.map(words)) > room) {
-            var used = width('More');
+            var used = width(more);
             shown = 0;
             for (final action in actions) {
               used += width(words(action));
@@ -202,7 +206,7 @@ class StubeSelectionActions extends StatelessWidget {
               if (shown < actions.length)
                 Flexible(
                   child: PopupMenuButton<VoidCallback>(
-                    tooltip: 'More',
+                    tooltip: more,
                     onSelected: (run) => run(),
                     itemBuilder: (context) => [
                       for (final action in actions.skip(shown))
@@ -215,7 +219,7 @@ class StubeSelectionActions extends StatelessWidget {
                     child: _face(
                       context,
                       const Icon(Icons.more_horiz),
-                      const Text('More'),
+                      Text(more),
                     ),
                   ),
                 ),

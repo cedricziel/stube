@@ -8,6 +8,14 @@ This is a product direction. The [roadmap](roadmap.md#build-and-share-household-
 
 Opening an authenticated web link to a published table resolves the app through Tables and opens its original grid with your current role. The link is checked again when the window regains focus or visibility; a revoked or removed link shows **Not found** and clears the open rows. Readers stay read-only, while editors and owners keep their existing actions. Direct table links keep working when only the app link is removed.
 
+## Open a published app link in Hub
+
+Opening an authenticated Hub link to a published table resolves the app through Tables and opens its original grid with your current role. Hub checks the link again when the app returns to the foreground; a revoked or removed link shows **Not found** and clears the open rows, drafts and dialogs. Readers stay read-only, while editors and owners keep their existing actions. Direct table links keep working when only the app link is removed.
+
+## Open published apps from the Hub launcher
+
+Authorized household apps appear as tiles on Hub's **Home** only while Tables is enabled and you can read the table. Choosing one opens its original grid in the Tables section and keeps ordinary module navigation available. Entries live only in the session: signing out, switching households, a failed refresh or losing access clears them.
+
 ## Open published apps from the web launcher
 
 Authorized household apps appear in **Launcher** with **Ctrl+K** or **Command+K** and as tiles on **Home** only while Tables is enabled and you can read the table. Choosing one opens its original grid in the Tables window, reusing an open Tables window so only one window shows it. Entries live only in the session: signing out, switching households, a failed refresh or losing access clears them, while ordinary module navigation stays available.

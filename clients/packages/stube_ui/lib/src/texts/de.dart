@@ -1,5 +1,7 @@
 import 'package:stube_core/stube_core.dart';
 
+import '../media/stube_media_grid.dart' show StubeMediaItem;
+import '../states/stube_toast.dart' show StubeToastKind;
 import 'stube_texts.dart';
 
 /// The shared screens in German with "du". `de_formal.dart` has the texts that differ with "Sie".
@@ -171,6 +173,42 @@ class GermanTexts extends StubeTexts {
 
   @override
   String get retry => 'Erneut versuchen';
+  @override
+  String get back => 'Zurück';
+  @override
+  String get moreActions => 'Weitere Aktionen';
+
+  static String? _length(Duration? length) {
+    final total = length?.inSeconds ?? 0;
+    if (total <= 0) return null;
+    String unit(int count, String name) =>
+        '$count $name${count == 1 ? '' : 'n'}';
+    return [
+      if (total >= 3600) unit(total ~/ 3600, 'Stunde'),
+      if (total % 3600 >= 60) unit(total % 3600 ~/ 60, 'Minute'),
+      if (total % 60 > 0) unit(total % 60, 'Sekunde'),
+    ].join(' ');
+  }
+
+  @override
+  String mediaLabel(StubeMediaItem item) => [
+    ?item.caption,
+    if (item.failed) 'nicht geladen',
+    if (item.video) 'Video' else if (item.hasMotion) 'Foto mit Bewegung',
+    if (item.video) ?_length(item.duration),
+    if (item.favourite) 'Favorit',
+    if (item.isNew) 'neu',
+  ].join(', ');
+  @override
+  String retryThumbnail(String label) => 'Kleines Bild neu laden, $label';
+  @override
+  String get newMark => 'Neu';
+  @override
+  String toastKind(StubeToastKind kind) => switch (kind) {
+    StubeToastKind.info => 'Hinweis',
+    StubeToastKind.success => 'Erledigt',
+    StubeToastKind.error => 'Fehler',
+  };
   @override
   String get photosPerRow => 'Fotos pro Reihe';
   @override

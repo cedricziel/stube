@@ -110,3 +110,9 @@ Requires: mcp-host group 5 ("Tool pipeline"); mcp-host group 6 ("Core tools and 
 ## 16. Verification
 
 - [ ] 16.1 Run `make check` and the project `verify` skill; both pass.
+
+## 17. Link-only share roles
+
+Requires: authorization group 2 ("Schema compiler, built-ins and configuration"); authorization group 10 ("REST: shares")
+
+- [x] 17.1 `AuthzTypeDef::link_share_role` (module contract 1.49): the relation accepts links only, and direct shares and role changes refuse it; test first: `links::tests::link_only_role_is_held_by_links_alone`, `schema::tests::a_link_only_share_role_accepts_links_and_nothing_else`.

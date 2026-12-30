@@ -45,7 +45,7 @@ A module SHALL declare its object types as contributions, each with relations (a
 
 ### Requirement: Declarations are validated at startup
 
-The server SHALL refuse to start when any declaration references an undeclared relation, permission or type, uses an arrow whose left side is not a relation, names an undeclared household permission, defines a cycle of computed usersets within one type, reuses a name for a relation and a permission, or declares share roles without a `share` permission.
+The server SHALL refuse to start when any declaration references an undeclared relation, permission or type, uses an arrow whose left side is not a relation, names an undeclared household permission, defines a cycle of computed usersets within one type, reuses a name for a relation and a permission, declares share roles without a `share` permission, or declares a link-only share role whose relation accepts anything but links.
 
 #### Scenario: Arrow through a permission is rejected
 
