@@ -1151,7 +1151,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         mounted &&
         identical(widget.session, session) &&
         _accountRoute == route &&
-        route.isCurrent &&
+        // Setting up this device is a page above the one for a phone.
+        (phone == null ? route.isCurrent : route.isActive) &&
         !_signingOut &&
         _switching == null &&
         (household == null || _isCurrentHousehold(household.id));
