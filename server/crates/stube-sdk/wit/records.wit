@@ -25,6 +25,8 @@ interface records {
     cursor: option<string>,
   }
   record page { items: list<row>, next-cursor: option<string> }
+  // Four global IDs owned by the bound provider: collection, live row, stock and minimum decimal fields.
+  record comparison-source { collection: string, row: string, stock: string, minimum: string }
   resource snapshot {
     schema: func() -> list<u8>;
     next: func() -> result<option<list<u8>>, problem>;

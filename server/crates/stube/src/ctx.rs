@@ -287,6 +287,26 @@ pub(crate) fn module_ctx(
     let activity: Arc<dyn Activity> = concrete;
     let concrete: Arc<stube_notify::NotifyService> = Arc::clone(&services.notify);
     let notify: Arc<dyn stube_sdk::notify::Notify> = concrete;
+    let declares = |name: &str| {
+        manifest
+            .capabilities
+            .iter()
+            .any(|capability| capability.name() == name)
+    };
+    let records = stube_db::records::RecordStore::new(
+        services.db.clone(),
+        manifest.id,
+        Arc::clone(&services.authz),
+        Arc::clone(&services.changes),
+        Arc::new(ModuleEvents::records()),
+        Arc::clone(&services.cursors),
+    )?;
+    let records =
+        if declares(Capability::Records.name()) && declares(Capability::RecordComparisons.name()) {
+            records.with_comparisons()
+        } else {
+            records
+        };
     let mut builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -316,17 +336,7 @@ pub(crate) fn module_ctx(
     .notify(notify)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
-    .service::<dyn stube_sdk::records::Records>(
-        Capability::Records,
-        Arc::new(stube_db::records::RecordStore::new(
-            services.db.clone(),
-            manifest.id,
-            Arc::clone(&services.authz),
-            Arc::clone(&services.changes),
-            Arc::new(ModuleEvents::records()),
-            Arc::clone(&services.cursors),
-        )?),
-    )
+    .service::<dyn stube_sdk::records::Records>(Capability::Records, Arc::new(records))
     // Kept only when the manifest declares `blobs`.
     .content(services.content.bind(manifest.id))
     // Registered only when the manifest declares `authz`; bound to this module, so a
@@ -361,6 +371,8 @@ pub(crate) fn module_ctx(
     .service::<dyn stube_sdk::Dates>(Capability::Dates, Arc::new(services.dates.clone()))
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
+    // Record comparisons are host-owned; `record-comparisons` names no ctx accessor.
+    .service::<()>(Capability::RecordComparisons, Arc::new(()))
     // Actions are dispatched through contributions; `actions` names no ctx accessor.
     .service::<()>(Capability::Actions, Arc::new(()))
     // Registered only when the manifest declares `events`.

@@ -40,6 +40,7 @@ impl Module for Tables {
             .default_enabled(false)
             .capabilities(&[
                 Capability::Records,
+                Capability::RecordComparisons,
                 Capability::Mcp,
                 Capability::Db,
                 Capability::Authz,

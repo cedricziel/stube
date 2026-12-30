@@ -782,6 +782,7 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Thumbnails);
     registry.provide(Capability::Dates);
     registry.provide(Capability::Records);
+    registry.provide(Capability::RecordComparisons);
     registry.provide(Capability::Actions);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
