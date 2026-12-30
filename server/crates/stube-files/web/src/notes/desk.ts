@@ -322,14 +322,26 @@ export class Desk {
     if (!this.#current(id, epoch)) return settled;
     if (!nextBase) {
       const file = copy?.id ?? state.base?.file;
-      if (file)
-        this.#states.set(
-          id,
-          slot(state.pane, undefined, nextParent, nextName, copy, nextWithin, {
-            confirmed: { file, text: sentText },
-          }),
-        );
-      return unsure();
+      if (!file) return unsure();
+      const target = {
+        pane: state.pane,
+        parent: nextParent,
+        name: nextName,
+        within: nextWithin,
+        copy,
+      };
+      const next = {
+        ...draft,
+        base: { file, etag: "", text: sentText },
+        parent: nextParent,
+        name: nextName,
+        within: nextWithin,
+      };
+      const result = await this.#send(next, copy, true);
+      return this.#result(id, epoch, target, undefined, next, result, {
+        file,
+        text: sentText,
+      });
     }
     const sameText = draft.text === sentText;
     if (sameText) {
@@ -397,35 +409,7 @@ export class Desk {
           within: state.within,
         };
         const result = await this.#send(target, state.copy, true);
-        if (!this.#current(id, epoch)) return result;
-        if (result.written) {
-          if (
-            !this.#learn(
-              id,
-              epoch,
-              state.pane,
-              result.written,
-              target.text,
-              state.parent,
-              state.within,
-              state.copy,
-            )
-          ) {
-            const file = result.written.copy ?? state.copy?.id ?? state.confirmed.file;
-            this.#states.set(
-              id,
-              slot(state.pane, undefined, state.parent, result.written.name, state.copy, state.within, {
-                confirmed: { file, text: target.text },
-              }),
-            );
-          }
-          return result;
-        }
-        this.#states.set(id, {
-          ...state,
-          lost: result.unanswered ? { draft: target, reconcile: true } : undefined,
-        });
-        return result;
+        return this.#result(id, epoch, state, undefined, target, result, state.confirmed);
       }
       if (state?.base) {
         const base =

@@ -612,9 +612,10 @@
       );
     }
     if (from && other && !written.base && text !== sent) {
-      // Nothing can go into the other note without its version. The next save keeps this apart too.
-      failure = "What you typed last is not saved yet.";
-      onsaved();
+      // The version of the other note is not known: the next save reads that note first.
+      base = { file: other.id, etag: "", text: sent };
+      if (!gone) pace.typed();
+      onsaved(gone ? undefined : other);
       return false;
     }
     const next = written.base;

@@ -12,6 +12,10 @@ const GARDEN = fileId(11);
 const MAY = "Beans in May\n\nWater daily";
 const JUNE = "Beans in June\n\nWater daily";
 const JULY = "Beans in July\n\nWater daily";
+const SHOP = "Shopping\n\nMilk\n\nBread";
+const SHOP_MINE = SHOP.replace("Milk", "Milk and eggs");
+const SHOP_THEIRS = SHOP.replace("Bread", "Bread THEIRS");
+const SHOP_WANT = SHOP_MINE.replace("Bread", "Bread THEIRS");
 
 type Hook = (
   method: string,
@@ -287,12 +291,37 @@ describe("Continuing after a lost reply", () => {
       file.text = "Shopping\n\nMilk\n\nBread and jam";
       file.version = 2;
     }
-    expect(await desk.save("n", note("Shopping on Friday\n\nMilk\n\nBread"))).toMatchObject({
-      unsure: true,
-    });
     const saved = await desk.save("n", note("Shopping on Friday\n\nMilk\n\nBread"));
     expect(saved.written?.base?.text).toBe("Shopping on Friday\n\nMilk\n\nBread and jam");
     expectShopping(server, "Shopping on Friday\n\nMilk\n\nBread and jam", 3);
+  });
+
+  it("a_refused_reconcile_after_a_lost_reply_keeps_the_text", async () => {
+    const server = filled();
+    loseNewNote(server);
+    const desk = newDesk(server);
+    await desk.save("n", note(SHOP));
+    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    expect(file).toBeTruthy();
+    if (file) {
+      file.text = SHOP_THEIRS;
+      file.version = 2;
+    }
+    server.fail = (method, path) =>
+      method === "GET" && path.endsWith("/content")
+        ? problem(403, "urn:stube:problem:forbidden", "Forbidden")
+        : undefined;
+    const denied = await desk.save("n", note(SHOP_MINE));
+    expect(denied.written).toBeUndefined();
+    expect(denied.unsure).toBeUndefined();
+    expect(denied.message).toContain("You can view this note but not change it.");
+    expect(await desk.left("n")).toMatchObject({ text: SHOP_MINE });
+    expectShopping(server, SHOP_THEIRS, 2);
+    server.fail = undefined;
+    const saved = await desk.save("n", note(SHOP_MINE));
+    expect(saved.written?.base?.text).toBe(SHOP_WANT);
+    expectShopping(server, SHOP_WANT, 3);
+    expect(server.files.size).toBe(4);
   });
 
   it("reconciles_after_a_lost_reply_without_a_version", async () => {
@@ -414,6 +443,49 @@ describe("Continuing after a lost reply", () => {
     expect(saved.written?.base?.text).toBe(JULY);
     expectFile(server, JULY, 2);
     expect(server.writes.map(({ text }) => text)).toEqual([JULY]);
+  });
+
+  it("discarding_clears_a_reconcile_after_a_lost_reply", async () => {
+    const server = filled();
+    let creates = 0;
+    let dropped = false;
+    const active: { desk?: Desk } = {};
+    intercept(server, async (method, path, _init, go) => {
+      if (isPut(method, path) && !dropped) {
+        dropped = true;
+        active.desk?.drop("n");
+        lost();
+      }
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) lost();
+      return response;
+    });
+    const desk = newDesk(server);
+    active.desk = desk;
+    await desk.save("n", note(SHOP));
+    const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+    expect(file).toBeTruthy();
+    if (file) {
+      file.text = SHOP_THEIRS;
+      file.version = 2;
+    }
+    expect(await desk.save("n", note(SHOP_MINE))).toMatchObject({ unsure: true });
+    expect(dropped).toBe(true);
+    expect(await desk.left("n")).toBeUndefined();
+    expectShopping(server, SHOP_THEIRS, 2);
+    const later = "Shopping later\n\nMilk\n\nBread";
+    const saved = await desk.save("n", note(later));
+    expect(saved.written?.base?.text).toBe(later);
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Shopping"))
+        .map(({ name, text }) => [name, text])
+        .sort(),
+    ).toEqual([
+      ["Shopping (1).md", later],
+      ["Shopping.md", SHOP_THEIRS],
+    ]);
+    expect(server.writes.map(({ text }) => text)).not.toContain(SHOP_MINE);
   });
 
   it("a_newer_pane_base_drops_the_old_attempt", async () => {
@@ -863,6 +935,113 @@ describe("Lost notes in the page", () => {
       await newNoteOwnLine(leave, failUpload);
     },
   );
+
+  it("keeps_saving_in_a_copy_changed_before_its_version_is_read", async () => {
+    const base = "Title\n\nOne\n\nTwo\n\nMiddle\n\nTail";
+    const sent = base.replace("One", "One MINE");
+    const copyEdit = sent.replace("Tail", "Tail THEIRS");
+    const newer = sent.replace("Two", "Two MINE");
+    const joined = newer.replace("Tail", "Tail THEIRS");
+    const server = fresh(base);
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    let creates = 0;
+    let reached = (): void => undefined;
+    const copied = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        const copy = [...server.files.values()].find(
+          ({ name }) => name === "Garden (1).md",
+        );
+        if (copy) {
+          copy.text = copyEdit;
+          copy.version = 2;
+        }
+        reached();
+        await gate;
+      }
+      return response;
+    });
+    const { area, ui } = await page(server);
+    garden(server, base.replace("One", "One THEIRS"), 2);
+    write(area, sent);
+    await pass(PAUSE_MS + 200);
+    await copied;
+    write(area, newer);
+    free();
+    await settle();
+    expect(ui.queryByText("What you typed last is not saved yet.")).toBeNull();
+    expect(textOf(area)).toBe(joined);
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Garden"))
+        .map(({ name, text }) => [name, text])
+        .sort(),
+    ).toEqual([
+      ["Garden (1).md", joined],
+      ["Garden.md", base.replace("One", "One THEIRS")],
+    ]);
+    expect(server.files.size).toBe(4);
+  });
+
+  async function lostNewNoteAndSwitch(their: string): Promise<NotesServer> {
+    const server = filled();
+    let creates = 0;
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path) && creates++ === 0) {
+        const file = [...server.files.values()].find(
+          ({ name }) => name === "Shopping.md",
+        );
+        if (file) {
+          file.text = their;
+          file.version = 2;
+        }
+        lost();
+      }
+      return response;
+    });
+    const { area, ui } = await newPage(server);
+    write(area, ST);
+    await pass(PAUSE_MS + 200);
+    for (
+      let i = 0;
+      i < 20 &&
+      !ui.queryAllByText("Not saved: no connection").length;
+      i++
+    )
+      await pass(10);
+    expect(creates).toBe(1);
+    write(area, sMine);
+    fireEvent.click(ui.getByRole("treeitem", { name: "Garden" }));
+    await settle();
+    return server;
+  }
+
+  it("switching_away_after_a_lost_reply_joins_newer_text", async () => {
+    const server = await lostNewNoteAndSwitch(sTheir);
+    expectShopping(server, sWant, 3);
+    expect(server.files.size).toBe(4);
+  });
+
+  it("switching_away_after_a_lost_reply_keeps_both_on_conflict", async () => {
+    const server = await lostNewNoteAndSwitch(ST.replace("Milk", "Oat"));
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Shopping"))
+        .map(({ name, text, version }) => [name, text, version])
+        .sort(),
+    ).toEqual([
+      ["Shopping (1).md", sMine, 1],
+      ["Shopping.md", ST.replace("Milk", "Oat"), 2],
+    ]);
+    expect(server.files.size).toBe(5);
+  });
 
   it("typing_on_their_line_while_an_existing_join_is_on_its_way_keeps_both", async () => {
     const base = "Beans in May\n\nWater daily\n\nPeas";
