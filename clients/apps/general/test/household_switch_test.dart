@@ -848,8 +848,8 @@ void main() {
       expect(barLabels(tester), ['Files', 'Settings']);
       expect(
         server.modulesRequests(),
-        1,
-        reason: 'Flat\'s modules are still right',
+        2,
+        reason: 'Flat is retained and its modules are read again once',
       );
       expect(session.tokens.household, homeId);
 
