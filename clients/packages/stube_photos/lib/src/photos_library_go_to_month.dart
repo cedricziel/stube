@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'photos_library_visibility.dart';
+import 'texts/library_words.dart';
 
 /// The bar's **Go to month**, shown while the Library under [title] has a list.
 class PhotosLibraryGoToMonthAction extends StatelessWidget {
@@ -17,7 +18,7 @@ class PhotosLibraryGoToMonthAction extends StatelessWidget {
     builder: (context, open, _) => open == null
         ? const SizedBox.shrink()
         : IconButton(
-            tooltip: 'Go to month',
+            tooltip: LibraryWords.of(context).goToMonth,
             onPressed: open,
             icon: const Icon(Icons.calendar_month_outlined),
           ),
@@ -56,7 +57,7 @@ Future<String?> choosePhotosLibraryMonth(
   String yearLabel(String year) =>
       localizations.formatYear(DateTime(int.parse(year)));
 
-  final year = await ask('Go to month', [
+  final year = await ask(LibraryWords.of(context).goToMonth, [
     ...{for (final key in months) key.substring(0, 4)},
   ], yearLabel);
   if (year == null || !context.mounted) return null;
