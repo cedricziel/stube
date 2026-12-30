@@ -36,13 +36,13 @@ const MAX_ATTEMPTS: u32 = 10;
 
 /// Registers the two reindex jobs and the completion event.
 pub(crate) fn contribute(handle: &ApiHandle, contributions: &mut Contributions) {
-    for kind in [RUN_JOB, REINDEX_JOB] {
-        contributions.add(
-            JobKind::new(kind, Arc::new(ReindexJob(handle.clone())))
-                .lease(Duration::from_secs(300))
-                .max_attempts(MAX_ATTEMPTS),
-        );
-    }
+    let job = |kind| {
+        JobKind::new(kind, Arc::new(ReindexJob(handle.clone())))
+            .lease(Duration::from_secs(300))
+            .max_attempts(MAX_ATTEMPTS)
+    };
+    contributions.add(job(RUN_JOB).household_visible());
+    contributions.add(job(REINDEX_JOB));
     contributions
         .add(stube_sdk::events::EventType::new(REINDEX_COMPLETED).client_visible("manage"));
 }

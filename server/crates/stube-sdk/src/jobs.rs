@@ -464,6 +464,8 @@ pub struct JobKind {
     pub lease: Duration,
     /// Attempts before the job goes `dead`.
     pub max_attempts: u32,
+    /// Whether those who manage the household see its jobs, and may retry and cancel them.
+    pub household_visible: bool,
     /// Runs the jobs.
     pub handler: Arc<dyn JobHandler>,
 }
@@ -478,6 +480,7 @@ impl JobKind {
             priority: 0,
             lease: Duration::from_secs(60),
             max_attempts: 10,
+            household_visible: false,
             handler,
         }
     }
@@ -521,6 +524,15 @@ impl JobKind {
         self.max_attempts = max;
         self
     }
+
+    /// Shows the jobs to those who manage the household. Only for work that somebody with
+    /// that right asked for: a kind that a save, an upload or a deletion enqueues stays with
+    /// the server's administrators.
+    #[must_use]
+    pub const fn household_visible(mut self) -> Self {
+        self.household_visible = true;
+        self
+    }
 }
 
 impl fmt::Debug for JobKind {
@@ -531,6 +543,7 @@ impl fmt::Debug for JobKind {
             .field("priority", &self.priority)
             .field("lease", &self.lease)
             .field("max_attempts", &self.max_attempts)
+            .field("household_visible", &self.household_visible)
             .finish_non_exhaustive()
     }
 }
