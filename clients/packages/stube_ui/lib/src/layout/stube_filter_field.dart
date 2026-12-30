@@ -76,6 +76,7 @@ class StubeFilterField extends StatelessWidget {
       onChanged: (_) => onChanged(),
       decoration: InputDecoration(
         labelText: label,
+        border: const UnderlineInputBorder(),
         isDense: slim,
         prefixIcon: slim ? const Icon(Icons.search) : null,
         suffixIcon: controller.text.isEmpty

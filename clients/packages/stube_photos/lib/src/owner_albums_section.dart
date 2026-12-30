@@ -1305,7 +1305,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               }),
               decoration: InputDecoration(
                 labelText: says.albumName,
-                border: const OutlineInputBorder(),
                 errorText: _invalidName && (!_creating || _name.text.isNotEmpty)
                     ? says.nameLimit
                     : null,
@@ -1321,7 +1320,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
               }),
               decoration: InputDecoration(
                 labelText: says.description,
-                border: const OutlineInputBorder(),
                 errorText: _invalidDescription ? says.descriptionLimit : null,
               ),
             ),

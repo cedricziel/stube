@@ -1386,12 +1386,15 @@ class _TasksState extends State<_Tasks> {
           audience(tokens),
         if (items != null && editing != null) ...[
           if (changed != null) conflictNote(),
-          TextField(
-            controller: listName,
-            enabled: enabled,
-            autofocus: true,
-            decoration: InputDecoration(labelText: says.listNameLabel),
-            onSubmitted: enabled ? (_) => saveName() : null,
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: tokens.space2),
+            child: TextField(
+              controller: listName,
+              enabled: enabled,
+              autofocus: true,
+              decoration: InputDecoration(labelText: says.listNameLabel),
+              onSubmitted: enabled ? (_) => saveName() : null,
+            ),
           ),
           if (adds && editing == _Edit.create) whoSeesIt(tokens, enabled),
           Wrap(
