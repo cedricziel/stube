@@ -558,7 +558,7 @@ void main() {
     expect(find.text('Foto 1 von 2'), findsOneWidget);
   });
 
-  testWidgets('the albums to choose from stay one language', (tester) async {
+  testWidgets('the albums to choose from are in German', (tester) async {
     final (session, _) = await prepare(
       tester,
       language: StubeLanguage.german,
@@ -584,7 +584,7 @@ void main() {
     await shown(tester);
     await tester.tap(find.byTooltip('Zu Album hinzufügen'));
     await tester.pump();
-    expect(find.text('Add to album'), findsOneWidget);
-    expect(find.byTooltip('Back'), findsOneWidget);
+    expect(find.text('Zu Album hinzufügen'), findsOneWidget);
+    expect(find.byTooltip('Zurück'), findsOneWidget);
   });
 }

@@ -9,49 +9,12 @@ import 'album_contributions.dart';
 import 'photos_library_month_loader.dart';
 import 'photos_library_screen.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'texts/album_words.dart';
 
 /// [count] things in words: items once a video is among them.
 String albumItemWords(int count, {required bool video}) => count == 1
     ? '1 ${video ? 'video' : 'photo'}'
     : '$count ${video ? 'items' : 'photos'}';
-
-/// What adding to the album [title] answered, in words.
-String albumAddNotice(
-  List<AlbumAddResult> result,
-  String title, {
-  bool video = false,
-}) {
-  final unavailable = result
-      .where((r) => r == AlbumAddResult.unavailable)
-      .length;
-  if (result.length > 1) {
-    final there = result.length - unavailable;
-    final all = albumItemWords(result.length, video: video);
-    if (there == 0) return albumAddFailure(null, result.length, video: video);
-    final count = unavailable == 0 ? all : '$there of $all';
-    final said = result.contains(AlbumAddResult.alreadyPresent)
-        ? '$count ${there == 1 ? 'is' : 'are'} now in $title'
-        : 'Added $count to $title';
-    return unavailable == 0 ? said : '$said. $unavailable unavailable.';
-  }
-  return switch (result.single) {
-    AlbumAddResult.added => 'Added to $title',
-    AlbumAddResult.alreadyPresent => 'Already in $title',
-    AlbumAddResult.unavailable =>
-      'Could not add this ${video ? 'video' : 'photo'}.',
-  };
-}
-
-/// Why adding [count] things failed, in words.
-String albumAddFailure(
-  StubeProblem? problem,
-  int count, {
-  bool video = false,
-}) =>
-    problem?.title ??
-    (count > 1
-        ? 'Could not add these ${video ? 'items' : 'photos'}.'
-        : 'Could not add this ${video ? 'video' : 'photo'}.');
 
 /// Asks before photos go into a shared album. It first says who will see them, and nothing can
 /// be added while that cannot be said.
@@ -107,16 +70,32 @@ class AlbumAddConfirm extends StatefulWidget {
   final bool busy;
 
   /// Why they were not added.
-  final String? notice;
+  final AlbumText? notice;
 
   @override
   State<AlbumAddConfirm> createState() => _AlbumAddConfirmState();
 }
 
 class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
-  List<String>? _audience;
-  String? _problem;
+  /// Who sees the album, and the names of the household.
+  ({AlbumAudience audience, Map<String, String> names})? _audience;
+  AlbumText? _problem;
   bool _canRetry = false;
+
+  /// What adding means for who sees the photos.
+  List<String> _consequences(AlbumWords says) {
+    final known = _audience;
+    if (known == null) return const [];
+    final (:audience, :names) = known;
+    final alone = !audience.everyone && audience.accounts.isEmpty;
+    return [
+      says.whoSees(audience, [
+        for (final id in audience.accounts) says.person(names, id),
+      ]),
+      if (_contributes) says.ownerMayShare(names[widget.album.owner]),
+      if (!alone) says.originalsSayWhere(video: widget.video),
+    ];
+  }
 
   bool get _contributes => widget.album.role != 'owner';
 
@@ -149,7 +128,7 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
       if (!_current) return;
       if (audience == null) {
         setState(() {
-          _problem = 'You can’t add to this album.';
+          _problem = (says) => says.mayNotAdd;
           _canRetry = false;
         });
         return;
@@ -157,46 +136,21 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
       final names = {
         for (final member in members) member.id: member.displayName,
       };
-      final owner = names[widget.album.owner] ?? 'Its owner';
-      final alone = !audience.everyone && audience.accounts.isEmpty;
-      setState(
-        () => _audience = [
-          _whoSees(audience, names),
-          if (_contributes) '$owner can share it with more people later.',
-          if (!alone)
-            'People who see the album can download the originals, which '
-                'include where each ${widget.video ? '' : 'photo '}was taken.',
-        ],
-      );
+      setState(() => _audience = (audience: audience, names: names));
     } on Object {
       if (!_current) return;
       setState(() {
-        _problem = 'Could not read who can see this album.';
+        _problem = (says) => says.audienceNotRead;
         _canRetry = true;
       });
     }
   }
 
-  static String _whoSees(AlbumAudience audience, Map<String, String> names) {
-    if (audience.everyone) {
-      return 'Everyone in the household can see this album.';
-    }
-    if (audience.accounts.isEmpty) return 'Nobody else can see this album now.';
-    final people = [
-      for (final id in audience.accounts) albumPersonName(names, id),
-    ];
-    final last = people.removeLast();
-    return people.isEmpty
-        ? '$last can see this album.'
-        : '${people.join(', ')} and $last can see this album.';
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final audience = _audience;
-    final photos = albumItemWords(widget.count, video: widget.video);
-    final ready = audience != null;
+    final says = AlbumWords.of(context);
+    final ready = _audience != null;
     return Padding(
       padding: EdgeInsets.symmetric(
         horizontal: tokens.space5,
@@ -208,17 +162,21 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
         spacing: tokens.space3,
         children: [
           Text(
-            'Add $photos to “${widget.album.title}”?',
+            says.addQuestion(
+              widget.count,
+              widget.album.title,
+              video: widget.video,
+            ),
             style: Theme.of(context).textTheme.titleMedium,
           ),
-          for (final line in audience ?? const <String>[]) Text(line),
+          for (final line in _consequences(says)) Text(line),
           if (_problem case final problem?)
-            Semantics(liveRegion: true, child: Text(problem))
+            Semantics(liveRegion: true, child: Text(problem(says)))
           else if (!ready)
-            const StubeLoading(label: 'Checking who can see it'),
+            StubeLoading(label: says.checkingAudience),
           if (widget.notice case final notice?)
-            Semantics(liveRegion: true, child: Text(notice)),
-          if (widget.busy) const StubeLoading(label: 'Adding photos'),
+            Semantics(liveRegion: true, child: Text(notice(says))),
+          if (widget.busy) StubeLoading(label: says.adding(widget.count)),
           Wrap(
             alignment: WrapAlignment.end,
             spacing: tokens.space2,
@@ -226,17 +184,17 @@ class _AlbumAddConfirmState extends State<AlbumAddConfirm> {
             children: [
               TextButton(
                 onPressed: widget.busy ? null : widget.onCancel,
-                child: const Text('Cancel'),
+                child: Text(says.cancel),
               ),
               if (_problem != null && _canRetry)
-                TextButton(onPressed: _read, child: const Text('Try again'))
+                TextButton(onPressed: _read, child: Text(says.tryAgain))
               else if (_problem == null)
                 FilledButton(
                   style: FilledButton.styleFrom(
                     minimumSize: const Size.square(kMinInteractiveDimension),
                   ),
                   onPressed: ready && !widget.busy ? widget.onAdd : null,
-                  child: Text('Add $photos'),
+                  child: Text(says.addCount(widget.count, video: widget.video)),
                 ),
             ],
           ),
@@ -302,7 +260,7 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
   /// What was chosen, while the person is asked about it.
   List<String>? _chosen;
   bool _video = false;
-  String? _notice;
+  AlbumText? _notice;
   bool _busy = false;
 
   bool get _current => mounted && widget.isCurrent();
@@ -325,7 +283,7 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
   Future<void> _add(List<String> assets) async {
     if (_busy) return;
     if (widget.retryDeadline()?.isAfter(widget.now()) ?? false) {
-      setState(() => _notice = 'Try again later');
+      setState(() => _notice = (says) => says.tryLater);
       return;
     }
     setState(() {
@@ -336,9 +294,10 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
       widget.onSent();
       final result = await _client.addPhotosToAlbum(widget.album.id, assets);
       if (!_current) return;
-      Navigator.pop(
+      final (title, video) = (widget.album.title, _video);
+      Navigator.pop<AlbumText>(
         context,
-        albumAddNotice(result, widget.album.title, video: _video),
+        (says) => says.added(result, title, video: video),
       );
     } on Object catch (error) {
       if (!_current) return;
@@ -348,7 +307,8 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
       }
       setState(() {
         _busy = false;
-        _notice = albumAddFailure(problem, assets.length, video: _video);
+        _notice = (says) =>
+            says.notAdded(problem, assets.length, video: _video);
       });
     }
   }
@@ -387,16 +347,19 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
   );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      StubeTranslated(child: Builder(builder: _page));
+
+  Widget _page(BuildContext context) {
     final chosen = _chosen;
-    return PopScope<String>(
+    return PopScope<AlbumText>(
       canPop: chosen == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Add photos'),
+          title: Text(AlbumWords.of(context).addPhotos),
           leading: BackButton(
             onPressed: chosen == null ? () => Navigator.pop(context) : _back,
           ),
