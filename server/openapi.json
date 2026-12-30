@@ -3414,6 +3414,9 @@
       "CreateTaskList": {
         "additionalProperties": false,
         "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/NewTaskListKind"
+          },
           "name": {
             "description": "1 to 80 characters after trimming whitespace.",
             "type": "string"
@@ -6977,6 +6980,14 @@
         ],
         "type": "object"
       },
+      "NewTaskListKind": {
+        "description": "added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it.",
+        "enum": [
+          "shared",
+          "added"
+        ],
+        "type": "string"
+      },
       "NoteLinks": {
         "description": "The notes that link to a note.",
         "properties": {
@@ -10388,7 +10399,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown.",
+            "description": "shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: the caller added it, and only they use it. Treat others as unknown.",
             "type": "string"
           },
           "legacy": {
@@ -10399,6 +10410,11 @@
           },
           "name": {
             "description": "1 to 80 characters after trimming whitespace.",
+            "type": "string"
+          },
+          "restorable_until": {
+            "description": "Only for a deleted list: until when it can be restored.",
+            "format": "date-time",
             "type": "string"
           },
           "revision": {
@@ -14783,7 +14799,7 @@
     },
     "/api/files/v1/files/{id}/note-rename": {
       "post": {
-        "description": "Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 200 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`.",
+        "description": "Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` and `[links](to.md)` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 200 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`.",
         "operationId": "renameNote",
         "parameters": [
           {
@@ -25482,6 +25498,15 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "True for only the lists that the caller deleted in the last 30 days.",
+            "in": "query",
+            "name": "deleted",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -25789,6 +25814,100 @@
               }
             },
             "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tasks:write"
+            ]
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/v1/lists/{id}/restore": {
+      "post": {
+        "operationId": "restoreTaskList",
+        "parameters": [
+          {
+            "description": "Module-local UUID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskList"
+                }
+              }
+            },
+            "description": "Confirmed change"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "Unknown or deleted"
+          },
+          "409": {
+            "description": "Refresh before changing it"
           },
           "422": {
             "content": {

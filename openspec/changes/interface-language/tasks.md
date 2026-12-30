@@ -70,7 +70,7 @@ screen in German.
 - [ ] 5.1 Photos: library, albums, search and backup status, with `stube_photos`.
 - [x] 5.2a Start with `the_list_of_apps_is_in_german` and `a_page_that_cannot_open_says_so_in_german`. Translate the list of apps in Hub and the pages that show an app loading, failing or opening in the browser.
 - [x] 5.2b Start with `the_list_is_in_german` and `the_search_is_in_german`. Translate Hub's notifications, search and the page when the apps cannot be read, and the shared view of a problem. What a notification says comes from the server and stays in English.
-- [ ] 5.2c Hub: opening a link, also when it comes from a notification or another app.
+- [x] 5.2c Start with `the_page_for_a_link_is_in_german`. Translate opening a link in Hub, also when it comes from a notification or another app.
 - [ ] 5.2d Hub: household members, invitations and tasks.
 - [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
 

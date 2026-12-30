@@ -426,7 +426,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 200 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`. */
+        /** @description Renames a note and, when the caller may view its whole notebook, puts the new name into the `[[links]]` and `[links](to.md)` that lead to it, in every note there the caller may edit. Each of those notes keeps its earlier version. Notes with a link that stay as they are are counted. Otherwise, or with `change_links` false, only the note is renamed and `links_checked` is false. When more than 200 notes would change, nothing is renamed and the answer is `files:too-many-links` with their number in `notes`. `dry_run` only counts, and says so in `too_many_links`. */
         post: operations["renameNote"];
         delete?: never;
         options?: never;
@@ -1799,6 +1799,22 @@ export interface paths {
         put: operations["renameTaskList"];
         post?: never;
         delete: operations["deleteTaskList"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tasks/v1/lists/{id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restoreTaskList"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4708,6 +4724,7 @@ export interface components {
             scope: components["schemas"]["ExportScope"];
         };
         CreateTaskList: {
+            kind?: components["schemas"]["NewTaskListKind"];
             /** @description 1 to 80 characters after trimming whitespace. */
             name: string;
         };
@@ -5859,6 +5876,11 @@ export interface components {
                 [key: string]: components["schemas"]["TableCell"];
             };
         };
+        /**
+         * @description added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it.
+         * @enum {string}
+         */
+        NewTaskListKind: "shared" | "added";
         /** @description A folder that opens as a notebook. */
         Notebook: {
             /** @description The caller may change it. */
@@ -7053,11 +7075,16 @@ export interface components {
             deletable?: boolean;
             /** Format: uuid */
             id: string;
-            /** @description shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown. */
+            /** @description shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: the caller added it, and only they use it. Treat others as unknown. */
             kind?: string;
             legacy: string | null;
             /** @description 1 to 80 characters after trimming whitespace. */
             name: string;
+            /**
+             * Format: date-time
+             * @description Only for a deleted list: until when it can be restored.
+             */
+            restorable_until?: string;
             /** Format: int64 */
             revision: number;
             /**
@@ -17237,6 +17264,8 @@ export interface operations {
         parameters: {
             query?: {
                 cursor?: string;
+                /** @description True for only the lists that the caller deleted in the last 30 days. */
+                deleted?: boolean;
                 limit?: number;
             };
             header?: never;
@@ -17436,6 +17465,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletedTaskList"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown or deleted */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Refresh before changing it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreTaskList: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description Module-local UUID. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Confirmed change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskList"];
                 };
             };
             /** @description Missing or invalid credentials */

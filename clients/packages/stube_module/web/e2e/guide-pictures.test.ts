@@ -231,7 +231,8 @@ const files: Api = ({ path }) => {
 
 const tasksApp = moduleHost("tasks");
 const tasks: Api = ({ path }) => {
-  const { pathname } = new URL(path, "http://stube.test");
+  const { pathname, searchParams } = new URL(path, "http://stube.test");
+  if (searchParams.has("deleted")) return page_([]);
   if (pathname.endsWith("/lists"))
     return page_([
       { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
@@ -527,6 +528,18 @@ describe("the screens the guides show", () => {
       await page.getByRole("button", { name: "Summer trip" }).click();
       await page.getByText("Water the plants").waitFor();
       await save(page, "tasks/list.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("household-tasks.md: a new list", async () => {
+    const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
+    try {
+      await page.getByRole("button", { name: "New list" }).click();
+      await page.getByLabel("List name").fill("Move house");
+      await page.getByRole("radio", { name: "Only you" }).waitFor();
+      await save(page, "tasks/new-list.png");
     } finally {
       await close();
     }

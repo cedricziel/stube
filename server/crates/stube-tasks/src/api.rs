@@ -1,7 +1,7 @@
 use crate::batch::{self, AddMany};
 use crate::chores::{self, Chore};
 use crate::deletions::{self, Kind};
-use crate::lists::{self, List, Selection};
+use crate::lists::{self, List, Selection, Which};
 use crate::moves::{self, Move};
 use crate::search::{self, Indexed};
 use crate::shopping::{self, Item};
@@ -17,7 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
     Contributions, CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, ModuleError, Page,
-    PageRequest, Problem, RouteMeta, RouteSpec, StoredResponse,
+    Principal, Problem, RouteMeta, RouteSpec, StoredResponse,
     http::{HouseholdPrincipal, Json},
     mcp::{OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
     openapi::openapi::{Components, path::Operation},
@@ -55,6 +55,8 @@ pub(super) struct Completion {
 #[serde(deny_unknown_fields)]
 pub(super) struct CreateList {
     name: String,
+    #[serde(default)]
+    kind: Option<String>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,6 +105,7 @@ pub(super) enum Write {
     Clear(Clear),
     Restore(Uuid),
     DeleteList(Uuid, Revision),
+    RestoreList(Uuid),
     Move(Kind, Uuid, Move),
 }
 
@@ -113,7 +116,15 @@ fn parse<T: serde::de::DeserializeOwned>(args: Value) -> Result<T, Problem> {
 impl Write {
     fn from_tool(action: &str, mut args: Value) -> Result<Self, Problem> {
         match action {
-            "create_list" => return parse(args).map(Self::Create),
+            "create_list" => {
+                let input: CreateList = parse(args)?;
+                // An app of before sends no kind. An assistant has to say who will see it.
+                if input.kind.is_none() {
+                    let error = FieldError::new("/kind", "Choose shared or added.");
+                    return Err(Problem::validation([error]));
+                }
+                return Ok(Self::Create(input));
+            }
             "add_chore" => return parse(args).map(Self::Assign),
             "add_item" => return parse(args).map(Self::Add),
             "add_items" => return parse(args).map(Self::AddMany),
@@ -136,6 +147,7 @@ impl Write {
             "move_item" => Self::Move(Kind::Item, id, parse(args)?),
             "move_chore" => Self::Move(Kind::Chore, id, parse(args)?),
             "undo_delete" => Self::Restore(id),
+            "restore_list" => Self::RestoreList(id),
             "delete_list" => Self::DeleteList(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
@@ -145,7 +157,8 @@ impl Write {
     fn target(&self) -> Target {
         match self {
             Self::Create(_) => Target::NewList,
-            Self::Rename(id, _) | Self::DeleteList(id, _) => Target::List(*id),
+            Self::Rename(id, _) | Self::RestoreList(id) => Target::List(*id),
+            Self::DeleteList(id, _) => Target::DeletedList(*id),
             Self::Assign(input) => Target::In(input.list_id),
             Self::Add(input) => Target::In(input.list_id),
             Self::AddMany(input) => Target::In(input.list_id),
@@ -159,15 +172,20 @@ impl Write {
         }
     }
 
-    async fn apply(self, ctx: &ModuleCtx, store: &mut Store) -> Result<Value, Problem> {
+    async fn apply(
+        self,
+        ctx: &ModuleCtx,
+        p: &Principal,
+        store: &mut Store,
+    ) -> Result<Value, Problem> {
         Ok(match self {
             Self::Create(input) => {
-                let list = lists::save(store, &input.name, None).await?;
+                let list = lists::create(ctx, p, store, &input.name, input.kind.as_deref()).await?;
                 search::sync(ctx, &mut store.tx, Indexed::List, list.id).await?;
                 json!(list)
             }
             Self::Rename(id, input) => {
-                let list = lists::save(store, &input.name, Some((id, input.revision))).await?;
+                let list = lists::rename(store, id, &input.name, input.revision).await?;
                 search::sync(ctx, &mut store.tx, Indexed::List, id).await?;
                 json!(list)
             }
@@ -239,10 +257,11 @@ impl Write {
                 json!(cleared)
             }
             Self::DeleteList(id, input) => {
-                let deleted = lists::delete(store, id, input.revision).await?;
+                let deleted = lists::delete(ctx, p, store, id, input.revision).await?;
                 search::sync(ctx, &mut store.tx, Indexed::List, id).await?;
                 json!(deleted)
             }
+            Self::RestoreList(id) => json!(lists::restore(ctx, p, store, id).await?),
             Self::Move(kind, id, input) => moves::apply(ctx, store, (kind, id), &input).await?,
             Self::Restore(id) => {
                 let restored = store.restore(ctx, id).await?;
@@ -314,7 +333,9 @@ pub(super) async fn write(
 ) -> Result<Response, Problem> {
     let mut store = Store::open(&ctx, &p).await?;
     if let Some(Extension(stored)) = saved {
-        store.replay(input.target()).await?;
+        // A body that is no JSON names no list.
+        let answer = serde_json::from_slice(&stored.body).unwrap_or_default();
+        store.replay(&ctx, &p, input.target(), &answer).await?;
         store.into_transaction().commit().await?;
         let mut response = Response::builder().status(stored.status);
         for (name, value) in &stored.headers {
@@ -339,9 +360,10 @@ pub(super) async fn write(
         | Write::Clear(..)
         | Write::Restore(..)
         | Write::Move(..)
+        | Write::RestoreList(..)
         | Write::DeleteList(..) => StatusCode::OK,
     };
-    let item = input.apply(&ctx, &mut store).await?;
+    let item = input.apply(&ctx, &p, &mut store).await?;
     let mut tx = store.into_transaction();
     if let Some(Extension(ticket)) = completion {
         let reply = StoredResponse {
@@ -379,15 +401,16 @@ pub(super) async fn call(
         }
         "create_list" | "rename_list" | "add_item" | "add_items" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
-        | "clear_completed" | "undo_delete" | "delete_list" | "move_item" | "move_chore" => {
+        | "clear_completed" | "undo_delete" | "delete_list" | "restore_list" | "move_item"
+        | "move_chore" => {
             let input = Write::from_tool(action, args)?;
             let mut store = Store::open(ctx, p).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
-                store.replay(input.target()).await?;
+                store.replay(ctx, p, input.target(), value).await?;
                 store.into_transaction().commit().await?;
                 return Ok(value.clone());
             }
-            let value = input.apply(ctx, &mut store).await?;
+            let value = input.apply(ctx, p, &mut store).await?;
             let mut tx = store.into_transaction();
             if let Some(replay) = call.replay() {
                 replay.complete(&mut tx, &value).await?;
@@ -618,7 +641,7 @@ fn completion_routes(out: &mut Contributions, item: &Value) -> Result<(), Module
 async fn list_lists(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
-    query: Result<Query<PageRequest>, QueryRejection>,
+    query: Result<Query<Which>, QueryRejection>,
 ) -> Result<Json<Page<List>>, Problem> {
     lists::page(&ctx, &p, &query.map_err(|e| invalid(&e))?.0)
         .await
@@ -647,6 +670,27 @@ async fn rename_list(
     write(ctx, p, completion, saved, Write::Rename(id, input)).await
 }
 
+pub(super) fn list_schema() -> Value {
+    json!({"type":"object","required":["id","name","revision","legacy"],"properties":{
+        "id":{"type":"string","format":"uuid"},
+        "name":{"type":"string","description":"1 to 80 characters after trimming whitespace."},
+        "revision":{"type":"integer","format":"int64"},"legacy":{"type":["string","null"]},
+        // Optional: older servers send none of these.
+        "deletable":{"type":"boolean"},
+        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. added: the caller added it, and only they use it. Treat others as unknown."},
+        "tasks":{"type":"integer","format":"int64","description":"Number of tasks in the list, completed ones too."},
+        "restorable_until":{"type":"string","format":"date-time","description":"Only for a deleted list: until when it can be restored."}}})
+}
+
+/// A client generator needs a name for a choice of texts. A tool has it inline.
+fn with_named_kind(mut create: Value) -> (Value, Value) {
+    let kind = std::mem::replace(
+        &mut create["properties"]["kind"],
+        json!({"$ref":"#/components/schemas/NewTaskListKind"}),
+    );
+    (create, kind)
+}
+
 fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError> {
     const LISTS: &str = "/lists";
     const RENAME: &str = "/lists/{id}";
@@ -654,23 +698,25 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
     let name =
         json!({"type":"string","description":"1 to 80 characters after trimming whitespace."});
     let revision = json!({"type":"integer","format":"int64"});
-    let list = json!({"type":"object","required":["id","name","revision","legacy"],"properties":{
-        "id":id,"name":name,"revision":revision,"legacy":{"type":["string","null"]},
-        // Optional: older servers send none of these.
-        "deletable":{"type":"boolean"},
-        "kind":{"type":"string","description":"shared: everyone in the household except guests reads and changes the list. private: only the caller does. Treat others as unknown."},
-        "tasks":{"type":"integer","format":"int64","description":"Number of tasks in the list, completed ones too."}}});
-    let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name}});
+    let deleted = json!({"type":"boolean","description":"True for only the lists that the caller deleted in the last 30 days."});
+    let mut query = query.clone();
+    query["properties"]["deleted"] = deleted.clone();
+    let list = list_schema();
+    let create = json!({"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":name,
+        "kind":{"type":"string","enum":["shared","added"],"description":"added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it."}}});
     let mut rename = json!({"type":"object","additionalProperties":false,"required":["name","revision"],"properties":{"name":name,"revision":revision}});
     let mut page = json!({"type":"object","required":["items","next_cursor"],"properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TaskList"}},"next_cursor":{"type":["string","null"]}}});
+    let (made, kind) = with_named_kind(create.clone());
     let components: Components = serde_json::from_value(json!({"schemas":{
-        "TaskList":list, "TaskListPage":page, "CreateTaskList":create, "RenameTaskList":rename
+        "TaskList":list, "TaskListPage":page, "CreateTaskList":made, "RenameTaskList":rename,
+        "NewTaskListKind":kind
     }}))
     .map_err(|e| ModuleError(e.to_string()))?;
     let read = operation(
         json!({"operationId":"listTaskLists","tags":["tasks"],"parameters":[
         {"in":"query","required":false,"name":"cursor","schema":query["properties"]["cursor"]},
-        {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]}],
+        {"in":"query","required":false,"name":"limit","schema":query["properties"]["limit"]},
+        {"in":"query","required":false,"name":"deleted","description":deleted["description"],"schema":{"type":"boolean"}}],
         "responses":{"200":{"description":"The task lists that the caller can use, the household's first","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TaskListPage"}}}}}}),
     )?;
     out.add(
@@ -681,9 +727,9 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         ToolSpec::builder(
             "list_lists",
             "Task lists",
-            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones; nobody else sees the private one. Pass next_cursor as cursor to continue.",
+            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones; nobody else sees the private and the added ones. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
         )
-        .input_schema(query.clone())
+        .input_schema(query)
         .output_schema(page)
         .output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(true, false, true, false))
@@ -691,6 +737,8 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         .build()
         .map_err(|e| ModuleError(e.to_string()))?,
     );
+    let mut chosen = create.clone();
+    chosen["required"] = json!(["name", "kind"]);
     rename["properties"]["id"] = id.clone();
     rename["required"] = json!(["id", "name", "revision"]);
     for (method, path, handler, op, schema, status, action, title, input) in [
@@ -702,8 +750,8 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
             "CreateTaskList",
             "201",
             "create_list",
-            "Create a shared task list",
-            create,
+            "Create a task list that only the person sees, or one for the household",
+            chosen,
         ),
         (
             Method::PUT,
@@ -713,7 +761,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
             "RenameTaskList",
             "200",
             "rename_list",
-            "Rename a shared task list using its current revision",
+            "Rename a task list using its current revision",
             rename,
         ),
     ] {

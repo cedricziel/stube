@@ -92,7 +92,7 @@ pub(super) async fn apply(
             (Indexed::Chore, json!(chore), revision)
         }
     };
-    if !from.is_some_and(|list| store.is_private(list)) {
+    if !from.is_some_and(|list| store.only_mine(list)) {
         search::remove(ctx, &mut store.tx, indexed, id, revision).await?;
     }
     search::sync(ctx, &mut store.tx, indexed, new).await?;
@@ -146,13 +146,18 @@ async fn words(ctx: &ModuleCtx, principal: &Principal, kind: Kind, args: &Value)
             .await
             .ok()?;
         let name = short(&name, 20);
-        format!("To the household, seen by all but guests{yours}: {text}, list {name}")
+        let seen = if store.is_added(list) {
+            "To a list of yours, seen only by you"
+        } else {
+            "To the household, seen by all but guests"
+        };
+        format!("{seen}{yours}: {text}, list {name}")
     };
     store.into_transaction().commit().await.ok()?;
     Some(words)
 }
 
-fn short(text: &str, most: usize) -> String {
+pub(super) fn short(text: &str, most: usize) -> String {
     let mut shown: String = text.chars().take(most).collect();
     if shown.len() < text.len() {
         shown.push('…');

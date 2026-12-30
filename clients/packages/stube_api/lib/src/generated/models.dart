@@ -3402,13 +3402,21 @@ class CreateExport {
 }
 
 class CreateTaskList {
-  const CreateTaskList({required this.name});
+  const CreateTaskList({this.kind, required this.name});
 
-  factory CreateTaskList.fromJson(Map<String, dynamic> json) =>
-      CreateTaskList(name: json['name'] as String);
+  factory CreateTaskList.fromJson(Map<String, dynamic> json) => CreateTaskList(
+    kind: json['kind'] == null
+        ? null
+        : NewTaskListKind.fromJson(json['kind'] as String),
+    name: json['name'] as String,
+  );
 
+  final NewTaskListKind? kind;
   final String name;
-  Map<String, dynamic> toJson() => {'name': name};
+  Map<String, dynamic> toJson() => {
+    if (kind != null) 'kind': kind!.toJson(),
+    'name': name,
+  };
 }
 
 class CreatedAppPassword {
@@ -7129,6 +7137,26 @@ class NewTableRow {
   };
 }
 
+/// added: only the caller sees the list. shared, also when left out: everyone in the household except guests reads and changes it.
+enum NewTaskListKind {
+  shared('shared'),
+  added('added');
+
+  const NewTaskListKind(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static NewTaskListKind fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown NewTaskListKind: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
 /// The notes that link to a note.
 class NoteLinks {
   const NoteLinks({required this.linkedFrom, required this.truncated});
@@ -10405,6 +10433,7 @@ class TaskList {
     this.kind,
     required this.legacy,
     required this.name,
+    this.restorableUntil,
     required this.revision,
     this.tasks,
   });
@@ -10415,6 +10444,9 @@ class TaskList {
     kind: json['kind'] == null ? null : json['kind'] as String,
     legacy: json['legacy'] == null ? null : json['legacy'] as String,
     name: json['name'] as String,
+    restorableUntil: json['restorable_until'] == null
+        ? null
+        : DateTime.parse(json['restorable_until'] as String),
     revision: json['revision'] as int,
     tasks: json['tasks'] == null ? null : json['tasks'] as int,
   );
@@ -10424,6 +10456,7 @@ class TaskList {
   final String? kind;
   final String? legacy;
   final String name;
+  final DateTime? restorableUntil;
   final int revision;
   final int? tasks;
   Map<String, dynamic> toJson() => {
@@ -10432,6 +10465,8 @@ class TaskList {
     if (kind != null) 'kind': kind!,
     'legacy': legacy,
     'name': name,
+    if (restorableUntil != null)
+      'restorable_until': restorableUntil!.toUtc().toIso8601String(),
     'revision': revision,
     if (tasks != null) 'tasks': tasks!,
   };

@@ -27,7 +27,7 @@ function phone(
         fetch: (path: string, init?: RequestInit) =>
           path.endsWith("/lists")
             ? Promise.resolve(lists())
-            : path.includes("/chores?") || path.endsWith("/members")
+            : /\/(chores|lists)\?|\/members$/.test(path)
               ? Promise.resolve(page([]))
               : fetch(path, init),
       },
@@ -198,7 +198,7 @@ test("shell focus refreshes purchases and discards revoked access", async () => 
         fetch: (path: string, init?: RequestInit) =>
           path.endsWith("/lists")
             ? Promise.resolve(lists())
-            : path.includes("/chores?") || path.endsWith("/members")
+            : /\/(chores|lists)\?|\/members$/.test(path)
               ? Promise.resolve(page([]))
               : fetch(path, init),
       },

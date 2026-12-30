@@ -28,13 +28,13 @@ pub mod shopping;
 mod store;
 
 pub use store::Store;
-use store::{HOUSEHOLD, PRIVATE};
+use store::{ADDED, HOUSEHOLD, PRIVATE};
 
 #[cfg(test)]
 mod tests;
 
 /// The same in every household, so that it does not tell whether anyone has a private task.
-const NOTE: &str = "Private task lists are not part of a household export. \
+const NOTE: &str = "Task lists that only their owner sees are not part of a household export. \
 Each member can export their own under their account.\n";
 
 /// The household Tasks module.
@@ -51,7 +51,7 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.35")
+            .contract("^1.44")
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
@@ -96,9 +96,13 @@ impl Module for Tasks {
         action: &'a str,
         args: &'a serde_json::Value,
     ) -> BoxFuture<'a, Option<String>> {
-        Box::pin(
-            async move { moves::question(self.0.get()?, call.principal(), action, args).await },
-        )
+        Box::pin(async move {
+            let (ctx, p) = (self.0.get()?, call.principal());
+            if action == "delete_list" {
+                return Some(lists::question(ctx, p, args).await);
+            }
+            moves::question(ctx, p, action, args).await
+        })
     }
 
     fn migrations(&self) -> &'static [Migration] {
@@ -154,6 +158,8 @@ impl Module for Tasks {
         contributions.add(lists::list_type());
         contributions.add(PRIVATE.authz_type());
         PRIVATE.contribute(contributions, self.0.clone());
+        contributions.add(store::added_type());
+        ADDED.contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
@@ -250,13 +256,21 @@ impl Exporter for Tasks {
                     )
                 }
                 ExportTarget::Account(account) => {
-                    let Some(id) = PRIVATE.private_of(ctx, &mut tx, account).await? else {
+                    let private = PRIVATE.private_of(ctx, &mut tx, account).await?;
+                    let mut own = Vec::from_iter(private.map(|id| format!("'{id}'")));
+                    for row in ADDED.owned_by(ctx, &mut tx, account).await? {
+                        if ADDED.may_export(ctx, &mut tx, account, row.id).await? {
+                            own.push(format!("'{}'", row.id));
+                        }
+                    }
+                    if own.is_empty() {
                         return Ok(());
-                    };
+                    }
+                    let own = own.join(",");
                     (
                         Some(account),
-                        format!("list_id='{id}'"),
-                        format!("id='{id}'"),
+                        format!("list_id IN ({own})"),
+                        format!("id IN ({own})"),
                     )
                 }
                 _ => return Ok(()),

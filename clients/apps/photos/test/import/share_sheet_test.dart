@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -165,7 +166,7 @@ void main() {
       final named = tester.getBottomLeft(find.text('Anna')).dy;
       expect(named, lessThan(tester.getTopLeft(confirm).dy));
       expect(find.byType(StubeSheet), findsOneWidget);
-      expect(find.byType(StubeProgressRow), findsNWidgets(3));
+      expect(find.textContaining('3 items, '), findsOneWidget);
     });
 
     testWidgets('sheet_without_a_household_name_says_current_household', (
@@ -346,7 +347,7 @@ void main() {
       );
       await tester.pump();
 
-      final first = tester.getTopLeft(find.text('p0.jpg')).dy;
+      final first = tester.getTopLeft(find.text('Add to')).dy;
       for (final text in [
         '5 more items are over the limit for one share and were left out.',
         '1 item could not be read and was left out: broken.jpg',
@@ -384,7 +385,7 @@ void main() {
       expect(notice, findsOneWidget);
       expect(
         tester.getTopLeft(notice).dy,
-        lessThan(tester.getTopLeft(find.text('p0.jpg')).dy),
+        lessThan(tester.getTopLeft(find.text('Add to')).dy),
       );
       await tester.pumpWidget(sheet(tooSlow: const ['cloud.mov']));
       await tester.pump();
@@ -452,7 +453,6 @@ void main() {
         ),
       );
 
-      expect(find.byType(StubeProgressRow), findsNWidgets(2));
       expect(
         find.text('1 item is not a photo or video and was left out: notes.txt'),
         findsOneWidget,
@@ -465,7 +465,7 @@ void main() {
       // 274.6 KiB: the number the sheet used to show where the button said 281 kB.
       await show(tester, sheet(items: [_item('a.jpg', size: 281190)]));
 
-      expect(find.text('Total size: 281 kB'), findsOneWidget);
+      expect(find.text('1 item, 281 kB'), findsOneWidget);
       expect(
         MobileDataWords.button(
           const ImportProgress(
@@ -494,7 +494,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Total size: 3.2 GB'), findsOneWidget);
+      expect(find.text('2 items, 3.2 GB'), findsOneWidget);
       expect(find.text('Upload over mobile data for this share'), findsOne);
       expect(tester.widget<SwitchListTile>(cellular).value, isFalse);
       await tester.tap(cellular);
@@ -508,10 +508,74 @@ void main() {
     ) async {
       await show(tester, sheet());
 
-      expect(find.textContaining('Total size'), findsOneWidget);
+      expect(find.textContaining('3 items, '), findsOneWidget);
       expect(cellular, findsNothing);
       await tester.tap(confirm);
       expect(confirmed.single.cellular, isFalse);
+    });
+  });
+
+  group('what is shared', () {
+    const mib = 1024 * 1024;
+
+    testWidgets('the_items_are_one_line_with_their_count_and_size', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        sheet(
+          items: [
+            _item('a.jpg', size: mib),
+            _item('b.jpg', size: mib),
+          ],
+        ),
+      );
+      expect(find.text('2 items, 2.1 MB'), findsOneWidget);
+      expect(find.text('a.jpg'), findsNothing);
+      expect(find.text('Ready'), findsNothing);
+      expect(find.byType(StubeProgressRow), findsNothing);
+      expect(find.byKey(const ValueKey('share-pictures')), findsNothing);
+    });
+
+    testWidgets('the_choice_of_where_to_add_comes_first', (tester) async {
+      await show(tester, sheet(items: [_item('a.jpg')]));
+      final where = tester.getTopLeft(find.text('Add to')).dy;
+      expect(where, lessThan(tester.getTopLeft(find.text('Library only')).dy));
+      expect(
+        tester.getTopLeft(find.text('Trip')).dy,
+        lessThan(tester.getTopLeft(find.text('1 item, 10 B')).dy),
+      );
+    });
+
+    testWidgets('one_progress_bar_shows_while_something_is_still_copying', (
+      tester,
+    ) async {
+      const partial = ShareItem(id: 'p', name: 'p.mp4', size: 10, copied: 4);
+      await show(tester, sheet(items: [_item('a.jpg'), partial]));
+      final row = tester.widget<StubeProgressRow>(
+        find.byType(StubeProgressRow),
+      );
+      expect((row.label, row.done, row.total), ('Preparing', 14, 20));
+      expect(find.text('p.mp4'), findsNothing);
+    });
+
+    testWidgets('a_strip_of_small_pictures_shows_where_there_are_any', (
+      tester,
+    ) async {
+      final items = [
+        ShareItem(
+          id: 'a',
+          name: 'a.jpg',
+          size: 10,
+          copied: 10,
+          picture: File('/nowhere/a.jpg'),
+        ),
+        for (var i = 0; i < 8; i++) _item('v$i.mp4'),
+      ];
+      await show(tester, sheet(items: items));
+      expect(find.byKey(const ValueKey('share-pictures')), findsOneWidget);
+      expect(find.byType(Image), findsOneWidget);
+      expect(find.text('+3'), findsOneWidget);
     });
   });
 

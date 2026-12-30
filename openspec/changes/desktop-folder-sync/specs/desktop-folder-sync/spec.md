@@ -112,6 +112,50 @@ For network interruptions while syncing with a valid token, the Linux command an
 - **WHEN** the next scheduled check succeeds after a temporary network failure
 - **THEN** the pending edit is published once with its original snapshot, precondition and Idempotency-Key
 
+### Requirement: Recover a Linux token lookup from one timed-out refresh
+
+The Linux desktop transport SHALL coordinate token lookups in `BoundClient.forManager` with one shared in-flight lookup, leaving `TokenManager` unchanged. It SHALL call `accessTokenFor` once more immediately only for an eligible first timed-out refresh as defined in the scenarios, and SHALL do no immediate retry for any other failure.
+
+#### Scenario: Timed-out refresh recovers immediately
+
+- **WHEN** a lookup starts a refresh that times out after the access token expired, with no earlier failure since the last token, the same household and less than 35 seconds elapsed on both clocks
+- **THEN** the desktop transport calls `accessTokenFor` exactly once more with the stored refresh token, and when that succeeds sends the original authorized request once with the new token
+- **AND** concurrent callers share that lookup and its single retry
+
+#### Scenario: Immediate retry failure stops
+
+- **WHEN** the immediate retry ends in a timeout, transport error, HTTP 503, malformed success, `invalid_grant` or another changed household
+- **THEN** the transport latches `SignedOut`, sends no request from that lookup and makes no further refresh attempt from later sends
+- **AND** local copies and pending drafts remain intact
+
+#### Scenario: Ineligible timeout stops without retry
+
+- **WHEN** a timeout is ineligible because an earlier unreachable or other failure occurred since the last token, either clock has reached 35 seconds, or the household differs
+- **THEN** the transport latches `SignedOut`, retries no refresh, sends no request from that lookup and makes no further refresh attempt from later sends
+- **AND** local copies and pending drafts remain intact
+
+#### Scenario: Repeated offline refresh still recovers
+
+- **WHEN** refresh cannot reach the server one or more times before receiving an answer
+- **THEN** the transport reports the existing temporary offline failure without latching `SignedOut` and tries again on the next send
+- **AND** after a successful token, a later timeout is again eligible for its one immediate retry
+
+#### Scenario: Refused or revoked refresh is not retried
+
+- **WHEN** the first refresh answer is HTTP 503 or `invalid_grant`
+- **THEN** the transport sends one token request, sends no Files request and does not perform the timed-out refresh retry
+- **AND** a failure thrown by the first lookup counts as an earlier failure, is rethrown unchanged and prevents a later timeout retry
+
+#### Scenario: Timeout recovery publishes a queued edit once
+
+- **WHEN** the one immediate retry succeeds while a paired local document has a queued edit
+- **THEN** the client keeps the pairing and publishes the edit once with its original snapshot, precondition and Idempotency-Key
+
+#### Scenario: Upload deadline wins during token lookup
+
+- **WHEN** an upload request's abort trigger or deadline completes while its token lookup is still running
+- **THEN** the transport sends no upload request after the trigger fires, preserves the upload draft and does not extend the uploader deadline
+
 ### Requirement: Stop on permanent failures and loss of access
 
 The Linux command and window SHALL stop automatic checks without sending when tokens are revoked or missing, the account or household changes, the local folder was replaced, a pending draft is corrupt, certificate verification fails, downloaded content fails verification without a proven new revision, or Files denies access.

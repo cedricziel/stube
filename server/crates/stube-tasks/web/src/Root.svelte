@@ -12,9 +12,11 @@
     Checkbox,
     Dialog,
     formAboveKeyboard,
+    RadioGroup,
     itemMenu,
   } from "@stube/ui";
   import { completeWord, type Menus } from "./item-actions.ts";
+  import DeletedLists from "./DeletedLists.svelte";
   import ItemMenus from "./ItemMenus.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { pastedItems, refusal } from "./pasted.ts";
@@ -71,8 +73,11 @@
       (shared.length === 0 ? lists[0] : undefined)
     );
   }
-  const own = $derived(lists.filter((list) => list.kind === "private"));
-  const shared = $derived(lists.filter((list) => list.kind !== "private"));
+  /** Whether only the person themselves sees a list. */
+  const isMine = (list?: List) =>
+    list?.kind === "private" || list?.kind === "added";
+  const own = $derived(lists.filter(isMine));
+  const shared = $derived(lists.filter((list) => !isMine(list)));
   const groups = $derived(
     own.length
       ? [
@@ -82,8 +87,17 @@
       : [{ title: "Lists", lists: shared }],
   );
   const selected = $derived(resolveList(route));
-  const mine = $derived(selected?.kind === "private");
+  const mine = $derived(isMine(selected));
+  /** Private keeps its name and stays. */
+  const fixed = $derived(selected?.kind === "private");
   let editing = $state<List | "new">();
+  /** Who will see the new list. */
+  let kind = $state<"added" | "shared">("added");
+  /** An added list that is about to be deleted with its tasks. */
+  let deleting = $state.raw<List>();
+  /** What the person can restore, and whether they are choosing from it. */
+  let deleted = $state.raw<List[]>([]);
+  let restoring = $state(false);
   let edited = $state.raw<Row>();
   /** The group the open task was in: it stays there, so its form isn't rebuilt. */
   let editedDone = false;
@@ -118,6 +132,8 @@
   function reset() {
     rows = undefined;
     editing = undefined;
+    deleting = undefined;
+    restoring = false;
     edited = undefined;
     moving = undefined;
     changed = "";
@@ -209,6 +225,7 @@
     generation++;
     denied = true;
     lists = [];
+    deleted = [];
     notice = undefined;
     reset();
     retry = undefined;
@@ -258,14 +275,26 @@
     reading = true;
     try {
       const { signal } = ctx;
-      const loaded = await pages(
-        (query) =>
-          client.GET("/api/tasks/v1/lists", { params: { query }, signal }),
-        current,
-        true,
-      );
+      const [loaded, removed] = await Promise.all([
+        pages(
+          (query) =>
+            client.GET("/api/tasks/v1/lists", { params: { query }, signal }),
+          current,
+          true,
+        ),
+        pages(
+          (after) =>
+            client.GET("/api/tasks/v1/lists", {
+              params: { query: { ...after, deleted: true } },
+              signal,
+            }),
+          current,
+          true,
+        ),
+      ]);
       if (current !== generation) return;
       lists = loaded;
+      deleted = removed;
       if (!selected) {
         rows = undefined;
         stale = false;
@@ -495,7 +524,7 @@
   function movesTo(row: Row, id: string) {
     const to = lists.find((list) => list.id === id);
     if (!to) return;
-    if ((to.kind === "private") !== mine || becomesMine(row, to))
+    if (isMine(to) !== mine || becomesMine(row, to))
       moving = { row, to };
     else moveTask(row, to);
   }
@@ -504,7 +533,7 @@
     "title" in row &&
     !mine &&
     (row.assignee === null ||
-      (to.kind === "private" && row.assignee !== ctx.session.accountId));
+      (isMine(to) && row.assignee !== ctx.session.accountId));
   function moveTask(row: Row, to: List) {
     moving = undefined;
     const { signal } = ctx;
@@ -601,6 +630,33 @@
       done: () => false,
     });
   }
+  /** An added list goes with its tasks, so the person agrees first. */
+  function removeList(list: List) {
+    if (isMine(list)) deleting = list;
+    else {
+      editing = list;
+      deleteList(list);
+    }
+  }
+  function restoreList(list: List) {
+    restoring = false;
+    send(
+      (header) =>
+        client.POST("/api/tasks/v1/lists/{id}/restore", {
+          params: { path: { id: list.id }, header },
+          signal: ctx.signal,
+        }),
+      {
+        gone: "“" + list.name + "” cannot be restored any more.",
+        done: (back) => {
+          notice = { text: "Restored the list “" + back.name + "”." };
+          if (selected?.id === back.id) return false;
+          openList(back.id);
+          return true;
+        },
+      },
+    );
+  }
   function deleteList(list: List) {
     const { id, revision } = list;
     const remove = (header: Once) =>
@@ -614,7 +670,13 @@
       done: () => {
         editing = undefined;
         lists = lists.filter((other) => other.id !== list.id);
-        notice = { text: "Deleted the list “" + list.name + "”." };
+        notice = {
+          text:
+            "Deleted the list “" +
+            list.name +
+            "”." +
+            (isMine(list) ? " You can restore it under Deleted lists." : ""),
+        };
         ctx.navigate("/shopping");
         return true;
       },
@@ -623,12 +685,13 @@
   function saveName() {
     if (!editing || nameBlocked) return;
     const name = title.trim();
+    const made = kind;
     if (editing === "new")
       send(
         (header) =>
           client.POST("/api/tasks/v1/lists", {
             params: { header },
-            body: { name },
+            body: { name, kind: made },
             signal: ctx.signal,
           }),
         {
@@ -709,13 +772,21 @@
         await refresh();
         return;
       }
+      if (status === 507) {
+        message =
+          "You have 20 lists of your own, which is the most that one person can have. A deleted one counts for 30 days.";
+        await refresh();
+        return;
+      }
       if (
         status !== undefined &&
         status >= 400 &&
         status < 500 &&
         ![408, 409, 425, 429].includes(status)
       ) {
-        invalid = true;
+        const why = editing && failure?.errors[0]?.detail;
+        if (why) message = why;
+        else invalid = true;
         await refresh();
         return;
       }
@@ -844,7 +915,7 @@
             {#each group.lists as list (list.id)}
               <Button
                 variant="quiet"
-                data-item={mine && list.id === selected?.id
+                data-item={fixed && list.id === selected?.id
                   ? undefined
                   : list.id}
                 aria-current={list.id === selected?.id ? "page" : undefined}
@@ -853,7 +924,7 @@
                   openList(list.id);
                 }}
               >
-                <Icon name={list.kind === "private" ? "lock" : "list"} /><span
+                <Icon name={isMine(list) ? "lock" : "list"} /><span
                 >
                   {list.name}
                 </span>
@@ -868,7 +939,7 @@
               hideLabel
               options={[...own, ...shared].map((l) => ({
                 value: l.id,
-                label: l.kind === "private" ? l.name + " · Only you" : l.name,
+                label: isMine(l) ? l.name + " · Only you" : l.name,
               }))}
               value={selected?.id}
               disabled={locked}
@@ -882,6 +953,7 @@
             disabled={locked || reading || stale || !!editing || !!edited}
             onclick={() => {
               editing = "new";
+              kind = "added";
               title = "";
               changed = "";
             }}
@@ -889,13 +961,22 @@
             New list
           </Button>
         {/if}
+        {#if deleted.length}
+          <Button
+            variant="quiet"
+            disabled={locked || reading || stale || !!editing || !!edited}
+            onclick={() => (restoring = true)}
+          >
+            Deleted lists
+          </Button>
+        {/if}
       </nav>
       <article>
         <header>
-          <h2 data-item={mine ? undefined : selected?.id}>
+          <h2 data-item={fixed ? undefined : selected?.id}>
             {selected?.name ?? "Tasks"}
           </h2>
-          {#if selected && !mine}<Button
+          {#if selected && !fixed}<Button
               variant="quiet"
               size="sm"
               disabled={blocked || !!editing || !!edited}
@@ -915,10 +996,12 @@
           </Button>
         </header>
         <p>
-          {#if mine && !editing}
+          {#if editing === "new"}
+            <!-- The form asks who sees it. -->
+          {:else if mine}
             <Icon name="lock" size="sm" /> Only you can see and edit the tasks in this
             list.
-          {:else if selected ?? editing}
+          {:else if selected}
             <Icon name="household" size="sm" /> Everyone in this household except guests
             can see and edit {own.length ? "this list" : "these lists"}.
           {/if}
@@ -940,12 +1023,33 @@
                 bind:value={title}
               />
             </div>
-            {#if editing !== "new" && editing.deletable}
+            {#if editing === "new"}
+              <div class="details">
+                <RadioGroup
+                  legend="Who sees it"
+                  options={[
+                    {
+                      value: "added",
+                      label: "Only you",
+                      disabled: locked,
+                    },
+                    {
+                      value: "shared",
+                      label: "Everyone in your household",
+                      description:
+                        "Except guests. They can also change the tasks and the list.",
+                      disabled: locked,
+                    },
+                  ]}
+                  bind:value={kind}
+                />
+              </div>
+            {:else if editing.deletable}
               <Button
                 variant="quiet"
                 disabled={locked || reading || stale}
                 onclick={() => {
-                  if (editing && editing !== "new") deleteList(editing);
+                  if (editing && editing !== "new") removeList(editing);
                 }}
               >
                 Delete list
@@ -1176,7 +1280,7 @@
           }
         }
         title="Move “{taskName(row)}” to {to.name}?"
-        description={(to.kind === "private"
+        description={(isMine(to)
           ? "Only you will see it. It disappears for the others."
           : mine
             ? "Everyone in your household except guests will see and can change it."
@@ -1195,6 +1299,49 @@
         {/snippet}
       </Dialog>
     {/if}
+    {#if deleting}
+      {@const list = deleting}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) deleting = undefined;
+          }
+        }
+        title="Delete “{list.name}”?"
+        description={(list.tasks
+          ? "This deletes the list with its " +
+            (list.tasks === 1 ? "1 task" : String(list.tasks) + " tasks") +
+            "."
+          : "This deletes the list. It has no tasks.") +
+          " You can restore it for 30 days under Deleted lists."}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (deleting = undefined)}>Cancel</Button>
+          <Button
+            variant="danger"
+            onclick={() => {
+              // Closing the dialog ends `list`.
+              const agreed = list;
+              deleting = undefined;
+              editing = agreed;
+              deleteList(agreed);
+            }}
+          >
+            Delete list
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
+    {#if restoring}
+      <DeletedLists
+        lists={deleted}
+        locale={ctx.session.locale}
+        disabled={locked}
+        restore={restoreList}
+        close={() => (restoring = false)}
+      />
+    {/if}
     <ItemMenus
       bind:this={menus}
       tasks={rows ?? []}
@@ -1208,10 +1355,7 @@
       remove={deleteTask}
       open={openList}
       {editList}
-      removeList={(list: List) => {
-        editing = list;
-        deleteList(list);
-      }}
+      {removeList}
     />
   {/if}
 </section>
@@ -1345,13 +1489,14 @@
     }
     nav {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: var(--space-2);
       overflow: visible;
     }
     .compact {
       display: block;
-      flex: 1;
+      flex: 1 1 9rem;
       min-width: 0;
     }
     article {

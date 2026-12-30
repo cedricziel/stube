@@ -54,6 +54,9 @@ final class ShareSheetModel: ObservableObject {
   @Published private(set) var copied = 0
   @Published private(set) var toCopy = 0
   @Published private(set) var copyDone = false
+  /// The first staged items, for the strip of small pictures: nil where one cannot be shown.
+  @Published private(set) var pictures: [URL?] = []
+  @Published private(set) var totalBytes: Int64 = 0
   /// Add was tapped before the copy ended; the share is confirmed as soon as it does.
   @Published private(set) var adding = false
 
@@ -103,6 +106,12 @@ final class ShareSheetModel: ObservableObject {
   // MARK: what the sheet shows
 
   var countsText: String { ShareStrings.counts(photos: photos, videos: videos) }
+
+  /// The counts, with the total size once the copy is done.
+  var summaryText: String {
+    guard copyDone else { return countsText }
+    return "\(countsText), \(ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file))"
+  }
 
   /// The first line of the last screen, for what was really staged.
   var savedText: String { ShareStrings.notUploaded(countsText, total: photos + videos) }
@@ -246,6 +255,10 @@ final class ShareSheetModel: ObservableObject {
       let videosStaged = made.files.filter { $0.mediaType.hasPrefix("video/") }.count
       videos = videosStaged
       photos = made.files.count - videosStaged
+      totalBytes = made.files.reduce(0) { $0 + $1.size }
+      pictures = made.files.map {
+        $0.mediaType.hasPrefix("image/") ? made.directory.appendingPathComponent($0.id) : nil
+      }
       keepLease(of: made, with: stager)
       if made.files.isEmpty {
         adding = false

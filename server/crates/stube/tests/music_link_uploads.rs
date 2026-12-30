@@ -262,6 +262,8 @@ async fn files_from_an_upload_link_change_only_the_albums_they_came_with() {
     songs_and_a_cover_through_one_link_make_an_album(&w).await;
     the_owners_song_comes_back_from_the_trash(&w).await;
     a_song_joins_an_album_and_changes_nothing_else(&w).await;
+    a_restored_song_is_found_again(&w).await;
+    music_catches_up_with_files_changed_while_it_was_off(&w).await;
     w.f.stop().await;
 }
 
@@ -418,4 +420,121 @@ async fn a_song_joins_an_album_and_changes_nothing_else(w: &World) {
     let restore = format!("/api/files/v1/trash/{}/restore", local(&sent));
     w.call("POST", &restore, json!({}), 200);
     assert_eq!(w.album(id).await, (json!(3), before), "restored");
+}
+
+async fn a_restored_song_is_found_again(w: &World) {
+    let folder = w.folder("Found");
+    w.dav("Found/comet.flac", &song(&["TITLE=comet", "ALBUM=Found"]));
+    let owner = [w.owner.as_str()];
+    see(w, &owner, &["comet"], &["comet"]).await;
+    let file = w.file(&folder, "comet.flac");
+    let gone = w.f.rest(&w.owner, "DELETE", &node(&file), None);
+    assert_eq!(gone.status, 204, "{}", gone.text);
+    see(w, &owner, &["comet"], &[]).await;
+    let path = format!("/api/files/v1/trash/{}/restore", local(&file));
+    w.call("POST", &path, json!({}), 200);
+    see(w, &owner, &["comet"], &["comet"]).await;
+}
+
+async fn music_catches_up_with_files_changed_while_it_was_off(w: &World) {
+    let folder = w.folder("Off");
+    let names = ["deleted", "trashed", "restored", "kept"];
+    for name in names {
+        let title = format!("TITLE={name}");
+        w.dav(&format!("Off/{name}.flac"), &song(&[&title, "ALBUM=Off"]));
+    }
+    let mut admin = w.settled().await;
+    sqlx::query("UPDATE core.memberships SET role = 'admin' WHERE household_id = $1")
+        .bind(w.f.home)
+        .execute(&mut admin)
+        .await
+        .unwrap();
+    let friend = w.f.new_member().await;
+    let subject = format!("stube:core:account:{}", friend.uuid());
+    let share = json!({"object": folder, "role": "viewer", "subject": subject});
+    w.call("POST", "/api/v1/shares", share, 201);
+    let friend = w.f.token_for(friend, "user", SCOPES, "/api");
+    let both = [w.owner.as_str(), friend.as_str()];
+    let [deleted, trashed, restored, _] =
+        names.map(|name| w.file(&folder, &format!("{name}.flac")));
+    let trash = |file: &str| {
+        let gone = w.f.rest(&w.owner, "DELETE", &node(file), None);
+        assert_eq!(gone.status, 204, "{}", gone.text);
+    };
+    let restore = |file: &str| {
+        let path = format!("/api/files/v1/trash/{}/restore", local(file));
+        w.call("POST", &path, json!({}), 200);
+    };
+    let switch = |on: bool| {
+        let path = "/api/v1/household/modules/music";
+        w.call("PUT", path, json!({ "enabled": on }), 200);
+    };
+    trash(&restored);
+    see(w, &both, &names, &["deleted", "kept", "trashed"]).await;
+
+    switch(false);
+    trash(&deleted);
+    trash(&trashed);
+    restore(&restored);
+    let path = format!("/api/files/v1/trash/{}", local(&deleted));
+    let purged = w.f.rest(&w.owner, "DELETE", &path, None);
+    assert!(matches!(purged.status, 202 | 204), "{}", purged.text);
+    // Until the events have passed Music by.
+    let started = Instant::now();
+    while sqlx::query_scalar::<_, Option<bool>>(
+        "SELECT bool_or(e.subject = $1 AND e.type = 'dev.stube.files.file.deleted') \
+                AND bool_and(coalesce(e.position <= l.position, false)) \
+         FROM core.events e JOIN core.event_lanes l USING (household_id) \
+         WHERE l.subscriber = 'music.files-live' AND e.module = 'files'",
+    )
+    .bind(&deleted)
+    .fetch_one(&mut admin)
+    .await
+    .unwrap()
+        != Some(true)
+    {
+        assert!(started.elapsed() < DEADLINE, "Files did not publish");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    switch(true);
+    see(w, &both, &names, &["kept", "restored"]).await;
+    restore(&trashed);
+    see(w, &both, &names, &["kept", "restored", "trashed"]).await;
+}
+
+/// Waits until each of `people` has just `titles` of the songs named `all`, both in their
+/// library and in search.
+async fn see(w: &World, people: &[&str], all: &[&str], titles: &[&str]) {
+    let seen = |who: &str| {
+        let list =
+            w.f.rest(who, "GET", "/api/music/v1/tracks?limit=200", None)
+                .body;
+        let listed: Vec<&str> = (list["items"].as_array().into_iter().flatten())
+            .filter_map(|track| track["title"].as_str())
+            .collect();
+        all.iter()
+            .map(|title| {
+                let path = format!("/api/v1/search?mode=lexical&type=music/track&query={title}");
+                let found = w.f.rest(who, "GET", &path, None).body;
+                let found = found["items"].as_array().is_some_and(|f| !f.is_empty());
+                ((*title).to_owned(), listed.contains(title), found)
+            })
+            .collect::<Vec<_>>()
+    };
+    let started = Instant::now();
+    for who in people {
+        loop {
+            let now = seen(who);
+            let right = |(title, listed, found): &(String, bool, bool)| {
+                let wanted = titles.contains(&title.as_str());
+                (*listed, *found) == (wanted, wanted)
+            };
+            if now.iter().all(right) {
+                break;
+            }
+            assert!(started.elapsed() < DEADLINE, "{now:?}, not {titles:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
 }

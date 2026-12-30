@@ -12,6 +12,7 @@ pub mod artwork;
 /// Deterministic album and artist assembly from indexed tracks.
 pub mod assemble;
 pub mod authz;
+mod catch_up;
 pub mod config;
 pub mod content;
 /// Client-visible library events and their title-free data (design D13).
@@ -65,6 +66,7 @@ impl Module for Music {
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         assemble::contribute(contributions);
         artwork::contribute(contributions);
+        catch_up::contribute(contributions);
         events::contribute(contributions);
         index::contribute(contributions);
         ingest::contribute(contributions);

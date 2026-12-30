@@ -15,6 +15,7 @@ enum ShareStrings {
   static let close = "Close"  // flutter
   static let add = "Add"  // flutter
   static let adding = "Adding"  // flutter
+  static let addTo = "Add to"  // flutter
   static let done = "Done"
   static let libraryOnly = "Library only"  // flutter
   static let libraryOnlyDetail = "Added to your library, in no album."  // flutter

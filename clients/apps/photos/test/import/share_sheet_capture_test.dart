@@ -152,7 +152,7 @@ void main() {
         // The sheet with a chosen album is scrolled past its top.
         if (scene.choose == null) {
           expect(find.text(shareSheetTitle), findsOneWidget);
-          expect(find.textContaining('IMG_0001.jpg'), findsWidgets);
+          expect(find.textContaining('3 items, '), findsOneWidget);
         }
         expect(
           find.byKey(const ValueKey('share-cellular')),

@@ -145,7 +145,11 @@ async fn revoked_replay_denied() {
     for (reply, (status, problem)) in [
         (tool(), gone),
         (
-            f.mcp_call(&agent, "tasks_create_list", &json!({"name":"Trip"})),
+            f.mcp_call(
+                &agent,
+                "tasks_create_list",
+                &json!({"name":"Trip","kind":"shared"}),
+            ),
             forbidden,
         ),
         (
@@ -562,7 +566,11 @@ async fn mixed_lists_keep_legacy_defaults() {
         .unwrap()["id"]
         .as_str()
         .unwrap();
-    let created = f.mcp_call(&agent, "tasks_create_list", &json!({"name":"Trip"}));
+    let created = f.mcp_call(
+        &agent,
+        "tasks_create_list",
+        &json!({"name":"Trip","kind":"shared"}),
+    );
     let id = created.structured()["id"].as_str().unwrap();
     let rename = || {
         f.rest_with_idempotency(
@@ -629,7 +637,7 @@ async fn list_input_parity() {
     let user = f.token("user", SCOPES, "/api", f.home);
     let agent = f.token("agent", SCOPES, "/mcp", f.home);
     let name = "ü".repeat(80);
-    let padded = json!({"name":format!(" {name} ")});
+    let padded = json!({"name":format!(" {name} "),"kind":"shared"});
     assert_eq!(
         f.rest(&user, "POST", LISTS, Some(padded.clone())).body["name"],
         name

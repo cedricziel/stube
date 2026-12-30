@@ -28,6 +28,13 @@ class _Server extends NativeServer {
   /// Whether the lists say who sees them, with a private one among them.
   bool kinds = false;
 
+  /// Whether a person can add lists of their own, and those they deleted.
+  bool adds = false;
+  final deleted = <_Row>[];
+
+  /// What the server says about a refused field.
+  String? why;
+
   /// Applies writes and drops their replies.
   bool lose = false;
 
@@ -89,6 +96,17 @@ class _Server extends NativeServer {
     if (path case ['shopping', 'clear-completed']) {
       return _deletion(items, (row) => row['checked'] == true);
     }
+    if (path case ['lists']) {
+      final made = {...body, 'id': body['name'], 'legacy': null, 'revision': 0};
+      lists.add(made);
+      return made;
+    }
+    if (path case ['lists', final id, 'restore']) {
+      final back = deleted.singleWhere((row) => row['id'] == id);
+      deleted.remove(back);
+      lists.add({...back}..remove('restorable_until'));
+      return back;
+    }
     final rows = switch (path.first) {
       'lists' => lists,
       'chores' => chores,
@@ -107,6 +125,9 @@ class _Server extends NativeServer {
         return _deletion(rows, (other) => other == row);
       }
       rows.remove(row);
+      if (row['kind'] == 'added') {
+        deleted.add({...row, 'restorable_until': '2027-01-28T10:00:00Z'});
+      }
       return {'id': path[1]};
     }
     return row
@@ -160,6 +181,9 @@ class _Server extends NativeServer {
       final home = request.url.queryParameters['list_id'] == 'home';
       return _json({
         'items': switch (parts.first) {
+          'lists'
+              when adds && request.url.queryParameters['deleted'] == 'true' =>
+            deleted,
           'lists' => [
             for (final list in lists)
               {
@@ -167,7 +191,7 @@ class _Server extends NativeServer {
                 if (modern)
                   'deletable':
                       list['legacy'] == null && list['kind'] != 'private',
-                if (kinds) 'kind': 'shared',
+                if (kinds) 'kind': list['kind'] ?? 'shared',
               },
             if (kinds)
               {
@@ -189,6 +213,10 @@ class _Server extends NativeServer {
       return _json({
         'type': 'urn:stube:problem:$problem',
         'status': status,
+        if (why != null)
+          'errors': [
+            {'pointer': '/name', 'detail': why},
+          ],
       }, status);
     }
     final key = request.headers['idempotency-key']!;
@@ -713,6 +741,112 @@ void main() {
     expect(find.text('Deleted the list “Trip”.'), findsOneWidget);
     expect(find.text('Mlik'), findsOneWidget);
     expect(find.text('Trip'), findsNothing);
+  });
+
+  group('lists of one’s own', () {
+    setUp(
+      () => server
+        ..kinds = true
+        ..adds = true,
+    );
+    const onlyYou = 'Only you can see and edit the tasks in this list.';
+    final house = {
+      'id': 'house',
+      'name': 'Move house',
+      'legacy': null,
+      'revision': 1,
+      'kind': 'added',
+      'tasks': 5,
+    };
+    Future<void> create(WidgetTester t, String name) async {
+      await t.enterText(find.widgetWithText(TextField, 'List name'), name);
+      await tap(t, 'Create');
+    }
+
+    testWidgets('a new list starts with only you', (t) async {
+      final semantics = t.ensureSemantics();
+      await open(t);
+      expect(find.text('Deleted lists'), findsNothing);
+      await tap(t, 'New list');
+      expect(find.textContaining('see and edit'), findsNothing);
+      await expectLater(t, meetsGuideline(labeledTapTargetGuideline));
+      await create(t, 'Garden');
+      expect(find.text(onlyYou), findsOneWidget);
+      expect(server.bodies.last, {'name': 'Garden', 'kind': 'added'});
+      // Its owner can rename and delete it, unlike Private.
+      expect(find.text('Edit list'), findsOneWidget);
+      await tap(t, 'New list');
+      await tap(t, 'Everyone in your household');
+      await create(t, 'Party');
+      expect(server.bodies.last, {'name': 'Party', 'kind': 'shared'});
+      semantics.dispose();
+    });
+
+    testWidgets('says how many tasks go, and restores a list', (t) async {
+      server.lists.add({...house});
+      await open(t);
+      await select(t, 'Move house');
+      await tap(t, 'Edit list');
+      await tap(t, 'Delete list');
+      expect(find.text('Delete “Move house”?'), findsOneWidget);
+      expect(
+        find.text(
+          'This deletes the list with its 5 tasks. '
+          'You can restore it for 30 days under Deleted lists.',
+        ),
+        findsOneWidget,
+      );
+      await press(t, find.widgetWithText(TextButton, 'Cancel').last);
+      expect(server.writes, isEmpty);
+      await tap(t, 'Delete list');
+      await press(t, find.widgetWithText(FilledButton, 'Delete list'));
+      expect(
+        find.text(
+          'Deleted the list “Move house”. '
+          'You can restore it under Deleted lists.',
+        ),
+        findsOneWidget,
+      );
+      await tap(t, 'Deleted lists');
+      expect(find.text('5 tasks, until Jan 28, 2027'), findsOneWidget);
+      await tap(t, 'Restore');
+      expect(find.text('Restored the list “Move house”.'), findsOneWidget);
+      expect(find.text(onlyYou), findsOneWidget);
+      expect(find.text('Deleted lists'), findsNothing);
+      expect(server.writes, [
+        'DELETE lists/house?revision=1',
+        'POST lists/house/restore',
+      ]);
+    });
+
+    testWidgets('says why a list was not made', (t) async {
+      await open(t);
+      await tap(t, 'New list');
+      server
+        ..status = 400
+        ..problem = 'validation'
+        ..why = 'Private and Household say who sees a list. Choose another.';
+      await create(t, 'Household');
+      expect(find.text(server.why!), findsOneWidget);
+      expect(find.widgetWithText(TextField, 'Household'), findsOneWidget);
+      server
+        ..status = 507
+        ..why = null;
+      await create(t, 'Garden');
+      expect(find.textContaining('You have 20 lists'), findsOneWidget);
+      expect(find.text('Retry'), findsNothing);
+    });
+
+    testWidgets('an older server makes lists for the household', (t) async {
+      server.adds = false;
+      await open(t);
+      expect(find.text('Deleted lists'), findsNothing);
+      await tap(t, 'New list');
+      expect(find.text('Only you'), findsNothing);
+      expect(find.textContaining('Everyone in this household'), findsOneWidget);
+      await create(t, 'Garden');
+      expect(server.bodies.last, {'name': 'Garden'});
+    });
   });
 
   testWidgets('a list removed elsewhere gives way to another', (t) async {

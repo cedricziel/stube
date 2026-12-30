@@ -147,8 +147,8 @@ fn assert_music_events(collected: &Collected) {
         .collect();
     assert_eq!(
         event_types.len(),
-        12,
-        "Music declares twelve library events"
+        13,
+        "Music declares thirteen library events"
     );
     assert!(
         event_types
@@ -164,7 +164,8 @@ fn assert_music_events(collected: &Collected) {
         .filter(|(module, _)| *module == stube_music::MODULE_ID)
         .map(|(_, subscriber)| subscriber)
         .collect();
-    assert_eq!(subscribers.len(), 2);
+    // `music.files`, `music.files-live` and the start of a catch-up when Music is turned on.
+    assert_eq!(subscribers.len(), 3);
     assert!(
         subscribers
             .iter()
@@ -195,11 +196,13 @@ fn assert_music_jobs(collected: &Collected) {
             stube_music::artwork::ARTWORK_JOB,
             stube_music::index::INDEX_JOB,
             stube_music::library::RESCAN_JOB,
+            "music.catch-up",
         ]),
-        "Music contributes its index, assembly and artwork jobs"
+        "Music contributes its jobs"
     );
     assert!(
         jobs.iter()
+            .filter(|job| job.kind != "music.catch-up")
             .all(|job| job.queue == "media" && job.max_attempts == 5)
     );
     for (kind, lease) in [
