@@ -1223,6 +1223,9 @@ void main() {
       if (offered) 'caldav',
     ];
     await open(t, language: language, textScale: textScale);
+    // Tall, so that the list builds all of its rows.
+    t.view.physicalSize = const Size(390, 3000);
+    await t.pumpAndSettle();
     await tap(
       t,
       language == StubeLanguage.english ? 'Connect a phone' : 'Handy verbinden',
@@ -1269,7 +1272,11 @@ void main() {
       await connect(t, language: language, textScale: scale);
       for (final system in ['iPhone', 'Mac', 'Android']) {
         await tap(t, system);
-        expectGerman(t, formal: language == StubeLanguage.germanFormal);
+        expectGerman(
+          t,
+          formal: language == StubeLanguage.germanFormal,
+          names: {'Tasks'},
+        );
       }
     });
   }
