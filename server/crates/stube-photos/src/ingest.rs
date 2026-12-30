@@ -836,10 +836,10 @@ async fn toggle_folder(
 
 /// Hides the photo of a trashed file, or shows it again; `by_folder` limits that to a photo
 /// that a folder's trash hid.
-async fn toggle_file(
+pub(crate) async fn toggle_file(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    event: &EventEnvelope,
+    file: Uuid,
     trashed: bool,
     by_folder: bool,
 ) -> Result<(), ErrorCode> {
@@ -852,7 +852,7 @@ async fn toggle_file(
          RETURNING id, content_version, state = 'pending'",
     )
     .bind(tx.household())
-    .bind(event.subject.uuid())
+    .bind(file)
     .bind(trashed)
     .bind(by_folder)
     .fetch_all(tx.conn())
@@ -865,7 +865,7 @@ async fn toggle_file(
     if trashed {
         hand_over(ctx, tx, &seeds).await?;
     }
-    crate::search::settle_toggled(ctx, tx, event.subject.uuid(), trashed, &seeds).await?;
+    crate::search::settle_toggled(ctx, tx, file, trashed, &seeds).await?;
     enqueue_restored(ctx, tx, changed, trashed).await?;
     if !seeds.is_empty() {
         crate::pairing_job::enqueue_pair(ctx, tx, &seeds).await?;
@@ -904,7 +904,7 @@ async fn handle_lifecycle(
             // A file moves only while it is live, so a folder's trash hid its photo by mistake:
             // another folder had the path Photos still kept for this one.
             if event.data["live"] == true {
-                toggle_file(ctx, tx, event, false, true).await?;
+                toggle_file(ctx, tx, event.subject.uuid(), false, true).await?;
             }
             let repeated = event.data["changed"].as_array().is_some_and(Vec::is_empty);
             if repeated && !place_changed(tx, event).await? {
@@ -914,17 +914,17 @@ async fn handle_lifecycle(
         }
         FILE_TRASHED => {
             forget_folder_trash(tx, event).await?;
-            toggle_file(ctx, tx, event, true, false).await
+            toggle_file(ctx, tx, event.subject.uuid(), true, false).await
         }
         FILE_RESTORED => {
-            toggle_file(ctx, tx, event, false, false).await?;
+            toggle_file(ctx, tx, event.subject.uuid(), false, false).await?;
             // It may come back with another name or in another folder.
             if place_changed(tx, event).await? {
                 update_file(ctx, tx, event).await?;
             }
             Ok(())
         }
-        FILE_DELETED => delete_file(ctx, hook, tx, scope, event).await,
+        FILE_DELETED => delete_file(ctx, hook, tx, scope, &event.subject).await,
         FOLDER_UPDATED | FOLDER_MOVED => move_folder(tx, event).await,
         FOLDER_TRASHED | FOLDER_RESTORED => toggle_folder(ctx, tx, event).await,
         _ => Ok(()),
@@ -1285,12 +1285,13 @@ async fn move_folder(tx: &mut HouseholdTx, event: &EventEnvelope) -> Result<(), 
     Ok(())
 }
 
-async fn delete_file(
+/// Deletes the photo of `file`, which Files deleted, and everything Photos keeps about it.
+pub(crate) async fn delete_file(
     ctx: &ModuleCtx,
     hook: Option<&dyn PhotoIntelligence>,
     tx: &mut HouseholdTx,
     scope: &stube_sdk::TxScope,
-    event: &EventEnvelope,
+    file: &GlobalId,
 ) -> Result<(), ErrorCode> {
     sidecar::lock_pairing(tx)
         .await
@@ -1301,14 +1302,14 @@ async fn delete_file(
          WHERE household_id = $1 AND file_id = $2 FOR NO KEY UPDATE",
     )
     .bind(tx.household())
-    .bind(event.subject.uuid())
+    .bind(file.uuid())
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| storage_error(&error))?;
     let Some((asset, revision, trashed)) = asset else {
         sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2")
             .bind(tx.household())
-            .bind(event.subject.uuid())
+            .bind(file.uuid())
             .execute(tx.conn())
             .await
             .map_err(|error| storage_error(&error))?;
@@ -1321,7 +1322,7 @@ async fn delete_file(
     }
     sqlx::query("DELETE FROM m_photos.sidecar_files WHERE household_id = $1 AND file_id = $2")
         .bind(tx.household())
-        .bind(event.subject.uuid())
+        .bind(file.uuid())
         .execute(tx.conn())
         .await
         .map_err(|error| storage_error(&error))?;
@@ -1387,7 +1388,7 @@ async fn delete_file(
             NewEvent::new(
                 ASSET_DELETED,
                 owner,
-                serde_json::json!({"file": event.subject}).to_string(),
+                serde_json::json!({"file": file}).to_string(),
             )
             .subject_version(revision + 1),
         )

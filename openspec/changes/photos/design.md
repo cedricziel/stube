@@ -119,6 +119,7 @@ Before activation:
 | `photos.derive.again`     | the work of `photos.derive` for a photo that failed before, enqueued only by the `photos.heic.decode.recovery.v2` snapshot lane: it sets each HEIC or HEIF photo (by its type, or by its name when the type is `application/octet-stream`, which `v1` left out) with `decode-failed`, not trashed and at the snapshot's content version, back to `pending`. No new extraction, because `decode-failed` comes only after one. The lane stores its place in the transaction that enqueues the job, so a photo that fails again is not tried by this lane a second time; priority -1, so new uploads need not wait for the backlog | 10 min / 5     |
 | `photos.sidecar`          | write the Stube XMP sidecar blob (D5); dedup `sidecar:<asset>`, `run_at` +30 s debounce          | 1 min / 8        |
 | `photos.pair-sweep`       | recurring, every hour per household: with `live_photos_pairing` on, finds clips without a still that have a possible photo and enqueues `photos.pair` for them and writes nothing itself (D3); with it off, clears `motion_of` of the paired clips in pages of 1024 (SA-7); priority -1 | 1 min / 3        |
+| `photos.catch-up`         | recurring, every five minutes per household, and after Photos was turned on: asks Files whether the file of each asset still exists and takes over deletions and the trash state (SA-12); reads one row when no run is due; default queue, priority 1 | 5 min / 5        |
 | `photos.reindex-folder`, `photos.folder-lifecycle` | batch work from folder events                                         | 5 min / 8        |
 | `photos.member-removed`   | per-account cleanup and album ownership transfer (D20)                                          | 5 min / 8        |
 
@@ -630,3 +631,14 @@ Three points of D13 did not survive contact with the code.
 - **The fake lives in `stube-photos`.** `stube-photos` uses `stube-testkit` in its tests, so a fake there would implement the trait of another copy of the crate.
 
 `face_recognition` can be stored before anything looks for faces. No screen shows it until photo-intelligence 19.1 acts on it. Rollback: an older binary ignores the stored value. A binary with `face_recognition` but without `semantic_search` refuses a stored document that has both and uses the defaults, so face recognition is off until an admin turns it on again.
+
+### SA-12: Photos catches up with files that changed while it was off (D3)
+
+A household can turn Photos off. Files' events then pass it by, and turning it on again replays only the files that exist. So Photos has to ask afterwards.
+
+- **The job.** `photos.catch-up` asks Files about the file of every asset with `Content::presence` (files D15) and settles what it learns: `gone` deletes the asset through the code of `file.deleted`; `trashed` and `present` take over the trash state through the code of `file.trashed` and `file.restored`, so a later restore brings back albums, caption and favourites.
+- **Only a plain "gone" deletes.** A file that is missing from the replay says nothing. An error, no answer or an offline mount keeps the photo, and the household's next run follows an hour later. The same goes for a photo whose change fails; the others go on.
+- **When.** Once per household for what is left from before, and again after each `dev.stube.core.module.enabled` for Photos. Assets of shared albums come first. A check of the file on every read was rejected: `view` through an album is used in about ten paths, and each would need another query.
+- **How.** 200 assets per step and one transaction per changed asset. A job works for 20 seconds, then queues the next one. `file_catch_up` (migration 20) keeps the place, so a run that breaks off continues within five minutes. A run that Photos was turned on after cannot end the new one. The job runs on the default queue, because a backup can fill the `photos` queue.
+
+Left open: an XMP file that was deleted while Photos was off keeps its row in `sidecar_files`. Rollback: `DROP TABLE m_photos.file_catch_up`; an older binary does not read it.

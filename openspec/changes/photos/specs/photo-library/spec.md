@@ -115,6 +115,20 @@ An asset SHALL follow its file: a new version SHALL re-run extraction and deriva
 - **WHEN** two spaces of one household both hold `Trips/2024/` and Files publishes a folder trashed or moved event for the path in one space
 - **THEN** only the assets and sidecar files of that space change, and the other space's assets, sidecar files and blob references are untouched
 
+### Requirement: Photos catches up after it was off
+
+After Photos was off for a household, it SHALL take over the deletions and the trash state of the files it missed. It SHALL delete an asset only when Files answers that the file is gone.
+
+#### Scenario: Files changed while Photos was off
+
+- **WHEN** a household turns Photos off, deletes one file for good and moves another to the trash, and turns Photos on again
+- **THEN** the first asset is deleted as after `file.deleted`, the second is hidden for every viewer, and a restore of the second brings it back with its albums, caption and favourites
+
+#### Scenario: Files cannot answer
+
+- **WHEN** Files fails, does not know, or the file is on a mount that is offline
+- **THEN** the asset keeps its albums, caption and favourites, and Photos asks again later unless Files said that the file exists
+
 ### Requirement: Live Photo videos pair with their still
 
 A video SHALL become the motion partner of a photo when both are in one Files space and folder (an unknown space never pairs) and either share a stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or their Apple content identifiers are equal. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo. A group over 16 photos or 16 videos yields no pair.
