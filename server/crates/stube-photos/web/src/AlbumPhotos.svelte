@@ -1,6 +1,6 @@
 <script lang="ts">
   import { ALBUM_MS, keepFresh } from "./fresh.ts";
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError } from "@stube/sdk";
   import type { ApiAccess } from "@stube/sdk";
@@ -32,6 +32,7 @@
   } from "./albums.ts";
   import AddToAlbum from "./AddToAlbum.svelte";
   import Download from "./Download.svelte";
+  import MorePhotos from "./MorePhotos.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import SelectionBar from "./SelectionBar.svelte";
   import Viewer from "./Viewer.svelte";
@@ -46,6 +47,9 @@
   } from "./selection.ts";
   import { corners, layoutMonth, neighbour } from "./rows.ts";
   import { tileId, type TimelineAsset } from "./timeline.ts";
+
+  /** How close to the last loaded photo the viewer gets before more are asked for. */
+  const AHEAD = 10;
 
   /**
    * The photos of one album, as the server lists them (it leaves the caller's hidden photos and a
@@ -153,8 +157,10 @@
   let viewerId: string | null = $state(null);
   /** Counts the times the list was read again, so an open viewer reads its photo's details again. */
   let revalidations = $state(0);
-  /** The cursor each loaded page was read with (`null` for the first), in order. */
-  let cursors: readonly (string | null)[] = [];
+  /** Counts the pages put on screen: a re-read that began before one of them is dropped. */
+  let pages = 0;
+  /** A cursor was refused, and no page has come since: another refusal is not recovered from by itself. */
+  let refused = false;
   /** Select mode: a tile toggles into the selection instead of opening the viewer. */
   let selecting = $state(false);
   let selection: Selection = $state.raw(emptySelection);
@@ -175,10 +181,10 @@
   const failed = new SvelteSet<string>();
 
   /** Reads the album again where nothing else is at work on it; false when the read failed. */
-  async function refresh(): Promise<boolean> {
+  async function refresh(returned: boolean): Promise<boolean> {
     if (status !== "ready") return true;
     if (bulkBusy || recovering || pending.size > 0 || more === "loading") return true;
-    return revalidate(true);
+    return revalidate(returned ? "all" : "start");
   }
 
   const controller = new AbortController();
@@ -243,6 +249,17 @@
   const active = $derived(Math.max(0, items.findIndex((candidate) => candidate.id === activeId)));
   const activeAsset = $derived(items[active]);
   const viewed = $derived(items.find((candidate) => candidate.id === viewerId));
+  /** What the whole album holds, for a screen reader while not all of it is here. */
+  const whole = $derived.by(() =>
+    totals ? Math.max(items.length, totals.photos + totals.videos) : -1,
+  );
+
+  // The viewer walks the photos that are loaded: the next ones come before it reaches the last.
+  $effect(() => {
+    if (!viewerOpen || more !== "idle" || nextCursor === null) return;
+    const at = items.findIndex((candidate) => candidate.id === viewerId);
+    if (at >= items.length - AHEAD) untrack(() => void showMore());
+  });
   /** With more to do than removing, every photo can be picked. */
   const wide = $derived(canAdd || canDownload);
   const pickable = $derived(wide ? items : items.filter(mayRemove));
@@ -297,7 +314,7 @@
       items = untaken(first.items);
       nextCursor = first.nextCursor;
       totals = first.totals;
-      cursors = [null];
+      pages += 1;
       activeId = null;
       status = "ready";
       onshown?.();
@@ -336,7 +353,7 @@
     }
   }
 
-  async function showMore(): Promise<void> {
+  async function showMore(again = false): Promise<void> {
     if (more === "loading" || nextCursor === null || recovering) return;
     more = "loading";
     moreProblem = null;
@@ -350,23 +367,25 @@
       const shown = new Set(items.map((item) => item.id));
       items = [...items, ...untaken(next.items).filter((item) => !shown.has(item.id))];
       nextCursor = next.nextCursor;
-      cursors = [...cursors, cursor];
+      pages += 1;
+      refused = false;
       more = "idle";
-      if (holdsFocus && next.nextCursor === null) {
-        await tick();
-        if (controller.signal.aborted) return;
-        ontitle();
-        onannounce("All photos shown");
+      if (holdsFocus) {
+        // "Try again" goes: the person reads on at the first photo it brought.
+        activeId = items[shown.size]?.id ?? activeId;
+        box?.focus({ preventScroll: true });
+        await reveal();
       }
     } catch (error) {
       if (controller.signal.aborted || mine !== epoch) return;
-      if (staleCursor(error)) {
-        void recover();
+      if (staleCursor(error) && (again || !refused)) {
+        refused = true;
+        await recover();
         return;
       }
       moreProblem = asProblem(error, "More photos could not be loaded");
       more = "error";
-      onannounce("Couldn't load more photos");
+      say("Couldn't load more photos");
     }
   }
 
@@ -716,54 +735,70 @@
   let revalidation = 0;
 
   /**
-   * Reads every page that is shown again, after a write that may have taken a photo out, or
-   * `quiet`ly for what others did: then nothing moves unless the photos did.
+   * Reads the photos that are shown again: after a write that may have taken a photo out, or quietly
+   * for what others did, when nothing moves unless the photos did. Every page follows from the one
+   * before it, so a photo that others added or took out leaves no gap. A timed look (`"start"`)
+   * reads on only where the first page or the numbers of the whole album differ: far down a large
+   * album all pages are too much to read every half minute.
    */
-  async function revalidate(quiet = false): Promise<boolean> {
-    const used = cursors;
+  async function revalidate(quiet: false | "start" | "all" = false): Promise<boolean> {
+    const before = pages;
     const generation = ++revalidation;
     const mine = epoch;
+    const old = (): boolean =>
+      controller.signal.aborted || pages !== before || generation !== revalidation || mine !== epoch;
+    const had = new Set(items.map((asset) => asset.id));
+    const end = items.at(-1)?.id;
     const fresh: TimelineAsset[] = [];
     const seen = new SvelteSet<string>();
-    let last: string | null = null;
-    let said: AlbumTotals | null = null;
+    let last: string | null;
+    let said: AlbumTotals | null;
     try {
-      for (const cursor of used) {
-        const next =
-          cursor === null
-            ? await listFirstAssets(api, id, visit, controller.signal)
-            : await listAlbumAssets(api, id, cursor, controller.signal);
-        for (const asset of next.items)
+      const first = await listFirstAssets(api, id, visit, controller.signal);
+      if (old()) return true;
+      said = first.totals;
+      if (
+        quiet === "start" &&
+        said !== null &&
+        JSON.stringify(said) === JSON.stringify(totals) &&
+        first.items.every((asset, at) => asset.id === items[at]?.id)
+      )
+        return true;
+      for (let page: Pick<typeof first, "items" | "nextCursor"> = first; ; ) {
+        for (const asset of page.items)
           if (!seen.has(asset.id)) {
             seen.add(asset.id);
             fresh.push(asset);
           }
-        last = next.nextCursor;
-        if (cursor === null) said = next.totals;
+        last = page.nextCursor;
+        // As many as are shown, up to the last of them, or past where it was if it is gone.
+        const past = (end !== undefined && seen.has(end)) || !page.items.some((asset) => had.has(asset.id));
+        if (last === null || (fresh.length >= had.size && past)) break;
+        page = await listAlbumAssets(api, id, last, controller.signal);
+        if (old()) return true;
       }
     } catch (error) {
       // What is shown stays; the next write or a retry reads again. A cursor that is refused is
       // never going to work again: the listing starts over.
-      if (
-        staleCursor(error) &&
-        !controller.signal.aborted &&
-        cursors === used &&
-        generation === revalidation &&
-        mine === epoch
-      )
-        void recover();
+      if (staleCursor(error) && !old()) void recover();
       return staleCursor(error);
     }
-    if (controller.signal.aborted || cursors !== used || generation !== revalidation || mine !== epoch)
-      return true;
     const next = untaken(fresh);
+    // Photos that changed places: the album may have been sorted anew, which makes another screen.
+    const order = (list: readonly TimelineAsset[], other: ReadonlySet<string>): string =>
+      list.filter((asset) => other.has(asset.id)).map((asset) => asset.id).join();
+    if (order(next, had) !== order(items, seen)) {
+      recovering = true;
+      const outcome = await onstale();
+      recovering = false;
+      if (outcome !== "same" || old()) return true;
+    }
     nextCursor = last;
     // Before the quiet way out: a page not loaded may have changed.
     totals = said;
     if (quiet) {
       if (next.length === items.length && next.every((asset, at) => asset.id === items[at]?.id))
         return true;
-      const had = new Set(items.map((asset) => asset.id));
       const arrived = next.some((asset) => !had.has(asset.id));
       // The album's cover and revision moved with its photos; what arrived is seen once read.
       void onrefresh?.().then(() => {
@@ -992,6 +1027,8 @@
             height={place.height}
             corners={corners(laid, index, "var(--radius-sm)")}
             active={index === active}
+            position={nextCursor === null ? undefined : index + 1}
+            of={nextCursor === null ? undefined : whole}
             picked={selecting && selection.ids.has(asset.id)}
             selecting={selecting && (wide || mayRemove(asset))}
             fresh={asset.new === true && !visit.neverOpened}
@@ -999,13 +1036,14 @@
         {/if}
       {/each}
     </div>
-    {#if more === "error" && moreProblem}
-      <p class="more-problem">{moreProblem.title}</p>
-    {/if}
     {#if nextCursor !== null}
-      <div class="more" bind:this={moreArea}>
-        <Button loading={more === "loading"} onclick={showMore}>Show more photos</Button>
-      </div>
+      <MorePhotos
+        bind:area={moreArea}
+        now={more}
+        problem={moreProblem?.title ?? ""}
+        after={nextCursor}
+        onmore={showMore}
+      />
     {/if}
   {/if}
   <Menu
@@ -1094,15 +1132,5 @@
     .reason {
       min-height: 2lh;
     }
-  }
-  .more {
-    display: flex;
-    justify-content: center;
-  }
-  .more-problem {
-    margin: 0;
-    color: var(--ink-muted);
-    font: var(--type-meta);
-    letter-spacing: var(--type-meta-tracking);
   }
 </style>

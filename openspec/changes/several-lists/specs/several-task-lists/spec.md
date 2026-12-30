@@ -204,6 +204,49 @@ tasks as `VTODO`. A change in Stube SHALL keep every line that Stube does not sh
 - **WHEN** a phone changes `displayname` or sends `MKCALENDAR`
 - **THEN** the answer is 403 and nothing changes
 
+### Requirement: Connect the reminders
+
+Web and Hub SHALL offer **Connect a phone** in Tasks, by code, on the device itself and by hand.
+The setup SHALL add Tasks as an account of its own beside Calendar and Contacts.
+
+#### Scenario: Calendar, Contacts and Tasks on an Apple device
+
+- **WHEN** a member sets up a device with all three apps
+- **THEN** the setup file holds three accounts with the same app password, and the one for Tasks opens the member's lists
+
+#### Scenario: Tasks added to a device that was set up before
+
+- **WHEN** a member sets up the same Apple device again, now with Tasks
+- **THEN** the new file has the identifiers of the old one and one more account, so the device replaces the old one
+- **AND** what is installed keeps syncing until the new file is used, and gets 401 after that
+
+#### Scenario: An app left out on an Apple device
+
+- **WHEN** a person sets up an Apple device, also one that was set up before
+- **THEN** every app that is on is selected
+- **AND** when the person deselects one, a line says that it is removed from the device if a setup added it before
+
+#### Scenario: Tasks is off in the household
+
+- **WHEN** a member sets up a device
+- **THEN** Tasks is not offered, and a link that was made before Tasks was turned off does not work
+
+#### Scenario: Tasks on Android
+
+- **WHEN** Tasks is among the chosen apps
+- **THEN** the page has a button of its own for Tasks, whose link starts at `/dav/tasks/`
+
+#### Scenario: Tasks not chosen, or a member who left
+
+- **WHEN** a device was set up without Tasks
+- **THEN** its app password gets 403 at `/dav/tasks/`
+- **AND** a device of a person who left the household gets 401
+
+#### Scenario: A server without lists for phones
+
+- **WHEN** a person opens **Connect a phone** in Hub on an older server
+- **THEN** Hub says that the server needs an update
+
 ### Requirement: Take lists out
 
 An account export SHALL hold the private list and the added lists that the account owns. A

@@ -58,6 +58,9 @@ class _Server extends NativeServer {
   /// Task reads are refused, as after the member lost access.
   bool forbidden = false;
 
+  /// Whether discovery says that a phone can sync Tasks.
+  bool forPhones = false;
+
   /// Which list holds the tasks.
   String filled = 'home';
 
@@ -171,6 +174,9 @@ class _Server extends NativeServer {
     }
     if (path == '/api/v1/search') {
       return _json({'facets': <Object>[], 'facets_exact': true, 'items': hits});
+    }
+    if (forPhones && path == '/.well-known/stube') {
+      return households.client.send(request);
     }
     if (!path.startsWith('/api/tasks/v1/')) return super.send(request);
     final parts = request.url.pathSegments.sublist(3);
@@ -1204,6 +1210,95 @@ void main() {
   String? shown(WidgetTester t) => t
       .widget<DropdownButton<String>>(find.byType(DropdownButton<String>).first)
       .value;
+
+  /// Taps the button below the tasks of a server that offers Tasks to a phone, or not.
+  Future<void> connect(
+    WidgetTester t, {
+    bool offered = true,
+    StubeLanguage language = StubeLanguage.english,
+    double textScale = 1,
+  }) async {
+    server.forPhones = offered;
+    server.households.modules[homeId]!.single['protocols'] = [
+      if (offered) 'caldav',
+    ];
+    await open(t, language: language, textScale: textScale);
+    // Tall, so that the list builds all of its rows.
+    t.view.physicalSize = const Size(390, 3000);
+    await t.pumpAndSettle();
+    await tap(
+      t,
+      language == StubeLanguage.english ? 'Connect a phone' : 'Handy verbinden',
+    );
+    if (!offered) return;
+    await settleOrFail(
+      t,
+      done: () => find.byType(SelectableText).evaluate().isNotEmpty,
+      what: 'the phone setup',
+    );
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('connects_a_phone_to_the_reminders', (t) async {
+    await connect(t);
+    expect(find.text('Connect a phone to Tasks'), findsOneWidget);
+    expect(find.textContaining('/dav/tasks/'), findsOneWidget);
+    await tap(t, 'iPhone');
+    expect(find.textContaining('Reminders and Reminders Accounts'), findsOne);
+    expect(find.textContaining('names they have in Stube'), findsOneWidget);
+    await tap(t, 'Mac');
+    expect(find.textContaining('Turn on Reminders'), findsOneWidget);
+    await tap(t, 'Android');
+    expect(find.textContaining('the apps DAVx5 and Tasks.org'), findsOneWidget);
+    // Its lists have names of their own.
+    expect(find.textContaining('Household'), findsNothing);
+
+    await t.pageBack();
+    await t.pumpAndSettle();
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  testWidgets('the_setup_starts_with_every_app', (t) async {
+    await connect(t);
+    server.households.modules[homeId]!.addAll([
+      navModule('calendar', 'calendar')..['protocols'] = ['caldav'],
+      navModule('contacts', 'contacts')..['protocols'] = ['carddav'],
+    ]);
+    await tap(t, 'Set up this device');
+    await settleOrFail(
+      t,
+      done: () => find.byType(CheckboxListTile).evaluate().isNotEmpty,
+      what: 'the apps',
+    );
+    final boxes = t.widgetList<CheckboxListTile>(find.byType(CheckboxListTile));
+    expect(boxes.map((box) => box.value), [true, true, true]);
+    for (final app in ['Tasks', 'Calendar', 'Contacts']) {
+      expect(find.widgetWithText(CheckboxListTile, app), findsOneWidget);
+    }
+  });
+
+  testWidgets('an_older_server_cannot_connect_a_phone', (t) async {
+    await connect(t, offered: false);
+    expect(find.textContaining('This server needs an update'), findsOneWidget);
+    expect(find.text('Mlik'), findsOneWidget);
+  });
+
+  for (final (language, scale) in [
+    (StubeLanguage.german, 1.0),
+    (StubeLanguage.germanFormal, 2.0),
+  ]) {
+    testWidgets('connects_a_phone_in_${language.name}', (t) async {
+      await connect(t, language: language, textScale: scale);
+      for (final system in ['iPhone', 'Mac', 'Android']) {
+        await tap(t, system);
+        expectGerman(
+          t,
+          formal: language == StubeLanguage.germanFormal,
+          names: {'Tasks'},
+        );
+      }
+    });
+  }
 
   testWidgets('a task result opens its list', (t) async {
     server.hits = [

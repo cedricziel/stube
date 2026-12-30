@@ -68,6 +68,35 @@ On the web, right-click a task or a list to open its actions. On a touch screen,
 
 Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in lists that only you see do not appear.
 
+## Use your lists in the app for reminders
+
+Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in the app Tasks.org on Android. Tick off, add and change tasks there or in Stube. Every list that you can use in Stube is there with the same name. Your server needs HTTPS.
+
+No one has tried this on a real device yet. The words on your device can differ.
+
+1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Select **Connect a phone** below the tasks, then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
+2. Check the device name and the apps. Every app that is on in your household is selected. On Apple devices, each one gets its own account. On Android, Calendar and Contacts share one account, and Tasks has another.
+3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
+
+On Android, install **DAVx5** and **Tasks.org**. DAVx5 syncs your lists, and Tasks.org shows them. If they do not appear there, open the settings of DAVx5 and choose Tasks.org under **Tasks app**. The page then has one button for Calendar and Contacts and one for Tasks, because DAVx5 finds one calendar address in each account. Use one after the other, and give the second account another name. In the account for Tasks, select your lists under CalDAV and nothing under CardDAV. Otherwise you see your contacts twice.
+
+If Stube already set up the device without Tasks:
+
+- **iPhone, iPad or Mac:** use the same device name and leave all apps selected. The new file replaces the old one, so a file with Tasks alone would take Calendar and Contacts off the device.
+- **Android:** select only Tasks. The account that is there stays.
+
+To connect by hand:
+
+1. Select **Connect a phone**. The page shows the server address, which ends in `/dav/tasks/`, and your username.
+2. Choose **Create app password** and name the phone. The password opens Tasks only and is shown once.
+3. Add the account on the device.
+   - **iPhone:** open **Settings → Apps → Reminders → Reminders Accounts → Add Account → Other → Add CalDAV Account**. Turn on **Reminders** for it.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add Other Account → CalDAV account**. If the Mac asks for an account type, choose **Manual**. Turn on **Reminders** for it.
+   - **Android:** install **DAVx5** and **Tasks.org**, then add the account in DAVx5 and select your lists.
+4. Stop if the device asks to merge or upload its own reminders.
+
+You cannot add, rename or delete a list on the device. Do that in Stube. **Connected phones** on the same page lists the devices, and **Disconnect** ends the connection of one.
+
 ## What happens when someone leaves
 
 Tasks in a shared list stay in the household. Nobody can read the lists that only the person who left could see, and they are kept for 30 days. Whoever joins the same household again in that time finds them as before. After that they are deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household leaves private lists out and says so.
@@ -113,6 +142,7 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
   ![Deleted lists in Hub with Move house, its 5 tasks, the last day and Restore](images/tasks/hub-deleted.png)
 
+- To see your lists in the app for reminders, tap **Connect a phone** below the tasks. [Use your lists in the app for reminders](#use-your-lists-in-the-app-for-reminders) has the steps. An older server cannot do this, and Hub says so.
 - To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. The list **Private** has no menu, as its name stays.
 - A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.

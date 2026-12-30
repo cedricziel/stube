@@ -216,7 +216,7 @@ The web SHALL show the link as a QR code for another device, with the time until
 
 ### Requirement: Set up Android
 
-For Android the answer SHALL be a page with one link that hands address, username and password to DAVx5, and `Cache-Control: no-store`. The link SHALL name the app's package, so that no other app can take the password, and SHALL hold no fallback address. The page SHALL say that this app is needed first, and SHALL point to connecting by hand when nothing opens.
+For Android the answer SHALL be a page with one link that hands address, username and password to DAVx5, and `Cache-Control: no-store`. An app that DAVx5 does not find from the server's address, such as Tasks, SHALL have a link of its own with the app's address. Each link SHALL name the app's package, so that no other app can take the password, and SHALL hold no fallback address. The page SHALL say that this app is needed first, and SHALL point to connecting by hand when nothing opens.
 
 #### Scenario: One link for both apps
 

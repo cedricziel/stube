@@ -13,6 +13,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/album_session.dart';
 import 'support/app_fixture.dart';
+import 'support/bundled_font.dart';
 
 const _album = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
 const _alex = 'stube:core:account:00000000-0000-7000-8000-00000000000a';
@@ -691,6 +692,35 @@ void main() {
     expect(find.textContaining('cannot add, change'), findsOneWidget);
     expect(find.text('Share with'), findsNothing);
     expect(find.bySemanticsLabel('Remove: Bea'), findsOneWidget);
+  });
+
+  testWidgets('people_come_before_the_explanations_at_large_text', (
+    tester,
+  ) async {
+    await tester.runAsync(loadBundledFont);
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(tester, sharing: roles);
+
+    final people = find.text('Who can see it');
+    expect(tester.getBottomLeft(people).dy, lessThan(640));
+    final intro = find.textContaining('People you share with');
+    await tester.ensureVisible(intro);
+    final share = find.bySemanticsLabel('Share: Bea');
+    expect(
+      tester.getTopLeft(intro).dy,
+      greaterThan(tester.getTopLeft(share).dy),
+    );
+    final backup = find.textContaining('backup fills this album');
+    expect(
+      tester.getTopLeft(backup).dy,
+      lessThan(tester.getTopLeft(people).dy),
+      reason: 'what may be shared is said before the Share buttons',
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('roles_fit_a_small_phone_with_large_text', (tester) async {

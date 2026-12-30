@@ -283,10 +283,6 @@ describe.each([
   it("archiving_in_the_viewer_when_the_sort_changed_closes_the_viewer_and_the_title_has_the_focus", async () => {
     const { state } = await openAt(width, 2);
     await waitFor(() => {
-      expect(tiles()).toEqual([4, 3]);
-    });
-    await page.getByRole("button", { name: "Show more photos" }).click();
-    await waitFor(() => {
       expect(tiles()).toEqual([4, 3, 2, 1]);
     });
     // Another device sorts the album by when photos were added.

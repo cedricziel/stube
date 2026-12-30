@@ -18,6 +18,7 @@ use crate::authz::Authz;
 use crate::blobs::Blobs;
 use crate::changes::Changes;
 use crate::content::Content;
+use crate::dates::Dates;
 use crate::events::Events;
 use crate::household_modules::HouseholdModules;
 use crate::jobs::Jobs;
@@ -427,6 +428,15 @@ impl ModuleCtx {
     /// [`CapabilityError::NotDeclared`] unless the manifest declares `thumbnails`.
     pub fn thumbnails(&self) -> Result<&dyn Thumbnails, CapabilityError> {
         self.service::<dyn Thumbnails>(Capability::Thumbnails)
+    }
+
+    /// The dates that other modules offer.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `dates`.
+    pub fn dates(&self) -> Result<&dyn Dates, CapabilityError> {
+        self.service::<dyn Dates>(Capability::Dates)
     }
 
     /// Reads other modules' objects by global ID (files design D15), bound to this

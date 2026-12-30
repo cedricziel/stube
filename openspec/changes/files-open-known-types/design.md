@@ -101,7 +101,20 @@ A first page can show private content in a list. It is visible only to people wh
 
 ## D7. Guests
 
-Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures, so guests cannot fill the line.
+Guests can open the content of a shared file, so a picture of it tells them nothing new. The reason to offer HEIC to them is that a relative without an Apple device cannot see such a photo after downloading it either. Group 10 lets a view link ask for the large picture of a file below the link. Requests without an account share a limit of 50 waiting pictures across all households, so guests cannot fill the line. The request over the limit gets the same `202` as one that waits, which does not reveal that others are waiting.
+
+Only the large picture of a HEIC or HEIF photo is served. The small previews, and pictures of any other type, stay `404` for a link, and the list of the share page keeps its icons.
+
+The stored type can be a guess from the file's name, so the content decides. After the link's `view` check, and before a finished picture is given or a new one is queued, the core reads the first 64 KiB. It goes on only when every brand in them is one of a still HEIC or HEIF photo, the size of the picture is known, and the job would draw no page of a PDF and no frame of a video. A file that also names a brand of a video, or one the core does not know, counts as no photo. The job for a guest asks the same function again before it starts a program. A refusal looks like that of any other type, `404` `urn:stube:problem:not-found`, and leaves nothing on the row, which members share. A photo whose boxes do not fit into 64 KiB stays a download for guests; members still see it.
+
+A guest's picture has its own job kind, `core.thumbnails.render-guest`, with a lower priority, because the priority belongs to the kind. A member's picture therefore goes before the waiting pictures of guests, also on a server with one household. Guests still get their turn: the queue is fair between the two. When a member asks for a picture that waits for a guest, the same job moves to the members' line, so it is still made once.
+
+An earlier version does not know the kind. After going back, up to 50 photos that waited for guests stay pending, also for a member who opens one: the viewer says "Preparing the picture…" and **Download** saves the original. They are made after the next update. Without one, an operator hands them to the kind the earlier version knows, as the database's administrator:
+
+```sql
+UPDATE core.jobs SET kind = 'core.thumbnails.render', priority = 0
+WHERE kind = 'core.thumbnails.render-guest' AND state IN ('scheduled', 'pending');
+```
 
 This was approved on 28 December 2026. Because it touches the share page's rules, group 10 starts after group 4 and once its rules are agreed with the work on the share page. PDFs and active content stay downloads.
 

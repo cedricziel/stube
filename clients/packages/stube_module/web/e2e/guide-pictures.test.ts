@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, describe, it } from "vitest";
-import { type Api, type Backend, SESSION, startBackend } from "./backend.ts";
+import { type Api, type Backend, FILES_DIST, SESSION, SHELL_DIST, startBackend } from "./backend.ts";
 import { filesHostPage, openFilesHost, toolbar } from "./files-host.ts";
 import { letterPhotos } from "./letter-photos.ts";
 import { moduleHost } from "./module-host.ts";
@@ -353,6 +354,41 @@ describe("the screens the guides show", () => {
     await save(page, "files/open-photo.png");
   });
 
+  /** The page a guest gets for a view link to `shared`; only the redemption is made up. */
+  const openLink = async (shared: typeof TRIP, size: typeof WIDE): Promise<Page> => {
+    const page = await browser.newPage({ viewport: size, timezoneId: "Europe/Berlin" });
+    await page.route("**/s/", (route) =>
+      route.fulfill({ contentType: "text/html", body: readFileSync(join(SHELL_DIST, "share.html"), "utf8") }),
+    );
+    await page.route("**/api/v1/share-links/redeem", (route) =>
+      route.fulfill({ json: { access_token: "synthetic", expires_in: 900, object: shared.id, role: "viewer" } }),
+    );
+    const bundle = JSON.parse(readFileSync(join(FILES_DIST, "stube-bundle.json"), "utf8")) as { entry: string; css: string[] };
+    const at = (file: string): string => `/ui/modules/files/${file}`;
+    await page.route("**/ui/link-entry/files", (route) =>
+      route.fulfill({
+        json: {
+          build: "0.1.0",
+          bundle: { ...bundle, entry: at(bundle.entry), css: bundle.css.map(at), runtime: "shared", backgrounds: [] },
+        },
+      }),
+    );
+    await page.goto(`${backend.origin}/s/#synthetic`);
+    return page;
+  };
+
+  it("files-previews.md: an iPhone photo behind a view link", async () => {
+    const photo = PICTURES.find((picture) => picture.name === "IMG_4012.HEIC")!;
+    const phone = await openLink(photo, PHONE);
+    await phone.getByRole("img", { name: photo.name }).waitFor();
+    await save(phone, "files/shared-photo-phone.png");
+
+    const desktop = await openLink(TRIP, { ...WIDE, height: 480 });
+    await option(desktop, photo.name).dblclick();
+    await desktop.getByRole("img", { name: photo.name }).waitFor();
+    await save(desktop, "files/shared-photo.png");
+  });
+
   it("files-previews.md: a PDF to read", async () => {
     const page = await open([TRIP.name], { height: 480 });
     await option(page, TICKETS.name).click();
@@ -435,6 +471,18 @@ describe("the screens the guides show", () => {
     try {
       await page.getByRole("button", { name: "Check again: Old scans" }).waitFor();
       await save(page, "files/mounts.png");
+    } finally {
+      await close();
+    }
+  });
+
+  it("files-mounts.md: the question before detaching on a phone", async () => {
+    const { page, close } = await mounts({ width: 390, height: 640 });
+    try {
+      await page.getByRole("button", { name: "Detach: Media" }).click();
+      const dialog = page.getByRole("dialog", { name: "Detach Media?" });
+      await dialog.getByText("The files on the disk stay as they are.").waitFor();
+      await save(page, "files/mount-detach-phone.png");
     } finally {
       await close();
     }

@@ -70,6 +70,8 @@ export function notesServer() {
     texts: new Map<string, { items: { id: string; snippet: string }[]; truncated?: boolean }>(),
     /** Pages of the flat list hold this many. */
     page: 2000,
+    /** Whether content answers carry their version as an entity tag. */
+    etags: true,
     api: undefined as unknown as ApiAccess,
   };
   /** Completed keyed writes: a matching retry gets the same answer, another request is refused. */
@@ -409,8 +411,9 @@ export function notesServer() {
       const file = files.get(id);
       if (!file) return gone();
       const etag = (): string => `"${String(file.version)}"`;
+      const tags = (): { etag?: string } => (server.etags ? { etag: etag() } : {});
       if (method === "GET")
-        return new Response(file.text, { headers: { etag: etag() } });
+        return new Response(file.text, { headers: tags() });
       if (headers.get("if-match") !== etag())
         return problem(
           412,
@@ -418,12 +421,15 @@ export function notesServer() {
           "Precondition failed",
         );
       const { blob } = JSON.parse(init.body as string) as { blob: string };
-      keep(id, file);
-      file.text = blobs.get(blob) ?? "";
-      file.version += 1;
+      const next = blobs.get(blob) ?? "";
+      if (next !== file.text) {
+        keep(id, file);
+        file.text = next;
+        file.version += 1;
+      }
       return Response.json(
         { id, kind: "file", name: file.name, parent: file.parent },
-        { headers: { etag: etag() } },
+        { headers: tags() },
       );
     }
     if (method === "POST" && url.pathname === "/api/files/v1/files") {

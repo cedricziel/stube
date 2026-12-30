@@ -24,7 +24,7 @@ export const deFormal: Texts = {
   opening: {
     ...de.opening,
     finishFirst:
-      "Schließen Sie Ihre Eingabe in diesem Fenster ab und öffnen Sie den Link dann erneut.",
+      "Schließen Sie Ihre Eingabe in diesem Fenster ab und versuchen Sie es dann erneut.",
     turnedOffAdvice:
       "Sie ist in diesem Haushalt nicht mehr eingeschaltet. Das Fenster schließt sich, sobald Sie es benutzen.",
   },

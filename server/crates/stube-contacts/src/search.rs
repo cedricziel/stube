@@ -102,7 +102,7 @@ impl Words {
 /// A stored card: its ID, its revision and its `ETag`, which also says when it changed.
 pub(crate) type Stored = (Uuid, i64, Uuid);
 
-fn global(kind: &str, id: Uuid) -> Result<GlobalId, Problem> {
+pub(crate) fn global(kind: &str, id: Uuid) -> Result<GlobalId, Problem> {
     GlobalId::from_parts("contacts", kind, id).map_err(|e| Problem::internal(&e))
 }
 

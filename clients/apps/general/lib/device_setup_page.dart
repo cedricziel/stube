@@ -189,6 +189,8 @@ class _DeviceSetupPageState extends State<DeviceSetupPage> {
                   () => on! ? _chosen.add(app) : _chosen.remove(app),
                 ),
         ),
+      if (!_android && _chosen.length < setup.apps.length)
+        Semantics(liveRegion: true, child: Text(_says.leftOut)),
       if (connected.ends.isNotEmpty)
         Semantics(
           liveRegion: true,

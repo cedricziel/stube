@@ -7,7 +7,7 @@
 use crate::{
     Books, Card, Place,
     api::missing,
-    details,
+    birthdays, details,
     search::{Stored, Words},
     storage::{MOST_CARDS, database_error},
     summaries::{self, Summary},
@@ -183,6 +183,7 @@ struct Entry {
     /// The vCard, which is a part of the file where that is possible.
     source: Bytes,
     summary: Column<Summary>,
+    birthday: String,
     words: Option<Words>,
 }
 
@@ -266,6 +267,7 @@ fn contents(file: &Bytes, place: Place, choices: Choices) -> Result<Contents, Pr
                 Cow::Owned(text) => text.clone().into(),
             },
             summary: summaries::of(&card),
+            birthday: birthdays::of(&card),
             words: Words::of(&card),
         };
         report.counts.converted += usize::from(ready.converted);
@@ -383,20 +385,22 @@ impl Books {
 
     async fn insert(&mut self, place: Place, entries: Vec<Entry>) -> Result<(), Problem> {
         let mut columns = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut birthdays = Vec::new();
         for entry in &entries {
             columns.0.push(format!("{}.vcf", Uuid::now_v7()));
             columns.1.push(entry.uid.as_str());
             columns.2.push(Uuid::now_v7());
             columns.3.push(entry.source());
             columns.4.push(&entry.summary);
+            birthdays.push(entry.birthday.as_str());
         }
         let etags = columns.2.clone();
         let ids: Vec<_> = etags.iter().map(|_| Uuid::now_v7()).collect();
         // The lock of the book keeps every other new contact away.
         let stored: Vec<Stored> = sqlx::query_as(
-            "INSERT INTO cards (household_id,book_id,href,uid,etag,payload,summary,id,revision)
+            "INSERT INTO cards (household_id,book_id,href,uid,etag,payload,summary,id,birthday,revision)
              SELECT $1,$2,*,core.next_version(0)
-             FROM unnest($3::text[],$4::text[],$5::uuid[],$6::text[],$7::jsonb[],$8::uuid[])
+             FROM unnest($3::text[],$4::text[],$5::uuid[],$6::text[],$7::jsonb[],$8::uuid[],$9::text[])
              RETURNING id,revision,etag",
         )
         .bind(self.tx.household().uuid())
@@ -407,6 +411,7 @@ impl Books {
         .bind(columns.3)
         .bind(columns.4)
         .bind(ids)
+        .bind(birthdays)
         .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
@@ -415,20 +420,22 @@ impl Books {
 
     async fn overwrite(&mut self, place: Place, older: Vec<Older>) -> Result<(), Problem> {
         let mut columns = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut birthdays = Vec::new();
         for (href, etag, entry) in &older {
             columns.0.push(href.as_str());
             columns.1.push(*etag);
             columns.2.push(Uuid::now_v7());
             columns.3.push(entry.source());
             columns.4.push(&entry.summary);
+            birthdays.push(entry.birthday.as_str());
         }
         let etags = columns.2.clone();
         let ids: Vec<_> = etags.iter().map(|_| Uuid::now_v7()).collect();
         let stored: Vec<Stored> = sqlx::query_as(
-            "UPDATE cards SET etag=new.etag,payload=new.payload,summary=new.summary,
+            "UPDATE cards SET etag=new.etag,payload=new.payload,summary=new.summary,birthday=new.birthday,
                     id=coalesce(cards.id,new.id),revision=core.next_version(cards.revision)
-             FROM unnest($3::text[],$4::uuid[],$5::uuid[],$6::text[],$7::jsonb[],$8::uuid[])
-                  AS new(href,seen,etag,payload,summary,id)
+             FROM unnest($3::text[],$4::uuid[],$5::uuid[],$6::text[],$7::jsonb[],$8::uuid[],$9::text[])
+                  AS new(href,seen,etag,payload,summary,id,birthday)
              WHERE cards.household_id=$1 AND cards.book_id IS NOT DISTINCT FROM $2
                AND cards.href=new.href AND cards.etag=new.seen
              RETURNING cards.id,cards.revision,cards.etag",
@@ -441,6 +448,7 @@ impl Books {
         .bind(columns.3)
         .bind(columns.4)
         .bind(ids)
+        .bind(birthdays)
         .fetch_all(self.tx.conn())
         .await
         .map_err(database_error)?;
@@ -551,10 +559,14 @@ async fn store(
 
 /// Checks access before anything of the file is read. A report says what the book holds, so
 /// only a reader gets one.
-async fn open(ctx: &ModuleCtx, p: &Principal, book: &str) -> Result<(Books, Place), Problem> {
+async fn open(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    find: impl Fn(&Books) -> Result<Place, Problem>,
+) -> Result<(Books, Place), Problem> {
     let mut books = Books::open(ctx, p, true).await?;
     books.readable()?;
-    let place = books.named(book)?;
+    let place = find(&books)?;
     books.still(ctx, p, place, "edit").await?;
     Ok((books, place))
 }
@@ -582,8 +594,8 @@ async fn import(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Json<ContactImport>, Problem> {
-    let book = format!("stube:contacts:book:{id}");
-    let (books, place) = open(&ctx, &p, &book).await?;
+    let named = |books: &Books| books.numbered(&id);
+    let (books, place) = open(&ctx, &p, named).await?;
     // No connection to the database waits for the network.
     books.commit().await?;
     let choices = choices.map_err(|e| wrong(e.to_string()))?.0;
@@ -592,7 +604,7 @@ async fn import(
         .await
         .map_err(|_| wrong("The file took too long to arrive."))??;
     let contents = away(&slot, move || contents(&file, place, choices)).await??;
-    let (mut books, place) = open(&ctx, &p, &book).await?;
+    let (mut books, place) = open(&ctx, &p, named).await?;
     let report = store(&mut books, place, contents, choices, &slot).await?;
     books.commit().await?;
     Ok(Json(report))
@@ -618,7 +630,7 @@ async fn text(
 ) -> Result<(Books, ContactImport), Problem> {
     let (book, mut choices) = asked(args);
     choices.dry_run |= preview;
-    let (books, place) = open(ctx, p, &book).await?;
+    let (books, place) = open(ctx, p, |books| books.named(&book)).await?;
     books.commit().await?;
     let file = args["file"].as_str().unwrap_or_default();
     if file.len() > MAX_TEXT {
@@ -629,7 +641,7 @@ async fn text(
     let slot = slot(&TEXT_SLOTS)?;
     let file = Bytes::copy_from_slice(file.as_bytes());
     let contents = away(&slot, move || contents(&file, place, choices)).await??;
-    let (mut books, place) = open(ctx, p, &book).await?;
+    let (mut books, place) = open(ctx, p, |books| books.named(&book)).await?;
     let report = store(&mut books, place, contents, choices, &slot).await?;
     Ok((books, report))
 }
@@ -642,7 +654,7 @@ pub(crate) async fn call(
     let p = call.principal();
     if let Some(ToolReplay::Stored(value)) = call.replay() {
         let book = value["book"].as_str().ok_or_else(missing)?;
-        let (books, _) = open(ctx, p, book).await?;
+        let (books, _) = open(ctx, p, |books| books.named(book)).await?;
         books.commit().await?;
         return Ok(value.clone());
     }

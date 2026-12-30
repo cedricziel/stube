@@ -31,7 +31,7 @@ The web client keeps at most 12 pictures waiting for an answer, top of the view 
 
 ## D4. Failure, limits and a full disk
 
-There are three kinds of failure, both stored as `failed` with the `recipe`: the preview recipe, the pixel limit and the scratch quota.
+There are three kinds of failure, all stored as `failed` with the `recipe`: the preview recipe, the pixel limit and the scratch quota.
 
 - **Over a limit.** The picture is over the pixel limit, its size cannot be read, or it does not fit the scratch quota. It is remembered until the recipe changes; rows with an outdated recipe are removed at startup.
 - **The server.** A timeout, a memory limit, a killed sandbox or launcher, or a fault of the scratch space, which a busy or small server causes too. The job tries three times, then `retry_at` is set 24 hours ahead. A request after that tries again. A failure that cannot be told apart counts as this kind, which includes a broken file: the sandbox does not say why the decoder failed.
@@ -60,6 +60,8 @@ When a file stops referencing a content, the core removes that file's row for it
 ## D7. Access
 
 The client names a file, never a hash. The Files route runs the content route's `view` check on every request, then asks the service for that file and its current content. `v` only makes the URL change with the content; the route serves the current content.
+
+A share link gets no preview, except the large picture of a HEIC or HEIF photo below a view link (files-open-known-types D7). The `view` check is the same. The service decides by the file's first bytes what is such a photo, and everything else answers `404`.
 
 One queue serves everybody, one preview at a time, so a member can notice that the server is busy. That says nothing about which pictures others have.
 

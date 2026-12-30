@@ -22,10 +22,19 @@ use crate::decode::{
 
 /// The job kind that makes one preview.
 pub const RENDER_JOB: &str = "core.thumbnails.render";
-/// Its queue, which runs one job at a time unless configured otherwise.
+/// The same for a picture a visitor without an account asked for. Its priority is lower, so
+/// that a member of the household does not wait behind visitors, and it makes nothing but the
+/// picture of a HEIC or HEIF photo.
+pub const RENDER_GUEST_JOB: &str = "core.thumbnails.render-guest";
+/// Their queue, which runs one job at a time unless configured otherwise.
 pub const QUEUE: &str = "thumbnails";
 /// How much of a picture is read to learn its size.
 const HEADER: usize = 4 << 20;
+/// How much of a file is read to learn whether a visitor without an account gets a picture of
+/// it. The boxes of a photo of 48 megapixels in 200 tiles take around 10 KiB.
+pub(crate) const GUEST_HEADER: usize = 64 << 10;
+/// Why a job for a visitor ends without a picture.
+const NOT_FOR_GUESTS: &str = "not-for-guests";
 /// Where a PDF may begin; some programs write a few bytes before it.
 const PDF_START: usize = 1024;
 /// How much of a long video's beginning and end is read. Its frame lies in the first part;
@@ -93,23 +102,28 @@ impl ThumbnailsHandle {
     }
 }
 
-/// Contributes the render job.
+/// Contributes the render jobs.
 pub fn contribute(
     handle: &ThumbnailsHandle,
 ) -> impl Fn(&mut Contributions) -> Result<(), ModuleError> + Send + Sync + 'static {
     let handle = handle.clone();
     move |contributions| {
-        contributions.add(kind(handle.clone()));
+        for kind in kinds(&handle) {
+            contributions.add(kind);
+        }
         contributions.add(crate::accounts::subscriber());
         Ok(())
     }
 }
 
-pub(crate) fn kind(handle: ThumbnailsHandle) -> JobKind {
-    JobKind::new(RENDER_JOB, Arc::new(Render(handle)))
-        .queue(QUEUE)
-        .lease(Duration::from_secs(600))
-        .max_attempts(ATTEMPTS)
+pub(crate) fn kinds(handle: &ThumbnailsHandle) -> [JobKind; 2] {
+    [(RENDER_JOB, 0), (RENDER_GUEST_JOB, -1)].map(|(name, priority)| {
+        JobKind::new(name, Arc::new(Render(handle.clone())))
+            .queue(QUEUE)
+            .priority(priority)
+            .lease(Duration::from_secs(600))
+            .max_attempts(ATTEMPTS)
+    })
 }
 
 struct Render(ThumbnailsHandle);
@@ -130,6 +144,7 @@ impl JobHandler for Render {
                 .render(
                     &scope,
                     payload.thumbnail,
+                    job.kind() == RENDER_GUEST_JOB,
                     job.cancelled(),
                     job.attempt() >= ATTEMPTS,
                 )
@@ -187,6 +202,28 @@ enum Drawing {
     Frame(&'static str),
 }
 
+/// The size of the picture that begins with `head`, and what is drawn when it is none.
+fn look(head: &[u8]) -> (Option<(u32, u32)>, Option<Drawing>) {
+    let size = stube_image_size::size(head);
+    let drawing = match size {
+        Some(_) => None,
+        None if is_pdf(head) => Some(Drawing::FirstPage),
+        None => video_container(head).map(Drawing::Frame),
+    };
+    (size, drawing)
+}
+
+/// Whether a visitor without an account gets a picture of the file that begins with `head`:
+/// only of a HEIC or HEIF photo, whatever type is stored for the file. One that could also be
+/// taken for a PDF or a video is no photo here.
+pub(crate) fn is_for_guests(head: &[u8]) -> bool {
+    let head = &head[..head.len().min(GUEST_HEADER)];
+    look(head).0.is_some()
+        && !is_pdf(head)
+        && video_container(head).is_none()
+        && stube_image_size::heif::is_only_photo(head)
+}
+
 /// A step that failed, by the code the job records.
 type Step<T> = Result<T, &'static str>;
 
@@ -213,11 +250,13 @@ impl Renderer {
     /// Makes the preview of row `id`, unless it is no longer wanted. A failure on the
     /// `last` attempt is remembered for a day, and a lost file at once. Storage or a
     /// database that is away is not remembered: the next look asks again. Nothing is run
-    /// or remembered on a full disk.
+    /// or remembered on a full disk, nor for a `guest` when the file is not for guests: a
+    /// member shares the row.
     pub(crate) async fn render(
         &self,
         scope: &TxScope,
         id: Uuid,
+        guest: bool,
         cancelled: BoxFuture<'static, ()>,
         last: bool,
     ) -> Step<()> {
@@ -230,11 +269,14 @@ impl Renderer {
         let work = id.simple().to_string();
         // A server killed while decoding leaves its files behind.
         self.clear(&work).await;
-        let made = self.make(scope, &work, &hash, size, cancelled).await;
+        let made = self
+            .make(scope, &work, &hash, (size, guest), cancelled)
+            .await;
         self.clear(&work).await;
         let kept = match made {
             Ok(Some(preview)) => self.keep(scope, id, &owner, &hash, preview).await,
             Ok(None) => self.fail(scope, id, "too-large", false).await,
+            Err(NOT_FOR_GUESTS) => return self.remove(scope, id).await,
             Err(failed) => Err(failed),
         };
         match kept {
@@ -328,7 +370,7 @@ impl Renderer {
         scope: &TxScope,
         work: &str,
         hash: &BlobHash,
-        asked: ThumbnailSize,
+        (asked, guest): (ThumbnailSize, bool),
         cancelled: BoxFuture<'static, ()>,
     ) -> Step<Option<(Vec<u8>, u32, u32)>> {
         let read = self
@@ -346,16 +388,14 @@ impl Renderer {
             };
             head.extend_from_slice(&chunk);
         }
-        let size = stube_image_size::size(&head);
+        // The page of a PDF is drawn at a fixed size, whatever size it claims.
+        let (size, drawing) = look(&head);
+        if guest && (drawing.is_some() || !is_for_guests(&head)) {
+            return Err(NOT_FOR_GUESTS);
+        }
         let fits = size.is_some_and(|(width, height)| {
             u64::from(width).saturating_mul(u64::from(height)) <= self.max_pixels
         });
-        // The page of a PDF is drawn at a fixed size, whatever size it claims.
-        let drawing = match size {
-            Some(_) => None,
-            None if is_pdf(&head) => Some(Drawing::FirstPage),
-            None => video_container(&head).map(Drawing::Frame),
-        };
         let long = matches!(drawing, Some(Drawing::Frame(_))) && length > VIDEO_HEAD + VIDEO_TAIL;
         if !fits && drawing.is_none() || !long && length > self.scratch.usage().quota {
             return Ok(None);

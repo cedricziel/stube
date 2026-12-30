@@ -5,6 +5,8 @@ import { texts } from "../texts/index.ts";
 export interface PhoneApp {
   readonly id: string;
   readonly account: "CalDAV" | "CardDAV";
+  /** Its tasks go to the app for reminders. Everything else goes to the app of the same name. */
+  readonly reminders: boolean;
 }
 
 const ACCOUNTS = [
@@ -28,7 +30,9 @@ export function phoneApp(
 ): PhoneApp | null {
   const module = discovery.modules?.find((m) => m.id === id);
   const account = phoneAccount(module?.protocols ?? []);
-  return module && account ? { id: module.id, account } : null;
+  return module && account
+    ? { id: module.id, account, reminders: module.id === "tasks" }
+    : null;
 }
 
 /** Where a client of `app` signs in. The CalDAV and CardDAV routes end in a slash. */

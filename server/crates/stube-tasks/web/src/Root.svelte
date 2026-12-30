@@ -878,6 +878,20 @@
     if (apply()) return;
     await refresh();
   }
+  /** Settings owns app passwords, so this window never handles one. */
+  function connectPhone() {
+    ctx
+      .openModule("system:settings", "/app-passwords?connect=tasks")
+      .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
+        ctx.toast(
+          "Open Settings on the web and choose App passwords and tokens.",
+          { kind: "error" },
+        );
+      });
+  }
+
   onMount(() => {
     const stop = ctx.onRouteChange((nextRoute) => {
       const next = nextRoute.path;
@@ -1309,6 +1323,9 @@
             onclick={() => (recent = true)}
           >
             Recently deleted
+          </Button>
+          <Button variant="quiet" size="sm" onclick={connectPhone}>
+            Connect a phone
           </Button>
         {/if}
       </article>

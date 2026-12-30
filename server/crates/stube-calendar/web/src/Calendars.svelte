@@ -26,12 +26,15 @@
         ["you", "Only you"],
         ["household", "Shared with the household"],
         ["people", "Shared with chosen people"],
+        ["contacts", "From Contacts"],
       ] as const
     )
       .map(([who, title]) => ({
         who,
         title,
-        places: places.filter(({ seen_by }) => seen_by === who),
+        places: places.filter(
+          ({ seen_by, birthdays }) => (birthdays ? "contacts" : seen_by) === who,
+        ),
       }))
       .filter(({ places }) => places.length),
   );

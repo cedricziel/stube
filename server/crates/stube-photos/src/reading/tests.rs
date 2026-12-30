@@ -1040,6 +1040,25 @@ async fn a_stuck_preview_does_not_stop_the_reading() {
     assert_eq!(world.vector(photo).await, Some(dog()));
 }
 
+/// A mounted folder is read for days, and new uploads would not be found in all that time.
+#[tokio::test]
+async fn mounted_photos_do_not_stop_the_reading() {
+    let world = World::new().await;
+    let photo = world.photo("Hund").await;
+    world.run(NO_NEW_PREVIEW, photo).await;
+    let made = world.photo("Hund").await;
+    let waits = waits_for_its_preview(&world, 0.0).await;
+    waits_for_its_preview(&world, 11.0).await;
+    let mounted = "UPDATE m_photos.assets SET origin = 'external' WHERE id = $1";
+    world.run(mounted, made).await;
+    world.run(mounted, waits).await;
+    world.kick().await;
+
+    world.process().await;
+
+    assert_eq!(world.vector(photo).await, Some(dog()));
+}
+
 #[tokio::test]
 async fn a_photo_in_the_trash_does_not_stop_the_reading() {
     let world = World::new().await;

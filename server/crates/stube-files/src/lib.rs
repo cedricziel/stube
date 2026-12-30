@@ -21,6 +21,7 @@ pub mod items;
 mod jobs;
 mod link_download;
 mod mcp;
+pub mod missing;
 mod mount_tools;
 pub mod mounts;
 pub mod names;
@@ -201,6 +202,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 25,
         name: "background_reading",
         sql: include_str!("../migrations/0025_background_reading.sql"),
+    },
+    Migration {
+        version: 26,
+        name: "missing_nodes",
+        sql: include_str!("../migrations/0026_missing_nodes.sql"),
     },
 ];
 

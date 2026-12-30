@@ -10,7 +10,7 @@ use unicode_normalization::{UnicodeNormalization as _, char::is_combining_mark};
 use uuid::Uuid;
 
 /// Each card can be 1 MiB.
-const BATCH: i64 = 15;
+pub(crate) const BATCH: i64 = 15;
 
 /// How long one list reads older cards. A request ends after 30 seconds.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -105,7 +105,7 @@ impl Wanted {
 }
 
 /// A card that this version cannot read still counts as a contact, and never stops a list.
-fn unreadable() -> Json<Summary> {
+pub(crate) fn unreadable() -> Json<Summary> {
     Json(Summary {
         name: "Unreadable contact".into(),
         sort_name: "Unreadable contact".into(),
@@ -168,7 +168,7 @@ async fn fill(
 }
 
 /// How a query names these books: the caller's own, and whether the shared one is among them.
-fn columns(places: &[Place]) -> (Vec<Uuid>, bool) {
+pub(crate) fn columns(places: &[Place]) -> (Vec<Uuid>, bool) {
     (
         places.iter().filter_map(|place| place.column()).collect(),
         places.iter().any(|place| place.column().is_none()),

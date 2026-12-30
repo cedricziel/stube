@@ -64,7 +64,6 @@ const list = () => document.querySelector<HTMLElement>('[role="listbox"]');
 const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')];
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const title = () => document.querySelector<HTMLElement>("h1");
-const showMore = () => [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent.trim() === "Show more photos");
 const press = (label: string) => {
   const found = [...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find((b) => b.getAttribute("aria-label") === label);
   if (!found) throw new Error(`no ${label} button`);
@@ -107,11 +106,6 @@ describe.each([
     const pages: Pages = (cursor) =>
       cursor === "c1" ? { items: [5, 6, 7].map(photo), next_cursor: null } : { items: [1, 2, 3, 4].map(photo), next_cursor: "c1" };
     await openAlbum(width, pages);
-    await waitFor(() => {
-      expect(showMore()).not.toBeUndefined();
-    });
-    showMore()?.focus();
-    await userEvent.keyboard("{Enter}");
     await waitFor(() => {
       expect(tiles()).toHaveLength(7);
     });

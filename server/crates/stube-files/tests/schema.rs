@@ -14,12 +14,13 @@ use stube_sdk::HouseholdId;
 use stube_sdk::scope::HouseholdTx;
 use uuid::Uuid;
 
-const TABLES: [&str; 5] = [
+const TABLES: [&str; 6] = [
     "m_files.spaces",
     "m_files.nodes",
     "m_files.mounts",
     "m_files.dav_props",
     "m_files.dav_locks",
+    "m_files.missing_nodes",
 ];
 
 /// The mount of every external row in these tests.
@@ -86,7 +87,7 @@ async fn insert(
     .map(|_| id)
 }
 
-/// One row in each of the five tables, in `household`'s own transaction.
+/// One row in each of the tables, in `household`'s own transaction.
 async fn fill(db: &Db, household: HouseholdId) {
     let mut tx = begin(db, household).await;
     let (space, root) = space(&mut tx).await;
@@ -96,6 +97,10 @@ async fn fill(db: &Db, household: HouseholdId) {
     for statement in [
         "INSERT INTO m_files.mounts (household_id, id, config_id, folder_id, state, created_by) \
          VALUES (core.current_household(), $1, 'media', $1, 'scanning', $1)",
+        "INSERT INTO m_files.missing_nodes (household_id, id, mount_id, kind, parent_id, \
+         ext_path, size, version, content_version, created_at) \
+         VALUES (core.current_household(), gen_random_uuid(), $1, 'file', $1, 'b.txt', 1, 1, 1, \
+         now())",
         "INSERT INTO m_files.dav_props (household_id, node_id, namespace, name, value) \
          VALUES (core.current_household(), $1, 'urn:x', 'color', 'red')",
         "INSERT INTO m_files.dav_locks (household_id, token, node_id, depth_infinity, \

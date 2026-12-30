@@ -14,9 +14,32 @@ Stube works without the worker. Search then finds names, places, dates and descr
 
 ## What it needs
 
-- About 680 MB for a download from Stube's releases on GitHub. This happens once. Every file is checked before it is used.
-- Up to 1.5 GB of memory and 2 processor cores. Stube and its database go first when they need the processor. You can change both limits.
+- About 725 MB of downloads: 680 MB for the models, once, and 47 MB for the worker's image. Every model file is checked before it is used.
+- About 1 GB of memory, also while it has nothing to do, and 2 processor cores. The limit is 1.5 GB. Stube and its database go first when they need the processor. You can change both limits.
 - A server with at least 4 GB of memory. Do not start the worker on a smaller one.
+
+## What we measured
+
+Measured on 30 December 2026 on a computer with a fast desktop processor from 2024 and 8 virtual cores, with PostgreSQL 19. A small home server is slower, and we have not measured one yet.
+
+| | Server, database and worker share 8 cores | All of them share 2 cores |
+| --- | --- | --- |
+| Reading 1,000 photos you already have | 95 seconds | 116 seconds |
+| Reading 1,000 new photos | 49 seconds | 59 seconds |
+
+Photos you already have are read at half speed on purpose, so that Stube stays quick. The times are for reading only, not for making the previews. They are calculated from about 500 photos on 8 cores and 200 on 2 cores.
+
+This is how long Stube took to answer on 2 cores. The first number is the typical time in milliseconds, and 95 of 100 answers were faster than the second.
+
+| | Worker does nothing | Reads photos you already have | Reads new photos |
+| --- | --- | --- | --- |
+| List of files | 5 / 8 | 4 / 17 | 10 / 26 |
+| Photos of a month | 4 / 6 | 4 / 17 | 7 / 34 |
+| Search for words | 9 / 27 | 8 / 27 | 16 / 29 |
+
+On 8 cores, the typical times grew by 3 milliseconds at most. There were 38 to 148 requests for each number, so take the second numbers as rough.
+
+The worker used 966 MB of memory after the start and 1,033 MB at most. It keeps most of it after reading: 978 MB after 16 minutes without work.
 
 ## Where the models come from
 
@@ -142,11 +165,30 @@ volumes:
 
 ## Without an internet connection
 
-Only the first start needs the internet. For a server without it, start the worker once on another computer, copy the content of its volume `models` to the volume of the same name on your server, and then start the worker there. It checks the files and downloads nothing.
+Only the first start needs the internet. For a server without it, start the worker once on another computer and copy its models. The names below are those of the Compose files of this repository. With a file of your own, use the name that `docker volume ls` shows for `models`.
+
+1. On the other computer, pack the models into a file of about 680 MB, and the worker's image into a second one:
+
+   ```sh
+   docker run --rm --entrypoint tar -v stube_models:/models:ro \
+     ghcr.io/cedricziel/stube-ml:edge -C /models -cf - . > models.tar
+   docker save ghcr.io/cedricziel/stube-ml:edge > worker.tar
+   ```
+
+2. Bring `models.tar` and `worker.tar` to your server.
+3. On your server, load the image and unpack the models before you start the worker:
+
+   ```sh
+   docker load < worker.tar
+   docker run --rm -i --entrypoint tar -v stube_models:/models \
+     ghcr.io/cedricziel/stube-ml:edge -C /models -xf - < models.tar
+   ```
+
+4. Start the worker as above. It checks the files and downloads nothing.
 
 ## The first reading
 
-Stube reads new photos first, then the ones you already have, newest first. How long that takes depends on your processor and the size of your library. It runs in the background, waits while photos are being uploaded and prepared, and continues where it stopped after a restart.
+Stube reads new photos first, then the ones you already have, newest first. How long that takes depends on your processor and the size of your library; [What we measured](#what-we-measured) has two examples. It runs in the background, waits while photos are being uploaded and prepared, and continues where it stopped after a restart.
 
 Until it is done, the launcher says under your results that photos are still being read and some may be missing.
 
@@ -166,4 +208,14 @@ Open **System → Search** and switch off **Find photos by what they show**. You
 
 You can stop the worker at any time. Search goes on with words. To delete what was read as well, switch the search off for each household first, as above.
 
-To remove the worker, take out what you added, start Stube again and delete the volume `models`.
+To remove the worker, take out what you added. Its containers stay until you remove them, and they keep the volume in use.
+
+With the Compose files of this repository:
+
+```sh
+docker compose --profile ml rm --stop --force ml ml-models
+docker compose up -d --wait
+docker volume rm stube_models
+```
+
+With a Compose file of your own, `docker compose up -d --remove-orphans` starts Stube again and removes the worker's containers. It removes every container of the same Compose project that is not in the file you start, so leave the option out if you run other services in that project from another file, and remove the containers of `ml`, `ml-models` and `ml-token` with `docker rm --force` instead. Then delete the volumes `models` and `ml_token`. Compose puts the name of your project before theirs; `docker volume ls` shows them.

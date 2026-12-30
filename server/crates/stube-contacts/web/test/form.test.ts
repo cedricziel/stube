@@ -363,11 +363,13 @@ test("a failed load behind the form keeps it", async () => {
   expect((await searchEnds(lost)).value("Notes")).toBe("Kept");
   cleanup();
   const out = await searchEnds(() => problem(401));
+  expect(await out.view.findByText(/You are signed out/)).toBeTruthy();
   expect(out.value("Notes")).toBe("Kept");
-  expect(out.view.getByText(/You are signed out/)).toBeTruthy();
   cleanup();
   const denied = await searchEnds(() => problem(403));
-  expect(denied.view.queryByRole("form")).toBeNull();
+  await waitFor(() => {
+    expect(denied.view.queryByRole("form")).toBeNull();
+  });
 });
 
 test("cancel_asks_when_something_was_typed", async () => {

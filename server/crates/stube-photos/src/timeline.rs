@@ -908,6 +908,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stored_copy_is_shown_before_a_mounted_one() {
+        let db = migrated().await;
+        let home = household(db.db(), "A").await;
+        let alice = member(db.db(), home, "owner").await;
+        let mut tx = begin(db.db(), home).await;
+        let mounted = copy(&mut tx, &alice, 1).await;
+        let stored = copy(&mut tx, &alice, 1).await;
+        let alone = copy(&mut tx, &alice, 2).await;
+        sqlx::query("UPDATE m_photos.assets SET origin = 'external' WHERE id = ANY($1)")
+            .bind([mounted, alone])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+        assert_eq!(ids_of(&items), vec![stored, alone]);
+
+        sqlx::query("UPDATE m_photos.assets SET state = 'failed' WHERE id = $1")
+            .bind(stored)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        let items = shown(&mut tx, &alice, TimelineView::Timeline).await;
+        assert_eq!(ids_of(&items), vec![mounted, alone], "it has the preview");
+    }
+
+    #[tokio::test]
     async fn another_members_copy_changes_nothing() {
         let db = migrated().await;
         let home = household(db.db(), "A").await;

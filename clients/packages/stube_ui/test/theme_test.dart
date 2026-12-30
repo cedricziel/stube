@@ -26,6 +26,48 @@ void main() {
     expect(theme.extension<StubeTokens>()?.colors, StubeColors.dark);
   });
 
+  for (final (name, theme) in [
+    ('light', StubeTheme.light()),
+    ('dark', StubeTheme.dark()),
+  ]) {
+    testWidgets('text_fields_are_boxed_and_filter_fields_are_not_$name', (
+      tester,
+    ) async {
+      final filter = TextEditingController();
+      addTearDown(filter.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: Column(
+              children: [
+                const TextField(decoration: InputDecoration(labelText: 'Name')),
+                StubeFilterField(
+                  controller: filter,
+                  label: 'Filter',
+                  clearTooltip: 'Clear',
+                  onChanged: () {},
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      InputBorder? border(String label) => tester
+          .widget<InputDecorator>(
+            find.ancestor(
+              of: find.text(label),
+              matching: find.byType(InputDecorator),
+            ),
+          )
+          .decoration
+          .border;
+
+      expect(border('Name'), isA<OutlineInputBorder>());
+      expect(border('Filter'), isA<UnderlineInputBorder>());
+    });
+  }
+
   test('tokens_extension_lerps', () {
     final day = StubeTokens(colors: StubeColors.light, space4: 8, radiusMd: 4);
     final evening = StubeTokens(

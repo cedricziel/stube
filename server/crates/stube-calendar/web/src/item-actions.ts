@@ -193,6 +193,8 @@ export function calendarActions(
             },
           },
         ];
+  // It has no events to save, and each changes in its contact.
+  if (calendar.birthdays) return colour;
   if (calendar.kind !== "added") return [...colour, file];
   if (!calendar.mine)
     return [
