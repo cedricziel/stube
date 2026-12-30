@@ -100,6 +100,17 @@ test("lists long column names in a narrow window", async () => {
   expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(320);
 });
 
+test("shows the whole order of a sort in a narrow window", async () => {
+  await page.viewport(320, 640);
+  await open(household(), TABLE);
+  const order = await screen.findByRole("combobox", { name: "Reihenfolge" });
+  const words = document.createRange();
+  words.selectNodeContents(order.firstElementChild ?? order);
+  const lines = [...words.getClientRects()].filter(({ width }) => width > 1);
+  expect(order.textContent).toContain("Aufsteigend");
+  expect(new Set(lines.map(({ top }) => Math.round(top))).size).toBe(1);
+});
+
 test("filters a column of yes and no in German", async () => {
   const fake = await open(household(), TABLE);
   await screen.findByText("Drill");
