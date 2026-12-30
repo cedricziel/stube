@@ -57,6 +57,7 @@ import 'import/share_snapshot_setup.dart';
 import 'import/share_work_schedule.dart';
 import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
+import 'photos_backup_offer.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'photos_sign_out.dart';
@@ -355,6 +356,7 @@ class AppRoot extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.offerBackupAfterSignIn = false,
     this.nativeUploads,
     this.backgroundTasks,
     this.offerAutomaticBackup = true,
@@ -484,10 +486,13 @@ class AppRoot extends StatefulWidget {
   /// Arms the App Group snapshot the iPhone Share extension reads; none means the app writes none.
   final ShareSnapshotSetup? shareSnapshot;
 
-  /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
-  /// signed-in person is offered it. When set, a signed-in account that has not finished or
-  /// skipped it in this run sees it before its Library.
+  /// What the backup setup offered after a sign-in calls (mobile-apps 67); none means the ports
+  /// of the Backup screen.
   final PhotosBackupOnboardingPorts? backupOnboarding;
+
+  /// Whether a sign-in offers backup setup with the ports of the Backup screen, where the phone
+  /// can back up. Giving [backupOnboarding] offers it too.
+  final bool offerBackupAfterSignIn;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -2119,6 +2124,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         return;
       }
       _retainNativeUploads(result);
+      await _markKnownAccounts(services, result);
       final Selection selection;
       if (result.storage == RestoreStorage.ok) {
         try {
@@ -3346,9 +3352,79 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
-  /// Accounts that finished or skipped the onboarding in this run. Nothing is stored: whether a
-  /// skip is remembered is for the registration wiring to decide.
-  final Set<String> _onboarded = <String>{};
+  /// The account that just signed in, while it is decided ([offered] false) whether it is offered
+  /// backup setup, and while the step shows.
+  ({String account, bool offered})? _backupStep;
+
+  bool get _offersBackupStep =>
+      widget.backupOnboarding != null ||
+      (widget.offerBackupAfterSignIn && _backupAllowed);
+
+  /// Marks the accounts a start found on this phone: none of them is new to it, so a later
+  /// sign-in of theirs is not their first.
+  Future<void> _markKnownAccounts(
+    _Services services,
+    RestoreResult result,
+  ) async {
+    if (!_offersBackupStep) return;
+    for (final record in [
+      for (final session in result.sessions) session.record,
+      ...result.signedOut,
+      for (final entry in result.unavailable) entry.record,
+    ]) {
+      // A sign-in that is still being decided is new, whoever restores it meanwhile.
+      if (record.accountKey == _backupStep?.account) continue;
+      await markBackupStepSeen(
+        services.directories.durableFor(record.server, record.accountId),
+      );
+    }
+  }
+
+  Future<void> _decideBackupStep(AccountSession session) async {
+    final account = session.record.accountKey;
+    bool waiting() =>
+        mounted && _backupStep == (account: account, offered: false);
+    final offer = await takeBackupStep(
+      durable: _services!.directories.durableFor(
+        session.record.server,
+        session.record.accountId,
+      ),
+      scope: backupScopeFor(session.record.server, session.record.accountId),
+      openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+      stillWanted: waiting,
+    );
+    if (!waiting()) return;
+    setState(
+      () => _backupStep = offer ? (account: account, offered: true) : null,
+    );
+  }
+
+  Widget _backupStepPage(AccountSession session) => StubeTranslated(
+    child: Builder(
+      builder: (context) => Scaffold(
+        key: const ValueKey<String>('photos-backup-step'),
+        appBar: AppBar(
+          title: Text(
+            PhotosTexts.ofScreen(context).backupWords.page.setUpTitle,
+          ),
+        ),
+        body: SafeArea(
+          child: PhotosBackupOnboarding(
+            key: ValueKey<String>(session.record.accountKey),
+            scope: backupScopeFor(
+              session.record.server,
+              session.record.accountId,
+            ),
+            ports:
+                widget.backupOnboarding ??
+                _backupFor(session, _services!.directories).ports,
+            now: widget.now ?? DateTime.now,
+            onFinished: (_) => setState(() => _backupStep = null),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Route<void>? _backupRoute;
   AccountSession? _backupRouteSession;
@@ -4235,7 +4311,12 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     declineLabel: declineLabel,
     onDecline: onDecline,
     onSignedIn: (session) {
-      if (mounted) unawaited(_openAccount(session, reauthenticated: true));
+      if (!mounted) return;
+      if (_offersBackupStep) {
+        _backupStep = (account: session.record.accountKey, offered: false);
+        unawaited(_decideBackupStep(session));
+      }
+      unawaited(_openAccount(session, reauthenticated: true));
     },
     onUseAnotherAddress: useAnotherAddress,
   );
@@ -4347,6 +4428,11 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
+    // Another account on screen: the step of the one that signed in is over.
+    if (page is _SignedIn &&
+        _backupStep?.account != page.session.record.accountKey) {
+      _backupStep = null;
+    }
     _keepSchedule(page);
     _backUpAfterFirstFrame(page);
     return switch (page) {
@@ -4395,24 +4481,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
       ),
       _SignedIn(:final session)
-          when widget.backupOnboarding != null &&
-              !_onboarded.contains(session.record.accountKey) =>
-        Scaffold(
-          appBar: AppBar(title: const Text('Back up your photos and videos')),
-          body: SafeArea(
-            child: PhotosBackupOnboarding(
-              key: ValueKey<String>(session.record.accountKey),
-              scope: backupScopeFor(
-                session.record.server,
-                session.record.accountId,
-              ),
-              ports: widget.backupOnboarding!,
-              now: widget.now ?? DateTime.now,
-              onFinished: (_) =>
-                  setState(() => _onboarded.add(session.record.accountKey)),
-            ),
-          ),
-        ),
+          when _backupStep?.account == session.record.accountKey =>
+        _backupStep!.offered
+            ? _backupStepPage(session)
+            : Scaffold(body: StubeLoading(label: _says.opening)),
       _SignedIn(:final session, :final notice, :final accountChoices) =>
         SignedInScreen(
           session: session,

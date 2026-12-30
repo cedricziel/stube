@@ -27,10 +27,7 @@ abstract class BackupSetupWords {
   /// For the languages.
   const BackupSetupWords();
 
-  /// The button that leaves without setting up.
-  String get skip;
-
-  /// The button that leaves a saved setup for later.
+  /// The button that leaves setup for later.
   String get notNow;
 
   /// What the app may read, in one sentence or two. It speaks only of permission: whether a
@@ -232,9 +229,6 @@ abstract class BackupSetupWords {
 class EnglishBackupSetupWords extends BackupSetupWords {
   /// Creates the words.
   const EnglishBackupSetupWords();
-
-  @override
-  String get skip => 'Skip for now';
 
   @override
   String get notNow => 'Not now';

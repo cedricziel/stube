@@ -1216,7 +1216,7 @@ class _Choice extends StatelessWidget {
         TextButton(
           key: const ValueKey('photos-backup-onboarding-skip'),
           onPressed: onSkip,
-          child: Text(PhotosTexts.ofScreen(context).backupWords.setup.skip),
+          child: Text(PhotosTexts.ofScreen(context).backupWords.setup.notNow),
         ),
     ],
   );
