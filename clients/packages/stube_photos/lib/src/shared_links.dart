@@ -246,8 +246,9 @@ class _SharedLinksState extends State<SharedLinks> {
     }
     final links = _links;
     if (links == null) return [StubeLoading(label: says.sharedLinks)];
-    if (links.isEmpty)
+    if (links.isEmpty) {
       return [StubeEmptyState(icon: 'photos', title: says.noSharedLinks)];
+    }
     return [for (final link in links) _row(context, link, tokens, says)];
   }
 
