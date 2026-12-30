@@ -79,6 +79,8 @@ export const en = {
   refresh: "Refresh",
   /** With the number as the person's region writes it. */
   events,
+  /** The calendars that every household has. The server names them the same in every language. */
+  names: { shared: "Household", private: "Private" },
   birthdays: {
     /** The calendar with the birthdays from Contacts. */
     name: "Birthdays",

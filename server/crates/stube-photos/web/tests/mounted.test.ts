@@ -23,13 +23,13 @@ async function line(mounted: unknown): Promise<string | undefined> {
 
 it("tells who manages the household how far Photos is with mounted folders", async () => {
   expect(await line({ total: 1204, waiting: 1084, waits_for_room: false })).toBe(
-    "Photos has read 120 of 1,204 photos from mounted folders.",
+    "Photos has read 120 of 1,204 photos and videos from mounted folders.",
   );
 });
 
 it("says why the photos wait when the server is almost full", async () => {
   expect(await line({ total: 1204, waiting: 1084, waits_for_room: true })).toBe(
-    "Photos has read 120 of 1,204 photos from mounted folders. " +
+    "Photos has read 120 of 1,204 photos and videos from mounted folders. " +
       "The server is almost full. Photos goes on when there is more room.",
   );
 });
