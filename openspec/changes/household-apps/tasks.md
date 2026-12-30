@@ -17,8 +17,8 @@ Requires: household-tables group 1
 
 Requires: household-tables group 3
 
-- [ ] 3.1 Fail `publish_list_get_remove_parity` and `disabled_or_unreadable_app_is_missing` before wiring the four route and tool pairs, scopes and discovery declaration. Fail `missing_app_scope_forbids_route_and_hides_tool` and cover owner, editor, reader, absent and revoked grants and foreign households.
-- [ ] 3.2 Fail `publication_retry_reauthorizes_and_preserves_replacement` and `publication_conflict_and_validation_parity` before completing safe replay and problem responses. Regenerate clients, update affected apps and add verify coverage.
+- [x] 3.1 Fail `publish_list_get_remove_parity` and `disabled_or_unreadable_app_is_missing` before wiring the four route and tool pairs, scopes and discovery declaration. Fail `missing_app_scope_forbids_route_and_hides_tool` and cover owner, editor, reader, absent and revoked grants and foreign households.
+- [x] 3.2 Fail `publication_retry_reauthorizes_and_preserves_replacement` and `publication_conflict_and_validation_parity` before completing safe replay and problem responses. Regenerate clients, update affected apps and add verify coverage.
 
 ## 4. Open household apps on web
 
