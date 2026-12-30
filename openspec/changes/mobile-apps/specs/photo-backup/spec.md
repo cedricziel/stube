@@ -844,6 +844,15 @@ While no run is going, a row that waits on its own item SHALL offer "Try again",
 - **WHEN** iCloud reports that a listed item is 40% fetched
 - **THEN** its row shows 40% and a progress bar, and no buttons
 
+### Requirement: The fixed part of the Backup screen holds its buttons
+
+The part of the Backup screen that stays in place SHALL hold only what a person presses there and what concerns the last press or the run under way. The automatic backup switch and what leaving the app does SHALL scroll with the page, after the rules.
+
+#### Scenario: A backup at rest
+
+- **WHEN** the screen of a set up backup is shown
+- **THEN** the switch and the note about leaving scroll with the page
+
 ### Requirement: The Backup screen speaks the app's language
 
 The Backup screen SHALL be worded in the app's language, German with "du" or "Sie", including its lists, buttons, notices and rules. In German the phone's backup is "Sicherung" and a server's copy "Backup".

@@ -868,11 +868,17 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                 onSignIn: widget.onSignIn == null ? null : _signIn,
                 signingIn: _signingIn,
                 screenStaysOn: staysOn,
-                endsWhenLeft: backup.endsWhenLeft.value,
                 overdueNotice: widget.overdueNotice,
-                // Off means nothing runs by itself; the switch is back once backup is on.
                 automaticOn: !_off && _automaticOn,
-                automatic: _off || backup.automatic == null
+              ),
+        // Off means nothing runs by itself and nothing can be started; both are back once
+        // backup is on.
+        footer: backup == null || _off
+            ? null
+            : _BackupNotes(
+                endsWhenLeft: backup.endsWhenLeft.value,
+                automaticOn: _automaticOn,
+                automatic: backup.automatic == null
                     ? null
                     : AutomaticBackupSwitchTile(
                         control: backup.automatic!,
@@ -968,6 +974,47 @@ class _Unresolved extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The switch for automatic backup and what leaving the app does, at the end of the page.
+class _BackupNotes extends StatelessWidget {
+  const _BackupNotes({
+    required this.endsWhenLeft,
+    required this.automaticOn,
+    this.automatic,
+  });
+
+  final bool endsWhenLeft;
+  final bool automaticOn;
+
+  /// The switch, when it is offered.
+  final Widget? automatic;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final words = PhotosTexts.of(context).backupWords.page;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (automatic case final automatic?) ...<Widget>[
+          automatic,
+          SizedBox(height: tokens.space3),
+        ],
+        Text(
+          _leavingNote(
+            words,
+            defaultTargetPlatform,
+            endsWhenLeft: endsWhenLeft,
+            automaticOn: automaticOn,
+          ),
+          key: const ValueKey('photos-backup-foreground-note'),
+          style: Theme.of(context).textTheme.bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ],
     );
   }
 }
@@ -1085,17 +1132,12 @@ class _BackupBar extends StatelessWidget {
     required this.onSignIn,
     required this.signingIn,
     required this.screenStaysOn,
-    required this.endsWhenLeft,
     required this.overdueNotice,
     required this.automaticOn,
-    this.automatic,
   });
 
   /// What says which button comes first.
   final ValueListenable<PhotosBackupStatus?> status;
-
-  /// The switch for automatic backup, when it is offered.
-  final Widget? automatic;
 
   final bool pending;
   final bool busy;
@@ -1108,7 +1150,6 @@ class _BackupBar extends StatelessWidget {
   final VoidCallback? onSignIn;
   final bool signingIn;
   final bool screenStaysOn;
-  final bool endsWhenLeft;
   final Widget? overdueNotice;
   final bool automaticOn;
 
@@ -1168,22 +1209,6 @@ class _BackupBar extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
                   ?overdueNotice,
-                  if (automatic != null) ...<Widget>[
-                    automatic!,
-                    SizedBox(height: tokens.space3),
-                  ],
-                  if (!off)
-                    Text(
-                      _leavingNote(
-                        words,
-                        defaultTargetPlatform,
-                        endsWhenLeft: endsWhenLeft,
-                        automaticOn: automaticOn,
-                      ),
-                      key: const ValueKey('photos-backup-foreground-note'),
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
                   if (screenStaysOn) ...<Widget>[
                     SizedBox(height: tokens.space2),
                     Text(

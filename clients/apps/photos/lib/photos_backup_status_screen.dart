@@ -53,6 +53,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.restore,
     this.destination,
     this.rules,
+    this.footer,
     this.pictures,
     this.range = const PhotosBackupRange(),
     super.key,
@@ -63,6 +64,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// Where the backup saves to and when it runs, below the lists; none by default.
   final Widget? rules;
+
+  /// What ends the page, after [rules].
+  final Widget? footer;
 
   /// What the backup takes of the library; null when that cannot be told, which claims
   /// nothing.
@@ -155,6 +159,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 counting: counting,
                 restore: restore,
                 rules: rules,
+                footer: footer,
                 pictures: pictures,
                 destination: destination,
                 range: range,
@@ -187,10 +192,12 @@ class _Body extends StatelessWidget {
     required this.range,
     required this.pictures,
     required this.rules,
+    required this.footer,
   });
 
   final BackupItemPictures? pictures;
   final Widget? rules;
+  final Widget? footer;
 
   final RestoreNotice? restore;
   final String? destination;
@@ -549,6 +556,11 @@ class _Body extends StatelessWidget {
               ),
             ),
             if (rules case final rules?) SliverToBoxAdapter(child: rules),
+            if (footer case final footer?)
+              SliverPadding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space4),
+                sliver: SliverToBoxAdapter(child: footer),
+              ),
             SliverPadding(padding: EdgeInsets.only(bottom: tokens.space6)),
           ],
         ),
