@@ -52,10 +52,10 @@ impl Space {
 
     /// The bytes work in the background may still take, which leaves room to uploads.
     pub(crate) fn available_in_background(&self) -> u64 {
-        match self {
-            Self::Volumes(paths) => least(paths, for_uploads),
-            _ => self.available().saturating_sub(for_uploads(u64::MAX)),
-        }
+        let Self::Volumes(paths) = self else {
+            return self.available().saturating_sub(for_uploads(u64::MAX));
+        };
+        least(paths, for_uploads)
     }
 }
 
