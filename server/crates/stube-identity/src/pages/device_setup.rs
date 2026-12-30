@@ -19,7 +19,7 @@ use super::{
     Pages, asset, json_error, json_rate_limited, message, page_not_found, rate_limited, render,
 };
 use crate::authn::login::LoginError;
-use crate::device_setup::{DeviceSetupError, DeviceSetups, Redeemed, apple};
+use crate::device_setup::{DeviceSetupError, DeviceSetups, Redeemed, apple, names};
 
 const SCRIPT: &str = include_str!("../../static/device-setup.js");
 
@@ -30,8 +30,38 @@ struct SetupPage;
 #[derive(Template)]
 #[template(path = "device_setup_android.html")]
 struct AndroidPage {
-    link: Zeroizing<String>,
+    /// One for each account in `DAVx5`, which finds one calendar address in each.
+    accounts: Vec<AndroidAccount>,
     apps: String,
+}
+
+struct AndroidAccount {
+    apps: String,
+    link: Zeroizing<String>,
+    /// It holds one app at its own address.
+    own: bool,
+}
+
+impl AndroidAccount {
+    /// The accounts for `setup`: one for all apps that `DAVx5` finds from the server's
+    /// address, then one for each of the others.
+    fn all(public_url: &Url, setup: &Redeemed) -> Vec<Self> {
+        let (found, own): (Vec<_>, Vec<_>) = setup.account.apps.iter().partition(|app| app.found);
+        let mut accounts = Vec::new();
+        if !found.is_empty() {
+            accounts.push(Self {
+                apps: names(found),
+                link: davx5(public_url, setup, "/"),
+                own: false,
+            });
+        }
+        accounts.extend(own.into_iter().map(|app| Self {
+            apps: app.name.clone(),
+            link: davx5(public_url, setup, &format!("/dav/{}/", app.id)),
+            own: true,
+        }));
+        accounts
+    }
 }
 
 /// `GET /device-setup`.
@@ -141,6 +171,8 @@ pub(super) async fn details(State(pages): State<Pages>, request: Request) -> Res
             "username": account.username,
             "device": account.device,
             "apps": account.apps.iter().map(|app| &app.name).collect::<Vec<_>>(),
+            // Those that Android shows only in a further app.
+            "own": account.apps.iter().filter(|app| !app.found).map(|app| &app.name).collect::<Vec<_>>(),
         }))
         .into_response(),
         Err(refused) => refused.json(),
@@ -157,7 +189,7 @@ pub(super) async fn redeem(State(pages): State<Pages>, request: Request) -> Resp
         Ok((setup, Some(Target::DavX5))) => {
             let mut answer = render(
                 &AndroidPage {
-                    link: davx5(&pages.0.config.public_url, &setup),
+                    accounts: AndroidAccount::all(&pages.0.config.public_url, &setup),
                     apps: setup.account.app_names(),
                 },
                 StatusCode::OK,
@@ -183,14 +215,14 @@ pub(super) async fn redeem(State(pages): State<Pages>, request: Request) -> Resp
     }
 }
 
-/// The link that opens `DAVx5`, and no other app, with `setup` filled in. Android turns it
+/// The link that opens `DAVx5`, and no other app, with `setup` at `path` filled in. Android turns it
 /// into `davx5://…` for the named package. That app reads `davx5` as `https` and splits the
 /// user information at each colon. Neither value can hold a character that a URL escapes.
 /// It has no `browser_fallback_url`, so a browser without the app gets no address to load.
-fn davx5(public_url: &Url, setup: &Redeemed) -> Zeroizing<String> {
+fn davx5(public_url: &Url, setup: &Redeemed, path: &str) -> Zeroizing<String> {
     let host = &public_url[Position::BeforeHost..Position::AfterPort];
     Zeroizing::new(format!(
-        "intent://{}:{}@{host}/#Intent;scheme=davx5;package=at.bitfire.davdroid;end",
+        "intent://{}:{}@{host}{path}#Intent;scheme=davx5;package=at.bitfire.davdroid;end",
         setup.account.username, *setup.password.value
     ))
 }

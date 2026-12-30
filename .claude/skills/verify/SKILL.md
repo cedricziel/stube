@@ -143,8 +143,8 @@ assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protoc
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
 # Tasks documents its lists, items and chores for household search.
 assert {"tasks/chore", "tasks/item", "tasks/list"} <= set(doc["search"]["source_types"]), doc
-# Calendar and Contacts ship in the default build and the image.
-for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
+# Calendar, Contacts and Tasks ship in the default build and the image, and phones can sync them.
+for module, protocol in (("calendar", "caldav"), ("contacts", "carddav"), ("tasks", "caldav")):
     found = next(m for m in doc["modules"] if m["id"] == module)
     assert protocol in found["protocols"], doc
 assert doc["notifications"] == {"href": "/api/v1/notifications"}, doc
