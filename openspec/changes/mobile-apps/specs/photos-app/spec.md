@@ -49,6 +49,12 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 - **WHEN** a backup run goes on, or ends, while Settings is open
 - **THEN** the Photo backup row says what the Library's pill would say, without reopening the page
 
+#### Scenario: The Library header with large text on a narrow phone
+
+- **WHEN** the Library is shown narrower than 400 with text at 150% or more
+- **THEN** the title is read whole, the backup pill takes a line below the header with all its words, and the filter chips wrap onto further lines instead of running past the edge
+- **AND** a title that still does not fit beside the bar's buttons gets smaller instead of being cut, and the filter chips start where the title does
+
 #### Scenario: A backup that cannot be told
 
 - **WHEN** how the backup stands is not yet read or unknown
@@ -937,6 +943,11 @@ The app SHALL open one still selected from album contents in the Library's full-
 
 - **WHEN** an album photo opens in Hub or Photos
 - **THEN** the title shows the local capture date and time from the album entry without converting time zones or requesting photo details, and changes with the photo
+
+#### Scenario: The photo date with large text
+
+- **WHEN** a photo is open on a phone with text at twice the size
+- **THEN** the date and time have their own line below the bar, so the bar's buttons do not shrink them below the position under the photo
 
 #### Scenario: Back retains loaded album contents
 

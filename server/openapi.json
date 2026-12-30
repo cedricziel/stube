@@ -769,6 +769,13 @@
       "AlbumCredit": {
         "description": "An album reference embedded in track responses.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable global album ID.",
             "type": "string"
@@ -787,6 +794,13 @@
       "AlbumDetail": {
         "description": "A caller-visible album with tracks grouped by disc.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "compilation": {
             "description": "Whether tracks were assembled as a compilation.",
             "type": "boolean"
@@ -861,6 +875,13 @@
       "AlbumSummary": {
         "description": "One album in a paginated album response.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "compilation": {
             "description": "Whether tracks were assembled as a compilation.",
             "type": "boolean"
@@ -1054,6 +1075,13 @@
       "ArtistAlbum": {
         "description": "An album associated with a caller-visible artist.",
         "properties": {
+          "artwork": {
+            "description": "The cover for `GET /artwork/{id}`, when there is one this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable global album ID.",
             "type": "string"
@@ -1123,6 +1151,13 @@
             },
             "type": "array"
           },
+          "artwork": {
+            "description": "The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,\nof those this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "Stable global artist ID.",
             "type": "string"
@@ -1177,6 +1212,13 @@
             "description": "Number of this caller's visible albums credited to the artist as album artist.",
             "minimum": 0,
             "type": "integer"
+          },
+          "artwork": {
+            "description": "The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,\nof those this caller may see.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "id": {
             "description": "Stable global artist ID.",
@@ -20763,6 +20805,92 @@
               }
             },
             "description": "The artist is missing or not visible"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "music:read"
+            ]
+          }
+        ],
+        "tags": [
+          "music"
+        ]
+      }
+    },
+    "/api/music/v1/artwork/{id}": {
+      "get": {
+        "description": "A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged.",
+        "operationId": "getMusicArtwork",
+        "parameters": [
+          {
+            "description": "The artwork's full ID, `stube:music:artwork:<uuid>`; the UUID alone is not found",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The longer side wanted, in pixels; the largest when absent",
+            "in": "query",
+            "name": "size",
+            "required": false,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The picture"
+          },
+          "304": {
+            "description": "The picture is unchanged"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "The artwork is missing or not visible"
           },
           "429": {
             "content": {

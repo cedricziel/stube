@@ -1602,6 +1602,14 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
     final motion = showImage && widget.item.hasMotion;
     final showReset = showImage && _zoomed;
     final beside = widget.beside;
+    // A narrow bar with large text shrinks the date to make room for its buttons.
+    final dateBelow =
+        stubeLargeText(context) &&
+        MediaQuery.sizeOf(context).width < tokens.breakpointCompact;
+    final date = PhotosLibraryPreviewPaintGate(
+      revocation: _paintRevocation,
+      child: PhotoTakenTitle(widget.item.takenLocal),
+    );
     final viewer = PopScope<void>(
       canPop: !sheet && !_askingRemoval && (!beside || !widget.visible),
       onPopInvokedWithResult: (didPop, _) => _onPopInvoked(didPop),
@@ -1615,10 +1623,7 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
             icon: Icon(beside ? Icons.close : Icons.arrow_back),
           ),
           titleSpacing: tokens.space1,
-          title: PhotosLibraryPreviewPaintGate(
-            revocation: _paintRevocation,
-            child: PhotoTakenTitle(widget.item.takenLocal),
-          ),
+          title: dateBelow ? null : date,
           actions: [
             if (showImage && !widget.viewOnly)
               if (_sendCopy == null)
@@ -1688,101 +1693,115 @@ class _PhotosLibraryStillPreviewState extends State<PhotosLibraryStillPreview> {
                     ? _resetBar(tokens, showReset)
                     : _navigationBar(context, order, showReset),
               ),
-        body: Stack(
-          fit: StackFit.expand,
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onScaleStart: _onScaleStart,
-              onScaleUpdate: _onScaleUpdate,
-              onScaleEnd: _onScaleEnd,
-              // Only a shown image waits for a second tap, so Retry is not delayed.
-              onDoubleTapDown: showImage
-                  ? (details) => _tapAt = details.globalPosition
-                  : null,
-              onDoubleTap: showImage ? _onDoubleTap : null,
-              child: Center(
-                child: PhotosLibraryPreviewPaintGate(
-                  revocation: _paintRevocation,
-                  child: !canRender
-                      ? const SizedBox.shrink()
-                      : _imageStop(
-                          tokens,
-                          _loading
-                              ? StubeLoading(label: _says.loadingPhoto)
-                              : _image != null
-                              ? Semantics(
-                                  image: true,
-                                  label: _says.picture,
-                                  hint: _zoomed
-                                      ? _says.resetZoom
-                                      : _says.zoomIn,
-                                  onTap: _toggleCenteredZoom,
-                                  child: KeyedSubtree(
-                                    key: const ValueKey(
-                                      'photos-library-still-zoom-surface',
-                                    ),
-                                    child: ClipRect(
-                                      key: _surface,
-                                      child: ListenableBuilder(
-                                        listenable: _zoom,
-                                        builder: (_, image) => Transform.scale(
-                                          scale: _zoom.value.scale,
-                                          alignment: _zoom.value.pivot,
-                                          child: image,
-                                        ),
-                                        child: _pixels(),
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              : _previewError(_problem!),
-                        ),
-                ),
+            if (dateBelow)
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+                child: Semantics(header: true, child: date),
               ),
-            ),
-            // Above the picture's corner, so a zoomed detail stays uncovered.
-            if (motion && !_zoomed)
-              Align(
-                alignment: AlignmentDirectional.topStart,
-                child: Padding(
-                  padding: EdgeInsets.all(tokens.space2),
-                  child: PhotosLibraryPreviewPaintGate(
-                    revocation: _paintRevocation,
-                    child: FilledButton.tonalIcon(
-                      onPressed: _playMotion,
-                      icon: const Icon(Icons.motion_photos_on),
-                      label: Text(_says.playMotion),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    excludeFromSemantics: true,
+                    onScaleStart: _onScaleStart,
+                    onScaleUpdate: _onScaleUpdate,
+                    onScaleEnd: _onScaleEnd,
+                    // Only a shown image waits for a second tap, so Retry is not delayed.
+                    onDoubleTapDown: showImage
+                        ? (details) => _tapAt = details.globalPosition
+                        : null,
+                    onDoubleTap: showImage ? _onDoubleTap : null,
+                    child: Center(
+                      child: PhotosLibraryPreviewPaintGate(
+                        revocation: _paintRevocation,
+                        child: !canRender
+                            ? const SizedBox.shrink()
+                            : _imageStop(
+                                tokens,
+                                _loading
+                                    ? StubeLoading(label: _says.loadingPhoto)
+                                    : _image != null
+                                    ? Semantics(
+                                        image: true,
+                                        label: _says.picture,
+                                        hint: _zoomed
+                                            ? _says.resetZoom
+                                            : _says.zoomIn,
+                                        onTap: _toggleCenteredZoom,
+                                        child: KeyedSubtree(
+                                          key: const ValueKey(
+                                            'photos-library-still-zoom-surface',
+                                          ),
+                                          child: ClipRect(
+                                            key: _surface,
+                                            child: ListenableBuilder(
+                                              listenable: _zoom,
+                                              builder: (_, image) =>
+                                                  Transform.scale(
+                                                    scale: _zoom.value.scale,
+                                                    alignment:
+                                                        _zoom.value.pivot,
+                                                    child: image,
+                                                  ),
+                                              child: _pixels(),
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : _previewError(_problem!),
+                              ),
+                      ),
                     ),
                   ),
-                ),
-              ),
-            if (canRender)
-              if (widget.notice?.call(context) ?? _originalNotice
-                  case final notice?)
-                Align(
-                  alignment: Alignment.topCenter,
-                  child: _noticeOf(tokens, notice),
-                ),
-            if (canRender)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (widget.attribution case final line?)
-                      _noticeOf(tokens, line(_says)),
-                    if (_sendCopy case final copy?)
-                      Flexible(
-                        child: PhotosSendCopyPanel(
-                          controller: copy,
-                          onConfirm: _confirmSendCopy,
+                  // Above the picture's corner, so a zoomed detail stays uncovered.
+                  if (motion && !_zoomed)
+                    Align(
+                      alignment: AlignmentDirectional.topStart,
+                      child: Padding(
+                        padding: EdgeInsets.all(tokens.space2),
+                        child: PhotosLibraryPreviewPaintGate(
+                          revocation: _paintRevocation,
+                          child: FilledButton.tonalIcon(
+                            onPressed: _playMotion,
+                            icon: const Icon(Icons.motion_photos_on),
+                            label: Text(_says.playMotion),
+                          ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                  if (canRender)
+                    if (widget.notice?.call(context) ?? _originalNotice
+                        case final notice?)
+                      Align(
+                        alignment: Alignment.topCenter,
+                        child: _noticeOf(tokens, notice),
+                      ),
+                  if (canRender)
+                    Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (widget.attribution case final line?)
+                            _noticeOf(tokens, line(_says)),
+                          if (_sendCopy case final copy?)
+                            Flexible(
+                              child: PhotosSendCopyPanel(
+                                controller: copy,
+                                onConfirm: _confirmSendCopy,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
+            ),
           ],
         ),
       ),

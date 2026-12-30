@@ -33,6 +33,13 @@ class MusicApi {
         decode: (json) => AlbumDetail.fromJson(json as Map<String, dynamic>),
       );
 
+  /// getMusicArtwork
+  Future<Stream<List<int>>> getMusicArtwork({required String id, int? size}) =>
+      _client.getStream(
+        '/api/music/v1/artwork/${id}',
+        query: {'size': size?.toString()},
+      );
+
   /// getTrack
   Future<TrackDetail> getTrack({required String id}) =>
       _client.get<TrackDetail>(

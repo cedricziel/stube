@@ -1172,6 +1172,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/music/v1/artwork/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged. */
+        get: operations["getMusicArtwork"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/music/v1/genres": {
         parameters: {
             query?: never;
@@ -3725,6 +3742,8 @@ export interface components {
         };
         /** @description An album reference embedded in track responses. */
         AlbumCredit: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Stable global album ID. */
             id: string;
             /** @description Album title. */
@@ -3732,6 +3751,8 @@ export interface components {
         };
         /** @description A caller-visible album with tracks grouped by disc. */
         AlbumDetail: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Whether tracks were assembled as a compilation. */
             compilation: boolean;
             /** @description Visible tracks grouped by disc number. */
@@ -3762,6 +3783,8 @@ export interface components {
         };
         /** @description One album in a paginated album response. */
         AlbumSummary: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Whether tracks were assembled as a compilation. */
             compilation: boolean;
             /**
@@ -3832,6 +3855,8 @@ export interface components {
         };
         /** @description An album associated with a caller-visible artist. */
         ArtistAlbum: {
+            /** @description The cover for `GET /artwork/{id}`, when there is one this caller may see. */
+            artwork?: string | null;
             /** @description Stable global album ID. */
             id: string;
             /** @description Album title. */
@@ -3859,6 +3884,11 @@ export interface components {
             albums: components["schemas"]["ArtistAlbum"][];
             /** @description Albums where the artist is credited on a track but is not an album artist. */
             appears_on: components["schemas"]["ArtistAlbum"][];
+            /**
+             * @description The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+             *     of those this caller may see.
+             */
+            artwork?: string | null;
             /** @description Stable global artist ID. */
             id: string;
             /** @description Artist display name. */
@@ -3877,6 +3907,11 @@ export interface components {
         ArtistSummary: {
             /** @description Number of this caller's visible albums credited to the artist as album artist. */
             album_count: number;
+            /**
+             * @description The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+             *     of those this caller may see.
+             */
+            artwork?: string | null;
             /** @description Stable global artist ID. */
             id: string;
             /** @description Artist display name. */
@@ -13909,6 +13944,73 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getMusicArtwork: {
+        parameters: {
+            query?: {
+                /** @description The longer side wanted, in pixels; the largest when absent */
+                size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The artwork's full ID, `stube:music:artwork:<uuid>`; the UUID alone is not found */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The picture */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The picture is unchanged */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The artwork is missing or not visible */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {
