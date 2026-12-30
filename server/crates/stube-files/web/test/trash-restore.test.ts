@@ -44,6 +44,10 @@ const itemAt = (
   parent: string | null | undefined,
   path: string,
 ) => ({ ...item(id, name, parent), original_path: path });
+const withAncestors = <T extends object>(
+  entry: T,
+  original_ancestor_ids: readonly string[],
+) => ({ ...entry, original_ancestor_ids });
 
 const keyOf = (request: Request): string =>
   new Headers(request.headers).get("idempotency-key") ?? "";
@@ -588,6 +592,369 @@ describe("Restoring one item from the trash", () => {
       expect(selected(el, name)).toBe("true");
     }
     expect(within(el).getByRole("button", { name: "Restore" })).toBeTruthy();
+  });
+
+  it("restores_parent_folder_before_child_folder_when_list_order_is_reversed", async () => {
+    const parent = itemAt(folderId(150), "Parent", HOME, "Old/");
+    const child = itemAt(folderId(151), "Child", parent.id, "Old/Parent/");
+    const order: string[] = [];
+    let finishParent: ((response: Response) => void) | undefined;
+    const { el } = open({
+      [TRASH]: page(child, parent),
+      [restoreKey(parent.id)]: () => {
+        order.push("parent");
+        return new Promise<Response>((resolve) => {
+          finishParent = resolve;
+        });
+      },
+      [restoreKey(child.id)]: () => {
+        order.push("child");
+        return restored(child, child.name, parent.id);
+      },
+    });
+    await waitFor(() => row(el, "Child"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(order).toEqual(["parent"]);
+      expect(finishParent).toBeDefined();
+    });
+    finishParent?.(restored(parent, parent.name, HOME));
+    await waitFor(() => {
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+    expect(order).toEqual(["parent", "child"]);
+  });
+
+  it("restores_parent_folder_before_indirect_descendant_folder_when_list_order_is_reversed", async () => {
+    const parent = itemAt(folderId(152), "FolderA", HOME, "Old/");
+    const child = itemAt(
+      folderId(153),
+      "Deep",
+      folderId(154),
+      "Old/FolderA/Sub/",
+    );
+    const order: string[] = [];
+    let finishParent: ((response: Response) => void) | undefined;
+    const { el } = open({
+      [TRASH]: page(child, parent),
+      [restoreKey(parent.id)]: () => {
+        order.push("parent");
+        return new Promise<Response>((resolve) => {
+          finishParent = resolve;
+        });
+      },
+      [restoreKey(child.id)]: () => {
+        order.push("child");
+        return restored(child, child.name, child.parent);
+      },
+    });
+    await waitFor(() => row(el, "Deep"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(order).toEqual(["parent"]);
+      expect(finishParent).toBeDefined();
+    });
+    finishParent?.(restored(parent, parent.name, HOME));
+    await waitFor(() => {
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+    expect(order).toEqual(["parent", "child"]);
+  });
+
+  it("restores_direct_child_folder_of_successful_same_path_folder_when_its_twin_fails", async () => {
+    const failedTwin = itemAt(folderId(155), "FolderA", HOME, "Old/");
+    const okTwin = itemAt(folderId(156), "FolderA", HOME, "Old/");
+    const child = itemAt(folderId(157), "Child", okTwin.id, "Old/FolderA/");
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(failedTwin, okTwin, child),
+      [restoreKey(failedTwin.id)]: () => {
+        calls.push("failed");
+        return problem(403, "urn:stube:problem:forbidden", "Forbidden");
+      },
+      [restoreKey(okTwin.id)]: () => {
+        calls.push("ok");
+        return restored(okTwin);
+      },
+      [restoreKey(child.id)]: () => {
+        calls.push("child");
+        return restored(child, child.name, okTwin.id);
+      },
+    });
+    await waitFor(() => row(el, "Child"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(calls).toEqual(["failed", "ok", "child"]);
+      expect(el.querySelector(`[data-entry="${child.id}"]`)).toBeNull();
+      expect(el.querySelector(`[data-entry="${okTwin.id}"]`)).toBeNull();
+      expect(el.querySelector(`[data-entry="${failedTwin.id}"]`)).toBeTruthy();
+    });
+    expect(ctx.calls.toast.at(-1)?.message).toBe(
+      "FolderA could not be restored: you don't have permission to restore it.",
+    );
+  });
+
+  it("ignores_exact_legacy_parent_path_when_the_parent_id_is_a_different_live_folder", async () => {
+    const oldA = itemAt(folderId(177), "A", HOME, "Old/");
+    const direct = itemAt(fileId(179), "new.txt", folderId(178), "Old/A/");
+    const indirect = itemAt(
+      fileId(180),
+      "deep.txt",
+      folderId(181),
+      "Old/A/Sub/",
+    );
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(oldA, direct, indirect),
+      [restoreKey(oldA.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(direct.id)]: () => {
+        calls.push("direct");
+        return restored(direct);
+      },
+      [restoreKey(indirect.id)]: () => {
+        calls.push("indirect");
+        return restored(indirect);
+      },
+    });
+    await waitFor(() => row(el, "new.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "A could not be restored: you don't have permission to restore it. deep.txt was not restored because its parent folder could not be restored.",
+      );
+      expect(el.querySelector(`[data-entry="${direct.id}"]`)).toBeNull();
+      expect(el.querySelector(`[data-entry="${indirect.id}"]`)).toBeTruthy();
+    });
+    expect(calls).toEqual(["direct"]);
+    expect(selected(el, "deep.txt")).toBe("true");
+  });
+
+  it("restores_same_path_nested_indirect_descendant_using_ancestor_ids", async () => {
+    const sub = folderId(162);
+    const failedTwin = withAncestors(
+      itemAt(folderId(160), "FolderA", HOME, "Old/"),
+      [HOME],
+    );
+    const okTwin = withAncestors(
+      itemAt(folderId(161), "FolderA", HOME, "Old/"),
+      [HOME],
+    );
+    const nested = withAncestors(
+      itemAt(folderId(163), "Deep", sub, "Old/FolderA/Sub/"),
+      [HOME, okTwin.id, sub],
+    );
+    const calls: string[] = [];
+    let finishOk: ((response: Response) => void) | undefined;
+    const { el } = open({
+      [TRASH]: page(nested, failedTwin, okTwin),
+      [restoreKey(failedTwin.id)]: () => {
+        calls.push("failed");
+        return problem(403, "urn:stube:problem:forbidden", "Forbidden");
+      },
+      [restoreKey(okTwin.id)]: () => {
+        calls.push("ok");
+        return new Promise<Response>((resolve) => {
+          finishOk = resolve;
+        });
+      },
+      [restoreKey(nested.id)]: () => {
+        calls.push("nested");
+        return restored(nested, nested.name, sub);
+      },
+    });
+    await waitFor(() => row(el, "Deep"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(calls).toEqual(["failed", "ok"]);
+      expect(finishOk).toBeDefined();
+    });
+    finishOk?.(restored(okTwin));
+    await waitFor(() => {
+      expect(calls).toEqual(["failed", "ok", "nested"]);
+      expect(el.querySelector(`[data-entry="${nested.id}"]`)).toBeNull();
+      expect(el.querySelector(`[data-entry="${failedTwin.id}"]`)).toBeTruthy();
+    });
+  });
+
+  it("skips_child_folder_when_reversed_ancestor_fails", async () => {
+    const parent = itemAt(folderId(164), "Parent", HOME, "Old/");
+    const child = itemAt(folderId(165), "Child", parent.id, "Old/Parent/");
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(child, parent),
+      [restoreKey(parent.id)]: () => {
+        calls.push("parent");
+        return problem(403, "urn:stube:problem:forbidden", "Forbidden");
+      },
+      [restoreKey(child.id)]: () => {
+        calls.push("child");
+        return restored(child, child.name, parent.id);
+      },
+    });
+    await waitFor(() => row(el, "Child"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "Parent could not be restored: you don't have permission to restore it. Child was not restored because its parent folder could not be restored.",
+      );
+    });
+    expect(calls).toEqual(["parent"]);
+    expect(selected(el, "Child")).toBe("true");
+    expect(selected(el, "Parent")).toBe("true");
+  });
+
+  it("skips_indirect_folder_with_unselected_intermediate_when_reversed_ancestor_is_gone", async () => {
+    const parent = withAncestors(
+      itemAt(folderId(170), "Parent", HOME, "Old/"),
+      [HOME],
+    );
+    const sub = folderId(171);
+    const child = withAncestors(
+      itemAt(folderId(172), "Deep", sub, "Old/Parent/Sub/"),
+      [HOME, parent.id, sub],
+    );
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(child, parent),
+      [restoreKey(parent.id)]: () => {
+        calls.push("parent");
+        return problem(404, "urn:stube:problem:not-found", "Not found");
+      },
+      [restoreKey(child.id)]: () => {
+        calls.push("child");
+        return restored(child);
+      },
+    });
+    await waitFor(() => row(el, "Deep"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "Parent is not in the trash any more. Deep was not restored because its parent folder could not be restored.",
+      );
+    });
+    expect(calls).toEqual(["parent"]);
+  });
+
+  it("uses_only_ancestor_ids_for_hidden_subset_and_empty_list", async () => {
+    const outer = withAncestors(itemAt(folderId(173), "Outer", HOME, "…/"), [
+      HOME,
+    ]);
+    const empty = withAncestors(
+      itemAt(fileId(174), "empty.txt", null, "…/Outer/"),
+      [],
+    );
+    const subset = withAncestors(
+      itemAt(fileId(175), "subset.txt", folderId(176), "…/Outer/Inner/"),
+      [HOME, folderId(176)],
+    );
+    const calls: string[] = [];
+    const { el } = open({
+      [TRASH]: page(outer, empty, subset),
+      [restoreKey(outer.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(empty.id)]: () => {
+        calls.push("empty");
+        return restored(empty);
+      },
+      [restoreKey(subset.id)]: () => {
+        calls.push("subset");
+        return restored(subset);
+      },
+    });
+    await waitFor(() => row(el, "empty.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(calls.sort()).toEqual(["empty", "subset"]);
+    });
+    expect(el.querySelector(`[data-entry="${empty.id}"]`)).toBeNull();
+    expect(el.querySelector(`[data-entry="${subset.id}"]`)).toBeNull();
+  });
+
+  it("keeps_path_guard_for_legacy_child_without_parent_id_when_parent_fails", async () => {
+    const parent = itemAt(folderId(166), "FolderA", HOME, "Old/");
+    const child = itemAt(fileId(167), "unknown.txt", null, "Old/FolderA/");
+    const calls: string[] = [];
+    const { el, ctx } = open({
+      [TRASH]: page(parent, child),
+      [restoreKey(parent.id)]: () =>
+        problem(403, "urn:stube:problem:forbidden", "Forbidden"),
+      [restoreKey(child.id)]: () => {
+        calls.push("child");
+        return restored(child);
+      },
+    });
+    await waitFor(() => row(el, "unknown.txt"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "FolderA could not be restored: you don't have permission to restore it. unknown.txt was not restored because its parent folder could not be restored.",
+      );
+    });
+    expect(calls).toEqual([]);
+  });
+
+  it("orders_equal_visible_depth_folders_stably", async () => {
+    const first = itemAt(folderId(168), "First", HOME, "…/Old/");
+    const second = itemAt(folderId(169), "Second", HOME, "Old/");
+    const calls: string[] = [];
+    const { el } = open({
+      [TRASH]: page(first, second),
+      [restoreKey(first.id)]: () => {
+        calls.push("first");
+        return restored(first);
+      },
+      [restoreKey(second.id)]: () => {
+        calls.push("second");
+        return restored(second);
+      },
+    });
+    await waitFor(() => row(el, "First"));
+    const list = el.querySelector<HTMLElement>("[role=listbox]");
+    if (!list) throw new Error("no list");
+    fireEvent.keyDown(list, { key: "a", ctrlKey: true });
+    await ready(el);
+    fireEvent.click(restoreButton(el));
+    await waitFor(() => {
+      expect(el.querySelector("[data-entry]")).toBeNull();
+    });
+    expect(calls).toEqual(["first", "second"]);
   });
 
   it("explains_mixed_and_all_denied_selections_without_dropping_rows", async () => {

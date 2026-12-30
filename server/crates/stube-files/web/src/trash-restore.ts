@@ -62,10 +62,19 @@ function visibleFolderPath(entry: Entry): string | undefined {
   return `${parent}${entry.name}/`;
 }
 
+/** Visible ancestors: supplied IDs when present, otherwise visible original-path components. */
+function visibleDepth(entry: Entry): number {
+  if (entry.originalAncestorIds !== undefined)
+    return entry.originalAncestorIds.length;
+  return entry.detail.split("/").filter((part) => part !== "" && part !== "…")
+    .length;
+}
+
 /**
- * Restores selected folders in the server's newest-trashed-first list order, then the selected
- * files at most four at a time. A failed folder skips its selected descendants by direct ID or
- * visible path rather than letting them fall back to the space root.
+ * Restores selected folders in stable shallowest-visible-depth order, then the selected files at
+ * most four at a time. A failed folder skips its selected descendants rather than letting them
+ * fall back to the space root. Servers that send `originalAncestorIds` use those IDs alone; older
+ * servers trust a known direct parent ID while visible paths guard indirect or missing IDs.
  */
 export async function restoreEntries(
   api: ApiAccess,
@@ -76,6 +85,11 @@ export async function restoreEntries(
   const stopped = (): boolean => signal.aborted;
   const folders = entries.filter((entry) => entry.kind === "folder");
   const files = entries.filter((entry) => entry.kind !== "folder");
+  const orderedFolders = folders
+    .map((folder, index) => ({ folder, index, depth: visibleDepth(folder) }))
+    .sort((a, b) => a.depth - b.depth || a.index - b.index)
+    .map(({ folder }) => folder);
+
   const answers = new Map<string, { name: string; parent: string | null }>();
   const failures: FailedRestore[] = [];
   const skipped: SkippedRestore[] = [];
@@ -83,8 +97,14 @@ export async function restoreEntries(
   const failedPaths: string[] = [];
 
   const isBlocked = (entry: Entry): boolean => {
-    if (typeof entry.parent === "string" && blocked.has(entry.parent))
-      return true;
+    if (entry.originalAncestorIds !== undefined)
+      return entry.originalAncestorIds.some((id) => blocked.has(id));
+    if (typeof entry.parent === "string") {
+      if (blocked.has(entry.parent)) return true;
+      return failedPaths.some(
+        (path) => path !== entry.detail && entry.detail.startsWith(path),
+      );
+    }
     return failedPaths.some((path) => entry.detail.startsWith(path));
   };
   const block = (entry: Entry): void => {
@@ -116,7 +136,7 @@ export async function restoreEntries(
     for (const entry of batch) if (answers.has(entry.id)) keys.done(entry.id);
   };
 
-  for (const folder of folders) {
+  for (const folder of orderedFolders) {
     if (stopped()) break;
     if (isBlocked(folder)) {
       skip(folder);
