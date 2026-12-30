@@ -78,6 +78,8 @@ In Library selection mode, keep the count in one live region. Give each still it
 
 Use `showStubeChoiceSheet` for saved servers and households. Keep the scrollable All apps sheet owned by the scaffold so a refresh or loss of access can dismiss that route. Use the module’s advertised navigation icon in All apps and Send to, leaving unknown names to the shared fallback. It keeps choices above the keyboard and filters three or more by the supplied label. Leave `filterLabel` out for short lists such as years and months.
 
+The Flutter theme boxes every `TextField`, so a screen sets no border of its own. A search field sets `border: const UnderlineInputBorder()` to keep its line, as `StubeFilterField` does.
+
 Use `StubeFilterField` for local filtering of loaded lists. The list owns the controller and matching rules. The field handles Clear and Escape. Supply `onSubmitted` only when the current results support a Go action, as in Hub’s Modules filter and the Albums list. Keep Add to album explicit. Wrap the list in `StubeFilterField.withEscape` when Escape should also clear the filter from a result action. `slim: true` is the lower field with a search icon that sits on a list's own line, as on the Albums tab.
 
 Pass the timeline’s `hasMotion` flag to `StubeMediaItem` for Library and album tiles. The tile owns the badge and spoken label. Keep Library Home and End jumps within the current authorized month and disable them while zoomed. In the Library viewer, show the motion title only while the preview is visible and guard it with the same paint gate.
