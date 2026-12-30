@@ -293,17 +293,17 @@ impl Store {
         let list = self.list(Some(folder.id), kind).await?;
         let id = before.map_or_else(Uuid::now_v7, |file| file.id);
         let mut assignee = self.caller.uuid();
-        if let Some(file) = before {
-            if matches!(file.kind, Kind::Chore) {
-                let account: Uuid = sqlx::query_scalar("SELECT assignee FROM chores WHERE id=$1")
-                    .bind(id)
-                    .fetch_one(self.tx.conn())
-                    .await
-                    .map_err(failed)?;
-                // One that belongs to nobody goes to whoever does it.
-                if people.contains(&account) || entry.state != State::MovedOn {
-                    assignee = account;
-                }
+        if let Some(file) = before
+            && matches!(file.kind, Kind::Chore)
+        {
+            let account: Uuid = sqlx::query_scalar("SELECT assignee FROM chores WHERE id=$1")
+                .bind(id)
+                .fetch_one(self.tx.conn())
+                .await
+                .map_err(failed)?;
+            // One that belongs to nobody goes to whoever does it.
+            if people.contains(&account) || entry.state != State::MovedOn {
+                assignee = account;
             }
         }
         // The row of a task that stays in its table is changed in place. A change from the web
