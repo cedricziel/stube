@@ -171,6 +171,60 @@ fn reject_schema_with_remote_ref() {
     assert!(error.reason.contains("leaves the document"));
 }
 
+#[test]
+fn accept_schema_with_literal_refs_as_data_or_property_names() {
+    let schemas = [
+        r#"{"type":"object","const":{"$ref":"https://example.com/const"}}"#,
+        r#"{"type":"object","enum":[{"$ref":"https://example.com/enum"}]}"#,
+        r#"{"type":"object","default":{"$ref":"https://example.com/default"}}"#,
+        r#"{"type":"object","examples":[{"$ref":"https://example.com/examples"}]}"#,
+        r#"{"type":"object","properties":{"$ref":true}}"#,
+        r#"{"type":"object","properties":{"$ref":{"type":"string"}}}"#,
+    ];
+    for schema in schemas {
+        collect_action(SHOPPING_ACTION, schema, true)
+            .unwrap_or_else(|errors| panic!("{schema}: {errors:?}"));
+    }
+}
+
+#[test]
+fn reject_nested_remote_refs_in_schema_locations() {
+    let cases = [
+        (
+            r#"{"type":"object","properties":{"item":{"$ref":"https://example.com/prop"}}}"#,
+            "https://example.com/prop",
+        ),
+        (
+            r#"{"type":"object","properties":{"item":{"$dynamicRef":"https://example.com/prop-dyn#meta"}}}"#,
+            "https://example.com/prop-dyn#meta",
+        ),
+        (
+            r#"{"type":"object","$defs":{"item":{"$ref":"https://example.com/def"}}}"#,
+            "https://example.com/def",
+        ),
+        (
+            r#"{"type":"object","$defs":{"item":{"$dynamicRef":"https://example.com/def-dyn#meta"}}}"#,
+            "https://example.com/def-dyn#meta",
+        ),
+        (
+            r#"{"type":"object","allOf":[{"$ref":"https://example.com/all-of"}]}"#,
+            "https://example.com/all-of",
+        ),
+        (
+            r#"{"type":"object","if":{"$dynamicRef":"https://example.com/if-dyn#meta"}}"#,
+            "https://example.com/if-dyn#meta",
+        ),
+    ];
+    for (schema, reference) in cases {
+        let error = schema_error(schema);
+        assert!(
+            error.reason.contains(reference),
+            "{schema}: {}",
+            error.reason
+        );
+    }
+}
+
 fn interface<'a>(resolve: &'a Resolve, package: PackageId, name: &str) -> &'a Interface {
     resolve.packages[package]
         .interfaces
