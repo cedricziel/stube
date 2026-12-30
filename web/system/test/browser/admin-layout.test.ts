@@ -5,7 +5,7 @@ import "../../../packages/tokens/dist/tokens.css";
 import "../../../packages/tokens/dist/typography.css";
 import { loadAdminTexts } from "../../src/texts/admin/index.ts";
 import { loadTexts } from "../../src/texts/index.ts";
-import { members, openAdmin } from "../admin/fixtures.ts";
+import { members, openAdmin, quotas, usage } from "../admin/fixtures.ts";
 import { axeViolations } from "../axe.ts";
 
 describe("Admin navigation in a narrow app window", () => {
@@ -85,18 +85,30 @@ describe("Admin navigation in a narrow app window", () => {
   const lists = {
     "GET /api/v1/household/members": members,
     "GET /api/v1/household/invitations": { items: [] },
+    "GET /api/v1/system/backup": {
+      backup: null,
+      alert: null,
+      last_update: null,
+    },
+    "GET /api/v1/storage/quotas": quotas,
+    "GET /api/v1/storage/usage": usage,
   };
 
   it.each([
     ["/members", 2],
     ["/invitations", 2],
+    ["/overview", 1],
+    ["/storage", 2],
+    ["/data", 2],
   ])(
     "the_section_%s_says_what_it_is_for_and_holds_cards",
     async (route, cards) => {
       const { el } = onPhone(route, lists);
 
       await waitFor(() => {
-        expect(el.querySelectorAll(".content .card")).toHaveLength(cards);
+        expect(
+          el.querySelectorAll(".content .card:not(.card .card, .stat)"),
+        ).toHaveLength(cards);
       });
       expect(el.querySelectorAll(".content > .intro")).toHaveLength(1);
       expect(await axeViolations(el)).toEqual([]);
@@ -132,6 +144,12 @@ describe("Admin navigation in a narrow app window", () => {
       for (const row of rows) {
         const box = row.getBoundingClientRect();
         const text = rect(row, ".text");
+        // The name stands out from the lines below it.
+        const [name, meta] = [...row.querySelectorAll(".text > span")].map(
+          (line) => getComputedStyle(line),
+        );
+        expect(name?.fontWeight).toBe("600");
+        expect(meta?.fontSize).toBe("13px");
         // The initial and the name share the first line.
         expect(rect(row, "[aria-hidden]").right).toBeLessThanOrEqual(text.left);
         const controls = row.querySelector(".controls");
@@ -149,4 +167,28 @@ describe("Admin navigation in a narrow app window", () => {
       await loadAdminTexts("en");
     },
   );
+
+  it("storage_keeps_one_gap_between_its_figures_and_cards", async () => {
+    const { el } = onPhone("/storage", lists);
+    const found = (selector: string, count: number) => {
+      const all = [...el.querySelectorAll(selector)];
+      expect(all).toHaveLength(count);
+      return all.map((element) => element.getBoundingClientRect());
+    };
+    await waitFor(() => {
+      expect(el.querySelector(".frame.single")).not.toBeNull();
+      found(".content .stat", 3);
+      found(".content .card:not(.card .card, .stat)", 2);
+    });
+    const tiles = found(".content .stat", 3);
+    const cards = found(".content .card:not(.card .card, .stat)", 2);
+    const gap = (above?: DOMRect, below?: DOMRect) =>
+      Math.round((below?.top ?? 0) - (above?.bottom ?? 0));
+
+    // Tiles of a row line up, and no card holds them.
+    expect(tiles[1]?.top).toBeCloseTo(tiles[0]?.top ?? 0, 0);
+    expect(el.querySelector(".content .card .stat")).toBeNull();
+    expect(gap(tiles.at(-1), cards[0])).toBe(16);
+    expect(gap(cards[0], cards[1])).toBe(16);
+  });
 });

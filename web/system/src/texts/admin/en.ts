@@ -16,6 +16,9 @@ export const en = {
       setup: "Setup",
     },
     intros: {
+      backups: "Copies of this server, to get everything back after a failure.",
+      storage: "See how much space each person uses and set limits.",
+      data: "Take a copy of everything, or delete the household.",
       members: "Who belongs to this household and what each person may do.",
       invitations: "Let someone join this household with a link.",
     },
