@@ -123,6 +123,9 @@
     source?: boolean;
   } = $props();
 
+  // A pane keeps its note after it is gone, while a save it started may still finish.
+  const noteId = untrack(() => id);
+
   let phase = $state<"loading" | "ready" | "large" | "binary" | "failed">(
     "loading",
   );
@@ -298,7 +301,7 @@
   const adding = bare
     ? undefined
     : untrack(() =>
-        desk.addingTo(id, (words) => {
+        desk.addingTo(noteId, (words) => {
           ctx.toast(words, { kind: "error" });
         }),
       );
@@ -436,7 +439,7 @@
   }
 
   async function open(): Promise<void> {
-    const left = await desk.left(id);
+    const left = await desk.left(noteId);
     if (gone) return;
     if (!left) {
       if (read) {
@@ -511,13 +514,13 @@
   /** Drops ticks bound to an earlier file version, as when the page moves to a copy. */
   function forgetTicks(): void {
     ticks = undefined;
-    desk.follow(id, undefined);
+    if (!gone) desk.follow(noteId, undefined);
   }
 
   /** Saves the ticks made in this version of the note. */
   function follow(read: string): void {
     forgetTicks();
-    if (!entry || !canEdit || base?.text !== read) return;
+    if (gone || !entry || !canEdit || base?.text !== read) return;
     let apart = false;
     over = read;
     const now: Ticks = new Ticks(
@@ -578,13 +581,14 @@
           }
         },
         say: (words, trouble: TickFailure | undefined) => {
-          if (trouble && own && !gone) return;
+          // With text of one's own, the save that carries it is what is said.
+          if (trouble && own && (!gone || saving)) return;
           ctx.toast(words, { kind: "error" });
         },
       },
     );
     ticks = now;
-    desk.follow(id, now);
+    desk.follow(noteId, now);
   }
 
   const pace = new Pace(() => void autosave());
@@ -600,7 +604,6 @@
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
     if (!changed) return true;
-    const noteId = id;
     pace.saving();
     loud = !quiet || offline || failure !== "";
     const sent = text;
@@ -761,7 +764,7 @@
   }
 
   function discard(): void {
-    desk.drop(id);
+    desk.drop(noteId);
     pace.stop();
     offline = false;
     if (!entry) {
