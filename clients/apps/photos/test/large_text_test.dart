@@ -153,6 +153,37 @@ void main() {
   }
 
   for (final language in StubeLanguage.values) {
+    testWidgets('the_paused_card_is_whole, ${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (_, child) =>
+              StubeLanguageScope(language: language, child: child!),
+          home: StubeTranslated(
+            child: PhotosBackupStatusScreen(
+              status: ValueNotifier(
+                PhotosBackupStatus(
+                  phase: PhotosBackupPhase.waiting,
+                  hold: PhotosBackupHold.waitingForWifi,
+                  heldSince: DateTime(2026, 12, 19, 17, 58),
+                  savedCount: 412,
+                  waitingCount: 915,
+                ),
+              ),
+              notRecorded: 0,
+              onRetryFailed: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expectReadable(tester);
+    });
+  }
+
+  for (final language in StubeLanguage.values) {
     testWidgets('the Library header, ${language.name}', (tester) async {
       useLargeTextPhone(tester);
       await tester.pumpWidget(

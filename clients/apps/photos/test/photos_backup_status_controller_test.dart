@@ -1263,7 +1263,11 @@ void main() {
       expect(find.text('Your Stube storage is full'), findsOneWidget);
       expect(find.text('Free up space, then try again.'), findsOneWidget);
       expect(find.text('Next try: today at 8:30 PM'), findsOneWidget);
-      expect(find.textContaining('1 item isn’t backed up'), findsOneWidget);
+      expect(find.textContaining('0 of 1 item'), findsOneWidget);
+      expect(
+        find.textContaining('1 is only on this phone for now'),
+        findsOneWidget,
+      );
       expect(find.textContaining('up to date'), findsNothing);
     });
 

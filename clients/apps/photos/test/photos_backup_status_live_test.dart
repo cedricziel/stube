@@ -800,10 +800,18 @@ void main() {
       expect(now().phase, PhotosBackupPhase.waiting);
       expect(now().waitingCount, 2);
       expect(now().waiting, hasLength(2));
+      expect(now().savedCount, 1);
+      final since = now().heldSince;
+      expect(since, isNotNull);
       final read = reads.reads;
       controller.runObserver(waiting);
       await pumpEventQueue();
       expect(reads.reads, read, reason: 'read once as the wait begins');
+      expect(now().heldSince, since, reason: 'the wait began once');
+
+      controller.runObserver(_p(found: 3, total: 3, done: 1, active: 1));
+      await pumpEventQueue();
+      expect(now().heldSince, isNull);
     });
 
     test('after_a_run_nothing_is_said_to_wait_for_its_turn', () async {

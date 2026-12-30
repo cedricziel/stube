@@ -87,6 +87,7 @@ class PhotosBackupStatusController {
 
   // Whether a run has ended and the read that follows it has not been applied yet.
   var _awaitingRead = false;
+  DateTime? _heldSince;
 
   /// The state to show; null until the first [refresh] ends.
   ValueListenable<PhotosBackupStatus?> get status => _status;
@@ -325,7 +326,28 @@ class PhotosBackupStatusController {
     if (composed == null) return null;
     final goesOn = start != null ? !start.ended : run != null && !run.isFinal;
     if (!goesOn) composed = _withoutPromises(composed);
-    return composed.withRetryState(retrying: _retrying, error: _retryError);
+    return _since(composed)
+        .withRetryState(retrying: _retrying, error: _retryError);
+  }
+
+  // Since when the run this controller watched has been held; a later hold of the same wait
+  // keeps the time, and a pause nobody watched begin has none.
+  PhotosBackupStatus _since(PhotosBackupStatus status) {
+    final held =
+        status.phase == PhotosBackupPhase.waiting ||
+        status.phase == PhotosBackupPhase.paused;
+    if (!held || _run == null) {
+      _heldSince = null;
+      return status;
+    }
+    return status.withRun(
+      phase: status.phase,
+      progress: status.progress,
+      hold: status.hold,
+      holdEnded: status.holdEnded,
+      lastRunError: status.lastRunError,
+      heldSince: _heldSince ??= _now(),
+    );
   }
 
   // With no run going nothing asks the server again by itself, so no row may say it does or
@@ -523,6 +545,7 @@ class PhotosBackupStatusController {
           ),
       ],
       waitingCount: snapshot.notBackedUp,
+      savedCount: snapshot.done,
       waiting: [
         for (final row in snapshot.openRows) _waitingItem(row, parts(row), now),
       ],

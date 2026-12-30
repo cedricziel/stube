@@ -46,6 +46,59 @@ void main() {
     );
   }
 
+  PhotosBackupStatus held({DateTime? since, int? saved = 412}) =>
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.waiting,
+        hold: PhotosBackupHold.waitingForWifi,
+        heldSince: since,
+        savedCount: saved,
+        waitingCount: 915,
+      );
+
+  testWidgets(
+    'a_paused_backup_says_since_when_and_what_is_only_on_this_phone',
+    (tester) async {
+      await show(tester, held(since: DateTime(2026, 4, 20, 17, 58)));
+
+      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Paused at 5:58 PM'), findsOneWidget);
+      expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
+      expect(
+        find.text(
+          '412 of 1327 items are saved on Stube. 915 are only on this phone '
+          'for now, so keep them until backup finishes.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('412 saved'), findsOneWidget);
+      expect(find.text('915 waiting'), findsOneWidget);
+      final mark = find.byWidgetPredicate(
+        (w) => w is StubeIcon && w.name == 'cloud-off',
+      );
+      expect(mark, findsOneWidget);
+      // The mark stands above the words, at their left edge.
+      final title = tester.getTopLeft(find.text('Waiting for Wi-Fi'));
+      expect(tester.getBottomLeft(mark).dy, lessThan(title.dy));
+    },
+  );
+
+  testWidgets('a_pause_the_app_did_not_see_begin_names_no_time', (
+    tester,
+  ) async {
+    await show(tester, held());
+
+    expect(find.textContaining('Paused at'), findsNothing);
+  });
+
+  testWidgets('a_library_that_is_not_counted_gets_no_library_numbers', (
+    tester,
+  ) async {
+    await show(tester, held(), notRecorded: null);
+
+    expect(find.textContaining('saved on Stube'), findsNothing);
+    expect(find.textContaining('915 items aren’t'), findsOneWidget);
+  });
+
   testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
     tester,
   ) async {
@@ -777,7 +830,7 @@ void main() {
         ),
       );
       expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
-      expect(find.text('Goes on by itself'), findsOneWidget);
+      expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
       expect(press, findsNothing);
     });
 
@@ -2402,7 +2455,7 @@ void main() {
       tester,
     ) async {
       for (final (ended, next) in [
-        (false, 'Goes on by itself'),
+        (false, 'Goes on by itself on Wi-Fi'),
         (true, 'Press “Back up now” to carry on'),
       ]) {
         await show(
