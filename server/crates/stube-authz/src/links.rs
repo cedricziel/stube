@@ -1367,7 +1367,7 @@ mod tests {
     };
     use crate::engine::Engine;
     use crate::http::{Api, ApiHandle};
-    use crate::shares::tests::{account, if_match, request as share_request};
+    use crate::shares::tests::{if_match, request as share_request};
     use crate::shares::{Audience, ShareObjects, ShareUpdate};
     use crate::test_support::{Fixture, context, test_schema};
     use stube_sdk::{IssuedToken, LinkLookup, LinkTokenIssuer};
