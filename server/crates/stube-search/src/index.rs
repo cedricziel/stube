@@ -44,12 +44,18 @@ pub const INDEX_FOLD: i16 = 3;
 
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
+/// Its queue. Nothing else runs there, so that a long queue of documents keeps no place
+/// from other jobs.
+pub(crate) const QUEUE: &str = "search";
 
 /// The recurring job kind that expires tombstones.
 pub const SEARCH_PURGE_JOB: &str = "core.search-purge";
 
 /// The most rows one drain transaction claims.
 const BATCH: i64 = 200;
+/// How many batches a drain applies before it gives its place in the queue back: some
+/// seconds of work.
+const BATCHES_PER_TURN: usize = 5;
 
 /// How long a search waits for its text to become a vector.
 const EMBEDDING_BUDGET: Duration = Duration::from_secs(2);
@@ -1873,8 +1879,9 @@ impl SearchService {
     /// only yields to a higher upsert, a refresh replaces an equal upsert, and any other
     /// upsert must be higher. A refresh takes over the turn of a waiting change, and becomes a
     /// refresh only when its revision is indexed already: otherwise the row is written anyway,
-    /// and [`claim`] would put it behind a whole rebuild. For a source with an audience, a removed document and one with
-    /// another audience end with the caller's transaction.
+    /// and [`claim`] would put it behind a whole rebuild. For the same reason a change replaces
+    /// an equal refresh whose revision is not indexed. For a source with an audience, a removed
+    /// document and one with another audience end with the caller's transaction.
     async fn queue(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -1902,6 +1909,14 @@ impl SearchService {
         .execute(tx.conn())
         .await
         .map_err(storage)?;
+        // The drain skips rows of modules the household disabled, so they stay queued. The
+        // enqueue comes before the row: it takes a lock until the transaction ends, and a
+        // rebuild submits a whole page with it. In the other order, a change that holds its
+        // row and waits for the lock deadlocks with a page that reaches the same object.
+        self.jobs
+            .enqueue(tx, drain_request())
+            .await
+            .map_err(|error| SearchError::Storage(error.to_string()))?;
         sqlx::query(
             "INSERT INTO core.search_pending AS p \
                (household_id, object_id, kind, revision, op, refresh, doc, \
@@ -1921,6 +1936,10 @@ impl SearchService {
                WHEN p.op = 'delete'          THEN excluded.revision >  p.revision \
                WHEN excluded.refresh         THEN excluded.revision >= p.revision \
                ELSE                               excluded.revision >  p.revision \
+                 OR (excluded.revision = p.revision AND p.refresh AND NOT EXISTS ( \
+                   SELECT FROM core.search_documents d \
+                   WHERE d.household_id = p.household_id AND d.object_id = p.object_id \
+                     AND d.revision >= excluded.revision)) \
              END",
         )
         .bind(household)
@@ -1955,24 +1974,17 @@ impl SearchService {
             .await
             .map_err(storage)?;
         }
-        // The drain skips rows of modules the household disabled, so they stay queued.
-        self.jobs
-            .enqueue(
-                tx,
-                EnqueueRequest::new(SEARCH_INDEX_JOB, "{}").dedup_key("drain"),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| SearchError::Storage(error.to_string()))
+        Ok(())
     }
 
-    /// Applies the household's queue until it is empty.
+    /// Applies the household's queue until it is empty, or for one turn: the rest is left
+    /// to a new job, so that households with less to index get the place in between.
     ///
     /// # Errors
     ///
     /// Never; a failure becomes a retry of the job.
     pub async fn drain(&self, ctx: JobCtx) -> JobOutcome {
-        loop {
+        for _ in 0..BATCHES_PER_TURN {
             match self.drain_batch(&ctx, true).await {
                 Ok(Progress::More) => {}
                 Ok(Progress::Done) => return JobOutcome::Done,
@@ -1991,6 +2003,33 @@ impl SearchService {
                 }
             }
         }
+        match self.leave_the_rest(&ctx).await {
+            Ok(()) => JobOutcome::Done,
+            Err(error) => {
+                tracing::warn!(%error, "leaving the search queue to the next job failed");
+                JobOutcome::Retry {
+                    after: None,
+                    code: error_code("database-error"),
+                }
+            }
+        }
+    }
+
+    /// Ends the job and enqueues the next one in the same transaction, so that a server
+    /// that stops here leaves one of the two.
+    async fn leave_the_rest(&self, ctx: &JobCtx) -> Result<(), String> {
+        let scope = ctx
+            .scope()
+            .ok_or("the search drain is not a household job")?;
+        let mut tx = self.tx_source.begin(&scope).await.map_err(db_problem)?;
+        self.jobs
+            .enqueue(&mut tx, drain_request())
+            .await
+            .map_err(|error| error.to_string())?;
+        ctx.complete_in(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(db_problem)
     }
 
     /// One batch transaction: read the generation, claim rows, apply each in a savepoint,
@@ -2141,6 +2180,11 @@ impl SearchService {
         }
         Ok(disabled)
     }
+}
+
+/// The household's next drain; one that waits already takes its place.
+fn drain_request() -> EnqueueRequest {
+    EnqueueRequest::new(SEARCH_INDEX_JOB, "{}").dedup_key("drain")
 }
 
 /// What a drain batch did.
@@ -2492,6 +2536,12 @@ impl JobHandler for DrainJob {
     }
 }
 
+pub(crate) fn drain_kind(handle: &ApiHandle) -> JobKind {
+    JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
+        .queue(QUEUE)
+        .lease(Duration::from_secs(300))
+}
+
 /// Contributes the drain job kind.
 pub fn contribute(
     handle: &ApiHandle,
@@ -2499,10 +2549,7 @@ pub fn contribute(
 {
     let handle = handle.clone();
     move |contributions| {
-        contributions.add(
-            JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
-                .lease(Duration::from_secs(300)),
-        );
+        contributions.add(drain_kind(&handle));
         crate::activity::contribute(contributions);
         crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
@@ -2960,6 +3007,32 @@ mod tests {
             result
         }
 
+        /// Waits until a transaction in this database waits for an advisory lock.
+        async fn waits_for_an_advisory_lock(&self) {
+            let waiting = async {
+                loop {
+                    let mut tx = self.db().instance_tx().await.unwrap();
+                    let waits: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks l \
+                           JOIN pg_database d ON d.oid = l.database \
+                         WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+                           AND NOT l.granted)",
+                    )
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                    if waits {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), waiting)
+                .await
+                .expect("nothing waited for the lock");
+        }
+
         /// The queued rows as `(revision, op, refresh)`.
         async fn pending(&self) -> Vec<(i64, String, bool)> {
             let mut tx = self.begin().await;
@@ -3196,6 +3269,73 @@ mod tests {
             fixture.pending().await,
             vec![(1, "upsert".to_owned(), true); 3]
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_document_that_a_rebuild_read_first_does_not_wait_with_the_rebuild() {
+        let fixture = Fixture::new().await;
+        let (added, known) = (object(1000), object(1001));
+        fixture.submit(known, 1, "known", false).await.unwrap();
+        fixture.drain().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        for id in [added, known] {
+            fixture.submit(id, 1, "rebuilt", true).await.unwrap();
+            fixture.submit(id, 1, "added", false).await.unwrap();
+        }
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        assert_eq!(fixture.document(added).await.unwrap().1, "added");
+        // One that search has already keeps what the rebuild read, and its turn.
+        assert_eq!(fixture.document(known).await.unwrap().1, "known");
+        fixture.drain().await;
+        assert_eq!(fixture.document(known).await.unwrap().1, "rebuilt");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_and_a_page_of_a_rebuild_with_the_same_document_do_not_deadlock() {
+        let fixture = Fixture::new().await;
+        let both = Uuid::now_v7();
+        let mut page = fixture.begin().await;
+        let first = note(Uuid::now_v7(), 1, "rebuilt");
+        fixture
+            .service
+            .submit(&mut page, first, true)
+            .await
+            .unwrap();
+
+        let mut change = fixture.begin().await;
+        let service = Arc::clone(&fixture.service);
+        let changing = tokio::spawn(async move {
+            let document = note(both, 1, "changed");
+            service.submit(&mut change, document, false).await?;
+            change.commit().await.unwrap();
+            Ok::<_, SearchError>(())
+        });
+        fixture.waits_for_an_advisory_lock().await;
+        let second = note(both, 1, "rebuilt");
+        fixture
+            .service
+            .submit(&mut page, second, true)
+            .await
+            .unwrap();
+        page.commit().await.unwrap();
+
+        changing.await.unwrap().unwrap();
+        fixture.drain().await;
+        assert_eq!(fixture.document(both).await.unwrap().1, "changed");
     }
 
     #[tokio::test]
