@@ -4,6 +4,7 @@
 mod tests;
 
 mod api;
+mod birthdays;
 mod books;
 mod dav;
 mod details;
@@ -32,7 +33,7 @@ pub struct Contacts(Arc<OnceLock<ModuleCtx>>);
 impl Module for Contacts {
     fn manifest(&self) -> Manifest {
         Manifest::new("contacts", env!("CARGO_PKG_VERSION"))
-            .contract("^1.44")
+            .contract("^1.51")
             .protocols(&["carddav"])
             .capabilities(&[
                 Capability::Db,
@@ -88,6 +89,7 @@ impl Module for Contacts {
         contributions.add(books::added_type());
         ADDED.contribute(contributions, self.0.clone());
         api::contribute(contributions)?;
+        contributions.add::<Box<dyn stube_sdk::DateSource>>(Box::new(birthdays::Birthdays));
         search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::exports::Exporter>>(Box::new(Self::default()));
         for resolver in save::BookResolver::ALL {
@@ -140,6 +142,11 @@ impl Module for Contacts {
                 version: 6,
                 name: "added books",
                 sql: include_str!("../migrations/0006_added_books.sql"),
+            },
+            Migration {
+                version: 7,
+                name: "birthdays",
+                sql: include_str!("../migrations/0007_birthdays.sql"),
             },
         ]
     }
