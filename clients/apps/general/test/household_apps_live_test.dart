@@ -1,6 +1,7 @@
 // Cross-client evidence for published household apps: the owner publishes and
 // manages the app on web while a second member edits the original inventory in
 // Hub's real native Tables widget over HTTP.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -156,12 +157,13 @@ void main() {
     // The editor opens the published app in Hub's real launcher and edits the row.
     final phone = (await tester.runAsync(Phone.create))!;
     addTearDown(phone.dispose);
+    final hubClient = _ObservingHubClient(live.client);
     final signed = await _adopt(tester, live, other, phone);
     await _openHub(
       tester,
       session: signed.session,
       sessions: signed.sessions,
-      client: live.client,
+      client: hubClient,
     );
     final homeTile = find.byKey(ValueKey('home-tile-$publishedId'));
     await settleOrFail(
@@ -271,7 +273,29 @@ void main() {
     );
     expect(find.byType(TextField), findsNothing);
     expect(find.byType(Dialog), findsNothing);
+    final homeRequestMark = hubClient.requestCount;
     await tester.tap(_destination('Home'));
+    await settleOrFail(
+      tester,
+      done: () {
+        final afterHome = hubClient.appsCalls.where(
+          (call) => call.sequence > homeRequestMark,
+        );
+        return afterHome.isNotEmpty && afterHome.every((call) => call.complete);
+      },
+      what: 'Hub launcher refreshing apps for Home',
+      timeout: const Duration(seconds: 45),
+    );
+    final afterHome = hubClient.appsCalls
+        .where((call) => call.sequence > homeRequestMark)
+        .toList();
+    expect(afterHome, isNotEmpty, reason: 'returning Home refreshes apps');
+    for (final call in afterHome) {
+      expect(call.statusCode, 200, reason: 'Hub apps refresh must succeed');
+      final body = jsonDecode(call.body!) as Map<String, dynamic>;
+      expect(body['items'], isEmpty);
+    }
+    await tester.pump();
     await settleOrFail(
       tester,
       done: () => homeTile.evaluate().isEmpty,
@@ -509,13 +533,17 @@ class _Live {
     Map<String, Object?> arguments,
   ) async {
     final first = await _call(person, name, arguments);
-    if (first['resultType'] != 'input_required') return first;
+    final reason = '$name before confirming: ${jsonEncode(first)}';
+    expect(first['resultType'], 'input_required', reason: reason);
+    final requestState = first['requestState'];
+    expect(requestState, isA<String>(), reason: reason);
+    expect(requestState as String, isNotEmpty, reason: reason);
     return _call(
       person,
       name,
       arguments,
       extra: {
-        'requestState': first['requestState'],
+        'requestState': requestState,
         'inputResponses': {
           'confirm': {
             'action': 'accept',
@@ -556,6 +584,59 @@ class _Live {
   }
 
   void close() => client.close();
+}
+
+class _ObservedAppsCall {
+  _ObservedAppsCall(this.sequence);
+
+  final int sequence;
+  int? statusCode;
+  String? body;
+
+  bool get complete => body != null;
+}
+
+/// Observes Hub's real `GET /api/tables/v1/apps` responses without changing them.
+class _ObservingHubClient extends http.BaseClient {
+  _ObservingHubClient(this._inner);
+
+  final http.Client _inner;
+  final appsCalls = <_ObservedAppsCall>[];
+  int _started = 0;
+
+  int get requestCount => _started;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final sequence = ++_started;
+    final observed =
+        request.method == 'GET' && request.url.path == '/api/tables/v1/apps'
+        ? _ObservedAppsCall(sequence)
+        : null;
+    if (observed != null) appsCalls.add(observed);
+    final response = await _inner.send(request);
+    if (observed == null) return response;
+    observed.statusCode = response.statusCode;
+    return http.StreamedResponse(
+      _tee(response.stream, observed),
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+}
+
+Stream<List<int>> _tee(http.ByteStream source, _ObservedAppsCall call) async* {
+  final bytes = <int>[];
+  await for (final chunk in source) {
+    bytes.addAll(chunk);
+    yield chunk;
+  }
+  call.body = utf8.decode(bytes);
 }
 
 String _localApp(String globalId) => globalId.split(':').last;
