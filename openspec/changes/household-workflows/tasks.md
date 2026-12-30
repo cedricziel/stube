@@ -17,7 +17,7 @@ Requires: tasks-shopping group 2 ("Add and read groceries in the shared service"
 Requires: household-tables group 3 ("Share inventory")
 Requires: structured-records group 4 ("Record mutations")
 
-- [ ] 3.1 Fail `comparison_requires_tables_opt_in_and_current_grant` and `renamed_decimal_stays_bound` before exposing bounded host bindings through Records and WIT. Update SDK guidance and Tables registration.
+- [x] 3.1 Fail `comparison_requires_tables_opt_in_and_current_grant` and `renamed_decimal_stays_bound` before exposing bounded host bindings through Records and WIT. Update SDK guidance and Tables registration.
 
 ## 4. Preserve rapid crossings
 
