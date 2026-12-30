@@ -2,7 +2,7 @@ import { cleanup, fireEvent, waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
-import { iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
+import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
 import { club, Fake, newEvent, place } from "./fake.ts";
 
 beforeEach(() => {
@@ -173,6 +173,52 @@ test.each([
     });
   },
 );
+
+test.each([
+  ["100 percent", "Title", "Starts on", 750, 219, 50, 119],
+  ["100 percent", "Place", "Notes", 750, 219, 50, 110],
+  ["150 percent", "Title", "Starts on", 500, 146, 33, 107],
+  ["150 percent", "Place", "Notes", 500, 146, 33, 77],
+])(
+  "on a phone held sideways at %s Safari's arrow goes from %s to %s",
+  async (_, name, next, width, height, left, moved) => {
+    const { view } = await open(width, height);
+    const { keyboard } = await iPhone(view.container, 42);
+    const field = view.getByLabelText(name);
+    field.focus();
+    keyboard(left, moved);
+    await waitFor(() => {
+      expect(box(field).top).toBeLessThan(left);
+      expect(arrow(field)).toBe(view.getByLabelText(next));
+    });
+  },
+);
+
+test("the page has its own end again without a keyboard", async () => {
+  const { view, form } = await open(390, 635);
+  const { keyboard } = await iPhone(view.container);
+  const area = parent(form);
+  const own = getComputedStyle(area).paddingBottom;
+  const title = view.getByLabelText("Title");
+  title.focus();
+  keyboard(384, 0);
+  await waitFor(() => {
+    expect(parseFloat(getComputedStyle(area).paddingBottom)).toBeGreaterThan(200);
+  });
+  // A lower keyboard changes that room, and not what is in view.
+  const where = view.getByLabelText("Place");
+  where.focus();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const at = area.scrollTop;
+  keyboard(392, 0);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(area.scrollTop).toBe(at);
+  where.blur();
+  keyboard(635, 0);
+  await waitFor(() => {
+    expect(getComputedStyle(area).paddingBottom).toBe(own);
+  });
+});
 
 test.each([
   ["in the middle", 476, 66],

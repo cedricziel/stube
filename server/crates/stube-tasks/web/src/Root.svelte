@@ -1362,7 +1362,7 @@
 
 <style>
   section {
-    height: calc(100% - var(--keyboard, 0px));
+    height: 100%;
     container-type: inline-size;
     color: var(--ink);
     font: var(--type-body);
@@ -1483,6 +1483,8 @@
   @container (max-width: 40rem) {
     .workspace {
       display: block;
+      /* As high as what is in it, or the room for a keyboard would not follow that. */
+      height: auto;
     }
     .wide {
       display: none;

@@ -1,7 +1,7 @@
 import { cleanup, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
-import { iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
+import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
 import { ada, entry, Fake, own, person, route, shop, show, sound } from "./fake.ts";
 
 afterEach(async () => {
@@ -152,4 +152,16 @@ test("the_line_with_save_does_not_take_the_few_lines_of_a_phone_held_sideways", 
   });
   const { left, top, width, height } = box(field);
   expect(document.elementFromPoint(left + width / 2, top + height / 2)).toBe(field);
+});
+
+test.each([
+  ["First name", "Last name", 750, 219, 50, 119],
+  ["Company", "Job title", 750, 219, 50, 119],
+])("safaris_arrow_goes_from_%s_to_%s", async (name, next, width, height, left, moved) => {
+  const { field } = await typing(name, width, height, left, moved);
+  await waitFor(() => {
+    expect(box(field).top).toBeLessThan(left);
+    const to = arrow(field) as HTMLInputElement | undefined;
+    expect(to?.labels?.[0]?.textContent).toBe(next);
+  });
 });
