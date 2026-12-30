@@ -58,8 +58,20 @@ it("reads_the_next_months_while_the_member_scrolls_and_keeps_what_is_chosen", as
   await userEvent.keyboard("{End}");
   await expect.poll(() => read.length).toBe(2);
   await expect.poll(() => grid.getByRole("option").elements().length).toBe(120);
+  // The region is there before the failure, or a screen reader would not say what comes into it.
+  const region = document.querySelector('[data-more] [role="status"]');
+  if (!region) throw new Error("nothing says a failure");
+  const said: string[] = [];
+  const watch = new MutationObserver(() => said.push(region.textContent));
+  watch.observe(region, { childList: true, characterData: true, subtree: true });
   await userEvent.keyboard("{End}");
-  await expect.element(page.getByText("More photos could not be loaded.")).toBeVisible();
+  const reason = "More photos could not be loaded.";
+  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect.element(page.getByText(reason).last()).toBeVisible();
+  expect(said).toEqual([reason]);
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect.poll(() => said).toEqual([reason, "", reason]);
+  watch.disconnect();
   failing = false;
   await page.getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => grid.getByRole("option").elements().length).toBe(180);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { albumPath } from "../src/albums.ts";
-import { pageStatus } from "./status.ts";
+import { pageStatus, recordStatus } from "./status.ts";
 import { album, detailOf, json, open, photo, problem } from "./albums-helpers.ts";
 import { hasMore, nearEnd } from "./near-end.ts";
 
@@ -91,10 +91,17 @@ describe("Album photos", () => {
       assets: (url) => (url.searchParams.get("cursor") === "c1" ? problem("Photos are down", 500) : page([photo(1)], "c1")),
     });
     await grid();
+    const said = recordStatus(pageStatus());
 
     nearEnd();
 
     expect(await screen.findByText("Photos are down")).not.toBeNull();
+    // Said once: by the page, not by the end of the list as well.
+    await waitFor(() => {
+      expect(pageStatus().textContent).toBe("Couldn't load more photos");
+    });
+    expect(said.stop().filter(Boolean)).toEqual(["Couldn't load more photos"]);
+    expect(document.querySelector('[data-more] [role="status"]')).toBeNull();
     expect(options()).toHaveLength(1);
     expect(screen.getByRole("button", { name: "Try again" })).not.toBeNull();
   });

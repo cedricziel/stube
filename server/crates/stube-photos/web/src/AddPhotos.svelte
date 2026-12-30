@@ -336,6 +336,7 @@
           bind:area={moreArea}
           now={more}
           problem="More photos could not be loaded."
+          says
           after={read}
           onmore={showMore}
         />
