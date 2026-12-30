@@ -315,10 +315,7 @@ async fn what_people_made_survives_a_missed_scan_and_ends_after_thirty_days() {
 
     w.f.admin_sql(&[
         "UPDATE m_files.missing_nodes SET missing_since = now() - interval '31 days'",
-        "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, state) \
-         SELECT gen_random_uuid(), household_id, 'default', 'files.trash-retention', 'files', \
-           '{}', 'pending' FROM m_files.mounts",
-        "SELECT pg_notify('core_jobs', 'default')",
+        "UPDATE core.job_schedules SET next_run_at = now() WHERE name = 'files.trash-retention'",
     ])
     .await;
     w.until(DROPPED).await;
