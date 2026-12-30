@@ -8105,7 +8105,7 @@
         "properties": {
           "account_state": {
             "$ref": "#/components/schemas/PhotosAssetAccountState",
-            "description": "The caller's own flags; all false for a caller without an account."
+            "description": "The caller's own flags."
           },
           "camera": {
             "$ref": "#/components/schemas/PhotosAssetCamera"
@@ -8124,7 +8124,7 @@
             ]
           },
           "file_name": {
-            "description": "The file's name; shown to every reader, as the shared object's name.",
+            "description": "The file's name, or one made from the capture time for a reader without the file.",
             "type": "string"
           },
           "file_path": {
@@ -8163,8 +8163,7 @@
           "location": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/PhotosAssetLocation",
-                "description": "Absent for share-link principals."
+                "$ref": "#/components/schemas/PhotosAssetLocation"
               },
               {
                 "type": "null"
@@ -8177,8 +8176,7 @@
           "place": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/PhotosAssetPlace",
-                "description": "Absent for share-link principals."
+                "$ref": "#/components/schemas/PhotosAssetPlace"
               },
               {
                 "type": "null"

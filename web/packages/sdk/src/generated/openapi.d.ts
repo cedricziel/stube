@@ -6412,13 +6412,13 @@ export interface components {
         };
         /** @description One asset as its reader may see it. Fields a caller may not see are absent, not null. */
         PhotosAsset: {
-            /** @description The caller's own flags; all false for a caller without an account. */
+            /** @description The caller's own flags. */
             account_state: components["schemas"]["PhotosAssetAccountState"];
             camera: components["schemas"]["PhotosAssetCamera"];
             description?: string | null;
             /** Format: int32 */
             duration_ms?: number | null;
-            /** @description The file's name; shown to every reader, as the shared object's name. */
+            /** @description The file's name, or one made from the capture time for a reader without the file. */
             file_name: string;
             /** @description Only for callers who hold `library` on the asset. */
             file_path?: string | null;
