@@ -184,10 +184,10 @@ pub(crate) async fn extract(
 ) -> Result<Option<DerivePayload>, JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
-        "SELECT file_id, file_name, kind, content_version, file_etag \
-         FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
+        "UPDATE m_photos.assets SET tried_at = now() WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL \
-         AND origin = $4",
+         AND origin = $4 \
+         RETURNING file_id, file_name, kind, content_version, file_etag",
     )
     .bind(tx.household())
     .bind(asset)
@@ -211,7 +211,7 @@ pub(crate) async fn extract(
         content_version,
         file_etag,
     };
-    drop(tx);
+    tx.commit().await.map_err(|_| retry("database"))?;
 
     let file = stube_sdk::GlobalId::from_parts("files", "file", row.file_id)
         .map_err(|_| permanent("invalid-file-id"))?;

@@ -5871,6 +5871,7 @@ dependencies = [
  "stube-geo",
  "stube-identity",
  "stube-image-size",
+ "stube-jobs",
  "stube-ml-proto",
  "stube-sandbox",
  "stube-sdk",

@@ -2,9 +2,12 @@
 //! without a job, such as after an hour without storage (design SA-13).
 //!
 //! `photos.extract` and `photos.derive` give up after their last attempt when the file cannot
-//! be read, and the photo stays `pending`. This runs every hour per household, behind the
-//! other work of the queue, and reads a little of each such file before it queues anything:
-//! storage that is away ends the run, and only a photo whose file can be read uses up a try.
+//! be read, and the photo stays `pending`. The hourly job only queues a second one with the
+//! same priority as the photos' own jobs. When that one runs, every job that waited before it
+//! has started, however long the line was, so a photo nobody tried since has no job.
+//!
+//! It reads a little of each such file before it queues anything: storage that is away ends
+//! the run, and only a photo whose file can be read uses up a try.
 
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -15,8 +18,10 @@ use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload, RecurringJob,
 };
+use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{
-    BoxFuture, ByteRange, Content, Contributions, GlobalId, ModuleCtx, Problem, TxScope,
+    BoxFuture, ByteRange, Content, Contributions, GlobalId, HouseholdTx, ModuleCtx, Problem,
+    TxScope,
 };
 use uuid::Uuid;
 
@@ -32,6 +37,14 @@ const TRIES: i16 = 3;
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct CheckPayload {
+    /// Photos that came, changed or were tried since then may still have a job. The hourly
+    /// job has none.
+    #[serde(
+        default,
+        with = "stube_sdk::time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    before: Option<OffsetDateTime>,
     /// The last photo of the page before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     after: Option<Uuid>,
@@ -51,7 +64,6 @@ pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLoc
             }),
         )
         .queue("photos")
-        .priority(-1)
         .lease(Duration::from_secs(120))
         .max_attempts(3),
     );
@@ -76,7 +88,11 @@ impl JobHandler for WaitingCheck {
             let Some(ctx) = context.get() else {
                 return retry("not-ready");
             };
-            match check(ctx, &job, payload.after, page).await {
+            let checked = match payload.before {
+                None => queue_check(ctx, &job).await,
+                Some(before) => check(ctx, &job, before, payload.after, page).await,
+            };
+            match checked {
                 Ok(()) => JobOutcome::Done,
                 Err(outcome) => outcome,
             }
@@ -108,14 +124,52 @@ fn is_lost(problem: &Problem) -> bool {
     !problem.status().is_server_error() || problem.type_uri() == BLOB_CORRUPTED
 }
 
+/// Queues the job that looks, behind all jobs that wait now. An attempt older than the hour
+/// it leaves out has ended, and its next one is back in line.
+async fn queue_check(ctx: &ModuleCtx, job: &JobCtx) -> Result<(), JobOutcome> {
+    let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
+    let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
+    let before = sqlx::query_scalar("SELECT now() - interval '1 hour'")
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|_| retry("database"))?;
+    let first = CheckPayload {
+        before: Some(before),
+        after: None,
+    };
+    enqueue(ctx, &mut tx, &first).await?;
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|_| retry("lease-lost"))?;
+    tx.commit().await.map_err(|_| retry("database"))
+}
+
+/// Queues a page, unless one of this household waits already.
+async fn enqueue(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    page: &CheckPayload,
+) -> Result<(), JobOutcome> {
+    let request = EnqueueRequest::typed(page)
+        .map_err(|_| permanent("payload"))?
+        .dedup_key("page");
+    ctx.jobs()
+        .map_err(|_| retry("jobs-unavailable"))?
+        .enqueue(tx, request)
+        .await
+        .map_err(|_| retry("check-enqueue"))?;
+    Ok(())
+}
+
 async fn check(
     ctx: &ModuleCtx,
     job: &JobCtx,
+    before: OffsetDateTime,
     after: Option<Uuid>,
     page: i64,
 ) -> Result<(), JobOutcome> {
     let scope = job.scope().ok_or_else(|| permanent("wrong-scope"))?;
-    let waiting = waiting(ctx, &scope, after, page).await?;
+    let waiting = waiting(ctx, &scope, before, after, page).await?;
     let content = ctx.content().map_err(|_| retry("content-unavailable"))?;
     let mut readable = Vec::new();
     let mut away = false;
@@ -131,16 +185,18 @@ async fn check(
     }
 
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
-    // `updated_at` moves, so the next try waits until the jobs of this one are over.
+    // `tried_at` moves, so the next check that looks waits behind the job queued here.
     let again: Vec<(Uuid, i64)> = sqlx::query_as(
-        "UPDATE m_photos.assets SET waiting_tries = waiting_tries + 1, updated_at = now() \
+        "UPDATE m_photos.assets SET waiting_tries = waiting_tries + 1, tried_at = now() \
          WHERE household_id = $1 AND id = ANY($2) AND state = 'pending' \
            AND trashed_at IS NULL AND waiting_tries < $3 \
+           AND greatest(updated_at, tried_at) < $4 \
          RETURNING id, content_version",
     )
     .bind(tx.household())
     .bind(&readable)
     .bind(TRIES)
+    .bind(before)
     .fetch_all(tx.conn())
     .await
     .map_err(|_| retry("database"))?;
@@ -151,14 +207,10 @@ async fn check(
     }
     if !away && i64::try_from(waiting.len()).is_ok_and(|found| found == page) {
         let next = CheckPayload {
+            before: Some(before),
             after: waiting.last().map(|(asset, _)| *asset),
         };
-        let next = EnqueueRequest::typed(&next).map_err(|_| permanent("payload"))?;
-        ctx.jobs()
-            .map_err(|_| retry("jobs-unavailable"))?
-            .enqueue(&mut tx, next)
-            .await
-            .map_err(|_| retry("check-enqueue"))?;
+        enqueue(ctx, &mut tx, &next).await?;
     }
     job.complete_in(&mut tx)
         .await
@@ -173,11 +225,12 @@ async fn check(
     Ok(())
 }
 
-/// Up to `page` photos after `after`, by id, with their files, that have been `pending` for
-/// longer than all attempts of their jobs take, and have a try left.
+/// Up to `page` photos after `after`, by id, with their files, that are `pending`, were not
+/// changed or tried since `before` and have a try left.
 async fn waiting(
     ctx: &ModuleCtx,
     scope: &TxScope,
+    before: OffsetDateTime,
     after: Option<Uuid>,
     page: i64,
 ) -> Result<Vec<(Uuid, Uuid)>, JobOutcome> {
@@ -186,13 +239,14 @@ async fn waiting(
         "SELECT id, file_id FROM m_photos.assets \
          WHERE household_id = $1 AND ($2::uuid IS NULL OR id > $2) \
            AND state = 'pending' AND origin = 'managed' AND trashed_at IS NULL \
-           AND waiting_tries < $3 AND updated_at < now() - interval '1 hour' \
+           AND waiting_tries < $3 AND greatest(updated_at, tried_at) < $5 \
          ORDER BY id LIMIT $4",
     )
     .bind(tx.household())
     .bind(after)
     .bind(TRIES)
     .bind(page)
+    .bind(before)
     .fetch_all(tx.conn())
     .await
     .map_err(|_| retry("database"))
@@ -207,18 +261,21 @@ mod tests {
     use bytes::Bytes;
     use futures_util::StreamExt as _;
     use serde_json::json;
-    use stube_sdk::contributions::collect;
-    use stube_sdk::jobs::JobId;
+    use stube_jobs::{KindRegistry, ModuleJobs};
+    use stube_sdk::contributions::{AllContributions, collect};
+    use stube_sdk::jobs::{JobId, Jobs};
     use stube_sdk::{BlobError, ByteStream, ContentMeta, ContentRead, CoreProblem, HouseholdId};
 
     use super::*;
     use crate::extract::tests::{
-        EventRecorder, JobControl, JobsRecorder, MemoryBlobs, context_with_services,
-        derive_handler_with, extract_handler, insert_asset,
+        EventRecorder, JobControl, JobsRecorder, MemoryBlobs, context_builder,
+        context_with_services, derive_handler_with, extract_handler, insert_asset,
     };
     use crate::test_support::{begin, household, migrated};
 
     const NONE: [Uuid; 0] = [];
+    const TWO_HOURS_PASS: &str = "updated_at = updated_at - interval '2 hours', \
+                                  tried_at = tried_at - interval '2 hours'";
     const PICTURE: &[u8] = include_bytes!("../testdata/derive-worker.jpg");
 
     /// Every file is the same picture, unless storage is away or the file is lost.
@@ -394,22 +451,25 @@ mod tests {
         assets
     }
 
-    #[test]
-    fn the_check_runs_every_hour_for_each_household() {
+    fn contributions(photos: crate::Photos) -> AllContributions {
         let mut registry = stube_sdk::Registry::default();
         for capability in crate::manifest::manifest().capabilities {
             registry.provide(*capability);
         }
-        registry
-            .register(Box::new(crate::Photos::default()))
-            .unwrap();
+        registry.register(Box::new(photos)).unwrap();
         let order = registry
             .resolve(&stube_sdk::ModulesConfig::default())
             .unwrap();
-        let collected = collect(&order, &crate::test_support::unchecked_validators()).unwrap();
+        collect(&order, &crate::test_support::unchecked_validators())
+            .unwrap()
+            .contributions
+    }
+
+    #[test]
+    fn the_check_runs_every_hour_for_each_household() {
+        let collected = contributions(crate::Photos::default());
 
         let schedules: Vec<_> = collected
-            .contributions
             .get::<RecurringJob>()
             .map(|(_, job)| (job.kind.as_str(), job.cron.as_str(), job.per_household))
             .filter(|(kind, ..)| *kind == CHECK_KIND)
@@ -425,6 +485,7 @@ mod tests {
         library.storage.away.store(true, Ordering::SeqCst);
         let given_up = library.read_details(asset).await.unwrap_err();
         assert!(matches!(given_up, JobOutcome::Retry { .. }), "{given_up:?}");
+        library.set(asset, TWO_HOURS_PASS).await;
 
         library.storage.away.store(false, Ordering::SeqCst);
         assert_eq!(library.check(PAGE).await, [asset]);
@@ -440,9 +501,7 @@ mod tests {
         // Its jobs may still run.
         assert_eq!(library.check(PAGE).await, NONE);
 
-        library
-            .set(asset, "updated_at = now() - interval '2 hours'")
-            .await;
+        library.set(asset, TWO_HOURS_PASS).await;
         assert_eq!(library.check(PAGE).await, [asset]);
 
         assert!(library.read_details(asset).await.is_ok());
@@ -456,9 +515,7 @@ mod tests {
             let (asset, _) = library.photo().await;
             if details_were_read {
                 library.read_details(asset).await.unwrap();
-                library
-                    .set(asset, "updated_at = now() - interval '2 hours'")
-                    .await;
+                library.set(asset, TWO_HOURS_PASS).await;
             }
             library.storage.away.store(true, Ordering::SeqCst);
             assert_eq!(library.check(PAGE).await, NONE);
@@ -516,13 +573,169 @@ mod tests {
             tries.push(library.check(PAGE).await.len());
             // Not again within the hour, while its jobs may still run.
             assert_eq!(library.check(PAGE).await, NONE);
-            library
-                .set(asset, "updated_at = now() - interval '2 hours'")
-                .await;
+            library.set(asset, TWO_HOURS_PASS).await;
         }
 
         assert_eq!(tries, [1, 1, 1, 0, 0]);
         assert_eq!(library.row(asset).await, ("pending".to_owned(), 3));
+    }
+
+    /// A job that waits for its next attempt, or that runs beside the check, is not in the
+    /// line before it.
+    #[tokio::test]
+    async fn a_photo_tried_within_the_hour_is_left_to_its_job() {
+        let library = Library::new().await;
+        let (asset, _) = library.photo().await;
+        library.storage.away.store(true, Ordering::SeqCst);
+        library.read_details(asset).await.unwrap_err();
+        library.storage.away.store(false, Ordering::SeqCst);
+        assert_eq!(library.check(PAGE).await, NONE);
+
+        let pictures = library.read_details(asset).await.unwrap();
+        library.set(asset, TWO_HOURS_PASS).await;
+        library.storage.away.store(true, Ordering::SeqCst);
+        let derive = derive_handler_with(library.ctx.clone(), None);
+        let failed = library.run(derive.as_ref(), pictures).await;
+        assert!(matches!(failed, JobOutcome::Retry { .. }), "{failed:?}");
+        library.storage.away.store(false, Ordering::SeqCst);
+        assert_eq!(library.check(PAGE).await, NONE);
+
+        library.set(asset, TWO_HOURS_PASS).await;
+        assert_eq!(library.check(PAGE).await, [asset]);
+    }
+
+    /// The queue of a server with one place for photo jobs, each of which takes half an hour.
+    struct Line {
+        library: Library,
+        kinds: Arc<KindRegistry>,
+        admin: sqlx::PgPool,
+    }
+
+    impl Line {
+        async fn new() -> Self {
+            let mut library = Library::new().await;
+            let db = library.test_db.db();
+            stube_db::migrate::migrate(db, &[stube_jobs::migrations()])
+                .await
+                .unwrap();
+            let context = Arc::new(OnceLock::new());
+            let kinds = Arc::new(KindRegistry::from_contributions(
+                &contributions(crate::Photos(
+                    context.clone(),
+                    crate::handoff::Store::default(),
+                    None,
+                )),
+                |_| true,
+            ));
+            library.ctx = context_builder(
+                crate::test_support::pairing_off(),
+                db,
+                library.storage.clone(),
+                Arc::new(stube_testkit::fakes::AllModulesOn),
+                library.jobs.clone(),
+                Arc::new(EventRecorder::default()),
+                Arc::new(MemoryBlobs::default()),
+            )
+            .service::<dyn Jobs>(
+                stube_sdk::Capability::Jobs,
+                Arc::new(ModuleJobs::new("photos", kinds.clone())),
+            )
+            .build()
+            .unwrap();
+            context.set(library.ctx.clone()).unwrap();
+            let admin = sqlx::PgPool::connect(library.test_db.admin_url())
+                .await
+                .unwrap();
+            Self {
+                library,
+                kinds,
+                admin,
+            }
+        }
+
+        async fn enqueue_check(&self) {
+            let mut tx = begin(self.library.test_db.db(), self.library.home).await;
+            let jobs = self.library.ctx.jobs().unwrap();
+            jobs.enqueue(&mut tx, EnqueueRequest::new(CHECK_KIND, "{}"))
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        async fn import(&self) -> Uuid {
+            let (asset, _) = self.library.photo().await;
+            let mut tx = begin(self.library.test_db.db(), self.library.home).await;
+            enqueue_extract(&self.library.ctx, &mut tx, asset, 1)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            asset
+        }
+
+        async fn half_an_hour_passes(&self) {
+            for change in [
+                "UPDATE m_photos.assets SET updated_at = updated_at - interval '30 minutes', \
+                 tried_at = tried_at - interval '30 minutes'",
+                "UPDATE core.jobs SET payload = jsonb_set(payload, '{before}', to_jsonb( \
+                 (payload ->> 'before')::timestamptz - interval '30 minutes')) \
+                 WHERE payload ? 'before'",
+            ] {
+                sqlx::query(change).execute(&self.admin).await.unwrap();
+            }
+        }
+
+        /// Runs the job whose turn it is; its kind and photo. A photo is `ready` after the
+        /// job for its pictures, which needs no decoder here.
+        async fn next(&self) -> Option<(String, Option<Uuid>)> {
+            let mut tx = self.library.test_db.db().instance_tx().await.unwrap();
+            stube_jobs::queue::promote_due(&mut tx).await.unwrap();
+            let claimed = stube_jobs::queue::claim(&mut tx, "photos", &self.kinds, 1)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            let job = claimed.into_iter().next()?;
+            let payload: serde_json::Value = serde_json::from_str(&job.payload).unwrap();
+            let asset = serde_json::from_value(payload["asset"].clone()).unwrap();
+            if job.kind == "photos.derive" {
+                let ready = "state = 'ready', waiting_tries = 0";
+                self.library.set(Option::unwrap(asset), ready).await;
+            } else {
+                let handler = &self.kinds.get(&job.kind).unwrap().kind.handler;
+                let outcome = self.library.run(handler.as_ref(), job.payload).await;
+                assert_eq!(outcome, JobOutcome::Done, "{}", job.kind);
+            }
+            Some((job.kind, asset))
+        }
+    }
+
+    #[tokio::test]
+    async fn photos_in_a_long_line_are_read_once_and_only_the_lost_one_uses_a_try() {
+        let line = Line::new().await;
+        let (given_up, _) = line.library.photo().await;
+        let mut imported = Vec::new();
+        for _ in 0..8 {
+            imported.push(line.import().await);
+        }
+
+        // The schedule adds a check every hour, also while others still wait.
+        let mut ran = Vec::new();
+        for half_hour in 0..60 {
+            if half_hour % 2 == 0 && half_hour < 30 {
+                line.enqueue_check().await;
+            }
+            ran.extend(line.next().await);
+            line.half_an_hour_passes().await;
+            for asset in &imported {
+                assert_eq!(line.library.row(*asset).await.1, 0, "{ran:?}");
+            }
+        }
+
+        assert_eq!(line.next().await, None);
+        for asset in imported.into_iter().chain([given_up]) {
+            let of_photo = ran.iter().filter(|(_, of)| *of == Some(asset));
+            let kinds: Vec<_> = of_photo.map(|(kind, _)| kind.as_str()).collect();
+            assert_eq!(kinds, ["photos.extract", "photos.derive"], "{ran:?}");
+        }
     }
 
     #[tokio::test]

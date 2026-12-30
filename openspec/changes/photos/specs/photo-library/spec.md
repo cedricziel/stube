@@ -160,7 +160,7 @@ After Photos was off for a household, it SHALL take over the deletions and the t
 
 ### Requirement: A photo is not left waiting
 
-A photo that stays `pending` after its jobs gave up SHALL be queued again within about two hours once its file can be read, at most three times for one content version. A check while storage is away SHALL use up no try. A photo whose file was read and cannot be decoded SHALL NOT be queued again.
+A photo that stays `pending` after its jobs gave up SHALL be queued again once its file can be read, within about two hours after the photo jobs that already wait have run, and at most three times for one content version. A photo whose job still waits or runs SHALL NOT be queued again. A check while storage is away SHALL use up no try. A photo whose file was read and cannot be decoded SHALL NOT be queued again.
 
 #### Scenario: Storage was away for hours
 
@@ -171,6 +171,11 @@ A photo that stays `pending` after its jobs gave up SHALL be queued again within
 
 - **WHEN** the details of a photo were read and the job for its pictures gave up without storage
 - **THEN** the pictures appear after storage is back
+
+#### Scenario: A large import
+
+- **WHEN** the jobs of many new photos wait in line for hours
+- **THEN** each photo is read once and uses up no try, and a photo that was given up before gets its turn after them
 
 #### Scenario: One lost file
 

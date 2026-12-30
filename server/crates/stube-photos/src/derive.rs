@@ -196,11 +196,11 @@ pub(crate) async fn derive(
             Option<i32>,
         ),
     >(
-        "SELECT file_id, size, media_type, kind, content_version, file_etag, width, height, \
-         duration_ms \
-         FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
+        "UPDATE m_photos.assets SET tried_at = now() WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state IN ('pending', 'failed') AND trashed_at IS NULL \
-         AND origin = $4",
+         AND origin = $4 \
+         RETURNING file_id, size, media_type, kind, content_version, file_etag, width, height, \
+         duration_ms",
     )
     .bind(tx.household())
     .bind(payload.asset)
