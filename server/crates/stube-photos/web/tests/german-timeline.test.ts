@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from "@testing-library/svelte";
+import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
 import { beforeAll, describe, expect, it } from "vitest";
 import { bulkSummary, bulkFailure } from "../src/bulk.ts";
 import { comingText } from "../src/download.ts";
@@ -20,6 +20,8 @@ describe("The timeline in German", () => {
     expect(await within(grid).findByRole("option", { name: /^Foto vom 12\. Juli 2026 um 10:00/ })).toBeTruthy();
     expect(screen.getByRole("main", { name: "Fotos" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Mediathek" })).toBeTruthy();
+    const places = within(screen.getByRole("navigation", { name: "Bereiche in Fotos" }));
+    expect(places.getByRole("button", { name: "Mediathek" }).getAttribute("aria-current")).toBe("page");
     for (const name of ["Alle", "Videos"]) expect(screen.getByRole("radio", { name })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Zu den Fotos springen" })).toBeTruthy();
   });
@@ -46,6 +48,17 @@ describe("The timeline in German", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Die Mediathek konnte nicht geladen werden");
   });
 
+  it("keeps_the_noun_in_the_name_of_a_tile_without_a_preview", async () => {
+    open("/", { texts: de });
+    const tile = await screen.findByRole("option", { name: /^Foto vom/ });
+
+    await fireEvent.error(within(tile).getByRole("img"));
+
+    await waitFor(() => {
+      expect(tile.getAttribute("aria-label")).toMatch(/, keine Vorschau$/);
+    });
+  });
+
   it("says_what_was_done_and_what_is_coming", () => {
     expect(bulkSummary("favourite", true, 2, 0, de)).toBe("2 Fotos als Favorit markiert");
     expect(bulkSummary("archived", false, 1, 1, de)).toBe(
@@ -55,7 +68,12 @@ describe("The timeline in German", () => {
     expect(menuLabel(0, de)).toBe("Aktionen für das Foto");
     expect(menuLabel(3, de)).toBe("Aktionen für 3 Fotos");
     expect(comingText(3, 1_800_000, "de", de)).toBe("3 Objekte, etwa 1,8 MB");
-    expect(de.download.starting("1 Objekt")).toBe("1 Objekt wird heruntergeladen.");
+    expect(de.download.starting(comingText(1, 1_800_000, "de", de))).toBe(
+      "Wird heruntergeladen: 1 Objekt, etwa 1,8 MB.",
+    );
+    expect(de.download.starting(comingText(2, 5_000_000, "de", de))).toBe(
+      "Wird heruntergeladen: 2 Objekte, etwa 5 MB.",
+    );
     expect(deFormal.download.notStarted).not.toBe(de.download.notStarted);
     const filed = { kind: "video", file_date: "2026-07-12T10:00:00", taken_local: "" } as TimelineAsset;
     expect(assetLabel(filed, "de", de)).toBe("Video, Datei vom 12. Juli 2026 um 10:00");

@@ -94,6 +94,8 @@ export const en = {
     fileFrom: (video: boolean, time: string): string => `${video ? "Video" : "Photo"}, file from ${time}`,
     favourite: "favourite",
     previewUnavailable: "Preview unavailable",
+    /** The same within the name of a tile, after other words. */
+    previewUnavailableNamed: "preview unavailable",
     previewPending: "preview not ready yet",
     fresh: "New",
     mark: "New",

@@ -148,7 +148,7 @@
     length,
     asset.favourite && texts.asset.favourite,
     unavailable
-      ? texts.asset.previewUnavailable.toLowerCase()
+      ? texts.asset.previewUnavailableNamed
       : waiting === "pending" && texts.asset.previewPending,
     fresh && texts.asset.fresh,
   ]

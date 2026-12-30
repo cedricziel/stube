@@ -1716,7 +1716,11 @@
         ? albumRoute.kind === "detail"
           ? albumRoute.id
           : "albums"
-        : placeTitle.toLowerCase()}
+        : favourites
+          ? "favourites"
+          : archive
+            ? "archive"
+            : "timeline"}
       albums={albumsAllowed}
       {changes}
       onview={showView}

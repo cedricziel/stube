@@ -82,7 +82,7 @@ export const de: PhotosTexts = {
   download: {
     label: "Herunterladen",
     nothing: "Es gibt nichts herunterzuladen.",
-    starting: (coming) => `${coming} wird heruntergeladen.`,
+    starting: (coming) => `Wird heruntergeladen: ${coming}.`,
     notStarted: "Nicht gestartet? Versuche es noch einmal",
     tryAgain: "Noch einmal versuchen",
     gone: "Das ist nicht mehr verfügbar.",
@@ -96,6 +96,7 @@ export const de: PhotosTexts = {
     fileFrom: (video, time) => `${video ? "Video" : "Foto"}, Datei vom ${time}`,
     favourite: "Favorit",
     previewUnavailable: "Keine Vorschau",
+    previewUnavailableNamed: "keine Vorschau",
     previewPending: "Vorschau noch nicht fertig",
     fresh: "neu",
     mark: "Neu",
