@@ -729,7 +729,7 @@
       }}>Shared links</Button
     >
   </div>
-  {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {#if phones && phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
 
   {#if listing === "links"}
     <Lazy load={() => import("./SharedLinks.svelte")}>
@@ -802,7 +802,7 @@
       >
     </div>
   {/if}
-  {#if phones && !phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {#if phones && !phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
   {/if}
 </section>
 {/if}

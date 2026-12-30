@@ -66,7 +66,9 @@ describe("The maker's shared links", () => {
     const shown = await list();
     await fireEvent.error(within(shown).getByRole("img", { name: "IMG 1" }));
 
-    expect(within(shown).getByRole("img", { name: "IMG 1" }).tagName).toBe("SPAN");
+    const empty = within(shown).getByRole("img", { name: "IMG 1" });
+    expect(empty.tagName).toBe("SPAN");
+    expect(empty.querySelector("use")?.getAttribute("href")).toContain("#icon-photos");
     expect(within(shown).getByRole("button", { name: "End link to IMG 1" })).not.toBeNull();
   });
 
