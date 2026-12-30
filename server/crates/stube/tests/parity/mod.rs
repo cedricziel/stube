@@ -781,6 +781,7 @@ impl Fixture {
                     "tables_list_members".to_owned(),
                     "tables_share".to_owned(),
                     "tables_revoke".to_owned(),
+                    "tables_read".to_owned(),
                     "tasks_list_lists".to_owned(),
                     "tasks_create_list".to_owned(),
                     "tasks_rename_list".to_owned(),

@@ -10335,6 +10335,16 @@ class TablePatch {
   };
 }
 
+class TableResourceLink {
+  const TableResourceLink({required this.uri});
+
+  factory TableResourceLink.fromJson(Map<String, dynamic> json) =>
+      TableResourceLink(uri: json['uri'] as String);
+
+  final String uri;
+  Map<String, dynamic> toJson() => {'uri': uri};
+}
+
 enum TableRole {
   owner('owner'),
   editor('editor'),
