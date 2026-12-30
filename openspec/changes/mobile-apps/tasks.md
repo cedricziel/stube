@@ -679,3 +679,7 @@ Requires: photos-album-leave-household group 1
 - [x] 63.4 Keep the Library's title and the backup's words whole on a narrow phone at large text, and wrap the filter chips. Failing tests `the Library header` in `clients/apps/photos/test/large_text_test.dart` and `large_text_wraps_every_pill_into_view` in `clients/packages/stube_photos/test/photos_choice_pills_test.dart`.
 - [x] 63.5 Give the photo date its own line below the viewer's bar at large text. Failing test `the_date_is_no_smaller_than_the_position_at_large_text` in `clients/apps/photos/test/photos_library_still_navigation_chrome_test.dart`.
 - [x] 63.6 Show albums in one column at large text, keep the sort order's name inside the line and give the motion photo's title its own line. Failing tests `albums_are_one_column_on_a_phone_with_large_text` in `clients/apps/photos/test/albums_list_screen_test.dart` and `the motion player` in `clients/apps/photos/test/large_text_test.dart`.
+
+## 64. Photos app: a locked account at app start (scope `app-photos`)
+
+- [x] 64.1 Keep the loading screen and ask again for up to 30 seconds when another task holds the account's lock as the app starts. Failing tests in the group `a locked account at app start` in `clients/apps/photos/test/app_root_restore_test.dart`.
