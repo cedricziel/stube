@@ -230,48 +230,62 @@ private struct SheetForm: View {
 private struct PictureStrip: View {
   let pictures: [URL?]
   private let shown = 5
+  /// The decoded squares, by place.
+  @State private var images: [Int: UIImage] = [:]
 
   var body: some View {
     HStack(spacing: 4) {
-      ForEach(Array(pictures.prefix(shown).enumerated()), id: \.offset) { _, url in
-        Picture(url: url)
+      ForEach(Array(pictures.prefix(shown).enumerated()), id: \.offset) { place, url in
+        square(images[place], video: url == nil)
       }
       if pictures.count > shown {
         Text("+\(pictures.count - shown)").font(.footnote).foregroundStyle(.secondary)
       }
     }
     .accessibilityHidden(true)
+    .task(id: pictures) {
+      images = [:]
+      // One after another: an extension has little memory, and passing its limit loses the share.
+      for (place, url) in pictures.prefix(shown).enumerated() {
+        if Task.isCancelled { return }
+        if let url, let image = await ShareThumbnail.load(url) { images[place] = image }
+      }
+    }
   }
-}
 
-private struct Picture: View {
-  let url: URL?
-  @State private var image: UIImage?
-
-  var body: some View {
+  private func square(_ image: UIImage?, video: Bool) -> some View {
     ZStack {
       Color(.tertiarySystemFill)
       if let image {
         Image(uiImage: image).resizable().scaledToFill()
       } else {
-        Image(systemName: url == nil ? "video" : "photo").foregroundStyle(.secondary)
+        Image(systemName: video ? "video" : "photo").foregroundStyle(.secondary)
       }
     }
     .frame(width: 44, height: 44)
     .clipped()
-    .task(id: url) { image = await Self.thumbnail(url) }
   }
+}
 
-  /// A small decode: an extension has little memory to spend on whole photos.
-  private static func thumbnail(_ url: URL?) async -> UIImage? {
-    guard let url else { return nil }
-    return await Task.detached {
+/// A small picture of a staged file, decoded off the main thread.
+enum ShareThumbnail {
+  /// A larger file keeps its placeholder.
+  static let largest = 50 * 1024 * 1024
+
+  /// The picture, or nil where the file is too large, gone or not a picture.
+  static func load(_ url: URL, largest: Int = ShareThumbnail.largest) async -> UIImage? {
+    return await Task.detached(priority: .utility) { () -> UIImage? in
+      guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= largest
+      else { return nil }
+      let kept = [kCGImageSourceShouldCache: false] as CFDictionary
       let options: [CFString: Any] = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        // The picture's own small copy where it has one: the whole photo is decoded only without.
+        kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceThumbnailMaxPixelSize: 132,
+        kCGImageSourceShouldCache: false,
       ]
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, kept),
         let small = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
       else { return nil }
       return UIImage(cgImage: small)

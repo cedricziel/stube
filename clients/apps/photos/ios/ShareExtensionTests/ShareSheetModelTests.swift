@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// A provider that holds its file back until the test lets it go, so a test can act while the copy
@@ -160,6 +161,26 @@ final class ShareSheetModelTests: XCTestCase {
     XCTAssertTrue(m.summaryText.hasPrefix("1 photo and 1 video, "))
     XCTAssertEqual(m.totalBytes, 2048)
     XCTAssertEqual(m.pictures.map { $0 != nil }, [true, false])
+  }
+
+  func test_the_strip_decodes_a_real_picture_and_gives_up_on_anything_else() async throws {
+    let drawn = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 30)).image { context in
+      UIColor.red.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 40, height: 30))
+    }
+    let real = group.appendingPathComponent("real.jpg")
+    try XCTUnwrap(drawn.jpegData(compressionQuality: 0.8)).write(to: real)
+    let broken = group.appendingPathComponent("broken.jpg")
+    try Data(repeating: 0x5A, count: 1024).write(to: broken)
+
+    let picture = await ShareThumbnail.load(real)
+    XCTAssertNotNil(picture)
+    let none = await ShareThumbnail.load(broken)
+    XCTAssertNil(none)
+    let gone = await ShareThumbnail.load(group.appendingPathComponent("gone.jpg"))
+    XCTAssertNil(gone)
+    let tooLarge = await ShareThumbnail.load(real, largest: 10)
+    XCTAssertNil(tooLarge)
   }
 
   func test_one_account_needs_no_choice_and_add_confirms() async throws {
@@ -343,7 +364,7 @@ final class ShareSheetModelTests: XCTestCase {
     XCTAssertEqual(m.screen, .sheet)
     XCTAssertTrue(m.copyDone)
     XCTAssertFalse(m.canAdd)
-    XCTAssertEqual(m.notes, ["Not enough space on this phone for 1 item: big.jpeg"])
+    XCTAssertEqual(m.notes, ["Not enough space on this iPhone for 1 item: big.jpeg"])
   }
 
   func test_an_unreadable_item_is_named_and_the_rest_goes_on() async throws {
