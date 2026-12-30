@@ -7,12 +7,14 @@ import 'package:stube_photos/stube_photos.dart';
 
 import 'mac_photos_panel.dart';
 import 'native_module_mount.dart';
+import 'tables.dart';
 import 'tasks.dart';
 
 /// The modules compiled into the General app, by module id (mobile-apps design D9).
 const hubNativeModules = <String, NativeModuleFactory>{
   'photos': _photos,
   'tasks': _tasks,
+  'tables': _tables,
 };
 
 /// Binds availability checks to the same stored servers Hub signed in with.
@@ -21,6 +23,7 @@ Map<String, NativeModuleFactory> hubModulesFor(
   SaveDialog? saveDialog,
 }) => {
   ...hubNativeModules,
+  'tables': _tables,
   'photos':
       ({
         required session,
@@ -66,3 +69,10 @@ NativeModule _tasks({
   SourceFileOpener? openSourceFile,
   VoidCallback? onSignInAgain,
 }) => const TasksModule();
+
+NativeModule _tables({
+  required AccountSession session,
+  required http.Client httpClient,
+  SourceFileOpener? openSourceFile,
+  VoidCallback? onSignInAgain,
+}) => const TablesModule();
