@@ -10,10 +10,28 @@ struct Shopping {
       let checked: Bool
       let revision: Int
     }
+    struct Chore: Codable, Identifiable {
+      let id, title, dueOn: String
+
+      var dueDate: String {
+        let format = Date.ISO8601FormatStyle().year().month().day()
+        guard let date = try? format.parse(dueOn) else { return dueOn }
+        var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.timeZone = format.timeZone
+        return date.formatted(style)
+      }
+
+      enum CodingKeys: String, CodingKey {
+        case id, title
+        case dueOn = "due_on"
+      }
+    }
     let context, household: String
     var lists: [ListInfo]
     let selected: String?
     let items: [Item]
+    var chores: [Chore]?
+    var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
     var name: String? { lists.first { $0.id == selected }?.name }
   }
 
@@ -26,22 +44,29 @@ struct Shopping {
   }
 
   private var context, selection: String?
-  private var pending: UUID?
+  private var pending: (id: UUID, suspended: Bool)?
   private(set) var page: Page?
   private(set) var updated: Date?
   private(set) var message: String?
+  var showsEmpty: Bool { message == nil && page?.isEmpty == true }
   var loading: Bool { pending != nil }
   var deadline: Date? { updated?.addingTimeInterval(300) }
 
+  func isPending(_ request: Request) -> Bool { pending?.id == request.id }
+
   mutating func begin(list: String? = nil) -> Request {
     let request = Request(context: context, list: list ?? selection)
-    pending = request.id
+    pending = (request.id, false)
     return request
   }
 
   mutating func clear(_ reason: String? = nil) {
     self = Shopping()
     message = reason
+  }
+
+  mutating func suspend() {
+    pending?.suspended = true
   }
 
   mutating func close() {
@@ -54,6 +79,7 @@ struct Shopping {
   mutating func disconnect(at now: Date) {
     pending = nil
     message = "Offline"
+    page?.chores = nil
     page?.lists.removeAll { $0.id != selection }
     if selection == nil || now >= (deadline ?? .distantPast) {
       page = nil
@@ -67,23 +93,27 @@ struct Shopping {
     updated = nil
   }
 
-  mutating func receive(_ result: [String: Any], for request: Request, at now: Date) {
-    guard pending == request.id else { return }
+  @discardableResult
+  mutating func receive(_ result: [String: Any], for request: Request, at now: Date) -> Bool {
+    guard let pendingRequest = pending, pendingRequest.id == request.id else { return false }
     pending = nil
     switch result["status"] as? String {
     case "offline": disconnect(at: now)
     case "signedOut": clear("Sign in to Hub on iPhone.")
-    case "reset": clear("Hub access changed. Refresh to reconnect.")
+    case "reset":
+      clear("Hub access changed. Refresh to reconnect.")
+      return request.context != nil
     case "ok":
+      guard !pendingRequest.suspended else { return false }
       guard let data = try? JSONSerialization.data(withJSONObject: result),
         let incoming = try? JSONDecoder().decode(Page.self, from: data),
         !incoming.context.isEmpty,
         context == nil || context == incoming.context,
         request.list == nil || request.list == incoming.selected,
-        incoming.name != nil || (incoming.selected == nil && incoming.items.isEmpty)
+        incoming.name != nil || (incoming.selected == nil && incoming.isEmpty)
       else {
         clear("List unavailable.")
-        return
+        return false
       }
       context = incoming.context
       selection = incoming.selected
@@ -95,6 +125,7 @@ struct Shopping {
       selection = nil
       message = "List unavailable."
     }
+    return false
   }
 }
 

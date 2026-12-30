@@ -96,7 +96,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.byTooltip('Account'));
+    await tester.tap(find.byTooltip(RegExp(r'^(Account|Konto)$')));
     await tester.pumpAndSettle();
   }
 

@@ -1,5 +1,6 @@
 import Foundation
 import StubeAPI
+import os
 
 enum MediaError: Error { case invalid, denied, unavailable }
 
@@ -50,19 +51,28 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
+func privateSession(_ config: URLSessionConfiguration) -> URLSession {
+    config.urlCache = nil
+    config.httpCookieStorage = nil
+    config.urlCredentialStorage = nil
+    return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+}
+
 final class Media: Sendable {
-    private let client: StubeClient
+    private let active: OSAllocatedUnfairLock<StubeClient>
+    private var client: StubeClient { active.withLock { $0 } }
     private let session: URLSession
 
+    func replace(server: String, token: String) throws {
+        let next = try StubeClient(origin: server, token: token, session: session)
+        active.withLock { $0 = next }
+    }
+
     init(server: String, token: String, config: URLSessionConfiguration = .ephemeral) throws {
-        guard token.hasPrefix("stube_pat_"), !token.contains(where: { $0.isWhitespace || $0.isNewline })
-        else { throw MediaError.invalid }
-        config.urlCache = nil
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        let session = privateSession(config)
         do {
-            client = try StubeClient(origin: server, token: token, session: session)
+            active = OSAllocatedUnfairLock(
+                initialState: try StubeClient(origin: server, token: token, session: session))
         } catch {
             session.invalidateAndCancel()
             throw MediaError.invalid

@@ -246,7 +246,7 @@ void main() {
         .isNotEmpty) {
       return;
     }
-    await tester.tap(find.byTooltip('Account'));
+    await tester.tap(find.byTooltip(RegExp(r'^(Account|Konto)$')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
   }
@@ -255,7 +255,7 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          find.byTooltip('Account').evaluate().isNotEmpty ||
+          find.byTooltip(RegExp(r'^(Account|Konto)$')).evaluate().isNotEmpty ||
           find
               .byKey(const ValueKey<String>('photos-settings'))
               .evaluate()
