@@ -5,7 +5,7 @@ estimates without generated files. Each group runs its focused checks and the `v
 and passes every applicable required CI check. A group that changes the API runs
 `make api-client`.
 
-The five are one stack. Groups 3 to 5 are merged together: before group 5 the screens would
+The six are one stack. Groups 3 to 6 are merged together: before group 6 the screens would
 offer to open a birthday as an event.
 
 ## 1. Let a module offer dates to another
@@ -39,12 +39,19 @@ About 220 lines. A person who does not want birthdays switches them off for all 
 
 - [x] 4.1 Start with `display_parity_for_birthdays`, `retried_colour_answers_once`, `somebody_elses_entry_is_not_found` and `new_calendar_takes_another_colour_than_birthdays`. Let `display` take the entry.
 
-## 5. See them on web and in Hub
+## 5. Let Hub open a contact from another app
+
+About 300 lines. Unblocks group 6. Hub refuses the step from a birthday to its contact today.
+
+- [x] 5.1 Start with `a_birthday_opens_the_contact_and_back_leads_to_the_calendar`, `a_page_opens_nothing_but_a_contact`, `a_page_that_is_not_shown_opens_nothing` and `a_page_opens_no_contact_without_the_app` in the tests of Hub. Let Hub open a contact from the page of another app.
+- [x] 5.2 Start with `an_id_that_opens_nothing_says_nothing` in the tests of Contacts and `a_page_is_not_told_whether_the_contact_exists` in the tests of Hub, for a contact that this person may not see, one of another household, a deleted one and an ID that names nothing.
+
+## 6. See them on web and in Hub
 
 About 460 lines and pictures. A person opens the calendar and sees the birthdays of their contacts.
 
-- [ ] 5.1 Start with "shows a birthday with and without an age", "says Birthday in words" and "hides birthdays" in the tests of the calendar page, in month, week, day and day list, at 360 pixels and with an axe check. Add the group "From Contacts", and keep its four phrases in one file, chosen by the field `birthdays`.
-- [ ] 5.2 Start with "opens the contact of a birthday", "offers no change of a birthday" and the Hub test "goes from a birthday to the contact and back". Open the contact.
-- [ ] 5.2a Start with "never offers Birthdays to write into", which opens the form for a new event, the menu of an empty day, moving and importing, once with another calendar and once with Birthdays alone, and "offers only the colour for Birthdays", without export and lock.
-- [ ] 5.3 Describe birthdays in `docs/calendar/README.md` and `docs/household-contacts.md`, with one picture and its command: whose birthdays a person sees, that the contact is the place to change them, and that phones show them from the contacts.
-- [ ] 5.4 Add a step to the device checklist in #1829, and run the `verify` skill and applicable CI.
+- [ ] 6.1 Start with "shows a birthday with and without an age", "says Birthday in words" and "hides birthdays" in the tests of the calendar page, in month, week, day and day list, at 360 pixels and with an axe check. Add the group "From Contacts", and keep its four phrases in one file, chosen by the field `birthdays`.
+- [ ] 6.2 Start with "opens the contact of a birthday", "offers no change of a birthday" and the Hub test "goes from a birthday to the contact and back". Open the contact.
+- [ ] 6.3 Start with "never offers Birthdays to write into", which opens the form for a new event, the menu of an empty day, moving and importing, once with another calendar and once with Birthdays alone, and "offers only the colour for Birthdays", without export and lock.
+- [ ] 6.4 Describe birthdays in `docs/calendar/README.md` and `docs/household-contacts.md`, with one picture and its command: whose birthdays a person sees, that the contact is the place to change them, and that phones show them from the contacts.
+- [ ] 6.5 Add a step to the device checklist in #1829, and run the `verify` skill and applicable CI.
