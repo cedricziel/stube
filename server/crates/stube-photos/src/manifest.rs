@@ -29,7 +29,7 @@ pub fn manifest() -> Manifest {
             Capability::Notify,
         ])
         .default_enabled(true)
-        .secret_keys(&[])
+        .secret_keys(&["ml_token"])
 }
 
 #[cfg(test)]
@@ -51,7 +51,7 @@ mod tests {
         assert!(manifest.default_enabled);
         assert_eq!(manifest.requires, [""; 0]);
         assert_eq!(manifest.protocols, [""; 0]);
-        assert_eq!(manifest.secret_keys, [""; 0]);
+        assert_eq!(manifest.secret_keys, ["ml_token"]);
         // Every original is read through the content service, never by referencing the
         // file's blob (design D2).
         assert_eq!(manifest.content_reads, CONTENT_READS);
