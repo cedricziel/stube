@@ -97,7 +97,7 @@ export const de: Texts = {
     bookLeft: (name) => `${name} verlassen`,
   },
   notices: {
-    denied: "Das kannst du nicht mehr. Deshalb wurde nichts geändert.",
+    denied: "Das darfst du nicht mehr. Deshalb wurde nichts geändert.",
     gone: "Diesen Kontakt gibt es im Adressbuch nicht mehr.",
     goneOnMove: "Diesen Kontakt oder sein neues Adressbuch gibt es nicht mehr.",
     bookGone: "Dieses Adressbuch gibt es nicht mehr.",
@@ -172,7 +172,7 @@ export const de: Texts = {
       anniversary: "Jahrestag",
       date: "Datum",
       "related person": "Nahestehende Person",
-      role: "Aufgabe",
+      role: "Funktion",
       department: "Abteilung",
       birthday: "Geburtstag",
       company: "Firma",
@@ -240,7 +240,7 @@ export const de: Texts = {
     month: "Monat",
     year: "Jahr",
     noMonth: "Keiner",
-    optional: "Freiwillig",
+    optional: "Optional",
     noName:
       "Gib einen Namen, eine Firma, eine Nummer oder eine E-Mail-Adresse ein.",
     noDay:
@@ -362,7 +362,11 @@ export const de: Texts = {
     unknown:
       "Der Server hat nicht geantwortet. Deshalb ist nicht klar, ob das Adressbuch wiederhergestellt wurde. Versuche es noch einmal: Das passiert nur einmal.",
   },
-  share: { kind: "Adressbuch", one: "Kontakt", many: "Kontakte" },
+  share: {
+    about:
+      "„Ansehen“ heißt, die Kontakte zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Nur du kannst das Adressbuch teilen, umbenennen oder löschen.",
+    words: { kind: "Adressbuch", one: "Kontakt", many: "Kontakte" },
+  },
   file: {
     saved: (name) => `${name} gespeichert`,
     named: (name) => `Kontakte ${name}`,

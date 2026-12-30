@@ -361,8 +361,12 @@ export const en = {
     unknown:
       "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
   },
-  /** What the shared dialog calls an address book and what is in it. */
-  share: { kind: "address book", one: "contact", many: "contacts" },
+  share: {
+    about:
+      "“Can see” is for looking at the contacts. “Can change” is also for adding, changing and deleting them. Only you can share, rename or delete the address book.",
+    /** What the shared dialog calls an address book and what is in it. */
+    words: { kind: "address book", one: "contact", many: "contacts" },
+  },
   /** Saving an address book as a file. */
   file: {
     saved: (name: string) => `${name} saved`,

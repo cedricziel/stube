@@ -1025,7 +1025,8 @@
     <ShareDialog
       {ctx}
       object={id}
-      collection={{ name, ...t.share }}
+      collection={{ name, ...t.share.words }}
+      description={t.share.about}
       count={async () =>
         (await books(ctx)).find((one) => one.id === id)?.contacts}
       done={() => (sharing = undefined)}

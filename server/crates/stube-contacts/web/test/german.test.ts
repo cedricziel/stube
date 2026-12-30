@@ -240,7 +240,7 @@ const spoken = (texts: Texts) => [
   texts.audience.people([], 2),
 ];
 
-test("names the people of an address book and asks before it goes", async () => {
+test("names the people of an address book, shares it and asks before it goes", async () => {
   const fake = household();
   fake.books.push({
     id: added,
@@ -253,6 +253,13 @@ test("names the people of an address book and asks before it goes", async () => 
   await open(fake);
   await press("Alle 3 Adressbücher");
   expect(await screen.findByText("Du und 1 weitere Person")).toBeTruthy();
+  await press("Mehr zu Verein");
+  await userEvent.click(
+    screen.getByRole("menuitem", { name: "Adressbuch teilen" }),
+  );
+  expect(await screen.findByText(de.share.about)).toBeTruthy();
+  await press("Fertig");
+  await press("Alle 3 Adressbücher");
   await press("Mehr zu Verein");
   await userEvent.click(screen.getByRole("menuitem", { name: "Löschen" }));
   expect(
@@ -292,6 +299,7 @@ test("translates every text", () => {
     "Pager",
     "Name",
     "Name",
+    "Optional",
     "Name",
   ]);
 });

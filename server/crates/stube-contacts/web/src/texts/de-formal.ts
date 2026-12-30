@@ -35,7 +35,7 @@ export const deFormal: Texts = {
   },
   notices: {
     ...de.notices,
-    denied: "Das können Sie nicht mehr. Deshalb wurde nichts geändert.",
+    denied: "Das dürfen Sie nicht mehr. Deshalb wurde nichts geändert.",
     changed: (moving, here) =>
       de.notices
         .changed(moving, here)
@@ -133,6 +133,11 @@ export const deFormal: Texts = {
     none: "Sie haben keine gelöschten Adressbücher.",
     signedOut: `Sie sind abgemeldet. ${signIn}`,
     unknown: again(de.deleted.unknown),
+  },
+  share: {
+    ...de.share,
+    about:
+      "„Ansehen“ heißt, die Kontakte zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Nur Sie können das Adressbuch teilen, umbenennen oder löschen.",
   },
   file: {
     ...de.file,
