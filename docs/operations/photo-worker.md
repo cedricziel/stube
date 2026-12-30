@@ -165,7 +165,24 @@ volumes:
 
 ## Without an internet connection
 
-Only the first start needs the internet. For a server without it, start the worker once on another computer, copy the content of its volume `models` to the volume of the same name on your server, and then start the worker there. It checks the files and downloads nothing.
+Only the first start needs the internet. For a server without it, start the worker once on another computer and copy its models. The names below are those of the Compose files of this repository. With a file of your own, use the name that `docker volume ls` shows for `models`.
+
+1. On the other computer, pack the models into a file of about 680 MB:
+
+   ```sh
+   docker run --rm --entrypoint tar -v stube_models:/models:ro \
+     ghcr.io/cedricziel/stube-ml:edge -C /models -cf - . > models.tar
+   ```
+
+2. Bring `models.tar` and the worker's image to your server.
+3. On your server, unpack the models before you start the worker:
+
+   ```sh
+   docker run --rm -i --entrypoint tar -v stube_models:/models \
+     ghcr.io/cedricziel/stube-ml:edge -C /models -xf - < models.tar
+   ```
+
+4. Start the worker as above. It checks the files and downloads nothing.
 
 ## The first reading
 
