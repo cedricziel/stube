@@ -293,6 +293,8 @@ pub(crate) fn module_ctx(
             .iter()
             .any(|capability| capability.name() == name)
     };
+    let both =
+        declares(Capability::Records.name()) && declares(Capability::RecordComparisons.name());
     let records = stube_db::records::RecordStore::new(
         services.db.clone(),
         manifest.id,
@@ -301,12 +303,13 @@ pub(crate) fn module_ctx(
         Arc::new(ModuleEvents::records()),
         Arc::clone(&services.cursors),
     )?;
-    let records =
-        if declares(Capability::Records.name()) && declares(Capability::RecordComparisons.name()) {
-            records.with_comparisons()
-        } else {
-            records
-        };
+    let records = if both {
+        records.with_comparisons()
+    } else {
+        records
+    };
+    let records = Arc::new(records);
+    let records_service: Arc<dyn stube_sdk::records::Records> = records.clone();
     let mut builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -336,7 +339,7 @@ pub(crate) fn module_ctx(
     .notify(notify)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
-    .service::<dyn stube_sdk::records::Records>(Capability::Records, Arc::new(records))
+    .service::<dyn stube_sdk::records::Records>(Capability::Records, records_service)
     // Kept only when the manifest declares `blobs`.
     .content(services.content.bind(manifest.id))
     // Registered only when the manifest declares `authz`; bound to this module, so a
@@ -371,8 +374,6 @@ pub(crate) fn module_ctx(
     .service::<dyn stube_sdk::Dates>(Capability::Dates, Arc::new(services.dates.clone()))
     // The catalog's own service; `mcp` names no trait the context hands out.
     .service::<()>(Capability::Mcp, Arc::new(()))
-    // Record comparisons are host-owned; `record-comparisons` names no ctx accessor.
-    .service::<()>(Capability::RecordComparisons, Arc::new(()))
     // Actions are dispatched through contributions; `actions` names no ctx accessor.
     .service::<()>(Capability::Actions, Arc::new(()))
     // Registered only when the manifest declares `events`.
@@ -392,6 +393,13 @@ pub(crate) fn module_ctx(
             Arc::clone(&services.kind_registry),
         )),
     );
+    if both {
+        // Record comparisons are host-owned; `record-comparisons` names no ctx accessor.
+        builder = builder
+            .service::<stube_db::records::RecordStore>(Capability::RecordComparisons, records);
+    } else {
+        builder = builder.service::<()>(Capability::RecordComparisons, Arc::new(()));
+    }
     if let Some(scratch) = services.scratch.for_module(manifest.id) {
         builder = builder.service::<dyn Scratch>(Capability::Scratch, scratch);
     }
