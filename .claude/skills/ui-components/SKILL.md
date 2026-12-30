@@ -88,6 +88,8 @@ Use `PhotosLibraryStillPreview` for every photo opened full screen, from the Lib
 
 Use `PhotosChoicePills` from `stube_photos` for the choice of what a Photos tab shows (the Library's filters, My albums or Shared with me). It scrolls sideways and brings the chosen pill fully into view without moving the page.
 
+The public link of one photo is `PhotosLinkSheet` in `stube_photos`, opened by `PhotosLibraryStillPreview` for a member who may share the photo. `PhotosSheetOver` takes `held` for a sheet that a tap beside must not close, such as one showing an address for the only time.
+
 Use `ZoomableStill` inside `stube_photos` for loaded search previews. Key it to the image and keep loading and access checks with the caller.
 
 Apple Hub enables `OwnerAlbumsSection.reviewSuggestions` only on its native Albums route. Keep review bound to the current session, household and mount. On confirmation, reread the suggested ID and expiry and reauthorize the album. Saving remains a separate action in the opened album.

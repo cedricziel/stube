@@ -241,6 +241,8 @@ class LibraryCaptureFixture {
         'taken_local': '2026-07-05T12:00:00',
       });
     }
+    // The pictures are of a viewer without the link action.
+    if (path == '/api/v1/authz/check') return _json({'allowed': false});
     if (path.contains('/thumbnail/')) {
       return http.Response.bytes(_thumbnail(path), 200);
     }

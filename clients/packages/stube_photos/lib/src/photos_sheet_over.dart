@@ -6,7 +6,15 @@ import 'package:material_ui/material_ui.dart';
 /// beside it or a system Back only asks the sheet's own `PopScope`.
 class PhotosSheetOver extends StatefulWidget {
   /// Creates the sheet over [child].
-  const PhotosSheetOver({required this.sheet, required this.child, super.key});
+  const PhotosSheetOver({
+    required this.sheet,
+    required this.child,
+    this.held = false,
+    super.key,
+  });
+
+  /// Whether a tap beside the sheet does nothing. A system Back still reaches its `PopScope`.
+  final bool held;
 
   /// What the sheet shows, or null for no sheet.
   final Widget? sheet;
@@ -19,7 +27,7 @@ class PhotosSheetOver extends StatefulWidget {
 }
 
 class _PhotosSheetOverState extends State<PhotosSheetOver> {
-  ModalBottomSheetRoute<void>? _route;
+  _SheetRoute? _route;
 
   /// What [_route] shows. Each has its own, so one on its way out keeps what it showed.
   late ValueNotifier<Widget> _shown;
@@ -46,13 +54,14 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
       return;
     }
     if (_route != null) {
+      _route!.held = widget.held;
       _shown.value = sheet;
       return;
     }
     final shown = _shown = ValueNotifier(sheet);
     final navigator = Navigator.of(context, rootNavigator: true);
     final strings = MaterialLocalizations.of(context);
-    final route = ModalBottomSheetRoute<void>(
+    final route = _SheetRoute(
       capturedThemes: InheritedTheme.capture(
         from: context,
         to: navigator.context,
@@ -69,6 +78,7 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
         builder: (_, sheet, _) => sheet,
       ),
     );
+    route.held = widget.held;
     _route = route;
     navigator.push(route).whenComplete(() {
       if (identical(_route, route)) _route = null;
@@ -95,4 +105,28 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+class _SheetRoute extends ModalBottomSheetRoute<void> {
+  _SheetRoute({
+    required super.builder,
+    required super.isScrollControlled,
+    super.capturedThemes,
+    super.barrierLabel,
+    super.barrierOnTapHint,
+    super.modalBarrierColor,
+    super.useSafeArea,
+    super.enableDrag,
+  });
+
+  var _held = false;
+
+  set held(bool value) {
+    if (value == _held) return;
+    _held = value;
+    if (isActive) changedInternalState();
+  }
+
+  @override
+  bool get barrierDismissible => !_held && super.barrierDismissible;
 }
