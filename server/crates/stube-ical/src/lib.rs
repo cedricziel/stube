@@ -21,6 +21,7 @@ mod found;
 mod guard;
 mod join;
 mod span;
+mod tasks;
 mod values;
 mod zone_text;
 mod zones;
@@ -40,6 +41,7 @@ pub use jiff::{
 };
 pub use join::JoinedFile;
 pub use span::Span;
+pub use tasks::{Task, TaskChange, TaskRepeat, change_task, create_task};
 
 #[cfg(test)]
 mod alarm_tests;
@@ -57,6 +59,8 @@ mod found_tests;
 mod join_tests;
 #[cfg(test)]
 mod kept_tests;
+#[cfg(test)]
+mod tasks_tests;
 #[cfg(test)]
 mod tests;
 

@@ -78,7 +78,7 @@ About 450 lines. A person keeps the club's numbers apart from the family's.
 Two pull requests, about 450 and 450 lines: reading `VTODO`, then the address. A person ticks off
 milk in the shop with the phone's own app.
 
-- [ ] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
+- [x] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
 - [ ] 9.2 Start with `phone_finds_every_list_with_its_name`, `foreign_deleted_and_unknown_lists_answer_alike`, `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `removed_member_gets_nothing` and `phone_cannot_rename_or_add_a_list`. Add `/dav/tasks/`.
 
 ## 10. Connect the reminders
