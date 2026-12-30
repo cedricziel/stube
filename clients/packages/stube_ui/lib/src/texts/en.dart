@@ -1,5 +1,7 @@
 import 'package:stube_core/stube_core.dart';
 
+import '../media/stube_media_grid.dart' show StubeMediaItem;
+import '../states/stube_toast.dart' show StubeToastKind;
 import 'stube_texts.dart';
 
 /// The shared screens in English.
@@ -172,6 +174,18 @@ class EnglishTexts extends StubeTexts {
 
   @override
   String get retry => 'Retry';
+  @override
+  String get back => 'Back';
+  @override
+  String get moreActions => 'More actions';
+  @override
+  String mediaLabel(StubeMediaItem item) => item.label;
+  @override
+  String retryThumbnail(String label) => 'Retry thumbnail, $label';
+  @override
+  String get newMark => 'New';
+  @override
+  String toastKind(StubeToastKind kind) => kind.spoken;
   @override
   String get photosPerRow => 'Photos per row';
   @override

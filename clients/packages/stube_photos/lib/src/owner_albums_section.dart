@@ -1956,15 +1956,12 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
   Widget _body() {
     _offerNewAlbum();
     if (_reviewing) {
-      // Not translated yet, like an album's own page below.
-      return StubeUntranslated(
-        child: AlbumSuggestionReview(
-          session: widget.session,
-          httpClient: widget.httpClient,
-          active: (session) => _reviewing && widget.isSessionActive(session),
-          cancel: _back,
-          open: _showAlbumById,
-        ),
+      return AlbumSuggestionReview(
+        session: widget.session,
+        httpClient: widget.httpClient,
+        active: (session) => _reviewing && widget.isSessionActive(session),
+        cancel: _back,
+        open: _showAlbumById,
       );
     }
     final editing = _editing;
@@ -1974,36 +1971,34 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       // Handed over once: the page keeps it, and any later page reads again.
       final opened = _opened?.id == openAlbum.id ? _opened : null;
       _opened = null;
-      return StubeUntranslated(
+      return OwnerAlbumContentsView(
         key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
-        child: OwnerAlbumContentsView(
-          album: openAlbum,
-          session: widget.session,
-          httpClient: widget.httpClient,
-          isSessionActive: widget.isSessionActive,
-          onAuthenticationFailure: widget.onAuthenticationFailure,
-          retryDeadline: widget.retryDeadline,
-          onRetryAfter: widget.onRetryAfter,
-          now: widget.now,
-          onMembershipChanged: () => _needsRefresh = true,
-          ownerName: _names[openAlbum.owner],
-          onLeft: _leftAlbum,
-          step: _step,
-          copies: widget.copies,
-          filledByBackup: widget.filledByBackup,
-          fillsPage: widget.fillsPage,
-          innerBack: _innerBack,
-          focusBackOnOpen:
-              _sectionFocus.hasFocus &&
-              FocusManager.instance.highlightMode ==
-                  FocusHighlightMode.traditional,
-          onBack: _returnToAlbums,
-          onSeen: () => _sawAlbum(openAlbum.id),
-          onCoverChanged: (cover) => _coverChanged(openAlbum.id, cover),
-          opened: opened,
-          contributions: widget.contributions,
-          onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
-        ),
+        album: openAlbum,
+        session: widget.session,
+        httpClient: widget.httpClient,
+        isSessionActive: widget.isSessionActive,
+        onAuthenticationFailure: widget.onAuthenticationFailure,
+        retryDeadline: widget.retryDeadline,
+        onRetryAfter: widget.onRetryAfter,
+        now: widget.now,
+        onMembershipChanged: () => _needsRefresh = true,
+        ownerName: _names[openAlbum.owner],
+        onLeft: _leftAlbum,
+        step: _step,
+        copies: widget.copies,
+        filledByBackup: widget.filledByBackup,
+        fillsPage: widget.fillsPage,
+        innerBack: _innerBack,
+        focusBackOnOpen:
+            _sectionFocus.hasFocus &&
+            FocusManager.instance.highlightMode ==
+                FocusHighlightMode.traditional,
+        onBack: _returnToAlbums,
+        onSeen: () => _sawAlbum(openAlbum.id),
+        onCoverChanged: (cover) => _coverChanged(openAlbum.id, cover),
+        opened: opened,
+        contributions: widget.contributions,
+        onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
       );
     }
     if (_linkedId != null) return _linkedAlbum();

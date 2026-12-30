@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../stube_icon.dart';
+import '../texts/en.dart';
+import '../texts/stube_texts.dart';
 import '../theme/tokens.dart';
 
 /// How a toast looks and how a screen reader announces it.
@@ -28,6 +30,8 @@ enum StubeToastKind {
 /// announces "Error: message" without moving focus; an error stays eight seconds, the rest four.
 /// A toast with an [action], such as Undo, stays eight seconds.
 ///
+/// [says] is the language of [message], for the word before it.
+///
 /// [messenger] is the app's `ScaffoldMessengerState`, so a call from outside the widget tree (the
 /// module bridge) works while any screen is open.
 void showStubeToast(
@@ -35,6 +39,7 @@ void showStubeToast(
   String message, {
   StubeToastKind kind = StubeToastKind.info,
   ({String label, VoidCallback onPressed})? action,
+  StubeTexts says = const EnglishTexts(),
 }) {
   messenger
     ..removeCurrentSnackBar()
@@ -57,7 +62,7 @@ void showStubeToast(
             final tint = Theme.of(context).colorScheme.onInverseSurface;
             return Semantics(
               liveRegion: true,
-              label: '${kind.spoken}: $message',
+              label: '${says.toastKind(kind)}: $message',
               child: ExcludeSemantics(
                 child: Row(
                   children: <Widget>[
