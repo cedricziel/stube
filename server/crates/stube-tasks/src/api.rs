@@ -162,12 +162,13 @@ impl Write {
         })
     }
 
-    /// Adding, deleting and restoring a list changes who has access. Only the list itself says
-    /// whether it is the household's, whose access stays, so those are held alone too.
+    /// Adding, deleting, restoring and taking over a list changes who has access. Only the
+    /// list itself says whether it is the household's, whose access stays, so those are held
+    /// alone too.
     fn hold(&self) -> Hold {
         match self {
             Self::Create(input) if input.kind.as_deref() == Some(ADDED.name()) => Hold::Alone,
-            Self::DeleteList(..) | Self::RestoreList(_) => Hold::Alone,
+            Self::DeleteList(..) | Self::RestoreList(_) | Self::TakeOver(_) => Hold::Alone,
             _ => Hold::Together,
         }
     }
