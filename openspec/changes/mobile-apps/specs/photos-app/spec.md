@@ -54,6 +54,7 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 - **WHEN** the Library is shown narrower than 400 with text at 150% or more
 - **THEN** the title is read whole, the backup pill takes a line below the header with all its words, and the filter chips wrap onto further lines instead of running past the edge
 - **AND** a title that still does not fit beside the bar's buttons gets smaller instead of being cut, and the filter chips start where the title does
+- **AND** the filter chips scroll away with the photos and keep the keyboard's focus as the list changes, while at the usual text size they stay above the list
 
 #### Scenario: A backup that cannot be told
 

@@ -2,6 +2,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -196,5 +197,54 @@ void main() {
     final day = tester.getRect(find.textContaining('Jul 5'));
     expect(day.top - count.bottom, lessThan(48));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('the_chips_scroll_away_with_the_photos_at_large_text', (
+    tester,
+  ) async {
+    await open(tester, size: const Size(320, 640), textScale: 2);
+    final top = tester.getTopLeft(chip('All'));
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+    expect(chip('All').hitTestable(), findsNothing);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 900));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(chip('All')), top);
+  });
+
+  testWidgets('a_chip_chosen_at_large_text_keeps_the_keyboard', (tester) async {
+    await open(tester, size: const Size(320, 640), textScale: 2);
+    bool focused() {
+      var found = false;
+      FocusManager.instance.primaryFocus?.context?.visitAncestorElements((e) {
+        final widget = e.widget;
+        if (widget is ChoiceChip && widget.selected) found = true;
+        return !found;
+      });
+      return found;
+    }
+
+    Focus.of(tester.element(find.text('Favourites'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(
+      tester,
+      done: () => find.text('2 items').evaluate().isNotEmpty,
+    );
+
+    expect(focused(), isTrue);
+  });
+
+  testWidgets('the_chips_stay_put_at_the_usual_text_size', (tester) async {
+    await open(tester, size: const Size(390, 500));
+    final top = tester.getTopLeft(chip('All'));
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(chip('All')), top);
+    expect(chip('All').hitTestable(), findsOneWidget);
   });
 }

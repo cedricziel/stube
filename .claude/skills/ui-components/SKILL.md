@@ -86,7 +86,7 @@ Use `photoFindShortcuts` for keyboard Find in both Photos Libraries and on the s
 
 Use `PhotosLibraryStillPreview` for every photo opened full screen, from the Library or an album. An album passes its order (`more` while a page is missing, which hides the total), `place`, `backLabel` and `notice`; `removal` for its owner adds More actions with Add to album and Remove from album; `viewOnly` for a shared album leaves zoom, motion, navigation and Save to device. Its client must not end the session on an authentication failure. Arrow keys work as soon as it opens.
 
-Use `PhotosChoicePills` from `stube_photos` for the choice of what a Photos tab shows (the Library's filters, My albums or Shared with me). It scrolls sideways and brings the chosen pill fully into view without moving the page.
+Use `PhotosChoicePills` from `stube_photos` for the choice of what a Photos tab shows (the Library's filters, My albums or Shared with me). It scrolls sideways and brings the chosen pill fully into view without moving the page. At large text the Library's pills wrap and lead `PhotosLibraryTimelineGrid` as its `header`, so they scroll away with the photos.
 
 Use `ZoomableStill` inside `stube_photos` for loaded search previews. Key it to the image and keep loading and access checks with the caller.
 
