@@ -5300,6 +5300,72 @@ class Household {
   };
 }
 
+class HouseholdApp {
+  const HouseholdApp({
+    required this.icon,
+    required this.id,
+    required this.name,
+    required this.tableId,
+  });
+
+  factory HouseholdApp.fromJson(Map<String, dynamic> json) => HouseholdApp(
+    icon: json['icon'] as String,
+    id: json['id'] as String,
+    name: json['name'] as String,
+    tableId: json['table_id'] as String,
+  );
+
+  final String icon;
+  final String id;
+  final String name;
+  final String tableId;
+  Map<String, dynamic> toJson() => {
+    'icon': icon,
+    'id': id,
+    'name': name,
+    'table_id': tableId,
+  };
+}
+
+class HouseholdAppEntry {
+  const HouseholdAppEntry({
+    required this.icon,
+    required this.id,
+    required this.name,
+  });
+
+  factory HouseholdAppEntry.fromJson(Map<String, dynamic> json) =>
+      HouseholdAppEntry(
+        icon: json['icon'] as String,
+        id: json['id'] as String,
+        name: json['name'] as String,
+      );
+
+  final String icon;
+  final String id;
+  final String name;
+  Map<String, dynamic> toJson() => {'icon': icon, 'id': id, 'name': name};
+}
+
+class HouseholdAppListing {
+  const HouseholdAppListing({required this.items});
+
+  factory HouseholdAppListing.fromJson(Map<String, dynamic> json) =>
+      HouseholdAppListing(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) =>
+                  HouseholdAppEntry.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<HouseholdAppEntry> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 /// The body of `PUT /admin/files/mounts/{id}/households`.
 class HouseholdList {
   const HouseholdList({required this.households});
@@ -6987,6 +7053,30 @@ class NavEntry {
     'icon': icon,
     'name': name,
     if (names != null) 'names': names!.map((key, item) => MapEntry(key, item)),
+  };
+}
+
+class NewHouseholdApp {
+  const NewHouseholdApp({
+    required this.icon,
+    required this.name,
+    required this.tableId,
+  });
+
+  factory NewHouseholdApp.fromJson(Map<String, dynamic> json) =>
+      NewHouseholdApp(
+        icon: json['icon'] as String,
+        name: json['name'] as String,
+        tableId: json['table_id'] as String,
+      );
+
+  final String icon;
+  final String name;
+  final String tableId;
+  Map<String, dynamic> toJson() => {
+    'icon': icon,
+    'name': name,
+    'table_id': tableId,
   };
 }
 
