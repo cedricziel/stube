@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use stube_ml_proto::catalog::{Catalog, CatalogEntry};
+use stube_ml_proto::catalog::{Catalog, CatalogEntry, ModelKey};
 use stube_ml_proto::client::{MlClient, MlError};
 use stube_ml_proto::wire::{API_VERSION, Info};
 use stube_sdk::ModuleError;
+use stube_sdk::search::EmbeddingSpace;
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
@@ -17,6 +18,30 @@ const STATE_AGE: Duration = Duration::from_secs(30);
 
 /// How long the worker may take to say how it is.
 const STATE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The search space of the vectors that `model` makes; a new version is another space.
+pub(crate) fn space_name(model: &ModelKey) -> String {
+    format!("photos-{}-v{}", model.id(), model.version())
+}
+
+/// The search space of each model photos can be read with.
+pub(crate) fn spaces() -> Result<Vec<EmbeddingSpace>, ModuleError> {
+    let failed = |error: &dyn std::fmt::Display| ModuleError(error.to_string());
+    let catalog = Catalog::embedded().map_err(|error| failed(&error))?;
+    PhotosConfig::clip_keys()
+        .map(|key| {
+            let key: ModelKey = key.parse().map_err(|error| failed(&error))?;
+            let model = catalog
+                .get(&key)
+                .ok_or_else(|| failed(&format!("the catalog has no model {key}")))?;
+            let dimension = u32::try_from(model.dimension).map_err(|error| failed(&error))?;
+            let limit = model
+                .max_distance
+                .ok_or_else(|| failed(&format!("the catalog has no distance limit for {key}")))?;
+            Ok(EmbeddingSpace::new(space_name(&key), dimension, limit))
+        })
+        .collect()
+}
 
 /// How the configured worker is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,13 +9,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 use crate::summaries::AssetSummaries;
+use stube_ml_proto::catalog::ModelKey;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::search::{
-    DocumentPage, DocumentSource, IndexDocument, MAX_BODY_BYTES, MAX_TITLE_BYTES, SearchSource,
+    DocumentPage, DocumentSource, Embedding, IndexDocument, MAX_BODY_BYTES, MAX_TITLE_BYTES,
+    SearchSource,
 };
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, ModuleCtx, Problem, TxScope,
+    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, ModuleCtx, ModuleError, Problem,
+    TxScope,
 };
 use time::{OffsetDateTime, PrimitiveDateTime};
 use uuid::Uuid;
@@ -47,13 +50,27 @@ const PAGE: i64 = 200;
 const DOCUMENT_VERSION: u32 = 3;
 
 /// Adds the asset source, paged by `context` once the module has started.
-pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
+///
+/// It declares the space of every model photos can be read with, whatever the configuration
+/// names: a space without vectors changes nothing.
+///
+/// # Errors
+///
+/// A model the catalog does not have.
+pub(crate) fn contribute(
+    contributions: &mut Contributions,
+    context: Arc<OnceLock<ModuleCtx>>,
+) -> Result<(), ModuleError> {
+    let source = SearchSource::new(ASSET_TYPE, Arc::new(AssetDocuments(context)))
+        .permission(PERMISSION)
+        .version(DOCUMENT_VERSION)
+        .summaries(Arc::new(AssetSummaries));
     contributions.add(
-        SearchSource::new(ASSET_TYPE, Arc::new(AssetDocuments(context)))
-            .permission(PERMISSION)
-            .version(DOCUMENT_VERSION)
-            .summaries(Arc::new(AssetSummaries)),
+        crate::ml::spaces()?
+            .into_iter()
+            .fold(source, SearchSource::space),
     );
+    Ok(())
 }
 
 struct AssetDocuments(Arc<OnceLock<ModuleCtx>>);
@@ -70,7 +87,8 @@ impl DocumentSource for AssetDocuments {
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::Internal))?;
             let mut tx = ctx.begin(scope).await?;
-            let page = page_in(&mut tx, cursor.as_deref()).await?;
+            let key = active_model(ctx)?;
+            let page = page_in(&mut tx, cursor.as_deref(), key.as_ref()).await?;
             tx.commit().await?;
             Ok(page)
         })
@@ -98,7 +116,11 @@ pub(crate) struct AssetRow {
 }
 
 /// The next page of eligible assets of the transaction's household, in id order.
-async fn page_in(tx: &mut HouseholdTx, cursor: Option<&str>) -> Result<DocumentPage, Problem> {
+async fn page_in(
+    tx: &mut HouseholdTx,
+    cursor: Option<&str>,
+    model: Option<&ModelKey>,
+) -> Result<DocumentPage, Problem> {
     let after = cursor
         .map(|cursor| {
             Uuid::parse_str(cursor).map_err(|_| {
@@ -121,8 +143,50 @@ async fn page_in(tx: &mut HouseholdTx, cursor: Option<&str>) -> Result<DocumentP
     let next = (i64::try_from(rows.len()).unwrap_or(PAGE) == PAGE)
         .then(|| rows.last().map(|row| row.id.to_string()))
         .flatten();
-    let documents = rows.iter().map(document).collect::<Result<_, _>>()?;
+    let documents = documents(tx, &rows, model).await?;
     Ok(DocumentPage::new(documents, next))
+}
+
+/// The model whose vectors take part in the search; `None` when photos are not to be read.
+fn active_model(ctx: &ModuleCtx) -> Result<Option<ModelKey>, Problem> {
+    let config: crate::PhotosConfig = ctx.config().map_err(|error| Problem::internal(&error))?;
+    config.clip_key().map_err(|error| Problem::internal(&error))
+}
+
+/// The document of each of `rows`, with what `model` read in the photo while the household has
+/// the search by content on. Every submission is built here: the index forgets the vector of a
+/// document that comes without one.
+async fn documents(
+    tx: &mut HouseholdTx,
+    rows: &[AssetRow],
+    model: Option<&ModelKey>,
+) -> Result<Vec<IndexDocument>, Problem> {
+    let mut vectors: HashMap<Uuid, Vec<f32>> = HashMap::new();
+    let space = model.map(crate::ml::space_name);
+    if let Some(model) = model {
+        let stored: Vec<(Uuid, Vec<f32>)> = sqlx::query_as(
+            "SELECT e.asset_id, e.embedding FROM m_photos.ml_asset_embeddings e \
+               JOIN m_photos.ml_household_state h \
+                 ON h.household_id = e.household_id AND h.semantic_on \
+              WHERE e.household_id = core.current_household() AND e.asset_id = ANY($1) \
+                AND e.model_key = $2",
+        )
+        .bind(rows.iter().map(|row| row.id).collect::<Vec<_>>())
+        .bind(model.to_string())
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+        vectors.extend(stored);
+    }
+    rows.iter()
+        .map(|row| {
+            let document = document(row)?;
+            Ok(match (&space, vectors.remove(&row.id)) {
+                (Some(space), Some(vector)) => document.embedding(Embedding::new(space, vector)),
+                _ => document,
+            })
+        })
+        .collect()
 }
 
 /// The title and body each eligible asset among `ids` is found by.
@@ -159,23 +223,35 @@ pub(crate) async fn sync(
     tx: &mut HouseholdTx,
     asset: Uuid,
 ) -> Result<(), SyncFailed> {
-    let row = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
+    submit(ctx, tx, &[asset]).await
+}
+
+/// Queues the documents of the eligible ones of `assets`.
+async fn submit(ctx: &ModuleCtx, tx: &mut HouseholdTx, assets: &[Uuid]) -> Result<(), SyncFailed> {
+    let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
         "SELECT {COLUMNS} FROM m_photos.assets \
-          WHERE household_id = core.current_household() AND id = $1 AND {ELIGIBLE}"
+          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
+          ORDER BY id"
     )))
-    .bind(asset)
-    .fetch_optional(tx.conn())
+    .bind(assets)
+    .fetch_all(tx.conn())
     .await
     .map_err(|error| failed(&error))?;
-    let Some(row) = row else {
+    if rows.is_empty() {
         return Ok(());
-    };
-    let document = document(&row).map_err(|error| failed(&error))?;
+    }
     let search = ctx.search().map_err(|error| failed(&error))?;
-    search
-        .index(tx, document)
+    let model = active_model(ctx).map_err(|error| failed(&error))?;
+    let documents = documents(tx, &rows, model.as_ref())
         .await
-        .map_err(|error| failed(&error))
+        .map_err(|error| failed(&error))?;
+    for document in documents {
+        search
+            .index(tx, document)
+            .await
+            .map_err(|error| failed(&error))?;
+    }
+    Ok(())
 }
 
 /// Settles the documents of `assets` to their current state in `tx`: an eligible asset is
@@ -186,15 +262,7 @@ pub(crate) async fn settle(
     tx: &mut HouseholdTx,
     assets: &[Uuid],
 ) -> Result<(), SyncFailed> {
-    let rows = sqlx::query_as::<_, AssetRow>(sqlx::AssertSqlSafe(format!(
-        "SELECT {COLUMNS} FROM m_photos.assets \
-          WHERE household_id = core.current_household() AND id = ANY($1) AND {ELIGIBLE} \
-          ORDER BY id"
-    )))
-    .bind(assets)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(|error| failed(&error))?;
+    submit(ctx, tx, assets).await?;
     let gone: Vec<(Uuid, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT id, revision FROM m_photos.assets \
           WHERE household_id = core.current_household() AND id = ANY($1) AND NOT ({ELIGIBLE}) \
@@ -204,17 +272,10 @@ pub(crate) async fn settle(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| failed(&error))?;
-    if rows.is_empty() && gone.is_empty() {
+    if gone.is_empty() {
         return Ok(());
     }
     let search = ctx.search().map_err(|error| failed(&error))?;
-    for row in &rows {
-        let document = document(row).map_err(|error| failed(&error))?;
-        search
-            .index(tx, document)
-            .await
-            .map_err(|error| failed(&error))?;
-    }
     for (id, revision) in gone {
         let id = GlobalId::from_parts("photos", "asset", id).map_err(|error| failed(&error))?;
         search
@@ -292,8 +353,8 @@ fn failed(error: &dyn std::fmt::Debug) -> SyncFailed {
     SyncFailed
 }
 
-/// The one builder of an asset's document: no language, no facets, no embeddings.
-pub(crate) fn document(row: &AssetRow) -> Result<IndexDocument, Problem> {
+/// The words of an asset's document: no language, no facets; [`documents`] adds the vector.
+fn document(row: &AssetRow) -> Result<IndexDocument, Problem> {
     let id = GlobalId::from_parts("photos", "asset", row.id)
         .map_err(|error| Problem::internal(&error))?;
     Ok(IndexDocument::new(
@@ -449,7 +510,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_sources_are_assets_by_library_and_albums_by_view_with_no_space_and_summaries() {
+    fn the_sources_are_assets_by_library_and_albums_by_view_with_summaries() {
         let manifest = crate::manifest::manifest();
         let mut registry = stube_sdk::Registry::default();
         for capability in manifest.capabilities {
@@ -482,7 +543,10 @@ pub(crate) mod tests {
         for (type_name, permission) in [("photos/asset", "library"), ("photos/album", "view")] {
             let source = source(type_name);
             assert_eq!(source.permission, permission, "{type_name}");
-            assert_eq!(source.spaces.len(), 0, "{type_name} declares no space");
+            let spaces: Vec<_> = source.spaces.iter().map(|s| s.name.as_str()).collect();
+            let expected = ["photos-clip-xlmr-b32-v1"];
+            let expected = &expected[..usize::from(type_name == "photos/asset")];
+            assert_eq!(spaces, expected, "{type_name}");
             assert_eq!(
                 source
                     .summaries
@@ -645,7 +709,7 @@ pub(crate) mod tests {
         let mut all = Vec::new();
         let mut cursor: Option<String> = None;
         loop {
-            let page = page_in(tx, cursor.as_deref()).await.unwrap();
+            let page = page_in(tx, cursor.as_deref(), None).await.unwrap();
             all.extend(page.documents);
             match page.next_cursor {
                 Some(next) => cursor = Some(next),
@@ -655,7 +719,7 @@ pub(crate) mod tests {
     }
 
     async fn paged(tx: &mut HouseholdTx, cursor: Option<&str>) -> Vec<Uuid> {
-        let page = page_in(tx, cursor).await.unwrap();
+        let page = page_in(tx, cursor, None).await.unwrap();
         page.documents.iter().map(|doc| doc.id.uuid()).collect()
     }
 
@@ -706,6 +770,66 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn every_submission_carries_the_vector_while_the_search_by_content_is_on() {
+        let db = migrated().await;
+        let home = household(db.db(), "home").await;
+        let queue = Arc::new(Queue::default());
+        let ctx = crate::extract::tests::configured_context(
+            crate::test_support::pairing_off(),
+            db.db(),
+            Vec::new(),
+            Arc::new(crate::extract::tests::MemoryBlobs::default()),
+            None,
+            Arc::default(),
+            Arc::clone(&queue),
+        );
+        let model = active_model(&ctx).unwrap();
+        let (read, unread) = (Uuid::now_v7(), Uuid::now_v7());
+        let mut tx = begin(db.db(), home).await;
+        insert(&mut tx, read, &READY).await;
+        insert(&mut tx, unread, &READY).await;
+        for (key, value) in [("clip-xlmr-b32@1", 1.0), ("older@1", 2.0)] {
+            sqlx::query(
+                "INSERT INTO m_photos.ml_asset_embeddings \
+                   (household_id, asset_id, model_key, asset_revision, embedding) \
+                 VALUES (core.current_household(), $1, $2, 1, $3)",
+            )
+            .bind(read)
+            .bind(key)
+            .bind(vec![value; 512])
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        }
+        let vector = Embedding::new("photos-clip-xlmr-b32-v1", vec![1.0; 512]);
+
+        for (on, expected) in [(true, vec![vector]), (false, vec![])] {
+            sqlx::query(
+                "INSERT INTO m_photos.ml_household_state (household_id, semantic_on) \
+                 VALUES (core.current_household(), $1) \
+                 ON CONFLICT (household_id) DO UPDATE SET semantic_on = excluded.semantic_on",
+            )
+            .bind(on)
+            .execute(tx.conn())
+            .await
+            .unwrap();
+
+            sync(&ctx, &mut tx, read).await.unwrap();
+            settle(&ctx, &mut tx, &[read, unread]).await.unwrap();
+            let page = page_in(&mut tx, None, model.as_ref()).await.unwrap();
+
+            let mut documents = std::mem::take(&mut *queue.documents.lock().unwrap());
+            documents.extend(page.documents);
+            assert_eq!(documents.len(), 5);
+            for document in documents {
+                let of_read = document.id.uuid() == read;
+                let expected = if of_read { &expected[..] } else { &[] };
+                assert_eq!(document.embeddings, expected, "on: {on}, read: {of_read}");
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn document_source_other_household_assets_are_not_paged() {
         let db = migrated().await;
         let home = household(db.db(), "home").await;
@@ -731,7 +855,7 @@ pub(crate) mod tests {
         let home = household(db.db(), "home").await;
         let mut tx = begin(db.db(), home).await;
         let file = insert(&mut tx, Uuid::now_v7(), &READY).await;
-        let page = page_in(&mut tx, None).await.unwrap();
+        let page = page_in(&mut tx, None, None).await.unwrap();
         (page.documents.into_iter().next().unwrap(), file)
     }
 
@@ -844,7 +968,10 @@ pub(crate) mod tests {
         let home = household(db.db(), "home").await;
         let mut tx = begin(db.db(), home).await;
 
-        let error = page_in(&mut tx, Some("not-a-uuid")).await.err().unwrap();
+        let error = page_in(&mut tx, Some("not-a-uuid"), None)
+            .await
+            .err()
+            .unwrap();
 
         assert_eq!(error.type_uri(), "urn:stube:problem:validation");
     }

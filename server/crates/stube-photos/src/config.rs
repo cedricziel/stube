@@ -281,6 +281,11 @@ impl PhotosConfig {
             .map_err(|error| ModuleError(format!("{PREFIX}.clip_model: {error}")))
     }
 
+    /// The catalog keys of every model that `clip_model` may name.
+    pub(crate) fn clip_keys() -> impl Iterator<Item = &'static str> {
+        CLIP_MODELS.iter().filter_map(|(_, key)| *key)
+    }
+
     fn validate_worker(&self) -> Result<(), ModuleError> {
         check_range(
             "ml_timeout",

@@ -126,7 +126,7 @@ impl Module for Photos {
         catch_up::contribute(contributions, self.0.clone(), &self.2);
         album_notices::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
-        search::contribute(contributions, self.0.clone());
+        search::contribute(contributions, self.0.clone())?;
         album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
         contributions.add(surface::surface());

@@ -1394,7 +1394,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Debug)]
-    struct FixtureContent {
+    pub(crate) struct FixtureContent {
         bytes: Vec<u8>,
         etag: String,
         media_type: String,
@@ -1867,8 +1867,24 @@ pub(crate) mod tests {
         blobs: Arc<dyn Blobs>,
         settings: Option<serde_json::Value>,
     ) -> ModuleCtx {
+        let config = crate::test_support::pairing_off();
+        let (jobs, search) = (Arc::default(), Arc::default());
+        configured_context(config, db, content, blobs, settings, jobs, search)
+    }
+
+    /// [`intelligence_context`] with `config` for the module, and `jobs` and `search` to note
+    /// what is queued.
+    pub(crate) fn configured_context(
+        config: serde_json::Value,
+        db: &stube_db::Db,
+        content: Vec<u8>,
+        blobs: Arc<dyn Blobs>,
+        settings: Option<serde_json::Value>,
+        jobs: Arc<JobsRecorder>,
+        search: Arc<crate::search::tests::Queue>,
+    ) -> ModuleCtx {
         let builder = context_builder(
-            crate::test_support::pairing_off(),
+            config,
             db,
             Arc::new(FixtureContent {
                 bytes: content,
@@ -1878,10 +1894,11 @@ pub(crate) mod tests {
                 sidecars: vec![],
             }),
             Arc::new(stube_testkit::fakes::AllModulesOn),
-            Arc::default(),
+            jobs,
             Arc::default(),
             blobs,
-        );
+        )
+        .search(search);
         match settings {
             Some(settings) => builder.settings(Arc::new(StoredSettings(settings))),
             None => builder,
