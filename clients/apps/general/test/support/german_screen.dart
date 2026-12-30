@@ -6,7 +6,7 @@ final _english = RegExp(
   caseSensitive: false,
 );
 final _informal = RegExp(
-  r'\b(du|dein\w*|dir|dich|versuche|prüfe|verwende|gib|melde|schick|sieh|speichere|lösche|wähle|erstelle|installiere|öffne|klicke|tippe|füge|folge|lade|lass|lehne)\b',
+  r'\b(du|dein\w*|dir|dich|versuche|prüfe|verwende|gib|melde|schick|sieh|speichere|lösche|wähle|erstelle|installiere|öffne|klicke|tippe|füge|folge|lade|lass|lehne|kopiere|frage|teile|sende|bitte)\b',
   caseSensitive: false,
 );
 
@@ -23,6 +23,13 @@ void expectGerman(
       .where((text) => !text.startsWith('@') && !names.contains(text))
       .toList();
   expect(texts, isNotEmpty);
-  expect(texts.where(_english.hasMatch), isEmpty);
-  if (formal) expect(texts.where(_informal.hasMatch), isEmpty);
+  for (final text in texts) {
+    expectGermanText(text, formal: formal);
+  }
+}
+
+/// [text] has no English word and, when [formal], does not say "du".
+void expectGermanText(String text, {bool formal = false}) {
+  expect(text, isNot(matches(_english)));
+  if (formal) expect(text, isNot(matches(_informal)));
 }

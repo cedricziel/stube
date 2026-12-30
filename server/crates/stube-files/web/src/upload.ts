@@ -17,10 +17,12 @@ import {
   transient,
 } from "@stube/upload";
 import {
+  addFile,
   createFile,
+  createFolder,
   createUpload,
   deleteUpload,
-  ensureFolder,
+  existingFolder,
   newKey,
   type FileNode,
 } from "./api.ts";
@@ -65,6 +67,8 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
+  /** Says how an upload of a folder ended that had files already. */
+  uploaded?(message: string): void;
 }
 
 export interface UploadOptions {
@@ -114,10 +118,20 @@ const TASK = "files-upload";
 const plural = (n: number, one: string): string =>
   `${String(n)} ${one}${n === 1 ? "" : "s"}`;
 
+const outcomeOf = (added: number, there: number): string => {
+  const were = there === 1 ? "was" : "were";
+  return added > 0
+    ? `${plural(added, "file")} added, ${String(there)} ${were} already here.`
+    : `${plural(there, "file")} ${were} already here.`;
+};
+
 const claimed = (request: Item["request"]): request is ClaimRequest =>
   "claim" in request;
 const nameOf = (request: Item["request"]): string =>
   claimed(request) ? request.claim.name : request.file.name;
+/** An upload of a folder, which may be a second try: what is there already is not added again. */
+const ofFolder = (request: UploadRequest): boolean =>
+  !request.quiet && (request.path?.length ?? 0) > 0;
 const sizeOf = (request: Item["request"]): number =>
   claimed(request) ? request.claim.size : request.file.size;
 
@@ -170,6 +184,10 @@ export class UploadQueue {
   #next = 0;
   /** Folders created for the current batch, by `<parent>/<name>`. */
   #folders = new Map<string, Promise<string>>();
+  /** Those of them that were not there before, so nothing in them can be. */
+  readonly #fresh = new Set<string>();
+  /** How many files of the batch were new, and how many its folders had already. */
+  #outcome = { added: 0, there: 0 };
   #view: readonly UploadItem[] | null = null;
   readonly #windows = new Map<symbol, UploadCompletion>();
   readonly #listeners = new Set<() => void>();
@@ -376,8 +394,12 @@ export class UploadQueue {
   /** The queue emptied: the tray entry ends and finished uploads leave the list. */
   #endBatch(): void {
     if (this.#batch.count > 0) this.#host?.progress(TASK, null);
+    const { added, there } = this.#outcome;
+    if (there > 0) this.#host?.uploaded?.(outcomeOf(added, there));
+    this.#outcome = { added: 0, there: 0 };
     this.#batch = { count: 0, sent: 0, total: 0 };
     this.#folders = new Map();
+    this.#fresh.clear();
     for (const [id, item] of this.#items) {
       item.counted = false;
       if (item.state === "done" || item.state === "cancelled")
@@ -419,22 +441,26 @@ export class UploadQueue {
         item.blake3 ?? this.#hash(file, signal),
       ]);
       item.blake3 = blake3;
+      const body = {
+        parent,
+        name: file.name,
+        ...(file.type ? { media_type: file.type } : {}),
+        on_conflict: "rename" as const,
+        ...(ofFolder(request) ? { skip_same: true } : {}),
+        modified_at: new Date(file.lastModified).toISOString(),
+      };
+      if (blake3 && ofFolder(request) && !item.location && !this.#fresh.has(parent)) {
+        const known = await this.#known(api, { ...body, blob: blake3 }, signal);
+        if (known) {
+          this.#sent(item, file.size);
+          this.#done(item, parent, known);
+          return;
+        }
+      }
       item.location ??= await createUpload(api, file.size, item.blake3, signal);
       const blob = await this.#append(api, item, file, item.location, signal);
       signal.throwIfAborted();
-      const saved = await createFile(
-        api,
-        {
-          parent,
-          name: file.name,
-          blob,
-          ...(file.type ? { media_type: file.type } : {}),
-          on_conflict: "rename",
-          modified_at: new Date(file.lastModified).toISOString(),
-        },
-        signal,
-        item.key,
-      ).catch((error: unknown) => {
+      const saved = await addFile(api, { ...body, blob }, signal, item.key).catch((error: unknown) => {
         throw refusal(error, "name", file.name);
       });
       this.#done(item, parent, saved);
@@ -465,13 +491,32 @@ export class UploadQueue {
     }
   }
 
+  /**
+   * The file when the folder has it, or when the server still holds its bytes of an upload that
+   * broke off. Undefined when its bytes are needed: the server says no more than that.
+   */
+  async #known(
+    api: ApiAccess,
+    body: Parameters<typeof addFile>[1],
+    signal: AbortSignal,
+  ): Promise<Awaited<ReturnType<typeof addFile>> | undefined> {
+    try {
+      return await addFile(api, body, signal);
+    } catch (error) {
+      if (error instanceof ProblemError && error.status === 404) return undefined;
+      throw refusal(error, "name", body.name);
+    }
+  }
+
   /** A cancel that came too late to stop the creation stays a cancel. */
-  #done(item: Item, parent: string, saved?: FileNode): void {
+  #done(item: Item, parent: string, answer?: Awaited<ReturnType<typeof addFile>>): void {
     if (item.state !== "uploading") return;
     item.state = "done";
+    this.#outcome[answer?.there ? "there" : "added"] += 1;
+    const saved = answer?.file;
     if (saved) item.completed?.(saved);
     if (!claimed(item.request) && item.request.quiet) return;
-    const renamedTo = saved?.name === nameOf(item.request) ? undefined : saved?.name;
+    const renamedTo = answer?.there || saved?.name === nameOf(item.request) ? undefined : saved?.name;
     if (item.source && this.#windows.get(item.source)?.(parent, renamedTo)) return;
     for (const [source, notify] of this.#windows) {
       if (source !== item.source && notify(parent, renamedTo)) break;
@@ -530,8 +575,14 @@ export class UploadQueue {
       const key = `${parent}/${name}`;
       let id = this.#folders.get(key);
       if (!id) {
-        id = ensureFolder(api, parent, name, new AbortController().signal).catch(
+        id = createFolder(api, parent, name, new AbortController().signal).then(
+          (made) => {
+            this.#fresh.add(made);
+            return made;
+          },
           (error: unknown) => {
+            const existing = existingFolder(error);
+            if (existing) return existing;
             throw refusal(error, "folder name", name);
           },
         );

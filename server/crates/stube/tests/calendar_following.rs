@@ -637,6 +637,8 @@ async fn the_question_names_the_day() {
     let f = enabled().await;
     let anna = Person::new(&f, f.account).await;
     let one = series(&f, &anna, &calendar(&f, &anna, "shared"));
+    let ben = member(&f).await;
+    let hidden = series(&f, &ben, &calendar(&f, &ben, "private"));
     f.admin_sql(&["UPDATE core.mcp_approvals SET unattended_writes = false"])
         .await;
     let writer = Person {
@@ -656,7 +658,17 @@ async fn the_question_names_the_day() {
             asked(&f, &anna, tool, &on(&one, args.clone())).unwrap(),
             "All days from 16 March 2027, 09:00 (UTC) on, in Household: Choir"
         );
-        for (who, event) in [(&writer, &one), (&writer, &nobody), (&anna, &nobody)] {
+        assert_eq!(
+            asked(&f, &ben, tool, &on(&hidden, args.clone())).unwrap(),
+            "All days from 16 March 2027, 09:00 (UTC) on, in Private: Choir"
+        );
+        for (who, event) in [
+            (&writer, &one),
+            (&writer, &nobody),
+            (&writer, &hidden),
+            (&anna, &nobody),
+            (&anna, &hidden),
+        ] {
             assert_eq!(
                 asked(&f, who, tool, &on(event, args.clone())).unwrap(),
                 "One day and all following ones"

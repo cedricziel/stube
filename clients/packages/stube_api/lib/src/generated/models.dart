@@ -4344,6 +4344,7 @@ class FilesNewFile {
     this.onConflict,
     required this.parent,
     this.privateHomeOnly,
+    this.skipSame,
   });
 
   factory FilesNewFile.fromJson(Map<String, dynamic> json) => FilesNewFile(
@@ -4360,6 +4361,7 @@ class FilesNewFile {
     privateHomeOnly: json['private_home_only'] == null
         ? null
         : json['private_home_only'] as bool,
+    skipSame: json['skip_same'] == null ? null : json['skip_same'] as bool,
   );
 
   final String blob;
@@ -4369,6 +4371,7 @@ class FilesNewFile {
   final FilesOnConflict? onConflict;
   final String parent;
   final bool? privateHomeOnly;
+  final bool? skipSame;
   Map<String, dynamic> toJson() => {
     'blob': blob,
     if (mediaType != null) 'media_type': mediaType!,
@@ -4378,6 +4381,7 @@ class FilesNewFile {
     if (onConflict != null) 'on_conflict': onConflict!.toJson(),
     'parent': parent,
     if (privateHomeOnly != null) 'private_home_only': privateHomeOnly!,
+    if (skipSame != null) 'skip_same': skipSame!,
   };
 }
 

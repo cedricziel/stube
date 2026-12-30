@@ -18,6 +18,14 @@ import 'support/search_tab.dart';
 
 const _modulesPath = '/api/v1/household/modules';
 
+/// The words are read out when they appear.
+void expectAnnounced(WidgetTester tester, String words) {
+  final semantics = tester.ensureSemantics();
+  final data = tester.getSemantics(find.text(words)).getSemanticsData();
+  expect(data.flagsCollection.isLiveRegion, isTrue, reason: words);
+  semantics.dispose();
+}
+
 void main() {
   late SearchRig rig;
   late DateTime clock;
@@ -150,6 +158,7 @@ void main() {
       await rig.submit('sunset');
 
       expect(find.text('Synthetic forbidden'), findsOneWidget);
+      expectAnnounced(tester, 'Synthetic forbidden');
       expect(find.text('Retry'), findsNothing);
       expect(find.bySubtype<ButtonStyleButton>(), findsNothing);
       expect(rig.searches, hasLength(1));
@@ -174,6 +183,7 @@ void main() {
 
         await rig.submit('sunset');
         expect(find.text('Synthetic unavailable'), findsOneWidget);
+        expectAnnounced(tester, 'Synthetic unavailable');
         await tester.tap(find.text('Retry'));
         await rig.settle();
         expect(

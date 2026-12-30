@@ -19,6 +19,7 @@ export 'src/layout/stube_page_bar.dart';
 export 'src/layout/stube_progress_row.dart';
 export 'src/layout/stube_progress_tray.dart';
 export 'src/layout/stube_scaffold.dart';
+export 'src/layout/stube_scroll_when_tall.dart';
 export 'src/layout/stube_selection.dart';
 export 'src/layout/stube_settings_tiles.dart';
 export 'src/layout/touch_target.dart';

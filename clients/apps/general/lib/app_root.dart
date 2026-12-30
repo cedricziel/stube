@@ -411,7 +411,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         onGuestUpload: switch (Theme.of(context).platform) {
           TargetPlatform.iOS || TargetPlatform.macOS => () => Navigator.push(
             context,
-            MaterialPageRoute<void>(builder: (_) => const GuestPage()),
+            MaterialPageRoute<void>(
+              builder: (_) => const StubeTranslated(child: GuestPage()),
+            ),
           ),
           _ => null,
         },
