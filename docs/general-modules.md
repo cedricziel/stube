@@ -103,6 +103,8 @@ To collect files without sharing the folder, open **Upload → File requests** (
 
 On Android, **Upload files** opens the system document picker. Choose one or several files; Hub passes only the files you chose to Files, asks for no storage permission and cannot see the rest of your phone. Cancelling, or signing out or switching households while the picker is open, uploads nothing. Files cannot ask Hub to open the camera. **Choose photo** in Contacts works the same way, for one picture.
 
+On a Mac, **Upload files** and **Upload folder** open the file window of macOS. Hub passes only what you choose to Files. Links inside a folder are left out. The window shows files of every kind, also where an app wants a picture; the app tells you if it can't use one.
+
 Hub opens Files only for the account and household it is signed in to. If something is wrong, the tab says so and loads nothing:
 
 - **Files couldn't be opened**: choose **Try again**, or **Open in browser**.

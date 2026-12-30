@@ -201,6 +201,62 @@ void main() {
     });
   });
 
+  group('the mac side', () {
+    late TestDefaultBinaryMessenger messenger;
+    late List<MethodCall> sent;
+
+    setUp(() {
+      messenger =
+          TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+      sent = [];
+      messenger.setMockMethodCallHandler(MacFileChooser.channel, (call) async {
+        sent.add(call);
+        return true;
+      });
+    });
+    tearDown(
+      () => messenger.setMockMethodCallHandler(MacFileChooser.channel, null),
+    );
+
+    /// What the native side hears when it asks for the page in [view].
+    Future<Object?> mayChoose(int view, [String method = 'mayChoose']) async {
+      const codec = StandardMethodCodec();
+      final reply = await messenger.handlePlatformMessage(
+        MacFileChooser.channel.name,
+        codec.encodeMethodCall(MethodCall(method, view)),
+        null,
+      );
+      return codec.decodeEnvelope(reply!);
+    }
+
+    test('a_page_may_choose_only_while_it_is_the_verified_one', () async {
+      var current = false;
+      final end = MacFileChooser.attach(7, () => current);
+      addTearDown(end);
+      expect(sent.single.method, 'attach');
+      expect(sent.single.arguments, 7);
+
+      expect(await mayChoose(7), isFalse);
+      current = true;
+      expect(await mayChoose(7), isTrue);
+      expect(await mayChoose(7, 'other'), isFalse);
+      current = false;
+      expect(await mayChoose(7), isFalse);
+    });
+
+    test('a_page_answers_only_for_itself_and_until_it_ends', () async {
+      final endFirst = MacFileChooser.attach(7, () => true);
+      final endSecond = MacFileChooser.attach(8, () => false);
+      addTearDown(endSecond);
+
+      expect(await mayChoose(7), isTrue);
+      expect(await mayChoose(8), isFalse);
+      expect(await mayChoose(9), isFalse);
+      endFirst();
+      expect(await mayChoose(7), isFalse);
+    });
+  });
+
   group('the android side', () {
     final kotlin = File(
       'android/app/src/main/kotlin/dev/stube/general/DocumentPicker.kt',
