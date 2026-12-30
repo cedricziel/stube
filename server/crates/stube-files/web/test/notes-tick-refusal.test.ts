@@ -1011,6 +1011,85 @@ it("lost_answer_after_landing_then_undo_and_retype_saves_one_text", async () => 
   ]);
 });
 
+for (const end of ["close", "reopen"] as const) {
+  for (const undo of [true, false]) {
+    it(`refused_new_note_reload_${undo ? "undo" : "keep"}_${end}`, async () => {
+      const server = filled();
+      let refuse = false;
+      let refused = 0;
+      const { api } = server;
+      server.api = {
+        ...api,
+        fetch: async (path, init = {}) => {
+          if (
+            refuse &&
+            (init.method ?? "GET").toUpperCase() === "PUT" &&
+            path.endsWith("/content")
+          ) {
+            refused += 1;
+            return denied(403);
+          }
+          return api.fetch(path, init);
+        },
+      };
+      const app = openNotes(server, "/");
+      cleanup.push(() => app.unmount());
+      await app.ui.findByRole("tree");
+      fireEvent.click(app.ui.getByRole("button", { name: "New note" }));
+      const area = await app.ui.findByRole("textbox", { name: "Text of the new note" });
+      write(area, "Shopping\n\n- [ ] Milk\n\nTwo");
+      saveNow(area);
+      await settle();
+      const file = [...server.files.values()].find(({ name }) => name === "Shopping.md");
+      if (!file) throw new Error("no Shopping.md");
+      file.text += "\n\nTHEIRS";
+      file.version += 1;
+      const here = (): HTMLElement =>
+        app.ui.getByRole("textbox", { name: /^Text of/ });
+      expect(await until(() => textOf(here()).includes("THEIRS"))).toBe(true);
+      await settle();
+      refuse = true;
+      const loaded = textOf(here());
+      fireEvent.click(app.ui.getByRole("checkbox", { name: /Milk/ }));
+      await pass(300);
+      write(here(), textOf(here()).replace("Two", "Two MINE"));
+      saveNow(here());
+      await settle();
+      if (undo) {
+        write(here(), loaded);
+        await settle();
+      }
+      refuse = false;
+      const expected = undo ? loaded : ticked(loaded).replace("Two", "Two MINE");
+      expect(refused).toBe(1);
+      expect(!window.dispatchEvent(new Event("beforeunload", { cancelable: true }))).toBe(
+        !undo,
+      );
+      if (end === "close") {
+        let shut: boolean | undefined;
+        const closing = app.close().then((yes) => {
+          shut = yes;
+        });
+        expect(await until(() => shut !== undefined)).toBe(true);
+        await closing;
+        await settle();
+        expect(shut).toBe(true);
+      } else {
+        await switchTo(app.ui, "Backpack repair");
+        await settle();
+        await switchTo(app.ui, "Shopping");
+        await settle();
+        expect(textOf(here())).toBe(expected);
+      }
+      expect(
+        [...server.files.values()]
+          .filter(({ name }) => name.startsWith("Shopping"))
+          .map(({ name, text }) => [name, text]),
+      ).toEqual([["Shopping.md", expected]]);
+    }, 120_000);
+  }
+}
+
 it("v7_typed_and_taken_back_with_a_refused_tick_uses_the_tick_toast", async () => {
   let refused = true;
   const { ui, area, server, el, calls } = await pageOn(async (_server, method, path, _init, go) => {

@@ -1482,7 +1482,7 @@ describe("Releasing a taken-back draft", () => {
     expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
   });
 
-  it("release_keeps_a_draft_when_a_copy_is_kept", async () => {
+  it("release_keeps_a_draft_when_a_copy_version_is_unknown", async () => {
     const server = fresh();
     intercept(server, async (method, path, _init, go) => {
       const response = await go();
@@ -1503,5 +1503,19 @@ describe("Releasing a taken-back draft", () => {
     desk.hold(GARDEN, draft(JULY));
     desk.release(GARDEN);
     expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
+  });
+
+  it("release_forgets_a_new_files_known_version_draft", async () => {
+    const server = filled();
+    const desk = newDesk(server);
+    const saved = await desk.save("n", note(SHOP));
+    expect(saved.written?.copy).toBeDefined();
+    expect(saved.written?.base?.text).toBe(SHOP);
+    desk.hold("n", note(SHOP_MINE));
+    desk.release("n");
+    expect(await desk.left("n")).toBeUndefined();
+    const later = await desk.save("n", note(SHOP_MINE));
+    expect(later.written?.copy).toBe(saved.written?.copy);
+    expectShopping(server, SHOP_MINE, 2);
   });
 });

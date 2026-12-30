@@ -137,7 +137,7 @@ export class Desk {
   /** Forgets a text that was refused and then taken back. A save that may have landed stays. */
   release(id: string): void {
     const state = this.#states.get(id);
-    if (this.#running.has(id) || state?.lost || state?.confirmed || state?.copy) return;
+    if (this.#running.has(id) || state?.lost || state?.confirmed) return;
     this.#drafts.delete(id);
   }
 
