@@ -31,21 +31,3 @@ final class CoreAlbumContributions implements AlbumContributions {
     for (final item in page.items) item.id: ?item.addedBy,
   };
 }
-
-/// The name of the account [id] in the household's member list.
-String albumPersonName(Map<String, String> names, String id) =>
-    names[id] ?? 'Someone who left';
-
-/// Who an album is shared with, in words; [people] are the names of the
-/// [audience]'s accounts, as far as they are known.
-String albumSharedWith(AlbumAudience? audience, List<String> people) {
-  if (audience?.everyone ?? false) return 'Shared with everyone at home';
-  return switch (people) {
-    [] => 'Shared',
-    [final one] => 'Shared with $one',
-    [final one, final two] => 'Shared with $one and $two',
-    [final one, final two, final three] => 'Shared with $one, $two and $three',
-    [final one, final two, ...final others] =>
-      'Shared with $one, $two and ${others.length} others',
-  };
-}
