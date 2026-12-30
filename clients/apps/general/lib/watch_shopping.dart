@@ -80,12 +80,13 @@ final class WatchShopping {
             args['checked'] != (!item.checked).toString()) {
           return {'status': 'conflict'};
         }
-        await api.put<ShoppingItem>(
-          '/api/tasks/v1/shopping/${item.id}/checked',
-          body: {'checked': !item.checked, 'revision': item.revision},
-          idempotencyKey: args['key']! as String,
-          decode: (json) =>
-              ShoppingItem.fromJson(json! as Map<String, dynamic>),
+        final edit = TasksApi(api.forMutation(args['key']! as String));
+        await edit.setShoppingChecked(
+          id: item.id,
+          body: SetShoppingChecked(
+            checked: !item.checked,
+            revision: item.revision,
+          ),
         );
         if (stale()) return {'status': 'reset'};
         return await read({'context': _context, 'list': selected});

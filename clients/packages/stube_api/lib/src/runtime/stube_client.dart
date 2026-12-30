@@ -57,6 +57,19 @@ class StubeClient {
 
   final http.Client _http;
 
+  String? _mutationKey;
+  bool _used = false;
+
+  /// Shares this session and transport for one generated mutation with [key].
+  /// Create a new view with the same key and payload for an explicit retry.
+  StubeClient forMutation(String key) => StubeClient(
+    baseUrl: baseUrl,
+    httpClient: _http,
+    bearerToken: bearerToken,
+    defaultAbortTrigger: defaultAbortTrigger,
+    auth: auth,
+  ).._mutationKey = key;
+
   /// `GET`, decoded by [decode]. Completing [abortTrigger] before the response arrives closes the
   /// connection and throws [http.RequestAbortedException].
   Future<T> get<T>(
@@ -357,6 +370,13 @@ class StubeClient {
     final unsafe = method != 'GET';
     // One key for the whole call, so a retry after a refresh is the same
     // request to the server.
+    if (unsafe && _mutationKey != null) {
+      if (_used || idempotencyKey != null) {
+        throw StateError('A scoped mutation must use its key exactly once.');
+      }
+      _used = true;
+      idempotencyKey = _mutationKey;
+    }
     final key = unsafe ? _quoted(idempotencyKey ?? _uuid4()) : null;
     final encodedBody = body == null ? null : jsonEncode(body);
     var token = _token();
