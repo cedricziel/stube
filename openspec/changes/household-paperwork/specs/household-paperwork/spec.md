@@ -141,6 +141,27 @@ Files SHALL list the files with these values that the person can view, on the we
 - **WHEN** a member removes a file from paperwork
 - **THEN** its values are gone, and the file and its words stay
 
+### Requirement: Letters without details can be found
+
+Search SHALL mark a file that is paperwork and has no sender, no date and no amount, for people who can view it, and SHALL drop the mark when one of the three is saved. Letters from before the update SHALL get it without anyone acting. That SHALL change no file, version or date, and SHALL send no event.
+
+#### Scenario: One value is enough
+
+- **WHEN** a member has a letter without values and one with only a sender, and asks for paperwork without details
+- **THEN** REST and `core_search` return the first letter only
+- **AND** it leaves the answer when its sender, date or amount is saved, and returns when they are cleared
+
+#### Scenario: Another person's letter without details
+
+- **WHEN** another member, a member whose share ended or somebody in another household asks
+- **THEN** no result, facet or number hints at the letter
+
+#### Scenario: A letter from before the update
+
+- **WHEN** the server is updated and a household has a letter without values
+- **THEN** the filter finds it with nobody acting
+- **AND** the file, its dates and its version stay the same, and no event or activity is made
+
 ### Requirement: Suggestions are optional and local
 
 Files SHALL suggest supplier, date and amount only from text that the household's server has read, SHALL use no other service, and SHALL save nothing until a person confirms. It SHALL suggest only while the file has none of these values, and only to people who may change them. It SHALL suggest nothing for a value that the text gives in two ways. Everything SHALL work without suggestions.

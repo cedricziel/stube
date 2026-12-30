@@ -40,6 +40,15 @@ A search source SHALL declare the version of its documents. When a household has
 - **WHEN** one household's documents are rebuilt
 - **THEN** another household's index, records and runs are untouched
 
+### Requirement: A rebuild gives way to what people change
+
+While documents of a reindex wait to be written, the core SHALL write the documents and removals that a change of an object queued before them, whichever came first.
+
+#### Scenario: A file added during a rebuild
+
+- **WHEN** a rebuild has queued more documents than one step writes, and a person then adds one file and removes another
+- **THEN** the next step writes both changes first, and the rebuild goes on after them
+
 ### Requirement: Runs of the core are its own work
 
 The end of a run that a person started SHALL publish `dev.stube.core.reindex.completed` with the run and its type. The core SHALL NOT announce the runs it starts itself, and SHALL answer a request for the state of one as for a run that does not exist. A person SHALL be able to start a run while one of the core is active for the same scope; only another active run that a person started is a conflict.

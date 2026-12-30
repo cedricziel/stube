@@ -2170,7 +2170,8 @@ pub(crate) struct PendingRow {
     pub(crate) audience_id: Option<Uuid>,
 }
 
-/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds.
+/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds. What
+/// people changed goes before the documents of a reindex, which can be thousands.
 pub(crate) async fn claim(
     tx: &mut stube_sdk::HouseholdTx,
     household: HouseholdId,
@@ -2180,7 +2181,7 @@ pub(crate) async fn claim(
         "SELECT object_id, kind, revision, op, refresh, doc, audience_kind, audience_id \
          FROM core.search_pending \
          WHERE household_id = $1 AND split_part(kind, '/', 1) <> ALL($2) \
-         ORDER BY queued_at, object_id \
+         ORDER BY refresh, queued_at, object_id \
          FOR UPDATE SKIP LOCKED LIMIT $3",
     )
     .bind(household)
@@ -3118,6 +3119,35 @@ mod tests {
         assert!(matches!(error, SearchError::InvalidDocument(_)), "{error}");
         tx.commit().await.unwrap();
         assert_eq!(fixture.pending().await, []);
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_gives_way_to_what_people_change() {
+        let fixture = Fixture::new().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        let (added, removed) = (Uuid::now_v7(), Uuid::now_v7());
+        fixture.submit(added, 1, "just added", false).await.unwrap();
+        fixture.remove(removed, 1).await.unwrap();
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        assert!(fixture.document(added).await.is_some());
+        let waiting = fixture.pending().await;
+        assert_eq!(waiting, vec![(1, "upsert".to_owned(), true); 2]);
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        assert!(fixture.document(object(200)).await.is_some());
     }
 
     #[tokio::test]
