@@ -11,7 +11,7 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use parity::{Fixture, Reply};
+use parity::{CLIENT, Fixture, Reply};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -22,16 +22,29 @@ async fn setup() -> Fixture {
     Fixture::with_modules(vec![Box::new(stube_tables::Tables::default())]).await
 }
 
-async fn enable(f: &Fixture) {
-    f.own_home().await;
-    let admin = f.token("user", "core:read core:write core:admin", "/api", f.home);
+async fn toggle(f: &Fixture, household: stube_sdk::HouseholdId, enabled: bool) {
+    f.own(household).await;
+    let admin = f.token("user", "core:read core:write core:admin", "/api", household);
     let response = f.rest(
         &admin,
         "PUT",
         "/api/v1/household/modules/tables",
-        Some(json!({"enabled":true})),
+        Some(json!({"enabled":enabled})),
     );
     assert_eq!(response.status, 200, "{}", response.text);
+}
+
+async fn enable(f: &Fixture) {
+    toggle(f, f.home, true).await;
+}
+
+fn listed(f: &Fixture, agent: &str) -> bool {
+    let tools = f.mcp_list(agent);
+    tools.body["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["name"] == "tables_list")
 }
 
 struct Member<'a> {
@@ -249,22 +262,89 @@ fn hidden_problem(pair: &(Reply, Reply)) -> Value {
 async fn disabled_tables_is_unreachable() {
     let f = setup().await;
     let member = Member::new(&f, f.account);
-    let visible = || {
-        let tools = f.mcp_list(&member.agent);
-        tools.body["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|t| t["name"] == "tables_list")
-    };
-    assert!(!visible());
+    assert!(!listed(&f, &member.agent));
     assert_eq!(f.rest(&member.user, "GET", ROOT, None).status, 404);
     assert_eq!(
         f.mcp_call(&member.agent, "tables_list", &json!({})).body["error"]["code"],
         -32602
     );
     enable(&f).await;
-    assert_eq!(f.rest(&member.user, "GET", ROOT, None).status, 200);
+    let listed_rest = f.rest(&member.user, "GET", ROOT, None);
+    let listed_mcp = f.mcp_call(&member.agent, "tables_list", &json!({}));
+    assert!(
+        listed(&f, &member.agent),
+        "tables_list not listed after enabling: {}",
+        listed_mcp.text
+    );
+    assert_eq!(listed_rest.status, 200, "{}", listed_rest.text);
+    assert_eq!(
+        listed_mcp.structured()["items"],
+        json!([]),
+        "tables_list failed after enabling: {}",
+        listed_mcp.text
+    );
+    toggle(&f, f.home, false).await;
+    let disabled = f.mcp_call(&member.agent, "tables_list", &json!({}));
+    assert_eq!(
+        disabled.body["error"]["code"], -32602,
+        "disabled tables_list executed: {}",
+        disabled.text
+    );
+    assert!(!listed(&f, &member.agent));
+    assert_eq!(f.rest(&member.user, "GET", ROOT, None).status, 404);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn warm_disable_stops_protected_table_read() {
+    let f = setup().await;
+    f.join_other().await;
+    enable(&f).await;
+    toggle(&f, f.other, true).await;
+    f.approve_client_in(f.account, CLIENT, f.other).await;
+
+    let home = Member::new(&f, f.account);
+    let other = Member {
+        f: &f,
+        user: f.token("user", SCOPES, "/api", f.other),
+        agent: f.token("agent", SCOPES, "/mcp", f.other),
+    };
+    let private = home.write("tables_create", json!({"title":"Private Inventory"}), false);
+    let other_table = other.write("tables_create", json!({"title":"Other Inventory"}), false);
+    let warm = f.mcp_call(&home.agent, "tables_list", &json!({}));
+    assert_eq!(
+        warm.structured()["items"][0]["id"],
+        private["id"],
+        "{}",
+        warm.text
+    );
+    let other_warm = other.read(ROOT, "tables_list", &json!({}));
+    assert_eq!(
+        other_warm["items"],
+        json!([other_table.clone()]),
+        "{other_warm}"
+    );
+
+    toggle(&f, f.home, false).await;
+    let stale = f.mcp_call(&home.agent, "tables_list", &json!({}));
+    assert!(
+        !stale.text.contains("Private Inventory"),
+        "post-disable read returned protected table: {}",
+        stale.text
+    );
+    assert_eq!(
+        stale.body["error"]["code"], -32602,
+        "post-disable read was not unknown: {}",
+        stale.text
+    );
+    assert!(!listed(&f, &home.agent));
+    assert!(listed(&f, &other.agent));
+    let other_after = other.read(ROOT, "tables_list", &json!({}));
+    assert_eq!(
+        other_after["items"],
+        json!([other_table]),
+        "unaffected household list changed: {other_after}"
+    );
     f.stop().await;
 }
 
