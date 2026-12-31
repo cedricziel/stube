@@ -795,6 +795,16 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     }
   }
 
+  /// The date of a day's chip. A day of an older year than the newest month
+  /// names it, since its month heading may have scrolled away.
+  String _chipDate(DateTime day, MaterialLocalizations localizations) {
+    // Months come newest first.
+    final newest = _monthFromKey(widget.months.first.key).year;
+    return day.year == newest
+        ? localizations.formatShortMonthDay(day)
+        : localizations.formatShortDate(day);
+  }
+
   /// A tile, and on the first of a day the day's heading for a screen reader,
   /// read before it.
   Widget _cell(_PhotosLibraryPicture picture, {required bool selectable}) {
@@ -813,7 +823,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
               item,
               day,
               selectable: selectable,
-              dateChip: first ? localizations.formatShortMonthDay(day) : null,
+              dateChip: first ? _chipDate(day, localizations) : null,
             ),
           ),
           if (first)

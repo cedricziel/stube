@@ -166,7 +166,7 @@ The Library SHALL keep the bucket list, the month bodies in view with the neares
 #### Scenario: Date the first photo of each day
 
 - **WHEN** a loaded month contains items from multiple local capture dates
-- **THEN** the first tile of each day carries a short date chip at its top left, formatted for the device locale, with no day heading between the days and items retaining the server's timeline order
+- **THEN** the first tile of each day carries a short date chip at its top left, formatted for the device locale, with its year where that is older than the year of the newest month, with no day heading between the days and items retaining the server's timeline order
 - **AND** while that tile is selected, the check mark takes the chip's place
 
 #### Scenario: A screen reader moves by day

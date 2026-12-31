@@ -782,6 +782,74 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('photos_library_grid_date_chip_names_the_year_of_an_older_one', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            for (final (i, year) in [2026, 2025].indexed)
+              PhotosLibraryTimelineMonth(
+                '$year-07',
+                count: 1,
+                items: [_asset(i, '$year-07-05T10:00:00')],
+              ),
+          ],
+          headingMonth: '2026-07',
+        ),
+        locale: const Locale('en', 'US'),
+      ),
+    );
+
+    // Once its month heading has scrolled away, the chip alone says the year.
+    expect(find.text('Jul 5'), findsOneWidget);
+    expect(find.text('Jul 5, 2025'), findsOneWidget);
+  });
+
+  testWidgets('photos_library_grid_german_date_chips_fit_at_2x_text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            for (final (i, year) in [2026, 2025].indexed)
+              PhotosLibraryTimelineMonth(
+                '$year-07',
+                count: 1,
+                items: [
+                  _badged(
+                    i,
+                    'photo',
+                    favourite: true,
+                    takenLocal: '$year-07-05T10:00:00',
+                  ),
+                ],
+              ),
+          ],
+          headingMonth: '2026-07',
+        ),
+        locale: const Locale('de', 'DE'),
+        textScale: 2,
+      ),
+    );
+
+    for (final (i, chip) in ['5. Juli', '5. Juli 2025'].indexed) {
+      final tile = tester.getRect(find.byType(StubeMediaTile).at(i));
+      final at = tester.getRect(find.text(chip));
+      expect(tile.contains(at.topLeft), isTrue, reason: chip);
+      expect(tile.contains(at.bottomRight), isTrue, reason: chip);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('photos_library_grid_month_count_is_the_rendered_tile_count', (
     tester,
   ) async {
@@ -1073,6 +1141,7 @@ Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
     Locale('en', 'US'),
     Locale('en', 'GB'),
     Locale('fr', 'FR'),
+    Locale('de', 'DE'),
   ],
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context)
@@ -1142,6 +1211,7 @@ PhotosTimelineBucketItem _badged(
   bool favourite = false,
   bool hasMotion = false,
   int? durationMs,
+  String? takenLocal,
 }) => PhotosTimelineBucketItem(
   archived: false,
   durationMs: durationMs,
@@ -1149,7 +1219,8 @@ PhotosTimelineBucketItem _badged(
   hasMotion: hasMotion,
   id: _assetId(index),
   kind: kind,
-  takenLocal: '2026-07-05T09:${index.toString().padLeft(2, '0')}:00',
+  takenLocal:
+      takenLocal ?? '2026-07-05T09:${index.toString().padLeft(2, '0')}:00',
   thumbV: 'v1',
   thumbhash: null,
 );

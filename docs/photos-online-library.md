@@ -19,7 +19,7 @@ All sample content in this guide is synthetic. The pictures are generated colour
 
 ## Browse by month and day
 
-Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. The first photo of each day carries a small date in its top left corner, written for your device's language, such as **Jul 5**. A screen reader reads the full date, such as Sunday, July 5, 2026, as a heading before that day's photos.
+Library is the first tab when you open Photos. The bar at the top says **Library** and keeps your Account avatar at the trailing edge. The newest month is at the top, with its name and, under it, how many photos and videos the month shows, for example **7 items** (**1 item** for a single one). The number counts the photos and videos in that month's grid, including the ones you have not scrolled to yet. If the server refuses a photo's thumbnail, that tile is dropped when it loads and the number goes down, so it can drop as you scroll. It also drops when a photo is removed from the grid. On a short screen the count sits on the same line as the month name instead of under it. Once the month name has scrolled out of view, the bar at the top shows it, under **Library** in the Photos app and beside **Albums** in Hub. The first photo of each day carries a small date in its top left corner, written for your device's language, such as **Jul 5**. For a day from an earlier year than your newest photos, it names the year too. A screen reader reads the full date, such as Sunday, July 5, 2026, as a heading before that day's photos. It says it once for each day.
 
 A tile can carry small white marks. The heart and the motion badge have a dark outline, and a video’s play glyph and length sit on a small dark pill, so each reads on any picture:
 
@@ -34,15 +34,15 @@ In Photos and Hub, pinch two fingers together on the Library to fit more photos 
 
 With a photo focused in the grid, press **−** for smaller thumbnails or **+** for larger ones. The number pad works too. With a screen reader, adjust **Photos per row**. Increasing the count fits more photos across the screen.
 
-Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a date is at the top, the first row beneath it stays in place. Near the end of the month, the grid stops at the last row.
+Resizing into another width range restores the default column count for that width. The grid fits five across at 600 dp and seven at 840 dp, measured after subtracting the width of any navigation rail. If you resize partway through a day, the first photo in the top row stays in that row where space allows. If a month heading is at the top, it stays in place. Near the end of the month, the grid stops at the last row.
 
 On a 390 dp wide screen the grid has three square columns, edge to edge, with 2 dp gaps:
 
-![The Library on a 390 dp wide screen, with the Set up backup pill, the All, Photos, Videos and Favourites chips, Select beside July 2026 and three columns of synthetic photos under two day headings, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
+![The Library on a 390 dp wide screen, with the Set up backup pill, the All, Photos, Videos and Favourites chips, Select beside July 2026 and three columns of synthetic photos in one month, a small date chip on the first photo of each day, a motion badge on the second photo, hearts on two photos, a video showing its length 1:23, the Go to month button beside the Account avatar, and the Library and Albums tabs](images/photos-online-library/library.png)
 
 On a 320 dp wide, short screen the grid has two columns. Scroll to bring the last row fully into view above the navigation bar, and Library, Albums and the Account avatar stay within reach:
 
-![The Library on a 320 dp wide, short screen, with filter chips that scroll sideways, Select beside the item count and two columns of synthetic photos above the navigation bar, with a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
+![The Library on a 320 dp wide, short screen, with filter chips that scroll sideways, Select beside the item count and two columns of synthetic photos above the navigation bar, with a date chip on the first photo and a heart and motion badge on the top right photo](images/photos-online-library/library-320-short.png)
 
 ## Show only photos, videos or favourites
 
@@ -78,7 +78,7 @@ On a 320 dp wide, short screen the controls keep the same size and stay inside t
 
 In a wide window, such as an iPad in landscape, the photo opens beside the grid instead of over it. Tap another photo in the grid to show it there. The grid scrolls along as you step through the month. Choose **Close photo** (✕) to give the grid the full width again. If you make the window narrower, the photo moves to a page of its own and keeps its zoom.
 
-![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
+![The Library on a 1194 dp wide iPad screen: the July 2026 grid with three columns and date chips on the left, and the third photo beside it with Close photo, Photo info, Previous photo and Next photo. A real-widget render with synthetic data.](images/photos-online-library/still-viewer-wide.png)
 
 To check when a photo was taken, open it in the Library and tap **Photo info** (ⓘ). It shows the date and local time at capture, then the place, the camera, and the file name with its dimensions and size. A row with nothing to show is left out. The server finds the place from the photo's coordinates, offline: no coordinate leaves it. Place names come from [GeoNames](https://www.geonames.org/) (CC BY 4.0, see the [third-party notices](third-party-notices.md)). On a phone the info opens as a sheet over the photo: swipe it down, tap the photo above it, or choose **Close photo info** (✕). On a wider screen it opens as a page, and **Back** returns to the same photo. Opening the panel doesn’t download the original.
 
