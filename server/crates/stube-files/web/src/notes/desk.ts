@@ -170,7 +170,7 @@ export class Desk {
     for (const id of [...this.#returned]) {
       const draft = this.#drafts.get(id);
       if (!draft || !this.#returned.has(id) || this.#running.has(id)) continue;
-      const report = await this.save(id, draft);
+      const report = await this.save(id, draft, true);
       if (report.unsure || report.later) continue;
       this.#returned.delete(id);
       told(draft, report);
@@ -216,12 +216,15 @@ export class Desk {
     this.typed(id, draft);
   }
 
-  /** Forgets a text that was refused and then taken back. A save that may have landed stays. */
-  release(id: string): void {
+  /**
+   * Forgets a text that was refused and then taken back to `shown`, the version the page knows. It
+   * stays while the server has, or may have, another text than the page shows.
+   */
+  release(id: string, shown?: Base): void {
     const state = this.#states.get(id);
     if (this.#running.has(id) || state?.lost || state?.confirmed) return;
-    // A save of before landed after all, so the text the page went back to is not on the server.
-    if (state?.pane && state.base && !same(state.pane, state.base)) return;
+    // A save of before landed after all, and the page does not know that version.
+    if (shown && state?.base && same(state.pane, shown) && !same(state.base, shown)) return;
     this.#drafts.delete(id);
     if (this.#words.delete(id)) void this.#shelf?.write(id);
   }
@@ -479,9 +482,10 @@ export class Desk {
     );
   }
 
-  /** Saves `draft`, after an earlier save of the same note. */
-  async save(id: string, draft: Draft): Promise<Report> {
-    this.hold(id, draft);
+  /** Saves `draft`, after an earlier save of the same note. Sent `again`, it may not be the newest text. */
+  async save(id: string, draft: Draft, again = false): Promise<Report> {
+    if (again && this.#words.has(id)) this.#drafts.set(id, draft);
+    else this.hold(id, draft);
     const epoch = this.#epoch.get(id) ?? 0;
     const before = this.#running.get(id);
     const report = (async () => {
@@ -607,8 +611,12 @@ export class Desk {
     if (written && this.#current(id, epoch)) {
       const words = this.#words.get(id);
       if (words?.text === draft.text) this.#words.delete(id);
-      else if (words && written.base && !this.#states.has(id))
-        this.#words.set(id, { ...words, base: written.base, parent: written.parent ?? words.parent, name: written.name });
+      else if (words && written.base && !this.#states.has(id)) {
+        const { base, copy, name, parent = words.parent } = written;
+        // The page may never hear of this version, so the next save goes on from here.
+        if (copy) this.#words.set(id, { ...words, base, parent, name });
+        else this.#states.set(id, slot(draft.base, base, parent, name));
+      }
     }
     void this.#shelf?.write(id);
     if (lost) this.#shelf?.stay();
@@ -651,7 +659,7 @@ export class Desk {
   async saveAll(): Promise<boolean> {
     await Promise.all([...this.#ticks.values()].map((one) => one.flush()));
     await Promise.all([...this.#running.values()].map((run) => run.report));
-    for (const [id, draft] of [...this.#drafts]) await this.save(id, draft);
+    for (const [id, draft] of [...this.#drafts]) await this.save(id, draft, true);
     return !this.waiting;
   }
 }
