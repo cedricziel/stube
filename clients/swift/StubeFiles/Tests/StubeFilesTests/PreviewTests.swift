@@ -18,6 +18,21 @@ private func place(_ server: FakeServer) -> FilesPlace {
         fetch: { _, request, _ in try server.download(request) }, wait: .zero)
 }
 
+private final class Told: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [String: Result<Data?, any Error>] = [:]
+    func add(_ id: String, _ preview: Result<Data?, any Error>) { lock.withLock { all[id] = preview } }
+    var results: [String: Result<Data?, any Error>] { lock.withLock { all } }
+}
+
+extension FilesPlace {
+    fileprivate func preview(of id: String, pixels: Double) async throws -> Data? {
+        let told = Told()
+        await previews(of: [id], pixels: pixels) { told.add($0, $1) }
+        return try #require(told.results[id]).get()
+    }
+}
+
 private func size(_ preview: Data?) throws -> String? {
     try preview.map { try JSONDecoder().decode([String: String].self, from: $0) }?["preview"]
 }
@@ -51,6 +66,22 @@ private func size(_ preview: Data?) throws -> String? {
     let server = server(.making(100))
     await #expect(throws: StubeResponseError.self) { try await place(server).preview(of: file("a"), pixels: 100) }
     #expect(server.requests.count == 5)
+}
+
+@Test func previewsBeingMadeDoNotHoldUpTheRest() async throws {
+    let ids = (1...8).map { file("\($0)") }
+    let nodes = ids.enumerated().map { index, id in
+        FakeServer.Node(
+            id: id, name: id, parent: home.root, space: home.id, preview: index < 6 ? .making(1) : .ready)
+    }
+    let server = FakeServer(spaces: [home], nodes: nodes)
+    let told = Told()
+    await place(server).previews(of: ids, pixels: 100) { told.add($0, $1) }
+    #expect(
+        try told.results.mapValues { try size($0.get()) } == Dictionary(uniqueKeysWithValues: ids.map { ($0, "small") })
+    )
+    #expect(Set(server.requests.prefix(8)).count == 8)
+    #expect(server.requests.count == 14)
 }
 
 @Test func aPreviewRenewsTheSignIn() async throws {
