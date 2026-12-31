@@ -96,7 +96,9 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     config.protocolClasses = [Fixture.self]
     let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
     defer { api.close() }
-    let connection = Connection()
+    let connection = Connection(
+        server: "https://home.invalid", read: { _ in nil }, save: { _, _ in }, oauth: OAuth()
+    )
     connection.api = api
     let stream = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
     defer { stream.stop() }
