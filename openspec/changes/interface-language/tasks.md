@@ -107,7 +107,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1d2 Start with `says_what_the_album_holds`. The page of one album and its edit, share and leave dialogs.
 - [x] 7.1d3 Start with `names_the_grid_and_how_to_select`. The photos of an album: selecting, menus, removing and the cover. Adding to an album is 7.1d4.
 - [x] 7.1d4 Start with `names_the_dialog_for_adding_photos`. Adding to an album, who will see the photos, and the album an assistant suggests.
-- [ ] 7.1e The link window and Shared links.
+- [x] 7.1e Start with `lists_the_shared_links_and_ends_one`. The link window and Shared links.
 - [x] 7.1f Start with `says_how_the_phones_are_and_what_each_one_reported`. Phone backups: the line and its list.
 - [x] 7.1f2 Start with `asks_for_the_export_and_says_what_it_will_do`. The dialog that imports an exported library.
 - [x] 7.1f2b Start with `says_every_note_in_german`. What the import finds about single files, its stops and its receipt.
