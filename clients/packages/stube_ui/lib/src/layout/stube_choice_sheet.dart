@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../texts/stube_language.dart';
 import '../theme/tokens.dart';
 import 'stube_filter_field.dart';
 import 'stube_scaffold.dart';
@@ -21,16 +22,19 @@ Future<R?> showStubeChoiceSheet<T, R>({
   showDragHandle: true,
   isScrollControlled: true,
   useSafeArea: true,
-  builder: (context) => Padding(
-    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-    child: _Choices<T>(
-      title: title,
-      choices: choices,
-      labelOf: labelOf,
-      filterLabel: filterLabel,
-      clearTooltip: clearTooltip,
-      emptyMessage: emptyMessage,
-      row: row,
+  barrierLabel: StubeTranslated.materialOf(context).scrimLabel,
+  builder: (context) => StubeTranslated(
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: _Choices<T>(
+        title: title,
+        choices: choices,
+        labelOf: labelOf,
+        filterLabel: filterLabel,
+        clearTooltip: clearTooltip,
+        emptyMessage: emptyMessage,
+        row: row,
+      ),
     ),
   ),
 );

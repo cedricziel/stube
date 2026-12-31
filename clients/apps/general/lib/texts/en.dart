@@ -189,6 +189,8 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get backups => 'Backups';
   @override
+  String get backupStatusFailed => "Couldn't load the backup status.";
+  @override
   String get backupStatusAgain => 'Retry server status';
   @override
   String get noBackup => 'No backup recorded yet';

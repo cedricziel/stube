@@ -148,7 +148,7 @@ export const de: Texts = {
     sharedBy: (person) => `Geteilt von ${person}`,
     showAll: (app) => `Alle in ${app} anzeigen`,
     more: "Mehr Ergebnisse",
-    moreAgain: "Weitere Ergebnisse erneut laden",
+    moreAgain: "Weitere Ergebnisse noch einmal laden",
     searching: "Suche läuft",
     loadingMore: "Weitere Ergebnisse werden geladen …",
     moreFailed: "Weitere Ergebnisse konnten nicht geladen werden.",

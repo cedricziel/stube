@@ -850,7 +850,7 @@ class _TasksState extends State<_Tasks> {
 
   /// Ends the share that names this person. Only the owner can give the list back.
   Future<void> leaveList(_ListInfo list, String id) async {
-    final agreed = await showDialog<bool>(
+    final agreed = await showStubeDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(share.leaveQuestion(list.name)),
@@ -896,7 +896,7 @@ class _TasksState extends State<_Tasks> {
 
   /// Makes the person the owner of a list whose owner has left.
   Future<void> takeOver(_ListInfo list) async {
-    final agreed = await showDialog<bool>(
+    final agreed = await showStubeDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(share.takeOverQuestion(list.name)),
@@ -1029,7 +1029,7 @@ class _TasksState extends State<_Tasks> {
     final from = openList;
     final chosen = isChosen(to) || from != null && isChosen(from);
     if (isOwn(to) != mine || chosen || becomesMine) {
-      final agreed = await showDialog<bool>(
+      final agreed = await showStubeDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(says.moveQuestion(name, nameOf(to))),
@@ -1091,7 +1091,7 @@ class _TasksState extends State<_Tasks> {
   /// An added list goes with its tasks, so the person agrees first.
   Future<void> removeList(_ListInfo list) async {
     if (list.kind == 'added') {
-      final agreed = await showDialog<bool>(
+      final agreed = await showStubeDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(says.deleteListQuestion(list.name)),

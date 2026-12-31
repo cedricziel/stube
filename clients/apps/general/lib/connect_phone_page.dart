@@ -411,6 +411,7 @@ class _ConnectPhonePageState extends State<ConnectPhonePage> {
   ];
 
   List<Widget> _body(PhoneSetup setup) => [
+    if (_says.connectIntro(widget.appName) case final intro?) Text(intro),
     if (_password == null && _easy(setup)) ...[
       Text(_says.setUpAdvice),
       if (_continued)

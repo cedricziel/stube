@@ -542,7 +542,8 @@ void main() {
       );
       await connect(tester, textScale: scale, language: language);
       check(tester);
-      expect(find.text('Handy mit „Kalender“ verbinden'), findsOneWidget);
+      expect(find.text('Handy verbinden'), findsOneWidget);
+      expect(find.textContaining('Handy mit „Kalender“.'), findsOneWidget);
       expect(find.text('Nie verwendet'), findsOneWidget);
       expect(find.textContaining('Zuletzt verwendet am '), findsOneWidget);
       expect(find.textContaining('Öffnet auch Kontakte'), findsOneWidget);

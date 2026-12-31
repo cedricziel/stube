@@ -339,7 +339,7 @@ class _PublicationControlsState extends State<_PublicationControls> {
     final navigator = Navigator.of(context, rootNavigator: true);
     final route = DialogRoute<T>(
       context: context,
-      builder: builder,
+      builder: (_) => StubeTranslated(child: Builder(builder: builder)),
       barrierDismissible: false,
     );
     _dialogRoute = route;

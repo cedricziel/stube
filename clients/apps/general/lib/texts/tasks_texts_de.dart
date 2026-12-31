@@ -161,7 +161,8 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String get deletedLists => 'Gelöschte Listen';
   @override
-  String restorable(int tasks, String until) => '${count(tasks)}, bis $until';
+  String restorable(int tasks, String until) =>
+      '${count(tasks)} · wird am $until gelöscht';
   @override
   String restore([String? name]) =>
       name == null ? 'Wiederherstellen' : '$name wiederherstellen';
