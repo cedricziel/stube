@@ -32,6 +32,12 @@ bundle exec fastlane ios tv_archive version:1.0.0 build_number:1
 
 If you created an access token for an earlier TV build, revoke it under **Settings → App passwords and tokens → Access tokens**.
 
+## Browse with the remote
+
+Move left or right along the album covers to see a larger preview and the item count. Select an album to open its grid. If the grid offers **Load more**, load the photos you want to include before starting a slideshow.
+
+Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. With VoiceOver, use the photo’s Actions menu to move between photos or play and pause the slideshow.
+
 ## Checks
 
 Run `swift test` on macOS for request, authorization, paging and AVFoundation checks. The playback fixture uses one second of silence and makes no network requests.

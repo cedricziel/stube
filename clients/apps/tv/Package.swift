@@ -7,6 +7,6 @@ let package = Package(
     targets: [
         .target(
             name: "TVMedia", dependencies: ["StubeAPI"], path: "Sources",
-            exclude: ["TV.swift", "Player.swift", "Assets.xcassets"]),
+            exclude: ["TV.swift", "Player.swift", "AlbumViewer.swift", "Assets.xcassets"]),
         .testTarget(name: "MediaTests", dependencies: ["TVMedia"], path: "Tests"),
     ])
