@@ -249,11 +249,59 @@ class GermanTexts extends StubeTexts {
     ),
     'urn:stube:problem:forbidden' => (
       title: 'Das ist nicht erlaubt',
-      detail: _serverSays(detail),
+      detail: null,
     ),
     'urn:stube:problem:not-found' => (
       title: 'Nicht gefunden',
-      detail: _serverSays(detail),
+      detail: 'Vielleicht wurde es gelöscht, oder du hast keinen Zugriff mehr.',
+    ),
+    'urn:stube:problem:validation' => (
+      title: 'Etwas stimmt hier noch nicht',
+      detail: 'Prüfe deine Angaben und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:step-up-required' => (
+      title: 'Bestätige zuerst, dass du es bist',
+      detail: 'Melde dich neu an und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:household-required' => (
+      title: 'Kein Haushalt gewählt',
+      detail: 'Wähle einen Haushalt und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:method-not-allowed' => (
+      title: 'Dieser Server kann das nicht',
+      detail: 'Vielleicht braucht er ein Update.',
+    ),
+    'urn:stube:problem:conflict' => (
+      title: 'Das passt nicht zum aktuellen Stand',
+      detail: 'Lade neu und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:precondition-failed' => (
+      title: 'Das wurde inzwischen geändert',
+      detail: 'Lade neu und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:cannot-calculate-changes' => (
+      title: 'Dieser Stand ist zu alt',
+      detail: 'Lade neu.',
+    ),
+    'urn:stube:problem:payload-too-large' => (
+      title: 'Das ist zu groß',
+      detail: 'So viel auf einmal nimmt der Server nicht an.',
+    ),
+    'urn:stube:problem:idempotency-key-reused' => (
+      title: 'Das wurde schon einmal gesendet',
+      detail: 'Lade neu und sieh nach, bevor du es noch einmal versuchst.',
+    ),
+    'urn:stube:problem:insufficient-storage' => (
+      title: 'Der Speicherplatz reicht nicht',
+      detail: 'Auf dem Server ist nicht genug Platz dafür.',
+    ),
+    'urn:stube:problem:unavailable' => (
+      title: 'Der Server antwortet nicht',
+      detail: 'Prüfe deine Verbindung und versuche es noch einmal.',
+    ),
+    'urn:stube:problem:search:invalid-cursor' => (
+      title: 'Diese Suche ist nicht mehr aktuell',
+      detail: 'Suche noch einmal.',
     ),
     _ => (title: 'Das ging nicht', detail: _serverSays(detail ?? title)),
   };

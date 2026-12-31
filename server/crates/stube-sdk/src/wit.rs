@@ -21,15 +21,25 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("search", include_str!("../wit/search.wit")),
     ("server-folders", include_str!("../wit/server-folders.wit")),
     ("thumbnails", include_str!("../wit/thumbnails.wit")),
+    ("types", include_str!("../wit/types.wit")),
+    ("wasm-module", include_str!("../wit/wasm-module.wit")),
     (
         "workflow-authority",
         include_str!("../wit/workflow-authority.wit"),
     ),
 ];
 
-/// Parses one document. The documents use each other's interfaces across files, so only
-/// those that declare everything they use are parsed here; every document's package line
-/// is checked in [`tests::package_version_matches_contract_version`].
+/// Resolves the published folder the way the tools of a module author do.
+fn package() -> (wit_parser::Resolve, wit_parser::PackageId) {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("wit");
+    let mut resolve = wit_parser::Resolve::default();
+    let (id, _) = resolve
+        .push_dir(&folder)
+        .unwrap_or_else(|error| panic!("the WIT documents do not resolve together: {error:#}"));
+    (resolve, id)
+}
+
+/// Parses one document that declares everything it uses. [`package`] resolves them all.
 fn parse(name: &str, source: &str) -> (wit_parser::Resolve, wit_parser::PackageId) {
     let mut resolve = wit_parser::Resolve::default();
     let id = resolve
@@ -51,6 +61,67 @@ fn interfaces(resolve: &wit_parser::Resolve, package: wit_parser::PackageId) -> 
 mod tests {
     use super::*;
     use wit_parser::{Type, TypeDefKind};
+
+    #[test]
+    fn every_wit_document_resolves_as_one_package() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("wit");
+        let mut files: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "wit"))
+            .map(|path| path.file_stem().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        files.sort_unstable();
+        let listed: Vec<_> = DOCUMENTS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(
+            files, listed,
+            "`DOCUMENTS` lists every file, sorted by name"
+        );
+
+        let (resolve, id) = package();
+        let declared = interfaces(&resolve, id);
+        for interface in [
+            "types",
+            "mcp-handler",
+            "records",
+            "content",
+            "server-folders",
+        ] {
+            assert!(
+                declared.iter().any(|name| name == interface),
+                "the package lacks `{interface}`: {declared:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wasm_module_world_offers_records_and_nothing_else() {
+        let (resolve, id) = package();
+        let world = &resolve.worlds[resolve.packages[id].worlds["wasm-module"]];
+        let names = |items: Vec<&wit_parser::WorldKey>| -> Vec<String> {
+            let mut names: Vec<_> = items
+                .into_iter()
+                .map(|key| resolve.name_world_key(key))
+                .collect();
+            names.sort_unstable();
+            names
+        };
+        let expected = |interfaces: &[&str]| -> Vec<String> {
+            interfaces
+                .iter()
+                .map(|name| format!("stube:core/{name}@{}", crate::MODULE_CONTRACT_VERSION))
+                .collect()
+        };
+        // Everything but `records` declares types or the handle of the current call.
+        assert_eq!(
+            names(world.imports.keys().collect()),
+            expected(&["call-context", "mcp-types", "records", "types"])
+        );
+        assert_eq!(
+            names(world.exports.keys().collect()),
+            expected(&["guest", "mcp-handler"])
+        );
+    }
 
     #[test]
     fn search_and_activity_wit_parses() {

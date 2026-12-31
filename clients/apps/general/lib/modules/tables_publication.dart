@@ -434,6 +434,9 @@ class _PublishDialogState extends State<_PublishDialog> {
   bool _busy = false;
   _PublishAttempt? _pending;
   String? _failed;
+
+  /// What is wrong with the typed name.
+  String? _nameError;
   StubeProblem? _refused;
 
   @override
@@ -458,16 +461,18 @@ class _PublishDialogState extends State<_PublishDialog> {
     var request = existing;
     if (request == null) {
       final name = _name.text.trim();
-      if (name.isEmpty) {
-        setState(() => _failed = copy.enterAppName);
-        return;
-      }
-      if (name.runes.length > 80) {
-        setState(() => _failed = copy.appNameTooLong);
-        return;
-      }
-      if (_hasControlCharacters(name)) {
-        setState(() => _failed = copy.appNameInvalid);
+      final wrong = name.isEmpty
+          ? copy.enterAppName
+          : name.runes.length > 80
+          ? copy.appNameTooLong
+          : _hasControlCharacters(name)
+          ? copy.appNameInvalid
+          : null;
+      if (wrong != null) {
+        setState(() {
+          _nameError = wrong;
+          _failed = null;
+        });
         return;
       }
       request = _PublishAttempt(
@@ -483,6 +488,7 @@ class _PublishDialogState extends State<_PublishDialog> {
     setState(() {
       _busy = true;
       _failed = null;
+      _nameError = null;
       _refused = null;
       _pending = request;
     });
@@ -522,7 +528,7 @@ class _PublishDialogState extends State<_PublishDialog> {
         setState(() {
           _pending = null;
           _refused = e;
-          _failed = _problemText(e);
+          _failed = _problemText(copy, e);
         });
       }
     } on Object {
@@ -584,7 +590,7 @@ class _PublishDialogState extends State<_PublishDialog> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
     final locked = _busy || _pending != null;
-    final fieldError = _fieldErrorText(_refused, 'name');
+    final fieldError = _nameError ?? _fieldErrorText(copy, _refused, 'name');
     return PopScope(
       canPop: !_busy,
       child: AlertDialog(
@@ -604,7 +610,12 @@ class _PublishDialogState extends State<_PublishDialog> {
               decoration: InputDecoration(
                 labelText: copy.appName,
                 errorText: fieldError,
+                errorMaxLines: 4,
               ),
+              onChanged: (_) => setState(() {
+                _nameError = null;
+                _refused = null;
+              }),
               onSubmitted: (_) {
                 if (!_busy) unawaited(_publish());
               },
@@ -736,7 +747,7 @@ class _RemoveAppDialogState extends State<_RemoveAppDialog> {
       } else {
         _pending = null;
         widget.onPendingChanged(null);
-        setState(() => _failed = _problemText(e));
+        setState(() => _failed = _problemText(copy, e));
       }
     } on Object {
       if (!mounted || !widget.isCurrent()) return;

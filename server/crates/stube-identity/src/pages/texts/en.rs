@@ -174,6 +174,7 @@ pub(in crate::pages) const EN: Texts = Texts {
         it_may: "It will be able to:",
         photos: "See your photos and videos",
         music: "Listen to your music",
+        names: "See your name and the name of your household",
         allow: "Allow",
         refuse: "Refuse",
         allowed: ("Your TV signs in now.", "You can close this page."),

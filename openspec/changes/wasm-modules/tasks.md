@@ -1,13 +1,13 @@
 # Tasks
 
-One group per PR, in order. Write each named failing test first. Take the next free module contract minor version when group 1 merges; Workflows has reserved 1.60.
+One group per PR, in order. Write each named failing test first. Group 1 takes module contract 1.62.
 
 ## 1. Publish a contract that authors can build against
 
 Unblocks the author, who cannot generate bindings from the files today.
 
-- [ ] 1.1 Fail `every_wit_document_resolves_as_one_package`, which today stops at the duplicate `call-confirmation`, before adding `types.wit` and correcting `mcp.wit`.
-- [ ] 1.2 Fail `wasm_module_world_offers_records_and_nothing_else` before adding `wasm-module.wit`. Update the `stube-core-extension` skill: a new WIT file must join the package test, and a published function keeps its type.
+- [x] 1.1 Fail `every_wit_document_resolves_as_one_package` before adding `types.wit` and correcting `mcp.wit`.
+- [x] 1.2 Fail `wasm_module_world_offers_records_and_nothing_else` before adding `wasm-module.wit`. Update the `stube-core-extension` skill: a new WIT file must join the package test, and a published function keeps its type.
 
 ## 2. Contain an untrusted component
 

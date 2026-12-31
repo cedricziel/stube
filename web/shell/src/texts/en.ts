@@ -151,6 +151,10 @@ export const en = {
     note: "Note",
     /** The German names of the first task lists, by their stored name. */
     firstLists: {} as Record<string, string>,
+    /** The title of an event without one. */
+    untitled: "Untitled",
+    /** Where an event or a contact is kept, by the server's word. The server's line is English. */
+    places: null as Record<string, string> | null,
     items: (count: number) =>
       `${String(count)} ${count === 1 ? "item" : "items"}`,
     sharedBy: (person: string) => `Shared by ${person}`,

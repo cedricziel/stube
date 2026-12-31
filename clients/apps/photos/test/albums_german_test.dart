@@ -244,7 +244,7 @@ void main() {
       await tester.pump();
       await tap(tester, find.text('Erstellen'));
       expect(
-        find.text('Das ging nicht. Der Server meldet: „Not now“'),
+        find.textContaining('Der Server antwortet nicht. Prüfe'),
         findsOneWidget,
       );
       expect(find.text('Noch einmal versuchen'), findsOneWidget);
