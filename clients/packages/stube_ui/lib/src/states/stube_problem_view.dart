@@ -155,6 +155,8 @@ class _StubeProblemViewState extends State<StubeProblemView> {
                 _wait == Duration.zero
                     ? says.retry
                     : says.retryIn(_wait.inSeconds),
+                // Large text wraps it.
+                textAlign: TextAlign.center,
               ),
             ),
           ],

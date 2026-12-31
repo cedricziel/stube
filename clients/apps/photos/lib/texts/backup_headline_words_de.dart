@@ -232,7 +232,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String get retrying => 'Wird erneut versucht …';
 
   @override
-  String retry(int n) => '${_items(n)} erneut versuchen';
+  String retry(int n) => '${_items(n)} noch einmal versuchen';
 
   @override
   String get goesOnByItself => 'Geht von selbst weiter';

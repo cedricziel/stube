@@ -119,7 +119,7 @@ class _TablesCopy {
   }
 
   String get tables => german ? 'Tabellen' : 'Tables';
-  String get refresh => german ? 'Aktualisieren' : 'Refresh';
+  String get refresh => german ? 'Neu laden' : 'Refresh';
   String get newTable => german ? 'Neue Tabelle' : 'New table';
   String get loadingTables =>
       german ? 'Tabellen werden geladen' : 'Loading tables';
