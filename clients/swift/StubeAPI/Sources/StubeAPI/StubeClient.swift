@@ -84,26 +84,42 @@ public struct StubeClient: Sendable {
     }
 
     func send<Answer: Decodable>(_ request: URLRequest) async throws -> Answer {
+        try JSONDecoder().decode(Answer.self, from: await answer(to: request, among: [200, 201]).0)
+    }
+
+    func sendExpectingNothing(_ request: URLRequest) async throws {
+        _ = try await answer(to: request, among: [204])
+    }
+
+    func answer(to request: URLRequest, among expected: Set<Int>) async throws -> (Data, HTTPURLResponse) {
         let (data, response) = try await session.data(for: request, delegate: NoRedirects())
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard [200, 201].contains(http.statusCode) else {
+        guard expected.contains(http.statusCode) else {
             throw StubeResponseError(
                 status: http.statusCode, problem: try? JSONDecoder().decode(StubeProblem.self, from: data))
         }
-        return try JSONDecoder().decode(Answer.self, from: data)
+        return (data, http)
     }
 }
 
 extension URLRequest {
     /// This request as a change that sends `body` as JSON. `key` is made of letters, digits, `-`,
-    /// `.`, `_` and `~`, as a UUID is, so it needs no escapes in the header.
-    func write(_ method: String, body: some Encodable, key: String) throws -> URLRequest {
+    /// `.`, `_` and `~`, as a UUID is, so it needs no escapes in the header. With `ifMatch` the
+    /// server refuses the change unless the object still has that `ETag`.
+    func write(_ method: String, body: some Encodable, key: String, ifMatch: String? = nil) throws -> URLRequest {
+        try write(method, body: body).write(method, key: key, ifMatch: ifMatch)
+    }
+
+    /// This request as a change without a body.
+    func write(_ method: String, key: String, ifMatch: String? = nil) throws -> URLRequest {
         guard !key.isEmpty, key.utf8.count <= 255, key.unicodeScalars.allSatisfy(unreserved.contains) else {
             throw StubeClientError.key
         }
-        var request = try write(method, body: body)
+        var request = self
+        request.httpMethod = method
         request.setValue("\"\(key)\"", forHTTPHeaderField: "Idempotency-Key")
+        request.setValue(ifMatch, forHTTPHeaderField: "If-Match")
         return request
     }
 
