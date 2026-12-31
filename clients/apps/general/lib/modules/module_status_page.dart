@@ -64,6 +64,9 @@ class ModuleTryAgain extends StatelessWidget {
   Widget build(BuildContext context) => FilledButton(
     onPressed: onPressed,
     style: touchTarget(),
-    child: Text(label ?? HubTexts.ofScreen(context).tryAgain),
+    child: Text(
+      label ?? HubTexts.ofScreen(context).tryAgain,
+      textAlign: TextAlign.center,
+    ),
   );
 }
