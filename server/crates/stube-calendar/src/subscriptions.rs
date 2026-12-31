@@ -185,20 +185,30 @@ pub(crate) enum SubscriptionProblem {
 }
 
 impl SubscriptionProblem {
+    const ALL: [(Self, &'static str); 10] = [
+        (Self::Address, "address"),
+        (Self::Unreachable, "unreachable"),
+        (Self::Answer, "answer"),
+        (Self::NotCalendar, "not_calendar"),
+        (Self::TooLarge, "too_large"),
+        (Self::NoUid, "no_uid"),
+        (Self::Private, "private"),
+        (Self::Empty, "empty"),
+        (Self::Damaged, "damaged"),
+        (Self::Sealed, "sealed"),
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        Self::ALL
+            .into_iter()
+            .find_map(|(problem, text)| (problem == self).then_some(text))
+            .unwrap_or("")
+    }
+
     fn parse(text: &str) -> Option<Self> {
-        Some(match text {
-            "address" => Self::Address,
-            "unreachable" => Self::Unreachable,
-            "answer" => Self::Answer,
-            "not_calendar" => Self::NotCalendar,
-            "too_large" => Self::TooLarge,
-            "no_uid" => Self::NoUid,
-            "private" => Self::Private,
-            "empty" => Self::Empty,
-            "damaged" => Self::Damaged,
-            "sealed" => Self::Sealed,
-            _ => return None,
-        })
+        Self::ALL
+            .into_iter()
+            .find_map(|(problem, name)| (name == text).then_some(problem))
     }
 }
 

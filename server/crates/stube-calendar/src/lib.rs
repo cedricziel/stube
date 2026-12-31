@@ -244,6 +244,17 @@ fn database_error(_: sqlx::Error) -> Problem {
     Problem::core(CoreProblem::Internal)
 }
 
+/// Serializes writers that add or replace events in one calendar.
+pub(crate) async fn lock_events(tx: &mut HouseholdTx, place: Place) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
+        .bind(format!("calendar:events:{household}:{}", place.id()))
+        .execute(tx.conn())
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
 /// The range columns, as seconds for `to_timestamp`. An event without a first start is
 /// always read.
 fn range(span: Option<Span>) -> (Option<f64>, Option<f64>) {
@@ -494,13 +505,7 @@ impl Store {
     /// Lets one request at a time add events to a calendar, so that it stays within what a
     /// newly connected phone can list.
     async fn lock(&mut self, place: Place) -> Result<(), Problem> {
-        let household = self.tx.household().uuid();
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("calendar:events:{household}:{}", place.id()))
-            .execute(self.tx.conn())
-            .await
-            .map_err(database_error)?;
-        Ok(())
+        lock_events(&mut self.tx, place).await
     }
 
     /// Why a write found no room. An ID that somebody else's calendar has taken gets the

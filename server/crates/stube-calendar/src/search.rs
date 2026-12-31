@@ -111,9 +111,7 @@ impl Store {
 
     /// Lets nobody find an event any more that this transaction deleted.
     pub(crate) async fn unfound(&mut self, id: Uuid, revision: i64) -> Result<(), Problem> {
-        let search = self.ctx.search().map_err(|e| Problem::internal(&e))?;
-        let done = search.remove(&mut self.tx, &global(id)?, revision).await;
-        done.map_err(|e| Problem::internal(&e))
+        unfound(&self.ctx, &mut self.tx, id, revision).await
     }
 
     /// Marks every event of a calendar for [`Store::search_later`].
@@ -133,11 +131,29 @@ impl Store {
     /// Has a job tell search about the marked events, once this transaction is done. For one
     /// calendar they can be 20,000, which takes longer than a person waits for an answer.
     pub(crate) async fn search_later(&mut self) -> Result<(), Problem> {
-        let jobs = self.ctx.jobs().map_err(|e| Problem::internal(&e))?;
-        let request = EnqueueRequest::new(JOB, "{}").dedup_key("unsearched");
-        let done = jobs.enqueue(&mut self.tx, request).await;
-        done.map(|_| ()).map_err(|e| Problem::internal(&e))
+        search_later(&self.ctx, &mut self.tx).await
     }
+}
+
+/// Lets nobody find an event any more that this transaction deleted.
+pub(crate) async fn unfound(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    id: Uuid,
+    revision: i64,
+) -> Result<(), Problem> {
+    let search = ctx.search().map_err(|e| Problem::internal(&e))?;
+    let done = search.remove(tx, &global(id)?, revision).await;
+    done.map_err(|e| Problem::internal(&e))
+}
+
+/// Has a job tell search about the marked events, once this transaction is done. For one
+/// calendar they can be 20,000, which takes longer than a person waits for an answer.
+pub(crate) async fn search_later(ctx: &ModuleCtx, tx: &mut HouseholdTx) -> Result<(), Problem> {
+    let jobs = ctx.jobs().map_err(|e| Problem::internal(&e))?;
+    let request = EnqueueRequest::new(JOB, "{}").dedup_key("unsearched");
+    let done = jobs.enqueue(tx, request).await;
+    done.map(|_| ()).map_err(|e| Problem::internal(&e))
 }
 
 pub(crate) fn contribute(out: &mut Contributions, ctx: &Arc<OnceLock<ModuleCtx>>) {
