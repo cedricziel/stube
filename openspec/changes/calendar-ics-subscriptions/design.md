@@ -201,8 +201,7 @@ opened in the job, and for the server name in the owner's list.
 Only the owner sees the servers, and nobody sees more. The address is never returned, also not
 to its owner. A person who has lost it finds it at the school. An unreadable or unknown body
 field gets one fixed validation answer and never the sent text. The lists carry `server` and
-`answered_by`; answers to changes (subscribe, rename, restore and take-over) leave both out over
-REST and MCP.
+`answered_by`; every answer to a change leaves both out over REST and MCP.
 A screen or a screenshot could otherwise carry it on. The path and the
 query never appear in a route of ours, so no access log has them. The job's payload is the
 calendar ID. The replay of REST keeps a plain SHA-256 of the request until it expires, which does not reveal a secret

@@ -158,7 +158,7 @@ server than the one in the address, its owner SHALL see its name, and nobody SHA
 
 - **WHEN** the other server answered last, well or with a complete HTTP error response within the limits
 - **THEN** `subscription.answered_by` is its name for the owner over REST and MCP, web and Hub show it beside the server of the address, and it is in no log line, no export and no answer to anyone else
-- **AND** answers to changes subscribe, rename, restore and take-over leave `server` and `answered_by` out over REST and MCP; only the lists carry them
+- **AND** every answer to a change leaves `server` and `answered_by` out over REST and MCP; only the lists carry them
 
 #### Scenario: No longer true
 

@@ -247,7 +247,7 @@ pub(crate) struct CalendarInfo {
     #[serde(skip_serializing_if = "Option::is_none")]
     can_take_over: Option<bool>,
     /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
-    /// who can change it, because they publish there.
+    /// who can change it or owns a subscription, because they choose who sees it.
     #[serde(skip_serializing_if = "Option::is_none")]
     people: Option<Vec<String>>,
     /// Only for a deleted calendar: until when it can be restored (RFC 3339).
@@ -373,7 +373,7 @@ impl Store {
         (ids, self.shared.is_some())
     }
 
-    pub(crate) fn row(&self, place: Place) -> Option<&Row> {
+    fn row(&self, place: Place) -> Option<&Row> {
         self.added.iter().find(|row| row.id == place.id)
     }
 
@@ -381,6 +381,12 @@ impl Store {
     pub(crate) fn owns(&self, place: Place) -> bool {
         self.row(place)
             .is_some_and(|row| row.owner == Some(self.caller))
+    }
+
+    /// Whether the caller learns who else sees it. A subscription's owner chooses them too,
+    /// although its events stay read-only.
+    fn sees_people(&self, place: Place) -> bool {
+        place.edits() || (place.is_subscribed() && self.owns(place))
     }
 
     /// Its name on every surface.
@@ -416,11 +422,12 @@ impl Store {
     /// cannot say something else about who sees it.
     pub(crate) async fn words(&mut self, ctx: &ModuleCtx, place: Place) -> Result<String, Problem> {
         let (seen_by, others) = self.seen_by(ctx, place).await?;
+        let sees_people = self.sees_people(place);
         let seen = match (seen_by, others.len()) {
             (CalendarSeenBy::You, _) => "seen only by you".to_owned(),
             (CalendarSeenBy::Household, _) => "seen by all but guests".to_owned(),
-            // As in the list, only who can change it learns how many there are.
-            (CalendarSeenBy::People, _) if !place.edits => "seen by other people too".to_owned(),
+            // As in the list, only who can change it or owns it learns how many there are.
+            (CalendarSeenBy::People, _) if !sees_people => "seen by other people too".to_owned(),
             (CalendarSeenBy::People, 1) => "seen by you and 1 other person".to_owned(),
             (CalendarSeenBy::People, n) => format!("seen by you and {n} other people"),
         };
@@ -474,7 +481,7 @@ impl Store {
         for &place in places {
             let (seen_by, others) = self.seen_by(ctx, place).await?;
             let display = displays.get(&place.id);
-            let named = place.edits && seen_by == CalendarSeenBy::People;
+            let named = self.sees_people(place) && seen_by == CalendarSeenBy::People;
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();

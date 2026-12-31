@@ -4560,7 +4560,7 @@ export interface components {
             owner?: string | null;
             /**
              * @description The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
-             *     who can change it, because they publish there.
+             *     who can change it or owns a subscription, because they choose who sees it.
              */
             people?: string[] | null;
             /** @description Only for a deleted calendar: until when it can be restored (RFC 3339). */

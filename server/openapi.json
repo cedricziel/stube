@@ -2195,7 +2195,7 @@
             ]
           },
           "people": {
-            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it, because they publish there.",
+            "description": "The other accounts that see it. Only when `seen_by` is `people`, and only for a caller\nwho can change it or owns a subscription, because they choose who sees it.",
             "items": {
               "type": "string"
             },

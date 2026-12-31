@@ -501,6 +501,58 @@ async fn retried_refused_calendar_keeps_its_answer() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refused_restore_keeps_its_answer() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Club"}));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    let path = format!("/api/calendar/v1/calendars/{}/restore", last(id));
+    let (key, _) = keyed();
+    let first = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    let again = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    assert_eq!(
+        (first.status, first.problem()),
+        (404, NOT_FOUND),
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        (again.status, &again.body, again.idempotency_replayed()),
+        (404, &first.body, true),
+        "{}",
+        again.text
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retried_refused_take_over_keeps_its_answer() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let made = anna.rest(&f, "POST", "/calendars", "", &json!({"name": "Club"}));
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap();
+    let path = format!("/api/calendar/v1/calendars/{}/take-over", last(id));
+    let (key, _) = keyed();
+    let first = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    let again = rest_with_key(&f, &anna.callers.0, "POST", &path, &Value::Null, &key);
+    assert_eq!(
+        (first.status, first.problem()),
+        (409, "urn:stube:problem:conflict"),
+        "{}",
+        first.text
+    );
+    assert_eq!(
+        (again.status, &again.body, again.idempotency_replayed()),
+        (409, &first.body, true),
+        "{}",
+        again.text
+    );
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[expect(
     clippy::too_many_lines,
@@ -549,6 +601,32 @@ async fn change_answers_leave_out_the_server_and_answered_by() {
     assert!(updated.structured()["subscription"].get("server").is_none());
     assert!(
         updated.structured()["subscription"]
+            .get("answered_by")
+            .is_none()
+    );
+    let (key, _) = keyed();
+    let display_path = format!("/api/calendar/v1/calendars/{}/display", last(&sub_id));
+    let shown = rest_with_key(
+        &f,
+        &token,
+        "PATCH",
+        &display_path,
+        &json!({"hidden": true}),
+        &key,
+    );
+    assert_eq!(shown.status, 200, "{}", shown.text);
+    assert_eq!(shown.body["hidden"], true);
+    assert!(shown.body["subscription"].get("server").is_none());
+    assert!(shown.body["subscription"].get("answered_by").is_none());
+    let shown = anna.tool(
+        &f,
+        "set_display",
+        &json!({"calendar": sub_id, "colour": "purple"}),
+    );
+    assert_eq!(shown.structured()["hidden"], true, "{}", shown.text);
+    assert!(shown.structured()["subscription"].get("server").is_none());
+    assert!(
+        shown.structured()["subscription"]
             .get("answered_by")
             .is_none()
     );
@@ -628,13 +706,6 @@ async fn change_answers_leave_out_the_server_and_answered_by() {
             .get("answered_by")
             .is_none()
     );
-    let listed = ben
-        .listed(&f)
-        .into_iter()
-        .find(|item| item["id"] == sub_id)
-        .unwrap();
-    assert_eq!(listed["subscription"]["server"], "school.example");
-    assert_eq!(listed["subscription"]["answered_by"], "files.example.net");
     assert_absent(&f, &["school.example", "files.example.net", "feed.ics"]).await;
     f.stop().await;
 }
@@ -1194,9 +1265,9 @@ fn attempt_writes(
     let reply = who.rest(
         f,
         "PATCH",
-        &format!("/events/{event_id}?recurrence_id={day}"),
+        &format!("/events/{event_id}"),
         &tag_header,
-        &json!({"title": "One day"}),
+        &json!({"recurrence_id": day, "title": "One day"}),
     );
     check_rest(&reply, status, problem, "PATCH single day");
     let reply = who.rest(
@@ -1490,6 +1561,7 @@ async fn owner_sees_who_a_subscription_is_shared_with() {
     let f = enabled().await;
     let anna = Person::new(&f, f.new_member().await).await;
     let ben = Person::new(&f, f.new_member().await).await;
+    let carl = Person::new(&f, f.new_member().await).await;
     let made = subscribe(
         &f,
         &anna,
@@ -1497,26 +1569,57 @@ async fn owner_sees_who_a_subscription_is_shared_with() {
     );
     assert_eq!(made.status, 201, "{}", made.text);
     let sub_id = made.body["id"].as_str().unwrap().to_owned();
-    let shared = f.rest(
-        &anna.callers.0,
-        "POST",
-        "/api/v1/shares",
-        Some(json!({
-            "object": sub_id,
-            "subject": format!("stube:core:account:{}", ben.account.uuid()),
-            "role": "viewer",
-        })),
-    );
-    assert!(shared.status < 300, "{}", shared.text);
+    for (who, role) in [(&ben, "viewer"), (&carl, "editor")] {
+        let shared = f.rest(
+            &anna.callers.0,
+            "POST",
+            "/api/v1/shares",
+            Some(json!({
+                "object": sub_id,
+                "subject": format!("stube:core:account:{}", who.account.uuid()),
+                "role": role,
+            })),
+        );
+        assert!(shared.status < 300, "{}", shared.text);
+    }
+    let question = |who: &Person| {
+        let input = json!({"calendar": sub_id, "idempotency_key": Uuid::now_v7()});
+        let asked = who.asks(&f, "delete_calendar", &input);
+        asked.body["result"]["inputRequests"]["confirm"]["params"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut people = vec![
+        format!("stube:core:account:{}", ben.account.uuid()),
+        format!("stube:core:account:{}", carl.account.uuid()),
+    ];
+    people.sort();
     let listed = anna.listed(&f);
     let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
     assert_eq!(item["seen_by"], "people", "{item}");
-    assert_eq!(
-        item["people"],
-        json!([format!("stube:core:account:{}", ben.account.uuid())]),
-        "{item}"
-    );
+    assert_eq!(item["people"], json!(people), "{item}");
     assert_eq!(item["can_change"], false, "{item}");
+    let owner_question = question(&anna);
+    assert!(
+        owner_question.contains("seen by you and 2 other people"),
+        "{owner_question}"
+    );
+
+    let listed = carl.listed(&f);
+    let item = listed.iter().find(|item| item["id"] == sub_id).unwrap();
+    assert_eq!(item["seen_by"], "people", "{item}");
+    assert!(item.get("people").is_none(), "{item}");
+    assert_eq!(item["can_change"], false, "{item}");
+    let editor_question = question(&carl);
+    assert!(
+        editor_question.contains("seen by other people too"),
+        "{editor_question}"
+    );
+    assert!(
+        !editor_question.contains("2 other people"),
+        "{editor_question}"
+    );
     f.stop().await;
 }
 

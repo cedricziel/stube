@@ -5,7 +5,7 @@ use crate::{
     calendars::{ADDED, CalendarInfo, CalendarKind, schemas},
     deleted::{Named, calendar_id},
     fields::invalid,
-    manage::{answer, describe, open, still_theirs},
+    manage::{answer, describe, open, replayed, still_theirs},
 };
 use axum::{
     Extension,
@@ -69,10 +69,7 @@ async fn take_over_one(
 ) -> Result<Response, Problem> {
     let mut store = open(&ctx, &p).await?;
     let stored = if let Some(Extension(stored)) = replay {
-        let earlier =
-            serde_json::from_slice(&stored.body).map_err(|error| Problem::internal(&error))?;
-        still_theirs(&store, &earlier)?;
-        stored
+        replayed(&store, stored)?
     } else {
         let calendar;
         (store, calendar) = take_over(&ctx, &p, store, Named::Path(id)).await?;

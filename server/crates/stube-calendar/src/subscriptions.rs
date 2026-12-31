@@ -7,11 +7,10 @@
 use crate::{
     Place, Store,
     api::{components, json_body, operation, respond},
-    calendars::{ADDED, CalendarInfo, CalendarKind},
+    calendars::{CalendarInfo, CalendarKind},
     database_error,
-    edit::input,
     fields::invalid,
-    manage::{self, answer, colour, open, still_theirs},
+    manage::{self, answer, open, replayed},
 };
 use axum::{Extension, body::Bytes, extract::State, response::Response, routing::post};
 use http::Method;
@@ -339,25 +338,9 @@ async fn create(
     store: &mut Store,
     draft: &SubscriptionDraft,
 ) -> Result<CalendarInfo, Problem> {
-    let name = manage::name(&draft.name)?;
-    let colour = match &draft.colour {
-        Some(name) => colour(name)?,
-        None => store.free_colour().await?,
-    };
     let address = readable_address(ctx, &draft.address)?;
-    let colour = [("colour", colour.name())];
-    let made = ADDED
-        .create(ctx, &mut store.tx, principal, &name, &colour)
-        .await;
-    let row = made.map_err(|problem| {
-        if problem.status() != http::StatusCode::INSUFFICIENT_STORAGE {
-            return problem;
-        }
-        problem.with_detail(format!(
-            "You can add {}. A deleted one counts until it is gone for good.",
-            stube_sdk::collections::added::LIMIT
-        ))
-    })?;
+    let row =
+        manage::create_row(ctx, principal, store, &draft.name, draft.colour.as_deref()).await?;
     let household = store.tx.household().uuid();
     let sealed = seal_address(ctx, household, row.id, &address)?;
     sqlx::query("INSERT INTO subscriptions(household_id,calendar_id,address) VALUES ($1,$2,$3)")
@@ -399,10 +382,7 @@ async fn add(
     let mut store = open(&ctx, &p).await?;
     store.shared()?;
     let stored = if let Some(Extension(stored)) = replay {
-        if (200..300).contains(&stored.status) {
-            still_theirs(&store, &input(serde_json::from_slice(&stored.body))?)?;
-        }
-        stored
+        replayed(&store, stored)?
     } else {
         let draft: SubscriptionDraft = read_draft(&body)?;
         let response = answer(201, &create(&ctx, &p, &mut store, &draft).await?)?;
