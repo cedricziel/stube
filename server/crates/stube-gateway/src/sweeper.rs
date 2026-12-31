@@ -23,13 +23,13 @@ impl Sweepers {
         Self {
             _idempotency: Periodic::spawn(
                 db.clone(),
-                Duration::from_secs(10 * 60),
+                Duration::from_mins(10),
                 "expired idempotency records",
                 |db| async move { sweep_expired(&db).await },
             ),
             _changes: Periodic::spawn(
                 db.clone(),
-                Duration::from_secs(60 * 60),
+                Duration::from_hours(1),
                 "change log entries past retention",
                 |db| async move { prune_changes(&db).await },
             ),

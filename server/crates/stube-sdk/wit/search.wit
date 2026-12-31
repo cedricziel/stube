@@ -1,4 +1,4 @@
-package stube:core@1.62.0;
+package stube:core@1.63.0;
 
 // Search host interface (search-and-activity design D1). The calling module and the
 // household transaction are implicit in the host call context, so a WASM module cannot

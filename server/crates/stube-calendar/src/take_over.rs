@@ -150,7 +150,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "take_over_calendar",
         "Take over a calendar",
         "Make the person the owner of a calendar whose owner is gone, so that they can share, rename and delete it. Its events stay, and nobody gets or loses access. The person is asked each time.",
-    )
+    ).title_in("de", "Kalender übernehmen")
     .input_schema(json!({"type":"object","properties":{"calendar":calendar},"required":["calendar"],"additionalProperties":false}))
     .output_schema(inline("CalendarInfo", &schemas()))
     .output_trust(OutputTrust::UserControlled)

@@ -404,10 +404,7 @@ async fn admin_list(
         .map_err(|error| Problem::internal(&error))?;
     let next_cursor = if rows.len() > limit as usize {
         rows.truncate(limit as usize);
-        let last = rows
-            .last()
-            .map(|row| row.id.to_string())
-            .unwrap_or_default();
+        let last = rows.last().map_or_default(|row| row.id.to_string());
         Some(
             ctx.cursors()
                 .seal(principal, ADMIN_LIST_OP, query_fp, &json!(last))?,
@@ -708,10 +705,7 @@ pub async fn list(
     let mut rows = rows;
     let next_cursor = if rows.len() > limit as usize {
         rows.truncate(limit as usize);
-        let last = rows
-            .last()
-            .map(|row| row.id.to_string())
-            .unwrap_or_default();
+        let last = rows.last().map_or_default(|row| row.id.to_string());
         Some(
             ctx.cursors()
                 .seal(principal, LIST_OP, query_fp, &json!(last))?,

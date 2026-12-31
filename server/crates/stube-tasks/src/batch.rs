@@ -123,7 +123,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             "add_items",
             "Add many simple tasks",
             "Add 1 to 100 unchecked tasks to list_id or the default Shopping list, all or none. Use it for a whole shopping list.",
-        )
+        ).title_in("de", "Viele einfache Aufgaben hinzufügen")
         .input_schema(input)
         .output_schema(output)
         .output_trust(OutputTrust::UserControlled)

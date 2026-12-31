@@ -83,7 +83,7 @@ async fn a_link_is_never_stored_or_replayed_and_has_no_tool() {
     tx.commit().await.unwrap();
     let path = format!("/api/v1/admin/accounts/{person}/recovery-link");
 
-    let stale = f.instance_admin_token(Duration::from_secs(11 * 60));
+    let stale = f.instance_admin_token(Duration::from_mins(11));
     let refused = f.rest_with_idempotency(&stale, "POST", &path, None, "one");
     assert_eq!(refused.status, 401, "{}", refused.text);
     assert_eq!(refused.body["type"], "urn:stube:problem:step-up-required");

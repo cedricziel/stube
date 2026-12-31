@@ -82,6 +82,8 @@ void main() {
       ('notes', 'Notes', 'file-text'),
     ]);
     expect(on.last.version, '0.1.0');
+    // Links to its pages are checked against them.
+    expect(on.last.surface?['routes'], ['/notes']);
 
     // Off with its module, and never in the place of another module.
     expect(

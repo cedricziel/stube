@@ -842,10 +842,7 @@ fn fingerprint(headers: &HeaderMap, creation: &Creation) -> Vec<u8> {
     parts.insert("method", "POST".to_owned());
     parts.insert("path", "/uploads".to_owned());
     parts.insert("complete", creation.complete.to_string());
-    parts.insert(
-        "length",
-        creation.length.map(|l| l.to_string()).unwrap_or_default(),
-    );
+    parts.insert("length", creation.length.map_or_default(|l| l.to_string()));
     parts.insert(
         "content-type",
         creation.media_type.clone().unwrap_or_default(),
@@ -1545,28 +1542,24 @@ mod tests {
     }
 
     fn parameters(op: &Value) -> Vec<(String, String, bool)> {
-        op["parameters"]
-            .as_array()
-            .map(|parameters| {
-                parameters
-                    .iter()
-                    .map(|parameter| {
-                        (
-                            parameter["in"].as_str().unwrap().to_owned(),
-                            parameter["name"].as_str().unwrap().to_owned(),
-                            parameter["required"].as_bool().unwrap_or(false),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+        op["parameters"].as_array().map_or_default(|parameters| {
+            parameters
+                .iter()
+                .map(|parameter| {
+                    (
+                        parameter["in"].as_str().unwrap().to_owned(),
+                        parameter["name"].as_str().unwrap().to_owned(),
+                        parameter["required"].as_bool().unwrap_or(false),
+                    )
+                })
+                .collect()
+        })
     }
 
     fn header_names(response: &Value) -> Vec<&str> {
         let mut names: Vec<_> = response["headers"]
             .as_object()
-            .map(|headers| headers.keys().map(String::as_str).collect())
-            .unwrap_or_default();
+            .map_or_default(|headers| headers.keys().map(String::as_str).collect());
         names.sort_unstable();
         names
     }

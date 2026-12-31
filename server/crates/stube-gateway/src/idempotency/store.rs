@@ -281,8 +281,7 @@ impl Idempotency for PgIdempotency {
                 principal_id,
                 client_id: principal
                     .client_id()
-                    .map(|c| c.as_str().to_owned())
-                    .unwrap_or_default(),
+                    .map_or_default(|c| c.as_str().to_owned()),
                 key_hash: Sha256::digest(key.key.as_bytes()).into(),
             };
             let seal = key.sealed.then(|| self.sealing_key(&record, key.key));

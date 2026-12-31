@@ -67,6 +67,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
          out. `own` maps those with a copy that Stube stores in the caller's own home space, also \
          for the video of a Live Photo, which answers its photo. Share-link callers are refused.",
     )
+    .title_in("de", "Fotos anhand ihrer Prüfsumme suchen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {

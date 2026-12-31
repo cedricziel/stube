@@ -316,6 +316,7 @@ struct ItemView {
     label: String,
     detail: String,
     destructive: bool,
+    translated: bool,
 }
 
 struct ChoiceView {
@@ -420,6 +421,7 @@ fn consent_blocks(
                             label: item.label,
                             detail: item.detail,
                             destructive: item.destructive,
+                            translated: item.translated,
                         })
                         .collect(),
                     choices: section
@@ -828,8 +830,7 @@ async fn approve(
     let shown = answer
         .shown
         .get(&membership.household.to_string())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
     if !scopes.iter().all(|s| shown.contains(s)) {
         return restart();
     }

@@ -72,7 +72,7 @@ impl Default for Config {
             batch_wait: Duration::from_millis(20),
             max_queue: 64,
             max_memory_mib: 2048,
-            idle_unload: Duration::from_secs(15 * 60),
+            idle_unload: Duration::from_mins(15),
             keep_text_warm: true,
         }
     }

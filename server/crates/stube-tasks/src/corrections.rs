@@ -499,6 +499,7 @@ fn declare(
             ),
     );
     let mut tool = ToolSpec::builder(c.action, c.title, c.description)
+        .title_in("de", german_title(c.action))
         .input_schema(input)
         .output_schema(c.reply.1)
         .output_trust(OutputTrust::UserControlled)
@@ -510,4 +511,22 @@ fn declare(
     }
     out.add(tool.build().map_err(|e| ModuleError(e.to_string()))?);
     Ok(())
+}
+
+/// The title on the German consent page; `consent_words` fails for a tool without one.
+fn german_title(action: &str) -> &'static str {
+    match action {
+        "rename_item" => "Aufgabe umbenennen",
+        "edit_chore" => "Wöchentliche Hausarbeit bearbeiten",
+        "move_item" => "Aufgabe in eine andere Liste verschieben",
+        "move_chore" => "Wöchentliche Hausarbeit in eine andere Liste verschieben",
+        "delete_item" => "Aufgabe löschen",
+        "delete_chore" => "Wöchentliche Hausarbeit löschen",
+        "clear_completed" => "Erledigte Aufgaben entfernen",
+        "delete_list" => "Aufgabenliste löschen",
+        "restore_list" => "Gelöschte Aufgabenliste wiederherstellen",
+        "take_over_list" => "Aufgabenliste übernehmen",
+        "undo_delete" => "Löschen einer Aufgabe rückgängig machen",
+        _ => "",
+    }
 }

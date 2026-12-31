@@ -106,7 +106,7 @@ impl ModuleEntry {
         ModuleItem {
             id: self.id,
             name: nav.map(|nav| nav.name),
-            names: nav.map(|nav| nav.names.clone()).unwrap_or_default(),
+            names: nav.map_or_default(|nav| nav.names.clone()),
             version: self.version,
             enabled,
             protocols: self.protocols,

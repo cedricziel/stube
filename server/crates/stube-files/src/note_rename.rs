@@ -760,7 +760,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "rename_note",
         "Rename note",
         "Renames a note and the [[links]] and [links](to.md) to it in the notes of its notebook that you may edit. dry_run only counts those notes. When too_many_links is true, the rename is refused: ask the person whether to rename only the note, with change_links false. Links to the old name then stop working. When links_checked is false, no links were changed: tell the person.",
-    )
+    ).title_in("de", "Notiz umbenennen")
     .input_schema(json!({"type":"object","required":["id","name"],"additionalProperties":false,
         "properties":{"id":{"type":"string","description":"The note's global file ID"},
         "name":{"type":"string","description":"The new name; .md is added"},

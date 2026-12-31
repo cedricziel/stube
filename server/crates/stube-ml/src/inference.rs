@@ -112,7 +112,7 @@ impl InferenceSet {
                 max_queue,
                 batch_wait,
                 max_memory_mib: 2048,
-                idle_unload: Duration::from_secs(15 * 60),
+                idle_unload: Duration::from_mins(15),
                 keep_text_warm: true,
             },
         )
@@ -955,7 +955,7 @@ mod tests {
         assert!(errors.is_empty(), "{errors:?}");
 
         assert_eq!(
-            inference.unload_idle(Instant::now() + Duration::from_secs(16 * 60)),
+            inference.unload_idle(Instant::now() + Duration::from_mins(16)),
             vec![key.clone()]
         );
         std::fs::remove_file(ModelSet::model_file(directory.path(), &key, "visual.onnx")).unwrap();

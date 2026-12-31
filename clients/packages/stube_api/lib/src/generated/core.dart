@@ -141,6 +141,14 @@ class CoreApi {
         decode: (json) => ExportSummary.fromJson(json as Map<String, dynamic>),
       );
 
+  /// createFilesProviderSignIn
+  Future<CreatedFilesProviderSignIn> createFilesProviderSignIn() =>
+      _client.post<CreatedFilesProviderSignIn>(
+        '/api/v1/me/files-provider-sign-ins',
+        decode: (json) =>
+            CreatedFilesProviderSignIn.fromJson(json as Map<String, dynamic>),
+      );
+
   /// createHousehold
   Future<Household> createHousehold({
     String? ifMatch,

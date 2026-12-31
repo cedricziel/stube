@@ -17,7 +17,7 @@ and **Continue as** in German.
 - [x] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests.
 - [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
 - [x] 1.6 Start with `a_refusal_names_the_choice_in_the_persons_language`. The refusal that `/mcp` gives for a delete or overwrite names the choice as the person's consent page shows it.
-- [ ] 1.7 Show the MCP tool titles, and the clause that says when a tool always asks, in German on the consent page.
+- [x] 1.7 Show the MCP tool titles, and the clause that says when a tool always asks, in German on the consent page. Failing tests: `consent_words.rs`, `every_bundled_tool_has_german_words_for_the_consent_page`, and `a_module_names_its_tools_in_the_language_of_the_reader`.
 
 ## 2. Choose the language
 

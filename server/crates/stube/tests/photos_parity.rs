@@ -2272,15 +2272,12 @@ async fn photos_add_to_album_rejects_unreplayed_idempotency_key() {
 type Refusal = (Value, Value, Vec<Value>);
 
 fn refusal(status: &Value, body: &Value) -> Refusal {
-    let pointers = body["errors"]
-        .as_array()
-        .map(|errors| {
-            errors
-                .iter()
-                .map(|error| error["pointer"].clone())
-                .collect()
-        })
-        .unwrap_or_default();
+    let pointers = body["errors"].as_array().map_or_default(|errors| {
+        errors
+            .iter()
+            .map(|error| error["pointer"].clone())
+            .collect()
+    });
     (status.clone(), body["type"].clone(), pointers)
 }
 

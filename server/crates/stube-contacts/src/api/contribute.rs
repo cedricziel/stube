@@ -89,6 +89,7 @@ impl Offer {
         }
         out.add(
             ToolSpec::builder(self.name, self.title, self.description)
+                .title_in("de", german_title(self.name))
                 .input_schema(self.arguments)
                 .output_schema(self.output)
                 .output_trust(OutputTrust::UserControlled)
@@ -211,4 +212,15 @@ pub(super) fn contribute(out: &mut Contributions, item: &Value) -> Result<(), Mo
         offer.add(out, components.clone())?;
     }
     Ok(())
+}
+
+/// The title on the German consent page; `consent_words` fails for a tool without one.
+fn german_title(action: &str) -> &'static str {
+    match action {
+        "create_card" => "Kontakt anlegen",
+        "update_card" => "Kontakt ändern",
+        "delete_card" => "Kontakt löschen",
+        "update_phone" => "Erste geteilte Telefonnummer ändern",
+        _ => "",
+    }
 }

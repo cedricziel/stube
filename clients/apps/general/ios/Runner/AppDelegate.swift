@@ -20,6 +20,7 @@ import WatchConnectivity
       messenger: engineBridge.applicationRegistrar.messenger()
     )
     registerPrivateLinks(messenger: engineBridge.applicationRegistrar.messenger())
+    PageHandoff.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     if WCSession.isSupported() {
       watch = WatchHandler()
       watch?.register(engineBridge.applicationRegistrar.messenger())

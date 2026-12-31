@@ -93,8 +93,7 @@ struct Sealed<'a> {
 fn household(principal: &Principal) -> uuid::Uuid {
     principal
         .household_id()
-        .map(|household| household.uuid())
-        .unwrap_or_default()
+        .map_or_default(|household| household.uuid())
 }
 
 /// The answer to any cursor that does not open for this request.

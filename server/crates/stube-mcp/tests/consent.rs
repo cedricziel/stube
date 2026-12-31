@@ -55,6 +55,8 @@ fn tool(name: &str) -> ConsentTool {
     ConsentTool {
         name: name.to_owned(),
         title: name.to_owned(),
+        title_in: BTreeMap::default(),
+        may_always_confirm_in: BTreeMap::default(),
         scopes: vec!["core:read".to_owned()],
         access: ToolAccess::See,
         outside: false,

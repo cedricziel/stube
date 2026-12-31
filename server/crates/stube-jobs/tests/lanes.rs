@@ -90,8 +90,7 @@ impl Recorder {
     fn leases(&self) -> Vec<bool> {
         self.leases
             .as_ref()
-            .map(|leases| leases.lock().unwrap().clone())
-            .unwrap_or_default()
+            .map_or_default(|leases| leases.lock().unwrap().clone())
     }
 
     fn seen(&self) -> Vec<Seen> {

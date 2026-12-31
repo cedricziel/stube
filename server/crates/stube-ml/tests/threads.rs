@@ -16,7 +16,7 @@ use stube_ml::config::Config;
 use stube_ml::inference::InferenceSet;
 use stube_ml_proto::catalog::{Catalog, CatalogEntry};
 
-const LATER: Duration = Duration::from_secs(60 * 60);
+const LATER: Duration = Duration::from_hours(1);
 
 fn running() -> BTreeSet<u32> {
     std::fs::read_dir("/proc/self/task")

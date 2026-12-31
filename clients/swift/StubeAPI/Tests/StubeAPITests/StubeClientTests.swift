@@ -79,6 +79,14 @@ private func refusal(
     #expect(request.url?.absoluteString == "https://home.example/api/photos/v1/assets/..%2Fadmin/original")
 }
 
+@Test func aBodyIsSentAsJSON() throws {
+    let request = try client("https://home.example").batchStatNodesRequest(body: FilesNodeIds(ids: ["a", "b"]))
+    #expect(request.httpMethod == "POST")
+    #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    let body = try #require(request.httpBody)
+    #expect(try JSONDecoder().decode([String: [String]].self, from: body) == ["ids": ["a", "b"]])
+}
+
 @Test(arguments: [
     "http://home.example", "https://user@home.example", "https://home.example/?token=x", "https://home.example/a", "",
 ])
@@ -158,4 +166,13 @@ func aKeyThatNeedsQuotingIsRefused(key: String) throws {
             newRequest: next, completionHandler: { done.resume(returning: $0) })
     }
     #expect(followed == nil)
+}
+
+/// The server takes a key again only with the same bytes.
+@Test func aRepeatSendsTheSameBytes() throws {
+    let api = try client("https://home.example")
+    let bodies = try (0..<20).map { _ in
+        try api.addShoppingItemRequest(body: AddShoppingItem(label: "Milk", listId: uuid), key: "k").httpBody
+    }
+    #expect(Set(bodies) == [Data(#"{"label":"Milk","list_id":"\#(uuid)"}"#.utf8)])
 }

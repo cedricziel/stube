@@ -11,7 +11,7 @@ use time::OffsetDateTime;
 use super::BffServices;
 
 /// How often the sweeper runs.
-const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
+const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 
 /// Sessions deleted per transaction.
 const BATCH: u16 = 1000;

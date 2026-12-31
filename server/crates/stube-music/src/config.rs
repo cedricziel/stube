@@ -41,7 +41,7 @@ impl Default for MusicConfig {
             ffmpeg_path: PathBuf::from("ffmpeg"),
             max_concurrent_transcodes: 0,
             per_account_transcodes: 2,
-            transcode_timeout: Duration::from_secs(30 * 60),
+            transcode_timeout: Duration::from_mins(30),
             transcode_cache_bytes: Size::default(),
             artist_separators: Vec::new(),
             various_artists_names: ["various artists", "various", "va"]
@@ -257,7 +257,7 @@ mod tests {
         assert_eq!(config.ffmpeg_path, PathBuf::from("ffmpeg"));
         assert_eq!(config.max_concurrent_transcodes, 0);
         assert_eq!(config.per_account_transcodes, 2);
-        assert_eq!(config.transcode_timeout, Duration::from_secs(30 * 60));
+        assert_eq!(config.transcode_timeout, Duration::from_mins(30));
         assert_eq!(config.transcode_cache_bytes.bytes(), 2 << 30);
         assert!(
             config.artist_separators.is_empty(),

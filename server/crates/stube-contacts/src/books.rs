@@ -460,7 +460,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "list_books",
         "List address books",
         "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete contacts there. One that a person added and that has no owner any more can be taken over when can_take_over is true. With deleted it lists what contacts_restore_book can bring back.",
-    )
+    ).title_in("de", "Adressbücher auflisten")
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(details::inline("ContactBooks", &schemas()))
     // People choose the names.

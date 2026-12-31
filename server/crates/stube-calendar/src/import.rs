@@ -783,7 +783,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "import_events",
         "Import a calendar file",
         "Import every event of an iCalendar file of at most 1 MiB into one calendar, by its ID from calendar_list_calendars. Use the private calendar unless the person asked to share the events. Call it with dry_run true first and tell the person what is new, what is different and what is left out, then again with dry_run false. Events that are already there are not added twice. The person is asked each time.",
-    )
+    ).title_in("de", "Kalenderdatei importieren")
     .input_schema(json!({"type":"object","properties":{
         "calendar":{"type":"string","description":"The ID of the calendar"},
         "ical":{"type":"string","description":"The whole text of the .ics file"},
