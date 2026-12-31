@@ -219,6 +219,18 @@ export const frame: FrameTexts = {
     `${what(name, count)} ${is(count)} ausgeschnitten. Öffne einen Ordner und füge ${count === 1 ? "das Objekt" : "die Objekte"} dort ein.`,
   copy: (name, count) =>
     `${what(name, count)} ${is(count)} kopiert. Öffne einen Ordner und füge die Kopie dort ein.`,
+  scans: {
+    title: "Scans lesen",
+    about:
+      "Die Suche findet dann auch gescannte PDF-Dateien, und zwar über die deutschen oder englischen Wörter darauf. Wenn du das ausschaltest, werden die schon gelesenen Wörter gelöscht. Deine Dateien bleiben, wie sie sind. Das gilt für alle im Haushalt.",
+    loading: "Einstellung wird geladen",
+    on: "Das Lesen ist eingeschaltet. Scans werden im Hintergrund gelesen.",
+    off: "Das Lesen ist ausgeschaltet. Die schon gelesenen Wörter werden gelöscht.",
+    notSaved: (why) =>
+      why === null
+        ? "Nicht gespeichert. Prüfe die Verbindung und versuche es noch einmal."
+        : `Nicht gespeichert. Der Server meldet: „${why}“`,
+  },
   note: {
     discardFirst: "Verwirf diesen Entwurf, bevor du eine neue Notiz anfängst.",
     badName: "Ungültiger Name",

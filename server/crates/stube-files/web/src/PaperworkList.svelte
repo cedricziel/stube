@@ -35,6 +35,9 @@
   import { saveBlob } from "./save.ts";
   import { TYPING_DELAY } from "./search.ts";
   import { filesTexts } from "./texts/files.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { lettersTexts } from "./texts/letters.ts";
+  import { paperworkTexts } from "./texts/paperwork.ts";
 
   /** The place Paperwork: every letter and bill that the person can see, whatever its folder. */
   let {
@@ -67,6 +70,9 @@
   const signal = untrack(() => AbortSignal.any([ctx.signal, gone.signal]));
   const locale = untrack(() => ctx.session.locale);
   const { places } = filesTexts();
+  const { loading: opening, unread } = frameTexts();
+  const { fields, title } = paperworkTexts();
+  const t = lettersTexts();
 
   /** Hub saves only files that Stube has, by their ID, and no table that a page made. */
   const inBrowser = untrack(() => ctx.objects.save === undefined);
@@ -149,7 +155,7 @@
       moreFailed = false;
     } catch (error) {
       if (run.aborted || signal.aborted) return;
-      problem = toProblem(error);
+      problem = toProblem(error, unread);
     }
     loading = false;
   }
@@ -196,7 +202,7 @@
     listed.flatMap(({ paperwork: { document_date: day } }) => (day ? [day.slice(0, 4)] : [])),
   );
   const options = $derived([
-    { value: "", label: "All years" },
+    { value: "", label: t.allYears },
     ...[...new Set([...(year ? [year] : []), ...choices.years, ...datesHere])]
       .sort((a, b) => b.localeCompare(a))
       .map((value) => ({ value, label: value })),
@@ -204,16 +210,16 @@
   const columns = $derived<TableColumn<PaperworkFile>[]>(
     (
       [
-        { id: "name", header: "Name", priority: 1, render: ({ name }) => name },
-        { id: "supplier", header: "Sender", render: ({ paperwork }) => paperwork.supplier ?? "" },
+        { id: "name", header: t.name, priority: 1, render: ({ name }) => name },
+        { id: "supplier", header: fields.sender, render: ({ paperwork }) => paperwork.supplier ?? "" },
         {
           id: "date",
-          header: "Date on it",
+          header: fields.date,
           render: ({ paperwork: { document_date: day } }) => (day ? showDay(day, locale) : ""),
         },
         {
           id: "amount",
-          header: "Amount",
+          header: fields.amount,
           align: "end",
           render: ({ paperwork: { amount_minor: amount, currency } }) =>
             amount != null && currency ? showAmount(amount, currency, locale) : "",
@@ -275,28 +281,27 @@
         by ? sorted(all, by, formats.collator) : all,
         spaces,
         places,
+        t.head,
         signal,
       );
       saveBlob(
         new Blob([table], { type: "text/csv;charset=utf-8" }),
-        wanted.year ? `Paperwork ${wanted.year}.csv` : "Paperwork.csv",
+        `${t.file(wanted.year)}.csv`,
       );
     } catch (error) {
       if (signal.aborted) return;
       console.error(error);
-      ctx.toast("The list could not be read to its end, so no file was saved. Try again.", {
-        kind: "error",
-      });
+      ctx.toast(t.notSaved, { kind: "error" });
     } finally {
       saving = false;
     }
   }
 </script>
 
-<div class="paperwork" role="group" aria-label="Paperwork" tabindex="-1" bind:this={list}>
+<div class="paperwork" role="group" aria-label={title} tabindex="-1" bind:this={list}>
   <div class="filter">
     <Select
-      label="Year"
+      label={t.year}
       {options}
       value={year}
       onchange={(value: string) => {
@@ -306,7 +311,7 @@
     {#if choices.bare || bare}
       <div class="bare">
         <Checkbox
-          label="Without details"
+          label={t.bare}
           checked={bare}
           onchange={(on: boolean) => {
             // A letter without a date belongs to no year.
@@ -317,9 +322,9 @@
     {/if}
     <div class="words">
       <TextField
-        label="Search paperwork"
+        label={t.search}
         type="search"
-        placeholder="Sender, amount or words"
+        placeholder={t.example}
         autocomplete="off"
         bind:value={words}
         oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
@@ -334,41 +339,41 @@
         disabled={problem !== null || !current || rows.length === 0}
         onclick={() => void download()}
       >
-        Download list
+        {t.download}
       </Button>
     {:else}
-      <p class="hint">To download this list, open Files in a browser.</p>
+      <p class="hint">{t.inBrowser}</p>
     {/if}
   </div>
   <p class="cut" role="status">
     {#if shown?.cut}
-      {inBrowser ? "The list and the download hold" : "The list holds"} only the {BEST} best matches.{year ? "" : " Pick a year to see fewer."}
+      {t.cut(BEST, inBrowser, year !== "")}
     {/if}
   </p>
   {#if problem}
     <ProblemView {problem} onretry={retry} />
     {#if problem.type === "about:blank"}
-      <div class="center"><Button onclick={retry}>Try again</Button></div>
+      <div class="center"><Button onclick={retry}>{t.tryAgain}</Button></div>
     {/if}
   {:else if !shown}
-    <div class="center"><Spinner label="Loading" /></div>
+    <div class="center"><Spinner label={opening} /></div>
   {:else if rows.length === 0 && !loading && !shown.more}
     {#if bare && !asked.trim()}
       <div data-done tabindex="-1">
-        <EmptyState icon="check" title="All done" description="Every letter has a sender, a date or an amount." />
+        <EmptyState icon="check" title={t.done.title} description={t.done.about} />
       </div>
     {:else if filtered || bare}
-      <EmptyState icon="search" title="Nothing found" description="Try another year or other words." />
+      <EmptyState icon="search" title={t.nothing.title} description={t.nothing.about} />
     {:else}
       <EmptyState
         icon="file-text"
-        title="No paperwork yet"
-        description="Letters that you add with Add paperwork are listed here. For any other file, add its sender, date or amount in Details."
+        title={t.none.title}
+        description={t.none.about}
       />
     {/if}
   {:else}
     <Table
-      label="Paperwork"
+      label={title}
       {columns}
       {rows}
       sort={order}
@@ -378,7 +383,7 @@
       {loading}
       hasMore={shown.more && !moreFailed}
       onLoadMore={() => void more()}
-      actionHeader={rows.some(isBare) ? "Actions" : "Folder"}
+      actionHeader={rows.some(isBare) ? t.actions : t.folder}
     >
       {#snippet cell(column: TableColumn<PaperworkFile>, row: PaperworkFile)}
         {#if column.id === "name"}
@@ -399,7 +404,7 @@
       {#snippet actions(row: PaperworkFile)}
         <span class="actions">
           <IconButton
-            label="Show {row.name} in its folder"
+            label={t.inFolder(row.name)}
             icon="folder"
             onclick={() => {
               onfolder(row);
@@ -408,13 +413,13 @@
           {#if isBare(row)}
             <Button
               size="sm"
-              aria-label="Add details to {row.name}"
+              aria-label={t.describeNamed(row.name)}
               data-letter={row.id}
               onclick={() => {
                 describing = row;
               }}
             >
-              Add details
+              {t.describe}
             </Button>
           {/if}
         </span>
@@ -422,8 +427,8 @@
     </Table>
     {#if moreFailed}
       <div class="center">
-        <p role="alert">The rest could not be loaded.</p>
-        <Button onclick={() => void more()}>Try again</Button>
+        <p role="alert">{t.restFailed}</p>
+        <Button onclick={() => void more()}>{t.tryAgain}</Button>
       </div>
     {/if}
   {/if}

@@ -1,6 +1,10 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mount as mountShown, unmount } from "svelte";
 import { mount } from "./mount.ts";
+import App from "../src/App.svelte";
+import { texts as formal } from "../src/texts/de-formal.ts";
+import WithTexts from "./WithTexts.svelte";
 import { removePaperwork, savePaperwork } from "../src/paperwork.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, folderId, node, problem } from "./fixtures.ts";
@@ -159,9 +163,11 @@ function paperworkServer(pageSize = 100) {
 }
 type Server = ReturnType<typeof paperworkServer>;
 
-function open(server: Server, route = "/paperwork") {
+/** `german`: with the texts for "Sie". */
+function open(server: Server, route = "/paperwork", german = false) {
   const ctx = filesContext({
     route,
+    ...(german ? { session: { locale: "de-x-formal" } } : {}),
     api: { ...SPACES, ...folder(node(HOME, ""), []), ...folder(node(BILLS, "Bills", { parent: HOME }), []) },
   });
   const fetch = ctx.api.fetch.bind(ctx.api);
@@ -171,6 +177,11 @@ function open(server: Server, route = "/paperwork") {
   };
   const el = document.createElement("div");
   document.body.append(el);
+  if (german) {
+    const app = mountShown(WithTexts, { target: el, props: { texts: formal, shows: App as never, given: { ctx } } });
+    cleanup = () => unmount(app);
+    return ctx;
+  }
   const handle = mount(el, ctx);
   cleanup = () => handle.unmount();
   return ctx;
@@ -740,4 +751,53 @@ describe("Download list", () => {
     });
     expect(saved).toBeUndefined();
   });
+});
+
+it("lists_paperwork_in_german", async () => {
+  const server = paperworkServer();
+  server.add("Strom.pdf", { supplier: "Stadtwerke", document_date: "2026-11-03", amount_minor: 8420, currency: "EUR" });
+  server.add("Scan.pdf", {});
+  open(server, "/paperwork", true);
+  await shows("Strom.pdf", "Scan.pdf");
+  expect(rows()[0]?.slice(0, 3)).toEqual(["Strom.pdf", "Stadtwerke", "03.11.2026"]);
+  for (const name of ["Absender", "Datum des Briefs", "Betrag"]) page().getByRole("button", { name });
+  page().getByRole("button", { name: "„Strom.pdf“ im Ordner anzeigen" });
+  page().getByRole("button", { name: "Angaben zu „Scan.pdf“ ergänzen" });
+  await page().findByRole("checkbox", { name: "Ohne Angaben" });
+  expect(await axeViolations(document.body)).toEqual([]);
+
+  fireEvent.click(page().getByRole("combobox", { name: "Jahr" }));
+  fireEvent.click(await page().findByRole("option", { name: "2026" }));
+  await shows("Strom.pdf");
+  fireEvent.click(page().getByRole("button", { name: "Liste herunterladen" }));
+  const [head, first] = await savedLines();
+  expect(saved?.name).toBe("Unterlagen 2026.csv");
+  expect(head).toContain('"Name","Ordner","Absender","Datum","Betrag","Währung","Link"');
+  expect(first).toContain('"Eigene Dateien / Bills"');
+
+  fireEvent.input(page().getByLabelText("Unterlagen durchsuchen"), { target: { value: "miete" } });
+  await page().findByText("Versuchen Sie es mit einem anderen Jahr oder anderen Wörtern.");
+});
+
+it("adds_details_one_letter_after_the_other_in_german", async () => {
+  const server = paperworkServer();
+  for (const name of ["Strom.pdf", "Miete.pdf"]) server.add(name, {});
+  open(server, "/paperwork?details=none", true);
+  await shows("Strom.pdf", "Miete.pdf");
+  fireEvent.click(page().getByRole("button", { name: "Angaben zu „Strom.pdf“ ergänzen" }));
+  const form = within(await page().findByRole("dialog", { name: "Angaben ergänzen" }));
+  fireEvent.input(await form.findByLabelText("Absender"), { target: { value: "Stadtwerke" } });
+  expect(await axeViolations(document.body)).toEqual([]);
+  fireEvent.click(form.getByRole("button", { name: "Speichern und weiter" }));
+  await form.findByText("Gespeichert. Nächster Brief: „Miete.pdf“");
+  fireEvent.input(await form.findByLabelText("Absender"), { target: { value: "Vermieter" } });
+  fireEvent.click(form.getByRole("button", { name: "Abbrechen" }));
+  const asked = within(await page().findByRole("dialog", { name: "Ohne Speichern schließen?" }));
+  asked.getByText("Was Sie zu „Miete.pdf“ eingegeben haben, ist nicht gespeichert.");
+  fireEvent.click(asked.getByRole("button", { name: "Weiter bearbeiten" }));
+  fireEvent.click(await form.findByRole("button", { name: "Speichern und weiter" }));
+  const end = within(await page().findByRole("dialog", { name: "Alles erledigt" }));
+  end.getByText("Das war der letzte Brief ohne Angaben in dieser Liste.");
+  fireEvent.click(end.getByRole("button", { name: "Schließen" }));
+  await page().findByText("Jeder Brief hat einen Absender, ein Datum oder einen Betrag.");
 });
