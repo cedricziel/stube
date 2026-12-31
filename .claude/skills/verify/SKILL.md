@@ -305,6 +305,12 @@ curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=
   "http://127.0.0.1:$port/oauth/token" | grep -q '"authorization_pending"'
 curl -s -d 'client_id=stube-tv&scope=photos:write' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
 curl -s -d 'client_id=stube-app&scope=photos:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
+# The Watch gets its code from Hub: it cannot start a request, a made-up code opens nothing,
+# and asking for a code needs Hub's token.
+curl -s -d 'client_id=stube-watch&scope=tasks:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
+curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=stube-watch \
+  -d device_code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "http://127.0.0.1:$port/oauth/token" | grep -q '"invalid_grant"'
+curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/api/v1/me/watch-sign-ins" | grep -q '^401$'
 # App-link association files are absent without [identity.app_links].
 for file in assetlinks.json apple-app-site-association; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/$file" | grep -q '^404$'
