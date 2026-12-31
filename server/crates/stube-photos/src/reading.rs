@@ -10,14 +10,17 @@
 //! In a household that lets faces be recognised, the same code also looks for them, with the
 //! worker's face model, in `photos.faces-detect` and with its own state (`work`). When that is
 //! switched off, nothing is looked for any more, and the faces found so far stay.
-//! `photos.faces-cluster` (`cluster`) gives the faces found to the people they belong to.
+//! `photos.faces-cluster` (`cluster`) gives the faces found to the people they belong to, and
+//! finds new people (`seed`).
 
 mod batch;
 mod cluster;
 mod faces;
 mod forget;
 mod library;
+mod people;
 mod query;
+mod seed;
 mod work;
 
 use std::sync::{Arc, OnceLock};
@@ -379,7 +382,8 @@ impl PhotoIntelligence for Reading {
         })
     }
 
-    /// The vector, the faces and the rows go with the photo by their foreign keys, its search
+    /// The faces go here, and with them people without a name who have no other. The vector and
+    /// the rows go with the photo by their foreign keys, its search
     /// document, which holds the vector too, by this. No later submission can bring that back.
     fn asset_deleted<'a>(
         &'a self,
@@ -389,8 +393,9 @@ impl PhotoIntelligence for Reading {
         Box::pin(async move {
             let id = GlobalId::from_parts(crate::MODULE_ID, "asset", asset)
                 .map_err(|error| Problem::internal(&error))?;
-            let search = self.store.ctx()?.search();
-            search
+            let ctx = self.store.ctx()?;
+            faces::forget(ctx, tx, asset).await?;
+            ctx.search()
                 .map_err(|error| Problem::internal(&error))?
                 .remove(tx, &id, i64::MAX)
                 .await

@@ -4,7 +4,10 @@ use stube_ml_proto::catalog::CatalogEntry;
 use stube_ml_proto::wire::Face;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::HouseholdTx;
+use stube_sdk::{ModuleCtx, Problem};
 use uuid::Uuid;
+
+use super::people;
 
 /// From this overlap on, two boxes hold the same face.
 const SAME: f32 = 0.5;
@@ -25,14 +28,14 @@ struct Known {
 
 /// Stores `faces` instead of those that were found in `asset` before. A face in the place of an
 /// older one takes over its row, and with it the person and who it is not. A face that somebody
-/// removed for good stays away.
+/// removed for good stays away. Returns the people who lost a face.
 pub(super) async fn store(
     tx: &mut HouseholdTx,
     model: &CatalogEntry,
     asset: Uuid,
     revision: i64,
     faces: &[Face],
-) -> Result<(), sqlx::Error> {
+) -> Result<Vec<Uuid>, sqlx::Error> {
     let model = model.key.to_string();
     let (mut known, old, same_picture) = known_in(tx, &model, asset, revision).await?;
     let turn = if same_picture {
@@ -70,20 +73,46 @@ pub(super) async fn store(
         ids[face] = Some(old[place].id);
     }
     let kept: Vec<Uuid> = ids.iter().flatten().copied().collect();
-    sqlx::query(
+    let lost: Vec<Option<Uuid>> = sqlx::query_scalar(
         "DELETE FROM m_photos.ml_faces \
-         WHERE household_id = $1 AND asset_id = $2 AND id <> ALL($3)",
+         WHERE household_id = $1 AND asset_id = $2 AND id <> ALL($3) RETURNING person_id",
     )
     .bind(tx.household())
     .bind(asset)
     .bind(kept)
-    .execute(tx.conn())
+    .fetch_all(tx.conn())
     .await?;
     for (face, id) in faces.into_iter().zip(ids) {
         let id = id.unwrap_or_else(Uuid::now_v7);
         write(tx, &model, asset, revision, id, face).await?;
     }
-    Ok(())
+    Ok(lost.into_iter().flatten().collect())
+}
+
+/// Deletes the faces of `asset`, and people without a name who have no other.
+pub(super) async fn forget(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: Uuid,
+) -> Result<(), Problem> {
+    // The rows in order first, as everything that changes several faces locks them.
+    let people: Vec<Option<Uuid>> = sqlx::query_scalar(
+        "SELECT person_id FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND asset_id = $2 ORDER BY id FOR UPDATE",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    sqlx::query("DELETE FROM m_photos.ml_faces WHERE household_id = $1 AND asset_id = $2")
+        .bind(tx.household())
+        .bind(asset)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
+    let people: Vec<Uuid> = people.into_iter().flatten().collect();
+    people::delete_emptied(ctx, tx, &people).await
 }
 
 /// The faces found in `asset` before, then the places of removed ones, how many of them are
@@ -143,7 +172,7 @@ async fn write(
            asset_revision = excluded.asset_revision, model_key = excluded.model_key, \
            box = excluded.box, landmarks = excluded.landmarks, score = excluded.score, \
            quality = excluded.quality, embedding = excluded.embedding, settled = false, \
-           updated_at = now()",
+           seed_tried = false, updated_at = now()",
     )
     .bind(tx.household())
     .bind(id)
