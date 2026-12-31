@@ -301,6 +301,40 @@ void main() {
     expect(toasts, isEmpty);
   });
 
+  testWidgets('a_module_reports_its_page_without_an_echo', (tester) async {
+    final m = await tester.runAsync(started) as NativeModuleMount;
+    late BuildContext context;
+    await tester.pumpWidget(
+      Builder(
+        builder: (c) {
+          context = c;
+          return const SizedBox();
+        },
+      ),
+    );
+    m.buildPage(context);
+    final ctx = built.single;
+    final asked = <String>[];
+    final routes = ctx.routeChanges.listen((route) => asked.add(route.path));
+    var changes = 0;
+    m.addListener(() => changes++);
+
+    ctx
+      ..navigate('/asset/1')
+      ..navigate('/asset/1');
+    expect(m.route, '/asset/1');
+    expect(changes, 1);
+    m.openRoute('/asset/2');
+    await tester.pump();
+    expect(m.route, '/asset/2');
+    expect(asked, ['/asset/2'], reason: 'only what Hub asked for');
+
+    m.retire();
+    ctx.navigate('/asset/3');
+    expect(m.route, '/');
+    unawaited(routes.cancel());
+  });
+
   testWidgets('members_the_app_cannot_honor_refuse', (tester) async {
     final m = await tester.runAsync(started) as NativeModuleMount;
     late BuildContext context;
@@ -324,7 +358,6 @@ void main() {
       ctx.objects.open(const host.ObjectRef.unresolved('x')),
       throwsUnsupportedError,
     );
-    expect(() => ctx.navigate('/asset/1'), throwsUnsupportedError);
     expect(await ctx.events.subscribe(['photos/asset']).isEmpty, isTrue);
     expect(ctx.intent, isNull);
     m.retire();

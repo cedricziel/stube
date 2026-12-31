@@ -20,6 +20,7 @@ import 'photos_archive_save.dart';
 import 'photos_kept_notice.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
+import 'photos_open_page.dart';
 import 'photos_people_initials.dart';
 import 'photos_search_albums_controller.dart' show albumCoverAssetId;
 import 'photos_selection_action.dart' show PhotosSelectionKind;
@@ -84,8 +85,12 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.innerBack,
     this.backLabel,
     this.now,
+    this.pages,
     super.key,
   });
+
+  /// Hears which album or photo is open; none when null.
+  final PhotosOpenPages? pages;
 
   /// The album selected from this session's lists.
   final PhotosAlbumSummary album;
@@ -1160,7 +1165,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final route = MaterialPageRoute<void>(
       builder: (_) => ListenableBuilder(
         listenable: _viewerChanges,
-        builder: (context, _) => _viewer(session, shown = _viewed ?? shown),
+        builder: (context, _) => PhotosOpenPage(
+          pages: widget.pages,
+          path: '/asset/${(shown = _viewed ?? shown).id}',
+          child: _viewer(session, shown),
+        ),
       ),
     );
     _viewerRoute = route;

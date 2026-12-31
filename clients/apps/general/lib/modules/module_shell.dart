@@ -2517,7 +2517,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     }
     for (final module in _modules.value ?? const <ModuleItem>[]) {
       if (module.id != _open || moduleDestination(module) == null) continue;
-      final route = _mounts[_open]?.route ?? '/';
+      final route = _mounts[_open]?.route ?? _nativeMounts[_open]?.route ?? '/';
       return handoffAddress(widget.session.server.origin, module, route);
     }
     return null;

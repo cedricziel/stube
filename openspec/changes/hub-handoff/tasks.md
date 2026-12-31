@@ -10,8 +10,8 @@
 
 ## 3. The exact page of Photos, Tasks and Tables
 
-- [ ] 3.1 Record the path a native module reports through `navigate`. Prove with `native_module_mount_test.dart` case `a_module_reports_its_page_without_an_echo`.
-- [ ] 3.2 Report the open list, table, album and photo. Prove with `tasks_offers_the_open_list`, `tables_offers_the_open_table` and `photos_reports_the_open_album_and_photo`. Update the `stube-ui` skill.
+- [x] 3.1 Record the path a native module reports through `navigate`. Prove with `native_module_mount_test.dart` case `a_module_reports_its_page_without_an_echo`.
+- [x] 3.2 Report the open list, table, album and photo. Prove with `tasks_offers_the_open_list`, `tables_offers_the_open_table` and `hub_browses_owned_album_and_previews_still`. Update the `stube-ui` skill.
 
 ## 4. Handoff on Mac
 
