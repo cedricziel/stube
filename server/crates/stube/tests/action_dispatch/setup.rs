@@ -5,27 +5,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
-use stube_db::ModuleTxSource;
 use stube_db::records::RecordStore;
-use stube_gateway::{PgChanges, SealedCursors, ZeroEpoch};
-use stube_jobs::events::ModuleEvents;
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::actions::{ActionCall, ActionDescriptor, ActionError, ActionHandler};
-use stube_sdk::db::sqlx::{self, PgConnection};
+use stube_sdk::db::sqlx;
 use stube_sdk::events::{DeliveryTx, EventId, RecordMatch};
 use stube_sdk::jobs::{EnqueueRequest, JobCtx, JobHandler, JobId, JobKind, JobOutcome, Jobs as _};
 use stube_sdk::records::{ComparisonApproval, ComparisonSource, FieldKind, Records as _};
 use stube_sdk::records::{Role as Grant, SchemaChange, Value};
 use stube_sdk::time::{Duration as Span, OffsetDateTime};
 use stube_sdk::{
-    AccountId, BoxFuture, Capability, Contributions, GlobalId, HouseholdId, HouseholdTx, Jti,
-    Manifest, Module, ModuleCtx, ModuleError, Principal, PrincipalKind, Role, Scopes, TxScope,
-    TxSource as _,
+    BoxFuture, Capability, Contributions, HouseholdId, HouseholdTx, Manifest, Module, ModuleCtx,
+    ModuleError, Principal, TxScope,
 };
-use stube_testkit::fakes::NoSealer;
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
+use crate::fixture::{begin, choose, gid, pid, principal, record_store};
 use crate::parity::Fixture;
 
 const MODULE: &str = "pantry";
@@ -150,40 +146,6 @@ fn modules(sent: &mpsc::UnboundedSender<Ran>) -> Vec<Box<dyn Module>> {
     ]
 }
 
-fn principal(account: AccountId, household: HouseholdId, scopes: &[&str]) -> Principal {
-    let scopes = Scopes::from_iter(scopes.iter().copied());
-    Principal::mint(PrincipalKind::User, Jti::new("test"), scopes)
-        .with_account_id(account)
-        .with_household_id(household)
-        .with_membership_role(Role::Member)
-}
-
-fn store(f: &Fixture) -> RecordStore {
-    let core = stube_authz::builtins::builtins();
-    let collection = stube_sdk::records::collection_type();
-    let record = stube_sdk::records::record_type("tables");
-    let schema = stube_authz::schema::compile(
-        core.iter()
-            .map(|definition| (stube_sdk::CORE_ID, definition))
-            .chain([("tables", &collection), ("tables", &record)]),
-    )
-    .unwrap();
-    RecordStore::new(
-        f.db().clone(),
-        "tables",
-        Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
-        Arc::new(PgChanges::new(Arc::new(NoSealer), Arc::new(ZeroEpoch))),
-        Arc::new(ModuleEvents::records()),
-        Arc::new(SealedCursors::new(Arc::new(NoSealer))),
-    )
-    .unwrap()
-    .with_comparisons()
-}
-
-fn gid(module: &str, kind: &str, id: Uuid) -> GlobalId {
-    GlobalId::from_parts(module, kind, id).unwrap()
-}
-
 /// A shared table bound at stock 3 of 3 for a reader, with the shopping list it feeds.
 struct Bound {
     records: RecordStore,
@@ -193,7 +155,7 @@ struct Bound {
 }
 
 async fn bound(f: &Fixture, owner: &Principal, member: &Principal) -> Bound {
-    let records = store(f);
+    let records = record_store(f);
     let mut table = records.create(owner, None, "Pantry").await.unwrap();
     for name in ["Stock", "Minimum"] {
         let (name, kind) = (name.to_owned(), FieldKind::Decimal);
@@ -526,63 +488,4 @@ fn later(payload: &str) -> EnqueueRequest {
         KIND
     };
     EnqueueRequest::new(kind, payload).run_at(OffsetDateTime::now_utc() + Span::hours(1))
-}
-
-pub(crate) async fn begin(f: &Fixture, household: HouseholdId) -> HouseholdTx {
-    ModuleTxSource::core(f.db().clone())
-        .begin(&TxScope::for_job(household, "test"))
-        .await
-        .unwrap()
-}
-
-pub(crate) async fn choose(f: &Fixture, household: HouseholdId, module: &str, enabled: bool) {
-    let mut tx = begin(f, household).await;
-    sqlx::query(
-        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
-         VALUES ($1, $2, $3) \
-         ON CONFLICT (household_id, module_id) DO UPDATE SET enabled = EXCLUDED.enabled",
-    )
-    .bind(household)
-    .bind(module)
-    .bind(enabled)
-    .execute(tx.conn())
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-}
-
-pub(crate) async fn pid(conn: &mut PgConnection) -> i32 {
-    sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(conn)
-        .await
-        .unwrap()
-}
-
-/// Waits until `expected` backends wait, directly or not, for `blocker`.
-pub(crate) async fn wait_until_blocked(
-    conn: &mut PgConnection,
-    blocker: i32,
-    expected: usize,
-) -> Vec<i32> {
-    let wait = async {
-        loop {
-            let waiting: Vec<i32> = sqlx::query_scalar(
-                "WITH RECURSIVE blocked(pid) AS ( \
-                 SELECT $1::int UNION SELECT l.pid FROM pg_locks l \
-                 JOIN blocked b ON b.pid = ANY(pg_blocking_pids(l.pid)) \
-                 WHERE NOT l.granted) SELECT pid FROM blocked WHERE pid <> $1 ORDER BY pid",
-            )
-            .bind(blocker)
-            .fetch_all(&mut *conn)
-            .await
-            .unwrap();
-            if waiting.len() == expected {
-                return waiting;
-            }
-            assert!(waiting.len() < expected, "unexpected blocked: {waiting:?}");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    let waited = tokio::time::timeout(PATIENCE, wait).await;
-    waited.unwrap()
 }
