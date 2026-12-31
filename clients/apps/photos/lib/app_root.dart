@@ -4102,6 +4102,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     final filter = chosen.$2;
     return StubeTranslated(
       child: PhotosLibraryScreen(
+        keepsContent: true,
         session: session,
         filter: filter,
         offline: library.offline,

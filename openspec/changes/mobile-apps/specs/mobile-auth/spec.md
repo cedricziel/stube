@@ -228,7 +228,7 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 
 ### Requirement: Photos keeps what a refused load was to replace
 
-While the sign-in has not ended, Photos' album list and an open album SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.
+While the sign-in has not ended, Photos' Library, album list and an open album SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.
 
 #### Scenario: A refresh is refused
 
@@ -239,6 +239,11 @@ While the sign-in has not ended, Photos' album list and an open album SHALL keep
 
 - **WHEN** the refresh of an open album finds the server unavailable
 - **THEN** its photos stay, with why and "Try again"
+
+#### Scenario: The Library is read again
+
+- **WHEN** a pull, or coming back to the Library tab, is refused or fails
+- **THEN** its photos and pictures stay, with why and "Try again"
 
 #### Scenario: Access was taken
 
