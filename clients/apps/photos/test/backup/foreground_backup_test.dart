@@ -1160,6 +1160,37 @@ void main() {
       expect(ended.stopReason, isNot('sign-in-refused'));
     });
 
+    test('a_refused_background_chunk_stops_the_third_wake', () async {
+      await AutomaticBackupSwitch(durable, scopeOf(_account)).write(on: true);
+      final native = FakeNativeUploads(
+        Directory('${dir.path}/chunks')..createSync(),
+      );
+      library.assetList = [photo(1)];
+      Future<RunEnded> wake() async =>
+          await assemble(nativeUploads: native).run(origin: RunOrigin.scheduled)
+              as RunEnded;
+      Future<void> refuseChunks() async {
+        for (final chunk in native.chunks.where((c) => c.running)) {
+          await native.finish(chunk, const NativeAuthStale());
+        }
+      }
+
+      await wake();
+      await refuseChunks();
+      await wake();
+      expect((refreshes, native.resubmits), (1, 1));
+      await refuseChunks();
+      final third = await wake();
+
+      expect(third.stopReason, 'sign-in-refused');
+      expect(native.chunks, isEmpty);
+      expect(signedOut, 0);
+      await expectUntouched();
+
+      await wake();
+      expect(native.chunks, hasLength(1), reason: 'the next run tries again');
+    });
+
     test('the_next_run_tries_again_and_goes_through', () async {
       refused = (r) => r.method == 'PATCH';
       await refusing().run();

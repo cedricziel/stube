@@ -26,6 +26,7 @@ import 'media_store_content.dart';
 import 'media_store_platform.dart';
 import 'native_chunk_handoff.dart';
 import 'native_reconcile.dart';
+import 'native_resends.dart';
 import 'native_uploads.dart';
 import 'phone_albums.dart';
 import 'phone_albums_run.dart';
@@ -423,6 +424,8 @@ final class ForegroundBackup {
         accountKey: accountKey,
         server: session.server.origin,
         accessToken: _handoffToken,
+        freshToken: _freshHandoffToken,
+        resends: NativeResends(File('${durable.path}/sign-in-resends.json')),
         policy: savedPolicy ?? () async => policy(),
         automatic: automatic.isOn,
         signedOut: _handoffSignedOut,
@@ -808,6 +811,15 @@ final class ForegroundBackup {
     if (!isCurrent() || session.tokens.serverConfirmedRevocation) return null;
     if (await session.tokens.presence() == TokenPresence.absent) return null;
     throw StateError('no access token right now');
+  }
+
+  /// [_handoffToken] after a refresh made for it, with the time it is good until.
+  Future<({String token, DateTime? until})?> _freshHandoffToken() async {
+    if (!isCurrent()) return null;
+    await session.tokens.refresh();
+    final token = await _handoffToken();
+    if (token == null) return null;
+    return (token: token, until: session.tokens.accessTokenExpiresAt);
   }
 
   /// Whether the account is confirmed signed out: the server revoked the session, or no tokens are

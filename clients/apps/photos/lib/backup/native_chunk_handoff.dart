@@ -5,7 +5,9 @@ import 'dart:math';
 import 'package:stube_core/upload.dart';
 
 import 'backup_policy.dart';
+import 'backup_sign_in.dart';
 import 'ledger_upload_state_store.dart';
+import 'native_resends.dart';
 import 'native_uploads.dart';
 
 /// The chunk size of a run that has the Wi-Fi to itself: it goes to the system in 32 MiB pieces.
@@ -41,6 +43,10 @@ const maxChunkAttempts = 6;
 ///   ([UploadServerFailure.retryAfter]); from its second failed send a chunk longer than
 ///   [smallChunkBytes] is cut again at that size, as is one the server refused as too large (`413`,
 ///   a proxy's body limit), and the run remembers the smaller size for every later chunk;
+/// * a chunk refused as unauthenticated is sent again with a token refreshed for it, at most once a
+///   wake. If that one is refused too while its token is still good, the server does not accept the
+///   sign-in: every chunk is dropped, so nothing wakes the app again, and the run stops with
+///   [signInRefused]. No refused send counts towards the next rule;
 /// * a chunk sent [maxChunkAttempts] times without moving the offset is dropped and the item
 ///   counts a failed attempt;
 /// * a chunk the server took, or refused as out of step (`409`, `412`, `416`), is dropped and the
@@ -67,9 +73,12 @@ final class NativeChunkHandoff {
     this.automatic = _always,
     this.signedOut = _always,
     this.held = const {},
+    this.freshToken,
+    NativeResends? resends,
     DateTime Function()? clock,
     Random? random,
-  }) : _clock = clock ?? DateTime.now,
+  }) : resends = resends ?? NativeResends(),
+       _clock = clock ?? DateTime.now,
        _random = random ?? Random.secure();
 
   /// The system's sessions.
@@ -83,6 +92,13 @@ final class NativeChunkHandoff {
 
   /// The account's access token, or null when it is signed out.
   final Future<String?> Function() accessToken;
+
+  /// A newly refreshed token for a chunk that came back refused, and until when it is good;
+  /// null when the account is signed out. Without it [accessToken] is used.
+  final Future<({String token, DateTime? until})?> Function()? freshToken;
+
+  /// What earlier wakes resent with such a token.
+  final NativeResends resends;
 
   /// The person's policy as it is saved now: read again for every chunk, so a change of the network
   /// rule during a run counts for the next chunk. `null` (the record is gone or cannot be read):
@@ -110,6 +126,10 @@ final class NativeChunkHandoff {
   var _cap = 1 << 62;
   var _full = false;
 
+  // Asked for once a wake, by whichever chunk needs it first.
+  Future<({String token, DateTime? until})?>? _forced;
+  var _refused = false;
+
   /// Whether the system took as much as it would: nothing more is worth staging or creating.
   bool get full => _full;
 
@@ -124,6 +144,11 @@ final class NativeChunkHandoff {
     handoffStop: 'automatic-off',
   );
   static const _signedOut = UploadFailed(UploadFailureKind.signInRequired);
+  static const _refusedSignIn = UploadFailed(
+    UploadFailureKind.handedOver,
+    handoffFull: true,
+    handoffStop: signInRefused,
+  );
 
   /// The handoff of [ResumableUploader].
   Future<UploadFailure> call(ChunkHandoffRequest request) async {
@@ -131,6 +156,7 @@ final class NativeChunkHandoff {
     final url = server.resolve(request.path).toString();
     var length = min(request.length, _cap);
     try {
+      if (_refused) return _refusedSignIn;
       // The old chunk of such an item may still go where the person does not want it: it is left
       // alone and nothing new is made for it until a later run has put it in order.
       if (held.contains(request.itemKey)) return _taken;
@@ -244,13 +270,16 @@ final class NativeChunkHandoff {
         );
       }
     }
+    final resent = await resends.of(chunk.id);
+    final refusedSends = resent?.refused ?? 0;
+    final sends = chunk.attempt - refusedSends;
     if (result is! NativeCancelled &&
         result is! NativeAuthStale &&
-        chunk.attempt >= maxChunkAttempts - 1) {
+        sends >= maxChunkAttempts - 1) {
       if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return const _Done(UploadFailed(UploadFailureKind.stalled));
     }
-    if (chunk.attempt >= 1 &&
+    if (sends >= 1 &&
         chunk.length > smallChunkBytes &&
         (result is NativeNetwork ||
             result is NativeAccepted ||
@@ -258,7 +287,19 @@ final class NativeChunkHandoff {
       if (!await uploads.acknowledge(chunk)) return const _Done(_taken);
       return const _CutAgain(smallChunkBytes);
     }
-    final token = await accessToken();
+    ({String token, DateTime? until})? fresh;
+    if (result is NativeAuthStale) {
+      if (resent != null &&
+          resent.attempt == chunk.attempt &&
+          _refusedWhileGood(resent.until, chunk.finishedAt)) {
+        _refused = true;
+        await uploads.stopAll(accountKey, drop: true);
+        await resends.clear();
+        return const _Done(_refusedSignIn);
+      }
+      fresh = await (_forced ??= freshToken?.call());
+    }
+    final token = fresh?.token ?? await accessToken();
     final home = await _homeFor(chunk, transfer);
     if (token != null && home != null) {
       // The token and the move took time: the person may have turned backup off or changed the
@@ -268,6 +309,14 @@ final class NativeChunkHandoff {
         ItemKeyCodec.decode(request.itemKey).resource,
       );
       if (stopped != null) return _Done(stopped);
+      // Noted first: what it says holds only for the attempt the resubmit makes.
+      if (result is NativeAuthStale) {
+        await resends.save(chunk.id, (
+          attempt: chunk.attempt + 1,
+          refused: refusedSends + 1,
+          until: fresh?.until,
+        ));
+      }
       if (await uploads.resubmit(home, 'Bearer $token')) {
         final settled = await _settledAfterHandover(
           request.itemKey,
@@ -282,6 +331,10 @@ final class NativeChunkHandoff {
     if (!await uploads.acknowledge(home ?? chunk)) return const _Done(_taken);
     return const _Next();
   }
+
+  // A token that had run out by the time the server answered says nothing about the server.
+  static bool _refusedWhileGood(DateTime? until, DateTime? answered) =>
+      until != null && answered != null && answered.isBefore(until);
 
   /// The chunk where it may be sent again: in a session that allows no network the item's policy
   /// does not (a chunk made while mobile data was allowed is never resent over it after the person
@@ -440,6 +493,7 @@ final class NativeChunkHandoff {
     NativeTransferPolicy transfer,
     String resource,
   ) async {
+    if (_refused) return _refusedSignIn;
     if (!await automatic()) return _switchedOff;
     final saved = await policy();
     if (saved == null ||

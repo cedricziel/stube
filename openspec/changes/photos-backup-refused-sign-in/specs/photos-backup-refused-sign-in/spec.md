@@ -40,7 +40,7 @@ After such a stop the Backup page SHALL say that the server did not accept the s
 
 ### Requirement: The iOS background upload resends once per wake
 
-A background chunk refused as unauthenticated SHALL be resent at most once per wake, with a freshly forced token. Refused sends SHALL NOT count towards giving an upload up as stalled. A resend that is refused too SHALL stop the run with the same message.
+A background chunk refused as unauthenticated SHALL be resent at most once per wake, with a freshly forced token. Refused sends SHALL NOT count towards giving an upload up as stalled. A resend refused too, while its token is still valid, SHALL stop the run with the same message and leave no chunk with the system.
 
 #### Scenario: A refused resend
 

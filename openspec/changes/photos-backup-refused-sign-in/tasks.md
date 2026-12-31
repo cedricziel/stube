@@ -10,6 +10,6 @@ Tests under `clients/apps/photos/test/`.
 
 ## 2. Photos app: the iOS background upload (scope `app-photos`)
 
-- [ ] 2.1 Resend a refused chunk once per wake with a forced token, and stop when that is refused: `a_refused_fresh_chunk_stops_the_handing_over` in `backup/native_chunk_handoff_test.dart`.
-- [ ] 2.2 Keep refused sends out of the stalled count: `refused_sends_do_not_stall_an_upload` in `backup/native_chunk_handoff_test.dart`.
-- [ ] 2.3 Run the focused checks; CI passes on the PR.
+- [x] 2.1 Resend a refused chunk once per wake with a forced token, and stop when that is refused: `a_refused_fresh_chunk_stops_the_handing_over` in `backup/native_chunk_handoff_test.dart` and `a_refused_background_chunk_stops_the_third_wake` in `backup/foreground_backup_test.dart`.
+- [x] 2.2 Keep refused sends out of the stalled count: `refused_sends_do_not_stall_an_upload` in `backup/native_chunk_handoff_test.dart`.
+- [x] 2.3 Run the focused checks; CI passes on the PR.
