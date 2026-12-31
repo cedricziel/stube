@@ -137,6 +137,31 @@ mod tests {
         assert!(source.contains(
             "send: func(request: outbound-request) -> result<outbound-response, egress-error>;"
         ));
+
+        let types = resolve.packages[package]
+            .interfaces
+            .values()
+            .map(|id| &resolve.interfaces[*id])
+            .find(|interface| interface.name.as_deref() == Some("http-outbound-types"))
+            .expect("`http-outbound-types` interface");
+        let TypeDefKind::Record(response) = &resolve.types[types.types["outbound-response"]].kind
+        else {
+            panic!("outbound-response must be a record");
+        };
+        assert!(
+            response
+                .fields
+                .iter()
+                .any(|field| field.name == "host" && field.ty == Type::String),
+            "outbound-response must carry the answering host"
+        );
+        let TypeDefKind::Enum(reasons) = &resolve.types[types.types["egress-reason"]].kind else {
+            panic!("egress-reason must be an enum");
+        };
+        assert!(
+            reasons.cases.iter().any(|case| case.name == "invalid"),
+            "egress-reason must have invalid"
+        );
     }
 
     #[test]

@@ -10,8 +10,8 @@ interface http-outbound-types {
     timeout-ms: option<u32>,
     max-response-bytes: option<u64>,
   }
-  record outbound-response { status: u16, body: list<u8> }
-  // Why the host refused the destination before any request byte.
+  record outbound-response { status: u16, body: list<u8>, host: string }
+  // Why the host refused a URL or a hop before it was sent.
   enum egress-reason {
     scheme,
     port,
@@ -20,6 +20,7 @@ interface http-outbound-types {
     userinfo,
     redirect,
     header,
+    invalid,
   }
   variant egress-error {
     destination-not-allowed(egress-reason),
