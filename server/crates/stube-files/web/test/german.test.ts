@@ -22,6 +22,8 @@ import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
 import { editor as duEditor } from "../src/texts/editor-de.ts";
 import { editor as formalEditor } from "../src/texts/editor-de-formal.ts";
+import { exporting as duExporting } from "../src/texts/export-de.ts";
+import { exporting as formalExporting } from "../src/texts/export-de-formal.ts";
 import { files as duFiles } from "../src/texts/files-de.ts";
 import { files as formalFiles } from "../src/texts/files-de-formal.ts";
 import { frame as duFrame } from "../src/texts/frame-de.ts";
@@ -43,6 +45,8 @@ import { paperwork as duPaperwork } from "../src/texts/paperwork-de.ts";
 import { paperwork as formalPaperwork } from "../src/texts/paperwork-de-formal.ts";
 import { requests as duRequests } from "../src/texts/requests-de.ts";
 import { requests as formalRequests } from "../src/texts/requests-de-formal.ts";
+import { sync as duSync } from "../src/texts/sync-de.ts";
+import { sync as formalSync } from "../src/texts/sync-de-formal.ts";
 import { trash as duTrash } from "../src/texts/trash-de.ts";
 import { trash as formalTrash } from "../src/texts/trash-de-formal.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
@@ -58,6 +62,7 @@ import SearchPane from "../src/SearchPane.svelte";
 import SaveToFiles from "../src/SaveToFiles.svelte";
 import SharedCell from "../src/SharedCell.svelte";
 import Sidebar from "../src/Sidebar.svelte";
+import SyncReport from "../src/SyncReport.svelte";
 import { placeLink } from "../src/places.ts";
 import { restoreErrorMessage, restoredMessage } from "../src/trash-restore.ts";
 import Viewer from "../src/Viewer.svelte";
@@ -108,6 +113,7 @@ const FORMAL = {
   bills: formalBills,
   dialogs: formalDialogs,
   editor: formalEditor,
+  exporting: formalExporting,
   files: formalFiles,
   frame: formalFrame,
   handed: formalHanded,
@@ -116,6 +122,7 @@ const FORMAL = {
   paper: formalPaper,
   paperwork: formalPaperwork,
   requests: formalRequests,
+  sync: formalSync,
   trash: formalTrash,
   viewer: formalViewer,
 };
@@ -763,6 +770,79 @@ it("notes_sender_date_and_amount_in_german", async () => {
   );
 });
 
+it("tells_in_german_which_macs_sync_a_folder", async () => {
+  const id = folderId(42);
+  const path = `/api/files/v1/folders/${pathId(id)}`;
+  const mac = "0190aa00-0000-7000-8000-000000abc123";
+  const headers = { Date: "Fri, 01 Jan 2021 10:05:00 GMT" };
+  const received_at = "2021-01-01T10:00:00Z";
+  const { container } = show(SyncReport, {
+    ctx: filesContext({
+      session: { locale: "de-x-formal" },
+      api: {
+        [`GET ${path}/sync-report`]: () =>
+          Response.json(
+            { state: "pending", received_at, stale: true },
+            { headers },
+          ),
+        [`GET ${path}/sync-pairings`]: () =>
+          Response.json(
+            {
+              items: [
+                {
+                  pairing_id: mac,
+                  label: "home",
+                  received_at,
+                  state: "reported",
+                  stale: true,
+                },
+              ],
+            },
+            { headers },
+          ),
+        [`POST ${path}/sync-pairings/${mac}/stop`]: () =>
+          problem(403, "urn:stube:problem:forbidden"),
+      },
+    }),
+    id,
+    label: "Reise",
+    formats: FORMATS,
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Synchronisierung prüfen" }),
+  );
+  await screen.findByText(
+    /^Veraltet\. Der Computer meldet ausstehende Änderungen\. Empfangen: 01\.01\.2021/,
+  );
+  const list = within(
+    await screen.findByRole("list", { name: "Macs für diesen Ordner" }),
+  );
+  list.getByText("Mac zu Hause · ABC123");
+  list.getByText("Zurzeit kein Kontakt. Letzter Kontakt vor 5 Minuten.");
+  expect(await axeViolations(container)).toEqual([]);
+  fireEvent.click(
+    list.getByRole("button", {
+      name: "Synchronisierung beenden: „Mac zu Hause · ABC123“",
+    }),
+  );
+  const asked = within(
+    await screen.findByRole("dialog", {
+      name: "Synchronisierung auf „Mac zu Hause · ABC123“ beenden?",
+    }),
+  );
+  asked.getByText(/^Nur dieser Mac wird gebeten, „Reise“ nicht mehr/);
+  fireEvent.click(
+    asked.getByRole("button", { name: "Synchronisierung beenden" }),
+  );
+  await screen.findByText(
+    "Der Server hat die Anfrage an „Mac zu Hause · ABC123“ abgelehnt. Prüfen Sie den Stand, bevor Sie es noch einmal versuchen.",
+  );
+  expect(duSync.contact([1, "day"], false)).toBe("Letzter Kontakt vor 1 Tag.");
+  expect(duSync.contact([3, "day"], false)).toBe(
+    "Letzter Kontakt vor 3 Tagen.",
+  );
+});
+
 it("asks_for_files_in_german", async () => {
   const link = {
     id: "lnk_0198c000-0000-7000-8000-000000000061",
@@ -929,6 +1009,8 @@ it("the_formal_texts_never_say_du", () => {
     detach.failed("x", null),
     readingKept("x", null),
   ];
+  /** Its sentence about the last contact needs a number and a unit. */
+  const syncing = (texts: typeof duSync) => ({ ...texts, contact: undefined });
   const lists = ({ search }: typeof duFiles) => [
     search.about(null),
     search.count(0, false),
@@ -953,6 +1035,7 @@ it("the_formal_texts_never_say_du", () => {
       duVersions,
       duBills,
       duDialogs,
+      duExporting,
       duFiles,
       lists(duFiles),
       duFrame,
@@ -972,6 +1055,7 @@ it("the_formal_texts_never_say_du", () => {
       duFrame.scans.notSaved(null),
       duRequests,
       duViewer,
+      syncing(duSync),
       duTrash,
       restoring(duTrash),
       askable(duWindow),
@@ -985,6 +1069,7 @@ it("the_formal_texts_never_say_du", () => {
       formalVersions,
       formalBills,
       formalDialogs,
+      formalExporting,
       formalFiles,
       lists(formalFiles),
       formalFrame,
@@ -1004,6 +1089,7 @@ it("the_formal_texts_never_say_du", () => {
       formalFrame.scans.notSaved(null),
       formalRequests,
       formalViewer,
+      syncing(formalSync),
       formalTrash,
       restoring(formalTrash),
       askable(formalWindow),
