@@ -1,7 +1,7 @@
 /** Notes with the browser's real storage: what is on the device while somebody writes, and after. */
 import { fireEvent } from "@testing-library/dom";
 import { userEvent } from "vitest/browser";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forget, unsaved } from "@stube/kept";
 import { INSUFFICIENT_STORAGE } from "@stube/upload";
 import { Desk } from "../../src/notes/desk.ts";
@@ -467,6 +467,85 @@ it("a_text_is_deleted_only_when_the_server_took_what_the_page_shows", async () =
   desk.release(GARDEN, written?.base);
   await isKept(0);
   await desk.close();
+});
+
+describe("the desk behind an open page", () => {
+  const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
+  const page = (text: string) => ({ base, book: BOOK, parent: BOOK, name: "Garden.md", text });
+  const desks: Desk[] = [];
+  const deskOf = async (server: NotesServer): Promise<Desk> => {
+    const { ctx, unmount } = openNotes(server, "/");
+    await unmount();
+    who = ctx.session;
+    const desk = new Desk(server.api, new Shelf(ctx, () => undefined));
+    desks.push(desk);
+    return desk;
+  };
+  const close = async (): Promise<void> => {
+    await Promise.all(desks.splice(0).map((desk) => desk.close()));
+  };
+  afterEach(close);
+
+  it("an_undo_without_room_waits_after_its_lost_save_was_settled", async () => {
+    const server = filled();
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let puts = 0;
+    let room = false;
+    api.fetch = async (path, init) => {
+      if (init?.method !== "PUT") return fetch(path, init);
+      puts += 1;
+      if (puts > 2 && !room) return problem(507, INSUFFICIENT_STORAGE, "No space");
+      const answer = await fetch(path, init);
+      if (puts === 1) throw new TypeError("no answer");
+      return answer;
+    };
+    const desk = await deskOf(server);
+    expect((await desk.save(GARDEN, page("Beans in June"))).unsure).toBe(true);
+    // The replay settles June. Then May is refused.
+    expect((await desk.save(GARDEN, page("Beans in May"))).later).toBe(true);
+    expect([puts, garden(server)?.text]).toEqual([3, "Beans in June"]);
+    desk.release(GARDEN, base);
+    await new Promise((done) => setTimeout(done, 400));
+    expect([desk.waiting, await count()]).toEqual([true, 1]);
+    room = true;
+    expect(await desk.saveAll()).toBe(true);
+    expect(garden(server)?.text).toBe("Beans in May");
+    await isKept(0);
+  });
+
+  it.each(["resume", "saveAll"] as const)(
+    "older_text_that_is_sent_again_leaves_the_newest: %s",
+    async (how) => {
+      const server = filled();
+      elsewhere(server, "Beans in June");
+      offline(server);
+      await leftBehind({ text: "Beans in May", attempt: await attempt("Beans in June") });
+      const desk = await deskOf(server);
+      // The page opens with the undone text, and the person types on.
+      expect((await desk.left(GARDEN))?.text).toBe("Beans in May");
+      desk.typed(GARDEN, page("Beans in May and peas"));
+      if (how === "resume") await desk.resume(() => undefined);
+      else await desk.saveAll();
+      await close();
+      expect((await device())[0]?.text).toBe("Beans in May and peas");
+    },
+  );
+
+  it("a_page_that_types_saves_by_itself", async () => {
+    const server = filled();
+    elsewhere(server, "Beans in June");
+    offline(server);
+    await leftBehind({ text: "Beans in May", attempt: await attempt("Beans in June") });
+    const desk = await deskOf(server);
+    await desk.left(GARDEN);
+    await desk.resume(() => undefined);
+    const sent = server.log.length;
+    expect(sent).toBeGreaterThan(0);
+    desk.typed(GARDEN, page("Beans in May and peas"));
+    await desk.resume(() => undefined);
+    expect(server.log.length).toBe(sent);
+  });
 });
 
 it("a_text_whose_note_is_gone_stays_on_the_device", async () => {
