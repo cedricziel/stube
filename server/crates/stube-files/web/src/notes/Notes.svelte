@@ -514,10 +514,16 @@
   let warned = false;
   /** A window closes once everything typed is saved, or when asked a second time. */
   async function leave(): Promise<boolean> {
+    desk.beginClose();
     entryGone = true;
-    await tick();
-    const kept = await desk.saveAll();
-    entryGone = false;
+    let kept: boolean;
+    try {
+      await tick();
+      kept = await desk.saveAll();
+    } finally {
+      entryGone = false;
+      desk.endClose();
+    }
     if (kept || warned) return true;
     warned = true;
     ctx.toast(

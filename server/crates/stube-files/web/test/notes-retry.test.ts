@@ -1679,4 +1679,46 @@ describe("Unsettled plain saves", () => {
     expect(after[2]?.key).toBe(dropped);
     expect(after[2]?.key).not.toBe(after[1]?.key);
   });
+
+  it.each([403, 404] as const)(
+    "save_all_keeps_undo_after_a_refused_%i_undo",
+    async (status) => {
+      const server = fresh();
+      let puts = 0;
+      intercept(server, async (method, path, _init, go) => {
+        if (!isPut(method, path)) return go();
+        puts += 1;
+        if (puts === 1) {
+          await go();
+          lost();
+        }
+        if (puts === 3)
+          return problem(
+            status,
+            status === 403
+              ? "urn:stube:problem:forbidden"
+              : "urn:stube:problem:not-found",
+            "Refused",
+          );
+        return go();
+      });
+      const desk = newDesk(server);
+      expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+      desk.typed(GARDEN, draft(MAY));
+      desk.release(GARDEN, { file: GARDEN, etag: '"1"', text: MAY });
+      expect(await desk.saveAll()).toBe(false);
+      expect(puts).toBe(3);
+      expect(desk.waiting).toBe(true);
+      expect(await desk.left(GARDEN)).toMatchObject({ text: MAY });
+      expectFile(server, JUNE, 2);
+      expect(
+        server.writes
+          .filter(({ method, path }) => isPut(method, path))
+          .map(({ text, replay }) => [text, replay]),
+      ).toEqual([
+        [JUNE, false],
+        [JUNE, true],
+      ]);
+    },
+  );
 });
