@@ -99,8 +99,8 @@ class FormalGermanTexts extends GermanTexts {
     String? detail,
   }) => switch (type) {
     'urn:stube:problem:unauthenticated' => (
-      title: 'Sie sind nicht mehr angemeldet',
-      detail: 'Melden Sie sich an und versuchen Sie es noch einmal.',
+      title: 'Melden Sie sich noch einmal an',
+      detail: 'Der Server hat Ihre Anmeldung nicht angenommen.',
     ),
     'urn:stube:problem:rate-limited' => (
       title: 'Zu oft versucht',

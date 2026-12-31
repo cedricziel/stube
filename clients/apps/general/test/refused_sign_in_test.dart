@@ -24,6 +24,7 @@ import 'support/webview_platform.dart';
 import 'tables_fixture.dart';
 
 const _signIn = 'Sign in again';
+const _refusal = "The server didn't accept your sign-in.";
 const _host = '../../packages/stube_module/assets/host';
 
 /// The Hub server, until told to refuse some paths even with a fresh token.
@@ -153,6 +154,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) => StubeLanguageHost(child: child!),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -276,6 +278,29 @@ void main() {
     ),
   ];
 
+  testWidgets('the refused app list says why in German', (tester) async {
+    tester.platformDispatcher
+      ..localeTestValue = const Locale('de')
+      ..localesTestValue = const [Locale('de')];
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
+    await start(tester);
+    final page = pages.first;
+    server.refuses = page.reads;
+    await page.open(tester);
+    await settleOrFail(
+      tester,
+      done: () => find.byType(MaterialBanner).evaluate().isNotEmpty,
+      what: 'the offer to sign in again',
+    );
+    await answered(tester);
+
+    expect(find.text('Melde dich noch einmal an'), findsOneWidget);
+    expect(
+      find.text('Der Server hat deine Anmeldung nicht angenommen.'),
+      findsOneWidget,
+    );
+  });
+
   for (final page in pages) {
     testWidgets('a refused fresh token on ${page.name} keeps the sign-in', (
       tester,
@@ -296,6 +321,15 @@ void main() {
       expect(signedOut, 0);
       expect(phone.secrets.values, isNotEmpty);
       expect(find.byType(StubeLoading), findsNothing);
+      expect(find.textContaining('Unauthenticated'), findsNothing);
+      expect(find.textContaining('no longer signed in'), findsNothing);
+      if (const [
+        'the app list',
+        'Tables',
+        'notifications',
+      ].contains(page.name)) {
+        expect(find.textContaining(_refusal), findsOneWidget);
+      }
       expect(button, findsOneWidget);
       final asked = server.asked.length;
       await answered(tester);

@@ -199,5 +199,11 @@ class EnglishTexts extends StubeTexts {
     String type, {
     required String title,
     String? detail,
-  }) => (title: title, detail: detail);
+  }) => switch (type) {
+    'urn:stube:problem:unauthenticated' => (
+      title: 'Sign in again',
+      detail: "The server didn't accept your sign-in.",
+    ),
+    _ => (title: title, detail: detail),
+  };
 }
