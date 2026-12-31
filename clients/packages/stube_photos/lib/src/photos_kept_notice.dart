@@ -2,6 +2,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/album_words.dart';
+import 'texts/viewer_words.dart';
+
 /// Whether the server ended the sign-in of [session], or the phone keeps no token for it. A
 /// refusal of a fresh token is neither, so what is already shown may stay.
 bool photosSignInEnded(AccountSession session) =>
@@ -71,6 +74,37 @@ class PhotosKeptNotice extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// What an open photo or video says when the server refused to read and the sign-in has not
+/// ended.
+class PhotosViewerRefusal extends StatelessWidget {
+  /// Creates the refusal with its two ways on.
+  const PhotosViewerRefusal({
+    required this.onSignIn,
+    required this.onTryAgain,
+    super.key,
+  });
+
+  /// Starts sign-in again.
+  final VoidCallback onSignIn;
+
+  /// Asks the server again.
+  final VoidCallback onTryAgain;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final words = AlbumWords.of(context);
+    return SingleChildScrollView(
+      padding: EdgeInsets.all(tokens.space4),
+      child: PhotosKeptNotice(
+        message: ViewerWords.of(context).signInToGoOn,
+        signIn: (label: words.signInAgain, onPressed: onSignIn),
+        tryAgain: (label: words.tryAgain, onPressed: onTryAgain),
+      ),
     );
   }
 }

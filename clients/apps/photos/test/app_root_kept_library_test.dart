@@ -11,6 +11,7 @@ import 'support/app_fixture.dart';
 import 'support/refusing_server.dart';
 
 const _says = 'Sign in again to view your library.';
+const _goOn = 'Sign in again to go on.';
 const _signIn = 'Sign in again';
 const _tryAgain = 'Try again';
 
@@ -89,7 +90,7 @@ void main() {
     await pull(tester);
 
     expectKept(tester);
-    expect(find.text(_says), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
     expect(button(_signIn), findsOneWidget);
     expect(find.byType(SignedInScreen, skipOffstage: false), findsOneWidget);
 
@@ -97,7 +98,7 @@ void main() {
     await tester.tap(button(_tryAgain));
     await answered(tester);
     expectKept(tester);
-    expect(find.text(_says), findsNothing);
+    expect(find.text(_goOn), findsNothing);
   });
 
   testWidgets('a failed pull keeps the library without asking to sign in', (
@@ -127,7 +128,7 @@ void main() {
     await answered(tester);
 
     expectKept(tester);
-    expect(find.text(_says), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
   });
 
   for (final status in [403, 404]) {
@@ -148,8 +149,12 @@ void main() {
       ..refuses = ((url) => url.path.contains('/timeline/'))
       ..ended = true;
     await pull(tester);
-
-    expect(find.byType(StubeMediaTile), findsNothing);
+    // The refresh reads real files, which takes as long as it takes.
+    await until(
+      tester,
+      () => find.byType(StubeMediaTile).evaluate().isEmpty,
+      'the photos to go',
+    );
   });
 
   testWidgets('a phone that lost its token removes the library', (
@@ -159,8 +164,12 @@ void main() {
     phone.secrets.values.clear();
     server.refuses = (url) => url.path.contains('/timeline/');
     await pull(tester);
-
-    expect(find.byType(StubeMediaTile), findsNothing);
+    // The refresh reads real files, which takes as long as it takes.
+    await until(
+      tester,
+      () => find.byType(StubeMediaTile).evaluate().isEmpty,
+      'the photos to go',
+    );
   });
 
   testWidgets('a first read that is refused says so in the middle', (

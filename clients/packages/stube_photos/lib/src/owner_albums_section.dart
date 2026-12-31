@@ -2204,7 +2204,9 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     final keeps = widget.onSignInAgain != null;
     final notice = asksToSignIn
         ? PhotosKeptNotice(
-            message: _says.signInToView,
+            message: _albums.isEmpty
+                ? _says.signInToView
+                : ViewerWords.of(context).signInToGoOn,
             signIn: (
               label: _says.signInAgain,
               onPressed: widget.onReauthenticate,

@@ -28,6 +28,9 @@ class GermanViewerWords extends ViewerWords {
   String get motionPhoto => 'Foto mit Bewegung';
   @override
   String get playMotion => 'Bewegung abspielen';
+
+  @override
+  String get signInToGoOn => 'Melde dich noch einmal an, um weiterzumachen.';
   @override
   String position(int number, int? count) =>
       count == null ? 'Foto $number' : 'Foto $number von $count';
