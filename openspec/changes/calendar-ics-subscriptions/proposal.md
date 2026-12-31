@@ -71,7 +71,7 @@ A module change in Calendar, on one core and SDK addition.
 **The core addition** serves a cross-cutting concern: one guard against requests into the home
 network. Calendar is the first module that needs it. Identity already has such a guard for
 sign-in providers, and its address rules move to the shared place, so there is one list. The
-contract grows additively from 1.57 to 1.58.
+contract grows additively from 1.58 to 1.59.
 
 | REST | MCP tool | |
 | --- | --- | --- |

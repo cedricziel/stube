@@ -17,7 +17,7 @@ What is missing, as of `8692ab675` on December 31, 2026:
 - **One guard exists elsewhere.** `stube-identity/src/egress.rs` fetches documents of sign-in
   providers with checked addresses. It follows no redirect and is not open to modules.
 - **Cancelled events.** Nothing in Calendar reads `STATUS`. A cancelled event looks normal.
-- **Numbers.** The module contract is 1.57, so this change takes 1.58. The last migration of
+- **Numbers.** The module contract is 1.58, so this change takes 1.59. The last migration of
   Calendar is 0010.
 
 ## Goals / Non-Goals
@@ -36,7 +36,7 @@ module needs to read one public document. The rest stays open in its change.
 | --- | --- | --- |
 | 1.1 Host patterns | Nothing. A manifest with `Hosts::Allow` stops the start, so that no module believes in a list that nobody enforces | Patterns |
 | 1.2 Request types | `OutboundRequest::get`, `OutboundResponse`, `EgressError` | Methods, headers, body, problem types |
-| 1.3 Trait and accessor | All, with the WIT interface and contract 1.58 | – |
+| 1.3 Trait and accessor | All, with the WIT interface and contract 1.59 | – |
 | 1.4 Check patterns at the start | Only the refusal above | The check |
 | 2 Mail contract | Nothing | All |
 | 4.1, 4.2 Crate and address rules | All, moved from Identity | – |
@@ -486,7 +486,7 @@ stores an address that nobody can end or replace, or sends requests without a li
 screens follow in groups 9 and 10, and the form to subscribe comes last. The first release is
 groups 1 to 10.
 
-SDK: additive, contract 1.58, which is reserved for this change.
+SDK: additive, contract 1.59, which is reserved for this change.
 
 ## Spec amendments
 

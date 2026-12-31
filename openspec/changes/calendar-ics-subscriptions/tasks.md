@@ -6,7 +6,7 @@ and passes every applicable required CI check. A group that changes the API runs
 `make api-client`. In each task the named tests come first and fail.
 
 Groups 1 to 3 can be merged one by one. Groups 4 to 8 are one stack and are merged together.
-The first release is groups 1 to 10, and the form to subscribe comes last in it. Contract 1.58
+The first release is groups 1 to 10, and the form to subscribe comes last in it. Contract 1.59
 and migration 0011 of Calendar are reserved for this change. New Rust tests about subscriptions
 are in `server/crates/stube/tests/calendar_subscriptions.rs`, unless another place is named.
 
@@ -17,7 +17,7 @@ notification is part of it.
 
 - [x] 1.1 Start with `http_outbound_without_capability_is_capability_error` and `outbound_types_show_no_url` in `stube-sdk`, which formats a request, an answer and every error with `{:?}` and `{}`. Add `OutboundRequest::get`, `OutboundResponse`, `EgressError`, the trait `HttpOutbound` with `check` and `send`, and `ctx.http_outbound()`.
 - [x] 1.2 Start with `host_list_that_nobody_enforces_stops_the_start` in the registry tests. Refuse `Hosts::Allow` until patterns are built.
-- [x] 1.3 Start with the parse test of `http-outbound.wit`. Add the interface, raise the contract from 1.57 to 1.58, run `make semver`, and update the `stube-module` and `stube-core-extension` skills.
+- [x] 1.3 Start with the parse test of `http-outbound.wit`. Add the interface, raise the contract from 1.58 to 1.59, run `make semver`, and update the `stube-module` and `stube-core-extension` skills.
 
 ## 2. The guarded client
 
