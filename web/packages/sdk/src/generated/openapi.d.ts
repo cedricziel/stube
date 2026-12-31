@@ -4320,7 +4320,7 @@ export interface components {
          * @description Why a part of the file is not imported.
          * @enum {string}
          */
-        CalendarImportReason: "private" | "task" | "journal" | "repeated" | "too_large" | "unreadable" | "other";
+        CalendarImportReason: "private" | "may_be_private" | "task" | "journal" | "repeated" | "too_large" | "unreadable" | "other";
         /** @description What an import does, or did. The counts are of events with all their days. */
         CalendarImportReport: {
             /** @description The global ID of the calendar. */
@@ -4332,8 +4332,13 @@ export interface components {
             left_out: components["schemas"]["CalendarImportLeftOut"][];
             /** @description Events that the calendar did not have. */
             new: number;
-            /** @description How many events in the file are marked private or confidential. */
+            /**
+             * @description How many events are private, or may be private because Stube cannot tell which
+             *     events in the file are private.
+             */
             private: number;
+            /** @description Whether Stube cannot tell which events in the file are private. */
+            private_unclear: boolean;
             /** @description How many of the different ones the file replaces. The others stay as they are. */
             replaced: number;
             /** @description Events that are already there and say the same. */
@@ -8212,7 +8217,7 @@ export interface operations {
             query?: {
                 /** @description Only reports what an import would do */
                 dry_run?: boolean;
-                /** @description Also imports events marked private or confidential into a calendar that other people see */
+                /** @description Also imports events marked private or confidential, or events that may be private because Stube cannot tell which events in a file are private, into a calendar that other people see */
                 include_private?: boolean;
                 /** @description Replaces events that are already there and say something else */
                 replace?: boolean;

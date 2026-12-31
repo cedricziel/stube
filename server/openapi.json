@@ -2062,6 +2062,7 @@
         "description": "Why a part of the file is not imported.",
         "enum": [
           "private",
+          "may_be_private",
           "task",
           "journal",
           "repeated",
@@ -2099,9 +2100,13 @@
             "type": "integer"
           },
           "private": {
-            "description": "How many events in the file are marked private or confidential.",
+            "description": "How many events are private, or may be private because Stube cannot tell which\nevents in the file are private.",
             "minimum": 0,
             "type": "integer"
+          },
+          "private_unclear": {
+            "description": "Whether Stube cannot tell which events in the file are private.",
+            "type": "boolean"
           },
           "replaced": {
             "description": "How many of the different ones the file replaces. The others stay as they are.",
@@ -2122,6 +2127,7 @@
           "different",
           "replaced",
           "private",
+          "private_unclear",
           "left_out"
         ],
         "type": "object"
@@ -12461,7 +12467,7 @@
             }
           },
           {
-            "description": "Also imports events marked private or confidential into a calendar that other people see",
+            "description": "Also imports events marked private or confidential, or events that may be private because Stube cannot tell which events in a file are private, into a calendar that other people see",
             "in": "query",
             "name": "include_private",
             "required": false,

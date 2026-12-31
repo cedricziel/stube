@@ -212,9 +212,16 @@ RFC 5545 nor an XML report allows, an event nested in another component, a start
 cannot be read, or bytes that are not UTF-8 with CRLF line ends. Embedded addresses are never fetched.
 People listed as invited are kept and never contacted.
 
-An event marked `CLASS:PRIVATE` is kept as sent. In the shared calendar it is as
-visible as any other, and import warns before that happens (decision 10).
-
+An event marked `CLASS:PRIVATE` is kept as sent. A missing `CLASS`, or a `CLASS` of
+`PUBLIC` in any case, is public. Any `CLASS` line whose value is not `PUBLIC` is a
+private mark, so repeated `CLASS` lines are not public when any of them is not. In a sound
+file a UID is private when any part with that UID is private; a UID keeps its exact value,
+so a trailing space makes it a different UID. A file that cannot be read fully, or in
+which a private mark cannot be assigned to one event, and that has any mark other than
+`PUBLIC`, asks for consent for every event: in the shared calendar every event is left out
+unless the person includes private events (decision 10). A file without any mark other
+than `PUBLIC` behaves as before. A byte order mark at the start of any line is stripped, so
+a joined calendar after one is read.
 ### 7. Library: `calcard-next`, with a guard in front
 
 `stube-ical` keeps its place as the only crate that knows the library.
@@ -414,7 +421,10 @@ other entries. It names the first 200 for each reason and counts all. Too many e
 the calendar answer 507 with the numbers, also in the preview. Different ones are
 kept as they are in Stube unless the person chooses to replace them. When the target
 is the shared calendar, events marked private or confidential are left out unless the
-person includes them.
+person includes them. When the file cannot be read fully or a private mark cannot be
+assigned to one event, and it has any mark other than `PUBLIC`, every event is left out
+with the reason `may_be_private`, and the report says Stube cannot tell which events in the
+file are private.
 
 The MCP tool takes the text of a file up to 1 MiB, with the same two steps. For more
 it answers `413` and names the web.

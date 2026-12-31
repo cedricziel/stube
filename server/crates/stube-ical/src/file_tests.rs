@@ -1,4 +1,7 @@
-use super::{file::MAX_COMPONENTS, *};
+use super::{
+    file::{MAX_COMPONENTS, MAX_INNER_UIDS},
+    *,
+};
 use std::time::{Duration, Instant};
 
 const ONE_OFF: &str = include_str!("../../../../docs/calendar/samples/one-off.ics");
@@ -10,7 +13,11 @@ fn budget() -> Budget {
 }
 
 fn open(source: &str) -> Result<CalendarFile, BadFile> {
-    CalendarFile::read(source.as_bytes().to_vec(), &mut budget())
+    open_bytes(source.as_bytes())
+}
+
+fn open_bytes(source: &[u8]) -> Result<CalendarFile, BadFile> {
+    CalendarFile::read(source.to_vec(), &mut budget())
 }
 
 fn part<'a>(source: &'a str, name: &str) -> &'a str {
@@ -359,4 +366,726 @@ fn survives_damaged_files() {
             let _ = CalendarFile::read(damaged, &mut budget());
         }
     }
+}
+
+fn public_two() -> String {
+    simple("two", "SUMMARY:Public\r\n")
+}
+
+fn private_two(day: &str, more: &str) -> String {
+    event(&format!(
+        "UID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:{day}T090000Z\r\n\
+         SUMMARY:Secret\r\nCLASS:PRIVATE\r\n{more}"
+    ))
+}
+
+fn assert_two_needs_consent(file: &CalendarFile, name: &str) {
+    let events: Vec<_> = file
+        .events()
+        .iter()
+        .filter(|event| event.uid() == "two")
+        .collect();
+    assert!(!events.is_empty(), "{name}: UID two is still an event");
+    assert!(
+        events.iter().all(|event| event.is_private()),
+        "{name}: UID two needs consent"
+    );
+}
+
+const WRAP_HEAD: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Export//EN\r\n\
+                        METHOD:PUBLISH\r\nX-WR-CALNAME:Family\r\n";
+const WRAP_END: &str = "END:VCALENDAR\r\n";
+
+fn wrap_bytes(parts: &[u8]) -> Vec<u8> {
+    let mut source = WRAP_HEAD.as_bytes().to_vec();
+    source.extend_from_slice(parts);
+    source.extend_from_slice(WRAP_END.as_bytes());
+    source
+}
+
+fn placed_bytes(public_first: bool, public: &str, extra: &[u8]) -> Vec<u8> {
+    let mut parts = Vec::new();
+    if public_first {
+        parts.extend_from_slice(public.as_bytes());
+        parts.extend_from_slice(extra);
+    } else {
+        parts.extend_from_slice(extra);
+        parts.extend_from_slice(public.as_bytes());
+    }
+    wrap_bytes(&parts)
+}
+
+fn both_orders(
+    name: &'static str,
+    build: impl Fn(bool) -> Vec<u8>,
+) -> Vec<(&'static str, Vec<u8>)> {
+    vec![(name, build(false)), (name, build(true))]
+}
+
+fn marked_event(mark: &[u8]) -> Vec<u8> {
+    let mut part = b"BEGIN:VEVENT\r\nUID:other\r\nDTSTAMP:20270101T000000Z\r\n\
+                     DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\n"
+        .to_vec();
+    part.extend_from_slice(mark);
+    part.extend_from_slice(b"\r\nEND:VEVENT\r\n");
+    part
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of the inputs beside both orders"
+)]
+fn a_damaged_file_with_a_private_mark_asks_for_every_event() {
+    let public = public_two();
+    let mut table: Vec<(&str, Vec<u8>)> = Vec::new();
+
+    table.extend(both_orders("misspelt component", |first| {
+        let bad = "BEGIN:VEVNT\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+                   DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\nEND:VEVNT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("event without BEGIN", |first| {
+        let bad = "UID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+                   SUMMARY:Secret\r\nCLASS:PRIVATE\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("mark between calendars", |first| {
+        let bad = private_two("20270302", "");
+        let (first_cal, second_cal) = if first {
+            (wrap(&public), wrap(""))
+        } else {
+            (wrap(""), wrap(&public))
+        };
+        format!("{first_cal}{bad}{second_cal}").into_bytes()
+    }));
+    table.extend(both_orders("second calendar after BOM", |first| {
+        let other = private_two("20270302", "");
+        let source = if first {
+            wrap(&public) + &format!("\u{feff}{}", wrap(&other))
+        } else {
+            wrap(&other) + &format!("\u{feff}{}", wrap(&public))
+        };
+        source.into_bytes()
+    }));
+    table.extend(both_orders("mark outside an event", |first| {
+        placed_bytes(first, &public, b"CLASS:PRIVATE\r\n")
+    }));
+    table.extend(both_orders("space in the CLASS name", |first| {
+        let bad = event(
+            "UID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+             SUMMARY:Secret\r\nCLASS :PRIVATE\r\n",
+        );
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("unclosed alarm", |first| {
+        let bad = "BEGIN:VEVENT\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+                   DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n\
+                   BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("nested alarm", |first| {
+        let bad = "BEGIN:VEVENT\r\nCLASS:PRIVATE\r\nBEGIN:VALARM\r\nUID:two\r\n\
+                   BEGIN:VALARM\r\nEND:VALARM\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("alarm ended by another name", |first| {
+        let bad = "BEGIN:VEVENT\r\nCLASS:PRIVATE\r\nBEGIN:VALARM\r\nUID:two\r\n\
+                   END:X-FOO\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("wrong END name", |first| {
+        let bad = "BEGIN:VEVENT\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+                   DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n\
+                   END:VEVNT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("time zone inside an event", |first| {
+        let bad = "BEGIN:VEVENT\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+                   DTSTART:20270302T090000Z\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\n\
+                   END:VTIMEZONE\r\nCLASS:PRIVATE\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("task inside an event", |first| {
+        let bad = "BEGIN:VEVENT\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+                   DTSTART:20270302T090000Z\r\nBEGIN:VTODO\r\nUID:task\r\n\
+                   END:VTODO\r\nCLASS:PRIVATE\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("class before an inner time zone", |first| {
+        let bad = "BEGIN:VEVENT\r\nCLASS:PRIVATE\r\nBEGIN:VTIMEZONE\r\nTZID:X\r\n\
+                   END:VTIMEZONE\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+                   DTSTART:20270302T090000Z\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("duplicate summary line", |first| {
+        let bad = event(
+            "UID:other\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+             SUMMARY:First\r\nSUMMARY:Second\r\nCLASS:PRIVATE\r\n",
+        );
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    for name in ["VEVNT", "X-EVENT", "VALARM"] {
+        table.extend(both_orders(name, |first| {
+            let alarm = if name == "VALARM" {
+                "ACTION:DISPLAY\r\nTRIGGER:-PT5M\r\n"
+            } else {
+                ""
+            };
+            let bad = event(&format!(
+                "UID:outer\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270303T090000Z\r\n\
+                 SUMMARY:Outer\r\nBEGIN:{name}\r\nUID:two\r\n\
+                 RECURRENCE-ID:20270302T090000Z\r\nDTSTART:20270302T090000Z\r\n\
+                 SUMMARY:Secret\r\nCLASS:PRIVATE\r\n{alarm}END:{name}\r\n"
+            ));
+            placed_bytes(first, &public, bad.as_bytes())
+        }));
+    }
+    table.extend(both_orders(
+        "changed day and alarm UID lines exchanged",
+        |first| {
+            let bad = event(
+                "UID:outer\r\nDTSTAMP:20270101T000000Z\r\nRECURRENCE-ID:20270302T090000Z\r\n\
+             DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n\
+             BEGIN:VALARM\r\nUID:two\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\n\
+             END:VALARM\r\n",
+            ) + &event(
+                "UID:two\r\nDTSTAMP:20270101T000000Z\r\nRECURRENCE-ID:20270303T090000Z\r\n\
+             DTSTART:20270303T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n\
+             BEGIN:VALARM\r\nUID:outer\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\n\
+             END:VALARM\r\n",
+            );
+            placed_bytes(first, &public, bad.as_bytes())
+        },
+    ));
+    table.extend(both_orders("two alarms with lines removed", |first| {
+        let mut lines: Vec<&str> = vec![
+            "BEGIN:VEVENT",
+            "UID:outer",
+            "DTSTAMP:20270101T000000Z",
+            "DTSTART:20270301T090000Z",
+            "SUMMARY:Outer",
+            "CLASS:PRIVATE",
+            "BEGIN:VALARM",
+            "UID:two",
+            "ACTION:DISPLAY",
+            "TRIGGER:-PT5M",
+            "END:VALARM",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:second",
+            "DTSTAMP:20270101T000000Z",
+            "DTSTART:20270302T090000Z",
+            "SUMMARY:Second",
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            "TRIGGER:-PT10M",
+            "END:VALARM",
+            "END:VEVENT",
+        ];
+        // Remove END:VALARM, END:VEVENT, BEGIN:VEVENT and the second BEGIN:VALARM.
+        for (wanted, nth) in [
+            ("END:VALARM", 0),
+            ("END:VEVENT", 0),
+            ("BEGIN:VEVENT", 1),
+            ("BEGIN:VALARM", 1),
+        ] {
+            let index = lines
+                .iter()
+                .enumerate()
+                .filter(|(_, line)| **line == wanted)
+                .nth(nth)
+                .unwrap()
+                .0;
+            lines.remove(index);
+        }
+        let bad = format!("{}\r\n", lines.join("\r\n"));
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    for (name, twice) in [
+        ("two DTSTAMP lines", "DTSTAMP:20270101T000000Z"),
+        ("two SEQUENCE lines", "SEQUENCE:1"),
+    ] {
+        table.extend(both_orders(name, |first| {
+            let bad = event(&format!(
+                "UID:outer\r\n{twice}\r\n{twice}\r\nRECURRENCE-ID:20270302T090000Z\r\n\
+                 DTSTART:20270302T100000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n"
+            ));
+            placed_bytes(first, &public, bad.as_bytes())
+        }));
+    }
+    table.extend(both_orders("mark inside a time zone", |first| {
+        let bad = "BEGIN:VTIMEZONE\r\nTZID:X\r\nCLASS:PRIVATE\r\nEND:VTIMEZONE\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.extend(both_orders("UID outside its part", |first| {
+        let bad = "UID:two\r\nBEGIN:VEVENT\r\nDTSTAMP:20270101T000000Z\r\n\
+                   RECURRENCE-ID:20270302T090000Z\r\nDTSTART:20270302T090000Z\r\n\
+                   SUMMARY:Secret\r\nCLASS:PRIVATE\r\nEND:VEVENT\r\n";
+        placed_bytes(first, &public, bad.as_bytes())
+    }));
+    table.push((
+        "bare CR inside an event",
+        placed_bytes(
+            true,
+            &public,
+            b"BEGIN:VEVENT\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\n\
+              DTSTART:20270302T090000Z\r\nSUMMARY:Secret\rCLASS:PRIVATE\r\n\
+              END:VEVENT\r\n",
+        ),
+    ));
+    for (name, mark) in [
+        ("zero-width before class", "\u{200b}CLASS:PRIVATE"),
+        ("class in quotes", "\"CLASS\":PRIVATE"),
+        ("comma in class name", "CLASS,X:PRIVATE"),
+        ("replacement before class", "\u{fffd}CLASS:PRIVATE"),
+        ("CLASS without colon", "CLASS"),
+        ("quoted colon in CLASS", "CLASS;X=\"y:PRIVATE"),
+        ("space before class value", "CLASS PRIVATE"),
+        ("equals after class", "CLASS=PRIVATE"),
+        ("NUL before class", "\0CLASS:PRIVATE"),
+        ("hyphen and space before class", "- CLASS:PRIVATE"),
+        ("hyphen before class", "-CLASS:PRIVATE"),
+    ] {
+        table.extend(both_orders(name, |first| {
+            let bad = marked_event(mark.as_bytes());
+            placed_bytes(first, &public, &bad)
+        }));
+    }
+    table.extend(both_orders("invalid byte before class", |first| {
+        let mut mark = vec![0xff];
+        mark.extend_from_slice(b"CLASS:PRIVATE");
+        let bad = marked_event(&mark);
+        placed_bytes(first, &public, &bad)
+    }));
+
+    for (name, source) in table {
+        let file = open_bytes(&source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert_two_needs_consent(&file, name);
+    }
+}
+
+#[test]
+fn many_uids_in_inner_parts_ask_for_every_event() {
+    let public = event(
+        "UID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         SUMMARY:Public\r\n",
+    );
+    let with = |count: usize| {
+        let lines: Vec<_> = (0..count).map(|n| format!("UID:{n}\r\n")).collect();
+        let uids = lines.concat();
+        let bad = event(&format!(
+            "UID:outer\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+             CLASS:PRIVATE\r\nBEGIN:VALARM\r\n{uids}END:VALARM\r\n"
+        ));
+        open(&wrap(&format!("{public}{bad}"))).unwrap()
+    };
+    assert!(!with(MAX_INNER_UIDS).private_is_unclear());
+    assert!(with(MAX_INNER_UIDS + 1).private_is_unclear());
+}
+
+#[test]
+fn an_empty_first_line_after_a_byte_order_mark_is_skipped() {
+    let source = wrap(&event(
+        "UID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n",
+    ));
+    let file = open(&format!("\u{feff}\r\n{source}")).unwrap();
+    assert_eq!(file.events().len(), 1);
+}
+
+fn visible_private_class(source: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(source);
+    for line in text.split('\n') {
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        for piece in line.split('\r') {
+            let piece = piece.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+            let end = piece
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+                .unwrap_or(piece.len());
+            if !piece[..end].eq_ignore_ascii_case("CLASS") {
+                continue;
+            }
+            let rest = &piece[end..];
+            let mut quoted = false;
+            let colon = rest.char_indices().find_map(|(at, c)| {
+                quoted ^= c == '"';
+                (c == ':' && !quoted).then_some(at)
+            });
+            if colon.is_none_or(|at| !rest[at + 1..].trim().eq_ignore_ascii_case("PUBLIC")) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn expected_private_uids(source: &[u8]) -> std::collections::HashSet<String> {
+    let text = String::from_utf8_lossy(source);
+    let mut stack: Vec<String> = Vec::new();
+    let mut event: Option<(Option<String>, bool)> = None;
+    let mut private = std::collections::HashSet::new();
+    for raw in text.split('\n') {
+        let line = raw.strip_suffix('\r').unwrap_or(raw);
+        let Some((head, value)) = line.split_once(':') else {
+            continue;
+        };
+        let name = head.split(';').next().unwrap_or("").to_ascii_uppercase();
+        let value = value.trim();
+        if name == "BEGIN" {
+            let part = value.to_ascii_uppercase();
+            if stack.len() == 1 && part == "VEVENT" {
+                event = Some((None, false));
+            }
+            stack.push(part);
+        } else if name == "END" {
+            let part = value.to_ascii_uppercase();
+            if stack.last().is_some_and(|open| *open == part) {
+                if stack.len() == 2 && part == "VEVENT" {
+                    if let Some((Some(uid), true)) = event.take() {
+                        private.insert(uid);
+                    }
+                    event = None;
+                }
+                stack.pop();
+            }
+        } else if let Some((uid, marked)) = &mut event {
+            if name == "UID" && stack.len() == 2 && uid.is_none() {
+                *uid = Some(value.to_owned());
+            }
+            if name == "CLASS" && !value.eq_ignore_ascii_case("PUBLIC") {
+                *marked = true;
+            }
+        }
+    }
+    private
+}
+
+fn check_change(name: &str, changed: &[u8]) {
+    let Ok(file) = open_bytes(changed) else {
+        return;
+    };
+    if file.private_is_unclear() {
+        assert!(
+            visible_private_class(changed),
+            "{name}: unclear only with a mark"
+        );
+        assert!(
+            file.events().iter().all(FileEvent::is_private),
+            "{name}: every event asks"
+        );
+        return;
+    }
+    let expected = expected_private_uids(changed);
+    let actual: std::collections::HashSet<String> = file
+        .events()
+        .iter()
+        .filter(|event| event.is_private())
+        .map(|event| event.uid().to_owned())
+        .collect();
+    assert_eq!(actual, expected, "{name}: private UIDs");
+}
+
+#[test]
+fn changed_lines_keep_the_private_marks_of_a_mixed_file_private() {
+    let public = event(
+        "UID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         SUMMARY:Public\r\n",
+    );
+    let private = event(
+        "UID:two\r\nDTSTAMP:20270101T000000Z\r\nRECURRENCE-ID:20270302T090000Z\r\n\
+         DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n",
+    );
+    let source = wrap(&(public + &private));
+    let sound = open(&source).unwrap();
+    assert!(!sound.private_is_unclear());
+    assert_two_needs_consent(&sound, "sound file");
+    let lines: Vec<&str> = source.strip_suffix("\r\n").unwrap().split("\r\n").collect();
+    let join = |lines: &[String]| format!("{}\r\n", lines.join("\r\n"));
+    let mut checked = 0_usize;
+    for i in 0..lines.len() {
+        let mut dropped: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+        dropped.remove(i);
+        check_change(&format!("drop line {i}"), join(&dropped).as_bytes());
+        checked += 1;
+
+        let mut duplicated: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+        duplicated.insert(i + 1, lines[i].to_owned());
+        check_change(&format!("duplicate line {i}"), join(&duplicated).as_bytes());
+        checked += 1;
+
+        if i + 1 < lines.len() {
+            let mut swapped: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+            swapped.swap(i, i + 1);
+            check_change(
+                &format!("swap lines {i} and {}", i + 1),
+                join(&swapped).as_bytes(),
+            );
+            checked += 1;
+
+            let mut joined: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+            let second = joined.remove(i + 1);
+            joined[i].push_str(&second);
+            check_change(
+                &format!("join lines {i} and {}", i + 1),
+                join(&joined).as_bytes(),
+            );
+            checked += 1;
+        }
+
+        for cut in 0..=lines[i].len() {
+            let prefix = &lines[i][..cut];
+            let mut truncated: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+            truncated[i] = prefix.to_owned();
+            check_change(
+                &format!("cut line {i} to {cut}"),
+                join(&truncated).as_bytes(),
+            );
+            let ended = join(&truncated[..=i]);
+            check_change(
+                &format!("cut line {i} to {cut} and end there"),
+                ended.as_bytes(),
+            );
+            checked += 2;
+
+            let mut split: Vec<String> = Vec::new();
+            for (at, line) in lines.iter().enumerate() {
+                if at == i {
+                    split.push(prefix.to_owned());
+                    split.push(lines[i][cut..].to_owned());
+                } else {
+                    split.push((*line).to_owned());
+                }
+            }
+            check_change(&format!("split line {i} at {cut}"), join(&split).as_bytes());
+            checked += 1;
+        }
+
+        for to in 0..lines.len() {
+            if to == i {
+                continue;
+            }
+            let mut moved: Vec<String> = lines.iter().map(|s| (*s).to_owned()).collect();
+            let line = moved.remove(i);
+            moved.insert(to, line);
+            check_change(&format!("move line {i} to {to}"), join(&moved).as_bytes());
+            checked += 1;
+        }
+    }
+    assert!(checked > 1_000, "mutations checked: {checked}");
+}
+
+#[test]
+fn a_sound_file_marks_only_the_private_uid() {
+    let source = wrap(&(public_two() + &private_two("20270302", "")));
+    let file = open(&source).unwrap();
+    assert_two_needs_consent(&file, "shared UID");
+    assert!(!file.private_is_unclear());
+    let source = wrap(
+        &(simple("other", "SUMMARY:Other\r\n")
+            + &event(
+                "UID:seen\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+                 SUMMARY:Secret\r\nCLASS:PRIVATE\r\n",
+            )),
+    );
+    let file = open(&source).unwrap();
+    let other = file.events().iter().find(|e| e.uid() == "other").unwrap();
+    let seen = file.events().iter().find(|e| e.uid() == "seen").unwrap();
+    assert!(!other.is_private(), "another UID stays public");
+    assert!(seen.is_private());
+    assert!(!file.private_is_unclear());
+}
+
+#[test]
+fn sound_files_with_common_structure_stay_precise() {
+    let public = public_two();
+    let private = event(
+        "UID:secret\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+         SUMMARY:Secret\r\nCLASS:PRIVATE\r\n",
+    );
+    let with_alarm = event(
+        "UID:secret\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+         SUMMARY:Secret\r\nCLASS:PRIVATE\r\nBEGIN:VALARM\r\nUID:alarm\r\n\
+         ACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n",
+    );
+    let with_public_classes = event(
+        "UID:secret\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+         SUMMARY:Secret\r\nCLASS:PRIVATE\r\nCLASS:PUBLIC\r\nCLASS:PUBLIC\r\n",
+    );
+    let zone = part(OWN_ZONE, "VTIMEZONE");
+    let cases = [
+        (
+            "X- part",
+            format!(
+                "{WRAP_HEAD}BEGIN:X-CUSTOM\r\nX-FIELD:1\r\nEND:X-CUSTOM\r\n{public}{private}{WRAP_END}"
+            ),
+        ),
+        (
+            "VAVAILABILITY",
+            format!(
+                "{WRAP_HEAD}BEGIN:VAVAILABILITY\r\nUID:available\r\nEND:VAVAILABILITY\r\n{public}{private}{WRAP_END}"
+            ),
+        ),
+        ("VALARM", wrap(&format!("{public}{with_alarm}"))),
+        (
+            "VTODO",
+            wrap(&format!(
+                "{public}{private}BEGIN:VTODO\r\nUID:task\r\nEND:VTODO\r\n"
+            )),
+        ),
+        ("VTIMEZONE", wrap(&format!("{public}{private}{zone}"))),
+        ("two calendars", wrap(&public) + &wrap(&private)),
+        (
+            "LF only",
+            wrap(&format!("{public}{private}")).replace("\r\n", "\n"),
+        ),
+        (
+            "leading BOM",
+            format!("\u{feff}{}", wrap(&format!("{public}{private}"))),
+        ),
+        (
+            "trailing blank lines",
+            format!("{}\r\n\r\n", wrap(&format!("{public}{private}"))),
+        ),
+        (
+            "two public classes",
+            wrap(&format!("{public}{with_public_classes}")),
+        ),
+    ];
+    for (name, source) in cases {
+        let file = open(&source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert!(!file.private_is_unclear(), "{name}");
+        let two = file.events().iter().find(|e| e.uid() == "two").unwrap();
+        let secret = file.events().iter().find(|e| e.uid() == "secret").unwrap();
+        assert!(!two.is_private(), "{name}: other UID stays public");
+        assert!(secret.is_private(), "{name}: private UID stays private");
+    }
+}
+
+#[test]
+fn a_damaged_file_without_a_private_mark_imports_as_before() {
+    let source = wrap(&(public_two() + "END:VEVENT\r\n"));
+    let file = open(&source).unwrap();
+    let two = file.events().iter().find(|e| e.uid() == "two").unwrap();
+    assert!(!two.is_private());
+    assert!(!file.private_is_unclear());
+}
+
+#[test]
+fn sound_files_mark_private_parts_and_leave_other_uids_public() {
+    let cases = [
+        ("missing", "", false),
+        ("public", "CLASS:PUBLIC\r\n", false),
+        ("private", "CLASS:PRIVATE\r\n", true),
+        ("confidential", "CLASS:CONFIDENTIAL\r\n", true),
+        ("unknown", "CLASS:X-SECRET\r\n", true),
+        ("empty", "CLASS:\r\n", true),
+        ("lower public", "CLASS:public\r\n", false),
+        ("lower private", "CLASS:private\r\n", true),
+        (
+            "private then public",
+            "CLASS:PRIVATE\r\nCLASS:PUBLIC\r\n",
+            true,
+        ),
+        (
+            "public then private",
+            "CLASS:PUBLIC\r\nCLASS:PRIVATE\r\n",
+            true,
+        ),
+        (
+            "two public classes",
+            "CLASS:PUBLIC\r\nCLASS:PUBLIC\r\n",
+            false,
+        ),
+    ];
+    for (name, lines, private) in cases {
+        let source = wrap(&simple("one", &format!("SUMMARY:One\r\n{lines}")));
+        let file = open(&source).unwrap();
+        assert_eq!(file.events().len(), 1, "{name}");
+        assert_eq!(file.events()[0].is_private(), private, "{name}");
+        assert!(!file.private_is_unclear(), "{name}");
+    }
+
+    let alarm = open(&wrap(&simple(
+        "one",
+        "SUMMARY:One\r\nBEGIN:VALARM\r\nUID:alarm\r\nACTION:DISPLAY\r\n\
+         TRIGGER:-PT5M\r\nCLASS:PRIVATE\r\nEND:VALARM\r\n",
+    )))
+    .unwrap();
+    assert!(alarm.events()[0].is_private());
+    assert!(!alarm.private_is_unclear());
+
+    let changed = simple("one", "SUMMARY:One\r\nRRULE:FREQ=DAILY;COUNT=2\r\n")
+        + &event(
+            "UID:one\r\nDTSTAMP:20270101T000000Z\r\nRECURRENCE-ID:20270302T090000Z\r\n\
+             DTSTART:20270302T090000Z\r\nSUMMARY:One\r\nCLASS:PRIVATE\r\n",
+        );
+    let file = open(&wrap(&changed)).unwrap();
+    assert_eq!(file.events().len(), 1);
+    assert!(file.events()[0].is_private(), "private changed day");
+
+    let repeated =
+        simple("one", "SUMMARY:One\r\n") + &simple("one", "SUMMARY:Again\r\nCLASS:PRIVATE\r\n");
+    let file = open(&wrap(&repeated)).unwrap();
+    assert_eq!(file.events().len(), 1);
+    assert!(file.events()[0].is_private(), "private repeated part");
+    assert!(!file.private_is_unclear());
+
+    let other = open(&wrap(
+        &(simple("one", "SUMMARY:One\r\n") + &simple("two", "SUMMARY:Two\r\nCLASS:PRIVATE\r\n")),
+    ))
+    .unwrap();
+    assert!(
+        !other
+            .events()
+            .iter()
+            .find(|e| e.uid() == "one")
+            .unwrap()
+            .is_private()
+    );
+    assert!(
+        other
+            .events()
+            .iter()
+            .find(|e| e.uid() == "two")
+            .unwrap()
+            .is_private()
+    );
+}
+
+#[test]
+fn a_uid_with_a_trailing_space_stays_a_different_uid() {
+    let spaced = event(
+        "UID:two \r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+         SUMMARY:Secret\r\nCLASS:PRIVATE\r\n",
+    );
+    let file = open(&wrap(&(public_two() + &spaced))).unwrap();
+    let two = file.events().iter().find(|e| e.uid() == "two").unwrap();
+    let spaced = file.events().iter().find(|e| e.uid() == "two ").unwrap();
+    assert!(!two.is_private());
+    assert!(spaced.is_private());
+    let file = open(&wrap(
+        &(event(
+            "UID:two \r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+             SUMMARY:Public\r\n",
+        ) + &private_two("20270302", "")),
+    ))
+    .unwrap();
+    let spaced = file.events().iter().find(|e| e.uid() == "two ").unwrap();
+    let two = file.events().iter().find(|e| e.uid() == "two").unwrap();
+    assert!(!spaced.is_private());
+    assert!(two.is_private());
+}
+
+#[test]
+fn a_damaged_file_with_a_private_mark_marks_every_event() {
+    let source = wrap(
+        &(simple("other", "SUMMARY:Other\r\n")
+            + &simple("two", "SUMMARY:Public\r\n")
+            + "BEGIN:VEVENT\r\nUID:secret\r\nDTSTAMP:20270101T000000Z\r\n\
+           DTSTART:20270302T090000Z\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\nEND:VEVNT\r\n"),
+    );
+    let file = open(&source).unwrap();
+    assert!(file.private_is_unclear());
+    assert_eq!(file.events().len(), 2);
+    assert!(file.events().iter().all(FileEvent::is_private));
 }
