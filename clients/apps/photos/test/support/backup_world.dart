@@ -192,7 +192,7 @@ final class BackupWorld {
   /// every item's content, so a run links and sends nothing; without it, each is uploaded. Await
   /// [ready] before using [session].
   BackupWorld({List<String> ids = const ['a', 'b'], bool claimed = true})
-    : dir = Directory.systemTemp.createTempSync('backup-world'),
+    : dir = _scratch.createTempSync('backup-world'),
       files = FakeFilesServer(),
       uploads = FakeUploadServer(),
       source = WorldLibrary([for (final id in ids) backupWorldPhoto(id)]),
@@ -415,6 +415,12 @@ final class BackupWorld {
       tokens: manager,
     );
   }
+
+  /// In memory where the machine offers it. The ledger syncs every commit to disk, and on a busy
+  /// disk one backup's commits alone can outlast a test's wait.
+  static final _scratch = Directory('/dev/shm').existsSync()
+      ? Directory('/dev/shm')
+      : Directory.systemTemp;
 
   final Directory dir;
   late final AccountDirectories directories;
