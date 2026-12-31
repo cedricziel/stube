@@ -243,6 +243,59 @@ it.skipIf(!live)("another_person_in_the_same_browser_sees_nothing", async () => 
   await expect.poll(() => kept(back, "Milk"), WAIT).toBe(0);
 }, LONG);
 
+/** Starts a new note in the notebook of `list`. */
+async function begin(list: Note): Promise<Page> {
+  const page = await open(`/app/notes/book/${list.book}`);
+  await page.getByRole("button", { name: "New note" }).click(WAIT);
+  await page.getByRole("textbox", { name: "Text of the new note" }).waitFor(WAIT);
+  return page;
+}
+
+it.skipIf(!live)("a_new_note_typed_offline_is_made_later", async () => {
+  const list = await note("Milk");
+  await start();
+  const page = await begin(list);
+  await context?.setOffline(true);
+  await page.getByRole("textbox", { name: "Text of the new note" }).fill("Rain and wind");
+  await expect.poll(() => kept(page, "Rain"), WAIT).toBe(1);
+  await page.close();
+  expect(await texts(list)).toEqual(["Milk"]);
+
+  await context?.setOffline(false);
+  const next = await open("/app/notes");
+  await expect.poll(() => kept(next, "Rain"), WAIT).toBe(0);
+  expect(await texts(list)).toEqual(["Milk", "Rain and wind"]);
+}, LONG);
+
+it.skipIf(!live)("a_new_note_with_a_lost_answer_is_made_once", async () => {
+  const list = await note("Milk");
+  await start();
+  const page = await begin(list);
+  let lose = true;
+  const keys: (string | undefined)[] = [];
+  await context?.route("**/api/files/v1/files", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push(route.request().headers()["idempotency-key"]);
+    if (!lose) return route.fallback();
+    if (keys.length === 1) await route.fetch();
+    return route.abort();
+  });
+  const area = page.getByRole("textbox", { name: /^Text of/ });
+  await area.fill("Rain");
+  await page.keyboard.press("Control+s");
+  await expect.poll(() => texts(list), WAIT).toEqual(["Milk", "Rain"]);
+  await area.fill("Rain and wind");
+  await page.waitForTimeout(600);
+  await page.close();
+
+  lose = false;
+  const sent = keys.length;
+  const next = await open("/app/notes");
+  await expect.poll(() => kept(next, "Rain"), WAIT).toBe(0);
+  expect(await texts(list)).toEqual(["Milk", "Rain and wind"]);
+  expect(keys[sent]).toBe(keys[0]);
+}, LONG);
+
 it.skipIf(!live)("the_words_of_a_deleted_note_become_a_new_one", async () => {
   const list = await note("Milk");
   await start();

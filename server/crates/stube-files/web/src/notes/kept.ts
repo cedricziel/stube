@@ -40,15 +40,18 @@ export interface Attempt extends Place {
   readonly reconcile?: true | undefined;
   readonly key: string;
   readonly copyKey: string;
+  /** When a new note was first sent. */
+  readonly at?: number | undefined;
 }
 
 export interface KeptText extends Place {
-  /** The file the text belongs to. */
+  /** The file the text belongs to; for a new note, the record itself. */
   readonly note: string;
   readonly book: string;
   readonly text: string;
   /** The text is an undo of an accepted version; a refusal drops it while Notes is open. */
   readonly undo?: true | undefined;
+  /** Unset for a new note. */
   readonly base?: Began | undefined;
   readonly attempt?: Attempt | undefined;
 }

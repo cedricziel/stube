@@ -6,7 +6,7 @@ One record for each unsaved draft: the text, the name, the note, the folder and 
 
 A save can end without a clear answer, so the record also holds:
 
-- **The attempt**, at most one, stored before the request goes out and deleted as soon as it is confirmed or refused: the exact text sent, its two `Idempotency-Key`s, the name and folder it was sent to, and the note and version it replaces. After a reload this attempt is settled first, then the newer text is sent.
+- **The attempt**, at most one, stored before the request goes out and deleted as soon as it is confirmed or refused: the exact text sent, its two `Idempotency-Key`s, for a new note also when it was first sent, the name and folder it was sent to, and the note and version it replaces. After a reload this attempt is settled first, then the newer text is sent.
 - **What is confirmed without a known version**: the note and a hash of the text, not the text.
 - **A separate note** that the text goes on in after a conflict.
 
@@ -46,7 +46,8 @@ Notes reads the note from the server first.
 - The version is the one the text began from: the text goes back into the page and saves as usual.
 - No answer: the text goes back as well. A save names the version it began from, so it cannot replace a newer one.
 - The note changed meanwhile: the rules of `notes-daily-use` apply. The text they began from comes from the version whose hash matches exactly. The text that was sent need not be in the history, since a save may have joined it with another. Without such a version both texts are kept.
-- A new note: the creation is sent again with its key. Once the key is too old to repeat, Notes asks before it makes the note.
+- A new note: the creation is sent again with its key, name and folder, then the newer text is saved in the note it made. The attempt also holds when it was first sent. After 23 hours the server may have forgotten the key, so nothing is sent, also in a window that stayed open. Notes shows the text as for a note that is gone, and says that the note may already be there. **Save as a new note** makes it.
+- **Save as a new note** keeps its attempt in the same way, so a lost answer and a reload make one note.
 - Access ended, or the note is gone: Notes shows the person's own text with **Copy text** and **Save as a new note**, in a notebook they choose. Saving deletes it from the device. Copying does not, since a clipboard is soon overwritten: **Delete from this device** does, after a short question. The answer does not say which of the two happened.
 
 Notes saves these texts as soon as it opens, also those of notes that nobody opens, and tries again when the connection is back. **Save first** in D6 relies on it. If a note has two texts, the second one is saved as if from another window.

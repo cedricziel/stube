@@ -114,6 +114,8 @@ export const note: NoteTexts = {
       `Jemand anderes hat „${name}“ geändert, seit du die Notiz geöffnet hast. Deshalb wurde nichts überschrieben. Dein Text ist als „${copy}“ gespeichert.${updates ? ` „Notiz speichern“ ändert ab jetzt „${copy}“.` : ""}`,
     unsure: `Stube hat das Speichern nicht bestätigt. ${HERE} Wähle „Notiz speichern“, um es noch einmal zu versuchen.`,
     unsureWhy: "Stube hat das nicht bestätigt.",
+    maybe: (title) =>
+      `Dein Text ist vielleicht schon in „${title}“, aber Stube hat das nie bestätigt. Er ist noch hier, in der Liste der Notizen.`,
     gone: "Du kannst diese Notiz nicht mehr öffnen.",
     viewOnly: "Du kannst diese Notiz ansehen, aber nicht ändern.",
     full: "Es ist nicht genug Speicherplatz frei.",
@@ -126,6 +128,10 @@ export const note: NoteTexts = {
     title: "Dein nicht gespeicherter Text",
     about: (title) =>
       `Du kannst die Notiz „${title}“ nicht mehr öffnen. Dieser Text ist nur auf diesem Gerät.`,
+    maybeLine: (title) =>
+      `Stube hat deine neue Notiz „${title}“ nie bestätigt. Dein Text ist noch hier.`,
+    maybeAbout: (title) =>
+      `Dein Text ist vielleicht schon in „${title}“, aber Stube hat das nie bestätigt. Suche diese Notiz, bevor du den Text noch einmal speicherst.`,
     text: "Dein Text",
     notebook: "Notizbuch für die neue Notiz",
     later: "Später",
@@ -139,6 +145,8 @@ export const note: NoteTexts = {
       "Du kannst in diesem Notizbuch keine Notizen hinzufügen. Wähle ein anderes.",
     unsure: `Stube hat das nicht bestätigt. ${HERE} Versuche es noch einmal.`,
     sure: "Diesen Text von diesem Gerät löschen? Stube hat keine andere Kopie davon.",
+    maybeSure:
+      "Diesen Text von diesem Gerät löschen? Vielleicht hat Stube keine andere Kopie davon.",
     cancel: "Abbrechen",
     delete: "Löschen",
   },

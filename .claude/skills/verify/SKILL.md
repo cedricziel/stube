@@ -683,7 +683,7 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py ta
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
-Unsaved text on the device is checked in the same way: pages that reload or close without a connection, a save whose answer was lost, two tabs, a change by somebody else, a second member in the same browser, and a note that is deleted while its text waits.
+Unsaved text on the device is checked in the same way: pages that reload or close without a connection, a save whose answer was lost, two tabs, a change by somebody else, a second member in the same browser, a note that is deleted while its text waits, and new notes that were never confirmed.
 
 ```bash
 STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \

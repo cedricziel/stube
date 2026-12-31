@@ -139,7 +139,7 @@
         : t.who.shared;
   /** A text that could not be saved, and whose notebook is gone. */
   const astray = $derived(books && desk.astray(books));
-  /** A text from the device whose note is gone, and whether the person looks at it. */
+  /** A text from the device that Notes does not save by itself, and whether the person looks at it. */
   const gone = $derived(desk.gone);
   let rescuing = $state(false);
   /** The person has the text elsewhere, so it leaves the device. */
@@ -315,10 +315,10 @@
 
   /** Saves the texts an earlier page left on this device. */
   const resume = (): Promise<void> =>
-    desk.resume(({ name }, { written, message }) => {
+    desk.resume(({ name, base }, { written, message }) => {
       const title = titleOf(name);
       if (!written) ctx.toast(`${title}: ${message}`, { kind: "error" });
-      else if (written.copy)
+      else if (written.copy && base)
         ctx.toast(n.save.both(title, titleOf(written.name)));
       else ctx.toast(n.save.resumed(title));
       if (written) saved();
@@ -570,14 +570,15 @@
 <svelte:document {onkeydown} />
 
 {#if gone && books}
-  {#key gone[0]}
+  {#key gone.id}
     <Rescue
       {ctx}
-      draft={gone[1]}
+      {desk}
+      text={gone}
       books={books.filter((one) => one.can_edit)}
       bind:open={rescuing}
       ondone={(saved?: { readonly book: string; readonly note: string }) => {
-        rescued(gone[0], saved);
+        rescued(gone.id, saved);
       }}
     />
   {/key}
@@ -642,7 +643,7 @@
         {/if}
         {#if gone}
           <div class="astray" role="alert">
-            <p>{n.rescue.line(titleOf(gone[1].name))}</p>
+            <p>{(gone.maybe ? n.rescue.maybeLine : n.rescue.line)(titleOf(gone.draft.name))}</p>
             <Button size="sm" onclick={() => (rescuing = true)}>{n.rescue.show}</Button>
           </div>
         {/if}

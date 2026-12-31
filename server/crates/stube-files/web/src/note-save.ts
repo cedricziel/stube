@@ -8,6 +8,7 @@ import { appendUpload, createUpload, INSUFFICIENT_STORAGE, transient } from "@st
 import { createFile, ensureFolder, fileContent, listSpaces, newKey, pathId, type FileNode } from "./api.ts";
 import { clientOf } from "./client.ts";
 import type { NoteTexts } from "./texts/note.ts";
+import { tooOldToRepeat } from "@stube/ui";
 
 export const NOTE_LIMIT = 1024 * 1024;
 
@@ -116,11 +117,15 @@ export interface Report {
   readonly accepted?: Base;
   /** The refused undo stays for the next close or open instead of being dropped. */
   readonly retained?: true;
+  /** The new note may be there already, so the person decides about the text in the list. */
+  readonly aside?: true;
 }
 
 export interface Keys {
   readonly key: string;
   readonly copyKey: string;
+  /** When a new note was first sent. The server forgets a key after a day. */
+  readonly at?: number | undefined;
 }
 
 /** The keys of saves the server has not answered definitively, by base version and text. */
@@ -139,6 +144,21 @@ export function keysOf(
   unanswered.set(attempt, keys);
   return keys;
 }
+
+/** What a new note is made from. */
+type New = Omit<Request, "base" | "reconcile" | "join"> & { readonly within?: string | undefined };
+
+/** The same for {@link saveCopy}. `renew` gives up a key that is too old to repeat. */
+export function newKeysOf({ parent, within, name, text }: New, known?: Keys, renew = false): Keys {
+  const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
+  const last = unanswered.get(attempt) ?? known;
+  const keys = last && !(renew && tooOld(last)) ? last : { key: newKey(), copyKey: newKey(), at: Date.now() };
+  unanswered.set(attempt, keys);
+  return keys;
+}
+
+/** Whether sending a new note again under `keys` could make a second one. */
+export const tooOld = ({ at }: Keys): boolean => at !== undefined && tooOldToRepeat(at);
 
 /** How often a text is joined again because the note moved on meanwhile. */
 const JOINS = 3;
@@ -199,12 +219,11 @@ export async function save(api: ApiAccess, request: Request, texts: NoteTexts): 
  */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text, within }: Omit<Request, "base" | "reconcile"> & { readonly within?: string | undefined },
+  { parent, name, text, within }: New,
   texts: NoteTexts,
 ): Promise<Report> {
   const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
-  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
-  unanswered.set(attempt, keys);
+  const keys = newKeysOf({ parent, name, text, within }, undefined, true);
   // As in `save`.
   const signal = new AbortController().signal;
   const link = watched(api);

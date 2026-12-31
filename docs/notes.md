@@ -44,10 +44,7 @@ To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd o
 
 What you type in a note stays in your browser, encrypted, until the server has it. If the page reloads or closes too early, open Notes again in the same browser on the same device, with the same account and household. Notes saves the text by itself once there is a connection, even if you don't open the note. Then the text is deleted from the device.
 
-Two things to know:
-
-- A new note that was never saved is not kept yet. Leave its page open until the top says **Saved**.
-- So far this is checked in Chromium only, which Chrome and Edge are built on. In any other browser, and in Hub, leave Notes open until your text is saved.
+This works for new notes too. So far it is checked in Chromium, which Chrome and Edge are built on, and in Firefox for notes that were saved before. In any other browser, in Hub, and for a new note in Firefox, leave Notes open until your text is saved.
 
 If a note says "This browser does not keep unsaved text", leave its page open until the note is saved. This happens when the browser refuses to store anything, for example because the address of your server does not start with `https://`.
 
@@ -58,6 +55,10 @@ If the note was deleted, or you lost access to it, your own text is still there.
 - **Save as a new note** saves it in a notebook you choose and deletes it from the device.
 - **Copy text** copies it. The text also stays on the device.
 - **Delete from this device** deletes it after a question. Stube has no other copy.
+
+### When a new note may be there twice
+
+If the connection broke while Stube made a new note, Notes asks again and you still get one note. After 23 hours it can't be sure of that any more, so it sends nothing. It says above the list that Stube never confirmed the note. Look whether the note is there. Then select **Show my text**, and save the text as a new note or delete it from the device.
 
 ### Who can read it, and how to remove it
 

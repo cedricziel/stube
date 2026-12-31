@@ -203,7 +203,13 @@
   });
   // Taken back after a refusal: what was typed must not come back with the note.
   $effect(() => {
-    if (phase !== "ready" || !base) return;
+    if (phase !== "ready") return;
+    if (fresh) {
+      if (changed) desk.typed(noteId, drafted());
+      else desk.release(noteId);
+      return;
+    }
+    if (!base) return;
     if (own) desk.typed(noteId, drafted());
     if (saving || ticks?.waiting || desk.unsettled(noteId, text, base)) return;
     if (text === (ticks?.text ?? base.text)) desk.release(noteId, base);
@@ -684,6 +690,13 @@
     const report = await desk.save(noteId, { ...draft, base }).finally(() => {
       saving = false;
     });
+    if (report.aside) {
+      given = true;
+      pace.stop();
+      ctx.toast(report.message, { kind: "error" });
+      if (!gone) onclose();
+      return true;
+    }
     offline = report.unsure === true;
     later = report.later === true;
     const { written } = report;
@@ -1113,7 +1126,7 @@
     }}
     onfocusout={() => {
       inside = false;
-      if (fresh && changed) pace.typed();
+      if (!given && fresh && changed) pace.typed();
     }}
     tabindex={writing ? undefined : 0}
     role="region"
