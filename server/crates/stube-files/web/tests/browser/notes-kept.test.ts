@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { forget, unsaved } from "@stube/kept";
 import { type Attempt, hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 
@@ -76,6 +76,19 @@ const change = async (work: (rows: IDBObjectStore) => void): Promise<void> => {
   });
   db.close();
 };
+
+// Tests that open Notes leave a key in the same browser.
+beforeAll(async () => {
+  await new Promise<void>((done, failed) => {
+    const request = indexedDB.deleteDatabase("stube-notes");
+    request.onsuccess = () => {
+      done();
+    };
+    request.onerror = () => {
+      failed(request.error ?? new Error("failed"));
+    };
+  });
+});
 
 let said: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
