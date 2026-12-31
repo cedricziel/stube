@@ -125,7 +125,12 @@ The system SHALL move a job to `dead` when an attempt fails and the attempt coun
 
 ### Requirement: Deduplication keys
 
-The system SHALL treat an enqueue with a dedup key as a no-op that returns the existing job's id while a job with the same household, kind and dedup key is `scheduled` or `pending`; a `running` job does not block a new one. A job that a transaction asked for again SHALL NOT start before that transaction ends, and steady requests for the same key SHALL NOT keep the job from running.
+For a keyed enqueue the system SHALL return the existing scheduled or pending job id without changes when household, kind, key and host-stamped automation parent match. Only the host assigns a parent. Two absent parents match. Running jobs do not block new ones. A job requested again SHALL NOT start before the requesting transaction ends. Steady requests SHALL NOT starve the job.
+
+#### Scenario: The same key belongs to distinct work
+
+- **WHEN** a module enqueues ordinary work and work from two different automation roots with the same household, kind and key in any order
+- **THEN** three jobs exist and a duplicate enqueue for each returns only its own job id
 
 #### Scenario: Duplicate enqueue
 
@@ -323,16 +328,21 @@ The system SHALL let household admins retry a `dead` or `cancelled` job (attempt
 
 ### Requirement: Deduplication-safe retries
 
-Retries SHALL return 409 and leave the target unchanged when any same-household, same-kind job with the same deduplication key is scheduled or pending, or a newer matching job is running. REST retries and runner retry finalizers SHALL serialize on that key before locking job rows.
+Retries SHALL return 409 and leave the target unchanged when any same-household, same-kind job with the same deduplication key and host-stamped automation parent is scheduled or pending, or a newer matching job is running. REST retries and runner retry finalizers SHALL serialize on that combination before locking job rows. A retry SHALL retain its original parent and SHALL NOT supersede a job from a different root or mix ordinary and automation work.
+
+#### Scenario: A different automation root does not block retry
+
+- **WHEN** an authorized household or instance administrator retries a dead job and the only live job with the same household, kind and key has a different automation parent
+- **THEN** the retry is scheduled with its original parent and the other job remains unchanged
 
 #### Scenario: Retry conflicts with a newer live deduplication key
 
-- **WHEN** a household admin retries a dead job whose deduplication key is already used by a newer scheduled, pending or running job of the same kind in the same household
+- **WHEN** a household admin retries a dead job whose deduplication key is already used by a newer scheduled, pending or running job of the same kind in the same household with the same automation parent
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the dead job remains unchanged
 
 #### Scenario: Retry conflicts with an older scheduled deduplication key
 
-- **WHEN** a household admin retries a dead job whose deduplication key is already used by an older scheduled or pending job of the same kind in the same household
+- **WHEN** a household admin retries a dead job whose deduplication key is already used by an older scheduled or pending job of the same kind in the same household with the same automation parent
 - **THEN** the response is 409 with problem type `urn:stube:problem:conflict` and the dead job remains unchanged
 
 #### Scenario: REST-first retry serializes with an older running job finalizer
