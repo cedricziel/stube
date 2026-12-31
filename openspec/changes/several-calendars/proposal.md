@@ -84,7 +84,8 @@ Standards: RFC 4791 (CalDAV), RFC 4918 (WebDAV), RFC 3744 (privileges), RFC 5545
 ## Non-goals
 
 - Address books and task lists. They follow the same principle in changes of their own.
-- People outside the household, guests as chosen people, links and calendar feeds.
+- People outside the household, guests as chosen people and links. Calendar feeds are in
+  `calendar-ics-subscriptions`.
 - Renaming Private or Household, or changing who sees them.
 - An access rule for one event, or a view of someone's free time without details.
 - A message to a person when a calendar is shared with them. It appears in their list.
