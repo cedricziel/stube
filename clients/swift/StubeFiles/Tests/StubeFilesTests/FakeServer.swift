@@ -151,14 +151,16 @@ final class FakeServer: @unchecked Sendable {
             case ("spaces", "spaces"): return (200, ["items": spaces.map(json)])
             case ("spaces", "changes"):
                 guard let space = spaces.first(where: { $0.id == path[1] }) else { return problem(404, "not-found") }
-                guard let changes = space.changes[query["since"]!] else {
+                let since = String(query["since"]!.prefix { $0 != "~" })
+                let quiet = since == space.state ? Changes(newState: since) : nil
+                guard let changes = space.changes[since] ?? quiet else {
                     return problem(410, "cannot-calculate-changes")
                 }
                 return (
                     200,
                     [
                         "created": changes.created, "updated": changes.updated, "destroyed": changes.destroyed,
-                        "new_state": changes.newState, "has_more": changes.hasMore,
+                        "new_state": sealed(changes.newState), "has_more": changes.hasMore,
                     ]
                 )
             case ("folders", "children"):
@@ -214,10 +216,13 @@ final class FakeServer: @unchecked Sendable {
         }
     }
 
+    /// Reads differently every time, as the state of a real server does.
+    private func sealed(_ state: String) -> String { "\(state)~\(UUID().uuidString)" }
+
     private func json(_ space: Space) -> [String: Any] {
         [
             "id": space.id, "kind": space.name == nil ? "home" : "shared", "name": space.name ?? NSNull(),
-            "root": space.root, "state": space.state, "can_edit": space.canEdit,
+            "root": space.root, "state": sealed(space.state), "can_edit": space.canEdit,
         ]
     }
 
