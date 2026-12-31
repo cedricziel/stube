@@ -14,9 +14,13 @@
     formAboveKeyboard,
     RadioGroup,
     RestoreDialog,
+    ShareDialog,
     itemMenu,
+    listMembers,
+    sharesWithMe,
+    youAnd,
   } from "@stube/ui";
-  import { completeWord, onPhone, type Menus } from "./item-actions.ts";
+  import { changes, completeWord, onPhone, type Menus } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
   import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
@@ -76,22 +80,75 @@
     );
   }
   /** Whether only the person themselves sees a list. */
-  const isMine = (list?: List) =>
-    list?.kind === "private" || list?.kind === "added";
+  const isMine = (list?: List) => list?.seen_by === "you";
+  const isChosen = (list?: List) => list?.seen_by === "people";
+  /** Whether the person added it, and shares, renames and deletes it. */
+  const owns = (list?: List) =>
+    list?.kind === "added" && list.owner === ctx.session.accountId;
+  /** Somebody else added it and lets this person see it. */
+  const ofOther = (list?: List) => list?.kind === "added" && !owns(list);
   const own = $derived(lists.filter(isMine));
-  const shared = $derived(lists.filter((list) => !isMine(list)));
+  const chosen = $derived(lists.filter(isChosen));
+  const shared = $derived(
+    lists.filter((list) => !isMine(list) && !isChosen(list)),
+  );
+  const ordered = $derived([...own, ...chosen, ...shared]);
   const groups = $derived(
-    own.length
+    own.length || chosen.length
       ? [
           { title: "Only you", lists: own },
+          { title: "Shared with some people", lists: chosen },
           { title: "Shared with the household", lists: shared },
         ].filter((group) => group.lists.length)
       : [{ title: "Lists", lists: shared }],
   );
   const selected = $derived(resolveList(route));
   const mine = $derived(isMine(selected));
-  /** Private keeps its name and stays. */
-  const fixed = $derived(selected?.kind === "private");
+  /** Somebody else only lets the person see it. */
+  const looks = $derived(!changes(selected));
+  /** Private keeps its name and stays, and one of somebody else is theirs to name. */
+  const fixed = $derived(selected?.kind === "private" || ofOther(selected));
+  /** The people of the household, once a list is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by list. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  let sharing = $state.raw<List>();
+  let leaving = $state.raw<List>();
+  const idOf = (list: List) => "stube:tasks:added:" + list.id;
+  const ownerOf = (list: List) =>
+    (list.owner && names.get(list.owner)) ?? "Its owner";
+  const peopleOf = ({ people }: List) =>
+    youAnd(
+      people?.length,
+      (people ?? []).flatMap((id) => names.get(id) ?? []),
+    );
+  /** Without an answer the page counts the others, and does not offer to leave a list. */
+  async function learn(all: List[]) {
+    const { api, signal } = ctx;
+    const ids = all.flatMap((list) => [
+      ...(ofOther(list) && list.owner ? [list.owner] : []),
+      ...(list.people ?? []),
+    ]);
+    const known = () => !denied && !signal.aborted;
+    if (!ids.every((id) => names.has(id)))
+      listMembers(api, signal).then(
+        (all) => {
+          if (known())
+            names = new Map(all.map((one) => [one.id, one.display_name]));
+        },
+        () => undefined,
+      );
+    if (!all.some(ofOther)) return;
+    try {
+      const mine = (await sharesWithMe(api, signal)).filter(
+        ({ subject }) => subject === ctx.session.accountId,
+      );
+      if (known())
+        shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
   let editing = $state<List | "new">();
   /** Who will see the new list. */
   let kind = $state<"added" | "shared">("added");
@@ -139,6 +196,8 @@
     deleting = undefined;
     restoring = false;
     recent = false;
+    sharing = undefined;
+    leaving = undefined;
     edited = undefined;
     moving = undefined;
     changed = "";
@@ -231,6 +290,8 @@
     denied = true;
     lists = [];
     deleted = [];
+    names = new Map();
+    shares = new Map();
     notice = undefined;
     reset();
     retry = undefined;
@@ -250,7 +311,13 @@
       if (superseded()) throw new Error("Superseded read", { cause: error });
       const status = error instanceof ProblemError ? error.status : 0;
       // A missing task or list is not lost access; only the lists themselves are.
-      if ([401, 403].includes(status) || (status === 404 && ofLists)) clear();
+      // A refused change can be about a list of somebody else. The next read tells.
+      const partly = status === 403 && read === undefined && lists.some(ofOther);
+      if (
+        ([401, 403].includes(status) && !partly) ||
+        (status === 404 && ofLists)
+      )
+        clear();
       throw error;
     }
   }
@@ -300,6 +367,7 @@
       if (current !== generation) return;
       lists = loaded;
       deleted = removed;
+      void learn(loaded);
       if (!selected) {
         rows = undefined;
         stale = false;
@@ -529,7 +597,8 @@
   function movesTo(row: Row, id: string) {
     const to = lists.find((list) => list.id === id);
     if (!to) return;
-    if (isMine(to) !== mine || becomesMine(row, to))
+    const others = [to, selected].some((list) => isMine(list) || isChosen(list));
+    if ((others && !(mine && isMine(to))) || becomesMine(row, to))
       moving = { row, to };
     else moveTask(row, to);
   }
@@ -537,8 +606,23 @@
   const becomesMine = (row: Row, to: List) =>
     "title" in row &&
     !mine &&
+    row.assignee !== ctx.session.accountId &&
     (row.assignee === null ||
-      (isMine(to) && row.assignee !== ctx.session.accountId));
+      isMine(to) ||
+      (isChosen(to) &&
+        ![to.owner, ...(to.people ?? [])].includes(row.assignee)));
+  /** Who gains and who loses sight of a task that moves there. */
+  const seenIn = (to: List) =>
+    isMine(to)
+      ? "Only you will see it. It disappears for the others."
+      : isChosen(to)
+        ? peopleOf(to) +
+          " will see it." +
+          (mine ? "" : " It disappears for everyone else.")
+        : mine || isChosen(selected)
+          ? "Everyone in your household except guests will see" +
+            (to.kind === "added" ? " it." : " and can change it.")
+          : "";
   function moveTask(row: Row, to: List) {
     moving = undefined;
     const { signal } = ctx;
@@ -637,7 +721,7 @@
   }
   /** An added list goes with its tasks, so the person agrees first. */
   function removeList(list: List) {
-    if (isMine(list)) deleting = list;
+    if (list.kind === "added") deleting = list;
     else {
       editing = list;
       deleteList(list);
@@ -697,8 +781,28 @@
             "Deleted the list “" +
             list.name +
             "”." +
-            (isMine(list) ? " You can restore it under Deleted lists." : ""),
+            (list.kind === "added" ? " You can restore it under Deleted lists." : ""),
         };
+        ctx.navigate("/shopping");
+        return true;
+      },
+    });
+  }
+  /** The share that names this person ends, and only its owner can give the list back. */
+  function leaveList(list: List) {
+    leaving = undefined;
+    const id = shares.get(idOf(list));
+    if (!id) return;
+    const end = (header: Once) =>
+      client.DELETE("/api/v1/shares/{id}", {
+        params: { path: { id }, header },
+        signal: ctx.signal,
+      });
+    send(end, {
+      gone: "This list is not shared with you any more.",
+      done: () => {
+        notice = { text: "Left the list “" + list.name + "”." };
+        if (selected?.id !== list.id || !isChosen(list)) return false;
         ctx.navigate("/shopping");
         return true;
       },
@@ -794,6 +898,13 @@
         await refresh();
         return;
       }
+      if (status === 403) {
+        message = "You cannot do this any more, so nothing was changed.";
+        editing = undefined;
+        edited = undefined;
+        await refresh();
+        return;
+      }
       if (status === 507) {
         message =
           "You have 20 lists of your own, which is the most that one person can have. A deleted one counts for 30 days.";
@@ -808,6 +919,9 @@
       ) {
         const why = editing && failure?.errors[0]?.detail;
         if (why) message = why;
+        else if (failure?.errors[0]?.pointer === "/assignee")
+          message =
+            "This person cannot change this list. Choose someone who can.";
         else invalid = true;
         await refresh();
         return;
@@ -951,7 +1065,7 @@
             {#each group.lists as list (list.id)}
               <Button
                 variant="quiet"
-                data-item={fixed && list.id === selected?.id
+                data-item={list.kind === "private" && list.id === selected?.id
                   ? undefined
                   : list.id}
                 aria-current={list.id === selected?.id ? "page" : undefined}
@@ -960,8 +1074,13 @@
                   openList(list.id);
                 }}
               >
-                <Icon name={isMine(list) ? "lock" : "list"} /><span
-                >
+                <Icon
+                  name={isMine(list)
+                    ? "lock"
+                    : isChosen(list)
+                      ? "people"
+                      : "list"}
+                /><span>
                   {list.name}
                 </span>
               </Button>
@@ -973,9 +1092,17 @@
             <Select
               label="Lists"
               hideLabel
-              options={[...own, ...shared].map((l) => ({
+              options={ordered.map((l) => ({
                 value: l.id,
-                label: isMine(l) ? l.name + " · Only you" : l.name,
+                label:
+                  l.name +
+                  (isMine(l)
+                    ? " · Only you"
+                    : ofOther(l)
+                      ? " · From " + (names.get(l.owner ?? "") ?? "someone else")
+                      : isChosen(l)
+                        ? " · Shared"
+                        : ""),
               }))}
               value={selected?.id}
               disabled={locked}
@@ -1009,7 +1136,7 @@
       </nav>
       <article>
         <header>
-          <h2 data-item={fixed ? undefined : selected?.id}>
+          <h2 data-item={selected?.kind === "private" ? undefined : selected?.id}>
             {selected?.name ?? "Tasks"}
           </h2>
           {#if selected && !fixed}<Button
@@ -1021,6 +1148,22 @@
               }}
             >
               Edit list
+            </Button>{/if}
+          {#if owns(selected)}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (sharing = selected)}
+            >
+              Share
+            </Button>{/if}
+          {#if selected && shares.has(idOf(selected))}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (leaving = selected)}
+            >
+              Leave list
             </Button>{/if}
           <Button
             variant="quiet"
@@ -1037,9 +1180,22 @@
           {:else if mine}
             <Icon name="lock" size="sm" /> Only you can see and edit the tasks in this
             list.
+          {:else if selected?.kind === "added"}
+            <Icon name={isChosen(selected) ? "people" : "household"} size="sm" />
+            {isChosen(selected)
+              ? peopleOf(selected)
+              : "Everyone in this household except guests"} can see the tasks in this
+            list.
+            {#if looks}
+              {ownerOf(selected)} lets you only look at it.
+            {:else if ofOther(selected)}
+              {ownerOf(selected)} can share it with more people.
+            {/if}
           {:else if selected}
             <Icon name="household" size="sm" /> Everyone in this household except guests
-            can see and edit {own.length ? "this list" : "these lists"}.
+            can see and edit {own.length || chosen.length
+              ? "this list"
+              : "these lists"}.
           {/if}
         </p>
         {#if editing}
@@ -1098,7 +1254,7 @@
               {editing === "new" ? "Create" : "Save"}
             </Button>
           </form>
-        {:else if selected}
+        {:else if selected && !looks}
           <form
             data-new
             onpaste={(e) => void paste(e)}
@@ -1176,7 +1332,7 @@
             </div>
             {/if}
           </form>
-        {:else if !reading && !stale}
+        {:else if !selected && !reading && !stale}
           <p>Choose a list to see its tasks.</p>
         {/if}
         <div role="status">
@@ -1226,7 +1382,7 @@
             {#if done}
               <div class="completed">
                 <h3>Completed ({group.length})</h3>
-                {#if group.some((row) => "checked" in row)}
+                {#if !looks && group.some((row) => "checked" in row)}
                   <Button
                     variant="quiet"
                     size="sm"
@@ -1242,7 +1398,11 @@
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
                 {@const title = "title" in item ? item.title : item.label}
                 {@const action = completeWord(item)}
-                <li data-item={edited?.id === item.id ? undefined : item.id}>
+                <li
+                  data-item={looks || edited?.id === item.id
+                    ? undefined
+                    : item.id}
+                >
                   {#if edited?.id === item.id}
                     <TaskEditor
                       initial={{
@@ -1255,8 +1415,8 @@
                       }}
                       weekly={"title" in edited}
                       options={mine ? undefined : options}
-                      lists={[...own, ...shared].filter(
-                        (list) => list.id !== selected?.id,
+                      lists={ordered.filter(
+                        (list) => list.id !== selected?.id && changes(list),
                       )}
                       note={changed}
                       disabled={locked}
@@ -1283,6 +1443,7 @@
                           {onPhone(item)}
                         </small>{/if}
                     </span>
+                    {#if !looks}
                     <Button
                       variant="quiet"
                       disabled={blocked ||
@@ -1308,6 +1469,7 @@
                         editTask(item);
                       }}
                     />
+                    {/if}
                   {/if}
                 </li>
               {/each}
@@ -1315,15 +1477,17 @@
           {/if}
         {/each}
         {#if selected && rows && !editing && !edited}
-          <Button
-            variant="quiet"
-            size="sm"
-            data-recent
-            disabled={blocked}
-            onclick={() => (recent = true)}
-          >
-            Recently deleted
-          </Button>
+          {#if !looks}
+            <Button
+              variant="quiet"
+              size="sm"
+              data-recent
+              disabled={blocked}
+              onclick={() => (recent = true)}
+            >
+              Recently deleted
+            </Button>
+          {/if}
           <Button variant="quiet" size="sm" onclick={connectPhone}>
             Connect a phone
           </Button>
@@ -1340,12 +1504,10 @@
           }
         }
         title="Move “{taskName(row)}” to {to.name}?"
-        description={(isMine(to)
-          ? "Only you will see it. It disappears for the others."
-          : mine
-            ? "Everyone in your household except guests will see and can change it."
-            : "") +
-          (mine && !isMine(to) && row.has_phone_notes
+        description={seenIn(to) +
+          ((mine || isChosen(selected) || isChosen(to)) &&
+          !isMine(to) &&
+          row.has_phone_notes
             ? " What you added on your phone, such as notes, goes with it."
             : "") +
           (becomesMine(row, to) ? " It becomes your task." : "")}
@@ -1378,7 +1540,9 @@
             (list.tasks === 1 ? "1 task" : String(list.tasks) + " tasks") +
             "."
           : "This deletes the list. It has no tasks.") +
-          " You can restore it for 30 days under Deleted lists."}
+          (isMine(list) ? "" : " The others no longer see it.") +
+          " You can restore it for 30 days under Deleted lists." +
+          (isMine(list) ? "" : " Then only you see it.")}
       >
         {#snippet actions()}
           <Button onclick={() => (deleting = undefined)}>Cancel</Button>
@@ -1396,6 +1560,49 @@
           </Button>
         {/snippet}
       </Dialog>
+    {/if}
+    {#if leaving}
+      {@const list = leaving}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) leaving = undefined;
+          }
+        }
+        title="Leave “{list.name}”?"
+        description={isChosen(list)
+          ? `You no longer see “${list.name}” and its tasks, also on your phones. Only ${list.owner && names.has(list.owner) ? ownerOf(list) : "its owner"} can share it with you again.`
+          : `This ends only the share with your name. You still see “${list.name}”, because the whole household has it${looks ? "" : ", but you may no longer be able to change it"}.`}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (leaving = undefined)}>Cancel</Button>
+          <Button
+            variant="danger"
+            onclick={() => {
+              leaveList(list);
+            }}
+          >
+            Leave list
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
+    {#if sharing}
+      {@const { id, name } = sharing}
+      <ShareDialog
+        {ctx}
+        object={idOf(sharing)}
+        collection={{ name, kind: "list", one: "task", many: "tasks" }}
+        count={async () => {
+          const { data } = await client.GET("/api/tasks/v1/lists", {
+            signal: ctx.signal,
+          });
+          return data.items.find((list) => list.id === id)?.tasks;
+        }}
+        done={() => (sharing = undefined)}
+        onchange={() => void refresh()}
+      />
     {/if}
     {#if restoring}
       <RestoreDialog
@@ -1417,7 +1624,19 @@
       />
     {/if}
     {#if recent && selected}
-      <Recent {ctx} list={selected.id} {mine} done={closeRecent} lost={lostRecent} />
+      <Recent
+        {ctx}
+        list={selected.id}
+        seen={mine
+          ? "Only you see this."
+          : owns(selected)
+            ? "The others see only what was deleted while they could see the list."
+            : ofOther(selected)
+              ? "You see what was deleted since the list was shared with you."
+              : "Everyone who can use this list sees this."}
+        done={closeRecent}
+        lost={lostRecent}
+      />
     {/if}
     <ItemMenus
       bind:this={menus}
@@ -1433,6 +1652,10 @@
       open={openList}
       {editList}
       {removeList}
+      {owns}
+      share={(list: List) => (sharing = list)}
+      leave={(list: List) =>
+        shares.has(idOf(list)) ? () => (leaving = list) : undefined}
     />
   {/if}
 </section>

@@ -11,15 +11,15 @@
   let {
     ctx,
     list,
-    mine,
+    seen,
     done,
     lost,
   }: {
     ctx: ModuleContext;
     /** The ID of the list that the tasks were in. */
     list: string;
-    /** Whether only the person themselves sees that list. */
-    mine: boolean;
+    /** Says who sees this. */
+    seen: string;
     /** Closes the dialog, with what came back. */
     done: (restored?: string) => void;
     /** The list is gone, or the person may not use it any more. */
@@ -112,8 +112,7 @@
 
 <RestoreDialog
   title="Recently deleted"
-  description={"You can restore a task for 30 days. " +
-    (mine ? "Only you see this." : "Everyone who can use this list sees this.")}
+  description={"You can restore a task for 30 days. " + seen}
   items={rows}
   {about}
   none="Nothing was deleted from this list in the last 30 days."

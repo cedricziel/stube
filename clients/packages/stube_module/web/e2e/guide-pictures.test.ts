@@ -247,10 +247,10 @@ const tasks: Api = ({ path }) => {
     ]);
   if (pathname.endsWith("/lists"))
     return page_([
-      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared" },
-      { id: "chores", name: "Chores", legacy: "chores", revision: 1, kind: "shared" },
-      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true, kind: "shared" },
-      { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
+      { id: "shopping", name: "Shopping", legacy: "shopping", revision: 1, kind: "shared", seen_by: "household" },
+      { id: "chores", name: "Chores", legacy: "chores", revision: 1, kind: "shared", seen_by: "household" },
+      { id: "trip", name: "Summer trip", legacy: null, revision: 1, deletable: true, kind: "shared", seen_by: "household" },
+      { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private", seen_by: "you" },
     ]);
   if (pathname.endsWith("/members")) return page_(people);
   if (pathname.endsWith("/shopping"))
