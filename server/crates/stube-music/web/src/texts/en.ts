@@ -46,6 +46,11 @@ export const en = {
     playback: "Playback",
     previous: "Previous track",
     next: "Next track",
+    play: "Play",
+    pause: "Pause",
+    position: "Position",
+    of: (at: string, all: string) => `${at} of ${all}`,
+    volume: "Volume",
     tryAgain: "Try again",
     trackGone: "This track is no longer available to you.",
     /** Why a track does not play. */

@@ -126,6 +126,25 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 - **WHEN** the member presses the keyboard's next-track media key
 - **THEN** the next track in the queue plays
 
+### Requirement: Player in the Music window
+
+Until the background surface exists, the Music window SHALL show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 40rem wide, volume. Every control SHALL have an accessible name, and the position SHALL be spoken as a time. The window SHALL open as wide as the other apps' windows.
+
+#### Scenario: Position by keyboard
+
+- **WHEN** the position has focus and the member presses the right arrow key, then Space
+- **THEN** the track moves five seconds on and pauses or plays
+
+#### Scenario: A phone
+
+- **WHEN** the window is narrower than 40rem
+- **THEN** the player offers no volume of its own
+
+#### Scenario: One disc
+
+- **WHEN** an album has a single disc
+- **THEN** the album page shows no disc heading
+
 ### Requirement: Format selection and playback errors
 
 The player SHALL request the original when the browser reports it can play the track's MIME type and the account's `max_bitrate_kbps` allows it; otherwise the account's `stream_format`, else Opus, AAC or MP3 in that order of browser support. Seeking in a transcoded track SHALL reload with `offset`. On `transcoder-busy` it SHALL retry after `Retry-After`; on `not-found` or `source-unavailable` it SHALL skip to the next track and show a toast.

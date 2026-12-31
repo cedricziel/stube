@@ -107,7 +107,8 @@ test("music_album_plays_in_order", async () => {
     expect(audio().ended).toBe(true);
   });
   expect(started).toEqual(["#1", "#2", "#3"]);
-  expect(audio().controls).toBe(true);
+  // Its own controls, not the browser's.
+  expect(audio().controls).toBe(false);
   expect(await axeViolations(el)).toEqual([]);
   expect(el.scrollWidth).toBeLessThanOrEqual(el.clientWidth);
 });
@@ -229,4 +230,67 @@ test("music_second_player_pauses_the_first", async () => {
   await vi.waitFor(() => {
     expect(first.audio().paused).toBe(true);
   });
+});
+
+test("music_play_and_pause_are_one_button_that_says_which", async () => {
+  const { player, audio, press, playing } = open();
+  await press("Play Moss");
+  await playing(1);
+  await userEvent.click(player().getByRole("button", { name: "Pause" }));
+  await vi.waitFor(() => {
+    expect(audio().paused).toBe(true);
+    expect(player().getByRole("button", { name: "Play" })).toBeTruthy();
+  });
+  await userEvent.click(player().getByRole("button", { name: "Play" }));
+  await playing(1);
+});
+
+test("music_position_is_set_by_keyboard_and_shown_as_time", async () => {
+  const { el, player, audio, press, playing } = open({ seconds: 90 });
+  await press("Play Moss");
+  await playing(1);
+  await userEvent.click(player().getByRole("button", { name: "Pause" }));
+  const position = await vi.waitFor(() => {
+    const found = player().getByRole<HTMLInputElement>("slider", {
+      name: "Position",
+    });
+    expect(found.disabled).toBe(false);
+    return found;
+  });
+  audio().currentTime = 0;
+  position.focus();
+  await userEvent.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{ArrowLeft}");
+  await vi.waitFor(() => {
+    expect(audio().currentTime).toBeCloseTo(10, 0);
+    expect(position.getAttribute("aria-valuetext")).toBe("0:10 of 1:30");
+  });
+  expect(el.textContent).toContain("0:10");
+  expect(el.textContent).toContain("1:30");
+  await userEvent.keyboard(" ");
+  await playing(1);
+  expect(await axeViolations(el)).toEqual([]);
+});
+
+test("music_volume_is_offered_where_there_is_room_for_it", async () => {
+  const { el, player, audio, press, playing } = open();
+  await press("Play Moss");
+  await playing(1);
+  // A phone has buttons of its own for this.
+  expect(player().queryByRole("slider", { name: "Volume" })).toBeNull();
+  el.style.width = "900px";
+  const volume = await vi.waitFor(() =>
+    player().getByRole("slider", { name: "Volume" }),
+  );
+  volume.focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await vi.waitFor(() => {
+    expect(audio().volume).toBeCloseTo(0.95);
+    expect(volume.getAttribute("aria-valuetext")).toBe("95%");
+  });
+});
+
+test("music_names_a_disc_only_when_there_is_more_than_one", async () => {
+  const { ui } = open();
+  await ui.findByRole("button", { name: "Play Moss" });
+  expect(ui.queryByRole("heading", { name: "Disc 1" })).toBeNull();
 });

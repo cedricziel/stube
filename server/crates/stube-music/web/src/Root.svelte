@@ -589,7 +589,7 @@
         {@render albums(detail.appears_on)}
       {/if}
       {#each detail.discs ?? [] as disc (disc.number)}
-        <h3>{t.disc(disc.number)}</h3>
+        {#if (detail.discs?.length ?? 0) > 1}<h3>{t.disc(disc.number)}</h3>{/if}
         {#each disc.tracks as track (track.id)}
           {@render playable(track, albumTracks)}
         {/each}
@@ -637,6 +637,7 @@
 
 <style>
   .music {
+    container-type: inline-size;
     box-sizing: border-box;
     height: 100%;
     display: flex;
@@ -675,6 +676,12 @@
   .large {
     inline-size: calc(var(--space-16) * 3.5);
     max-inline-size: 100%;
+  }
+  /* A phone keeps the title and the first tracks in sight. */
+  @container (max-width: 30rem) {
+    .large {
+      inline-size: calc(var(--space-16) * 2);
+    }
   }
   .small {
     flex: none;

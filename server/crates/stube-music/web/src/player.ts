@@ -10,3 +10,15 @@ export interface PlayerHandle {
   play(tracks: Playable[], start: number): void;
   check(): Promise<void>;
 }
+
+/** Seconds as `m:ss`, with hours in front once there are any. */
+export function clock(seconds: number): string {
+  const whole = Math.floor(seconds);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  const start = hours
+    ? `${String(hours)}:${two(minutes)}`
+    : String(minutes);
+  return `${start}:${two(whole % 60)}`;
+}
