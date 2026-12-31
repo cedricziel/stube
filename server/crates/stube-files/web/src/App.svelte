@@ -57,6 +57,7 @@
     sortItems,
     sortNodes,
   } from "./format.ts";
+  import { filesTexts } from "./texts/files.ts";
   import Items from "./Items.svelte";
   import {
     NOTHING_SHARED,
@@ -113,6 +114,7 @@
   const menuId = $props.id();
 
   // A window's context never changes while it is mounted.
+  const t = filesTexts();
   const formats = untrack(
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
   );
@@ -356,7 +358,7 @@
   /** A space's root folder has no name of its own; it takes the space's. */
   function labelOf(node: FileNode): string {
     if (node.name) return node.name;
-    return spaces.find((s) => s.root === node.id)?.name ?? "Home";
+    return spaces.find((s) => s.root === node.id)?.name ?? t.places.home;
   }
 
   /** Bumped to load the same route again. */
@@ -398,7 +400,7 @@
         if (at.kind === "folder") {
           next = await load(at.id, signal);
         } else {
-          const place = loadPlace(ctx, at.place, formats, signal, (later) => {
+          const place = loadPlace(ctx, at.place, formats, t, signal, (later) => {
             if (!signal.aborted && ready) view = later;
           });
           if (loadPlaceList) {
@@ -490,6 +492,7 @@
         api: ctx.api,
         signal: ctx.signal,
         spaces: () => spaces,
+        names: t.places,
         onChange: (state) => {
           found = state;
         },
@@ -680,15 +683,15 @@
   const places: Place[] = $derived([
     ...spaces.map((space) => ({
       key: space.id,
-      label: space.name ?? "Home",
+      label: space.name ?? t.places.home,
       icon: space.kind === "home" ? ("household" as const) : ("folder" as const),
       path: fillRoute(FOLDER, { id: space.root }),
       folder: space.root,
     })),
-    placeLink({ key: "shared" }),
-    placeLink({ key: "paperwork" }),
-    ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace })] : []),
-    ...(admin ? [placeLink({ key: "mounts" })] : []),
+    placeLink({ key: "shared" }, t.places),
+    placeLink({ key: "paperwork" }, t.places),
+    ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace }, t.places)] : []),
+    ...(admin ? [placeLink({ key: "mounts" }, t.places)] : []),
   ]);
   const currentPlace = $derived(
     target.at.kind === "place" ? target.at.place.key : currentSpace,
@@ -1650,7 +1653,7 @@
       trash: (items) => {
         void trash(items);
       },
-    });
+    }, t.actions);
   const sheetActions = $derived(acting ? actionsOn([acting]) : []);
 
   /** What the bar offers for the selected items. */
@@ -1790,7 +1793,7 @@
           },
         ]),
     ...(view.kind === "folder"
-      ? sortItems(sort, descending, onsort)
+      ? sortItems(sort, descending, onsort, t.sorts)
       : []),
     ...(view.kind === "place"
       ? []

@@ -4,10 +4,14 @@ import { fireEvent, screen, within } from "@testing-library/dom";
 import { render } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
+import { Formats, sortItems } from "../src/format.ts";
+import Items from "../src/Items.svelte";
 import NameDialog from "../src/NameDialog.svelte";
 import { Coming } from "../src/notes/adding.svelte.ts";
 import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
+import { files as duFiles } from "../src/texts/files-de.ts";
+import { files as formalFiles } from "../src/texts/files-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
@@ -16,12 +20,15 @@ import { loadTexts } from "../src/texts/index.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
 import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
+import SearchPane from "../src/SearchPane.svelte";
+import Sidebar from "../src/Sidebar.svelte";
+import { placeLink } from "../src/places.ts";
 import ComingLine from "../src/write/ComingLine.svelte";
 import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
 import Rescue from "../src/notes/Rescue.svelte";
 import { axeViolations } from "./axe.ts";
-import { fileId, folderId, problem } from "./fixtures.ts";
+import { fileId, folderId, node, problem } from "./fixtures.ts";
 import { BOOK, filled, openNotesIn } from "./notes-server.ts";
 import TextsWindow from "./TextsWindow.svelte";
 import { fakeServer, fileOf } from "./upload-server.ts";
@@ -52,6 +59,7 @@ const FORMAL = {
   notes: formalWindow,
   versions: formalVersions,
   dialogs: formalDialogs,
+  files: formalFiles,
 };
 
 it("opens_notes_in_german", async () => {
@@ -269,6 +277,83 @@ it.each([
   screen.getByRole("button", { name: "Abbrechen" });
 });
 
+const FORMATS = new Formats("de", "UTC");
+const show = (shows: unknown, given: Record<string, unknown>) =>
+  render(WithTexts, { texts: FORMAL, shows, given } as never);
+
+it("lists_files_in_german", async () => {
+  const { container } = show(Items, {
+    items: [
+      node(folderId(3), "Fotos", {
+        kind: "folder",
+        child_count: { shown: 1 },
+      }),
+      node(fileId(4), "Rechnung.pdf", { media_type: "application/pdf" }),
+    ],
+    label: "Eigene Dateien",
+    view: "list",
+    sort: "name",
+    descending: false,
+    onsort: () => undefined,
+    onopen: () => undefined,
+    formats: FORMATS,
+  });
+  screen.getByRole("button", { name: "Nach Änderungsdatum sortieren" });
+  expect(container.textContent).toContain("Geändert");
+  expect(await axeViolations(container)).toEqual([]);
+  expect(
+    sortItems("size", true, () => undefined, formalFiles.sorts).map(
+      ({ label }) => label,
+    ),
+  ).toEqual([
+    "Nach Namen sortieren",
+    "Nach Änderungsdatum sortieren",
+    "Nach Größe sortieren (größte zuerst)",
+  ]);
+});
+
+it("names_the_places_in_german", () => {
+  show(Sidebar, {
+    places: [
+      placeLink({ key: "shared" }, formalFiles.places),
+      placeLink({ key: "trash", space: "home" }, formalFiles.places),
+    ],
+    current: "trash",
+    onopen: () => undefined,
+  });
+  const places = within(screen.getByRole("navigation", { name: "Orte" }));
+  places.getByRole("button", { name: "Mit mir geteilt" });
+  places.getByRole("button", { name: "Papierkorb", current: "page" });
+});
+
+it("says_in_german_that_nothing_was_found", () => {
+  show(SearchPane, {
+    search: {
+      phase: "done",
+      text: "Miete",
+      folder: folderId(3),
+      rows: [],
+      more: false,
+      loadingMore: false,
+      moreFailed: false,
+      problem: null,
+      tryWholeWord: false,
+    },
+    formats: FORMATS,
+    scope: "Verträge",
+    onopen: () => undefined,
+    onfolder: () => undefined,
+    onup: () => undefined,
+    onmore: () => undefined,
+    onretry: () => undefined,
+  });
+  expect(screen.getByRole("status").textContent).toBe("Keine Ergebnisse");
+  screen.getByText("Keine Dateien zu „Miete“ gefunden");
+  screen.getByText(
+    "Es wurde nur in „Verträge“ gesucht. Schalten Sie die Einschränkung aus, um alle Dateien zu durchsuchen.",
+  );
+});
+
 it("gives_unsaved_text_back_in_german", async () => {
   render(WithTexts, {
     texts: FORMAL,
@@ -325,6 +410,11 @@ it("the_formal_texts_never_say_du", () => {
     books.readOnly(),
     books.removeAbout(true),
   ];
+  const lists = ({ search }: typeof duFiles) => [
+    search.about(null),
+    search.count(0, false),
+    search.count(2, true),
+  ];
   /** Asked above with whole problems. */
   const rest = (texts: typeof du) => ({
     ...texts,
@@ -336,6 +426,8 @@ it("the_formal_texts_never_say_du", () => {
       long(du),
       duVersions,
       duDialogs,
+      duFiles,
+      lists(duFiles),
       askable(duWindow),
       said(duWindow),
     ]),
@@ -346,6 +438,8 @@ it("the_formal_texts_never_say_du", () => {
       long(formal),
       formalVersions,
       formalDialogs,
+      formalFiles,
+      lists(formalFiles),
       askable(formalWindow),
       said(formalWindow),
     ]),

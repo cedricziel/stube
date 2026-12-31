@@ -72,9 +72,13 @@ const TRANSLATED_FILES = [
 ].map((file) => `server/crates/stube-photos/web/src/${file}`);
 /** The same for Files and Notes, whose windows are translated one after the other. */
 const TRANSLATED_IN_FILES = [
+  "ActionSheet.svelte",
   "asking.svelte.ts",
+  "file-actions.ts",
   "file-at.ts",
   "FolderPicker.svelte",
+  "format.ts",
+  "Items.svelte",
   "LeaveQuestion.svelte",
   "NameDialog.svelte",
   "note-follow.ts",
@@ -82,8 +86,13 @@ const TRANSLATED_IN_FILES = [
   "note-tick.ts",
   "notes/**",
   "NoteView.svelte",
+  "places.ts",
   "SavedText.svelte",
   "SaveHistory.svelte",
+  "search.ts",
+  "SearchHeader.svelte",
+  "SearchPane.svelte",
+  "Sidebar.svelte",
   "upload.ts",
   "write/coming.ts",
   "write/ComingLine.svelte",

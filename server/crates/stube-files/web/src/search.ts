@@ -9,6 +9,7 @@
 import { type ApiAccess, ProblemError, type Route } from "@stube/sdk";
 import { type FileNode, type Space, getPath, toProblem } from "./api.ts";
 import { clientOf, type Schemas } from "./client.ts";
+import type { FilesTexts } from "./texts/files.ts";
 
 /** The fewest characters a search needs; the launcher starts there too. */
 export const MIN_CHARS = 2;
@@ -146,8 +147,6 @@ function rowOf(hit: Hit, words: readonly string[], place: Place | undefined): Ro
   };
 }
 
-const spaceLabel = (space: Space): string => space.name ?? "Home";
-
 /**
  * Where a node is, from its ancestors as `getPath` answers them: from the highest folder the
  * caller may view down to its parent. Below a space's root the space is named; a path that
@@ -156,15 +155,15 @@ const spaceLabel = (space: Space): string => space.name ?? "Home";
 export function locationOf(
   ancestors: readonly FileNode[],
   spaces: readonly Space[],
+  names: FilesTexts["places"],
 ): string {
   const [first, ...below] = ancestors;
   const space = spaces.find((s) => s.root === first?.id);
   if (first && space)
-    return [spaceLabel(space), ...below.map((n) => n.name)].join(" / ");
-  const names = ancestors.map((node) => node.name);
-  return names.length === 0
-    ? "Shared with me"
-    : `Shared with me / … / ${names.join(" / ")}`;
+    return [space.name ?? names.home, ...below.map((n) => n.name)].join(" / ");
+  return ancestors.length === 0
+    ? names.shared
+    : `${names.shared} / … / ${ancestors.map((node) => node.name).join(" / ")}`;
 }
 
 export interface FileSearchOptions {
@@ -174,6 +173,8 @@ export interface FileSearchOptions {
   /** The spaces, for naming a location. */
   readonly spaces: () => readonly Space[];
   readonly onChange: (state: SearchState) => void;
+  /** What the places are called. */
+  readonly names: FilesTexts["places"];
   readonly delay?: number;
 }
 
@@ -334,7 +335,11 @@ export class FileSearch {
           const ancestors = await getPath(this.#options.api, id, run.signal);
           if (run.signal.aborted) return;
           const place: Place = {
-            location: locationOf(ancestors, this.#options.spaces()),
+            location: locationOf(
+              ancestors,
+              this.#options.spaces(),
+              this.#options.names,
+            ),
             parent: ancestors.at(-1)?.id ?? null,
             at: Date.now(),
           };

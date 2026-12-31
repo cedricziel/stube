@@ -1,6 +1,7 @@
 import type { MenuItem } from "@stube/ui";
 import type { FileNode, Opener } from "./api.ts";
 import { openersFor } from "./open.ts";
+import type { FilesTexts } from "./texts/files.ts";
 
 /** What the window does with items, and what it knows of the person's rights. */
 export interface FileActionOptions {
@@ -29,6 +30,7 @@ export const opensWith = (action: MenuItem): boolean => action.id.startsWith(OPE
 export function fileActions(
   items: readonly FileNode[],
   does: FileActionOptions,
+  t: FilesTexts["actions"],
 ): MenuItem[] {
   const one = items.length === 1 ? items[0] : undefined;
   const changeable = does.mayChange
@@ -38,7 +40,7 @@ export function fileActions(
   if (one) {
     actions.push({
       id: "open",
-      label: "Open",
+      label: t.open,
       icon: one.kind === "folder" ? "folder" : "file",
       hint: "Enter",
       onselect: () => {
@@ -54,14 +56,14 @@ export function fileActions(
       ))
         actions.push({
           id: OPEN_WITH + opener.module,
-          label: `Open with ${opener.name}`,
+          label: t.openWith(opener.name),
           onselect: () => {
             does.openIn(opener, one);
           },
         });
     actions.push({
       id: "details",
-      label: "Details",
+      label: t.details,
       icon: "info",
       onselect: () => {
         does.details(one);
@@ -71,7 +73,7 @@ export function fileActions(
   if (changeable.length === 0) return actions;
   actions.push({
     id: "move",
-    label: "Move to…",
+    label: t.move,
     onselect: () => {
       does.move(changeable);
     },
@@ -79,7 +81,7 @@ export function fileActions(
   if (one)
     actions.push({
       id: "rename",
-      label: "Rename",
+      label: t.rename,
       hint: "F2",
       onselect: () => {
         does.rename(one);
@@ -87,7 +89,7 @@ export function fileActions(
     });
   actions.push({
     id: "trash",
-    label: "Move to trash",
+    label: t.trash,
     icon: "trash",
     danger: true,
     hint: "Delete",
