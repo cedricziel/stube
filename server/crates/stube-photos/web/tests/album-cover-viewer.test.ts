@@ -1,10 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import {
-  ALBUMS_PATH,
-  COVER_CONFLICT_MESSAGE,
-  COVER_SET_MESSAGE,
-} from "../src/albums.ts";
+import { ALBUMS_PATH } from "../src/albums.ts";
+import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { detailOf, json, problem } from "./albums-helpers.ts";
 import { held } from "./album-remove-helpers.ts";
@@ -41,7 +38,7 @@ describe("Set as album cover in the viewer", () => {
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
     await settle();
 
@@ -59,7 +56,7 @@ describe("Set as album cover in the viewer", () => {
     const view = await viewer(2);
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
     await fireEvent.click(within(view).getByRole("button", { name: "Close" }));
     await waitFor(() => {
@@ -84,7 +81,7 @@ describe("Set as album cover in the viewer", () => {
     await fireEvent.click(coverButton(view));
     gate.resolve(s.answer({ cover: id(1) }));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
     await settle();
 
@@ -93,7 +90,7 @@ describe("Set as album cover in the viewer", () => {
     expect(s.patches[0]?.raw).toBe(JSON.stringify({ cover: id(1) }));
     // The server stored a no-op: the album did not move on, and nothing says otherwise.
     expect(s.state).toMatchObject({ cover: id(1), revision: 1 });
-    expect(said(heard)).toEqual([COVER_SET_MESSAGE]);
+    expect(said(heard)).toEqual([albumPhotosEn.coverSet]);
     expect(document.activeElement).toBe(coverButton(view));
     expect(coverButton(view).getAttribute("aria-busy")).toBeNull();
   });
@@ -157,7 +154,7 @@ describe("Set as album cover in the viewer", () => {
     gate.resolve(s.answer({ cover: id(2) }));
     await settle();
 
-    expect(said(page)).toEqual([COVER_SET_MESSAGE]);
+    expect(said(page)).toEqual([albumPhotosEn.coverSet]);
     expect(document.activeElement).toBe(other);
     other.remove();
   });
@@ -167,7 +164,7 @@ describe("Set as album cover in the viewer", () => {
     const view = await viewer(2);
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
 
     // The album is now at revision 2 with photo 2 as its cover: choosing it again is sent too, at
@@ -181,7 +178,7 @@ describe("Set as album cover in the viewer", () => {
     await screen.findByRole("dialog", { name: label(3) });
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
 
     expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"', '"2"']);
@@ -250,7 +247,7 @@ describe("An album whose cover is only the newest photo", () => {
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
     expect(s.patches).toHaveLength(1);
     expect(s.patches[0]?.ifMatch).toBe('"1"');
@@ -289,14 +286,14 @@ describe("A cover change that is refused as stale", () => {
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverConflict);
     });
     await settle();
 
     // One PATCH, refused; no second one went out on its own, and the cover is as it was.
     expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"']);
     expect(s.state).toMatchObject({ cover: id(1), title: "Renamed elsewhere", revision: 2 });
-    expect(said(viewerSaid)).toEqual([COVER_CONFLICT_MESSAGE]);
+    expect(said(viewerSaid)).toEqual([albumPhotosEn.coverConflict]);
     expect(said(page)).toEqual([]);
     // The header shows the album as the server has it now; focus stayed on the action.
     expect(await screen.findByRole("heading", { level: 1, name: "Renamed elsewhere" })).not.toBeNull();
@@ -305,7 +302,7 @@ describe("A cover change that is refused as stale", () => {
     expect(coverButton(view).getAttribute("aria-busy")).toBeNull();
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
     expect(s.patches.map((sent) => sent.ifMatch)).toEqual(['"1"', '"2"']);
     expect(s.patches[1]?.raw).toBe(JSON.stringify({ cover: id(2) }));
@@ -322,19 +319,19 @@ describe("A cover change that is refused as stale", () => {
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverConflict);
     });
     await settle();
 
     expect(s.patches).toHaveLength(1);
     expect(s.state.cover).toBe(id(3));
-    expect(said(viewerSaid)).toEqual([COVER_CONFLICT_MESSAGE]);
+    expect(said(viewerSaid)).toEqual([albumPhotosEn.coverConflict]);
     expect(said(page)).toEqual([]);
     expect(document.activeElement).toBe(coverButton(view));
     // The newer cover stays; pressing again is the member's own choice, at the revision just read.
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
     expect(s.patches).toHaveLength(2);
     expect(s.patches[1]?.ifMatch).toBe('"2"');
@@ -348,7 +345,7 @@ describe("A cover change that is refused as stale", () => {
     s.elsewhere({ cover: id(3) });
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverConflict);
     });
     await fireEvent.click(within(view).getByRole("button", { name: "Close" }));
     await waitFor(() => {
@@ -369,11 +366,11 @@ describe("A cover change that is refused as stale", () => {
 
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_CONFLICT_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverConflict);
     });
     await settle();
 
-    expect(said(viewerSaid)).toEqual([COVER_CONFLICT_MESSAGE]);
+    expect(said(viewerSaid)).toEqual([albumPhotosEn.coverConflict]);
     expect(coverButton(view).getAttribute("aria-busy")).toBeNull();
     expect(s.patches).toHaveLength(1);
     expect(s.state.cover).toBe(id(1));
@@ -429,7 +426,7 @@ describe("A cover change that fails", () => {
     });
     await fireEvent.click(coverButton(view));
     await waitFor(() => {
-      expect(viewerStatusText()).toBe(COVER_SET_MESSAGE);
+      expect(viewerStatusText()).toBe(albumPhotosEn.coverSet);
     });
 
     expect(s.patches).toHaveLength(2);

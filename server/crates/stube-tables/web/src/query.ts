@@ -1,6 +1,7 @@
 import type { paths } from "@stube/sdk/openapi";
 import type { TableSort } from "@stube/ui";
 import type { Field } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 export type RowParams = NonNullable<
   paths["/api/tables/v1/tables/{id}/rows"]["get"]["parameters"]["query"]
@@ -25,10 +26,19 @@ export function checkFilter(
   const text = raw.trim();
   if (!field || text === "") return { kind: "none" };
   if (field.kind === "boolean") {
+    const t = texts().filter;
     const lower = text.toLowerCase();
-    if (lower === "true" || lower === "false")
-      return { kind: "ready", filter: { field: field.id, value: lower } };
-    return { kind: "invalid", message: "Enter true or false." };
+    const value = [t.true, t.false].includes(lower)
+      ? String(lower === t.true)
+      : undefined;
+    if (value !== undefined)
+      return { kind: "ready", filter: { field: field.id, value } };
+    return { kind: "invalid", message: t.enterBoolean };
+  }
+  if (field.kind === "decimal") {
+    const typed = texts().values.typedDecimal(text);
+    if ("problem" in typed) return { kind: "invalid", message: typed.problem };
+    return { kind: "ready", filter: { field: field.id, value: typed.value } };
   }
   return { kind: "ready", filter: { field: field.id, value: text } };
 }

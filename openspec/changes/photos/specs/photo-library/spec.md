@@ -8,7 +8,7 @@ Builds each household's photo and video library from the files Files holds, extr
 
 ### Requirement: Photos in mounted folders are read behind uploads
 
-One job per household SHALL read the photos on external mounts one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
+One job per household SHALL read the photos on external mounts, then the films, one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
 
 #### Scenario: Folder attached long ago
 
@@ -35,6 +35,11 @@ One job per household SHALL read the photos on external mounts one at a time, ne
 - **WHEN** Stube's own storage is away or refuses writes while mounted photos wait
 - **THEN** the run ends after one photo, which loses no attempt, no further run is queued, and the schedule tries again
 
+#### Scenario: Film larger than the free scratch space
+
+- **WHEN** the copy of a mounted film does not fit into the free scratch space
+- **THEN** the film waits without a lost attempt, photos are read, and it is read when there is space; a film larger than the whole scratch space is `failed`, as an uploaded one is
+
 #### Scenario: Access ended or folder detached
 
 - **WHEN** a member loses access to a mounted folder, or an admin detaches it
@@ -42,7 +47,7 @@ One job per household SHALL read the photos on external mounts one at a time, ne
 
 ### Requirement: Assets are created from Files events with backfill
 
-The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A photo on an external mount SHALL get an asset too, which one job per household reads; a film there is not read yet (#2824). Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
+The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A photo or film on an external mount SHALL get an asset too, which one job per household reads. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
 
 #### Scenario: New upload becomes an asset
 
@@ -157,6 +162,35 @@ After Photos was off for a household, it SHALL take over the deletions and the t
 
 - **WHEN** Files fails, does not know, or the file is on a mount that is offline
 - **THEN** the asset keeps its albums, caption and favourites, and Photos asks again later unless Files said that the file exists
+
+### Requirement: A photo is not left waiting
+
+A photo that stays `pending` after its jobs gave up SHALL be queued again once its file can be read, within about two hours after the photo jobs that already wait have run, and at most three times for one content version. A photo whose job still waits or runs SHALL NOT be queued again. A check while storage is away SHALL use up no try. A photo whose file was read and cannot be decoded SHALL NOT be queued again.
+
+#### Scenario: Storage was away for hours
+
+- **WHEN** photos arrive or wait while storage cannot be read for longer than their jobs try, and storage is back
+- **THEN** their details and pictures appear without anybody doing anything, also for photos given up before the update
+
+#### Scenario: Only the pictures are missing
+
+- **WHEN** the details of a photo were read and the job for its pictures gave up without storage
+- **THEN** the pictures appear after storage is back
+
+#### Scenario: A large import
+
+- **WHEN** the jobs of many new photos wait in line for hours
+- **THEN** each photo is read once and uses up no try, and a photo that was given up before gets its turn after them
+
+#### Scenario: One lost file
+
+- **WHEN** the file of one photo is lost and the others can be read
+- **THEN** the others are queued again and the lost one uses up no try
+
+#### Scenario: A photo that never ends
+
+- **WHEN** the jobs of a photo never end with an answer although its file can be read
+- **THEN** it is queued again three times and then left alone until its content changes
 
 ### Requirement: Live Photo videos pair with their still
 

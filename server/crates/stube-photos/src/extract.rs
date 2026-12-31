@@ -184,10 +184,10 @@ pub(crate) async fn extract(
 ) -> Result<Option<DerivePayload>, JobOutcome> {
     let mut tx = ctx.begin(&scope).await.map_err(|_| retry("database"))?;
     let row = sqlx::query_as::<_, (Uuid, String, String, i64, Option<String>)>(
-        "SELECT file_id, file_name, kind, content_version, file_etag \
-         FROM m_photos.assets WHERE household_id = $1 AND id = $2 \
+        "UPDATE m_photos.assets SET tried_at = now() WHERE household_id = $1 AND id = $2 \
          AND content_version = $3 AND state = 'pending' AND trashed_at IS NULL \
-         AND origin = $4",
+         AND origin = $4 \
+         RETURNING file_id, file_name, kind, content_version, file_etag",
     )
     .bind(tx.household())
     .bind(asset)
@@ -211,7 +211,7 @@ pub(crate) async fn extract(
         content_version,
         file_etag,
     };
-    drop(tx);
+    tx.commit().await.map_err(|_| retry("database"))?;
 
     let file = stube_sdk::GlobalId::from_parts("files", "file", row.file_id)
         .map_err(|_| permanent("invalid-file-id"))?;
@@ -1401,10 +1401,8 @@ pub(crate) mod tests {
         );
     }
 
-    async fn pending_video_asset(
-        db: &stube_db::Db,
-        home: stube_sdk::HouseholdId,
-    ) -> (Uuid, Vec<u8>) {
+    /// A film of one second, 65 by 49 pixels.
+    pub(crate) async fn test_film_bytes() -> Vec<u8> {
         use tokio::process::Command;
 
         let media_dir = tempfile::tempdir().unwrap();
@@ -1432,7 +1430,14 @@ pub(crate) mod tests {
             .await
             .expect("ffmpeg is available in the media validation environment");
         assert!(status.success(), "ffmpeg must create the video fixture");
-        let original = tokio::fs::read(&video_path).await.unwrap();
+        tokio::fs::read(&video_path).await.unwrap()
+    }
+
+    async fn pending_video_asset(
+        db: &stube_db::Db,
+        home: stube_sdk::HouseholdId,
+    ) -> (Uuid, Vec<u8>) {
+        let original = test_film_bytes().await;
         let (asset, _) = insert_asset(
             db,
             home,
@@ -1542,6 +1547,12 @@ pub(crate) mod tests {
 
         // Without this, every new photo would be marked as one that cannot be decoded.
         assert!(refused.unwrap_err().0.contains("modules.photos.vips_path"));
+    }
+
+    pub(crate) fn extract_handler(ctx: ModuleCtx) -> ExtractJob {
+        let context = Arc::new(OnceLock::new());
+        context.set(ctx).unwrap();
+        ExtractJob::new(context)
     }
 
     fn registered_derive_handler(ctx: ModuleCtx) -> Arc<dyn JobHandler> {
@@ -1669,12 +1680,13 @@ pub(crate) mod tests {
         pub(crate) Mutex<bool>,
     );
 
+    /// A directory, and how much of its gigabyte is said to be in use.
     #[derive(Debug)]
-    struct TestScratch(tempfile::TempDir);
+    pub(crate) struct TestScratch(tempfile::TempDir, pub(crate) Mutex<u64>);
 
     impl TestScratch {
-        fn new() -> Self {
-            Self(tempfile::tempdir().unwrap())
+        pub(crate) fn new() -> Self {
+            Self(tempfile::tempdir().unwrap(), Mutex::new(0))
         }
     }
 
@@ -1711,7 +1723,7 @@ pub(crate) mod tests {
         }
 
         fn usage(&self) -> ScratchUsage {
-            ScratchUsage::new(0, 1 << 30)
+            ScratchUsage::new(*self.1.lock().unwrap(), 1 << 30)
         }
     }
 
@@ -2044,7 +2056,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn context_with_services(
+    pub(crate) fn context_with_services(
         db: &stube_db::Db,
         content: Arc<dyn Content>,
         modules: Arc<dyn stube_sdk::household_modules::HouseholdModules>,

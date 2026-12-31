@@ -52,7 +52,7 @@ async function open(
   document.body.append(el);
   const handle = mount(el, ctx);
   close = async () => {
-    await handle.unmount();
+    await (await handle).unmount();
     el.remove();
   };
   const ui = within(el);
@@ -69,7 +69,8 @@ async function playing(el: HTMLElement) {
   expect(player.queryByRole("alert")).toBeNull();
   return player.getByRole("status").textContent;
 }
-const menu = () => document.querySelector<HTMLElement>("[role=menu]:popover-open");
+const menu = () =>
+  document.querySelector<HTMLElement>("[role=menu]:popover-open");
 const items = () => [
   ...(menu()?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []),
 ];
@@ -112,7 +113,10 @@ test("an album that answers late does not replace the one chosen since", async (
       new Promise<Response>((resolve) => {
         answer = () => {
           resolve(
-            Response.json({ ...slow, discs: [{ number: 1, tracks: [track(3, "Sage")] }] }),
+            Response.json({
+              ...slow,
+              discs: [{ number: 1, tracks: [track(3, "Sage")] }],
+            }),
           );
         };
       }),

@@ -134,6 +134,13 @@ export class Desk {
     this.#drafts.set(id, draft);
   }
 
+  /** Forgets a text that was refused and then taken back. A save that may have landed stays. */
+  release(id: string): void {
+    const state = this.#states.get(id);
+    if (this.#running.has(id) || state?.lost || state?.confirmed) return;
+    this.#drafts.delete(id);
+  }
+
   drop(id: string): void {
     this.#drafts.delete(id);
     this.#states.delete(id);

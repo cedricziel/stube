@@ -176,3 +176,5 @@ async fn renamed_decimal_stays_bound() {
     assert_eq!(updated.cells.get(&stock), Some(&Value::Decimal("2".into())));
     allows(&records, &h.admin, &source).await;
 }
+
+mod crossings;

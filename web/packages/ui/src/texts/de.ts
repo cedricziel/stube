@@ -1,4 +1,9 @@
+import { gains, loses } from "../share-questions-de.ts";
 import type { UiTexts } from "./index.ts";
+
+/** The household as one, inside a sentence. */
+const inside = (who: string) =>
+  who.replace(/^Alle im Haushalt$/, "alle im Haushalt");
 
 /** The same texts in German. None of them says "du" or "Sie", so they fit both. */
 export const de: UiTexts = {
@@ -7,7 +12,7 @@ export const de: UiTexts = {
   breadcrumb: "Pfad",
   problem: {
     signin: "Anmelden",
-    retry: "Erneut versuchen",
+    retry: "Noch einmal versuchen",
     reload: "Neu laden",
   },
   restore: {
@@ -17,12 +22,77 @@ export const de: UiTexts = {
   },
   share: {
     title: (name) => `„${name}“ teilen`,
-    about: (kind, many) =>
-      `„Ansehen“ heißt, die ${many} zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Nur wer etwas angelegt hat (${kind}), kann es teilen, umbenennen oder löschen.`,
+    about: (_, many) =>
+      `„Ansehen“ heißt, die ${many} zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Teilen, umbenennen und löschen kann nur, wer es angelegt hat.`,
     see: "Ansehen",
     change: "Ändern",
     done: "Fertig",
     choose: "Person wählen",
+    label: "Teilen",
+    loading: "Wird geladen: wer Zugriff hat",
+    missing:
+      "Das Teilen konnte nicht geladen werden. Bitte die Seite neu laden.",
+    unread: "Es konnte nicht geladen werden, wer Zugriff hat.",
+    forbidden:
+      "Wer Zugriff hat, sehen nur Personen, die das hier teilen können.",
+    cancel: "Abbrechen",
+    canView: "Ansehen",
+    canEdit: "Bearbeiten",
+    everyone: "Alle im Haushalt",
+    everyoneNote:
+      "„Alle im Haushalt“ gilt auch für Personen, die später dazukommen. Gäste können es nicht sehen.",
+    allOf: (household) => `${household ?? "Haushalt"}, alle`,
+    membersOf: (household) => `${household ?? "Haushalt"}, Mitglieder`,
+    someone: "Jemand",
+    guest: "Gast, sieht das jetzt nicht",
+    through: (role) => `Über „Alle im Haushalt“: ${role}`,
+    onlyYou: "Noch nicht geteilt",
+    nobody: "Mit niemandem im Haushalt geteilt",
+    with: "Teilen mit",
+    person: "Person",
+    access: "Zugriff",
+    accessOf: (who) => `Zugriff für ${inside(who)}`,
+    removeOf: (who) => `Zugriff für ${inside(who)} beenden`,
+    share: "Teilen",
+    stop: "Nicht mehr teilen",
+    give: "Zugriff geben",
+    membersUnread: "Die Mitglieder des Haushalts konnten nicht geladen werden.",
+    failed: (action, reason) =>
+      reason === undefined
+        ? `${action}.`
+        : `${action}. Der Server meldet: „${reason}“`,
+    notShared: "Das konnte nicht geteilt werden",
+    notChanged: "Der Zugriff konnte nicht geändert werden",
+    notRemoved: "Der Zugriff konnte nicht beendet werden",
+    removedMeanwhile: (who) =>
+      `Der Zugriff für ${inside(who)} wurde inzwischen beendet und deshalb nicht geändert.`,
+    changedMeanwhile: (who) =>
+      `Der Zugriff für ${inside(who)} wurde inzwischen geändert. Bitte prüfen und noch einmal wählen.`,
+    gains,
+    loses,
+  },
+  links: {
+    view: "Link zum Ansehen",
+    upload: "Link zum Hochladen",
+    until: (day, password) =>
+      `${day === undefined ? "Läuft nicht ab" : `Gültig bis ${day}`}${password ? " · Passwort" : ""}`,
+    revoke: "Link beenden",
+    end: "Link beenden",
+    existing:
+      "Hier gibt es schon einen eigenen Link. Seine Adresse kann nicht noch einmal angezeigt werden. Er lässt sich beenden, oder ein neuer kommt dazu.",
+    link: "Link",
+    new: "Neuer Link",
+    create: "Link erstellen",
+    notCreated: "Der Link konnte nicht erstellt werden",
+    copy: "Link kopieren",
+    copied: "Link kopiert",
+    notCopied:
+      "Der Link konnte nicht kopiert werden. Er lässt sich markieren und von Hand kopieren.",
+    once: "Am besten gleich kopieren: Der Link ist nur jetzt zu sehen.",
+    password: "Passwort (optional)",
+    passwordRule: "Mindestens 12 Zeichen",
+    lasts: "Gültigkeit",
+    days: (count) => (count === 1 ? "1 Tag" : `${String(count)} Tage`),
   },
   form: {
     save: "Speichern",
@@ -74,8 +144,8 @@ export const de: UiTexts = {
     clear: "Liste leeren",
     pause: "Uploads anhalten",
     resume: "Uploads fortsetzen",
-    retry: "Erneut versuchen",
-    retryRow: (file) => `${file} erneut versuchen`,
+    retry: "Noch einmal versuchen",
+    retryRow: (file) => `${file} noch einmal versuchen`,
     cancelRow: (file) => `${file} abbrechen`,
     cancelled: "Abgebrochen",
     progress: (file) => `${file} hochgeladen`,

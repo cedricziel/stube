@@ -1,5 +1,6 @@
 <script lang="ts">
   import { coverUrl } from "./albums.ts";
+  import { albumPageTexts } from "./texts/album-en.ts";
   import type { ApiAccess } from "@stube/sdk";
 
   /** The wide top of an album: its cover, its title, what is in it and who it is shared with. */
@@ -23,6 +24,7 @@
     heading?: HTMLElement | undefined;
   } = $props();
 
+  const texts = albumPageTexts();
   const SHOWN = 4;
   let frame: HTMLElement | undefined = $state();
   /** A narrow window has no room for the people on the picture. */
@@ -44,9 +46,9 @@
   const pictured = $derived(source !== null && broken !== source);
   const shared = $derived(
     everyone
-      ? "Shared with everyone in the household"
+      ? texts.withEveryone
       : people.length > 0
-        ? `Shared with ${new Intl.ListFormat("en").format(people)}`
+        ? texts.withPeople(people)
         : "",
   );
 </script>
@@ -79,7 +81,7 @@
     <div class="people">
       <span class="spoken">{shared}</span>
       {#if everyone}
-        <span class="all" aria-hidden="true">Everyone</span>
+        <span class="all" aria-hidden="true">{texts.everyone}</span>
       {:else}
         <span class="initials" aria-hidden="true">
           {#each people.slice(0, SHOWN) as name, index (index)}

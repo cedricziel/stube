@@ -1593,7 +1593,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos in mounted folders are read. */
+        /** @description Whether photos are found by what they show, and whether some are still being read. People who manage the household also learn how the photo worker is, and how many photos and videos in mounted folders are read. */
         get: operations["getPhotosStatus"];
         put?: never;
         post?: never;
@@ -5899,11 +5899,11 @@ export interface components {
             /** @description The modules the caller may see, in id order. */
             items: components["schemas"]["ModuleItem"][];
         };
-        /** @description How far Photos is with the photos in mounted folders. */
+        /** @description How far Photos is with the photos and videos in mounted folders. */
         MountedPhotos: {
             /**
              * Format: int64
-             * @description All photos in mounted folders.
+             * @description All photos and videos in mounted folders.
              */
             total: number;
             /**

@@ -62,6 +62,7 @@ pub mod surface;
 mod test_support;
 mod thumbnails;
 pub mod timeline;
+mod waiting;
 
 use std::sync::{Arc, OnceLock};
 
@@ -128,6 +129,7 @@ impl Module for Photos {
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
         geocode::contribute(contributions, self.0.clone());
+        waiting::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
         catch_up::contribute(contributions, self.0.clone(), &self.2);
         album_notices::contribute(contributions, self.0.clone());

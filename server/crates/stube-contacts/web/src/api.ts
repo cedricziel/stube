@@ -1,7 +1,8 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
-import { youAnd } from "@stube/ui";
+import { inPageLanguage } from "@stube/ui";
+import { texts } from "./texts/index.ts";
 
 export type Schemas = components["schemas"];
 
@@ -42,16 +43,19 @@ export type Book = Schemas["ContactBook"] & {
   /** The share that names this person, which they can end. */
   share?: string;
 };
-const names = { private: "Private", shared: "Household" };
 export const nameOf = ({ kind, name }: Pick<Book, "kind" | "name">) =>
-  kind === "added" ? name : names[kind];
+  kind === "added" ? name : texts().names[kind];
 /** Whether only this person sees what is in it. */
 export const isMine = ({ seen_by }: Pick<Book, "seen_by">) => seen_by === "you";
 /** Somebody else added it and lets this person see it. */
 export const ofOther = ({ kind, mine }: Book) => kind === "added" && !mine;
 /** The people who see one that is shared with chosen people. */
-export const people = ({ people, named = [] }: Book) =>
-  youAnd(people?.length, named);
+export function people({ people, named = [] }: Book) {
+  const t = texts().audience;
+  if (!people) return t.unknown;
+  const shown = named.slice(0, 3);
+  return t.people(shown, people.length - shown.length);
+}
 /** Adds the names of the people in it, by account ID, and the share with this person, by book. */
 export function withPeople(
   book: Book,
@@ -70,7 +74,7 @@ export function withPeople(
   };
 }
 export const count = ({ contacts }: Book, locale: string) =>
-  `${contacts.toLocaleString(locale)} ${contacts === 1 ? "contact" : "contacts"}`;
+  texts().count(contacts, contacts.toLocaleString(locale));
 /** The last part of an ID, which names an address book in a path. */
 export const local = (id: string) => id.slice(id.lastIndexOf(":") + 1);
 
@@ -80,24 +84,22 @@ const ADDED = "stube:contacts:added:";
 export const partOf = (id: string) =>
   (id.startsWith(ADDED) ? "added-" : "") + local(id);
 export const bookOf = (part: string) =>
-  part.startsWith("added-")
-    ? ADDED + part.slice("added-".length)
-    : BOOK + part;
+  part.startsWith("added-") ? ADDED + part.slice("added-".length) : BOOK + part;
 /** Who sees `what` there, and what this person can do with it. */
-export function audience(book: Book | undefined, what = "this contact") {
-  if (book?.seen_by === "you")
-    return `Only you see ${what} in Stube. Whoever runs the server can reach the stored data.`;
+export function audience(
+  book: Book | undefined,
+  what: "contact" | "contacts" = "contact",
+) {
+  const t = texts().audience;
+  if (book?.seen_by === "you") return t.you(what);
   const who =
     book?.seen_by === "people"
-      ? people(book)
-      : "Everyone in your household except guests";
-  const change = !book || book.kind === "shared" ? " and change" : "";
-  const only = book?.can_change === false ? " You can only look at it." : "";
+      ? t.chosen(people(book), what)
+      : t.household(what, !book || book.kind === "shared");
+  const only = book?.can_change === false ? t.onlyLook : "";
   const more =
-    book && ofOther(book) && book.can_change
-      ? ` ${book.whose ?? "Its owner"} can share this address book with more people.`
-      : "";
-  return `${who} can see${change} ${what}.${only}${more}`;
+    book && ofOther(book) && book.can_change ? t.more(book.whose) : "";
+  return who + only + more;
 }
 
 /** A contact in the list, which is in the order of `sort_name`. */
@@ -109,7 +111,21 @@ export type Fields = Schemas["ContactFields"];
 /** A whole contact in one revision. */
 export type Card = Schemas["ContactCard"];
 
-export const clientOf = (ctx: ModuleContext) => createApiClient<paths>(ctx.api);
+/** Why the server refused, in the language of the page. */
+const refusal = async (response: Response) =>
+  inPageLanguage(
+    (await ProblemError.fromResponse(response)) ??
+      new ProblemError({}, response),
+  );
+
+export const clientOf = (ctx: ModuleContext) =>
+  createApiClient<paths>({
+    fetch: async (path, init) => {
+      const response = await ctx.api.fetch(path, init);
+      if (!response.ok) throw await refusal(response);
+      return response;
+    },
+  });
 
 /** Every request ends, so that no view waits for ever. `wait` is in milliseconds. */
 export const within = (
@@ -135,11 +151,7 @@ export async function request(
     ...init,
     signal: within(ctx, init?.signal ?? undefined, wait),
   });
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError({}, response)
-    );
+  if (!response.ok) throw await refusal(response);
   return response;
 }
 

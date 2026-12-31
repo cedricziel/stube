@@ -2,6 +2,7 @@
   import { Icon, ListView, type Point } from "@stube/ui";
   import type { Ref, Row } from "./api.ts";
   import Avatar from "./Avatar.svelte";
+  import { texts } from "./texts/index.ts";
   import { letterOf } from "./words.ts";
 
   const ROW = 60;
@@ -69,7 +70,7 @@
     <span>&nbsp;</span><span class="about">&nbsp;</span>
   </span>
   <ListView
-    label="Contacts"
+    label={texts().contacts}
     {items}
     {rowHeight}
     bind:scrollTop
@@ -100,7 +101,10 @@
       </span>
       {@const book = mark(contact)}
       {#if book}
-        <span class="own">{#if alone(contact)}<Icon name="lock" size="sm" />{/if} <bdi>{book}</bdi></span>
+        <span class="own">
+          {#if alone(contact)}<Icon name="lock" size="sm" />{/if}
+          <bdi>{book}</bdi>
+        </span>
       {/if}
     {/snippet}
   </ListView>
