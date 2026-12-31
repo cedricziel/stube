@@ -5,8 +5,8 @@ use std::sync::{Arc, OnceLock};
 use stube_sdk::{
     Actor, BoxFuture, Capability, Contributions, DeliveryTx, EnqueueRequest, ErrorCode,
     EventEnvelope, EventHandler, EventSubscriber, ExportFormat, ExportSink, ExportTarget, Exporter,
-    GlobalId, JobCtx, JobHandler, JobKind, JobOutcome, Manifest, Migration, Module, ModuleCtx,
-    ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
+    GlobalId, JobCtx, JobError, JobHandler, JobKind, JobOutcome, Manifest, Migration, Module,
+    ModuleCtx, ModuleError, ObjectResolver, ObjectSummary, Problem, TxScope,
     authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectType as S},
     db::sqlx,
     settings::SettingsSchema,
@@ -43,7 +43,7 @@ fn rule_type() -> AuthzTypeDef {
 impl Module for Workflows {
     fn manifest(&self) -> Manifest {
         Manifest::new(MODULE, env!("CARGO_PKG_VERSION"))
-            .contract("^1.55")
+            .contract("^1.57")
             .default_enabled(false)
             .capabilities(&[
                 Capability::Db,
@@ -144,9 +144,6 @@ impl EventHandler for Pantry {
             }
             let ctx = self.0.get().ok_or_else(|| code("unavailable"))?;
             let jobs = ctx.jobs().map_err(|_| code("jobs-unavailable"))?;
-            let Some(tx) = delivery.household_tx() else {
-                return Ok(());
-            };
             for matched in matches {
                 let rule: Option<Uuid> = sqlx::query_scalar(
                     "SELECT id FROM m_workflows.rules \
@@ -156,7 +153,7 @@ impl EventHandler for Pantry {
                 .bind(home)
                 .bind(matched.binding())
                 .bind(matched.generation())
-                .fetch_optional(tx.conn())
+                .fetch_optional(delivery.conn())
                 .await
                 .map_err(|_| code("handoff-failed"))?;
                 let Some(rule_id) = rule else {
@@ -177,19 +174,31 @@ impl EventHandler for Pantry {
                 .bind(matched.row().uuid())
                 .bind(matched.revision())
                 .bind(ACTION)
-                .fetch_optional(tx.conn())
+                .fetch_optional(delivery.conn())
                 .await
                 .map_err(|_| code("handoff-failed"))?;
                 if inserted.is_none() {
                     continue;
                 }
                 let payload = serde_json::json!({"run_id": run_id.to_string()}).to_string();
-                jobs.enqueue(
-                    tx,
-                    EnqueueRequest::new(PURCHASE, payload).dedup_key(run_id.to_string()),
-                )
-                .await
-                .map_err(|_| code("handoff-failed"))?;
+                match jobs
+                    .enqueue_matched(delivery, &matched, EnqueueRequest::new(PURCHASE, payload))
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(JobError::Forbidden) => {
+                        sqlx::query(
+                            "DELETE FROM m_workflows.runs \
+                             WHERE household_id = $1 AND id = $2",
+                        )
+                        .bind(home)
+                        .bind(run_id)
+                        .execute(delivery.conn())
+                        .await
+                        .map_err(|_| code("handoff-failed"))?;
+                    }
+                    Err(_) => return Err(code("handoff-failed")),
+                }
             }
             Ok(())
         })
