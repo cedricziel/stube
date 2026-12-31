@@ -1,10 +1,16 @@
 import { getContext, setContext } from "svelte";
 import type { DialogTexts } from "./dialogs-en.ts";
+import type { EditorTexts } from "./editor-en.ts";
 import type { FilesTexts } from "./files-en.ts";
 import type { FrameTexts } from "./frame-en.ts";
+import type { HandedTexts } from "./handed-en.ts";
 import type { NoteTexts } from "./note-en.ts";
 import type { NotesTexts } from "./notes-en.ts";
+import type { PaperTexts } from "./paper-en.ts";
+import type { PaperworkTexts } from "./paperwork-en.ts";
+import type { TrashTexts } from "./trash-en.ts";
 import type { VersionsTexts } from "./versions-en.ts";
+import type { ViewerTexts } from "./viewer-en.ts";
 
 /** The texts of a window that is not in English, by the part of it that shows them. */
 export interface WindowTexts {
@@ -12,8 +18,14 @@ export interface WindowTexts {
   readonly notes: NotesTexts;
   readonly versions: VersionsTexts;
   readonly dialogs: DialogTexts;
+  readonly editor: EditorTexts;
   readonly files: FilesTexts;
   readonly frame: FrameTexts;
+  readonly handed: HandedTexts;
+  readonly paper: PaperTexts;
+  readonly paperwork: PaperworkTexts;
+  readonly trash: TrashTexts;
+  readonly viewer: ViewerTexts;
 }
 
 /**

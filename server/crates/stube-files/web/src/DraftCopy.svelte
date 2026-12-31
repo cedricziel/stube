@@ -4,6 +4,7 @@
   import { Button, TextField } from "@stube/ui";
   import { deviceDraft, type Note, type Snapshot } from "./device-draft.ts";
   import type { Base } from "./note-save.ts";
+  import { editorTexts } from "./texts/editor.ts";
 
   let {
     ctx,
@@ -25,6 +26,7 @@
     restore: (note: Note) => void;
   } = $props();
 
+  const t = editorTexts().device;
   let draft = $state.raw<Awaited<ReturnType<typeof deviceDraft>>>();
   let saved = $state(false);
   let phrase = $state("");
@@ -38,7 +40,7 @@
       phrase = "";
       snapshot = undefined;
       removed = false;
-      error = "Device copy changed. Close and reopen the editor.";
+      error = t.changed;
     }
     return draft !== undefined;
   }
@@ -51,7 +53,7 @@
         saved = result.saved !== null;
       })
       .catch(() => {
-        error = "Device storage unavailable.";
+        error = t.unavailable;
       });
     window.addEventListener("storage", refresh);
     window.addEventListener("stube-draft", refresh);
@@ -91,10 +93,10 @@
       if (!refresh()) return;
       error =
         saved && !removing && !keeping
-          ? "Could not unlock this draft. Check your passphrase and folder."
+          ? t.notUnlocked
           : saved && keeping
-            ? "Replacement failed. Your previous copy and passphrase are unchanged."
-            : "Could not change the device copy. Check storage and reopen the editor.";
+            ? t.notReplaced
+            : t.failed;
     } finally {
       phrase = "";
       busy = false;
@@ -104,23 +106,22 @@
 
 {#if draft}
   {#if removing}
-    <p>Remove the locked copy for this folder from this device?</p>
+    <p>{t.removeSure}</p>
     <Button
       disabled={busy}
       onclick={() => {
         removing = false;
       }}
     >
-      Cancel
+      {t.cancel}
     </Button>
     <Button disabled={busy} variant="danger" onclick={change}>
-      Confirm removal
+      {t.removeYes}
     </Button>
   {:else}
     {#if saved && name && !keeping}
       <p>
-        This folder has a locked copy. Editing or discarding this draft leaves
-        that copy unchanged.
+        {t.other}
       </p>
       {#if snapshot !== undefined}
         <Button
@@ -128,26 +129,26 @@
             keeping = true;
           }}
         >
-          Update locked copy
+          {t.update}
         </Button>
       {/if}
     {:else if saved || keeping}
       <TextField
         type="password"
         autocomplete="off"
-        label="Draft passphrase"
+        label={t.passphrase}
         bind:value={phrase}
         disabled={busy}
         description={saved && !keeping
-          ? "Unlock the copy for this folder."
-          : "Use a long, unique passphrase. It cannot be reset. Only the current note is saved, without the map."}
+          ? t.unlockAbout
+          : t.lockAbout}
       />
       <Button disabled={busy || !phrase.trim()} onclick={change}>
         {saved
           ? keeping
-            ? "Confirm replacement"
-            : "Unlock draft"
-          : "Lock draft"}
+            ? t.replace
+            : t.unlock
+          : t.lock}
       </Button>
     {:else if name}
       <Button
@@ -155,7 +156,7 @@
           keeping = true;
         }}
       >
-        Keep on device
+        {t.keep}
       </Button>
     {/if}
     {#if keeping}
@@ -166,7 +167,7 @@
           keeping = false;
         }}
       >
-        Cancel
+        {t.cancel}
       </Button>
     {:else if saved}
       <Button
@@ -177,18 +178,18 @@
           removing = true;
         }}
       >
-        Remove locked copy
+        {t.remove}
       </Button>
     {/if}
   {/if}
 {/if}
-{#if busy}<p role="status">Working on device copy…</p>{/if}
-{#if removed}<p role="status">Locked copy removed.</p>{/if}
+{#if busy}<p role="status">{t.working}</p>{/if}
+{#if removed}<p role="status">{t.removed}</p>{/if}
 {#if !error && draft && snapshot !== undefined}
   <p role="status">
     {text === snapshot.text
-      ? "Locked copy saved on this device."
-      : "Later edits are unsaved."}
+      ? t.saved
+      : t.later}
   </p>
 {/if}
 {#if error}<p role="alert">{error}</p>{/if}

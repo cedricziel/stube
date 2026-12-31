@@ -2,15 +2,17 @@
   import { Table } from "@stube/ui";
   import type { Letter } from "./document-text.ts";
   import NoteView from "./NoteView.svelte";
+  import { paperTexts } from "./texts/paper.ts";
 
   /** The words of a document, without the look of its pages. */
   let { letter }: { letter: Letter } = $props();
+  const t = paperTexts();
 </script>
 
 <div class="letter" class:wide={letter.sheets}>
   {#if letter.without !== undefined || letter.cut}<p>
-    {letter.without}
-    {#if letter.cut}<strong>It is too long to show in full: you see its beginning.</strong>{/if}
+    {letter.without && t.without[letter.without]}
+    {#if letter.cut}<strong>{t.cut}</strong>{/if}
   </p>{/if}
   {#each letter.sheets ?? [] as sheet, at (at)}
     <div class="sheet">
@@ -18,14 +20,14 @@
         <Table label={sheet.name} columns={sheet.columns} rows={sheet.rows} />
       {:else}
         <h2>{sheet.name}</h2>
-        <p>This sheet is empty.</p>
+        <p>{t.emptySheet}</p>
       {/if}
     </div>
   {:else}
     <NoteView tree={letter.parts} />
   {/each}
   {#if letter.cut}
-    <p class="end">The document goes on here. Download the file to read the rest.</p>
+    <p class="end">{t.goesOn}</p>
   {/if}
 </div>
 

@@ -7,5 +7,5 @@ export const sayingDu = (catalogue: object) =>
   )
     .replaceAll("Deutsch (du)", "")
     .match(
-      /(?<!\p{L})(du|dich|dir|dein\p{L}*|bist|hast|kannst|willst|öffne|schließe|gib|wähle|versuche|warte|melde|sieh|erstelle|markiere|kopiere|tippe|klicke|installiere|füge|verwende|speichere|scanne|zeig|bewahre|trage|entferne|widerrufe|exportiere|nimm|lösche|lass|lehne|wechsle|bestätige)(?!\p{L})/giu,
+      /(?<!\p{L})(du|dich|dir|dein\p{L}*|bist|hast|kannst|willst|öffne|schließe|gib|wähle|versuche|warte|melde|sieh|erstelle|markiere|kopiere|tippe|klicke|installiere|füge|verwende|speichere|scanne|zeig|bewahre|trage|entferne|widerrufe|exportiere|nimm|lösche|lass|lade|lehne|wechsle|bestätige)(?!\p{L})/giu,
     );

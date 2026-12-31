@@ -10,6 +10,7 @@ import type {
 } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
 import { type FileNode, allowed, copyNode, getNode, moveNode, newKey } from "./api.ts";
+import type { FrameTexts } from "./texts/frame-en.ts";
 
 /** Object types a Files folder takes; refusing others with a hint is the shell's (design D13). */
 export const ACCEPT: readonly string[] = ["files/file", "files/folder"];
@@ -26,9 +27,14 @@ export const canReceive = (folder: FileNode): boolean =>
   folder.origin === "managed";
 
 /** Why nothing can be added to `folder`, or undefined; `may` is unset until the server has said. */
-export function cannotAdd(folder: FileNode, label: string, may?: boolean): string | undefined {
-  if (!canReceive(folder)) return `${label} is on an external disk, which is read-only here.`;
-  if (may === false) return `You don't have permission to add files to ${label}.`;
+export function cannotAdd(
+  folder: FileNode,
+  label: string,
+  texts: FrameTexts["refused"],
+  may?: boolean,
+): string | undefined {
+  if (!canReceive(folder)) return texts.external(label);
+  if (may === false) return texts.noAdding(label);
   return undefined;
 }
 
@@ -38,6 +44,7 @@ export async function refusedToAdd(
   folder: FileNode,
   label: string,
   signal: AbortSignal,
+  texts: FrameTexts["refused"],
 ): Promise<string | undefined> {
   try {
     const [fresh, may] = await Promise.all([
@@ -45,13 +52,13 @@ export async function refusedToAdd(
       allowed(api, "edit", folder.id, signal),
     ]);
     if (canReceive(fresh) && !may)
-      return `You no longer have permission to add files to ${label}.`;
-    return cannotAdd(fresh, label);
+      return texts.noAddingNow(label);
+    return cannotAdd(fresh, label, texts);
   } catch (error) {
-    if (error instanceof ProblemError && error.status === 404) return `${label} no longer exists.`;
+    if (error instanceof ProblemError && error.status === 404) return texts.gone(label);
     if (error instanceof ProblemError && error.status === 403)
-      return `You no longer have access to ${label}.`;
-    return `${label} could not be checked. Try again.`;
+      return texts.noAccess(label);
+    return texts.unchecked(label);
   }
 }
 
@@ -118,10 +125,6 @@ export async function eachInParallel<T>(
   return failures;
 }
 
-/** Why an action failed, as a person reads it: the server's problem title, else the connection. */
-const reasonOf = (error: unknown): string =>
-  error instanceof ProblemError ? error.title : "the connection failed";
-
 /** Whether the server says the item no longer exists, so trying it again cannot help. */
 export const isGone = (error: unknown): boolean =>
   error instanceof ProblemError && (error.status === 404 || error.status === 410);
@@ -129,15 +132,18 @@ export const isGone = (error: unknown): boolean =>
 /** What failed, as a sentence: the one item by name, or how many. */
 export function failureSentence(
   failures: readonly { item: ObjectRef; error: unknown }[],
-  verb: string,
+  how: "moved" | "copied",
+  texts: FrameTexts,
 ): string | undefined {
   const [first] = failures;
   if (!first) return undefined;
-  const what =
-    failures.length === 1
-      ? (first.item.title ?? "One item")
-      : `${String(failures.length)} items`;
-  return `${what} could not be ${verb}: ${reasonOf(first.error)}`;
+  const { item, error } = first;
+  return texts.failed(
+    item.title,
+    failures.length,
+    how,
+    error instanceof ProblemError ? error.title : undefined,
+  );
 }
 
 /**
@@ -178,6 +184,7 @@ export async function dropInto(
   payload: ObjectPayload,
   effect: DropEffect,
   signal: AbortSignal,
+  texts: FrameTexts,
   skip: ReadonlySet<string> = new Set(),
 ): Promise<string | undefined> {
   const items = payload.items.filter(
@@ -186,7 +193,7 @@ export async function dropInto(
   );
   const { failures } = await transfer(api, folder, items, effect, signal);
   // A closed window aborts what is left; that is not a failure to report.
-  return failureSentence(failures, effect === "copy" ? "copied" : "moved");
+  return failureSentence(failures, effect === "copy" ? "copied" : "moved", texts);
 }
 
 /**
@@ -219,6 +226,7 @@ export async function moveItems(
   items: readonly FileNode[],
   keys: MoveKeys,
   signal: AbortSignal,
+  texts: FrameTexts,
 ): Promise<{ moved: string[]; failure: string | undefined }> {
   const failures = await eachInParallel(
     items,
@@ -231,6 +239,7 @@ export async function moveItems(
     failure: failureSentence(
       failures.map(({ item, error }) => ({ item: refOf(item), error })),
       "moved",
+      texts,
     ),
   };
 }
@@ -245,13 +254,13 @@ export function refusal(
   items: readonly FileNode[],
   from: string,
   labelOf: (node: FileNode) => string,
+  texts: FrameTexts["refused"],
 ): string | undefined {
-  const name = labelOf(destination);
   if (!canReceive(destination))
-    return `${name} is on an external disk, which is read-only here.`;
-  if (destination.id === from) return "These items are already in this folder.";
+    return texts.external(labelOf(destination));
+  if (destination.id === from) return texts.already;
   const moving = new Set(items.map((item) => item.id));
   if (moving.has(destination.id) || above.some((node) => moving.has(node.id)))
-    return "A folder cannot be moved into itself.";
+    return texts.intoItself(true);
   return undefined;
 }

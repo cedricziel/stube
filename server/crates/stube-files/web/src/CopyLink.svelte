@@ -4,6 +4,7 @@
   import { onDestroy } from "svelte";
   import type { FileNode } from "./api.ts";
   import { canonicalLink } from "./link.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     ctx,
@@ -17,6 +18,7 @@
     label: string;
   } = $props();
 
+  const { link: t } = frameTexts();
   /** What the member last asked for: nothing, a copy, or a link to select by hand. */
   let result = $state<"none" | "copied" | "manual">("none");
   let alive = true;
@@ -41,23 +43,20 @@
   };
 </script>
 
-<section class="link" aria-label="Link">
-  <h3>Link</h3>
-  <p class="note">
-    Opens this {node.kind} for people who are signed in and can already see it.
-    Copying it does not share it or give anyone access.
-  </p>
-  <Button variant="secondary" onclick={() => void copy()}>Copy link</Button>
+<section class="link" aria-label={t.title}>
+  <h3>{t.title}</h3>
+  <p class="note">{t.about(node.kind === "folder")}</p>
+  <Button variant="secondary" onclick={() => void copy()}>{t.copy}</Button>
   <p class="note" role="status">
     {result === "copied"
-      ? "Link copied."
+      ? t.copied
       : result === "manual"
-        ? "The link could not be copied. Select it and copy it yourself."
+        ? t.notCopied
         : ""}
   </p>
   {#if result === "manual"}
     <TextField
-      label={`Link to ${label}`}
+      label={t.to(label)}
       value={canonicalLink(ctx.api, ctx.basePath, node)}
       readonly
       onfocus={select}
