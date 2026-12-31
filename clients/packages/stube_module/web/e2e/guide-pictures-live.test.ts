@@ -68,11 +68,19 @@ it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation
   await save(desk, "members.png");
 });
 
-it.skipIf(!file)("de/join-a-household.md: a person with a German phone joins in German", async () => {
+it.skipIf(!file)("de/invite-someone.md and de/join-a-household.md: from the invitation to Stube", async () => {
   const { origin, cookies } = JSON.parse(readFileSync(file ?? "", "utf8")) as Live;
-  const desk = await openInvitations(browser, origin, cookies);
-  await desk.getByRole("button", { name: "Create link" }).click();
-  const link = await desk.getByLabel("Invitation link").inputValue();
+  const german = { locale: "de-AT", admin: "Verwaltung", invitations: "Einladungen" };
+  const desk = await openInvitations(browser, origin, cookies, german);
+  await desk.getByText("Keine offenen Einladungen.").waitFor();
+  await save(desk, "de/invitations.png");
+  await desk.getByRole("button", { name: "Link erstellen" }).click();
+  const field = desk.getByLabel("Einladungslink");
+  const link = await field.inputValue();
+  await field.evaluate((input: HTMLInputElement) => {
+    input.value = "https://home.example.org/invite/example-only";
+  });
+  await save(desk, "de/invitation-link.png");
 
   const phone = await phoneWithPasskeys(browser, "de-AT");
   await phone.goto(link);
@@ -98,4 +106,9 @@ it.skipIf(!file)("de/join-a-household.md: a person with a German phone joins in 
   await phone.getByRole("heading", { name: /, Jonas$/ }).waitFor();
   await phone.getByRole("button", { name: "Fotos" }).waitFor();
   await save(phone, "de/apps-phone.png");
+
+  await desk.getByRole("button", { name: "Fertig" }).click();
+  await desk.getByRole("link", { name: "Mitglieder" }).or(desk.getByRole("button", { name: "Mitglieder" })).first().click();
+  await desk.getByText("Jonas").first().waitFor();
+  await save(desk, "de/members.png");
 });
