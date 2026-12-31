@@ -64,6 +64,12 @@ abstract class BackupListWords {
   /// [n] items are gone and no longer part of the backup.
   String goneNotCovered(int n);
 
+  /// The heading of the items for which the phone hands out another item's picture.
+  String mixedUpTitle(String device);
+
+  /// What that means for [n] items.
+  String mixedUpNote(int n, String device);
+
   /// The button that puts a finished check away.
   String get dismiss;
 
@@ -201,6 +207,18 @@ class EnglishBackupListWords extends BackupListWords {
   String goneNotCovered(int n) =>
       '${_gone(n)} and ${n == 1 ? 'is' : 'are'} not part of what is backed up '
       'now.';
+
+  @override
+  String mixedUpTitle(String device) => 'Wrong picture on this $device';
+
+  @override
+  String mixedUpNote(int n, String device) => n == 1
+      ? 'This $device hands out a different photo or video for 1 item in a '
+            'shared album, so it is not backed up. Keep it wherever you still '
+            'see the right one. Stube checks again with later backups.'
+      : 'This $device hands out different photos or videos for $n items in '
+            'shared albums, so they are not backed up. Keep them wherever you '
+            'still see the right ones. Stube checks again with later backups.';
 
   @override
   String get dismiss => 'Dismiss';

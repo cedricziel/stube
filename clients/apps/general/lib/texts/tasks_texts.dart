@@ -9,6 +9,9 @@ abstract class TasksTexts {
   /// What to do then.
   String get unavailableMeaning;
 
+  /// The button that asks the server again then.
+  String get tryAgain;
+
   /// While the page loads.
   String get loading;
 
@@ -298,6 +301,8 @@ class EnglishTasksTexts extends TasksTexts {
   @override
   String get unavailableMeaning =>
       'Check your household access or sign in again.';
+  @override
+  String get tryAgain => 'Try again';
   @override
   String get loading => 'Loading tasks…';
   @override

@@ -60,7 +60,7 @@ class _Server extends NativeServer {
         path != '/api/v1/household/members') {
       return super.send(request);
     }
-    expect(request.headers['authorization'], 'Bearer ${accessFor(homeId)}');
+    expectSync(request.headers['authorization'], 'Bearer ${accessFor(homeId)}');
     if (request.method == 'GET') await gate?.future;
     if (offline) throw http.ClientException('offline');
     http.StreamedResponse reply(Object data) => http.StreamedResponse(
@@ -941,6 +941,58 @@ void main() {
     expect(find.textContaining('Sam'), findsNothing);
     expect(find.text(stale), findsNothing);
     expect(find.text('Tasks unavailable'), findsOneWidget);
+  });
+
+  group('after a refusal', () {
+    Future<void> refused(WidgetTester t) async {
+      server.discovery = 403;
+      await open(t);
+      expect(find.text('Tasks unavailable'), findsOneWidget);
+    }
+
+    void isBack() {
+      expect(find.text('Milk'), findsOneWidget);
+      expect(find.text('Tasks unavailable'), findsNothing);
+    }
+
+    testWidgets('Try again shows the tasks once access is back', (t) async {
+      await refused(t);
+      await tap(t, 'Try again');
+      expect(find.text('Tasks unavailable'), findsOneWidget);
+      server.discovery = 200;
+      await tap(t, 'Try again');
+      isBack();
+    });
+
+    testWidgets('Try again without a connection offers Refresh', (t) async {
+      await refused(t);
+      server
+        ..discovery = 200
+        ..offline = true;
+      await tap(t, 'Try again');
+      expect(find.text('Tasks unavailable'), findsNothing);
+      server.offline = false;
+      await tap(t, 'Refresh');
+      isBack();
+    });
+
+    testWidgets('the tasks load when the app comes back', (t) async {
+      await refused(t);
+      server.discovery = 200;
+      resume(t);
+      await t.pumpAndSettle();
+      isBack();
+    });
+
+    testWidgets('the tasks load when the page is opened again', (t) async {
+      await refused(t);
+      await t.tap(find.text('Settings').last);
+      await t.pumpAndSettle();
+      server.discovery = 200;
+      await t.tap(find.text('Tasks').last);
+      await t.pumpAndSettle();
+      isBack();
+    });
   });
 
   testWidgets('lost change offline keeps one Retry', (t) async {

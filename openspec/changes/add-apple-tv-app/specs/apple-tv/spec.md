@@ -75,3 +75,14 @@ The TV SHALL let a viewer see the focused album cover and view loaded still phot
 #### Scenario: Browse with VoiceOver
 - **WHEN** the visual cue fades
 - **THEN** the viewer retains accessible photo position, playback state and supported actions, distinguishing the last photo from paused playback and offering Replay slideshow at the last photo
+
+### Requirement: See what this TV can open
+The TV SHALL show its server, its approved libraries and the app version on Account without requesting further access.
+
+#### Scenario: Open Account
+- **WHEN** a signed-in viewer opens Account
+- **THEN** the TV shows the server address, each library as available or not available, the app version and that anyone using the TV can open the available libraries
+
+#### Scenario: Confirm sign-out
+- **WHEN** the viewer selects Sign out
+- **THEN** the TV asks first, and only a confirmed sign-out forgets the credentials and returns to the sign-in screen

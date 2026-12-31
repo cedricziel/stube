@@ -168,6 +168,8 @@ void main() {
     List<int>? bytes,
     String name = 'IMG_1.jpg',
     DateTime? modified,
+    DateTime? taken,
+    Set<String> sharedAlbums = const {},
   }) async {
     final content = bytes ?? _data;
     final key = _key(id);
@@ -176,6 +178,8 @@ void main() {
         localId: key.localId,
         resource: 'photo',
         modifiedAt: modified ?? DateTime.utc(2026, 3, 1),
+        takenAt: taken,
+        sharedAlbums: sharedAlbums,
       ),
     ]);
     if ((await ledger.asset(key))!.status == 'pending') {
@@ -228,6 +232,42 @@ void main() {
       .requests('POST')
       .where((r) => r.path != '/api/v1/blobs/check')
       .toList();
+
+  group('the date of the file', () {
+    final taken = DateTime.utc(2025, 5, 18, 9);
+    final shared = DateTime.utc(2025, 6, 2);
+
+    Future<void> expectDate(
+      DateTime expected, {
+      required DateTime modified,
+      DateTime? takenAt,
+      Set<String> albums = const {},
+    }) async {
+      final k = await seed(
+        modified: modified,
+        taken: takenAt,
+        sharedAlbums: albums,
+      );
+      await pipeline().upload(k);
+      expect(linker.requests.single.modifiedAt, expected);
+    }
+
+    test(
+      'of_a_shared_item_is_the_day_it_was_taken',
+      () =>
+          expectDate(taken, modified: shared, takenAt: taken, albums: {'trip'}),
+    );
+
+    test(
+      'is_never_1970_where_the_day_is_known',
+      () => expectDate(taken, modified: DateTime.utc(1970), takenAt: taken),
+    );
+
+    test(
+      'of_an_own_item_is_its_last_change',
+      () => expectDate(shared, modified: shared, takenAt: taken),
+    );
+  });
 
   test('a_turn_for_an_older_generation_is_stale_and_touches_nothing', () async {
     final k = await seed();

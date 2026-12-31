@@ -164,7 +164,7 @@ On a server with named lists, choose a list at the top. The picker groups your l
 - To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. The list **Private** has no menu, as its name stays.
 - A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.
-- If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed.
+- If Hub cannot refresh, for example without a connection, the last tasks stay on screen with **Could not refresh. These tasks may be out of date.** Tap **Retry** when you are back online. If your access ends, the tasks are removed and Hub shows **Tasks unavailable**. When you have access again, tap **Try again**, or open the page or the app again.
 
 <!-- contributors -->
 

@@ -674,6 +674,7 @@ final class PhotosBackupStatus {
     this.lastRunError = false,
     this.sentCount = 0,
     this.unreadSharedCount = 0,
+    this.mixedUpCount = 0,
     this.savedCount,
     this.waitingPhotoCount,
     this.heldSince,
@@ -761,6 +762,10 @@ final class PhotosBackupStatus {
   /// among [waitingCount].
   final int unreadSharedCount;
 
+  /// Those of [unreadSharedCount] for which the phone hands out another item's file; they are not
+  /// in [waiting].
+  final int mixedUpCount;
+
   /// Items the record holds as backed up; null when that is not known.
   final int? savedCount;
 
@@ -800,6 +805,7 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    mixedUpCount: mixedUpCount,
     savedCount: savedCount,
     waitingPhotoCount: waitingPhotoCount,
     heldSince: heldSince,
@@ -839,6 +845,7 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    mixedUpCount: mixedUpCount,
     savedCount: savedCount,
     waitingPhotoCount: waitingPhotoCount,
     heldSince: heldSince,

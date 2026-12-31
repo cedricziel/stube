@@ -64,7 +64,7 @@ final class _Library implements LibraryAlbumSource, SharedAlbumSource {
   /// The shared album, newest first.
   var trip = <LibraryAsset>[];
 
-  /// What the phone hands out for a resource (`photo`, `other-route:photo`, …) of an item.
+  /// What the phone hands out for a resource of an item.
   final bytes = <(String, String), List<int>>{};
   final opened = <(String, String)>[];
 
@@ -161,8 +161,7 @@ void main() {
     library
       ..trip = [_asset('nov', _november), _asset('may', _may)]
       ..bytes[('nov', 'photo')] = _photo(_november)
-      ..bytes[('may', 'photo')] = _photo(_november)
-      ..bytes[('may', 'other-route:photo')] = _photo(_november);
+      ..bytes[('may', 'photo')] = _photo(_november);
   }
 
   // What a build without the check recorded: both items hold the bytes of the later one.
@@ -213,20 +212,6 @@ void main() {
   }
 
   group('another item’s file', () {
-    test('is_read_by_the_other_route_and_the_right_one_is_sent', () async {
-      mixedUp();
-      library.bytes[('may', 'other-route:photo')] = _photo(_may);
-
-      await run();
-
-      expect(sent, {'nov': 'nov.HEIC', 'may': 'may.HEIC'});
-      final rows = [
-        await ledger.asset(key('nov')),
-        await ledger.asset(key('may')),
-      ];
-      expect(rows[0]!.fileBlake3, isNot(rows[1]!.fileBlake3));
-    });
-
     test('is_never_backed_up_and_the_item_waits', () async {
       mixedUp();
 
@@ -235,11 +220,37 @@ void main() {
       expect(sent, {'nov': 'nov.HEIC'});
       expect(counts.waitingForShared, 1);
       expect(await ledger.unreadSharedIds('dev-1'), {'may'});
+      expect(await ledger.mixedUpSharedIds('dev-1'), {'may'});
+      expect(library.opened, hasLength(2), reason: 'a second read is no help');
       expect(folder.listSync(), hasLength(1), reason: 'the copy of nov');
 
       library.bytes[('may', 'photo')] = _photo(_may);
       await run();
       expect(sent, {'may': 'may.HEIC'});
+      expect(await ledger.unreadSharedIds('dev-1'), isEmpty);
+    });
+
+    test('is_looked_at_again_a_day_later', () async {
+      mixedUp();
+      final before = DateTime.now();
+      await run();
+
+      final wait = (await ledger.asset(key('may')))!.retryNotBefore!;
+      expect(
+        DateTime.fromMillisecondsSinceEpoch(wait).difference(before).inHours,
+        greaterThanOrEqualTo(23),
+      );
+    });
+
+    test('is_judged_by_the_date_the_phone_gives_now', () async {
+      mixedUp();
+      library.trip = [_asset('nov', _november), _asset('may', _november)];
+      await run();
+      library.trip = [_asset('nov', _november), _asset('may', _may)];
+      await run();
+
+      final may = (await ledger.asset(key('may')))!;
+      expect(may.takenAt, _may.millisecondsSinceEpoch);
     });
 
     test('of_a_video_waits_too', () async {

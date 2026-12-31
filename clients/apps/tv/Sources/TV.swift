@@ -18,8 +18,7 @@ struct StubeTV: App {
                             Library(api: api, listing: .tracks, title: "Music")
                                 .tabItem { Label("Music", systemImage: "music.note") }
                         }
-                        Button("Sign out") { Task { await connection.signOut() } }
-                            .disabled(connection.busy)
+                        Account(connection: connection)
                             .tabItem { Label("Account", systemImage: "person.circle") }
                     }
                 } else {
