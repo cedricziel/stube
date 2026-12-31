@@ -3,6 +3,7 @@
  * listed here, a second line and a picture asked of the module that owns the object. This is
  * the one place that knows module routes; other apps' results work as they are.
  */
+import { placeOf } from "../place.ts";
 import { texts } from "../texts/index.ts";
 import type { ModuleContext } from "@stube/sdk";
 import {
@@ -14,7 +15,14 @@ import type { components, paths } from "@stube/sdk/openapi";
 
 export type Hit = Pick<
   components["schemas"]["SearchItem"],
-  "id" | "type" | "title" | "icon" | "deep_link" | "snippet" | "subtitle"
+  | "id"
+  | "type"
+  | "title"
+  | "icon"
+  | "deep_link"
+  | "snippet"
+  | "subtitle"
+  | "in_own_space"
 >;
 
 export interface Detail {
@@ -152,9 +160,8 @@ export class Details {
   }
 
   of(hit: Hit): Detail {
-    return (
-      this.#found.get(hit.id) ?? (hit.subtitle ? { line: hit.subtitle } : {})
-    );
+    const line = placeOf(hit);
+    return this.#found.get(hit.id) ?? (line ? { line } : {});
   }
 
   picture(hit: Hit): string | null {

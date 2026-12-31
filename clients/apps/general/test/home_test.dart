@@ -119,11 +119,13 @@ void main() {
     String title, {
     required DateTime changed,
     String subtitle = 'Home \u203a Contracts',
+    bool ownSpace = false,
   }) => {
     'id': id,
     'type': 'files/file',
     'title': title,
     'subtitle': subtitle,
+    if (ownSpace) 'in_own_space': true,
     'icon': 'file-text',
     'updated_at': changed.toUtc().toIso8601String(),
     'deep_link': '/files/file/$id',
@@ -446,6 +448,34 @@ void main() {
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     semantics.dispose();
+  });
+
+  testWidgets('recent_files_name_the_own_space_in_german', (tester) async {
+    hostFiles();
+    server.tripHits = [
+      for (final (n, subtitle, ownSpace) in [
+        (1, 'Home', true),
+        (2, 'Home \u203a Vertr\u00e4ge', true),
+        // A shared space with that name, or the space of another member.
+        (3, 'Home', false),
+      ])
+        hit(
+          '${file.substring(0, file.length - 1)}$n',
+          'Brief $n.pdf',
+          changed: now.subtract(Duration(hours: n)),
+          subtitle: subtitle,
+          ownSpace: ownSpace,
+        ),
+    ];
+    await open(tester, language: StubeLanguage.german);
+    await waitFor(tester, find.text('Mach weiter, wo du warst'));
+    for (final line in [
+      'Ge\u00e4ndert \u00b7 vor 1 Std. \u00b7 Eigene Dateien',
+      'Ge\u00e4ndert \u00b7 vor 2 Std. \u00b7 Vertr\u00e4ge',
+      'Ge\u00e4ndert \u00b7 vor 3 Std. \u00b7 Home',
+    ]) {
+      expect(find.text(line), findsOneWidget, reason: line);
+    }
   });
 
   testWidgets('recent_files_open_their_file', (tester) async {
