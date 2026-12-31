@@ -254,6 +254,80 @@ void main() {
     }
   });
 
+  test('sends a JSON body with a POST', () {
+    final document = {
+      'paths': {
+        '/api/files/v1/nodes/stat': {
+          'post': {
+            'operationId': 'batchStatNodes',
+            'requestBody': {
+              'required': true,
+              'content': {
+                'application/json': {
+                  'schema': {r'$ref': '#/components/schemas/NodeIds'},
+                },
+              },
+            },
+            'responses': {
+              '200': {
+                'content': {
+                  'application/json': {
+                    'schema': {r'$ref': '#/components/schemas/Found'},
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      'components': {
+        'schemas': {
+          'NodeIds': {
+            'type': 'object',
+            'required': ['ids'],
+            'properties': {
+              'ids': {
+                'type': 'array',
+                'items': {'type': 'string'},
+              },
+              'page_size': {'type': 'integer'},
+            },
+          },
+          'Found': {
+            'type': 'object',
+            'required': ['kind'],
+            'properties': {
+              'kind': {r'$ref': '#/components/schemas/Kind'},
+            },
+          },
+          'Kind': {
+            'type': 'string',
+            'enum': ['home', 'shared'],
+          },
+        },
+      },
+    };
+    final files = emitSwift(document, operations: {'batchStatNodes'});
+    final calls = files['Operations.swift']!;
+    expect(
+      calls,
+      contains(
+        'func batchStatNodesRequest(body: NodeIds) throws -> URLRequest',
+      ),
+    );
+    expect(calls, contains('write("POST", body: body)'));
+    expect(
+      calls,
+      contains('func batchStatNodes(body: NodeIds) async throws -> Found {'),
+    );
+    final models = files['Models.swift']!;
+    expect(models, contains('struct NodeIds: Encodable, Sendable {'));
+    expect(models, contains('init(ids: [String], pageSize: Int? = nil) {'));
+    expect(models, contains('struct Found: Decodable, Sendable {'));
+    expect(models, contains('public let kind: String\n'));
+    expect(models, isNot(contains('struct Kind')));
+  });
+
   test('refuses what it cannot express', () {
     for (final document in [
       _document(method: 'post'),

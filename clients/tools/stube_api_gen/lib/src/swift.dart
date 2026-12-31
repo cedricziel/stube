@@ -24,12 +24,20 @@ const swiftOperations = {
   'getMusicAlbum',
   'listArtists',
   'getArtist',
+  'listSpaces',
+  'listFolderChildren',
+  'listSpaceChanges',
+  'batchStatNodes',
+  'downloadFile',
 };
+
+/// Each asks a question that is too long for an address, so it needs no key.
+const _questions = {'batchStatNodes'};
 
 /// Emits the Swift client of the [operations] in [document], by file name.
 ///
 /// An operation is a `GET` that answers JSON or bytes, or a `POST` or `PUT` that sends JSON
-/// with an `Idempotency-Key` and answers JSON.
+/// with an `Idempotency-Key` and answers JSON. A `POST` that only asks sends no key.
 Map<String, String> emitSwift(
   Map<String, Object?> document, {
   Set<String> operations = swiftOperations,
@@ -128,7 +136,8 @@ class _Swift {
         operation,
         'parameters',
       ).any((raw) => (raw! as Map)['name'] == 'Idempotency-Key');
-      if (body.isEmpty || !keyed) {
+      final asks = _questions.contains(id);
+      if (body.isEmpty || !(keyed || asks)) {
         throw UnsupportedSchema(
           pointer,
           'a change sends JSON with an Idempotency-Key',
@@ -139,8 +148,8 @@ class _Swift {
         '$pointer/requestBody',
         into: _sent,
       );
-      taken.addAll(['body: $type', 'key: String']);
-      given.addAll(['body: body', 'key: key']);
+      taken.addAll(['body: $type', if (!asks) 'key: String']);
+      given.addAll(['body: body', if (!asks) 'key: key']);
     }
     final segments = [
       for (final part in path.split('/').skip(1))
@@ -160,7 +169,7 @@ class _Swift {
       throw UnsupportedSchema(pointer, 'a change answers JSON');
     }
     final change = writes
-        ? '\n            .write("${method.toUpperCase()}", body: body, key: key)'
+        ? '\n            .write("${method.toUpperCase()}", body: body${_questions.contains(id) ? '' : ', key: key'})'
         : '';
     final out = StringBuffer()
       ..write(json.isEmpty ? doc : _doc('The request `$id` sends.', '    '))
@@ -274,7 +283,8 @@ class _Swift {
     }
     final ref = schema[r'$ref'];
     if (ref is String) {
-      document.resolve(ref);
+      final target = document.resolve(ref);
+      if (target['enum'] != null) return _type(target, pointer);
       final name = ApiDocument.refName(ref);
       into?.add(name);
       return _pascal(name);
