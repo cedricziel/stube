@@ -20,8 +20,9 @@ standards:
     status: Implemented
     test: server/crates/stube/tests/photos_sidecar_writers.rs
   - name: CalDAV VTODO (RFC 5545)
-    scope: Task lists
-    status: Planned
+    scope: Read, create and complete tasks in existing lists
+    status: Implemented
+    test: server/crates/stube/tests/task_phone.rs
   - name: iCalendar subscriptions
     scope: Refresh a remote ICS feed
     status: Planned
