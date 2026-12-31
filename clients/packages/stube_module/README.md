@@ -68,6 +68,16 @@ mount is still current, shows the dialog and deletes the directory after every
 outcome. Cancel answers `saved: false`. `ModuleWebViewHost(saveObject:)` takes
 `saver.save`; without it the page's call answers `unavailable`.
 
+Web contract 1.6.0 adds the separate optional `ctx.objects.saveText` for a
+page-made `text/csv` table: the page passes a name, type and `text` callback;
+`host.js` checks the tap, awaits the callback and bounds the UTF-8 and encoded
+message, and Dart validates and encodes once before `ObjectSaver.saveTextBytes`
+writes the bytes to a sanitized `.csv` in scratch under the shared save lock.
+The rules live in the `client-architecture` and `mobile-apps` specs.
+`ModuleWebViewHost.saveText` is set only with the Hub capability. Dart's
+`ObjectAccess` deliberately has no `saveText`: it is a web page's call through
+the bridge.
+
 Not covered by tests, so check by hand on a device before a release: on Android the
 create-document sheet offers the file's name and writes to a chosen provider (Drive,
 Downloads); on iOS the document picker's export sheet saves to Files; a file larger

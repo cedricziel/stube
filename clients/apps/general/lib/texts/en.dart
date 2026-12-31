@@ -459,6 +459,10 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get noMatches => 'No matches';
   @override
+  String get privatePlace => 'Private';
+  @override
+  String get untitled => 'Untitled';
+  @override
   String get note => 'Note';
   @override
   String get taskList => 'List';

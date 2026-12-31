@@ -123,13 +123,19 @@ Search SHALL find a file by its supplier, date and amount, beside its name and t
 
 ### Requirement: All paperwork in one place
 
-Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and in a browser SHALL let them download the list as a table, whose amounts are numbers in a spreadsheet of the page's language. In Hub it SHALL say where the table can be downloaded.
+Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and in a browser or in Hub on iPhone and Android SHALL let them save the list as a CSV table, whose amounts are numbers in a spreadsheet of the page's language. In Hub on a Mac, or on an older Hub, it SHALL say where the table can be downloaded.
 
 #### Scenario: Bills of a year
 
 - **WHEN** a member opens **Paperwork** and picks 2026
 - **THEN** they see supplier, date and amount of the paperwork of 2026 that they can view, from every folder
 - **AND** `core_search` with the same facets returns the same files
+
+#### Scenario: Save the table in Hub
+
+- **WHEN** a member on an iPhone or Android opens **Paperwork** in Hub and selects **Download list**
+- **THEN** the system save dialog offers the same table as a browser would download, named `Paperwork.csv` or `Paperwork <year>.csv`
+- **AND** cancelling it leaves no file and says nothing, and a failure or a table over 1 MiB says so instead of stopping silently
 
 #### Scenario: Add up the amounts in a German spreadsheet
 

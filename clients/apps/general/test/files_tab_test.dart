@@ -1818,7 +1818,61 @@ void main() {
     done: () => page().scripts.any((s) => s.contains('__stubeBridgeReply(40,')),
   );
 
+  void saveTable(
+    HostController from, {
+    String name = 'Paperwork.csv',
+    String type = 'text/csv',
+    String text = '\uFEFF"Name"\r\n',
+    int callId = 40,
+  }) => from.post(
+    bridgeChannelName,
+    jsonEncode({
+      'id': callId,
+      'method': 'objects.saveText',
+      'args': {'name': name, 'type': type, 'text': text},
+    }),
+  );
+
   void expectNoScratchLeft() => expect(cache.listSync(), isEmpty);
+
+  testWidgets(
+    'hub_saves_the_paperwork_table',
+    (tester) async {
+      const table = '\uFEFF"Name";"Absender"\r\n"Strom.pdf";"Südwerke"\r\n';
+      await open(tester, saveDialog: saveSheet());
+      await mountFiles(tester);
+
+      expect(page().html.last, contains('"saveText":true'));
+      saveTable(page(), text: table);
+      await saveAnswered(tester);
+
+      expect(replyTo(page(), 40), contains('"result":{"saved":true}'));
+      expect(saved, hasLength(1));
+      expect(saved.single.name, 'Paperwork.csv');
+      expect(saved.single.body, latin1.decode(utf8.encode(table)));
+      expect(server.contentReads, isEmpty);
+      expect(server.resolves, isEmpty);
+      expect(page().scripts.join().contains('Südwerke'), isFalse);
+      expectNoScratchLeft();
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets('hub_on_a_mac_does_not_offer_it', (tester) async {
+    await open(tester, saveDialog: saveSheet());
+    await mountFiles(tester);
+
+    expect(page().html.last, isNot(contains('"saveText":true')));
+    saveTable(page());
+    await saveAnswered(tester);
+
+    expect(replyTo(page(), 40), contains('"unavailable"'));
+    expect(saved, isEmpty);
+    expectNoScratchLeft();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
   testWidgets('files_saves_the_file_through_the_platform_dialog', (
     tester,
@@ -2012,6 +2066,7 @@ void main() {
     await saveAnswered(tester);
 
     expect(page().html.last, isNot(contains('"folderArchives":true')));
+    expect(page().html.last, isNot(contains('"saveText":true')));
     expect(replyTo(page(), 40), contains('"unavailable"'));
     expect(server.contentReads, isEmpty);
   });

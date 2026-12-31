@@ -25,14 +25,14 @@ struct Known {
 
 /// Stores `faces` instead of those that were found in `asset` before. A face in the place of an
 /// older one takes over its row, and with it the person and who it is not. A face that somebody
-/// removed for good stays away.
+/// removed for good stays away. Returns the people who lost a face.
 pub(super) async fn store(
     tx: &mut HouseholdTx,
     model: &CatalogEntry,
     asset: Uuid,
     revision: i64,
     faces: &[Face],
-) -> Result<(), sqlx::Error> {
+) -> Result<Vec<Uuid>, sqlx::Error> {
     let model = model.key.to_string();
     let (mut known, old, same_picture) = known_in(tx, &model, asset, revision).await?;
     let turn = if same_picture {
@@ -70,20 +70,32 @@ pub(super) async fn store(
         ids[face] = Some(old[place].id);
     }
     let kept: Vec<Uuid> = ids.iter().flatten().copied().collect();
-    sqlx::query(
+    let lost: Vec<Option<Uuid>> = sqlx::query_scalar(
         "DELETE FROM m_photos.ml_faces \
-         WHERE household_id = $1 AND asset_id = $2 AND id <> ALL($3)",
+         WHERE household_id = $1 AND asset_id = $2 AND id <> ALL($3) RETURNING person_id",
     )
     .bind(tx.household())
     .bind(asset)
     .bind(kept)
-    .execute(tx.conn())
+    .fetch_all(tx.conn())
     .await?;
     for (face, id) in faces.into_iter().zip(ids) {
         let id = id.unwrap_or_else(Uuid::now_v7);
         write(tx, &model, asset, revision, id, face).await?;
     }
-    Ok(())
+    Ok(lost.into_iter().flatten().collect())
+}
+
+/// The people whose faces are in `asset`.
+pub(super) async fn people_in(tx: &mut HouseholdTx, asset: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT person_id FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND asset_id = $2 AND person_id IS NOT NULL",
+    )
+    .bind(tx.household())
+    .bind(asset)
+    .fetch_all(tx.conn())
+    .await
 }
 
 /// The faces found in `asset` before, then the places of removed ones, how many of them are
@@ -143,7 +155,7 @@ async fn write(
            asset_revision = excluded.asset_revision, model_key = excluded.model_key, \
            box = excluded.box, landmarks = excluded.landmarks, score = excluded.score, \
            quality = excluded.quality, embedding = excluded.embedding, settled = false, \
-           updated_at = now()",
+           seed_tried = false, updated_at = now()",
     )
     .bind(tx.household())
     .bind(id)

@@ -404,6 +404,10 @@ final class WebModuleMount extends ChangeNotifier {
             dialog: dialog,
             isCurrent: current,
           );
+    final canSaveText =
+        saver != null &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android);
     final host = ModuleWebViewHost(
       moduleId: moduleId,
       expectedAccountId: session.record.accountId,
@@ -450,6 +454,7 @@ final class WebModuleMount extends ChangeNotifier {
       },
       resolveObjects: resolve,
       saveObject: saver?.save,
+      saveText: canSaveText ? saver.saveTextBytes : null,
       folderArchives: saver?.openArchive != null,
       progress: openProgress?.call(moduleId, household),
       uploads: _pendingUploads,

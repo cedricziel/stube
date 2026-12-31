@@ -610,6 +610,12 @@ abstract class HubTexts {
   /// Nothing matches the search.
   String get noMatches;
 
+  /// Where a person keeps what only they see: their own calendar or address book.
+  String get privatePlace;
+
+  /// The title of an event without one.
+  String get untitled;
+
   /// A file that opens as a note.
   String get note;
 

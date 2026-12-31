@@ -8,19 +8,26 @@ Lets clients upload blobs of any size over unreliable mobile networks and resume
 
 ### Requirement: Upload creation
 
-`POST /api/v1/uploads` with `Upload-Complete: ?0` and scope `core:write` SHALL create an upload owned by the caller's account in the caller's household, and SHALL respond 201 with `Location: /api/v1/uploads/{upload_id}`, `Upload-Complete: ?0`, `Upload-Offset` and `Upload-Limit`.
+`POST /api/v1/uploads` with `Upload-Complete: ?0` and scope `core:upload` SHALL create an upload owned by the caller's account in the caller's household, and SHALL respond 201 with `Location: /api/v1/uploads/{upload_id}`, `Upload-Complete: ?0`, `Upload-Offset` and `Upload-Limit`.
 
 #### Scenario: Create an empty upload
 
 - **WHEN** a member sends `POST /api/v1/uploads` with `Upload-Complete: ?0`, `Upload-Length: 52428800` and an empty body
 - **THEN** the response is 201 with a `Location` for a new upload, `Upload-Offset: 0` and `Upload-Limit` including `max-age`
 
-#### Scenario: Create without the write scope
+#### Scenario: Create without the upload scope
 
-- **WHEN** a token without scope `core:write` sends the same request
+- **WHEN** a token without scope `core:upload` sends the same request
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`, and no upload exists
 
+#### Scenario: Token that may only upload
+
+- **WHEN** a token with `core:upload` and without `core:write` creates, appends to, cancels or checks an upload
+- **THEN** it works as with `core:write`, which includes `core:upload`
+- **AND** changing the household, a share, a token or a sign-in with that token answers 403 with problem type `urn:stube:problem:forbidden`
+
 #### Scenario: Token without a household
+
 - **WHEN** an instance-admin token that is bound to no household sends `POST /api/v1/uploads`
 - **THEN** the response is 403 with problem type `urn:stube:problem:household-required`
 

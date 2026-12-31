@@ -383,6 +383,8 @@ async fn userinfo_requires_a_valid_token() {
         .unwrap()
         .to_bytes();
     let info: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    // Only a device is told; an app never asked the person for it.
+    assert!(info.get("household_name").is_none(), "{info}");
     assert_eq!(info["sub"], s.account.to_string());
     assert_eq!(info["preferred_username"], "alice");
 }

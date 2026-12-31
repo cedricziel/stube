@@ -7,16 +7,41 @@ import Foundation
 #endif
 
 extension StubeClient {
+    /// The request `addShoppingItem` sends.
+    public func addShoppingItemRequest(body: AddShoppingItem, key: String) throws -> URLRequest {
+        try request(
+            ["api", "tasks", "v1", "shopping"],
+            query: [])
+            .write("POST", body: body, key: key)
+    }
+
+    public func addShoppingItem(body: AddShoppingItem, key: String) async throws -> ShoppingItem {
+        try await send(addShoppingItemRequest(body: body, key: key))
+    }
+
     /// The request `batchStatNodes` sends.
     public func batchStatNodesRequest(body: FilesNodeIds) throws -> URLRequest {
         try request(
             ["api", "files", "v1", "nodes", "stat"],
-            query: [], posting: body)
+            query: [])
+            .write("POST", body: body)
     }
 
     /// Up to 100 files and folders by ID. A PDF without a text layer carries `scan_text`, and a file with supplier, date or amount `paperwork`, as in a folder listing. An ID the caller may not view is in `not_found`, like one that does not exist.
     public func batchStatNodes(body: FilesNodeIds) async throws -> FilesNodesFound {
-        try await read(batchStatNodesRequest(body: body))
+        try await send(batchStatNodesRequest(body: body))
+    }
+
+    /// The request `completeChore` sends.
+    public func completeChoreRequest(id: String, body: CompleteChore, key: String) throws -> URLRequest {
+        try request(
+            ["api", "tasks", "v1", "chores", id, "complete"],
+            query: [])
+            .write("POST", body: body, key: key)
+    }
+
+    public func completeChore(id: String, body: CompleteChore, key: String) async throws -> WeeklyChore {
+        try await send(completeChoreRequest(id: id, body: body, key: key))
     }
 
     /// The content of a file, with its own media type. A file of a mount is not served.
@@ -34,7 +59,7 @@ extension StubeClient {
     }
 
     public func getArtist(id: String) async throws -> ArtistDetail {
-        try await read(getArtistRequest(id: id))
+        try await send(getArtistRequest(id: id))
     }
 
     public func getAssetOriginalRequest(id: String, includeHidden: Bool? = nil) throws -> URLRequest {
@@ -57,7 +82,7 @@ extension StubeClient {
     }
 
     public func getMusicAlbum(id: String) async throws -> AlbumDetail {
-        try await read(getMusicAlbumRequest(id: id))
+        try await send(getMusicAlbumRequest(id: id))
     }
 
     /// A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged.
@@ -75,7 +100,7 @@ extension StubeClient {
     }
 
     public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketContents {
-        try await read(getTimelineBucketRequest(key: key, view: view, kind: kind))
+        try await send(getTimelineBucketRequest(key: key, view: view, kind: kind))
     }
 
     /// The request `getTrackLyrics` sends.
@@ -86,7 +111,7 @@ extension StubeClient {
     }
 
     public func getTrackLyrics(id: String) async throws -> LyricsResponse {
-        try await read(getTrackLyricsRequest(id: id))
+        try await send(getTrackLyricsRequest(id: id))
     }
 
     /// The request `listAlbumAssets` sends.
@@ -98,7 +123,7 @@ extension StubeClient {
 
     /// Lists an album's photos in the album's `sort`. In the caller's own album these are the photos they hold that are not in the trash and that they have not hidden; in one shared with them, the photos they may see. A clip that belongs to a listed still is not an entry of its own. In a shared album an item somebody else added since the caller's last look has `new`, and the first page's `totals` counts them.
     public func listAlbumAssets(id: String, cursor: String? = nil, limit: Int? = nil, newSince: String? = nil) async throws -> PhotosAlbumAssetPage {
-        try await read(listAlbumAssetsRequest(id: id, cursor: cursor, limit: limit, newSince: newSince))
+        try await send(listAlbumAssetsRequest(id: id, cursor: cursor, limit: limit, newSince: newSince))
     }
 
     /// The request `listAlbums` sends.
@@ -110,7 +135,7 @@ extension StubeClient {
 
     /// Lists albums, newest change first. `filter` is `owned` (the default, the caller's own), `shared` (albums others share with the caller) or `all`. In the caller's own album `count` is the photos the caller holds that are not in the trash; in a shared one it is the photos the caller may see. `cover` is the chosen cover while it is one of those, otherwise the newest of them. A guest gets an empty page.
     public func listAlbums(filter: String? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> PhotosAlbumPage {
-        try await read(listAlbumsRequest(filter: filter, cursor: cursor, limit: limit))
+        try await send(listAlbumsRequest(filter: filter, cursor: cursor, limit: limit))
     }
 
     /// The request `listArtists` sends.
@@ -121,7 +146,30 @@ extension StubeClient {
     }
 
     public func listArtists(cursor: String? = nil, limit: Int? = nil) async throws -> ArtistPage {
-        try await read(listArtistsRequest(cursor: cursor, limit: limit))
+        try await send(listArtistsRequest(cursor: cursor, limit: limit))
+    }
+
+    /// The request `listCalendarOccurrences` sends.
+    public func listCalendarOccurrencesRequest(from: String, to: String, timeZone: String, calendar: String? = nil, shown: Bool? = nil, cursor: String? = nil, limit: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "calendar", "v1", "occurrences"],
+            query: [("from", from), ("to", to), ("time_zone", timeZone), ("calendar", calendar), ("shown", shown.map { String($0) }), ("cursor", cursor), ("limit", limit.map { String($0) })])
+    }
+
+    /// Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well. A cancelled day has cancelled true
+    public func listCalendarOccurrences(from: String, to: String, timeZone: String, calendar: String? = nil, shown: Bool? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> CalendarOccurrences {
+        try await send(listCalendarOccurrencesRequest(from: from, to: to, timeZone: timeZone, calendar: calendar, shown: shown, cursor: cursor, limit: limit))
+    }
+
+    /// The request `listChores` sends.
+    public func listChoresRequest(listId: String? = nil, cursor: String? = nil, limit: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "tasks", "v1", "chores"],
+            query: [("list_id", listId), ("cursor", cursor), ("limit", limit.map { String($0) })])
+    }
+
+    public func listChores(listId: String? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> ChorePage {
+        try await send(listChoresRequest(listId: listId, cursor: cursor, limit: limit))
     }
 
     /// The request `listFolderChildren` sends.
@@ -133,7 +181,7 @@ extension StubeClient {
 
     /// The live children of a folder. A folder among them carries `child_count`: `shown` counts its entries whose name does not start with a dot, `hidden` those whose name does, both without the trash. Each stops at 1000, which means 1000 or more; `hidden` is left out when `shown` is 1000. Add them for a total that includes hidden entries, and read a sum of 1000 or more the same way. An empty folder of an external mount has no `child_count`. A PDF without a text layer carries `scan_text`, which says whether its printed words were read: `waiting`, `read`, `partial`, `no-words`, `failed` or `off`. `name` finds only the child with that name, whatever its case.
     public func listFolderChildren(id: String, cursor: String? = nil, limit: Int? = nil, sort: String? = nil, order: String? = nil, name: String? = nil) async throws -> FilesChildren {
-        try await read(listFolderChildrenRequest(id: id, cursor: cursor, limit: limit, sort: sort, order: order, name: name))
+        try await send(listFolderChildrenRequest(id: id, cursor: cursor, limit: limit, sort: sort, order: order, name: name))
     }
 
     /// The request `listMusicAlbums` sends.
@@ -144,7 +192,18 @@ extension StubeClient {
     }
 
     public func listMusicAlbums(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) async throws -> AlbumPage {
-        try await read(listMusicAlbumsRequest(cursor: cursor, limit: limit, sort: sort))
+        try await send(listMusicAlbumsRequest(cursor: cursor, limit: limit, sort: sort))
+    }
+
+    /// The request `listShopping` sends.
+    public func listShoppingRequest(listId: String? = nil, cursor: String? = nil, limit: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "tasks", "v1", "shopping"],
+            query: [("list_id", listId), ("cursor", cursor), ("limit", limit.map { String($0) })])
+    }
+
+    public func listShopping(listId: String? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> ShoppingPage {
+        try await send(listShoppingRequest(listId: listId, cursor: cursor, limit: limit))
     }
 
     /// The request `listSpaceChanges` sends.
@@ -156,7 +215,7 @@ extension StubeClient {
 
     /// What changed in a space since a `state` that a listing or an earlier answer gave.
     public func listSpaceChanges(id: String, since: String, maxChanges: Int? = nil) async throws -> FilesChanges {
-        try await read(listSpaceChangesRequest(id: id, since: since, maxChanges: maxChanges))
+        try await send(listSpaceChangesRequest(id: id, since: since, maxChanges: maxChanges))
     }
 
     /// The request `listSpaces` sends.
@@ -168,7 +227,18 @@ extension StubeClient {
 
     /// The caller's Home, made on first use, the shared spaces the caller may view, and the homes of former members that were handed over.
     public func listSpaces() async throws -> FilesSpaces {
-        try await read(listSpacesRequest())
+        try await send(listSpacesRequest())
+    }
+
+    /// The request `listTaskLists` sends.
+    public func listTaskListsRequest(cursor: String? = nil, limit: Int? = nil, deleted: Bool? = nil) throws -> URLRequest {
+        try request(
+            ["api", "tasks", "v1", "lists"],
+            query: [("cursor", cursor), ("limit", limit.map { String($0) }), ("deleted", deleted.map { String($0) })])
+    }
+
+    public func listTaskLists(cursor: String? = nil, limit: Int? = nil, deleted: Bool? = nil) async throws -> TaskListPage {
+        try await send(listTaskListsRequest(cursor: cursor, limit: limit, deleted: deleted))
     }
 
     /// The request `listTimelineBuckets` sends.
@@ -179,7 +249,7 @@ extension StubeClient {
     }
 
     public func listTimelineBuckets(view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketList {
-        try await read(listTimelineBucketsRequest(view: view, kind: kind))
+        try await send(listTimelineBucketsRequest(view: view, kind: kind))
     }
 
     /// The request `listTracks` sends.
@@ -190,7 +260,19 @@ extension StubeClient {
     }
 
     public func listTracks(cursor: String? = nil, limit: Int? = nil, q: String? = nil, file: String? = nil, sort: String? = nil) async throws -> TrackPage {
-        try await read(listTracksRequest(cursor: cursor, limit: limit, q: q, file: file, sort: sort))
+        try await send(listTracksRequest(cursor: cursor, limit: limit, q: q, file: file, sort: sort))
+    }
+
+    /// The request `setShoppingChecked` sends.
+    public func setShoppingCheckedRequest(id: String, body: SetShoppingChecked, key: String) throws -> URLRequest {
+        try request(
+            ["api", "tasks", "v1", "shopping", id, "checked"],
+            query: [])
+            .write("PUT", body: body, key: key)
+    }
+
+    public func setShoppingChecked(id: String, body: SetShoppingChecked, key: String) async throws -> ShoppingItem {
+        try await send(setShoppingCheckedRequest(id: id, body: body, key: key))
     }
 
     /// The track's original bytes, with a strong ETag. Honours one byte `Range`, `If-Range` and `If-None-Match`.

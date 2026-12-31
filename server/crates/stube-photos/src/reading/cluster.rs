@@ -1,5 +1,6 @@
 //! `photos.faces-cluster`: gives faces that have no person yet to the person whose faces they
-//! are like (photo-intelligence design D13). It needs the face model's limits, not the worker.
+//! are like, and then makes new people of the others (`seed`; photo-intelligence design D13).
+//! It needs the face model's limits, not the worker.
 //!
 //! A face is not `settled` when it is new or got its person since it was last looked at. One
 //! without a person is compared with the faces that have one. One with a person makes the faces
@@ -11,28 +12,25 @@ use std::time::Duration;
 
 use stube_ml_proto::catalog::{CatalogEntry, FaceThresholds};
 use stube_sdk::db::sqlx;
-use stube_sdk::events::{EventType, NewEvent};
 use stube_sdk::jobs::{EnqueueRequest, JobCtx, JobHandler, JobOutcome};
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx};
+use stube_sdk::{BoxFuture, Contributions, ModuleCtx};
 use time::OffsetDateTime;
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::batch::is_wanted;
 use super::work::Work;
-use super::{CLUSTER, QUEUE, Reading, database, enqueue};
+use super::{CLUSTER, QUEUE, Reading, database, enqueue, people, seed};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 
-pub(super) const PERSON_UPDATED: &str = "dev.stube.photos.person.updated";
-
 /// How many faces are looked at in one pass over the faces of the household.
-const FACES: i64 = 500;
+pub(super) const FACES: i64 = 500;
 /// How many faces one transaction lets be compared again.
 const WOKEN: usize = 500;
 /// How many of the household's faces are in memory at a time.
-const PAGE: i64 = 1000;
+pub(super) const PAGE: i64 = 1000;
 /// How many of the nearest faces decide.
 const NEIGHBOURS: usize = 10;
 /// A person with fewer faces than this gets a face that is like only one of them.
@@ -54,8 +52,7 @@ impl JobHandler for Handler {
     }
 }
 
-/// Declares the job, and the event about a person. Clients do not get it: they could learn of
-/// people in photos that they may not see.
+/// Declares the job and the events about people.
 pub(super) fn contribute(contributions: &mut Contributions, reading: &Reading) {
     contributions.add(
         stube_sdk::jobs::JobKind::new(CLUSTER, Arc::new(Handler(reading.clone())))
@@ -64,7 +61,7 @@ pub(super) fn contribute(contributions: &mut Contributions, reading: &Reading) {
             .lease(Duration::from_secs(300))
             .max_attempts(10),
     );
-    contributions.add(EventType::new(PERSON_UPDATED));
+    people::contribute(contributions);
 }
 
 /// Queues the job when a face of the model waits for it. One that already waits is enough.
@@ -75,7 +72,9 @@ pub(super) async fn start_if_due(
 ) -> Result<(), JobOutcome> {
     let due: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT FROM m_photos.ml_faces \
-           WHERE household_id = $1 AND model_key = $2 AND NOT settled)",
+             WHERE household_id = $1 AND model_key = $2 AND NOT settled) \
+           OR EXISTS (SELECT FROM m_photos.ml_faces \
+             WHERE household_id = $1 AND model_key = $2 AND person_id IS NULL AND NOT seed_tried)",
     )
     .bind(tx.household())
     .bind(model.key.to_string())
@@ -110,7 +109,11 @@ async fn group(reading: &Reading, job: &JobCtx) -> Result<(), JobOutcome> {
         let model = model.key.to_string();
         let waiting = next(ctx, &scope, &model).await?;
         if waiting.is_empty() {
-            return Ok(());
+            // New people only from the faces that belong to nobody known.
+            if !seed::seed(ctx, job, &model, limits, seed::MOST).await? {
+                return Ok(());
+            }
+            continue;
         }
         let waiting = Arc::new(waiting);
         let found = compare(ctx, &scope, &model, limits, &waiting, PAGE).await?;
@@ -280,7 +283,7 @@ impl Found {
 }
 
 /// The cosine of two vectors of length 1. In lanes, which the compiler computes together.
-fn likeness(a: &[f32], b: &[f32]) -> f32 {
+pub(super) fn likeness(a: &[f32], b: &[f32]) -> f32 {
     let (a, a_rest) = a.as_chunks::<8>();
     let (b, b_rest) = b.as_chunks::<8>();
     let mut sums = [0.0_f32; 8];
@@ -318,15 +321,8 @@ pub(super) async fn write(
         return Ok(false);
     };
     for (person, revision, hidden) in changed {
-        let subject = GlobalId::from_parts(crate::MODULE_ID, "person", person)
-            .map_err(|_| permanent("person-id"))?;
-        let data = serde_json::json!({"revision": revision, "hidden": hidden});
-        ctx.events()
-            .map_err(|_| retry("events-unavailable"))?
-            .publish(
-                &mut tx,
-                NewEvent::new(PERSON_UPDATED, subject, data.to_string()),
-            )
+        let data = people::state(revision, hidden);
+        people::publish(ctx, &mut tx, people::UPDATED, person, &data)
             .await
             .map_err(|_| retry("event-publish"))?;
     }
@@ -369,13 +365,7 @@ async fn store(
     found: &Found,
     all_woken: bool,
 ) -> Result<Option<Vec<(Uuid, i64, bool)>>, sqlx::Error> {
-    let on: Option<bool> = sqlx::query_scalar(
-        "SELECT is_on FROM m_photos.ml_face_household_state WHERE household_id = $1 FOR SHARE",
-    )
-    .bind(tx.household())
-    .fetch_optional(tx.conn())
-    .await?;
-    if on != Some(true) {
+    if !is_on(tx).await? {
         return Ok(None);
     }
     let faces: Vec<(Uuid, Uuid)> = waiting
@@ -406,17 +396,7 @@ async fn store(
     .await?;
     // These have a person now, so the faces near them are next.
     let (faces, persons): (Vec<Uuid>, Vec<Uuid>) = assigned.kept.into_iter().unzip();
-    sqlx::query(
-        "UPDATE m_photos.ml_faces f \
-         SET person_id = a.person, assignment = 'auto', settled = false, updated_at = now() \
-         FROM unnest($2::uuid[], $3::uuid[]) AS a (face, person) \
-         WHERE f.household_id = $1 AND f.id = a.face",
-    )
-    .bind(tx.household())
-    .bind(faces)
-    .bind(persons)
-    .execute(tx.conn())
-    .await?;
+    give(tx, &faces, &persons).await?;
     sqlx::query_as(
         "SELECT id, revision, hidden FROM m_photos.ml_persons \
          WHERE household_id = $1 AND id = ANY($2) ORDER BY id",
@@ -428,17 +408,48 @@ async fn store(
     .map(Some)
 }
 
+/// Whether the household still wants its faces grouped. The lock lets a switch-off wait.
+pub(super) async fn is_on(tx: &mut HouseholdTx) -> Result<bool, sqlx::Error> {
+    let on: Option<bool> = sqlx::query_scalar(
+        "SELECT is_on FROM m_photos.ml_face_household_state WHERE household_id = $1 FOR SHARE",
+    )
+    .bind(tx.household())
+    .fetch_optional(tx.conn())
+    .await?;
+    Ok(on == Some(true))
+}
+
+/// Gives each of `faces` the person at the same place in `people`.
+pub(super) async fn give(
+    tx: &mut HouseholdTx,
+    faces: &[Uuid],
+    people: &[Uuid],
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE m_photos.ml_faces f \
+         SET person_id = a.person, assignment = 'auto', settled = false, updated_at = now() \
+         FROM unnest($2::uuid[], $3::uuid[]) AS a (face, person) \
+         WHERE f.household_id = $1 AND f.id = a.face",
+    )
+    .bind(tx.household())
+    .bind(faces)
+    .bind(people)
+    .execute(tx.conn())
+    .await?;
+    Ok(())
+}
+
 /// Locks the photos of `faces`, which come second in each pair, and then the faces, in the order that
 /// everything else keeps to (D11). Returns the faces and when each last changed. The faces of a
 /// photo that is being deleted are left out.
-async fn lock(
+pub(super) async fn lock(
     tx: &mut HouseholdTx,
     faces: &[(Uuid, Uuid)],
 ) -> Result<HashMap<Uuid, OffsetDateTime>, sqlx::Error> {
     let (faces, photos): (Vec<Uuid>, Vec<Uuid>) = faces.iter().copied().unzip();
     let photos: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM m_photos.assets \
-         WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR KEY SHARE SKIP LOCKED",
+         WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE SKIP LOCKED",
     )
     .bind(tx.household())
     .bind(photos)

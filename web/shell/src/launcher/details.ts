@@ -3,7 +3,7 @@
  * listed here, a second line and a picture asked of the module that owns the object. This is
  * the one place that knows module routes; other apps' results work as they are.
  */
-import { placeOf } from "../place.ts";
+import { resultLine } from "./line.ts";
 import { texts } from "../texts/index.ts";
 import type { ModuleContext } from "@stube/sdk";
 import {
@@ -23,6 +23,7 @@ export type Hit = Pick<
   | "snippet"
   | "subtitle"
   | "in_own_space"
+  | "line"
 >;
 
 export interface Detail {
@@ -160,7 +161,7 @@ export class Details {
   }
 
   of(hit: Hit): Detail {
-    const line = placeOf(hit);
+    const line = resultLine(hit, this.#locale);
     return this.#found.get(hit.id) ?? (line ? { line } : {});
   }
 
