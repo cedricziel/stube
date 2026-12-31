@@ -34,6 +34,11 @@ public struct PlaceItem: Sendable, Equatable {
         return "\(String(hash, radix: 16))-\(canEdit)"
     }
 
+    /// The version in a `metadataVersion`. A space has none, and gives a wrong one or nil.
+    static func version(from metadataVersion: String) -> Int64? {
+        metadataVersion.split(separator: "-").first.flatMap { Int64($0) }
+    }
+
     init(_ space: FilesSpace, homeName: String) {
         id = space.root
         parent = nil

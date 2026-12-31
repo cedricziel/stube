@@ -18,9 +18,15 @@
             let ending = (item.name as NSString).pathExtension
             return UTType(filenameExtension: ending) ?? item.mediaType.flatMap { UTType(mimeType: $0) } ?? .data
         }
-        /// Reading only, until the extension can save.
         var capabilities: NSFileProviderItemCapabilities {
-            item.kind == .folder ? [.allowsReading, .allowsContentEnumerating] : .allowsReading
+            var allowed: NSFileProviderItemCapabilities = .allowsReading
+            if item.kind == .folder { allowed.insert(.allowsContentEnumerating) }
+            if item.canEdit {
+                // On a folder it allows adding to it.
+                allowed.insert(.allowsWriting)
+                if !item.isSpace { allowed.formUnion([.allowsRenaming, .allowsReparenting, .allowsDeleting]) }
+            }
+            return allowed
         }
         var itemVersion: NSFileProviderItemVersion {
             NSFileProviderItemVersion(

@@ -47,6 +47,18 @@ extension FakeServer {
             guard let blob = fields["blob"] as? String, has(blob) else { return refusal(404, "not-found") }
             nodes[index].blob = blob
             nodes[index].content += 1
+        case ("PATCH", _):
+            guard wanted == "\"\(nodes[index].version)\"" else { return refusal(412, "precondition-failed") }
+            let name = fields["name"] as? String ?? nodes[index].name
+            let parent = fields["parent"] as? String ?? nodes[index].parent
+            if let other = nodes.first(where: { $0.parent == parent && $0.name == name && $0.id != nodes[index].id }) {
+                return taken(by: other)
+            }
+            nodes[index].name = name
+            nodes[index].parent = parent
+        case ("DELETE", _):
+            trashed.append(nodes.remove(at: index).id)
+            return Reply(status: 204)
         default: return refusal(404, "not-found")
         }
         nodes[index].version += 1
@@ -64,12 +76,7 @@ extension FakeServer {
         if let other = nodes.first(where: { $0.parent == parent && $0.name == name }) {
             if fields["skip_same"] as? Bool == true, other.blob == blob { return Reply(status: 200, body: json(other)) }
             guard fields["on_conflict"] as? String == "rename" else {
-                return Reply(
-                    status: 409,
-                    body: [
-                        "type": "urn:stube:problem:files:name-conflict", "title": "Taken", "status": 409,
-                        "existing": other.id,
-                    ])
+                return taken(by: other)
             }
             name += " (2)"
         }
@@ -77,6 +84,12 @@ extension FakeServer {
         let node = Node(id: id, name: name, parent: parent, space: space, content: 1, blob: blob)
         nodes.append(node)
         return Reply(status: 201, body: json(node))
+    }
+
+    private func taken(by other: Node) -> Reply {
+        var reply = refusal(409, "files:name-conflict")
+        reply.body = (reply.body as! [String: Any]).merging(["existing": other.id]) { $1 }
+        return reply
     }
 
     private func upload(_ request: URLRequest, id: String?, _ sent: Data) -> Reply {

@@ -178,13 +178,13 @@ extension FilesPlace {
         }
     }
 
-    private func shown(_ node: FilesNode) async throws -> PlaceItem {
+    func shown(_ node: FilesNode) async throws -> PlaceItem {
         guard let item = try await items([node]).first else { throw PlaceError.gone }
         return item
     }
 
     /// Tells what the server refuses for good from what is worth another try.
-    private func saving<Answer: Sendable>(_ work: () async throws -> Answer) async throws -> Answer {
+    func saving<Answer: Sendable>(_ work: () async throws -> Answer) async throws -> Answer {
         do {
             return try await work()
         } catch let error as StubeResponseError {
@@ -198,7 +198,7 @@ extension FilesPlace {
     }
 
     /// A key made of `parts`, the same in every process (FNV-1a, once in each direction).
-    private static func key(_ parts: String...) -> String {
+    static func key(_ parts: String...) -> String {
         let bytes = Array(parts.joined(separator: "\n").utf8)
         func hash(_ bytes: some Sequence<UInt8>) -> String {
             String(bytes.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }, radix: 16)

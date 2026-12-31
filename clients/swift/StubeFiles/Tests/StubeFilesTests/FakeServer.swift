@@ -59,6 +59,7 @@ final class FakeServer: @unchecked Sendable {
     var nodes: [Node] = []
     var uploads: [Upload] = []
     var expired: Set<String> = []
+    var trashed: [String] = []
     /// What each `Idempotency-Key` was answered with.
     var replies: [String: (request: Data, reply: Reply)] = [:]
     private var faults: [Fault] = []
