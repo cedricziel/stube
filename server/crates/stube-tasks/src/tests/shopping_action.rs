@@ -106,10 +106,11 @@ async fn purchase(
     crate::shopping_action::execute(ctx, actor, key, &input).await
 }
 
-fn shopping_handler(all: &AllContributions) -> &Box<dyn ActionHandler> {
+fn shopping_handler(all: &AllContributions) -> Option<&dyn ActionHandler> {
     all.get::<Box<dyn ActionHandler>>()
-        .find_map(|(_, handler)| (handler.descriptor().action == ACTION).then_some(handler))
-        .expect("tasks contributes the shopping action")
+        .find_map(|(_, handler)| {
+            (handler.descriptor().action == ACTION).then_some(handler.as_ref())
+        })
 }
 
 async fn bound_call(
@@ -135,15 +136,11 @@ async fn bound_call(
     (call, parent)
 }
 
-async fn assert_transaction_taken(call: &ActionCall) {
-    match call.take_transaction() {
-        Err(ActionError::Forbidden) => {}
-        Ok(Some(mut tx)) => {
-            tx.rollback().await.unwrap();
-            panic!("the handler left the supplied transaction untouched");
-        }
-        other => panic!("unexpected transaction state: {other:?}"),
-    }
+fn assert_transaction_taken(call: &ActionCall) {
+    assert!(matches!(
+        call.take_transaction(),
+        Err(ActionError::Forbidden)
+    ));
 }
 
 async fn require_action_marker(db: &TestDb) {
@@ -504,7 +501,7 @@ async fn registered_handler_checks_scope_and_returns_global_item_id() {
     let actor = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(account).unwrap());
     let list = create_list(&ctx, &actor, "Pantry").await;
     let contributions = tasks_contributions();
-    let handler = shopping_handler(&contributions);
+    let handler = shopping_handler(&contributions).unwrap();
     let input = action_input(list, "Rice");
 
     let read_only = Principal::mint(
@@ -603,11 +600,11 @@ async fn shopping_action_preserves_parent() {
     let list = create_list(&ctx, &actor, "Pantry").await;
 
     let contributions = tasks_contributions();
-    let handler = shopping_handler(&contributions);
+    let handler = shopping_handler(&contributions).unwrap();
     let (call, parent) = bound_call(&ctx, &actor, "run-parent", action_input(list, "Rice")).await;
     let probe = call.clone();
     handler.invoke(&ctx, &call).await.unwrap();
-    assert_transaction_taken(&probe).await;
+    assert_transaction_taken(&probe);
     assert_eq!(
         handler.invoke(&ctx, &call).await.unwrap_err(),
         ActionError::Forbidden
@@ -649,7 +646,7 @@ async fn shopping_action_preserves_parent() {
         handler.invoke(&ctx, &failed).await.unwrap_err(),
         ActionError::Internal
     );
-    assert_transaction_taken(&failed_probe).await;
+    assert_transaction_taken(&failed_probe);
     assert_eq!(search.indexed().len(), 2);
     assert_eq!(search.parents().last(), Some(&Some(failed_parent)));
     assert_eq!(counts(&ctx, &a).await, (1, 1));
@@ -669,7 +666,7 @@ async fn shopping_action_preserves_parent() {
         handler.invoke(&ctx, &replay).await.unwrap_err(),
         ActionError::Forbidden
     );
-    assert_transaction_taken(&replay_probe).await;
+    assert_transaction_taken(&replay_probe);
     assert_eq!(counts(&ctx, &a).await, (1, 1));
 }
 
@@ -684,7 +681,7 @@ async fn foreign_action_transaction_denied() {
         .with_account_id(AccountId::from_uuid(member(&db, &b, "member").await).unwrap());
     let list_b = create_list(&ctx, &actor_b, "B").await;
     let contributions = tasks_contributions();
-    let handler = shopping_handler(&contributions);
+    let handler = shopping_handler(&contributions).unwrap();
 
     let (call, _) = bound_call(&ctx, &actor_a, "cross-tx", action_input(list_b, "Milk")).await;
     let probe = call.clone();
@@ -692,14 +689,14 @@ async fn foreign_action_transaction_denied() {
         handler.invoke(&ctx, &call).await.unwrap_err(),
         ActionError::NotFound
     );
-    assert_transaction_taken(&probe).await;
+    assert_transaction_taken(&probe);
     assert_eq!(
         handler.invoke(&ctx, &call).await.unwrap_err(),
         ActionError::Forbidden
     );
     assert_eq!(counts(&ctx, &a).await, (0, 0));
     assert_eq!(counts(&ctx, &b).await, (0, 0));
-    assert!(search.indexed().is_empty());
+    assert_eq!(search.indexed(), Vec::<GlobalId>::new());
 }
 
 #[tokio::test]
@@ -716,7 +713,7 @@ async fn viewer_cannot_add_shopping_item() {
     let viewer_subject = SubjectRef::new("core/account", viewer_id);
     share_added(&ctx, &a, &owner, list, viewer_subject, "viewer").await;
     let contributions = tasks_contributions();
-    let handler = shopping_handler(&contributions);
+    let handler = shopping_handler(&contributions).unwrap();
 
     let (call, _) = bound_call(&ctx, &viewer, "viewer-1", action_input(list, "Milk")).await;
     let probe = call.clone();
@@ -724,9 +721,9 @@ async fn viewer_cannot_add_shopping_item() {
         handler.invoke(&ctx, &call).await.unwrap_err(),
         ActionError::Forbidden
     );
-    assert_transaction_taken(&probe).await;
+    assert_transaction_taken(&probe);
     assert_eq!(counts(&ctx, &a).await, (0, 0));
-    assert!(search.indexed().is_empty());
+    assert_eq!(search.indexed(), Vec::<GlobalId>::new());
 }
 
 #[tokio::test]
@@ -738,7 +735,7 @@ async fn waiting_purchase_rechecks_revoked_access() {
     let actor = shopper(&a, Role::Member).with_account_id(AccountId::from_uuid(account).unwrap());
     let list = create_list(&ctx, &actor, "Pantry").await;
     let contributions = tasks_contributions();
-    let handler = shopping_handler(&contributions);
+    let handler = shopping_handler(&contributions).unwrap();
     let (call, _) = bound_call(&ctx, &actor, "run-wait", action_input(list, "Milk")).await;
     let probe = call.clone();
 
@@ -757,7 +754,7 @@ async fn waiting_purchase_rechecks_revoked_access() {
     }))
     .await;
     assert_eq!(answer.unwrap_err(), ActionError::Forbidden);
-    assert_transaction_taken(&probe).await;
+    assert_transaction_taken(&probe);
     assert_eq!(counts(&ctx, &a).await, (0, 0));
-    assert!(search.indexed().is_empty());
+    assert_eq!(search.indexed(), Vec::<GlobalId>::new());
 }
