@@ -204,11 +204,12 @@ String signedIdToken(
   JsonWebKey key, {
   required String? nonce,
   String account = subject,
+  String issuer = home,
 }) {
   final expiry = DateTime.now().add(const Duration(minutes: 10));
   final input =
       '${_segment({'alg': 'RS256', 'typ': 'JWT', 'kid': key.keyId})}.'
-      '${_segment({'iss': home, 'aud': appClientId, 'sub': account, 'sid': 'session-1', 'name': 'Alex', 'exp': expiry.millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
+      '${_segment({'iss': issuer, 'aud': appClientId, 'sub': account, 'sid': 'session-1', 'name': 'Alex', 'exp': expiry.millisecondsSinceEpoch ~/ 1000, 'nonce': nonce})}';
   final signature = key.sign(utf8.encode(input), algorithm: 'RS256');
   return '$input.${_base64Url(signature)}';
 }

@@ -39,6 +39,7 @@ Requires groups 3 and 4.
 
 - [ ] 5.1 Add the extension target, its Keychain group and the principal class with listing and whole-file downloads. Prove with the failing test `opensThroughTheSystem`, which reads a file through the registered place on a simulator. Check on a real device that read-only items appear.
 - [x] 5.2 Add **Show in Files** to Hub's settings, in English and German, with its states: off, connecting, on, server needs an update, ended. Prove with failing widget tests in `clients/apps/general/test/files_place_test.dart`, including sign-out and household switch.
+- [x] 5.2a Keep the place while Hub holds its account. Prove with failing tests `signing in again keeps the entry, cancelled or done` and `asking for another address keeps the entry` in `clients/apps/general/test/files_entry_test.dart`, with one test there for each way it goes.
 - [x] 5.3 End access without losing a draft. Prove with failing Swift tests `removesThePlaceWhenNothingWaits` and `keepsThePlaceWhileADraftWaits`.
 - [ ] 5.4 Add the extension to the signing lanes and their entitlement checks. Prove with failing tests for `signed_entitlements.rb`. The owner creates the identifiers and profiles.
 - [ ] 5.5 Attach a document from a shared space to a mail on a real iPhone, end the sign-in on the web, and record both in #3437. Write the guide.

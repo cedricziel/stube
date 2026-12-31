@@ -261,6 +261,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
   }
 
+  /// Whether an account was opened and has not been signed out since.
+  var _holdsAccount = false;
+
   void _show(_Page page) {
     // Only an app that was opening may carry a link to the account it restored.
     if (!(_page is _Opening && page is _SignedIn)) {
@@ -269,8 +272,12 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       widget.incomingLinks?.clear();
     }
     if (Platform.isIOS && page is! _SignedIn) watchSignedOut();
-    // An account that cannot be read right now is still signed in.
-    if (page is _SignIn || page is _Connect) unawaited(endFilesPlace());
+    // Stube stays in the Files app while Hub holds an account: asking it to sign in again does not
+    // end it, and the next signed-in screen removes what another account left there.
+    if (page is _SignedIn) _holdsAccount = true;
+    if ((page is _SignIn || page is _Connect) && !_holdsAccount) {
+      unawaited(endFilesPlace());
+    }
     _choice++;
     StubeLanguageHost.maybeOf(context)?.follow(
       page is _SignedIn
@@ -482,7 +489,9 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     saveDialog: widget.saveDialog,
     onSignInAgain: () =>
         _show(_SignIn(session.server, notice: _says.signInAgainForApps)),
-    onSignedOut: (server, notice) =>
-        _show(_SignIn(server, notice: _webSession.withNotice(notice, _says))),
+    onSignedOut: (server, notice) {
+      _holdsAccount = false;
+      _show(_SignIn(server, notice: _webSession.withNotice(notice, _says)));
+    },
   );
 }

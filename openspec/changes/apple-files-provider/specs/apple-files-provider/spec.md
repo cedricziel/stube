@@ -117,6 +117,20 @@ The place SHALL show previews and the trash. On a Mac whose system offers it, it
 - **WHEN** a member chooses **Open in Hub** for a file and may no longer view it
 - **THEN** Hub says that it is not available and shows nothing about it.
 
+### Requirement: The place stays with its account
+
+The place SHALL belong to the account and household Hub holds. Hub SHALL keep it while it holds that account, also while it asks to sign in again, and SHALL remove it once it holds none (sign-out, ended sign-in, lost token) or when it shows the signed-in screen of another person, server or household.
+
+#### Scenario: Sign in again
+
+- **WHEN** a member chooses **Sign in again** in Hub, then cancels, or signs in as the same person
+- **THEN** the place stays.
+
+#### Scenario: Somebody else signs in
+
+- **WHEN** another person signs in to Hub, or the same person signs in on another server
+- **THEN** the place is removed.
+
 ### Requirement: Access ends on the device
 
 When the sign-in ends or Hub signs out, the place SHALL stop asking the server, and its downloaded copies SHALL be removed once the device learns of it. The place itself SHALL be removed unless that would delete drafts that were not sent. It SHALL NOT come back by itself.
