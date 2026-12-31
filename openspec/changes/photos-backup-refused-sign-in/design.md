@@ -12,6 +12,6 @@ The run ends with the stop reason `sign-in-refused` in the ledger's existing run
 
 ## iOS background
 
-A chunk that comes back `401` is resent once per wake with a token refreshed for it, one refresh per wake. The app notes per chunk, in `sign-in-resends.json` in the account's folder, the attempt that went out, when its token expires and how many sends were refused. That needs no change to the system's journal or the Swift code.
+A chunk that comes back `401` is resent once per wake with a token refreshed for it, one refresh per wake. If that refresh cannot happen (server unreachable, timeout, lock busy), nothing is resent: only the refused token is left, and sending it would bring another `401` and another wake. The chunk stays finished, so it wakes nothing until the next run asks again. The app notes per chunk, in `sign-in-resends.json` in the account's folder, the attempt that went out, when its token expires and how many sends were refused. That needs no change to the system's journal or the Swift code.
 
 A later `401` for that attempt is a refusal only if it arrived while the token was still good. A token that expired while iOS held the chunk is refreshed again. On a refusal every chunk is dropped, so none wakes the app again, and the next run cuts anew. Refused sends are left out of the count behind `upload-stalled`.

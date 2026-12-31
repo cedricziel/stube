@@ -813,10 +813,14 @@ final class ForegroundBackup {
     throw StateError('no access token right now');
   }
 
-  /// [_handoffToken] after a refresh made for it, with the time it is good until.
+  /// [_handoffToken] after a refresh made for it, with the time it is good until. A refresh that
+  /// could not happen throws: resending the refused token would only wake the app again.
   Future<({String token, DateTime? until})?> _freshHandoffToken() async {
     if (!isCurrent()) return null;
-    await session.tokens.refresh();
+    if (await session.tokens.refresh() == null) {
+      if (await _handoffSignedOut()) return null;
+      throw StateError('no renewed access token right now');
+    }
     final token = await _handoffToken();
     if (token == null) return null;
     return (token: token, until: session.tokens.accessTokenExpiresAt);
