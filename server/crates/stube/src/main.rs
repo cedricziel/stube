@@ -30,6 +30,8 @@ fn modules() -> Vec<Box<dyn Module>> {
         Box::new(stube_tables::Tables::default()),
         #[cfg(feature = "tasks")]
         Box::new(stube_tasks::Tasks::default()),
+        #[cfg(feature = "workflows")]
+        Box::new(stube_workflows::Workflows::default()),
     ]
 }
 

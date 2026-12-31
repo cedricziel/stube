@@ -1,5 +1,5 @@
 //! Personal workflow rules (household-workflows group 6).
-
+#![cfg(feature = "workflows")]
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
 #[path = "common/inprocess.rs"]
