@@ -18,7 +18,7 @@ const de: typeof en = {
   gone: "Dieses Foto wird nicht mehr geteilt.",
   failed: "Das Foto konnte nicht geladen werden.",
   unshowable: "Dieses Foto kann nicht angezeigt werden.",
-  again: "Erneut versuchen",
+  again: "Noch einmal versuchen",
 };
 
 export const linkTexts = (locale: string): typeof en =>

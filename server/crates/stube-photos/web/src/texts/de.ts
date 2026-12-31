@@ -1,3 +1,4 @@
+import { linksDe } from "./links-de.ts";
 import { mountedDe } from "./mounted-de.ts";
 import { albumPhotosDe } from "./album-photos-de.ts";
 import { addAlbumDe } from "./add-de.ts";
@@ -39,6 +40,7 @@ export const de: PhotosTexts = {
   imports: importDe,
   upload: uploadDe,
   mounted: mountedDe,
+  links: linksDe,
   addAlbum: addAlbumDe,
   albumPage: albumPageDe,
   news: { spoken: "neu", album: "Neu", count: (count) => `${count} neu` },

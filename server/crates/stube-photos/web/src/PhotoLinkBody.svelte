@@ -2,6 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { SharePanel, Spinner } from "@stube/ui";
   import { fetchAsset } from "./asset.ts";
+  import { linksTexts } from "./texts/links-en.ts";
 
   /** What the "Share link" dialog shows, fetched when the dialog is first opened. */
   let {
@@ -15,6 +16,8 @@
     /** A Live Photo: the link shows its still alone. */
     motion: boolean;
   } = $props();
+
+  const words = linksTexts();
 
   /** A link shows the preview, so there is none to make before it exists. */
   let preview = $state<{ id: string; state: string } | null>(null);
@@ -47,19 +50,19 @@
 </script>
 
 {#if preview?.id !== id}
-  <Spinner label="Checking the photo" />
+  <Spinner label={words.checking} />
 {:else if preview.state === "ready"}
-  <p>People with the link see and can download a smaller copy, without location or camera data.</p>
-  {#if motion}<p>The motion is not included.</p>{/if}
+  <p>{words.gives}</p>
+  {#if motion}<p>{words.noMotion}</p>{/if}
   {#key id}
     <SharePanel {ctx} object={id} {formats} people={false} password heading={false} />
   {/key}
 {:else if preview.state === "pending"}
-  <p>A link can be made once the preview of this photo is ready.</p>
+  <p>{words.pending}</p>
 {:else if preview.state === "failed"}
-  <p>This photo can't be shown, so it can't be shared by link.</p>
+  <p>{words.unshowable}</p>
 {:else}
-  <p role="alert">The photo could not be checked. Close this and try again.</p>
+  <p role="alert">{words.unchecked}</p>
 {/if}
 
 <style>
