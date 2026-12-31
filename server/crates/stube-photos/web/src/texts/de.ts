@@ -1,4 +1,5 @@
 import { albumPhotosDe } from "./album-photos-de.ts";
+import { addAlbumDe } from "./add-de.ts";
 import { albumPageDe } from "./album-de.ts";
 import { albumsDe } from "./albums-de.ts";
 import type { PhotosTexts } from "./index.ts";
@@ -30,6 +31,7 @@ export const de: PhotosTexts = {
   albumMenu: { open: "Öffnen", actionsFor: (title) => `Aktionen für „${title}“` },
   albums: albumsDe,
   albumPhotos: albumPhotosDe,
+  addAlbum: addAlbumDe,
   albumPage: albumPageDe,
   news: { spoken: "neu", album: "Neu", count: (count) => `${count} neu` },
   lazy: {
@@ -39,6 +41,15 @@ export const de: PhotosTexts = {
       "Dieser Teil konnte nicht geladen werden, und deine Dateien sind noch nicht hochgeladen. Lade die Seite neu und füge sie dann noch einmal hinzu.",
     reload: "Neu laden",
     backToAlbums: "Zurück zu den Alben",
+  },
+  add: {
+    added: (count) => `${String(count)} ${photos(count)} hinzugefügt.`,
+    already: (count) => `${String(count)} ${photos(count)} ${count === 1 ? "war" : "waren"} schon im Album.`,
+    failed: (count) => `${String(count)} ${photos(count)} ${count === 1 ? "konnte" : "konnten"} nicht hinzugefügt werden.`,
+    nothing: "Keine Fotos hinzugefügt.",
+    notAdded: "Die Fotos konnten nicht hinzugefügt werden.",
+    notAllowed: "Zu diesem Album kannst du nichts hinzufügen.",
+    full: "Das Album ist voll",
   },
   more: { retry: "Noch einmal versuchen", loading: "Weitere Fotos werden geladen" },
   timeline: {

@@ -17,6 +17,8 @@
   import { ACCEPT } from "./upload-destination.ts";
   import { uploading } from "./upload-context.ts";
   import { uploads } from "./uploads.ts";
+  import { addAlbumTexts } from "./texts/add-en.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { empty, extend, SELECTION_CAP, toggle, type Change, type Selection } from "./selection.ts";
   import {
     fetchBucketContents,
@@ -57,6 +59,9 @@
 
   /** Months are read until this many more photos are there, so a small month is not a page of its own. */
   const PAGE = 60;
+
+  const words = addAlbumTexts();
+  const texts = photosTexts();
 
   let months: readonly TimelineBucket[] = $state.raw([]);
   /** How many of `months` have been read. */
@@ -154,7 +159,7 @@
       if (await readMonths(own)) status = "ready";
     } catch (error) {
       if (own.aborted) return;
-      problem = readProblem(error, "Your photos could not be loaded");
+      problem = readProblem(error, words.photos.loadFailed);
       status = "error";
     }
   }
@@ -180,7 +185,7 @@
 
   function choose(change: Change): void {
     if (change.refused) {
-      message = `You can select up to ${String(SELECTION_CAP)} photos`;
+      message = texts.selection.cap(SELECTION_CAP);
       return;
     }
     selection = change.selection;
@@ -240,11 +245,11 @@
       const result = await addToAlbum(api, id, ids, key, signal);
       keys.release(key);
       if (mine === opening) open = false;
-      onadded(addSummary(result));
+      onadded(addSummary(result, texts));
     } catch (error) {
       if (!retriesWithSameKey(error)) keys.release(key);
       if (signal.aborted || mine !== opening) return;
-      const outcome = addOutcome(error);
+      const outcome = addOutcome(error, texts);
       message = outcome.message;
       retrying = outcome.retry === true;
       refused = outcome.refresh === true;
@@ -254,12 +259,12 @@
   }
 </script>
 
-<Dialog bind:open fullscreen title={`Add photos to “${title}”`}>
+<Dialog bind:open fullscreen title={words.photos.title(title)}>
   <div class="add">
     <AudienceNote {api} {signal} {id} bind:ready={known} />
     {#if canUpload()}
       <div class="computer">
-        <Button onclick={() => picker?.click()}>Choose from your computer</Button>
+        <Button onclick={() => picker?.click()}>{words.photos.fromComputer}</Button>
         <input
           bind:this={picker}
           type="file"
@@ -273,15 +278,15 @@
         />
         {#if staged.length > 0}
           <Button variant="primary" disabled={!known || refused} onclick={upload}
-            >Upload and add {staged.length}</Button
+            >{words.photos.upload(staged.length)}</Button
           >
           <Button
             variant="quiet"
             onclick={() => {
               staged = [];
-            }}>Clear</Button
+            }}>{words.photos.clear}</Button
           >
-          <ul aria-label="Files to upload">
+          <ul aria-label={words.photos.files}>
             {#each staged as file, index (index)}
               <li>{file.name}</li>
             {/each}
@@ -291,15 +296,15 @@
     {/if}
     <div class="photos">
     {#if status === "loading"}
-      <div class="state"><Spinner label="Loading your photos" /></div>
+      <div class="state"><Spinner label={words.photos.loading} /></div>
     {:else if status === "error" && problem}
       <div class="state"><ProblemView {problem} onretry={load} /></div>
     {:else if items.length === 0}
       <div class="state">
         <EmptyState
           icon="photos"
-          title="No photos in your library yet"
-          description="Photos you upload can be added to this album."
+          title={words.photos.none}
+          description={words.photos.noneMeaning}
         />
       </div>
     {:else}
@@ -307,7 +312,7 @@
         bind:this={box}
         class="grid"
         role="listbox"
-        aria-label="Your photos"
+        aria-label={words.photos.grid}
         aria-multiselectable="true"
         aria-activedescendant={activeAsset ? tileId(activeAsset) : undefined}
         tabindex="0"
@@ -335,7 +340,7 @@
         <MorePhotos
           bind:area={moreArea}
           now={more}
-          problem="More photos could not be loaded."
+          problem={words.photos.moreFailed}
           says
           after={read}
           onmore={showMore}
@@ -344,20 +349,20 @@
     {/if}
     </div>
     <div class="bar">
-      <p class="meta" role="status">{selection.ids.size} selected</p>
+      <p class="meta" role="status">{words.photos.selected(selection.ids.size)}</p>
       <div role="alert">
         {#if message}<p class="message"><Icon name="error" size="sm" />{message}</p>{/if}
       </div>
       <Button
         onclick={() => {
           open = false;
-        }}>Cancel</Button
+        }}>{words.cancel}</Button
       >
       <Button
         variant="primary"
         disabled={!known || refused || selection.ids.size === 0}
         loading={sending}
-        onclick={() => void add()}>{retrying ? "Retry" : "Add"}</Button
+        onclick={() => void add()}>{retrying ? words.retry : words.add}</Button
       >
     </div>
   </div>

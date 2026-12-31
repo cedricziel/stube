@@ -44,6 +44,17 @@ export const en = {
     reload: "Reload",
     backToAlbums: "Back to Albums",
   },
+  /** What adding photos to an album did. */
+  add: {
+    added: (count: number): string => `Added ${String(count)} ${count === 1 ? "photo" : "photos"}.`,
+    already: (count: number): string =>
+      `${String(count)} ${count === 1 ? "photo was" : "photos were"} already in the album.`,
+    failed: (count: number): string => `${String(count)} ${count === 1 ? "photo" : "photos"} couldn't be added.`,
+    nothing: "No photos were added.",
+    notAdded: "The photos couldn't be added",
+    notAllowed: "You can't add to that album any more",
+    full: "That album is full",
+  },
   more: { retry: "Try again", loading: "Loading more photos" },
   timeline: {
     photos: "Photos",
