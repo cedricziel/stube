@@ -39,7 +39,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
-  import { photosTexts } from "./texts/index.ts";
+  import { photosTexts, translated } from "./texts/index.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
     coverage,
@@ -667,8 +667,8 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
-  /** Below 390 px the word Upload does not fit beside the tabs; its icon stands for it. */
-  const slim = $derived(pageWidth > 0 && pageWidth < 390);
+  /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
+  const slim = $derived(pageWidth > 0 && pageWidth < (translated() ? 440 : 390));
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
@@ -2176,6 +2176,10 @@
   .spacer {
     flex: 1;
   }
+  /* The buttons push themselves to the end; an empty box would cost its gap. */
+  .topbar.narrow .spacer {
+    display: none;
+  }
   .pills :global(label) {
     box-sizing: border-box;
     min-block-size: var(--space-8);
@@ -2201,6 +2205,9 @@
   /* So that all five stay on one line at 360 px, and the photos start higher. */
   .slim .filters :global(label) {
     padding-inline: var(--space-1);
+  }
+  .slim .filters :global(.group) {
+    gap: calc(var(--space-1) / 2);
   }
   h1 {
     margin: 0;

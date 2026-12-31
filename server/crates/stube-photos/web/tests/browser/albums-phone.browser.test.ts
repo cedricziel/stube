@@ -41,11 +41,15 @@ const json = (body: unknown) =>
   new Response(JSON.stringify(body), { headers: { "content-type": "application/json", etag: '"x"' } });
 
 /** Opens this route at this width: `tiles` photos in one month and two pages of albums. */
-async function openAt(width: number, route = "/", tiles = 60, news = 0) {
+async function openAt(width: number, route = "/", tiles = 60, news = 0, locale = "en", home = true) {
   await page.viewport(width, 844);
   const element = document.createElement("div");
   document.body.append(element);
-  const ctx = createTestContext({ module: { id: "photos", version: "0.1.0" }, route });
+  const ctx = createTestContext({
+    module: { id: "photos", version: "0.1.0" },
+    route,
+    session: { kind: "user", role: "member", locale },
+  });
   const requests: string[] = [];
   ctx.api.fetch = (path) => {
     const url = new URL(path, location.origin);
@@ -56,7 +60,7 @@ async function openAt(width: number, route = "/", tiles = 60, news = 0) {
       return Promise.resolve(json({ items, next_cursor: null }));
     }
     // Upload shows to a member with a home space.
-    if (url.pathname === "/api/files/v1/spaces")
+    if (url.pathname === "/api/files/v1/spaces" && home)
       return Promise.resolve(json({ items: [{ id: "s1", kind: "home", root: "stube:files:folder:f1" }] }));
     if (url.pathname === "/api/v1/me/households")
       return Promise.resolve(json({ items: [{ id: "h1", current: true }] }));
@@ -80,7 +84,7 @@ async function openAt(width: number, route = "/", tiles = 60, news = 0) {
   return { ctx, element, requests };
 }
 
-const sections = () => document.querySelectorAll<HTMLElement>('nav[aria-label="Photos sections"]');
+const sections = () => document.querySelectorAll<HTMLElement>("nav[data-photos-sections]");
 const navEl = (): HTMLElement => {
   const [only, ...rest] = sections();
   if (!only || rest.length > 0) throw new Error("expected exactly one section navigation");
@@ -343,5 +347,81 @@ describe("Photos tabs at phone width", () => {
     expect(navButton("All albums")?.getAttribute("aria-current")).toBe("page");
     expect(albumRequests(requests)).toHaveLength(2);
     expect(document.body.textContent).toContain("Album 4");
+  });
+});
+
+describe("Photos in German on a phone", () => {
+  const byText = (label: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+      (button) => button.textContent.trim() === label && button.checkVisibility(),
+    );
+  const centre = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    return box.top + box.height / 2;
+  };
+  async function beside(...labels: string[]) {
+    await waitFor(() => {
+      for (const label of labels) expect(byText(label)).toBeDefined();
+    });
+    const tabs = navEl().getBoundingClientRect();
+    for (const label of labels) {
+      const button = byText(label) as HTMLElement;
+      expect(Math.abs(centre(button) - (tabs.top + tabs.bottom) / 2), label).toBeLessThanOrEqual(2);
+      expect(button.getBoundingClientRect().right, label).toBeLessThanOrEqual(window.innerWidth);
+    }
+  }
+
+  it("the_timeline_title_line_is_one_row_at_390px", async () => {
+    await openAt(390, "/", 6, 0, "de");
+    await beside("Auswählen", "Hochladen");
+    expect(byText("Hochladen")?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("select_stays_beside_the_tabs_at_320px_where_nothing_can_be_uploaded", async () => {
+    await openAt(320, "/", 6, 0, "de", false);
+    await beside("Auswählen");
+  });
+
+  it("the_albums_title_line_is_one_row_at_390px", async () => {
+    await openAt(390, "/albums", 6, 0, "de");
+    await beside("Neues Album");
+    expect(byText("Neues Album")?.getBoundingClientRect().width).toBeLessThan(60);
+  });
+
+  it("all_five_filters_are_on_one_line_at_320px", async () => {
+    await openAt(320, "/", 6, 0, "de");
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".filters label")];
+    await waitFor(() => {
+      expect(chips()).toHaveLength(5);
+    });
+    expect(new Set(chips().map((chip) => Math.round(chip.getBoundingClientRect().top))).size).toBe(1);
+    for (const chip of chips()) expect(chip.getBoundingClientRect().right).toBeLessThanOrEqual(320);
+  });
+
+  it.each([320, 390])("the_albums_switch_is_one_row_with_the_chosen_one_in_view_at_%ipx", async (width) => {
+    await openAt(width, "/albums", 6, 0, "de");
+    const row = () => document.querySelector<HTMLElement>(".switch");
+    const all = () => [...(row()?.querySelectorAll<HTMLElement>("button") ?? [])];
+    await waitFor(() => {
+      expect(all()).toHaveLength(3);
+    });
+    expect(new Set(all().map((button) => Math.round(button.getBoundingClientRect().top))).size).toBe(1);
+
+    // By keyboard, to the last one, which the row brings into view.
+    all()[0]?.focus();
+    await userEvent.tab();
+    await userEvent.tab();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(all()[2]?.getAttribute("aria-pressed")).toBe("true");
+    });
+    const inView = (button: HTMLElement | undefined) => {
+      const box = button?.getBoundingClientRect() ?? new DOMRect();
+      const frame = row()?.getBoundingClientRect() ?? new DOMRect();
+      expect(box.left).toBeGreaterThanOrEqual(frame.left - 0.5);
+      expect(box.right).toBeLessThanOrEqual(frame.right + 0.5);
+    };
+    inView(all()[2]);
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 });

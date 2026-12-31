@@ -1043,6 +1043,9 @@
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
+  dl ~ :global(button) {
+    margin-block-start: var(--space-3);
+  }
   .problem {
     margin: 0;
     color: var(--ink-muted);
