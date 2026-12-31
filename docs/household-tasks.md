@@ -178,7 +178,11 @@ Sign in to Hub on your paired iPhone and select your household. Open Hub on the 
 
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 
-Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. Complete recurring chores on your phone or the web. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
+Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
+
+On **Lists**, open **My due tasks** to see your weekly chores across shared lists, oldest first. Hub uses the date on your iPhone. Tap the circle beside a chore here or in its shared list to complete the displayed date. Hub shows the next due date. If you're more than a week behind, the chore can still be due.
+
+If the date changed elsewhere, review the refreshed date before tapping again. If completion is unconfirmed, reconnect and refresh. Use the retry arrow only for the same date. A new date is a separate occurrence.
 
 <!-- contributors -->
 
