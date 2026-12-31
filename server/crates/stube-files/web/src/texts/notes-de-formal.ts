@@ -26,8 +26,6 @@ export const window: NotesTexts = {
     "Namen, die mit einem Punkt beginnen, bleiben ausgeblendet. Ändern Sie den Link, um diese Notiz anzulegen.",
   unsaved:
     "Eine Notiz konnte nicht gespeichert werden. Schließen Sie das Fenster noch einmal, um es ohne sie zu verlassen.",
-  noSearch:
-    "Die Suche konnte nicht geladen werden. Versuchen Sie es noch einmal.",
   deleted: {
     ...du.deleted,
     elsewhere: (title) =>
