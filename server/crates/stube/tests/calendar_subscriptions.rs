@@ -1652,3 +1652,292 @@ async fn subscription_stays_read_only_after_take_over() {
     );
     f.stop().await;
 }
+
+async fn seed_search_event(f: &Fixture, calendar: Uuid, title: &str) -> (Uuid, Uuid) {
+    use stube_sdk::db::sqlx;
+    let id = Uuid::now_v7();
+    let tag = Uuid::now_v7();
+    let ical = format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:searched-{id}@example\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270323T100000Z\r\nDTEND:20270323T110000Z\r\nSUMMARY:{title}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "INSERT INTO m_calendar.events
+         (household_id,id,href,uid,etag,payload,indexed,calendar_id,revision)
+         VALUES ($1,$2,$3,$4,$5,$6,true,$7,1)",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(format!("{id}.ics"))
+    .bind(format!("searched-{id}@example"))
+    .bind(tag)
+    .bind(&ical)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.search_documents
+         (household_id,object_id,kind,revision,title,body,lang,facets,created_at,updated_at,
+          generation,tsv,fold,audience_kind,audience_id)
+         VALUES ($1,$2,'calendar/event',1,$3,'Harbour school events','simple','{}'::jsonb,
+                 now(),now(),1,core.search_tsv3('simple',$3,'Harbour school events'),$4,
+                 'calendar/added',$5)",
+    )
+    .bind(f.home)
+    .bind(id)
+    .bind(title)
+    .bind(stube_search::INDEX_FOLD)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    (id, tag)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loop covers every surface and every caller"
+)]
+async fn nobody_else_finds_a_subscription() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let owner = Person::new(&f, f.new_member().await).await;
+    let admin = Person::new(&f, f.new_member().await).await;
+    let member = Person::new(&f, f.new_member().await).await;
+    let guest = Person::new(&f, f.new_member().await).await;
+    guest.listed(&f);
+    set_role(&f, owner.account, "owner").await;
+    set_role(&f, admin.account, "admin").await;
+    set_role(&f, guest.account, "guest").await;
+    let other = other_household_member(&f).await;
+
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let (event_id, _) = seed_search_event(&f, sub_uuid, "Harbour school").await;
+    let event_global = format!("stube:calendar:event:{event_id}");
+    let known = |f: &Fixture, who: &Person, query: &str| {
+        let path = format!("/api/v1/search?mode=lexical&query={query}");
+        f.rest(&who.callers.0, "GET", &path, None)
+    };
+    assert!(
+        known(&f, &anna, "harbour").text.contains("Harbour school"),
+        "the owner finds the seeded event"
+    );
+    let resolved = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/objects/resolve",
+        Some(json!({"ids": [sub_id]})),
+    );
+    assert_eq!(
+        resolved.body["items"].as_array().unwrap().len(),
+        1,
+        "{}",
+        resolved.text
+    );
+
+    for (who, label) in [
+        (&owner, "household owner"),
+        (&admin, "admin"),
+        (&member, "member"),
+        (&guest, "guest"),
+        (&other, "other household"),
+    ] {
+        let listed = who.listed(&f);
+        assert!(
+            listed
+                .iter()
+                .all(|item| item["id"] != sub_id && item["name"] != "School"),
+            "{label}: {listed:?}"
+        );
+        let replied = who.rest(&f, "GET", &format!("/events/{event_id}"), "", &Value::Null);
+        check_rest(&replied, 404, NOT_FOUND, &format!("{label} GET event"));
+        let exported = who.rest(
+            &f,
+            "GET",
+            &format!("/calendars/{sub_uuid}/export"),
+            "",
+            &Value::Null,
+        );
+        check_rest(&exported, 404, NOT_FOUND, &format!("{label} export"));
+        let mut query = household::MARCH.to_vec();
+        query.push(("calendar", sub_id.as_str()));
+        let days = household::occurrences(&f, &who.callers, &query);
+        assert_eq!(days.problem(), NOT_FOUND, "{label}: {}", days.text);
+        let args = json!({"calendar": sub_id, "from": "2027-03-01", "to": "2027-04-01", "time_zone": "Europe/Berlin"});
+        let tool = who.tool(&f, "list_occurrences", &args);
+        check_tool(&tool, 404, NOT_FOUND, &format!("{label} list_occurrences"));
+
+        let got = who.rest(&f, "GET", &format!("/events/{event_id}"), "", &Value::Null);
+        check_rest(&got, 404, NOT_FOUND, &format!("{label} event"));
+        let tool = who.tool(&f, "get_event", &json!({"id": event_global}));
+        check_tool(&tool, 404, NOT_FOUND, &format!("{label} get_event"));
+
+        let search = known(&f, who, "harbour");
+        assert!(
+            search.body["items"].as_array().unwrap().is_empty(),
+            "{label}: {}",
+            search.text
+        );
+        assert!(
+            !search.text.contains("Harbour school") && !search.text.contains("School"),
+            "{label}: {}",
+            search.text
+        );
+        let tool = f.mcp_call(
+            &who.callers.1,
+            "core_search",
+            &json!({"query": "harbour", "mode": "lexical"}),
+        );
+        assert!(
+            tool.structured()["items"]
+                .as_array()
+                .is_some_and(Vec::is_empty),
+            "{label}: {}",
+            tool.text
+        );
+        assert!(
+            !tool.text.contains("Harbour school"),
+            "{label}: {}",
+            tool.text
+        );
+
+        let folder = format!("/dav/calendar/{sub_uuid}/");
+        let file = format!("{folder}{event_id}.ics");
+        for (method, path) in [
+            ("PROPFIND", folder.as_str()),
+            ("REPORT", folder.as_str()),
+            ("GET", file.as_str()),
+        ] {
+            let answer = who.phone.send(method, path, &[("Depth", "1")], "");
+            assert_eq!(answer.status, 404, "{label} {method}: {}", answer.text);
+            assert!(
+                !answer.text.contains("School") && !answer.text.contains(&sub_uuid.to_string()),
+                "{label} {method}: {}",
+                answer.text
+            );
+        }
+        let home = who
+            .phone
+            .send("PROPFIND", "/dav/calendar/", &[("Depth", "1")], "");
+        assert_eq!(home.status, 207, "{label}: {}", home.text);
+        assert!(
+            !home.text.contains(&sub_uuid.to_string()) && !home.text.contains("School"),
+            "{label}: {}",
+            home.text
+        );
+
+        for (kind, id) in [
+            ("calendar", sub_id.as_str()),
+            ("event", event_global.as_str()),
+        ] {
+            let resolve = f.rest(
+                &who.callers.0,
+                "POST",
+                "/api/v1/objects/resolve",
+                Some(json!({"ids": [id]})),
+            );
+            assert_eq!(resolve.status, 200, "{label} {kind}: {}", resolve.text);
+            assert!(
+                resolve.body["items"].as_array().is_some_and(Vec::is_empty),
+                "{label} {kind}: {}",
+                resolve.text
+            );
+            assert!(
+                !resolve.text.contains("School") && !resolve.text.contains("Harbour school"),
+                "{label} {kind}: {}",
+                resolve.text
+            );
+        }
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_learns_the_server() {
+    use stube_sdk::db::sqlx;
+    let f = enabled().await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let made = subscribe(
+        &f,
+        &anna,
+        &json!({"address": "https://school.example/feed.ics", "name": "School"}),
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let sub_id = made.body["id"].as_str().unwrap().to_owned();
+    let sub_uuid = Uuid::parse_str(last(&sub_id)).unwrap();
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": sub_id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "UPDATE m_calendar.subscriptions
+         SET skipped=2,withheld=3,problem='too_large'
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(sub_uuid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    set_answered_by(&f, sub_uuid, "files.example.net").await;
+
+    let anna_item = anna
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    let owner = &anna_item["subscription"];
+    assert_eq!(owner["server"], "school.example", "{owner}");
+    assert_eq!(owner["answered_by"], "files.example.net", "{owner}");
+    assert_eq!(owner["problem"], "too_large", "{owner}");
+    assert_eq!(owner["skipped"], 2, "{owner}");
+    assert_eq!(owner["private"], 3, "{owner}");
+    assert_eq!(owner["state"], "failing", "{owner}");
+    assert_eq!(owner["refreshed_at"], Value::Null, "{owner}");
+    assert!(!anna_item.to_string().contains("feed.ics"));
+
+    let ben_item = ben
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    let viewer = &ben_item["subscription"];
+    assert_eq!(viewer["state"], "failing", "{viewer}");
+    assert_eq!(viewer["refreshed_at"], Value::Null, "{viewer}");
+    for hidden in ["server", "answered_by", "problem", "skipped", "private"] {
+        assert!(viewer.get(hidden).is_none(), "{hidden}: {viewer}");
+    }
+    let tool = f.mcp_call(&ben.callers.1, "calendar_list_calendars", &json!({}));
+    let item = tool.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == sub_id)
+        .unwrap();
+    assert_eq!(&item["subscription"], viewer);
+    assert!(!ben_item.to_string().contains("school.example"));
+    assert!(!ben_item.to_string().contains("files.example.net"));
+    assert!(!tool.text.contains("school.example") && !tool.text.contains("feed.ics"));
+    assert!(!tool.text.contains("files.example.net"));
+    f.stop().await;
+}
