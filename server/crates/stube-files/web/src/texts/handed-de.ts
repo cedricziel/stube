@@ -15,7 +15,7 @@ export const handed: HandedTexts = {
     none: "Diese Dateien lassen sich über diesen Link nicht herunterladen.",
     some: "Einige Dateien lassen sich über diesen Link nicht herunterladen und fehlen im ZIP.",
     unsure:
-      "Im ZIP fehlen vielleicht einige Dateien. Welche fehlen, steht in einer Liste im ZIP.",
+      "Im ZIP fehlen vielleicht einige Dateien. Eine Liste im ZIP nennt sie.",
     empty: "In diesem Ordner ist nichts geteilt.",
   },
   save: {
@@ -35,7 +35,7 @@ export const handed: HandedTexts = {
     failed: (count, folder) =>
       `${files(count)} ${count === 1 ? "konnte" : "konnten"} nicht in „${folder}“ gespeichert werden.`,
     saved: (count, folder) =>
-      `${files(count)} ${count === 1 ? "ist" : "sind"} in „${folder}“ gespeichert.`,
+      `${files(count)} ${count === 1 ? "wurde" : "wurden"} in „${folder}“ gespeichert.`,
     noneSaved: "Es wurde nichts gespeichert.",
     tryNamed: (name) => `„${name}“ noch einmal versuchen`,
     done: "Gespeichert",

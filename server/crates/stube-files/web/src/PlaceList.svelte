@@ -148,7 +148,7 @@
         {
           id: "restore",
           label: t.restore,
-          icon: "restore",
+          icon: "undo",
           disabled: busy,
           onselect: () => {
             void restore(targets);

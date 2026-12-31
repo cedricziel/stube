@@ -495,7 +495,7 @@ it("restores_from_the_trash_in_german", async () => {
   fireEvent.click(bar.getByRole("button", { name: "Wiederherstellen" }));
   await vi.waitFor(() => {
     expect(ctx.calls.toast.map(({ message }) => message)).toEqual([
-      "„Miete.pdf“ ist im vorherigen Ordner wiederhergestellt.",
+      "„Miete.pdf“ wurde im vorherigen Ordner wiederhergestellt.",
     ]);
   });
 });
@@ -509,7 +509,7 @@ it("tells_in_german_what_was_not_restored", () => {
       formalTrash,
     ),
   ).toBe(
-    "„Miete.pdf“ ist als „Miete 2.pdf“ im Hauptordner statt im vorherigen Ordner wiederhergestellt.",
+    "„Miete.pdf“ wurde als „Miete 2.pdf“ im Hauptordner statt im vorherigen Ordner wiederhergestellt.",
   );
   expect(
     restoreErrorMessage(
@@ -519,7 +519,7 @@ it("tells_in_german_what_was_not_restored", () => {
       formalTrash,
     ),
   ).toBe(
-    "„Alt.pdf“ ist nicht mehr im Papierkorb. „Neu.pdf“ konnte nicht wiederhergestellt werden. Prüfen Sie die Verbindung und versuchen Sie es noch einmal. „Bild.png“ ist nicht wiederhergestellt, weil der Ordner darüber nicht wiederhergestellt werden konnte.",
+    "„Alt.pdf“ ist nicht mehr im Papierkorb. „Neu.pdf“ konnte nicht wiederhergestellt werden. Prüfen Sie die Verbindung und versuchen Sie es noch einmal. „Bild.png“ wurde nicht wiederhergestellt, weil der übergeordnete Ordner nicht wiederhergestellt werden konnte.",
   );
 
   // A very long name is shortened, and the end of the sentence stays.
@@ -528,7 +528,7 @@ it("tells_in_german_what_was_not_restored", () => {
     formalTrash,
   );
   expect(long).toHaveLength(500);
-  expect(long).toMatch(/…“ ist im vorherigen Ordner wiederhergestellt\.$/);
+  expect(long).toMatch(/…“ wurde im vorherigen Ordner wiederhergestellt\.$/);
 });
 
 it("saves_shared_files_in_german", async () => {
@@ -553,7 +553,7 @@ it("saves_shared_files_in_german", async () => {
     "1 geteilte Datei konnte nicht gelesen werden. Teilen Sie sie in der anderen App noch einmal mit der App „Dateien“.",
   );
   await screen.findByText(
-    "Sie dürfen in „Eigene Dateien“ keine Dateien hinzufügen.",
+    "Sie dürfen zu „Eigene Dateien“ keine Dateien hinzufügen.",
   );
   screen.getByRole("button", { name: "Hier speichern" });
   expect(await axeViolations(container)).toEqual([]);
