@@ -8,7 +8,8 @@ use stube_jobs::events::ModuleEvents;
 use stube_jobs::lanes::{DeliverError, Delivered, deliver_lane};
 use stube_jobs::subscriptions::{SubscriberInfo, Subscriptions};
 use stube_sdk::events::{
-    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent, SubscriberScope,
+    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent, RecordMatch,
+    SubscriberScope,
 };
 use stube_sdk::jobs::ErrorCode;
 use stube_sdk::{BoxFuture, CORE_ID, GlobalId, HouseholdId};
@@ -21,8 +22,9 @@ const UPDATED: &str = "dev.stube.records.record.updated";
 const PANTRY: &str = "workflows.pantry";
 const OTHER: &str = "workflows.other";
 
-type MatchSeen = (Uuid, i64, String, i64, String);
-type Observed = (String, Option<i64>, Value, Vec<MatchSeen>);
+type OriginSeen = (HouseholdId, Uuid, String, Option<Uuid>);
+type MatchSeen = (Uuid, i64, String, i64, String, Option<OriginSeen>);
+type Observed = (String, Option<i64>, Value, Vec<MatchSeen>, Vec<RecordMatch>);
 type Crossing = (Uuid, i64, i64);
 type Consumer = Option<&'static str>;
 type Seed = (Uuid, i64, Consumer, &'static str, Uuid, Vec<Crossing>);
@@ -38,6 +40,7 @@ impl EventHandler for Probe {
         ev: &'a EventEnvelope,
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
+            let mints = tx.record_matches().to_vec();
             let matches: Vec<MatchSeen> = tx
                 .record_matches()
                 .iter()
@@ -48,6 +51,9 @@ impl EventHandler for Probe {
                         m.row().to_string(),
                         m.revision(),
                         format!("{m:?}"),
+                        m.origin().map(|(household, event, subscriber, approval)| {
+                            (household, event, subscriber.to_owned(), approval)
+                        }),
                     )
                 })
                 .collect();
@@ -57,6 +63,7 @@ impl EventHandler for Probe {
                 ev.subject_version,
                 ev.data.clone(),
                 matches,
+                mints,
             );
             self.0.lock().unwrap().push(entry);
             if fail {
@@ -106,6 +113,57 @@ async fn seed_binding(fx: &Fixture, household: HouseholdId, column_ids: Ids, see
         .unwrap();
     }
     exec(fx, household, sql).await;
+}
+
+async fn seed_approval(
+    fx: &Fixture,
+    household: HouseholdId,
+    column_ids: Ids,
+    row: Uuid,
+    binding: Uuid,
+    generation: i64,
+    approval: Uuid,
+) {
+    let h = household.uuid();
+    let (collection, stock, minimum) = column_ids;
+    let target = format!("stube:tasks:list:{}", Uuid::now_v7());
+    let sql = format!(
+        "INSERT INTO core.record_approvals (household_id, binding_id, approval_id, rule, generation, module, collection_id, row_id, stock_field_id, minimum_field_id, creator_id, consumer, approved_scopes, action, target, input) VALUES ('{h}', '{binding}', '{approval}', 'workflows.rule', {generation}, 'tables', '{collection}', '{row}', '{stock}', '{minimum}', gen_random_uuid(), '{PANTRY}', ARRAY['workflows'], 'tasks.add-shopping-item', '{target}', '{{}}'::jsonb)"
+    );
+    exec(fx, household, sql).await;
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "test fixture mirrors one crossing row"
+)]
+async fn seed_crossing(
+    fx: &Fixture,
+    household: HouseholdId,
+    binding: Uuid,
+    generation: i64,
+    module: &str,
+    row: Uuid,
+    event: Uuid,
+    revision: i64,
+) {
+    let h = household.uuid();
+    let sql = format!(
+        "INSERT INTO core.record_crossings (household_id, binding_id, generation, event_id, module, row_id, revision) VALUES ('{h}', '{binding}', {generation}, '{event}', '{module}', '{row}', {revision});"
+    );
+    exec(fx, household, sql).await;
+}
+
+async fn crossing_stamps(fx: &Fixture, household: HouseholdId) -> Vec<(Uuid, Option<Uuid>)> {
+    let mut tx = fx.tx("core", household).await;
+    let rows: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+        "SELECT binding_id, approval_id FROM core.record_crossings ORDER BY binding_id",
+    )
+    .fetch_all(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    rows
 }
 
 async fn receipts(fx: &Fixture, household: HouseholdId) -> Vec<(Uuid, Uuid)> {
@@ -307,20 +365,25 @@ async fn foreign_receipt_never_claimed() {
     let seen = pantry_probe.0.lock().unwrap().clone();
     assert_eq!(seen.len(), 2, "both attempts delivered");
     let expected_subject = format!("stube:tables:record:{row_event}");
-    for (subject, version, observed, matches) in &seen {
+    for (subject, version, observed, matches, _) in &seen {
         assert_eq!(subject, &expected_subject);
         assert_eq!(*version, Some(2));
         assert_eq!(observed, &data);
         let text = observed.to_string();
         assert!(!text.contains("19.75") && !text.contains("25.00"));
         assert_eq!(matches.len(), 1, "expected one trusted match");
-        let (matched_binding, generation, row, revision, debug) = &matches[0];
+        let (matched_binding, generation, row, revision, debug, origin) = &matches[0];
         assert_eq!(*matched_binding, binding);
         assert_eq!(*generation, 1);
         assert_eq!(row, &expected_subject);
         assert_eq!(*revision, 2);
         assert!(!debug.contains(&binding.to_string()));
         assert!(!debug.contains(&row_event.to_string()));
+        assert_eq!(
+            origin,
+            &Some((a, event, PANTRY.to_owned(), None)),
+            "unapproved legacy receipt has no authority"
+        );
     }
     let mut remaining = receipts(&fx, a).await;
     remaining.sort_unstable();
@@ -395,7 +458,7 @@ async fn wrong_collection_keeps_receipt() {
     assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Advanced);
     let observations = probe.0.lock().unwrap().clone();
     assert_eq!(observations.len(), 4, "not all events delivered");
-    for (_, _, _, matches) in &observations {
+    for (_, _, _, matches, _) in &observations {
         assert!(matches.is_empty(), "invalid collection matched");
     }
     let mut remaining = receipts(&fx, a).await;
@@ -406,4 +469,229 @@ async fn wrong_collection_keeps_receipt() {
         .collect();
     wanted.sort_unstable();
     assert_eq!(remaining, wanted, "invalid collection consumed receipt");
+}
+
+#[expect(clippy::too_many_lines, reason = "one end-to-end lane scenario")]
+#[tokio::test]
+async fn consumed_match_keeps_its_original_approval() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let b = fx.household("B").await;
+    let column_ids = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let row_event = Uuid::now_v7();
+    seed_records(&fx, a, "tables", column_ids, row_event).await;
+    seed_records(&fx, b, "tables", column_ids, row_event).await;
+
+    let probe = Probe(Arc::default(), true);
+    let mut subs = Subscriptions::new();
+    let subscriber =
+        EventSubscriber::new(PANTRY, [UPDATED], Arc::new(probe.clone())).record_matches();
+    subs.register("workflows", subscriber).unwrap();
+    register(&fx, &subs).await;
+
+    let data = json!({
+        "collection_id": format!("stube:tables:collection:{}", column_ids.0),
+        "revision": 2,
+        "changed_field_ids": [column_ids.1],
+    });
+    let subject = GlobalId::from_parts("tables", "record", row_event).unwrap();
+    let event = NewEvent::new(UPDATED, subject, data.to_string()).subject_version(2);
+    let mut tx = fx.tx("core", a).await;
+    let event = ModuleEvents::records()
+        .publish(&mut tx, event)
+        .await
+        .unwrap()
+        .uuid();
+    tx.commit().await.unwrap();
+
+    let (
+        paid_binding,
+        plain_binding,
+        foreign_binding,
+        approval,
+        replacement,
+        later,
+        foreign_approval,
+    ) = (
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+        Uuid::now_v7(),
+    );
+    let no_crossings: Vec<Crossing> = Vec::new();
+    let paid_seed = (
+        paid_binding,
+        1,
+        Some(PANTRY),
+        "tables",
+        row_event,
+        no_crossings.clone(),
+    );
+    let plain_seed = (
+        plain_binding,
+        1,
+        Some(PANTRY),
+        "tables",
+        row_event,
+        no_crossings.clone(),
+    );
+    let foreign_seed = (
+        foreign_binding,
+        1,
+        Some(PANTRY),
+        "tables",
+        row_event,
+        no_crossings,
+    );
+    seed_binding(&fx, a, column_ids, &paid_seed).await;
+    seed_approval(&fx, a, column_ids, row_event, paid_binding, 1, approval).await;
+    seed_crossing(&fx, a, paid_binding, 1, "tables", row_event, event, 2).await;
+
+    let h = a.uuid();
+    let sql = format!(
+        "UPDATE core.record_approvals SET approval_id = '{replacement}' WHERE household_id = '{h}' AND binding_id = '{paid_binding}'"
+    );
+    exec(&fx, a, sql).await;
+
+    seed_binding(&fx, a, column_ids, &plain_seed).await;
+    seed_crossing(&fx, a, plain_binding, 1, "tables", row_event, event, 2).await;
+    seed_approval(&fx, a, column_ids, row_event, plain_binding, 1, later).await;
+
+    seed_binding(&fx, b, column_ids, &foreign_seed).await;
+    seed_approval(
+        &fx,
+        b,
+        column_ids,
+        row_event,
+        foreign_binding,
+        1,
+        foreign_approval,
+    )
+    .await;
+    seed_crossing(&fx, b, foreign_binding, 1, "tables", row_event, event, 2).await;
+
+    let expected_stamps = {
+        let mut stamps = vec![(paid_binding, Some(approval)), (plain_binding, None)];
+        stamps.sort_unstable();
+        stamps
+    };
+    assert_eq!(
+        crossing_stamps(&fx, a).await,
+        expected_stamps,
+        "crossings were not stamped when committed"
+    );
+    assert_eq!(
+        crossing_stamps(&fx, b).await,
+        [(foreign_binding, Some(foreign_approval))]
+    );
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+
+    let info = subs.get(PANTRY).unwrap();
+    assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Failed);
+    assert_eq!(
+        crossing_stamps(&fx, a).await,
+        expected_stamps,
+        "failed delivery did not roll back its receipt consumption"
+    );
+    assert_eq!(receipts(&fx, a).await.len(), 2);
+    assert_eq!(receipts(&fx, b).await, [(foreign_binding, event)]);
+
+    let sql = format!(
+        "UPDATE core.event_lanes SET next_attempt_at = now() WHERE subscriber = '{PANTRY}'"
+    );
+    exec(&fx, a, sql).await;
+    assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Advanced);
+    assert!(receipts(&fx, a).await.is_empty(), "receipts not consumed");
+    assert_eq!(
+        receipts(&fx, b).await,
+        [(foreign_binding, event)],
+        "foreign household receipt was consumed"
+    );
+
+    let seen = probe.0.lock().unwrap().clone();
+    assert_eq!(
+        seen.len(),
+        2,
+        "expected one failed and one successful attempt"
+    );
+    let expected_subject = format!("stube:tables:record:{row_event}");
+    let mut attempts = Vec::new();
+    for (subject, version, observed, matches, mints) in &seen {
+        assert_eq!(subject, &expected_subject);
+        assert_eq!(*version, Some(2));
+        assert_eq!(
+            observed, &data,
+            "public event payload gained private metadata"
+        );
+        let text = observed.to_string();
+        for hidden in [event, approval, replacement, later, foreign_approval] {
+            assert!(!text.contains(&hidden.to_string()));
+        }
+        assert_eq!(matches.len(), 2);
+        assert_eq!(mints.len(), 2);
+        let paid_index = matches
+            .iter()
+            .position(|matched| matched.0 == paid_binding)
+            .unwrap();
+        let plain_index = matches
+            .iter()
+            .position(|matched| matched.0 == plain_binding)
+            .unwrap();
+        let paid = &matches[paid_index];
+        let plain = &matches[plain_index];
+        let expected_paid = Some((a, event, PANTRY.to_owned(), Some(approval)));
+        let expected_plain = Some((a, event, PANTRY.to_owned(), None));
+        assert_eq!(
+            paid.5, expected_paid,
+            "approved crossing lost or replaced its stamp"
+        );
+        assert_eq!(
+            plain.5, expected_plain,
+            "unapproved crossing borrowed a later or foreign approval"
+        );
+        for matched in [paid, plain] {
+            let debug = &matched.4;
+            for hidden in [
+                paid_binding,
+                plain_binding,
+                foreign_binding,
+                row_event,
+                event,
+                approval,
+                replacement,
+                later,
+                foreign_approval,
+                a.uuid(),
+                b.uuid(),
+            ] {
+                assert!(
+                    !debug.contains(&hidden.to_string()),
+                    "{debug} leaked {hidden}"
+                );
+            }
+            assert!(!debug.contains(PANTRY), "{debug} leaked its subscriber");
+        }
+        let paid_mint = mints[paid_index].clone();
+        let plain_mint = mints[plain_index].clone();
+        assert!(
+            !paid_mint.same_mint(&plain_mint),
+            "two rules on one event shared a mint"
+        );
+        attempts.push((paid.5.clone(), plain.5.clone(), paid_mint, plain_mint));
+    }
+    assert_eq!(attempts[0].0, attempts[1].0, "retry changed the stamp");
+    assert_eq!(attempts[0].1, attempts[1].1, "retry changed the stamp");
+    assert!(
+        !attempts[0].2.same_mint(&attempts[1].2),
+        "retry reused the delivery's mint identity"
+    );
+    assert!(
+        !attempts[0].3.same_mint(&attempts[1].3),
+        "retry reused the delivery's mint identity"
+    );
 }
