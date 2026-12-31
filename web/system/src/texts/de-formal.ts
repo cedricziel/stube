@@ -125,7 +125,7 @@ export const deFormal: Texts = {
     use: (app, account) =>
       `Verwenden Sie in „${app}“ den Eintrag „Private“ für Ihre eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
-      "Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Private“ oder in „Household“ steht.",
+      "Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Privat“ oder in „Haushalt“ steht.",
     changeDefault: (app) =>
       `Wenn Sie das ändern wollen, wählen Sie in den Einstellungen von „${app}“ einen anderen Standardaccount.`,
   },

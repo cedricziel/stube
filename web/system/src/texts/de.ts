@@ -252,7 +252,7 @@ export const de: Texts = {
     use: (app, account) =>
       `Verwende in „${app}“ den Eintrag „Private“ für deine eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
-      "Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Private“ oder in „Household“ steht.",
+      "Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Privat“ oder in „Haushalt“ steht.",
     changeDefault: (app) =>
       `Wenn du das ändern willst, wähle in den Einstellungen von „${app}“ einen anderen Standardaccount.`,
   },

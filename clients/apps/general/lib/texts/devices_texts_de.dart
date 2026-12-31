@@ -64,7 +64,8 @@ class GermanDevicesTexts extends DevicesTexts {
       'Wer diesen Server betreibt, kann sie ändern.';
 
   // "Private" and "Household" are what the server calls the two collections on the device. The
-  // other quoted names are Apple's own.
+  // check looks in Stube, so it says "Privat" and "Haushalt" as Contacts does. The other quoted
+  // names are Apple's own.
   @override
   List<String> steps(
     PhoneSystem system,
@@ -75,8 +76,8 @@ class GermanDevicesTexts extends DevicesTexts {
     if (reminders) return _reminders(system);
     final contacts = account == 'CardDAV';
     final check = _say(
-      'Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Private“ oder in „Household“ steht.',
-      'Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Private“ oder in „Household“ steht.',
+      'Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Privat“ oder in „Haushalt“ steht.',
+      'Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Privat“ oder in „Haushalt“ steht.',
     );
     final own = contacts ? 'Kontakte' : 'Termine';
     final apple = [

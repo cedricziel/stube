@@ -114,6 +114,16 @@ describe("Settings in German", () => {
   });
 });
 
+describe("the check after a phone is connected", () => {
+  it.each(["de", "de-x-formal"])(
+    "names the books as Contacts shows them (%s)",
+    async (tag) => {
+      await loadTexts(tag);
+      expect(texts().phone.check).toContain("in „Privat“ oder in „Haushalt“");
+    },
+  );
+});
+
 describe("the texts with Sie", () => {
   it("never say du", async () => {
     await loadTexts("de-x-formal");
