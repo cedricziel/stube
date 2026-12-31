@@ -172,6 +172,8 @@ export class Desk {
   /** Keeps what was typed on the device, before it is saved. */
   typed(id: string, draft: Draft): void {
     this.#words.set(id, draft);
+    // Its page has something to save, and does that itself.
+    if (draft.text !== draft.base?.text) this.#returned.delete(id);
     this.#shelf?.typed(id);
   }
 
@@ -235,7 +237,7 @@ export class Desk {
     const state = this.#states.get(id);
     if (this.#running.has(id) || state?.lost || state?.confirmed) return;
     // A save of before landed after all, and the page does not know that version.
-    if (shown && state?.base && same(state.pane, shown) && !same(state.base, shown)) return;
+    if (shown && state?.base && same(state.pane, shown) && state.base.text !== shown.text) return;
     this.#drafts.delete(id);
     if (this.#words.delete(id)) void this.#shelf?.write(id);
   }
