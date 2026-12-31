@@ -136,6 +136,12 @@
             completionHandler:
                 @escaping ((any NSFileProviderItem)?, NSFileProviderItemFields, Bool, (any Error)?) -> Void
         ) -> Progress {
+            // Opening a file changes when it was last used. Such a change must not wait for the
+            // server: a waiting change counts as a draft, which keeps the place after its sign-in ended.
+            if changedFields.isDisjoint(with: [.contents, .filename, .parentItemIdentifier]) {
+                completionHandler(LocalItem(item, version: version), [], false, nil)
+                return Progress()
+            }
             let done = Unchecked(value: completionHandler)
             let (id, name) = (item.itemIdentifier.rawValue, item.filename)
             let folder = item.parentItemIdentifier.rawValue
@@ -167,7 +173,6 @@
                         current = try await place.change(
                             id, base: current?.version ?? row ?? 0, name: newName, folder: newFolder)
                     }
-                    // Dates and tags are the device's own: the answer says what Stube keeps.
                     let answer = if let current { current } else { try await place.item(id) }
                     done.value(ProviderItem(answer), [], false, nil)
                 } catch {
