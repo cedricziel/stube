@@ -32,6 +32,6 @@ Ends with a member adding an item through REST and finding it through MCP.
 
 Ends with the outcome in the proposal.
 
-- [ ] 5.1 Add `examples/modules/inventory` as its own Cargo workspace without a path to any Stube crate. Fail a CI step that builds it, loads it into an unmodified server and repeats the inventory scenario.
-- [ ] 5.2 Write the author and operator guide: build, install, turn on, limits, retries, and what is not offered yet. Move the first step of `docs/apps.md` from plan to fact.
+- [x] 5.1 Add `examples/modules/inventory` as its own Cargo workspace without a path to any Stube crate. Fail a CI step that builds it, loads it into an unmodified server and repeats the inventory scenario.
+- [x] 5.2 Write the author and operator guide: build, install, turn on, limits, retries, and what is not offered yet. Move the first step of `docs/apps.md` from plan to fact.
 - [ ] 5.3 Run the focused checks and `verify`, and record the evidence, including another household and a failing component.

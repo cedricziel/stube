@@ -69,7 +69,10 @@ async fn item_added_over_rest_is_found_over_mcp() {
     assert_eq!(drill["place"], "Top shelf");
 
     // An assistant has to ask before it deletes.
-    let old = json!({"inventory": made["id"], "id": drill["id"], "revision": drill["revision"]});
+    let old = json!({
+        "inventory": made["id"], "id": drill["id"], "revision": drill["revision"],
+        "idempotency_key": "remove-the-drill",
+    });
     let removed = f.mcp_agreed(&agent, "inventory_remove_item", &old);
     assert_eq!(removed.structured()["id"], drill["id"], "{}", removed.text);
     let left = post("find_items", json!({"inventory": made["id"]}));
