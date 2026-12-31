@@ -12,5 +12,4 @@ export interface MovedNote {
   readonly alone: boolean;
 }
 
-export const inNotes = (count: number): string =>
-  `Links in ${count === 1 ? "1 note" : `${String(count)} notes`}`;
+

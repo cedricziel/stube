@@ -1,6 +1,6 @@
 import { waitFor } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { type FileNode, pathId } from "../src/api.ts";
 import { type Paper, PdfError, type PdfTrouble, openPdf } from "../src/pdf.ts";
 import { axeViolations } from "./axe.ts";

@@ -24,7 +24,7 @@ To change a note, open it, click or tap where you want to write, and type. The n
 
 Notes saves by itself: shortly after you stop typing, at least every 30 seconds while you go on, and when you leave the note. The words at the top of the note say **Saving…** or **Saved**. To save at once, press Ctrl+S, or Cmd+S on a Mac.
 
-If the connection is lost, the top says **Not saved: no connection**. Go on writing. Notes saves your text once the connection is back. Until then, keep the window open: reloading or closing the browser tab loses text that is not saved yet, so your browser asks first. If somebody else changed other lines at the same time, the note gets the changes of both of you. If you both changed the same place, both texts are kept, and yours is in a note of its own beside it.
+If the connection is lost, the top says **Not saved: no connection**. Go on writing. Notes saves your text once the connection is back. If the page reloads or the browser tab closes before that, your text stays on the device. See [Text that is not saved yet](#text-that-is-not-saved-yet). If somebody else changed other lines at the same time, the note gets the changes of both of you. If you both changed the same place, both texts are kept, and yours is in a note of its own beside it.
 
 A new note gets its name from its first line, when you go to the next line or leave the note.
 
@@ -39,6 +39,33 @@ If the note begins with a heading, that is its title. The file keeps its own nam
 You can write with Markdown: `#` for a heading, `-` for a list, `- [ ]` for a checkbox and `**bold**` for bold text. To see all signs of a note, select **More** and **Show Markdown**.
 
 To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd on a Mac, while you click. If you may only read the notebook, a click is enough.
+
+## Text that is not saved yet
+
+What you type in a note stays in your browser, encrypted, until the server has it. If the page reloads or closes too early, open Notes again in the same browser on the same device, with the same account and household. Notes saves the text by itself once there is a connection, even if you don't open the note. Then the text is deleted from the device.
+
+Two things to know:
+
+- A new note that was never saved is not kept yet. Leave its page open until the top says **Saved**.
+- So far this is checked in Chromium only, which Chrome and Edge are built on. In any other browser, and in Hub, leave Notes open until your text is saved.
+
+If a note says "This browser does not keep unsaved text", leave its page open until the note is saved. This happens when the browser refuses to store anything, for example because the address of your server does not start with `https://`.
+
+### When you can't open the note any more
+
+If the note was deleted, or you lost access to it, your own text is still there. Notes says so above the list. Select **Show my text**, then:
+
+- **Save as a new note** saves it in a notebook you choose and deletes it from the device.
+- **Copy text** copies it. The text also stays on the device.
+- **Delete from this device** deletes it after a question. Stube has no other copy.
+
+### Who can read it, and how to remove it
+
+This text is not a backup. It is only on this one device, and a browser can clear its data. Somebody who can use your unlocked device can read it. Another person who signs in to Stube in the same browser does not see it.
+
+There is no time limit. The text stays until it is saved or you delete it, also when your sign-in expires. To remove it, sign out. If unsaved text is on the device, Stube asks first: **Save first** opens Notes to save it, and **Sign out and delete** deletes it. If you are signed out already, sign in and out again, or clear the browser's data for the address of your server.
+
+If you run the server, give Stube an address of its own, such as `stube.example.com`. Another program under the same name and port, for example at `example.com/other`, shares the browser's storage with Stube.
 
 ## Find a note
 

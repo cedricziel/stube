@@ -2325,6 +2325,45 @@ void main() {
       expect(find.text('Next try: today at 2:50 PM'), findsOneWidget);
     });
 
+    testWidgets('the next try follows the phone 24-hour setting', (
+      tester,
+    ) async {
+      final retryAt = _now.add(const Duration(minutes: 20));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+            child: child!,
+          ),
+          home: PhotosBackupStatusScreen(
+            status: ValueNotifier(
+              PhotosBackupStatus(
+                phase: PhotosBackupPhase.waiting,
+                hold: PhotosBackupHold.serverBusy,
+                retryNotBefore: retryAt,
+                waitingCount: 1,
+                waiting: [
+                  PhotosBackupWaitingItem(
+                    id: 'a',
+                    name: 'Row name',
+                    hold: PhotosBackupHold.serverBusy,
+                    retryAt: retryAt,
+                  ),
+                ],
+              ),
+            ),
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Next try: today at 14:50'), findsOneWidget);
+      // The row says it too, after why it waits.
+      expect(find.textContaining('· Next try: today at 14:50'), findsOneWidget);
+    });
+
     testWidgets('a server wait with no known time shows no time', (
       tester,
     ) async {

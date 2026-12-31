@@ -5,6 +5,7 @@
   import NameDialog from "../NameDialog.svelte";
   import { type Entry, type Renamed, renameNote } from "./api.ts";
   import { titleOf } from "./tree.ts";
+  import { noteTexts } from "../texts/note.ts";
 
   /** Gives a note another name and says what that does to the links to it. */
   let {
@@ -24,6 +25,7 @@
     onrenamed: () => void;
   } = $props();
 
+  const t = noteTexts().rename;
   const WAIT_MS = 300;
   const title = $derived(titleOf(note.name));
   let would = $state.raw<Renamed>();
@@ -50,25 +52,14 @@
     asked += 1;
   }
 
-  const notes = (count: number): string =>
-    count === 1 ? "1 note" : `${String(count)} notes`;
-  const keeps = (count: number): string =>
-    `${notes(count)} ${count === 1 ? "keeps" : "keep"} the old name in ${count === 1 ? "its" : "their"} links.`;
-
-  const PART = "because you cannot open the whole notebook.";
-
   const description = $derived.by(() => {
     if (!would) return undefined;
     const { changed, not_changed, links_checked, too_many_links } = would;
-    if (too_many_links)
-      return `${notes(not_changed)} link here, too many to change. Links to the old name in ${notes(not_changed)} will stop working.`;
-    if (!links_checked) return `Links to this note will not change, ${PART}`;
+    if (too_many_links) return t.tooMany(not_changed);
+    if (!links_checked) return t.unchecked;
     const said: string[] = [];
-    if (changed)
-      said.push(
-        `${notes(changed)} ${changed === 1 ? "links" : "link"} here and will get the new name${shared ? ", also those of other people" : ""}.`,
-      );
-    if (not_changed) said.push(keeps(not_changed));
+    if (changed) said.push(t.will(changed, shared));
+    if (not_changed) said.push(t.keeps(not_changed));
     return said.join(" ") || undefined;
   });
 
@@ -120,20 +111,15 @@
       throw failure;
     });
     if (only) {
-      ctx.toast(
-        `Renamed to ${titleOf(done.name)}. Links to the old name in ${notes(old)} no longer work.`,
-      );
+      ctx.toast(t.doneAlone(titleOf(done.name), old));
       onrenamed();
       return;
     }
     const { changed, not_changed, links_checked } = done;
-    const said = [`Renamed to ${titleOf(done.name)}.`];
-    if (changed)
-      said.push(
-        `${notes(changed)} now ${changed === 1 ? "links" : "link"} to the new name.`,
-      );
-    if (not_changed) said.push(keeps(not_changed));
-    if (!links_checked) said.push(`Links to this note did not change, ${PART}`);
+    const said = [t.done(titleOf(done.name))];
+    if (changed) said.push(t.now(changed));
+    if (not_changed) said.push(t.keeps(not_changed));
+    if (!links_checked) said.push(t.uncheckedNow);
     ctx.toast(said.join(" "));
     onrenamed();
   }
@@ -141,8 +127,8 @@
 
 <NameDialog
   bind:open
-  title="Rename note"
-  action={alone ? "Rename only the note" : "Rename"}
+  title={t.title}
+  action={alone ? t.alone : t.action}
   initial={suggest ?? title}
   {description}
   oninput={count}

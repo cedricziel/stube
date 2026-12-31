@@ -1,8 +1,10 @@
 <script lang="ts">
   import { Button, Dialog } from "@stube/ui";
   import type { Asking } from "./asking.svelte.ts";
+  import { noteTexts } from "./texts/note.ts";
 
   let { asking }: { asking: Asking } = $props();
+  const t = noteTexts().leave;
 </script>
 
 {#if asking.question !== undefined}
@@ -13,7 +15,7 @@
         if (!open) asking.answer(false);
       }
     }
-    title="Leave without saving?"
+    title={t.title}
     description={asking.question}
   >
     {#snippet actions()}
@@ -22,7 +24,7 @@
           asking.answer(false);
         }}
       >
-        Keep editing
+        {t.stay}
       </Button>
       <Button
         variant="danger"
@@ -30,7 +32,7 @@
           asking.answer(true);
         }}
       >
-        Leave without saving
+        {t.go}
       </Button>
     {/snippet}
   </Dialog>

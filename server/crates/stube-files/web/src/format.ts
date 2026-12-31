@@ -63,12 +63,12 @@ export class Formats {
     return this.#date.format(new Date(iso));
   }
 
-  /** From one time to another, with the day once when it is the same: "Today, 10:40 – 11:05". */
-  span(from: string, to: string, now = new Date()): string {
+  /** From one time to another, with the day once when it is the same: "Today, 10:40 – 11:05". `today` is the word for it. */
+  span(from: string, to: string, today: string, now = new Date()): string {
     const [start, end] = [new Date(from), new Date(to)];
-    const today = this.#anyYear.format(now);
-    return this.#anyYear.format(start) === today && this.#anyYear.format(end) === today
-      ? `Today, ${this.#time.formatRange(start, end)}`
+    const day = this.#anyYear.format(now);
+    return this.#anyYear.format(start) === day && this.#anyYear.format(end) === day
+      ? `${today}, ${this.#time.formatRange(start, end)}`
       : this.#date.formatRange(start, end);
   }
 

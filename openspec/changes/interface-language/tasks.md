@@ -89,6 +89,9 @@ screen in German.
 
 ## 6. Files in German
 
+- [x] 6.1a "a note and its versions speak the language of their window", "a refused save is told in the language of the window": each window of Files and Notes hands its texts to what is inside it. The page of a note and its versions have German texts; no window uses them yet.
+- [x] 6.1b "the editor speaks the language of its window", "an upload fails in the language of the window that added it": writing in a note, the pictures on their way into it, uploads, and the dialogs for a name and for a folder have German texts.
+- [x] 6.1c "opens notes in german", "notes speak with sie", "files stays in english beside german notes": the window of Notes has German texts and speaks the language of the person. Files, the other window of the bundle, stays in English until its own texts are translated.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German
@@ -126,6 +129,9 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.3a Keep every text of Tables in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.3, because a window never mixes two languages.
 - [x] 8.3 Start with "opens a table in German". Show Tables in German on the web.
 - [x] 8.3b Start with "shows numbers and dates the German way and keeps every digit". Tables in German shows and reads numbers with a decimal comma and shows dates as "02.11.2026". A number with a point for thousands is refused at the field. What is stored and exported stays the same.
+
+- [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
+- [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.
 
 ## 9. Guides in German
 

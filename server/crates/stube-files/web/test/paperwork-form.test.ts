@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
 import { pathId } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { DIGITS, type Paperwork, draftOf, isEmpty, readAmount, showAmount, valuesOf } from "../src/paperwork.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, node, problem } from "./fixtures.ts";
