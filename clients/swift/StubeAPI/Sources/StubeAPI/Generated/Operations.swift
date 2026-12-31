@@ -7,6 +7,17 @@ import Foundation
 #endif
 
 extension StubeClient {
+    /// The request `getArtist` sends.
+    public func getArtistRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "artists", id],
+            query: [])
+    }
+
+    public func getArtist(id: String) async throws -> ArtistDetail {
+        try await read(getArtistRequest(id: id))
+    }
+
     public func getAssetOriginalRequest(id: String, includeHidden: Bool? = nil) throws -> URLRequest {
         try request(
             ["api", "photos", "v1", "assets", id, "original"],
@@ -19,11 +30,44 @@ extension StubeClient {
             query: [("v", v), ("include_hidden", includeHidden.map { String($0) })])
     }
 
+    /// The request `getMusicAlbum` sends.
+    public func getMusicAlbumRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "albums", id],
+            query: [])
+    }
+
+    public func getMusicAlbum(id: String) async throws -> AlbumDetail {
+        try await read(getMusicAlbumRequest(id: id))
+    }
+
     /// A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged.
     public func getMusicArtworkRequest(id: String, size: Int? = nil) throws -> URLRequest {
         try request(
             ["api", "music", "v1", "artwork", id],
             query: [("size", size.map { String($0) })])
+    }
+
+    /// The request `getTimelineBucket` sends.
+    public func getTimelineBucketRequest(key: String, view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets", key],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketContents {
+        try await read(getTimelineBucketRequest(key: key, view: view, kind: kind))
+    }
+
+    /// The request `getTrackLyrics` sends.
+    public func getTrackLyricsRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "tracks", id, "lyrics"],
+            query: [])
+    }
+
+    public func getTrackLyrics(id: String) async throws -> LyricsResponse {
+        try await read(getTrackLyricsRequest(id: id))
     }
 
     /// The request `listAlbumAssets` sends.
@@ -48,6 +92,39 @@ extension StubeClient {
     /// Lists albums, newest change first. `filter` is `owned` (the default, the caller's own), `shared` (albums others share with the caller) or `all`. In the caller's own album `count` is the photos the caller holds that are not in the trash; in a shared one it is the photos the caller may see. `cover` is the chosen cover while it is one of those, otherwise the newest of them. A guest gets an empty page.
     public func listAlbums(filter: String? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> PhotosAlbumPage {
         try await read(listAlbumsRequest(filter: filter, cursor: cursor, limit: limit))
+    }
+
+    /// The request `listArtists` sends.
+    public func listArtistsRequest(cursor: String? = nil, limit: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "artists"],
+            query: [("cursor", cursor), ("limit", limit.map { String($0) })])
+    }
+
+    public func listArtists(cursor: String? = nil, limit: Int? = nil) async throws -> ArtistPage {
+        try await read(listArtistsRequest(cursor: cursor, limit: limit))
+    }
+
+    /// The request `listMusicAlbums` sends.
+    public func listMusicAlbumsRequest(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "albums"],
+            query: [("cursor", cursor), ("limit", limit.map { String($0) }), ("sort", sort)])
+    }
+
+    public func listMusicAlbums(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) async throws -> AlbumPage {
+        try await read(listMusicAlbumsRequest(cursor: cursor, limit: limit, sort: sort))
+    }
+
+    /// The request `listTimelineBuckets` sends.
+    public func listTimelineBucketsRequest(view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets"],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func listTimelineBuckets(view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketList {
+        try await read(listTimelineBucketsRequest(view: view, kind: kind))
     }
 
     /// The request `listTracks` sends.

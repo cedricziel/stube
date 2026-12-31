@@ -351,23 +351,23 @@ void main() {
     });
   }
 
-  testWidgets('scaffold_without_destination_titles_keeps_an_empty_bar', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(800, 1000);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      app(StubeScaffold(destinations: destinations(3), onSelected: (_) {})),
-    );
+  testWidgets(
+    'scaffold_without_destination_titles_names_the_label_beside_the_rail',
+    (tester) async {
+      tester.view.physicalSize = const Size(800, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        app(StubeScaffold(destinations: destinations(3), onSelected: (_) {})),
+      );
 
-    expect(find.byType(NavigationRail), findsOneWidget);
-    expect(
-      find.descendant(of: find.byType(AppBar), matching: find.byType(Text)),
-      findsNothing,
-    );
-    expect(tester.widget<AppBar>(find.byType(AppBar)).title, isNull);
-  });
+      expect(find.byType(NavigationRail), findsOneWidget);
+      expect(
+        find.descendant(of: find.byType(AppBar), matching: find.text('App 0')),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('scaffold_offers_back_only_for_the_destination_that_has_one', (
     tester,

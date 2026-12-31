@@ -98,9 +98,10 @@ class _BackupHealthState extends State<BackupHealth> {
   Widget build(BuildContext context) {
     final says = HubTexts.of(context);
     if (_failed) {
-      return TextButton(
-        onPressed: _refresh,
-        child: Text(says.backupStatusAgain),
+      return StubeValueTile(
+        icon: 'archive',
+        title: says.backupStatusAgain,
+        onTap: _refresh,
       );
     }
     final report = _report;
@@ -110,50 +111,58 @@ class _BackupHealthState extends State<BackupHealth> {
     final locale = MaterialLocalizations.of(context);
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
+    final quiet = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    // The words of the row above start here.
+    final start = tokens.space4 + tokens.iconMd + tokens.space4;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(height: tokens.space4),
-        Semantics(
-          header: true,
-          child: Text(says.backups, style: theme.textTheme.titleMedium),
+        StubeValueTile(
+          heading: true,
+          icon: 'archive',
+          title: says.backups,
+          value: [
+            if (backup == null) ...[
+              says.noBackup,
+              says.noBackupAdvice,
+            ] else ...[
+              if (backup.lastSuccessAt case final at?)
+                says.lastGoodBackup(_when(locale, at))
+              else
+                says.noGoodBackup,
+              if (report.alert == BackupAlert.stopped) says.backupsStopped,
+              if (backup.lastOutcome == BackupOutcome.full) says.backupFull,
+              if (backup.lastOutcome == BackupOutcome.failed) says.backupFailed,
+            ],
+          ].join('\n'),
         ),
-        SizedBox(height: tokens.space2),
-        if (backup == null) ...[
-          Text(says.noBackup),
-          Text(says.noBackupAdvice),
-        ] else ...[
-          if (backup.lastSuccessAt == null)
-            Text(says.noGoodBackup)
-          else
-            Text(says.lastGoodBackup(_when(locale, backup.lastSuccessAt!))),
-          if (backup.lastOutcome != BackupOutcome.ok ||
-              report.alert == BackupAlert.stopped)
-            SizedBox(height: tokens.space2),
-          if (report.alert == BackupAlert.stopped) Text(says.backupsStopped),
-          if (backup.lastOutcome == BackupOutcome.full) Text(says.backupFull),
-          if (backup.lastOutcome == BackupOutcome.failed)
-            Text(says.backupFailed),
-        ],
-        if (update != null) ...[
-          SizedBox(height: tokens.space2),
-          Text(
-            _updateLine(says, update, _when(locale, update.at)),
-            style: update.outcome == UpdateOutcome.withoutCopy
-                ? TextStyle(color: theme.colorScheme.error)
-                : null,
+        Padding(
+          padding: EdgeInsetsDirectional.only(start: start, end: tokens.space4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (update != null)
+                Text(
+                  _updateLine(says, update, _when(locale, update.at)),
+                  style: update.outcome == UpdateOutcome.withoutCopy
+                      ? quiet?.copyWith(color: theme.colorScheme.error)
+                      : quiet,
+                ),
+              Wrap(
+                children: [
+                  TextButton(onPressed: _refresh, child: Text(says.checkAgain)),
+                  TextButton(
+                    onPressed: () => setState(() => _guide = !_guide),
+                    child: Text(_guide ? says.hideRecovery : says.howToRecover),
+                  ),
+                ],
+              ),
+              if (_guide) Text(says.recoverySteps, style: quiet),
+            ],
           ),
-        ],
-        Wrap(
-          children: [
-            TextButton(onPressed: _refresh, child: Text(says.checkAgain)),
-            TextButton(
-              onPressed: () => setState(() => _guide = !_guide),
-              child: Text(_guide ? says.hideRecovery : says.howToRecover),
-            ),
-          ],
         ),
-        if (_guide) Text(says.recoverySteps),
       ],
     );
   }

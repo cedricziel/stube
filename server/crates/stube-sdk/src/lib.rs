@@ -120,7 +120,7 @@ pub use jobs::{
 };
 pub use migration::Migration;
 pub use module::{Capability, Hosts, MODULE_CONTRACT_VERSION, Manifest, Module, ModuleError};
-pub use objects::{ObjectResolver, ObjectSummary};
+pub use objects::{LinePlace, ObjectResolver, ObjectSummary, SummaryLine};
 pub use page::{Cursors, Page, PageRequest, query_fingerprint};
 pub use pattern::{InvalidPattern, TypePattern};
 pub use principal::{

@@ -161,12 +161,104 @@ async fn an_event_is_found_by_title_place_and_note() {
     assert_eq!(shown["deep_link"], address);
     assert_eq!(shown["subtitle"], day("Tue 23 Mar 2027, 10:00 · Household"));
     let line = day("Tue 23 Mar 2027, 10:00 · Private");
-    assert_eq!(hit(&f, &anna, "clinic")["subtitle"], line);
+    let clinic = hit(&f, &anna, "clinic");
+    assert_eq!(clinic["subtitle"], line);
+    // The parts of the line, for a client that says them in another language.
+    let at = |place: &str| json!({"day": "2027-03-23", "time": "10:00", "place": place});
+    assert_eq!(shown["line"], at("household"));
+    assert_eq!(clinic["line"], at("private"));
 
     // An event without a title is found by its note.
     let nameless = file("zeppelin", "").replace("SUMMARY:", "DESCRIPTION:glacier");
     anna.import(&f, &private, &nameless);
     anna.finds(&f, "glacier", &["Untitled"]).await;
+    assert_eq!(hit(&f, &anna, "glacier")["line"]["untitled"], true);
+    f.stop().await;
+}
+
+/// Reads the English line of an event back from its parts.
+fn said(item: &Value) -> String {
+    let line = &item["line"];
+    let part = |key: &str| line[key].as_str();
+    let place = match part("place").unwrap() {
+        "private" => "Private",
+        "household" => "Household",
+        _ => part("place_name").unwrap(),
+    };
+    let Some(day) = part("day") else {
+        return place.to_owned();
+    };
+    let format = time::macros::format_description!("[year]-[month]-[day]");
+    let date = time::Date::parse(day, format).unwrap();
+    let time = part("time").map_or_else(String::new, |time| format!(", {time}"));
+    let zone = part("zone").map_or_else(String::new, |zone| format!(" {zone}"));
+    let year = if date.year() == time::OffsetDateTime::now_utc().year() {
+        String::new()
+    } else {
+        format!(" {}", date.year())
+    };
+    format!(
+        "{} {} {}{year}{time}{zone} · {place}",
+        &date.weekday().to_string()[..3],
+        date.day(),
+        &date.month().to_string()[..3],
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_parts_of_a_line_say_what_the_english_line_says() {
+    let f = enabled().await;
+    let [anna, bert] = two(&f).await;
+    let [shared, _] = anna.calendars(&f);
+    let club = anna.step(&f, "POST", "", &json!({"name": "Club"})).body;
+    let club = club["id"].as_str().unwrap().to_owned();
+    let event = |title: &str, more: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:{title}\r\nSUMMARY:Harbour {title}\r\n{more}\r\nEND:VEVENT\r\n"
+        )
+    };
+    let calendar = |events: &[String]| {
+        let events = events.concat();
+        format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{events}END:VCALENDAR\r\n")
+    };
+    let days = "DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270109";
+    let weekly = "DTSTART;TZID=Europe/Berlin:20200107T193000\r\nRRULE:FREQ=WEEKLY";
+    let ours = calendar(&[event("trip", days), event("choir", weekly)]);
+    anna.import(&f, &shared, &ours);
+    let theirs = calendar(&[event("call", "DTSTART:20270105T140000Z")]);
+    anna.import(&f, &club, &theirs);
+    anna.finds(
+        &f,
+        "harbour",
+        &["Harbour call", "Harbour choir", "Harbour trip"],
+    )
+    .await;
+
+    let rest = search(&f, &anna.callers.0, "harbour");
+    for item in rest.body["items"].as_array().unwrap() {
+        assert_eq!(item["subtitle"], said(item), "{item}");
+        assert_eq!(item["line"].get("untitled"), None, "{item}");
+    }
+    let trip = json!({"day": "2027-01-05", "place": "household"});
+    assert_eq!(hit(&f, &anna, "trip")["line"], trip);
+    let call = json!({"day": "2027-01-05", "time": "14:00", "zone": "UTC",
+        "place": "named", "place_name": "Club"});
+    assert_eq!(hit(&f, &anna, "call")["line"], call);
+    let asked = json!({"query": "harbour", "mode": "lexical"});
+    let lines = |body: &Value| -> Vec<Value> {
+        let items = body["items"].as_array().unwrap();
+        items.iter().map(|item| item["line"].clone()).collect()
+    };
+    let tool = f.mcp_call(&anna.callers.1, "core_search", &asked);
+    assert_eq!(lines(tool.structured()), lines(&rest.body), "{}", tool.text);
+
+    // Bert may not see the calendar, so he gets neither the line nor its parts.
+    let answer = search(&f, &bert.callers.0, "harbour");
+    assert_eq!(lines(&answer.body).len(), 2, "{}", answer.text);
+    let tool = f.mcp_call(&bert.callers.1, "core_search", &asked);
+    for text in [&answer.text, &tool.text] {
+        assert!(!text.contains("Club") && !text.contains("UTC"), "{text}");
+    }
     f.stop().await;
 }
 

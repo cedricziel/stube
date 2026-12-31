@@ -150,6 +150,15 @@ browser, which the refusal cannot know, so it names the choice in English and in
 
 The Apple setup file that the device setup page hands out is not a page and stays English.
 
+## Search results
+
+A search result carries a finished English line, such as "Tue 5 Jan, 14:00 · Household". A
+client must not take it apart, because names can hold the same signs. Calendar and Contacts
+therefore send its parts beside it in `line`: the day, the time, the zone where the line names
+one, what a person wrote, and the book or calendar. The English line is written from the same
+values and stays as it is, so older apps notice nothing. A client that gets no `line`, from an
+older server or another module, shows the English line.
+
 ## Guides
 
 A German guide lives in `docs/de/` under the name of the English one, and the two link to each
@@ -182,3 +191,5 @@ words. It settles the wording; a correction from a reader changes the list first
 ## Spec amendments
 
 - `client-architecture/proposal.md`: the line on translations points to this change.
+- `core-foundation`, object resolution: a summary can carry the parts of its subtitle.
+- `search-and-activity`, search: a result carries them too.

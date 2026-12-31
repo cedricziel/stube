@@ -10,8 +10,10 @@
 //! In a household that lets faces be recognised, the same code also looks for them, with the
 //! worker's face model, in `photos.faces-detect` and with its own state (`work`). When that is
 //! switched off, nothing is looked for any more, and the faces found so far stay.
+//! `photos.faces-cluster` (`cluster`) gives the faces found to the people they belong to.
 
 mod batch;
+mod cluster;
 mod faces;
 mod forget;
 mod library;
@@ -42,6 +44,7 @@ use crate::timeline::AssetKind;
 const KICK: &str = "photos.ml-kick";
 const PROCESS: &str = "photos.ml-process";
 const DETECT: &str = "photos.faces-detect";
+const CLUSTER: &str = "photos.faces-cluster";
 const FORGET: &str = "photos.ml-forget";
 
 /// How long the deletion waits after the search was switched off. A search document that was
@@ -107,7 +110,7 @@ impl Reading {
         let mut tx = ctx.begin(&scope).await.map_err(|_| database())?;
         for work in Work::ALL {
             let reads = follow(ctx, &mut tx, work, work.is_wanted(wants)).await?;
-            if reads && self.worker(work)?.is_some() {
+            if let (true, Some(worker)) = (reads, self.worker(work)?) {
                 library::add_next(&mut tx, work)
                     .await
                     .map_err(|_| database())?;
@@ -115,6 +118,9 @@ impl Reading {
                     .await
                     .map_err(|_| database())?;
                 start_if_due(ctx, &mut tx, work, Duration::ZERO).await?;
+                if work == Work::Faces {
+                    cluster::start_if_due(ctx, &mut tx, worker.model()).await?;
+                }
             }
         }
         note_silence(&mut tx, is_silent).await?;
@@ -317,6 +323,7 @@ impl PhotoIntelligence for Reading {
                 .max_attempts(20),
             );
         }
+        cluster::contribute(contributions, self);
         contributions.add(
             JobKind::new(FORGET, Arc::new(forget::Handler(self.clone())))
                 .priority(-1)

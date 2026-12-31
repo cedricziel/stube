@@ -55,6 +55,8 @@ void main() {
     void Function(String, ToastKind)? onToast,
     Future<List<ObjectRef>> Function(List<String> ids)? resolve,
     Future<bool> Function(String id)? save,
+    Future<bool> Function({required String name, required List<int> bytes})?
+    saveText,
     ModuleProgressSink? progress,
   }) => ModuleWebViewHost(
     moduleId: 'files',
@@ -75,6 +77,7 @@ void main() {
     onToast: onToast,
     resolveObjects: resolve,
     saveObject: save,
+    saveText: saveText,
     progress: progress,
     mountTimeout: mountTimeout,
     closeAnswerTimeout: closeAnswerTimeout,
@@ -1273,6 +1276,325 @@ void main() {
       await settle();
 
       expect(asked, isEmpty);
+    });
+  });
+
+  group('objects.saveText', () {
+    const fileId = 'stube:files:file:0190aa00-0000-7000-8000-000000000003';
+
+    void saveRequest(int id, Object? object) => post({
+      'id': id,
+      'method': 'objects.save',
+      'args': {'object': object},
+    });
+
+    void tableRequest(int id, Map<String, Object?> args) =>
+        post({'id': id, 'method': 'objects.saveText', 'args': args});
+
+    test('only_csv_text_is_accepted', () async {
+      final asked = <(String, List<int>)>[];
+      final host = make(
+        saveText: ({required String name, required List<int> bytes}) async {
+          asked.add((name, bytes));
+          return true;
+        },
+      );
+      await mount(host);
+
+      for (final (i, args) in [
+        (3, {'name': 'x.csv', 'type': 'text/plain', 'text': 'a'}),
+        (4, {'name': 'x.csv', 'type': 'text/csv;charset=utf-8', 'text': 'a'}),
+        (5, {'name': 'x.csv', 'text': 'a'}),
+        (6, {'name': 'x.csv', 'type': 'text/csv', 'text': 'a\uD800b'}),
+        (7, {'name': 'x.csv', 'type': 'text/csv', 'text': 7}),
+      ]) {
+        tableRequest(i, args.cast<String, Object?>());
+      }
+      await settle();
+
+      for (var i = 3; i <= 7; i++) {
+        expect(
+          reply('{"id":$i}'),
+          contains('"invalid-argument"'),
+          reason: '$i',
+        );
+      }
+      expect(asked, isEmpty);
+
+      tableRequest(10, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': '\uFEFF"Name"\r\n',
+        'path': '/etc/passwd',
+        'bytes': 'AAAA',
+      });
+      await settle();
+
+      expect(asked, hasLength(1));
+      expect(asked.single.$1, 'Paperwork.csv');
+      expect(asked.single.$2, utf8.encode('\uFEFF"Name"\r\n'));
+      expect(
+        reply('{"id":10}'),
+        'window.__stubeBridgeReply(10, {"result":{"saved":true}})',
+      );
+    });
+
+    test('a_table_over_the_limit_is_too_large', () async {
+      final asked = <String>[];
+      final host = make(
+        saveText: ({required String name, required List<int> bytes}) async {
+          asked.add(name);
+          return true;
+        },
+      );
+      await mount(host);
+
+      tableRequest(3, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x' * (1024 * 1024 + 1),
+      });
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"too-large"'));
+      expect(asked, isEmpty);
+    });
+
+    test('a_large_table_is_answered_not_dropped', () async {
+      final text = 'x' * (400 * 1024);
+      final asked = <List<int>>[];
+      final host = make(
+        saveText: ({required String name, required List<int> bytes}) async {
+          asked.add(bytes);
+          return true;
+        },
+      );
+      await mount(host);
+
+      tableRequest(3, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': text,
+      });
+      await settle();
+
+      expect(asked.single.length, 400 * 1024);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":{"saved":true}})',
+      );
+    });
+
+    test('other_messages_keep_their_limit', () async {
+      final toasts = <String>[];
+      final host = make(onToast: (message, _) => toasts.add(message));
+      await mount(host);
+
+      post({
+        'id': 9,
+        'method': 'toast',
+        'args': {'message': 'x' * (300 * 1024), 'kind': 'info'},
+      });
+      await settle();
+
+      expect(
+        page.scripts.any((s) => s.startsWith('window.__stubeBridgeReply(9,')),
+        isFalse,
+      );
+      expect(toasts, isEmpty);
+    });
+
+    test('a_table_and_a_file_share_one_save', () async {
+      final fileAnswer = Completer<bool>();
+      final tableAnswer = Completer<bool>();
+      final files = <String>[];
+      final tables = <String>[];
+      final host = make(
+        save: (id) {
+          files.add(id);
+          return fileAnswer.future;
+        },
+        saveText: ({required String name, required List<int> bytes}) {
+          tables.add(name);
+          return tableAnswer.future;
+        },
+      );
+      await mount(host);
+
+      saveRequest(3, fileId);
+      tableRequest(4, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+      expect(reply('{"id":4}'), contains('"busy"'));
+      fileAnswer.complete(true);
+      await settle();
+
+      tableRequest(5, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      saveRequest(6, fileId);
+      await settle();
+      expect(reply('{"id":6}'), contains('"busy"'));
+      tableAnswer.complete(true);
+      await settle();
+
+      expect(files, [fileId]);
+      expect(tables, ['Paperwork.csv']);
+      expect(reply('{"id":3}'), contains('"saved":true'));
+      expect(reply('{"id":5}'), contains('"saved":true'));
+    });
+
+    test('objects_save_still_takes_only_an_id', () async {
+      final asked = <String>[];
+      final host = make(
+        save: (id) async {
+          asked.add(id);
+          return true;
+        },
+      );
+      await mount(host);
+
+      saveRequest(3, {
+        'id': fileId,
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+
+      expect(asked, [fileId]);
+      expect(
+        reply('{"id":3}'),
+        'window.__stubeBridgeReply(3, {"result":{"saved":true}})',
+      );
+    });
+
+    test('a_table_before_mount_is_refused', () async {
+      final asked = <String>[];
+      final host = make(
+        saveText: ({required String name, required List<int> bytes}) async {
+          asked.add(name);
+          return true;
+        },
+      );
+      await host.open();
+      await settle();
+
+      tableRequest(1, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+
+      expect(reply('{"id":1}'), contains('"out-of-order"'));
+      expect(asked, isEmpty);
+    });
+
+    test('a_table_without_a_handler_answers_unavailable', () async {
+      final host = make();
+      await mount(host);
+
+      tableRequest(3, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+
+      expect(reply('{"id":3}'), contains('"unavailable"'));
+      expect(host.unavailableServices, {'objects.saveText': 1});
+    });
+
+    test('a_failed_table_lets_the_next_save_work', () async {
+      var attempts = 0;
+      final host = make(
+        saveText: ({required String name, required List<int> bytes}) async {
+          attempts += 1;
+          if (attempts == 1) throw StateError('dialog broke');
+          return true;
+        },
+      );
+      await mount(host);
+
+      tableRequest(3, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+      expect(reply('{"id":3}'), contains('"failed"'));
+      expect(reply('{"id":3}'), isNot(contains('dialog broke')));
+
+      tableRequest(4, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+
+      expect(attempts, 2);
+      expect(reply('{"id":4}'), contains('"saved":true'));
+    });
+
+    test(
+      'a_table_that_ends_after_the_session_ended_tells_the_page_nothing',
+      () async {
+        final answer = Completer<bool>();
+        final host = make(
+          saveText: ({required String name, required List<int> bytes}) =>
+              answer.future,
+        );
+        await mount(host);
+
+        tableRequest(3, {
+          'name': 'Paperwork.csv',
+          'type': 'text/csv',
+          'text': 'x',
+        });
+        await settle();
+        await handoff.end();
+        await settle();
+        answer.complete(true);
+        await settle();
+
+        expect(host.state, ModuleWebViewState.ended);
+        expect(
+          page.scripts.where(
+            (s) => s.startsWith('window.__stubeBridgeReply(3,'),
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test('a_table_ending_after_page_close_reaches_nothing', () async {
+      final answer = Completer<bool>();
+      final host = make(
+        saveText: ({required String name, required List<int> bytes}) =>
+            answer.future,
+      );
+      await mount(host);
+
+      tableRequest(3, {
+        'name': 'Paperwork.csv',
+        'type': 'text/csv',
+        'text': 'x',
+      });
+      await settle();
+      host.dispose();
+      answer.complete(true);
+      await settle();
+
+      expect(
+        page.scripts.where((s) => s.startsWith('window.__stubeBridgeReply(3,')),
+        isEmpty,
+      );
     });
   });
 

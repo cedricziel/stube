@@ -141,6 +141,12 @@ final class WebModuleMount extends ChangeNotifier {
       ? ModuleHostMode.web
       : ModuleHostMode.browser;
 
+  /// Whether the module has no page that Hub can show, only the way to the browser.
+  bool get opensInBrowser => switch (_host?.state) {
+    ModuleWebViewState.noBundle || ModuleWebViewState.needsNewerApp => true,
+    _ => false,
+  };
+
   /// The module route that shows, or that shows as soon as the page is there.
   String get route => _routes.last;
 
@@ -398,6 +404,10 @@ final class WebModuleMount extends ChangeNotifier {
             dialog: dialog,
             isCurrent: current,
           );
+    final canSaveText =
+        saver != null &&
+        (defaultTargetPlatform == TargetPlatform.iOS ||
+            defaultTargetPlatform == TargetPlatform.android);
     final host = ModuleWebViewHost(
       moduleId: moduleId,
       expectedAccountId: session.record.accountId,
@@ -444,6 +454,7 @@ final class WebModuleMount extends ChangeNotifier {
       },
       resolveObjects: resolve,
       saveObject: saver?.save,
+      saveText: canSaveText ? saver.saveTextBytes : null,
       folderArchives: saver?.openArchive != null,
       progress: openProgress?.call(moduleId, household),
       uploads: _pendingUploads,

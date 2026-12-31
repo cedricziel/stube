@@ -24,6 +24,25 @@ A summary SHALL carry `in_own_space` with the value `true` when its `subtitle` i
 - **WHEN** a member resolves a file in their own space, and another member whom that whole space is shared with resolves the same file
 - **THEN** only the first summary has `in_own_space`, and both have the same `subtitle`
 
+### Requirement: A summary can carry the parts of its subtitle
+
+A summary MAY carry `line` with the parts its `subtitle` shows: `day`, `time`, `zone`, `about`, `place` (`private`, `household` or `named`), `place_name`, and `untitled` when `title` is the module's own word. A client can then say them in the reader's language. Parts and `subtitle` SHALL come from the same values. A part that the subtitle does not show SHALL be left out. `title` and `subtitle` SHALL NOT change with the language.
+
+#### Scenario: An event at a time
+
+- **WHEN** a member finds an event on 5 January 2027 at 14:00 in the household's calendar
+- **THEN** `line` has `day` = "2027-01-05", `time` = "14:00" and `place` = "household", and the English `subtitle` stays
+
+#### Scenario: A module that sends no parts
+
+- **WHEN** a module does not set `line`
+- **THEN** the summary has no `line`, and clients show its `subtitle`
+
+#### Scenario: Somebody without access
+
+- **WHEN** a member searches for an event in a calendar they cannot view
+- **THEN** they get neither its `subtitle` nor its `line`
+
 ### Requirement: Clients resolve mixed global IDs in one call
 
 `POST /api/v1/objects/resolve` with `{"ids": [...]}` (1 to 100 global IDs, any modules) SHALL return `200` with `items` in request order for objects the caller may view, and `not_found` listing every other ID. The call changes nothing.

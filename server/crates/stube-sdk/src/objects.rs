@@ -32,6 +32,8 @@ pub struct ObjectSummary {
     /// Whether the subtitle is a path that starts in the caller's own space, so a client can
     /// name that space in the caller's language. Never `true` for somebody else's own space.
     pub in_own_space: bool,
+    /// What the title and the subtitle are made of, when the module says it.
+    pub line: Option<SummaryLine>,
     /// An icon name from [`crate::icons::NAMES`].
     pub icon: String,
     /// The media type, when the object has content.
@@ -66,6 +68,7 @@ impl ObjectSummary {
             title: title.into(),
             subtitle: None,
             in_own_space: false,
+            line: None,
             icon: icon.into(),
             mime: None,
             updated_at,
@@ -89,6 +92,13 @@ impl ObjectSummary {
         self
     }
 
+    /// Sets what the title and the subtitle are made of.
+    #[must_use]
+    pub fn with_line(mut self, line: SummaryLine) -> Self {
+        self.line = Some(line);
+        self
+    }
+
     /// Sets the media type.
     #[must_use]
     pub fn with_mime(mut self, mime: impl Into<String>) -> Self {
@@ -108,6 +118,94 @@ impl ObjectSummary {
     pub fn with_web_url(mut self, url: impl Into<String>) -> Self {
         self.web_url = Some(url.into());
         self
+    }
+}
+
+/// The parts of a summary's English subtitle, so that a client can say them in the reader's
+/// language. It holds only what the subtitle shows, and the subtitle stays as it is for
+/// clients that do not know the parts.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SummaryLine {
+    /// The day, as `2027-01-05`.
+    pub day: Option<String>,
+    /// The time on that day, as `14:00`. `None` with a day means all day.
+    pub time: Option<String>,
+    /// The time zone, where the subtitle names one.
+    pub zone: Option<String>,
+    /// What a person wrote, such as a company or a phone number.
+    pub about: Option<String>,
+    /// The book, calendar or other collection that holds the object.
+    pub place: Option<LinePlace>,
+    /// Whether the object has no title, so that the summary's title is the module's own word.
+    pub untitled: bool,
+}
+
+/// The collection that a [`SummaryLine`] names.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinePlace {
+    /// The caller's own one, which the subtitle calls "Private".
+    Private,
+    /// The one of the whole household, which the subtitle calls "Household".
+    Household,
+    /// One with a name that a person gave it.
+    Named(String),
+}
+
+impl SummaryLine {
+    /// A line that says nothing yet.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Sets the day, as `2027-01-05`.
+    #[must_use]
+    pub fn on_day(mut self, day: impl Into<String>) -> Self {
+        self.day = Some(day.into());
+        self
+    }
+
+    /// Sets the time, as `14:00`, and the time zone where the subtitle names one.
+    #[must_use]
+    pub fn at_time(mut self, time: impl Into<String>, zone: Option<String>) -> Self {
+        self.time = Some(time.into());
+        self.zone = zone;
+        self
+    }
+
+    /// Sets what a person wrote.
+    #[must_use]
+    pub fn about(mut self, about: impl Into<String>) -> Self {
+        self.about = Some(about.into());
+        self
+    }
+
+    /// Sets the collection that holds the object.
+    #[must_use]
+    pub fn in_place(mut self, place: LinePlace) -> Self {
+        self.place = Some(place);
+        self
+    }
+
+    /// Sets whether the object has no title.
+    #[must_use]
+    pub fn with_untitled(mut self, untitled: bool) -> Self {
+        self.untitled = untitled;
+        self
+    }
+}
+
+impl LinePlace {
+    /// The word for it in an English subtitle.
+    #[must_use]
+    pub fn english(&self) -> &str {
+        match self {
+            Self::Private => "Private",
+            Self::Household => "Household",
+            Self::Named(name) => name,
+        }
     }
 }
 

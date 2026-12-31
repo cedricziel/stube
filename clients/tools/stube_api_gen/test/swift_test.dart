@@ -142,7 +142,10 @@ void main() {
     expect(calls, contains('["api", "music", "v1", "artwork", id]'));
     expect(calls, contains(r'("size", size.map { String($0) })'));
     expect(calls, isNot(contains('async throws')));
-    expect(swiftOperations, contains('getMusicArtwork'));
+    expect(
+      swiftOperations,
+      containsAll(['getMusicArtwork', 'listMusicAlbums', 'getMusicAlbum']),
+    );
   });
 
   test('refuses what it cannot express', () {

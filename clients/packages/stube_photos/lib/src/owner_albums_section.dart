@@ -43,6 +43,7 @@ class OwnerAlbumsSection extends StatefulWidget {
     required this.retryDeadline,
     required this.onRetryAfter,
     this.onReauthenticate,
+    this.onSignInAgain,
     this.addAssetIds,
     this.addsVideo = false,
     this.onAdded,
@@ -82,6 +83,9 @@ class OwnerAlbumsSection extends StatefulWidget {
   /// Signs in again without leaving the account. With it, a list that loads by itself never ends
   /// the session: it offers this instead of calling [onAuthenticationFailure].
   final VoidCallback? onReauthenticate;
+
+  /// See [OwnerAlbumContentsView.onSignInAgain].
+  final Future<void> Function(AccountSession session)? onSignInAgain;
 
   /// When present, offer destinations for these photos instead of opening albums.
   final List<String>? addAssetIds;
@@ -2059,6 +2063,7 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
         httpClient: widget.httpClient,
         isSessionActive: widget.isSessionActive,
         onAuthenticationFailure: widget.onAuthenticationFailure,
+        onSignInAgain: widget.onSignInAgain,
         retryDeadline: widget.retryDeadline,
         onRetryAfter: widget.onRetryAfter,
         now: widget.now,

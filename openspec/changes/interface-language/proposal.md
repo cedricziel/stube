@@ -58,7 +58,8 @@ with the crate, package or module that shows them.
   The German "Sie" is the private-use tag `de-x-formal`, because no registered subtag
   means it.
 - **SDK:** an optional map of translated names on a navigation entry, and optional category
-  names and title sentences on a notification kind (module contract 1.60). Additive.
+  names and title sentences on a notification kind (module contract 1.60), and the optional parts of
+  a summary's subtitle (module contract 1.61). Additive.
 
 ## Non-goals
 

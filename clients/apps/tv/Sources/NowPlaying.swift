@@ -2,42 +2,105 @@
     import SwiftUI
     import UIKit
 
-    /// Full-screen audio player for one Music track: artwork, credits, progress and transport.
+    /// Shows the session's music, after starting `queue` when it is given. Leaving the screen keeps it on.
     struct NowPlaying: View {
         let api: Media
-        let track: Entry
-        @StateObject private var stream: Stream
+        let connection: Connection
+        var queue: TrackQueue?
+        @State private var started = false
+
+        var body: some View {
+            ZStack {
+                // An empty view would never appear, so the queue would not start.
+                Color.black.ignoresSafeArea()
+                if let stream = connection.music { Player(api: api, connection: connection, stream: stream) }
+            }
+            .toolbar(.hidden, for: .tabBar)
+            .onAppear {
+                if let queue, !started { connection.play(queue) }
+                started = true
+            }
+        }
+    }
+
+    /// The way back to the music from the Music tab.
+    struct NowPlayingLink: View {
+        let api: Media
+        let connection: Connection
+        @ObservedObject var stream: Stream
+
+        var body: some View {
+            NavigationLink {
+                NowPlaying(api: api, connection: connection)
+            } label: {
+                Label(stream.track?.displayTitle ?? "", systemImage: icon).lineLimit(1)
+            }
+            .accessibilityLabel("Now Playing, \(stream.track?.displayTitle ?? "")")
+        }
+
+        private var icon: String {
+            stream.failed ? "exclamationmark.triangle" : stream.isPlaying ? "speaker.wave.2.fill" : "pause.fill"
+        }
+    }
+
+    /// Full-screen audio player for one track or a whole album: artwork, credits, progress and transport.
+    private struct Player: View {
+        let api: Media
+        let connection: Connection
+        @ObservedObject var stream: Stream
+        @State private var lyrics: Lyrics?
+        @State private var reading = false
         @State private var backdrop: UIImage?
         @FocusState private var playFocused: Bool
-
-        init(api: Media, track: Entry, connection: Connection) {
-            self.api = api
-            self.track = track
-            _stream = StateObject(wrappedValue: Stream(api: api, route: .track(track.id), connection: connection))
-        }
 
         var body: some View {
             ZStack {
                 backdropView.ignoresSafeArea()
                 if stream.failed {
-                    ContentUnavailableView("Can’t play this track", systemImage: "play.slash")
+                    ContentUnavailableView {
+                        Label("Can’t play this track", systemImage: "play.slash")
+                    } description: {
+                        Text(stream.track?.displayTitle ?? "")
+                    } actions: {
+                        if stream.hasNext { Button("Next track") { stream.next() } }
+                    }
                 } else {
                     HStack(spacing: 80) {
-                        TrackArtwork(api: api, artwork: track.artwork, onImage: { backdrop = $0 })
-                            .frame(width: 560, height: 560)
-                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                            .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
-                            .accessibilityHidden(true)
+                        ZStack {
+                            let shown = reading ? lyrics : nil
+                            // Stays in place under the lyrics, because it also loads the backdrop.
+                            TrackArtwork(api: api, artwork: stream.track?.artwork, onImage: { backdrop = $0 })
+                                .frame(width: 560, height: 560)
+                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+                                .opacity(shown == nil ? 1 : 0)
+                                .accessibilityHidden(true)
+                            if let shown {
+                                LyricsView(lyrics: shown, current: shown.current(at: stream.elapsed))
+                                    .frame(width: 800).focusSection()
+                            }
+                        }
                         details
                     }
                     .padding(80)
                 }
             }
             .environment(\.colorScheme, .dark)
-            .toolbar(.hidden, for: .tabBar)
-            .onAppear { stream.play() }
-            .onDisappear { stream.stop() }
+            .task(id: stream.track?.id) { await loadLyrics() }
             .onPlayPauseCommand { if !stream.failed { stream.togglePlayback() } }
+        }
+
+        private func loadLyrics() async {
+            lyrics = nil
+            guard let id = stream.track?.id else { return }
+            do {
+                let found = try await api.lyrics(id)
+                if !Task.isCancelled { lyrics = found }
+            } catch MediaError.denied {
+                if !Task.isCancelled { connection.denied(api) }
+            } catch {
+                // The music goes on without them.
+            }
         }
 
         private var backdropView: some View {
@@ -59,19 +122,23 @@
         }
 
         private var details: some View {
-            VStack(alignment: .leading, spacing: 28) {
+            let track = stream.track
+            return VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(track.displayTitle)
+                    if let position = stream.position {
+                        Text("Track \(position)").font(.headline).foregroundStyle(.secondary)
+                    }
+                    Text(track?.displayTitle ?? "")
                         .font(.system(size: 64, weight: .bold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                    if !track.displayArtists.isEmpty {
-                        Text(track.displayArtists.joined(separator: ", "))
+                    if let artists = track?.displayArtists, !artists.isEmpty {
+                        Text(artists.joined(separator: ", "))
                             .font(.title2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if let album = track.displayAlbum {
+                    if let album = track?.displayAlbum {
                         Text(album)
                             .font(.title3)
                             .foregroundStyle(.secondary)
@@ -80,6 +147,16 @@
                 }
                 progress
                 controls
+                if lyrics != nil {
+                    Button {
+                        reading.toggle()
+                    } label: {
+                        Label(reading ? "Hide lyrics" : "Lyrics", systemImage: "quote.bubble")
+                    }
+                    // Full width, so that Down from any control reaches it.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
+                }
             }
             .frame(maxWidth: 720, alignment: .leading)
         }
@@ -112,14 +189,22 @@
 
         private var controls: some View {
             HStack(spacing: 28) {
+                if stream.position != nil {
+                    transport("Previous track", "backward.end.fill") { stream.previous() }
+                }
                 transport("Back 10 seconds", "gobackward.10") { stream.skip(seconds: -10) }
                     .disabled(stream.duration == nil)
                 transport(playTitle, playIcon) { stream.togglePlayback() }
                     .focused($playFocused)
                 transport("Forward 10 seconds", "goforward.10") { stream.skip(seconds: 10) }
                     .disabled(stream.duration == nil)
+                if stream.position != nil {
+                    transport("Next track", "forward.end.fill") { stream.next() }
+                        .disabled(!stream.hasNext)
+                }
             }
             .defaultFocus($playFocused, true)
+            .onAppear { playFocused = true }
         }
 
         private func transport(

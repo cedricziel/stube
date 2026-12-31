@@ -1,6 +1,6 @@
 # Stube on Apple TV
 
-This developer build needs tvOS 17 or later and an HTTPS Stube server with phone sign-in and Photos or Music enabled. Videos and photos come from your own and shared albums. Add media to an album first if it only appears in the timeline. Music lists tracks by title.
+This developer build needs tvOS 17 or later and an HTTPS Stube server with phone sign-in and Photos or Music enabled. Videos and photos come from your own and shared albums and from your own library by month. Music lists albums, artists and tracks.
 
 ## Build
 
@@ -28,7 +28,7 @@ bundle exec fastlane ios tv_archive version:1.0.0 build_number:1
 1. Enter your HTTPS server address on Apple TV and choose **Sign in with your phone**. If prompted to update, upgrade your Stube server first.
 2. Scan the QR code or open the displayed address on your phone and enter the short code. Sign in to the right household. Approve only when the code matches the TV. If it expires, request another code on the TV.
 3. Choose **Photos and videos** and open an album, or choose **Music**. Only approved libraries appear. Select a photo for a full-screen preview or a video or track for playback. Use Back to return. Playback requires a format supported by Apple TV.
-4. Anyone using this TV can reopen your libraries. Leaving the app stops playback but keeps you signed in. **Account** shows the server, the libraries this TV can open and the app version. Choose **Sign out** there and confirm to remove access. If the TV is offline, also end the session in Stube settings.
+4. Anyone using this TV can reopen your libraries, including photos that are in no album. Archived and hidden photos never appear. Leaving the app stops playback but keeps you signed in. **Account** shows the server, the libraries this TV can open and the app version. Choose **Sign out** there and confirm to remove access. If the TV is offline, also end the session in Stube settings.
 
 If you created an access token for an earlier TV build, revoke it under **Settings → App passwords and tokens → Access tokens**.
 
@@ -36,13 +36,23 @@ If you created an access token for an earlier TV build, revoke it under **Settin
 
 Move left or right along the album covers to see a larger preview and the item count. Select an album to open its grid. If the grid offers **Load more**, load the photos you want to include before starting a slideshow.
 
-Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. At the last photo, press Play/Pause again to replay from the first loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. With VoiceOver, use the photo’s Actions menu to move between photos, play and pause the slideshow, or choose Replay slideshow at the last photo.
+Choose **All photos** at the top to see your whole library. The months are on the left, newest first. Select one to show its photos on the right.
+
+Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. At the last photo, press Play/Pause again to replay from the first loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. Choose **Shuffle** above the photos to show the whole album or month in random order, without pressing Load more first. The show starts over at the end and runs until you press Play/Pause or Back. Start an album in **Music** first to hear it meanwhile.
+
+With VoiceOver, use the photo’s Actions menu to move between photos, play and pause the slideshow, or choose Replay slideshow at the last photo.
 
 ## Listen to music
 
-Choose **Music** to browse tracks by title. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
+Choose **Music** to browse albums by cover. Open an album and choose **Play**, or select a track to start there. The album plays to its last track.
 
-Select a track to open Now Playing, which shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. Select Replay at the end to listen again. Back stops playback and returns to your track list or results.
+Choose **Artists** to find someone’s own albums, followed by the albums they appear on.
+
+Choose **Tracks** to browse every track by title. A track you select there plays alone. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
+
+Now Playing shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. In an album, the outer buttons go to the previous and next track. The previous button restarts a track that has played for more than three seconds. If Apple TV cannot play a track, choose **Next track** to go on. If the file holds lyrics, choose **Lyrics** to read along. Timed lyrics follow the music. For other lyrics, press Left and scroll with Up and Down.
+
+Select Replay at the end to hear the last track again. Back returns to the album, track list or results and the music goes on, also while you look at photos. To return to Now Playing, choose the track name at the top right of **Music**. Play/Pause works anywhere outside a photo, where it runs the slideshow. A video pauses the music. Leaving the app stops it.
 
 ## Checks
 

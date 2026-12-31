@@ -68,6 +68,7 @@ final class HostPageConfig {
     this.locale,
     this.uploadsPending = false,
     this.folderArchives = false,
+    this.saveText = false,
     this.linkKey,
   });
 
@@ -102,6 +103,9 @@ final class HostPageConfig {
   /// Whether this mount can save folder ZIPs in the platform dialog.
   final bool folderArchives;
 
+  /// Whether this mount offers `ctx.objects.saveText` for a page-made table.
+  final bool saveText;
+
   /// Proves to the bridge that the page's own script, and not the module, asks
   /// for a call or a mail (`links.open`). The script takes it out of the page
   /// before it loads the bundle.
@@ -111,6 +115,7 @@ final class HostPageConfig {
   Map<String, Object?> toJson() => {
     'contractVersion': webContractVersion,
     if (folderArchives) 'folderArchives': true,
+    if (saveText) 'saveText': true,
     'linkKey': ?linkKey,
     'module': {'id': moduleId, 'version': moduleVersion},
     'bundle': {

@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx,
-    ObjectSummary, Problem, TxScope,
+    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, LinePlace, ModuleCtx,
+    ObjectSummary, Problem, SummaryLine, TxScope,
     authz::ObjectRef,
     db::sqlx::{self, types::Json},
     jobs::{EnqueueRequest, ErrorCode, JobCtx, JobKind, JobOutcome, JobPayload},
@@ -419,20 +419,31 @@ impl SearchSummaries for Found {
                         Some(Json(summary)) => summary,
                         None => summaries::of(&Card::parse(&source?)?).0,
                     };
-                    let book = name.unwrap_or_else(|| {
-                        if private { "Private" } else { "Household" }.to_owned()
-                    });
-                    Some(shown(id, etag, &book, summary))
+                    let book = match name {
+                        Some(name) => LinePlace::Named(name),
+                        None if private => LinePlace::Private,
+                        None => LinePlace::Household,
+                    };
+                    Some(shown(id, etag, book, summary))
                 })
                 .collect()
         })
     }
 }
 
-fn shown(id: Uuid, etag: Uuid, book: &str, card: Summary) -> Result<ObjectSummary, Problem> {
+fn shown(id: Uuid, etag: Uuid, book: LinePlace, card: Summary) -> Result<ObjectSummary, Problem> {
     let id = global("card", id)?;
     let opens = format!("/contacts/contact/{id}");
     let about = card.company.or_else(|| card.phones.into_iter().next());
-    let line = about.map_or_else(|| book.to_owned(), |about| format!("{about} · {book}"));
-    Ok(ObjectSummary::new(id, CARD, card.name, "user", changed(etag), opens).with_subtitle(line))
+    let mut line = SummaryLine::new();
+    let mut subtitle = book.english().to_owned();
+    if let Some(about) = about {
+        subtitle = format!("{about} · {subtitle}");
+        line = line.about(about);
+    }
+    Ok(
+        ObjectSummary::new(id, CARD, card.name, "user", changed(etag), opens)
+            .with_subtitle(subtitle)
+            .with_line(line.in_place(book)),
+    )
 }

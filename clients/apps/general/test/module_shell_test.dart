@@ -774,7 +774,7 @@ void main() {
     await open(tester);
     await chooseSettings(tester);
     await tester.pumpAndSettle();
-    expect(find.text('No backup recorded yet'), findsOneWidget);
+    expect(find.textContaining('No backup recorded yet'), findsOneWidget);
     Future<void> tap(String label) async {
       await tester.ensureVisible(find.text(label));
       await tester.tap(find.text(label));

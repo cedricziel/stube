@@ -44,21 +44,25 @@ class ModuleStatusPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
-    return StubeEmptyState(
-      title: title,
-      icon: icon,
-      description: description,
-      action: actions.isEmpty
-          ? null
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (final action in actions) ...<Widget>[
-                  action,
-                  SizedBox(height: tokens.space2),
+    return StubeReadable(
+      child: StubeEmptyState(
+        title: title,
+        icon: icon,
+        description: description,
+        action: actions.isEmpty
+            ? null
+            : Column(
+                crossAxisAlignment: StubeScaffold.isWide(context)
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (final action in actions) ...<Widget>[
+                    action,
+                    SizedBox(height: tokens.space2),
+                  ],
                 ],
-              ],
-            ),
+              ),
+      ),
     );
   }
 }

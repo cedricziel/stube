@@ -18,6 +18,7 @@ class StubeDestination {
     required this.page,
     this.id,
     this.title,
+    this.titled = true,
     this.subtitle,
     this.largeTitle = false,
     this.keepAlive = false,
@@ -34,8 +35,13 @@ class StubeDestination {
 
   /// A page title for the top bar while this destination is on screen; none by default.
   ///
-  /// The bar's own height does not change. Leave it unset where the label already names the page.
+  /// The bar's own height does not change. Leave it unset where the label already names the page:
+  /// beside the rail the bar then shows the [label], unless the page is not [titled].
   final String? title;
+
+  /// Whether the bar beside the rail names this destination by its [label] when it has no
+  /// [title]. Turn it off while the page draws that name itself, so that it is not there twice.
+  final bool titled;
 
   /// What of the page is on screen now, such as a month, shown under [title] while it has a
   /// value. It changes as the person scrolls, so it is not announced; the page does that.
@@ -67,6 +73,10 @@ class StubeDestination {
 
 /// The app's frame: a bottom bar on a phone and a rail on a wide screen (mobile-apps design D6,
 /// D18).
+///
+/// The rail takes the whole height of the window, so it stays in place whatever the page shows.
+/// The top bar, the page and [aboveNavigation] share the rest. Beside the rail a top bar that
+/// would hold nothing is left out.
 ///
 /// Up to four destinations fit the bottom bar; a fifth or later moves behind "More", which the
 /// bar shows as its fourth item and which opens the rest.
@@ -113,6 +123,12 @@ class StubeScaffold extends StatefulWidget {
 
   /// The windows above this width get the rail.
   static const railBreakpoint = 600.0;
+
+  /// Whether the window of [context] is wide enough for the rail.
+  static bool isWide(BuildContext context) =>
+      MediaQuery.sizeOf(context).width >=
+      (Theme.of(context).extension<StubeTokens>()?.breakpointCompact ??
+          railBreakpoint);
 
   @override
   State<StubeScaffold> createState() => _StubeScaffoldState();
@@ -167,12 +183,6 @@ class _StubeScaffoldState extends State<StubeScaffold> {
 
   bool get _more => widget.destinations.length > StubeScaffold.barSlots;
 
-  bool _isWide() {
-    final tokens = Theme.of(context).extension<StubeTokens>();
-    return MediaQuery.sizeOf(context).width >=
-        (tokens?.breakpointCompact ?? StubeScaffold.railBreakpoint);
-  }
-
   @override
   void initState() {
     super.initState();
@@ -190,7 +200,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final wide = _isWide();
+    final wide = StubeScaffold.isWide(context);
     if (_wide != null && wide != _wide && _focusedSlot != null) {
       _focusSlotAfterBuild(_focusedSlot!, onlyIfLost: true);
     }
@@ -243,7 +253,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
         final lost = focus == null || focus is FocusScopeNode;
         if (!lost || ModalRoute.of(context)?.isCurrent == false) return;
       }
-      final target = _slotFor(slot, wide: _isWide());
+      final target = _slotFor(slot, wide: StubeScaffold.isWide(context));
       void visit(Element element) {
         final widget = element.widget;
         if (widget is _Slot && widget.owner == this && widget.slot == target) {
@@ -351,7 +361,7 @@ class _StubeScaffoldState extends State<StubeScaffold> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final says = StubeTexts.ofScreen(context);
-    final wide = _isWide();
+    final wide = StubeScaffold.isWide(context);
     final destinations = widget.destinations;
     final shown = _more
         ? destinations.take(StubeScaffold.barSlots - 1).toList()
@@ -366,7 +376,9 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       onNotification: _trackScroll,
       child: _pages(destinations, selected, selectedIndex),
     );
-    final title = selected?.title;
+    final title =
+        selected?.title ??
+        (wide && (selected?.titled ?? false) ? selected?.label : null);
     final large = selected?.largeTitle ?? false;
     final back = selected?.onBack;
     final bar = AppBar(
@@ -387,39 +399,44 @@ class _StubeScaffoldState extends State<StubeScaffold> {
       actions: widget.actions,
     );
 
-    // One tree for both layouts: only the rail and the bar come and go, so the page is never
-    // remounted when the window changes width.
+    // One tree for both layouts: only the rail, the bars and the tray come and go around the
+    // keyed page, so it is never remounted when the window changes width.
     final selecting = _selecting > 0;
+    final hasBar = widget.showBar && !selecting;
+    final bareBar =
+        wide && title == null && back == null && widget.actions.isEmpty;
+    final ltr = Directionality.of(context) == TextDirection.ltr;
     return Scaffold(
-      appBar: widget.showBar && !selecting
-          ? PreferredSize(
-              preferredSize: bar.preferredSize,
-              // The bar alone would keep the tint of whichever page scrolled last.
-              child: FlexibleSpaceBarSettings(
-                toolbarOpacity: 1,
-                minExtent: bar.preferredSize.height,
-                maxExtent: bar.preferredSize.height,
-                currentExtent: bar.preferredSize.height,
-                isScrolledUnder: _scrolled.contains(widget.current),
-                child: bar,
-              ),
-            )
-          : null,
       body: LayoutBuilder(
-        builder: (context, bounds) => Column(
+        builder: (context, bounds) => Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
+            if (wide) ...<Widget>[
+              _rail(destinations, says),
+              const VerticalDivider(width: 1),
+            ],
             Expanded(
-              child: StubeSelectionHost(
-                changed: _selectionChanged,
-                child: _frame(wide, destinations, page, says),
+              key: const ValueKey('content'),
+              // The rail keeps clear of the notch on its side.
+              child: MediaQuery.removePadding(
+                context: context,
+                removeLeft: wide && ltr,
+                removeRight: wide && !ltr,
+                // Keyboard and screen readers leave the rail for good, then go from the bar down.
+                child: Semantics(
+                  container: true,
+                  explicitChildNodes: true,
+                  child: FocusTraversalGroup(
+                    child: _content(
+                      hasBar && !bareBar ? bar : null,
+                      page,
+                      clearTop: hasBar,
+                      trayHeight: bounds.maxHeight / 3,
+                    ),
+                  ),
+                ),
               ),
             ),
-            if (widget.aboveNavigation case final tray?)
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: bounds.maxHeight / 3),
-                child: SingleChildScrollView(primary: false, child: tray),
-              ),
           ],
         ),
       ),
@@ -465,47 +482,77 @@ class _StubeScaffoldState extends State<StubeScaffold> {
     );
   }
 
-  Widget _frame(
-    bool wide,
-    List<StubeDestination> destinations,
-    Widget page,
-    StubeTexts says,
-  ) {
-    return Row(
+  /// The [bar], the [page] and the tray, one under the other. With [clearTop] the page starts
+  /// below the status bar even without a [bar].
+  Widget _content(
+    AppBar? bar,
+    Widget page, {
+    required bool clearTop,
+    required double trayHeight,
+  }) => Builder(
+    builder: (context) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (wide) ...<Widget>[
-          Focus(
-            key: _navigation,
-            focusNode: _navigationFocus,
-            child: LayoutBuilder(
-              builder: (context, constraints) => SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: IntrinsicHeight(
-                    child: NavigationRail(
-                      selectedIndex: widget.current,
-                      onDestinationSelected: widget.onSelected,
-                      labelType: NavigationRailLabelType.all,
-                      destinations: <NavigationRailDestination>[
-                        for (final (index, destination) in destinations.indexed)
-                          NavigationRailDestination(
-                            icon: _Slot(this, index, _icon(destination, says)),
-                            label: Text(destination.label),
-                          ),
-                      ],
+        if (bar != null)
+          SizedBox(
+            height:
+                bar.preferredSize.height + MediaQuery.paddingOf(context).top,
+            // The bar alone would keep the tint of whichever page scrolled last.
+            child: FlexibleSpaceBarSettings(
+              toolbarOpacity: 1,
+              minExtent: bar.preferredSize.height,
+              maxExtent: bar.preferredSize.height,
+              currentExtent: bar.preferredSize.height,
+              isScrolledUnder: _scrolled.contains(widget.current),
+              child: bar,
+            ),
+          )
+        else if (clearTop)
+          SizedBox(height: MediaQuery.paddingOf(context).top),
+        Expanded(
+          key: const ValueKey('page'),
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: clearTop,
+            child: StubeSelectionHost(changed: _selectionChanged, child: page),
+          ),
+        ),
+        if (widget.aboveNavigation case final tray?)
+          ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: trayHeight),
+            child: SingleChildScrollView(primary: false, child: tray),
+          ),
+      ],
+    ),
+  );
+
+  Widget _rail(List<StubeDestination> destinations, StubeTexts says) => Focus(
+    key: _navigation,
+    focusNode: _navigationFocus,
+    child: FocusTraversalGroup(
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: NavigationRail(
+                selectedIndex: widget.current,
+                onDestinationSelected: widget.onSelected,
+                labelType: NavigationRailLabelType.all,
+                destinations: <NavigationRailDestination>[
+                  for (final (index, destination) in destinations.indexed)
+                    NavigationRailDestination(
+                      icon: _Slot(this, index, _icon(destination, says)),
+                      label: Text(destination.label),
                     ),
-                  ),
-                ),
+                ],
               ),
             ),
           ),
-          const VerticalDivider(width: 1),
-        ],
-        Expanded(child: page),
-      ],
-    );
-  }
+        ),
+      ),
+    ),
+  );
 
   Future<void> _showMore() async {
     final navigator = Navigator.of(context);
