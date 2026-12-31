@@ -294,3 +294,97 @@ test("music_names_a_disc_only_when_there_is_more_than_one", async () => {
   await ui.findByRole("button", { name: "Play Moss" });
   expect(ui.queryByRole("heading", { name: "Disc 1" })).toBeNull();
 });
+
+const box = (element: Element) => element.getBoundingClientRect();
+
+test("music_wide_player_is_one_band", async () => {
+  const { el, player, press, playing } = open();
+  el.style.width = "900px";
+  await press("Play Moss");
+  await playing(1);
+  const title = box(player().getByRole("status"));
+  const pause = box(player().getByRole("button", { name: "Pause" }));
+  const position = box(player().getByRole("slider", { name: "Position" }));
+  const volume = box(player().getByRole("slider", { name: "Volume" }));
+  expect(title.right).toBeLessThanOrEqual(position.left);
+  expect(volume.left).toBeGreaterThanOrEqual(position.right);
+  // The position sits under the buttons, and the title beside both.
+  expect(position.top).toBeGreaterThanOrEqual(pause.bottom);
+  expect(title.top).toBeGreaterThanOrEqual(pause.top);
+  expect(title.bottom).toBeLessThanOrEqual(position.bottom);
+});
+
+test("music_speaker_button_mutes_and_unmutes", async () => {
+  const { el, player, audio, press, playing } = open();
+  el.style.width = "900px";
+  await press("Play Moss");
+  await playing(1);
+  const volume = player().getByRole("slider", { name: "Volume" });
+  await userEvent.click(player().getByRole("button", { name: "Mute" }));
+  await vi.waitFor(() => {
+    expect(audio().muted).toBe(true);
+    expect(volume.getAttribute("aria-valuetext")).toBe("Muted");
+  });
+  await userEvent.click(player().getByRole("button", { name: "Unmute" }));
+  await vi.waitFor(() => {
+    expect(audio().muted).toBe(false);
+    expect(volume.getAttribute("aria-valuetext")).toBe("100%");
+  });
+  // Moving the slider is asking to hear something.
+  await userEvent.click(player().getByRole("button", { name: "Mute" }));
+  volume.focus();
+  await userEvent.keyboard("{ArrowLeft}");
+  await vi.waitFor(() => {
+    expect(audio().muted).toBe(false);
+  });
+});
+
+test("music_marks_the_row_that_plays_and_its_button_pauses_it", async () => {
+  const { ui, audio, press, playing } = open();
+  await press("Play Fern");
+  await playing(2);
+  const current = () =>
+    ui
+      .getAllByRole("button")
+      .filter((button) => button.getAttribute("aria-current") === "true")
+      .map((button) => button.textContent.replace(/\s+/g, " ").trim());
+  expect(current()).toEqual(["Fern Orchid Relay"]);
+  audio().currentTime = 5;
+  await press("Pause Fern");
+  await vi.waitFor(() => {
+    expect(audio().paused).toBe(true);
+  });
+  expect(current()).toEqual(["Fern Orchid Relay"]);
+  await press("Play Fern");
+  await playing(2);
+  expect(audio().currentTime).toBeGreaterThanOrEqual(5);
+});
+
+test("music_says_that_a_track_is_still_loading", async () => {
+  const { player, audio, press, playing } = open();
+  await press("Play Moss");
+  await playing(1);
+  audio().dispatchEvent(new Event("waiting"));
+  await vi.waitFor(() => {
+    expect(player().getByRole("status").textContent).toContain("Loading");
+  });
+  audio().dispatchEvent(new Event("playing"));
+  await vi.waitFor(() => {
+    expect(player().getByRole("status").textContent).not.toContain("Loading");
+  });
+});
+
+test("music_space_does_only_what_the_focused_control_does", async () => {
+  const { ui, player, audio, press, playing } = open({ route: "/tracks" });
+  await press("Play Moss");
+  await playing(1);
+  await userEvent.click(player().getByRole("button", { name: "Pause" }));
+  const search = ui.getByLabelText<HTMLInputElement>("Track title");
+  search.focus();
+  await userEvent.keyboard("a b");
+  expect(search.value).toBe("a b");
+  expect(audio().paused).toBe(true);
+  player().getByRole("button", { name: "Next track" }).focus();
+  await userEvent.keyboard(" ");
+  await playing(2);
+});

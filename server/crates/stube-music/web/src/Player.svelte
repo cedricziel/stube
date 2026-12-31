@@ -3,10 +3,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Cover, IconButton } from "@stube/ui";
   import { artworkUrl } from "./artwork.ts";
-  import { clock, type Playable } from "./player.ts";
+  import { clock, type Now, type Playable } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, onnow }: { ctx: ModuleContext; onnow: (now?: Now) => void } =
+    $props();
   const t = texts().player;
   let audio: HTMLAudioElement;
   let channel: BroadcastChannel;
@@ -21,11 +22,19 @@
   /** Where the slider is held, before they let go of it. */
   let held = $state<number>();
   let volume = $state(1);
+  let muted = $state(false);
+  /** The browser is waiting for sound it was asked for. */
+  let waiting = $state(false);
+  const buffering = () => (waiting = true);
+  const settled = () => (waiting = false);
   const at = $derived(held ?? Math.min(time, length || time));
   const percent = $derived(
     new Intl.NumberFormat(ctx.session.locale, { style: "percent" }),
   );
   const current = $derived(queue[index]);
+  $effect(() => {
+    onnow(current ? { id: current.id, paused } : undefined);
+  });
 
   const path = (track: Playable) =>
     // eslint-disable-next-line stube/generated-client -- the media element's address, and its HEAD check
@@ -53,7 +62,7 @@
     void audio.play().catch(() => undefined);
   }
 
-  function toggle() {
+  export function toggle() {
     if (audio.paused) resume();
     else audio.pause();
   }
@@ -150,19 +159,6 @@
 </script>
 
 <section aria-label={t.label} hidden={!current && !problem}>
-  <div class="now">
-    {#if current}
-      <div class="cover">
-        <Cover src={artworkUrl(ctx.api, current.artwork, 128)} icon="music" />
-      </div>
-    {/if}
-    <p role="status">
-      {#if current}
-        <span class="title">{current.title}</span>
-        <span>{current.artists}</span>
-      {/if}
-    </p>
-  </div>
   {#if problem}
     <p role="alert">{problem}</p>
     {#if retry}
@@ -178,6 +174,20 @@
     {/if}
   {/if}
   <div class="controls" role="group" aria-label={t.playback} hidden={!current}>
+    <div class="now">
+      {#if current}
+        <div class="cover">
+          <Cover src={artworkUrl(ctx.api, current.artwork, 128)} icon="music" />
+        </div>
+      {/if}
+      <p role="status">
+        {#if current}
+          <span class="title">{current.title}</span>
+          <span>{current.artists}</span>
+          {#if waiting}<span>{t.loading}</span>{/if}
+        {/if}
+      </p>
+    </div>
     <div class="transport">
       <IconButton
         label={t.previous}
@@ -222,17 +232,27 @@
       />
       <span aria-hidden="true">{length ? clock(length) : ""}</span>
     </div>
-    <label class="volume">
-      <span>{t.volume}</span>
+    <div class="volume">
+      <IconButton
+        label={muted ? t.unmute : t.mute}
+        icon={muted ? "volume-off" : "volume"}
+        onclick={() => {
+          muted = !muted;
+        }}
+      />
       <input
         type="range"
-        aria-valuetext={percent.format(volume)}
+        aria-label={t.volume}
+        aria-valuetext={muted ? t.muted : percent.format(volume)}
         min="0"
         max="1"
         step="0.05"
         bind:value={volume}
+        oninput={() => {
+          muted = false;
+        }}
       />
-    </label>
+    </div>
     <audio
       bind:this={audio}
       onplay={() => {
@@ -240,9 +260,11 @@
         channel.postMessage("play");
       }}
       onpause={() => {
+        settled();
         paused = true;
       }}
       onemptied={() => {
+        settled();
         paused = true;
         time = 0;
         length = 0;
@@ -255,10 +277,18 @@
         time = audio.currentTime;
       }}
       bind:volume
+      bind:muted
+      onloadstart={buffering}
+      onwaiting={buffering}
+      oncanplay={settled}
+      onplaying={settled}
       onended={() => {
         go(index + 1);
       }}
-      onerror={() => void failed()}
+      onerror={() => {
+        settled();
+        void failed();
+      }}
     ></audio>
   </div>
 </section>
@@ -278,9 +308,12 @@
     overflow-wrap: anywhere;
   }
   .now {
+    grid-area: now;
+    justify-self: stretch;
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    min-width: 0;
   }
   .cover {
     flex: none;
@@ -301,7 +334,8 @@
   }
   .controls {
     display: grid;
-    grid-template-areas: "seek" "transport";
+    grid-template-areas: "now" "seek" "transport";
+    grid-template-columns: minmax(0, 1fr);
     justify-items: center;
     gap: var(--space-1);
   }
@@ -340,12 +374,14 @@
     display: none;
     align-items: center;
     gap: var(--space-2);
-    font: var(--type-meta);
   }
   @container (min-width: 40rem) {
     .controls {
-      grid-template-areas: ". transport volume" "seek seek seek";
-      grid-template-columns: 1fr auto 1fr;
+      grid-template-areas:
+        "now transport volume"
+        "now seek volume";
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+      column-gap: var(--space-4);
     }
     .volume {
       display: flex;

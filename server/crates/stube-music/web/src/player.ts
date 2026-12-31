@@ -6,8 +6,15 @@ export interface Playable {
   readonly artwork: string | null;
 }
 
+/** The track the player holds, and whether it is stopped. */
+export interface Now {
+  readonly id: string;
+  readonly paused: boolean;
+}
+
 export interface PlayerHandle {
   play(tracks: Playable[], start: number): void;
+  toggle(): void;
   check(): Promise<void>;
 }
 

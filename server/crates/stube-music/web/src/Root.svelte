@@ -29,7 +29,7 @@
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
   import { artworkUrl } from "./artwork.ts";
-  import type { PlayerHandle } from "./player.ts";
+  import type { Now, PlayerHandle } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
   let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
@@ -68,6 +68,7 @@
   let stalled = $state(false);
   let generation = 0;
   let player: PlayerHandle;
+  let now = $state.raw<Now>();
   const albumTracks = $derived<Entry[]>(
     detail?.discs?.flatMap((disc) => disc.tracks) ?? [],
   );
@@ -448,12 +449,13 @@
   />
 {/snippet}
 
-{#snippet entry(item: Entry)}
+{#snippet entry(item: Entry, current = false)}
   {@const artwork = item.album ? item.album.artwork : item.artwork}
   <Button
     class="music-item"
     variant="quiet"
     data-item={item.id}
+    aria-current={current ? "true" : undefined}
     onclick={() => {
       open(item);
     }}
@@ -477,16 +479,19 @@
 {/snippet}
 
 {#snippet playable(item: Entry, list: Entry[])}
-  <div class="track" data-item={item.id}>
+  {@const held = now?.id === item.id}
+  {@const sounds = held && !now?.paused}
+  <div class="track" class:held data-item={item.id}>
     <IconButton
-      label={t.playOne(item.title)}
-      icon="play"
+      label={sounds ? t.pauseOne(item.title) : t.playOne(item.title)}
+      icon={sounds ? "pause" : "play"}
       size="lg"
       onclick={() => {
-        play(list, list.indexOf(item));
+        if (held) player.toggle();
+        else play(list, list.indexOf(item));
       }}
     />
-    {@render entry(item)}
+    {@render entry(item, held)}
   </div>
 {/snippet}
 
@@ -632,7 +637,7 @@
       if (!opened) asked = undefined;
     }}
   />
-  <Player bind:this={player} {ctx} />
+  <Player bind:this={player} {ctx} onnow={(next?: Now) => (now = next)} />
 </section>
 
 <style>
@@ -691,6 +696,12 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+  }
+  /* A bar and a fill, so that colour is not the only sign. */
+  .held {
+    border-radius: var(--radius-sm);
+    background: var(--accent-soft);
+    box-shadow: inset var(--space-1) 0 0 var(--accent);
   }
   .track > :global(button.music-item) {
     flex: 1;

@@ -128,22 +128,46 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 
 ### Requirement: Player in the Music window
 
-Until the background surface exists, the Music window SHALL show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 40rem wide, volume. Every control SHALL have an accessible name, and the position SHALL be spoken as a time. The window SHALL open as wide as the other apps' windows.
+Until the background surface exists, the Music window SHALL open as wide as the other apps' windows and show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 40rem wide, volume with a button that mutes and unmutes. Every control SHALL have an accessible name, and the position SHALL be spoken as a time.
 
 #### Scenario: Position by keyboard
 
 - **WHEN** the position has focus and the member presses the right arrow key, then Space
 - **THEN** the track moves five seconds on and pauses or plays
 
+#### Scenario: A wide window
+
+- **WHEN** the window is at least 40rem wide
+- **THEN** the player is one band: the cover with title and artist, then the buttons over the position, then volume
+
 #### Scenario: A phone
 
 - **WHEN** the window is narrower than 40rem
 - **THEN** the player offers no volume of its own
 
+#### Scenario: Still loading
+
+- **WHEN** the player waits for a track's sound
+- **THEN** it says that the track is loading until sound is there
+
+#### Scenario: Mute
+
+- **WHEN** the member uses the speaker button, and uses it again
+- **THEN** the sound stops and returns, the button names what it does next, and the volume keeps its level
+
 #### Scenario: One disc
 
 - **WHEN** an album has a single disc
 - **THEN** the album page shows no disc heading
+
+### Requirement: The row of the track the player holds
+
+The row of the track the player holds SHALL be marked by more than colour, and its button SHALL pause and resume it.
+
+#### Scenario: The track that plays
+
+- **WHEN** a track plays and the member looks at its row
+- **THEN** the row is marked and its button pauses the track, then resumes it
 
 ### Requirement: Format selection and playback errors
 

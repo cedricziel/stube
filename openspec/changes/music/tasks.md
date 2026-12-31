@@ -237,3 +237,4 @@ Requires: files group 46 ("Mounted files in Photos and Music").
 ## 35. A player of its own
 
 - [x] 35.1 Replace the browser's media controls in the Music window with the module's own, name a disc only when there are several, and open the window as wide as the others; prove with the web tests `music_play_and_pause_are_one_button_that_says_which`, `music_position_is_set_by_keyboard_and_shown_as_time`, `music_volume_is_offered_where_there_is_room_for_it` and `music_names_a_disc_only_when_there_is_more_than_one`.
+- [x] 35.2 Put the wide player in one band, give it a mute button, mark the row of the track it holds and say that a track is loading; prove with the web tests `music_wide_player_is_one_band`, `music_speaker_button_mutes_and_unmutes`, `music_marks_the_row_that_plays_and_its_button_pauses_it`, `music_says_that_a_track_is_still_loading` and `music_space_does_only_what_the_focused_control_does`.
