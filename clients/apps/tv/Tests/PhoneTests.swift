@@ -136,3 +136,66 @@ import Testing
     await c.signOut()
     #expect(f.saved == nil && f.requests.last?.url?.path == "/end")
 }
+
+private let named =
+    #"{"access_token":"access","refresh_token":"new","token_type":"Bearer","expires_in":600,"scope":"music:read openid profile"}"#
+private let names = #"{"sub":"a","name":"Alice","preferred_username":"alice","household_name":"Home"}"#
+
+extension Fake {
+    fileprivate var metadataWithNames: String {
+        metadata.replacingOccurrences(of: #""issuer""#, with: "\"userinfo_endpoint\":\"\(server)/who\",\"issuer\"")
+    }
+}
+
+@MainActor @Test func accountNamesThePerson() async throws {
+    let f = Fake()
+    f.replies = [(200, f.metadataWithNames), (200, f.code), (200, named), (200, names)]
+    let c = f.connection()
+    await c.connect()
+    #expect(c.person == Person(name: "Alice", householdName: "Home"))
+    #expect(c.scopes == ["music:read"])
+    let asked = try String(decoding: #require(f.requests[1].httpBody), as: UTF8.self)
+    #expect(asked.contains("openid%20profile"))
+    let last = try #require(f.requests.last)
+    #expect(last.url?.path == "/who" && last.httpMethod == "GET")
+    #expect(last.value(forHTTPHeaderField: "Authorization") == "Bearer access")
+}
+
+@MainActor @Test func olderServerSignsInWithoutNames() async throws {
+    let f = Fake()
+    f.replies = [
+        (200, f.metadataWithNames), (400, #"{"error":"invalid_scope"}"#), (200, f.code), (200, f.success),
+    ]
+    let c = f.connection()
+    await c.connect()
+    #expect(c.api != nil && c.person == nil && c.message == nil)
+    let again = try String(decoding: #require(f.requests[2].httpBody), as: UTF8.self)
+    #expect(!again.contains("profile"))
+    #expect(f.requests.count == 4)
+}
+
+@MainActor @Test func failedNamesLeaveTheLibrariesOpen() async {
+    let f = Fake()
+    f.replies = [(200, f.metadataWithNames), (200, f.code), (200, named), (503, "")]
+    let c = f.connection()
+    await c.connect()
+    #expect(c.api != nil && c.person == nil && c.message == nil && f.saved == "new")
+}
+
+@MainActor @Test func namesComeOnlyFromTheSameServer() async {
+    let f = Fake()
+    f.replies = [(200, f.metadataWithNames.replacingOccurrences(of: "home.example/who", with: "evil.example/who"))]
+    let c = f.connection()
+    await c.connect()
+    #expect(c.api == nil && f.requests.count == 1)
+}
+
+@MainActor @Test func signOutForgetsTheNames() async {
+    let f = Fake()
+    f.replies = [(200, f.metadataWithNames), (200, f.code), (200, named), (200, names), (200, "")]
+    let c = f.connection()
+    await c.connect()
+    #expect(c.person != nil)
+    await c.signOut()
+    #expect(c.person == nil && c.api == nil)
+}
