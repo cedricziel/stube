@@ -17,14 +17,14 @@ _ShareError _localShareError(_ShareErrorKind kind) =>
 _ShareError _serverShareError(StubeProblem problem) =>
     (kind: _ShareErrorKind.server, problem: problem);
 
-String _shareErrorText(_TablesCopy copy, _ShareError error, String fallback) =>
+String _shareErrorText(_TablesCopy copy, _ShareError error) =>
     switch (error.kind) {
       _ShareErrorKind.couldNotLoadSharing => copy.couldNotLoadSharing,
       _ShareErrorKind.couldNotLoadMembers => copy.couldNotLoadMembers,
       _ShareErrorKind.sharingNotRefreshed => copy.sharingNotRefreshed,
       _ShareErrorKind.sharingChanged => copy.sharingChanged,
       _ShareErrorKind.sharingFailed => copy.sharingFailed,
-      _ShareErrorKind.server => _problemText(error.problem!) ?? fallback,
+      _ShareErrorKind.server => _problemText(copy, error.problem!),
     };
 
 class _SharePanel extends StatefulWidget {
@@ -322,10 +322,8 @@ class _SharePanelState extends State<_SharePanel> {
     final grants = _grants;
     final grantsProblem = _grantsProblem == null
         ? null
-        : _shareErrorText(copy, _grantsProblem!, copy.couldNotLoadSharing);
-    final failed = _failed == null
-        ? null
-        : _shareErrorText(copy, _failed!, copy.sharingFailed);
+        : _shareErrorText(copy, _grantsProblem!);
+    final failed = _failed == null ? null : _shareErrorText(copy, _failed!);
     return AlertDialog(
       scrollable: true,
       title: _DialogTitle(copy.shareTitle(_base.title)),
@@ -447,7 +445,7 @@ class _SharePanelState extends State<_SharePanel> {
     final roster = _roster;
     final rosterProblem = _rosterProblem == null
         ? null
-        : _shareErrorText(copy, _rosterProblem!, copy.couldNotLoadMembers);
+        : _shareErrorText(copy, _rosterProblem!);
     if (_rosterLoading && roster == null) {
       return Center(child: StubeLoading(label: copy.loadingMembers));
     }

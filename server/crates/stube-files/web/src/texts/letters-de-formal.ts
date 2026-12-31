@@ -18,6 +18,12 @@ export const letters: LettersTexts = {
   },
   notSaved:
     "Die Liste konnte nicht bis zum Ende gelesen werden. Deshalb wurde keine Datei gespeichert. Versuchen Sie es noch einmal.",
+  couldNotSave:
+    "Die Liste konnte nicht gespeichert werden. Versuchen Sie es noch einmal.",
+  tooLarge: (year) =>
+    year
+      ? "Die Liste ist zu groß, um sie hier zu speichern. Öffnen Sie „Dateien“ im Browser, um sie herunterzuladen."
+      : "Die Liste ist zu groß, um sie hier zu speichern. Wählen Sie ein Jahr, um sie kleiner zu machen, oder öffnen Sie „Dateien“ im Browser, um sie herunterzuladen.",
   form: {
     ...du.form,
     refused:

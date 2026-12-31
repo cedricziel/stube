@@ -170,7 +170,20 @@ void main() {
       json,
       isNot(matches(RegExp('token|secret|cookie|csrf', caseSensitive: false))),
     );
-    expect(_config.toJson()['contractVersion'], '1.5.0');
+    expect(_config.toJson()['contractVersion'], '1.6.0');
+  });
+
+  test('save_text_is_a_marker_in_the_config_only_when_offered', () {
+    expect(_config.toJson().containsKey('saveText'), isFalse);
+    const offered = HostPageConfig(
+      moduleId: 'files',
+      moduleVersion: '0.1.0',
+      bundleEntry: '/ui/modules/files/index.js',
+      bundleCss: [],
+      bundleContract: '^1.3',
+      saveText: true,
+    );
+    expect(offered.toJson()['saveText'], isTrue);
   });
 
   test('pending_uploads_are_a_marker_in_the_config_and_nothing_more', () {

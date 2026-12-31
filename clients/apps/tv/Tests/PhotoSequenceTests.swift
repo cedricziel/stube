@@ -199,3 +199,34 @@ private func advanced(_ sequence: inout PhotoSequence) -> Bool {
     #expect(sequence.status == .last)
     #expect(PhotoSequence(items: [still("a")], start: "a").status == .single)
 }
+
+@Test func shuffledShowRepeatsWithoutEnding() {
+    let ids = (0..<20).map { "p\($0)" }
+    var sequence = PhotoSequence(shuffling: ids.map { still($0) } + [still("v", kind: "video")])
+    #expect(sequence.isPlaying && sequence.status == .playing)
+    var order = [sequence.currentId]
+    for _ in 1..<20 {
+        #expect(advanced(&sequence))
+        order.append(sequence.currentId)
+    }
+    #expect(Set(order) == Set(ids) && order != ids)
+
+    let last = sequence.currentId
+    #expect(sequence.canAdvance && advanced(&sequence))
+    #expect(sequence.currentId != last && sequence.isPlaying && sequence.position == 1)
+    #expect(!moved(&sequence, -1))
+    sequence.togglePlayback()
+    #expect(sequence.status == .paused && !advanced(&sequence))
+
+    var single = PhotoSequence(shuffling: [still("only")])
+    #expect(single.status == .single && !single.isPlaying && !advanced(&single))
+}
+
+@Test func laterPagesJoinTheShow() {
+    var sequence = PhotoSequence(shuffling: ["a", "b", "c"].map { still($0) })
+    #expect(advanced(&sequence))
+    let shown = sequence.stills.prefix(2).map(\.id)
+    sequence.add(["c", "d", "e"].map { still($0) } + [still("v", kind: "video")])
+    #expect(sequence.stills.prefix(2).map(\.id) == shown && sequence.position == 2)
+    #expect(Set(sequence.stills.map(\.id)) == ["a", "b", "c", "d", "e"] && sequence.count == 5)
+}

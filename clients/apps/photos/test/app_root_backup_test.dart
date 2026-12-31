@@ -208,6 +208,20 @@ void main() {
     '${AccountDirectories(phone.accounts).durableFor(s.record.server, s.record.accountId).path}/$backupLedgerFileName',
   );
 
+  Map<String, int> statuses(File f) {
+    final db = sqlite.sqlite3.open(f.path, mode: sqlite.OpenMode.readOnly);
+    try {
+      return {
+        for (final r in db.select(
+          'SELECT status, count(*) AS n FROM asset GROUP BY status',
+        ))
+          r['status'] as String: r['n'] as int,
+      };
+    } finally {
+      db.close();
+    }
+  }
+
   /// Gives [s] an enrolled device with [failed] failed items, as the backup engine will.
   Future<void> enrol(
     AccountSession s, {
@@ -1237,20 +1251,6 @@ void main() {
   });
 
   group('the production opener, with no opener injected', () {
-    Map<String, int> statuses(File f) {
-      final db = sqlite.sqlite3.open(f.path, mode: sqlite.OpenMode.readOnly);
-      try {
-        return {
-          for (final r in db.select(
-            'SELECT status, count(*) AS n FROM asset GROUP BY status',
-          ))
-            r['status'] as String: r['n'] as int,
-        };
-      } finally {
-        db.close();
-      }
-    }
-
     /// Whether this process holds [f] open, by `lsof`; null when it cannot be asked.
     Future<bool?> held(File f) async {
       try {
@@ -1915,6 +1915,10 @@ void main() {
         final screen = tester.widget<SignedInScreen>(
           find.byType(SignedInScreen),
         );
+        // The sign-in has really ended: no token of it is kept on the phone.
+        phone.secrets.values.remove(
+          refreshTokenKey(screen.session.record.accountKey),
+        );
         unawaited(screen.onAuthenticationFailure!(screen.session));
         final signIn = find.widgetWithText(FilledButton, 'Sign in');
         await settle(tester, done: () => signIn.evaluate().isNotEmpty);
@@ -1992,6 +1996,51 @@ void main() {
           .widget<SignedInScreen>(find.byType(SignedInScreen))
           .session;
       expect(identical(after, before), isFalse, reason: 'a new session');
+      expect(asked, isNot(contains('cancel')));
+    });
+
+    testWidgets('signing in after a refusal keeps the backup as it was', (
+      tester,
+    ) async {
+      final browser = FakeBrowser()..answer = FakeBrowser.approveOwn;
+      final identity = FakeServer(
+        JsonWebKey.generate('RS256', keyBitLength: 2048),
+      )..browser = browser;
+      await arrange(tester);
+      await tester.runAsync(() => enrol(alex, failed: 2));
+      chooseAutomatic(alex);
+      final setup = File('${durableOf(alex).path}/backup-setup.json');
+      final chosen = setup.readAsStringSync();
+      await start(
+        tester,
+        identity.client,
+        browser: browser,
+        backgroundTasks: BackgroundTasks(),
+      );
+      final before = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+
+      tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .onReauthenticate!(before);
+      await settle(
+        tester,
+        done: () => find.byType(SignInPanel).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await settle(
+        tester,
+        done: () => find.byType(SignInPanel).evaluate().isEmpty,
+      );
+      await real_(tester, const Duration(milliseconds: 100));
+
+      final after = tester
+          .widget<SignedInScreen>(find.byType(SignedInScreen))
+          .session;
+      expect(identical(after, before), isFalse, reason: 'a new session');
+      expect(statuses(ledgerOf(alex)), {'failed': 2});
+      expect(setup.readAsStringSync(), chosen);
       expect(asked, isNot(contains('cancel')));
     });
 

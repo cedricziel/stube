@@ -25,7 +25,7 @@ Nimm das Gerät, das du verbinden willst. Auf iPhone, iPad und Mac nimm Stube Hu
 1. Öffne **Kalender**, **Kontakte** oder **Aufgaben**.
 2. Wähle **Handy verbinden**. Du findest es unter **Weitere Aktionen**. Bei den Aufgaben in Hub steht es unter den Aufgaben.
 3. Wähle **Dieses Gerät einrichten**.
-4. Prüfe den **Name des Geräts** und die Apps. Alle Apps, die in deinem Haushalt eingeschaltet sind, sind ausgewählt. Wähle **Weiter**. Der Server bittet dich vielleicht zuerst, dich noch einmal anzumelden.
+4. Prüfe **Name des Geräts** und die Apps. Alle Apps, die in deinem Haushalt eingeschaltet sind, sind ausgewählt. Wähle **Weiter**. Der Server bittet dich vielleicht zuerst, dich noch einmal anzumelden.
 
 Hub macht dann in deinem Standardbrowser weiter. Auf iPhone, iPad und Mac muss das Safari sein.
 
@@ -64,7 +64,7 @@ Jede App bekommt ihr eigenes Konto auf dem Gerät. Deine Aufgabenlisten erschein
    - unter CardDAV **Private** und **Household** und weitere Adressbücher, die du haben willst
 4. Schließe die Seite. Ihr Knopf enthält ein Passwort für die ausgewählten Apps.
 
-**Mit Aufgaben** hat die Seite zwei Knöpfe, einen für Kalender und Kontakte und einen für Aufgaben. Er heißt jeweils **DAVx5 öffnen für** mit den Namen der Apps. DAVx5 findet nämlich in jedem Konto nur eine Kalenderadresse. Nimm die Knöpfe nacheinander und gib dem zweiten Konto einen anderen Namen. Wähle im Konto für die Aufgaben unter CalDAV deine Listen und unter CardDAV nichts. Sonst siehst du deine Kontakte doppelt. Erscheinen die Listen nicht in Tasks.org, öffne die Einstellungen von DAVx5 und wähle Tasks.org unter **Aufgaben-App**.
+**Mit Aufgaben** hat die Seite zwei Knöpfe, einen für Kalender und Kontakte und einen für Aufgaben. Sie heißen **DAVx5 öffnen für**, jeweils mit den Namen der Apps. DAVx5 findet nämlich in jedem Konto nur eine Kalenderadresse. Nimm die Knöpfe nacheinander und gib dem zweiten Konto einen anderen Namen. Wähle im Konto für die Aufgaben unter CalDAV deine Listen und unter CardDAV nichts. Sonst siehst du deine Kontakte doppelt. Erscheinen die Listen nicht in Tasks.org, öffne die Einstellungen von DAVx5 und wähle Tasks.org unter **Aufgaben-App**.
 
 Der Knopf öffnet nur DAVx5, deshalb bekommt keine andere App das Passwort. Ist DAVx5 nicht installiert, zeigt dein Browser die App vielleicht im App-Store. Installiere sie, geh zurück zur Seite und wähle den Knopf noch einmal. Ist DAVx5 installiert und nichts passiert, kann dein Browser Apps so nicht öffnen. Trenne dann das Gerät unter **Verbundene Handys** und [verbinde es von Hand](#von-hand-verbinden).
 

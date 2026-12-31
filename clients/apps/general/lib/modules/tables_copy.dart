@@ -3,6 +3,7 @@ part of 'tables.dart';
 final _storedDate = RegExp(r'^(\d{4})-(\d\d)-(\d\d)$');
 final _typedDate = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$');
 final _typedDecimal = RegExp(r'^(-?\d+),(\d+)$');
+final _decimal = RegExp(r'^-?(0|[1-9]\d*)(\.\d+)?$');
 final _thousands = RegExp(r'^-?[1-9]\d{0,2}(\.\d{3})+(,\d*)?$');
 
 /// English and German words for the native Tables module.
@@ -22,6 +23,13 @@ class _TablesCopy {
   /// German with "Sie".
   final bool formal;
 
+  /// The language these words are in.
+  StubeLanguage get language => switch ((german, formal)) {
+    (false, _) => StubeLanguage.english,
+    (true, false) => StubeLanguage.german,
+    (true, true) => StubeLanguage.germanFormal,
+  };
+
   String _you(String du, String sie) => formal ? sie : du;
 
   /// A stored value as a person reads and types it. It stays text, so no digit is lost.
@@ -37,8 +45,40 @@ class _TablesCopy {
     };
   }
 
-  /// A typed value as the server stores it, or what is wrong with it.
+  /// A typed value as the server stores it, or what is wrong with it. The server refuses the
+  /// same values, but does not say which one.
   ({String text, _TablesText? problem}) typed(
+    TableFieldKind kind,
+    String text,
+  ) {
+    final read = _read(kind, text);
+    if (read.problem != null || text.isEmpty) return read;
+    final stored = read.text;
+    final problem = switch (kind) {
+      TableFieldKind.decimal when !_decimal.hasMatch(stored) =>
+        _TablesText.typeNumber,
+      TableFieldKind.decimal when stored.length > 256 =>
+        _TablesText.valueTooLong,
+      TableFieldKind.date when !_isDate(stored) => _TablesText.typeDate,
+      TableFieldKind.text when utf8.encode(stored).length > 65536 =>
+        _TablesText.valueTooLong,
+      _ => null,
+    };
+    return (text: stored, problem: problem);
+  }
+
+  static bool _isDate(String text) {
+    final parts = _storedDate.firstMatch(text);
+    if (parts == null) return false;
+    final [year, month, day] = [
+      for (final part in parts.groups([1, 2, 3])) int.parse(part!),
+    ];
+    final date = DateTime.utc(year, month, day);
+    return year > 0 && date.month == month && date.day == day;
+  }
+
+  /// A typed value in the way the server writes it.
+  ({String text, _TablesText? problem}) _read(
     TableFieldKind kind,
     String text,
   ) {
@@ -59,17 +99,7 @@ class _TablesCopy {
       case TableFieldKind.date:
         final date = _typedDate.firstMatch(text);
         if (date == null) {
-          return (
-            text: text,
-            problem: _storedDate.hasMatch(text) ? null : _TablesText.typeDate,
-          );
-        }
-        final [day, month, year] = [
-          for (final part in date.groups([1, 2, 3])) int.parse(part!),
-        ];
-        final real = DateTime.utc(year, month, day);
-        if (real.month != month || real.day != day) {
-          return (text: text, problem: _TablesText.typeDate);
+          return (text: text, problem: null);
         }
         return (
           text:
@@ -186,6 +216,17 @@ class _TablesCopy {
   String get typeDate => german
       ? 'Bitte mit Tag, Monat und Jahr, zum Beispiel 20.12.2026.'
       : 'With year, month and day, for example 2026-12-20.';
+  String get typeNumber => german
+      ? 'Bitte eine Zahl, zum Beispiel 1234,50.'
+      : 'Enter a number, for example 1234.50.';
+  String get valueTooLong => german ? 'Das ist zu lang.' : 'This is too long.';
+  String get valueRefused =>
+      german ? 'Das passt hier nicht.' : 'This does not fit here.';
+  String get nameTooLong =>
+      german ? 'Der Name ist zu lang.' : 'The name is too long.';
+  String get columnExists => german
+      ? 'Eine Spalte mit diesem Namen gibt es schon.'
+      : 'There is already a column with this name.';
   String get noRowsTitle => german ? 'Noch keine Zeilen' : 'No rows yet';
   String get noRowsWriter => german
       ? _you('Füge die erste Zeile hinzu.', 'Fügen Sie die erste Zeile hinzu.')
@@ -216,6 +257,9 @@ class _TablesCopy {
   String get couldNotLoadTable => german
       ? 'Die Tabelle konnte nicht geladen werden.'
       : 'Could not load the table.';
+  String get couldNotLoadTables => german
+      ? 'Die Tabellen konnten nicht geladen werden.'
+      : 'Could not load the tables.';
   String get couldNotLoadRows => german
       ? 'Die Zeilen konnten nicht geladen werden.'
       : 'Could not load rows';

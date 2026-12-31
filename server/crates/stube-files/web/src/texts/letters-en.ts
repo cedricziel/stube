@@ -36,6 +36,11 @@ export const letters = {
   restFailed: "The rest could not be loaded.",
   notSaved:
     "The list could not be read to its end, so no file was saved. Try again.",
+  couldNotSave: "The list could not be saved. Try again.",
+  tooLarge: (year: boolean): string =>
+    year
+      ? "The list is too large to save here. Open Files in a browser to download it."
+      : "The list is too large to save here. Choose a year to make it smaller, or open Files in a browser to download it.",
   /** The name of the downloaded list, without its ending. */
   file: (year: string) => (year ? `Paperwork ${year}` : "Paperwork"),
   /** The first row of the downloaded list. */

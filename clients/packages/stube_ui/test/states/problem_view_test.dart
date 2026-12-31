@@ -153,6 +153,51 @@ void main() {
     expect(find.text('Something went wrong'), findsOneWidget);
   });
 
+  // The problems that every part of the server can answer with (`CoreProblem` in the SDK).
+  test('german_knows_every_core_problem', () {
+    for (final type in const [
+      'validation',
+      'unauthenticated',
+      'step-up-required',
+      'household-required',
+      'forbidden',
+      'not-found',
+      'method-not-allowed',
+      'conflict',
+      'cannot-calculate-changes',
+      'precondition-failed',
+      'payload-too-large',
+      'idempotency-key-reused',
+      'rate-limited',
+      'internal',
+      'not-ready',
+      'insufficient-storage',
+    ]) {
+      for (final language in [
+        StubeLanguage.german,
+        StubeLanguage.germanFormal,
+      ]) {
+        final (:title, :detail) = StubeTexts.inLanguage(language).problem(
+          'urn:stube:problem:$type',
+          title: 'English title',
+          detail: 'English detail',
+        );
+        final words = '$title $detail';
+        expect(words, isNot(contains('English')), reason: type);
+        expect(title, isNot('Das ging nicht'), reason: type);
+        if (language == StubeLanguage.germanFormal) {
+          expect(
+            words,
+            isNot(
+              matches(RegExp(r'\b(du|dein\w*|[Pp]rüfe|[Vv]ersuche|Lade)\b')),
+            ),
+            reason: type,
+          );
+        }
+      }
+    }
+  });
+
   for (final (type, detail, du, sie) in [
     (
       'unauthenticated',
@@ -175,11 +220,18 @@ void main() {
         'Versuchen Sie es später noch einmal.',
       ],
     ),
+    ('forbidden', 'This space is private.', ['Das ist nicht erlaubt'], null),
     (
-      'forbidden',
-      'This space is private.',
-      ['Das ist nicht erlaubt', 'Der Server meldet: „This space is private.“'],
-      null,
+      'validation',
+      'Validation failed.',
+      [
+        'Etwas stimmt hier noch nicht',
+        'Prüfe deine Angaben und versuche es noch einmal.',
+      ],
+      [
+        'Etwas stimmt hier noch nicht',
+        'Prüfen Sie Ihre Angaben und versuchen Sie es noch einmal.',
+      ],
     ),
     // One the app has no words for: the server's own stay readable.
     ('odd', null, ['Das ging nicht', 'Der Server meldet: „Odd thing“'], null),
