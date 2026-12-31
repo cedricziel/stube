@@ -23,7 +23,7 @@ import Testing
     """
     let success =
         #"{"access_token":"access","refresh_token":"new","token_type":"Bearer","expires_in":600,"scope":"music:read"}"#
-    func connection() -> Connection {
+    func connection(home: HomeSetting? = nil) -> Connection {
         Connection(
             server: server, read: { _ in self.saved }, save: { self.saved = $1 },
             oauth: OAuth(
@@ -44,7 +44,7 @@ import Testing
                         )!
                     )
                 }, wait: { self.waits.append($0) }
-            )
+            ), home: home
         )
     }
 }
@@ -198,4 +198,17 @@ extension Fake {
     #expect(c.person != nil)
     await c.signOut()
     #expect(c.person == nil && c.api == nil)
+}
+
+@MainActor @Test func signOutClearsTheHomeScreen() async throws {
+    let f = Fake()
+    f.replies = [(200, f.metadata), (200, f.code), (200, f.success), (200, "")]
+    let home = HomeAlbums(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+    let setting = HomeSetting(home: home, defaults: UserDefaults(suiteName: UUID().uuidString)!, changed: {})
+    let c = f.connection(home: setting)
+    await c.connect()
+    setting.turn(on: true)
+    try home.show([("stube:photos:album:01900000-0000-7000-8000-000000000001", "Summer", Data())])
+    await c.signOut()
+    #expect(home.albums.isEmpty && !setting.on)
 }

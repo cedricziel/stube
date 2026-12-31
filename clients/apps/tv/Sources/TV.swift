@@ -4,21 +4,26 @@ import SwiftUI
 struct StubeTV: App {
     @State private var connection = Connection()
     @Environment(\.scenePhase) private var phase
+    @State private var tab = "photos"
 
     var body: some Scene {
         WindowGroup {
             Group {
                 if let api = connection.api {
-                    TabView {
+                    TabView(selection: $tab) {
                         if connection.scopes.contains("photos:read") {
                             Library(api: api, listing: .albums)
+                                .id(connection.home?.openings)
+                                .tag("photos")
                                 .tabItem { Label("Photos and videos", systemImage: "photo.on.rectangle") }
                         }
                         if connection.scopes.contains("music:read") {
                             Library(api: api, listing: .tracks)
+                                .tag("music")
                                 .tabItem { Label("Music", systemImage: "music.note") }
                         }
                         Account(connection: connection)
+                            .tag("account")
                             .tabItem { Label("Account", systemImage: "person.circle") }
                     }
                     .onPlayPauseCommand { connection.music?.togglePlayback() }
@@ -27,6 +32,10 @@ struct StubeTV: App {
                 }
             }
             .environment(connection)
+            .onOpenURL { link in
+                connection.home?.open(link)
+                if connection.home?.opening != nil { tab = "photos" }
+            }
             .opacity(phase == .active ? 1 : 0)
             .onChange(of: phase, initial: true) { _, value in
                 if value == .background { connection.suspend() }
@@ -76,6 +85,11 @@ struct Library: View {
     let api: Media
     let listing: Listing
 
+    /// An album that somebody chose on the home screen.
+    private var opened: Binding<Bool> {
+        Binding(get: { connection.home?.opening != nil }) { if !$0 { connection.home?.opening = nil } }
+    }
+
     var body: some View {
         NavigationStack {
             Group {
@@ -83,6 +97,11 @@ struct Library: View {
                     MusicShelf(api: api, connection: connection)
                 } else {
                     PhotoShelf(api: api, connection: connection)
+                        .navigationDestination(isPresented: opened) {
+                            if let album = connection.home?.opening {
+                                Shelf(api: api, listing: .contents(album.id)).navigationTitle(album.title)
+                            }
+                        }
                 }
             }
         }
