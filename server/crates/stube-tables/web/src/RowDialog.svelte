@@ -22,6 +22,7 @@
     type RowDone,
     type Table,
   } from "./client.ts";
+  import { displayCell } from "./model.ts";
   import { texts } from "./texts/index.ts";
 
   interface FieldDraft {
@@ -58,10 +59,13 @@
   let failed = $state("");
   let refused = $state.raw<ProblemError>();
   let newer = $state.raw<Record<string, string>>({});
+  /** What is wrong with a typed value, by field, before anything is sent. */
+  let mistyped = $state.raw<Record<string, string>>({});
   const editable = $derived(table.role === "owner" || table.role === "editor");
 
+  /** What stands in the field; a date field takes a date only as it is stored. */
   const textOf = (cell: Cell | undefined): string =>
-    cell !== undefined && cell.kind !== "boolean" ? cell.value : "";
+    cell?.kind === "date" ? cell.value : displayCell(cell);
   const checkedOf = (cell: Cell | undefined): boolean =>
     cell?.kind === "boolean" ? cell.value : false;
 
@@ -78,6 +82,21 @@
     ),
   );
 
+  /** The text to store. One that `problemOf` refuses stays as it was typed. */
+  function storedText({ field, text }: FieldDraft): string {
+    if (field.kind === "text") return text;
+    const typed = text.trim();
+    if (field.kind !== "decimal") return typed;
+    const read = t.values.typedDecimal(typed);
+    return "value" in read ? read.value : typed;
+  }
+
+  function problemOf({ field, text }: FieldDraft): string | undefined {
+    if (field.kind !== "decimal") return undefined;
+    const read = t.values.typedDecimal(text.trim());
+    return "problem" in read ? read.problem : undefined;
+  }
+
   function cellOf(item: FieldDraft): Cell | null | undefined {
     const { field } = item;
     const current = base;
@@ -89,16 +108,14 @@
       if (previous === item.checked) return undefined;
       return { kind: "boolean", value: item.checked };
     }
-    const text =
-      field.kind === "decimal" || field.kind === "date"
-        ? item.text.trim()
-        : item.text;
+    const text = storedText(item);
     if (current === undefined) {
       if (text === "") return undefined;
       return { kind: field.kind, value: text };
     }
     const old = current.cells[field.id];
-    const previous = textOf(old);
+    const previous =
+      old === undefined || old.kind === "boolean" ? "" : old.value;
     if (text === previous) return undefined;
     if (text === "") return null;
     return { kind: field.kind, value: text };
@@ -177,11 +194,12 @@
   let pending = $state.raw<ReturnType<typeof prepare>>();
   let pendingDelete = $state.raw<ReturnType<typeof prepareDelete>>();
 
+  const without = (all: Record<string, string>, id: string) =>
+    Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
+
   function clearNewer(id: string) {
     if (newer[id] === undefined) return;
-    newer = Object.fromEntries(
-      Object.entries(newer).filter(([key]) => key !== id),
-    );
+    newer = without(newer, id);
   }
 
   async function save() {
@@ -196,6 +214,15 @@
       pending = undefined;
       failed = t.row.tooOld;
       return;
+    }
+    if (pending === undefined) {
+      mistyped = Object.fromEntries(
+        drafts.flatMap((item) => {
+          const problem = problemOf(item);
+          return problem === undefined ? [] : [[item.field.id, problem]];
+        }),
+      );
+      if (Object.keys(mistyped).length > 0) return;
     }
     const request = pending ?? (pending = prepare());
     busy = true;
@@ -248,7 +275,7 @@
         const now = textOf(after);
         if (item.text === was) item.text = now;
         else if (now !== was && item.text !== now)
-          hints[item.field.id] = t.row.nowValue(now);
+          hints[item.field.id] = t.row.nowValue(displayCell(after));
       }
     }
     drafts = [...drafts];
@@ -397,8 +424,9 @@
                 autocomplete="off"
                 description={newer[item.field.id]}
                 bind:value={item.text}
-                error={fieldError(item.field.id)}
+                error={mistyped[item.field.id] ?? fieldError(item.field.id)}
                 oninput={() => {
+                  mistyped = without(mistyped, item.field.id);
                   clearNewer(item.field.id);
                 }}
               />

@@ -6,6 +6,8 @@ export const kindLabel = (kind: FieldKind): string => texts().kinds[kind];
 export function displayCell(cell: Cell | undefined): string {
   if (cell === undefined) return "";
   if (cell.kind === "boolean") return cell.value ? texts().yes : texts().no;
+  if (cell.kind === "decimal") return texts().values.decimal(cell.value);
+  if (cell.kind === "date") return texts().values.date(cell.value);
   return cell.value;
 }
 

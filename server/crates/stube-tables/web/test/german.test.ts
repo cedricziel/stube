@@ -10,6 +10,7 @@ import { deFormal } from "../src/texts/de-formal.ts";
 import { en } from "../src/texts/en.ts";
 import { loadTexts } from "../src/texts/index.ts";
 import {
+  dateField,
   drill,
   Fake,
   graceAccount,
@@ -17,6 +18,7 @@ import {
   inventory,
   memberOf,
   nameField,
+  priceField,
   problem,
   selfAccount,
   tableId,
@@ -52,6 +54,7 @@ async function open(fake = household(), route = "/", locale = "de") {
   return fake;
 }
 const TABLE = `/table/${tableId}`;
+const NO_THOUSANDS = "Bitte ohne Tausenderpunkt, zum Beispiel 1234,50.";
 const press = async (name: string) =>
   userEvent.click(await screen.findByRole("button", { name }));
 const dialog = async () => within(await screen.findByRole("dialog"));
@@ -150,6 +153,112 @@ test("shows in German what somebody else changed in a row", async () => {
   expect(
     await row.findByText("Jetzt leer in der gespeicherten Zeile."),
   ).toBeTruthy();
+});
+
+test("shows numbers and dates the German way and keeps every digit", async () => {
+  const fake = household();
+  const long = "-9876543210123456789.1200";
+  const cells = {
+    ...drill.cells,
+    [priceField]: { kind: "decimal", value: long } as const,
+  };
+  fake.rows.set(tableId, [{ ...drill, cells }]);
+  await open(fake, TABLE);
+  expect(
+    await screen.findByRole("cell", { name: "-9876543210123456789,1200" }),
+  ).toBeTruthy();
+  expect(screen.getByRole("cell", { name: "05.01.2027" })).toBeTruthy();
+
+  await press("Zeile Drill öffnen");
+  const row = await dialog();
+  const price = row.getByLabelText("Price");
+  expect((price as HTMLInputElement).value).toBe("-9876543210123456789,1200");
+  const save = row.getByRole("button", { name: "Speichern" });
+  await userEvent.fill(price, long);
+  expect((save as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.fill(price, "12,50");
+  await userEvent.click(save);
+  await waitFor(() => {
+    expect(fake.rows.get(tableId)?.[0]?.cells[priceField]).toEqual({
+      kind: "decimal",
+      value: "12.50",
+    });
+  });
+  expect(fake.rows.get(tableId)?.[0]?.cells[dateField]).toEqual(
+    drill.cells[dateField],
+  );
+});
+
+test("asks for a number without a point for thousands before it sends anything", async () => {
+  const fake = await open(household(), TABLE);
+  await press("Zeile Drill öffnen");
+  const row = await dialog();
+  const price = row.getByLabelText("Price");
+  await userEvent.fill(price, "1.234");
+  await userEvent.click(row.getByRole("button", { name: "Speichern" }));
+  expect(await row.findByText(NO_THOUSANDS)).toBeTruthy();
+  expect(price.getAttribute("aria-invalid")).toBe("true");
+  expect(fake.sent.some(({ method }) => method === "PATCH")).toBe(false);
+  await userEvent.fill(price, "1234,50");
+  expect(row.queryByText(NO_THOUSANDS)).toBeNull();
+  await userEvent.click(row.getByRole("button", { name: "Speichern" }));
+  expect(await screen.findByRole("cell", { name: "1234,50" })).toBeTruthy();
+});
+
+test("filters by a number written the German way", async () => {
+  const fake = await open(household(), TABLE);
+  await screen.findByText("Drill");
+  await userEvent.click(
+    screen.getByRole("combobox", { name: "Spalte filtern" }),
+  );
+  await userEvent.click(await screen.findByRole("option", { name: "Price" }));
+  const value = screen.getByLabelText("Gesuchter Wert");
+  await userEvent.fill(value, "12,30");
+  await waitFor(() => {
+    expect(fake.sent.at(-1)?.search.get("filter_value")).toBe("12.30");
+  });
+  const asked = fake.sent.length;
+  await userEvent.fill(value, "1.234,50");
+  expect(await screen.findByText(NO_THOUSANDS)).toBeTruthy();
+  expect(fake.sent).toHaveLength(asked);
+});
+
+test("reads a typed number only when it can mean one thing", () => {
+  const { typedDecimal } = de.values;
+  for (const [typed, value] of [
+    ["12,50", "12.50"],
+    ["12.50", "12.50"],
+    ["-0,5", "-0.5"],
+    ["0.125", "0.125"],
+    ["1234.567", "1234.567"],
+    ["1,234", "1.234"],
+    ["7", "7"],
+    // The server says what is wrong with anything else.
+    ["zwölf", "zwölf"],
+  ])
+    expect(typedDecimal(typed ?? "")).toEqual({ value });
+  for (const typed of ["1.234", "-12.345", "1.234,50", "1.234.567"])
+    expect(typedDecimal(typed)).toEqual({ problem: NO_THOUSANDS });
+});
+
+test("shows in German which number and date somebody else saved", async () => {
+  const fake = await open(household(), TABLE);
+  await press("Zeile Drill öffnen");
+  const row = await dialog();
+  await userEvent.fill(row.getByLabelText("Price"), "15,00");
+  await userEvent.fill(row.getByLabelText("Bought"), "2027-03-01");
+  const cells = {
+    ...drill.cells,
+    [priceField]: { kind: "decimal", value: "79.90" } as const,
+    [dateField]: { kind: "date", value: "2027-02-14" } as const,
+  };
+  fake.rows.set(tableId, [{ ...drill, revision: 2, cells }]);
+  await userEvent.click(row.getByRole("button", { name: "Speichern" }));
+  await userEvent.click(await row.findByRole("button", { name: "Neu laden" }));
+  for (const saved of ["79,90", "14.02.2027"])
+    expect(
+      await row.findByText(`Jetzt „${saved}“ in der gespeicherten Zeile.`),
+    ).toBeTruthy();
 });
 
 test("shares a table in German", async () => {

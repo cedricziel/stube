@@ -8,6 +8,15 @@ export const de: Texts = {
     date: "Datum",
     boolean: "Ja oder Nein",
   },
+  values: {
+    decimal: (stored) => stored.replace(".", ","),
+    date: (stored) => stored.replace(/^(\d{4})-(\d\d)-(\d\d)$/, "$3.$2.$1"),
+    typedDecimal: (typed) =>
+      // "1.234" is a thousand to one person and a little more than one to another.
+      /^-?[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/.test(typed)
+        ? { problem: "Bitte ohne Tausenderpunkt, zum Beispiel 1234,50." }
+        : { value: typed.replace(/^(-?\d+),(\d+)$/, "$1.$2") },
+  },
   yes: "Ja",
   no: "Nein",
   blankRow: "ohne Inhalt",
