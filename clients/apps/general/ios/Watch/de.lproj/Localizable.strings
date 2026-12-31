@@ -41,6 +41,7 @@
 "Due · %lld" = "Fällig · %lld";
 "Due %@" = "Fällig: %@";
 "Overdue · %@" = "Überfällig · %@";
+"Tick it off in your reminders or calendar app." = "In der Erinnerungs- oder Kalender-App abhaken.";
 "Next due %@" = "Nächster Termin: %@";
 "Complete this occurrence" = "Diesen Termin erledigen";
 "Retry completion" = "Erledigen erneut versuchen";

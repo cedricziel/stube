@@ -84,6 +84,11 @@ impl Fixture {
         self.dir.path().join("data")
     }
 
+    /// The environment of another process on this server's database.
+    pub fn env(&self) -> Vec<(&'static str, String)> {
+        base_env(&self.db, &self.addr)
+    }
+
     /// A migrated database and a started server with MCP on.
     pub async fn new() -> Self {
         Self::with_modules(vec![Box::new(Demo::new())]).await

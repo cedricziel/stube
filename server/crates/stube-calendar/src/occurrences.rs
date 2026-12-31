@@ -168,6 +168,10 @@ struct CalendarOccurrence {
     /// The event repeats too often to list its days. This is its first one, which can be
     /// before the range.
     too_often: bool,
+    /// Whether this day is cancelled. Only when true.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schema(required = false)]
+    cancelled: bool,
     /// Only for the birthday of a contact, which is no event: it changes in the contact.
     #[serde(skip_serializing_if = "Option::is_none")]
     birthday: Option<CalendarBirthday>,
@@ -254,6 +258,7 @@ fn describe(event: &Stored, window: &Window, day: Occurrence) -> Day {
         changed: day.changed,
         recurrence_id: day.recurrence_id,
         too_often: day.too_often,
+        cancelled: day.cancelled,
         birthday: None,
     };
     (key, event.calendar_id, occurrence)
@@ -282,6 +287,7 @@ fn birthday(
         changed: false,
         recurrence_id: Some(date),
         too_often: false,
+        cancelled: false,
         birthday: Some(CalendarBirthday::of(day)),
     };
     Some((key, occurrence))
@@ -431,7 +437,7 @@ pub(super) fn route() -> RouteSpec {
         .operation_id(Some("listCalendarOccurrences"))
         .tag("calendar")
         .description(Some(
-            "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well",
+            "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well. A cancelled day has cancelled true",
         ))
         .response("200", response);
     for (name, required, description) in [
@@ -485,7 +491,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_occurrences",
         "List events by day",
-        "List each day on which an event of the household or of the person's own calendars happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. It also lists the birthdays of the contacts that the person can see, with birthday and the age when it is known. They change in Contacts, not here, and are missing when Contacts is off or you may not read contacts. When incomplete is true, some are missing.",
+        "List each day on which an event of the household or of the person's own calendars happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. It also lists the birthdays of the contacts that the person can see, with birthday and the age when it is known. They change in Contacts, not here, and are missing when Contacts is off or you may not read contacts. A cancelled day stays in the list with cancelled true. When incomplete is true, some are missing.",
     )
     .input_schema(json!({"type":"object","properties":{
         "from":{"type":"string","description":"The first day, as in 2027-03-01"},

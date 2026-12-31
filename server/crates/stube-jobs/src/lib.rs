@@ -49,10 +49,12 @@ pub fn migrations() -> MigrationSource {
     MigrationSource::core("jobs", &MIGRATIONS)
 }
 
+mod approval;
 #[doc(hidden)]
 pub mod automation;
 pub mod backfill;
 pub mod config;
+pub mod dispatch;
 mod enqueue;
 pub mod events;
 pub mod lanes;
