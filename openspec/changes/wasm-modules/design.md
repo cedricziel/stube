@@ -6,6 +6,12 @@
 
 A native module is trusted code. A component is not: its author may be careless or hostile. The operator who puts it in the folder decides that it may run, and that decision must not also give it access beyond the calling member.
 
+A throwaway prototype on 2026-12-31 tested the two assumptions that could have sunk this design, with Wasmtime 52.0.1, wit-bindgen 0.64.1 and the WIT files of contract 1.59, corrected as in D2. Records was a stub, so the prototype says nothing about access checks.
+
+- A 25 KiB component built for contract 1.58 ran on a host built for 1.59 without a rebuild. It compiled in 50 ms.
+- A call with two host functions took 3 ms, 2 ms of which was a simulated wait. A call that only returned an error took 0.1 ms.
+- A trap and a 32 MiB memory limit each ended their own call. An endless loop ended at its 500 ms deadline. The next call succeeded.
+
 ## Goals / Non-Goals
 
 Goals: one component from a local folder, Records, REST and MCP actions, limits, and a contract that an author outside this repository can build against.
