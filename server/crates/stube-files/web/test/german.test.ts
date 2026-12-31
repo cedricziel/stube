@@ -613,6 +613,41 @@ it("restores_from_the_trash_in_german", async () => {
   });
 });
 
+it("the_trash_names_the_own_space_in_german", async () => {
+  const gone = (n: number, name: string, path: string, above: string[]) => ({
+    ...node(fileId(n), name),
+    parent: above.at(-1) ?? null,
+    original_path: path,
+    original_ancestor_ids: above,
+    trashed_at: "2027-01-02T09:00:00Z",
+    trashed_by: null,
+    purge_at: "2027-02-01T09:00:00Z",
+  });
+  const ctx = filesContext({
+    route: "/trash/sp_home",
+    api: {
+      ...SPACES,
+      "GET /api/files/v1/spaces/sp_home/trash?limit=200": {
+        items: [
+          gone(5, "Miete.pdf", "Home/", [HOME]),
+          gone(6, "Strom.pdf", "Home/Home/", [HOME, folderId(3)]),
+          // A shared folder or space that is called so.
+          gone(8, "Plan.pdf", "Home/", [folderId(4)]),
+        ],
+        next_cursor: null,
+      },
+    },
+  });
+  show(App, { ctx });
+  const pathOf = async (name: string) =>
+    (await screen.findByText(name)).nextElementSibling?.textContent;
+  await vi.waitFor(async () => {
+    expect(await pathOf("Miete.pdf")).toBe("Eigene Dateien/");
+  });
+  expect(await pathOf("Strom.pdf")).toBe("Eigene Dateien/Home/");
+  expect(await pathOf("Plan.pdf")).toBe("Home/");
+});
+
 it("tells_in_german_what_was_not_restored", () => {
   const entry = (name: string) =>
     ({ id: name, name, parent: "a", detail: "" }) as never;

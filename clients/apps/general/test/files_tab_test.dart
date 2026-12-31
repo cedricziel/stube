@@ -541,6 +541,36 @@ void main() {
     expect(page().pages.last.html, contains('"scheme":"dark"'));
   });
 
+  void setTextSize(WidgetTester tester, double scale) {
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+  }
+
+  testWidgets('files_follows_the_text_size_of_an_iphone', (tester) async {
+    setTextSize(tester, 1.5);
+    await open(tester);
+    await mountFiles(tester);
+    expect(page().pages.last.html, contains('"textScale":1.5'));
+
+    // The open page hears of a change, with no second page or web session.
+    final loads = page().pages.length;
+    setTextSize(tester, 1);
+    await idle(tester);
+    expect(
+      page().scripts.lastWhere((s) => s.contains('Push("theme"')),
+      contains('"textScale":1.0'),
+    );
+    expect(page().pages, hasLength(loads));
+    expect(server.handoffs, [homeId]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('files_keeps_its_text_size_on_android', (tester) async {
+    setTextSize(tester, 1.5);
+    await open(tester);
+    await mountFiles(tester);
+    expect(page().pages.last.html, isNot(contains('"textScale"')));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('files_tab_shows_a_toast_from_files', (tester) async {
     await open(tester);
     await mountFiles(tester);

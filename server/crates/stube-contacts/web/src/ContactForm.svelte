@@ -787,8 +787,10 @@
   }
   @container person (inline-size < 560px) {
     .photo {
-      --avatar: var(--space-12);
+      /* Its letters are large for the circle, so it is the circle that grows with the text. */
+      --avatar: calc(var(--space-12) * clamp(1, var(--text-scale, 1), 1.25));
       --avatar-font: var(--type-title);
+      --avatar-letters: calc(var(--space-12) * 0.46);
     }
   }
   .choice {

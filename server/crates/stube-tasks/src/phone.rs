@@ -96,15 +96,15 @@ impl Store {
         if change.done.is_some() && phone.repeats_on_phone {
             // A tick would end the whole series there. The phone alone goes on with it.
             let title = if stube_ical::Task::parse(&old).is_some_and(|task| task.done) {
-                "Reopen it on your phone."
+                "Reopen it in your reminders or calendar app."
             } else {
-                "Tick it off on your phone."
+                "Tick it off in your reminders or calendar app."
             };
             return Err(only_on_phone(title));
         }
         if change.due.is_some() && phone.repeats_on_phone {
             // Nobody knows whether the week that differs should follow.
-            let title = "Change its name and date on your phone.";
+            let title = "Change its name and date in your reminders or calendar app.";
             return Err(only_on_phone(title));
         }
         let new = stube_ical::change_task(&old, Timestamp::now(), change)

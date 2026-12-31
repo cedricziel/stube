@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { openInvitations, phoneWithPasskeys, type Live } from "./joining";
 
 /**
  * Invites a person and joins as them on a real server, which checks the steps in the invitation
@@ -9,14 +10,9 @@ import { afterAll, beforeAll, expect, it } from "vitest";
  * with `STUBE_LIVE_HOST=localhost`, and is skipped without it. Set `GUIDE_SHOTS` to the
  * `docs/images` folder to save the pictures too, the German ones in `joining/de`.
  */
-interface Live {
-  readonly origin: string;
-  readonly cookies: Record<string, string>;
-}
 const file = process.env["STUBE_LIVE"];
 const shots = process.env["GUIDE_SHOTS"];
 const DESK = { width: 1000, height: 620 };
-const PHONE = { width: 390, height: 844 };
 
 let browser: Browser;
 beforeAll(async () => {
@@ -31,42 +27,10 @@ const save = async (page: Page, name: string, fullPage = false): Promise<void> =
   await page.screenshot({ path: join(shots, "joining", name), animations: "disabled", fullPage });
 };
 
-/** A phone-sized browser that asks for `locale` and confirms each passkey by itself. */
-const phoneWithPasskeys = async (locale: string): Promise<Page> => {
-  const guest = await browser.newContext({ viewport: PHONE, hasTouch: true, locale });
-  const phone = await guest.newPage();
-  const cdp = await guest.newCDPSession(phone);
-  await cdp.send("WebAuthn.enable");
-  await cdp.send("WebAuthn.addVirtualAuthenticator", {
-    options: {
-      protocol: "ctap2",
-      transport: "internal",
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  return phone;
-};
-
-/** The owner's Invitations page in Admin. */
-const openInvitations = async (origin: string, cookies: Live["cookies"]): Promise<Page> => {
-  const owner = await browser.newContext({ viewport: DESK });
-  // A `__Host-` cookie is accepted for an https address only; localhost gets it over http too.
-  const url = origin.replace("http:", "https:");
-  await owner.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url, secure: true })));
-  const desk = await owner.newPage();
-  await desk.goto(origin);
-  await desk.getByRole("button", { name: "Admin" }).first().click();
-  await desk.getByRole("link", { name: "Invitations" }).or(desk.getByRole("button", { name: "Invitations" })).first().click();
-  return desk;
-};
-
 it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation to Stube", async () => {
   const { origin, cookies } = JSON.parse(readFileSync(file ?? "", "utf8")) as Live;
 
-  const desk = await openInvitations(origin, cookies);
+  const desk = await openInvitations(browser, origin, cookies);
   await desk.getByText("No pending invitations.").waitFor();
   await save(desk, "invitations.png");
   await desk.getByRole("button", { name: "Create link" }).click();
@@ -79,7 +43,7 @@ it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation
   });
   await save(desk, "invitation-link.png");
 
-  const phone = await phoneWithPasskeys("en-US");
+  const phone = await phoneWithPasskeys(browser, "en-US");
   await phone.goto(link);
   await phone.getByRole("heading", { name: "Join Example home" }).waitFor();
   await phone.getByLabel("Username").fill("mara");
@@ -106,11 +70,11 @@ it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation
 
 it.skipIf(!file)("de/join-a-household.md: a person with a German phone joins in German", async () => {
   const { origin, cookies } = JSON.parse(readFileSync(file ?? "", "utf8")) as Live;
-  const desk = await openInvitations(origin, cookies);
+  const desk = await openInvitations(browser, origin, cookies);
   await desk.getByRole("button", { name: "Create link" }).click();
   const link = await desk.getByLabel("Invitation link").inputValue();
 
-  const phone = await phoneWithPasskeys("de-AT");
+  const phone = await phoneWithPasskeys(browser, "de-AT");
   await phone.goto(link);
   await phone.getByRole("heading", { name: "Example home beitreten" }).waitFor();
   expect(await phone.locator("html").getAttribute("lang")).toBe("de");

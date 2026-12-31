@@ -1606,14 +1606,16 @@ void main() {
     await host.open();
     await settle();
 
-    await host.updateTheme(const HostTheme(scheme: 'dark', contrast: 'more'));
+    await host.updateTheme(
+      const HostTheme(scheme: 'dark', contrast: 'more', textScale: 1.5),
+    );
     await host.routeChanged('/folder/x');
     await expectLater(host.routeChanged('/a/../b'), throwsArgumentError);
 
     expect(
       page.scripts,
       containsAllInOrder([
-        'window.__stubeBridgePush("theme", {"scheme":"dark","contrast":"more","reducedMotion":false})',
+        'window.__stubeBridgePush("theme", {"scheme":"dark","contrast":"more","reducedMotion":false,"textScale":1.5})',
         'window.__stubeBridgePush("route", {"path":"/folder/x"})',
       ]),
     );

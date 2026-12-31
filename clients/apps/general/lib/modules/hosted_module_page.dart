@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/module_web_view.dart';
@@ -75,6 +76,10 @@ class _HostedModulePageState extends State<HostedModulePage> {
         scheme: theme.brightness == Brightness.dark ? 'dark' : 'light',
         contrast: MediaQuery.highContrastOf(context) ? 'more' : 'normal',
         reducedMotion: MediaQuery.disableAnimationsOf(context),
+        // Nobody has looked yet at what the web view of Android does with the text size itself.
+        textScale: defaultTargetPlatform == TargetPlatform.iOS
+            ? MediaQuery.textScalerOf(context).scale(16) / 16
+            : 1,
       ),
     );
     widget.mount.updateLocale(StubeLanguageScope.tagOf(context));

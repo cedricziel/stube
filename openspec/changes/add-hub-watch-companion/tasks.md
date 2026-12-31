@@ -35,6 +35,12 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [x] 1e.3 Start with `switchToChores` and `mixedList`. Separate directory and detail, guard list identity and group rows.
 - [ ] 1e.4 Run Watch tests, build the embedded target and run verify and applicable CI.
 
+## 1f. Read the Watch in German
+
+- [x] 1f.1 Start with `test_watch_texts_are_german`. Translate every text, message and VoiceOver hint without "du" or "Sie", and name the first two lists as Hub does.
+- [x] 1f.2 Start with `test_watch_target_carries_german`. Put the German file in the Watch target.
+- [ ] 1f.3 Compile the Watch target for release and compare the texts Xcode exports with the German file. Check wrapping at large text on hardware.
+
 ## 2. Finish shopping on the Watch
 
 - [x] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.

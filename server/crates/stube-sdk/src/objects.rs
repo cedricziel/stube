@@ -29,6 +29,9 @@ pub struct ObjectSummary {
     pub title: String,
     /// A secondary line, if the object has one.
     pub subtitle: Option<String>,
+    /// Whether the subtitle is a path that starts in the caller's own space, so a client can
+    /// name that space in the caller's language. Never `true` for somebody else's own space.
+    pub in_own_space: bool,
     /// An icon name from [`crate::icons::NAMES`].
     pub icon: String,
     /// The media type, when the object has content.
@@ -62,6 +65,7 @@ impl ObjectSummary {
             r#type: type_name.into(),
             title: title.into(),
             subtitle: None,
+            in_own_space: false,
             icon: icon.into(),
             mime: None,
             updated_at,
@@ -75,6 +79,13 @@ impl ObjectSummary {
     #[must_use]
     pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// Sets whether the subtitle is a path that starts in the caller's own space.
+    #[must_use]
+    pub fn with_in_own_space(mut self, in_own_space: bool) -> Self {
+        self.in_own_space = in_own_space;
         self
     }
 

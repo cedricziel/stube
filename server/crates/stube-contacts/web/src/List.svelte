@@ -117,7 +117,7 @@
   }
   .letter {
     flex: none;
-    inline-size: var(--space-5);
+    inline-size: max(var(--space-5), 1.2em);
     color: var(--ink-muted);
     font: var(--type-label);
   }

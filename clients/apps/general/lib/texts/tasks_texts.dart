@@ -408,10 +408,12 @@ class EnglishTasksTexts extends TasksTexts {
   String get moveNotes =>
       'What you added on your phone, such as notes, goes with it.';
   @override
-  String get editOnPhone => 'Change its name and date on your phone.';
+  String get editOnPhone =>
+      'Change its name and date in your reminders or calendar app.';
   @override
-  String onPhone({required bool done}) =>
-      done ? 'Reopen it on your phone.' : 'Tick it off on your phone.';
+  String onPhone({required bool done}) => done
+      ? 'Reopen it in your reminders or calendar app.'
+      : 'Tick it off in your reminders or calendar app.';
   @override
   String get becomesYours => 'It becomes your task.';
   @override

@@ -92,7 +92,8 @@ enum _TablesText {
   couldNotLoadTable,
   couldNotLoadRows,
   couldNotOpenRow,
-  enterBooleanFilter,
+  noThousandsPoint,
+  typeDate,
   enterTableName,
   enterColumnName,
   retryExpired,
@@ -108,7 +109,8 @@ String _tablesText(_TablesCopy copy, _TablesText text) => switch (text) {
   _TablesText.couldNotLoadTable => copy.couldNotLoadTable,
   _TablesText.couldNotLoadRows => copy.couldNotLoadRows,
   _TablesText.couldNotOpenRow => copy.couldNotOpenRow,
-  _TablesText.enterBooleanFilter => copy.enterBooleanFilter,
+  _TablesText.noThousandsPoint => copy.noThousandsPoint,
+  _TablesText.typeDate => copy.typeDate,
   _TablesText.enterTableName => copy.enterTableName,
   _TablesText.enterColumnName => copy.enterColumnName,
   _TablesText.retryExpired => copy.retryExpired,
@@ -213,8 +215,8 @@ String _displayCell(TableCell? cell, _TablesCopy copy) => switch (cell) {
   null => '',
   TableCellBoolean(:final value) => value ? copy.yes : copy.no,
   TableCellText(:final value) => value,
-  TableCellDecimal(:final value) => value,
-  TableCellDate(:final value) => value,
+  TableCellDecimal(:final value) => copy.shown(TableFieldKind.decimal, value),
+  TableCellDate(:final value) => copy.shown(TableFieldKind.date, value),
 };
 
 ({String title, String? fieldId}) _rowHeading(
@@ -353,7 +355,12 @@ class _TablesState extends State<_Tables> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final before = _copy;
     _copy = _TablesCopy.of(StubeLanguageScope.of(context).tag);
+    if (_fieldOf(_filterFieldId) case final field?) {
+      final text = _copy.retyped(field.kind, _filterText, before);
+      if (text != _filterText) _filterController.text = _filterText = text;
+    }
     final shown = TickerMode.valuesOf(context).enabled;
     if (shown && !_visible) {
       _visible = true;
@@ -1222,10 +1229,12 @@ class _TablesState extends State<_Tables> {
     unawaited(_loadList(quiet: _tables != null));
   }
 
+  TableField? _fieldOf(String id) =>
+      _table?.fields.where((f) => f.id == id).firstOrNull;
+
   void _applyFilter() {
-    final table = _table;
-    if (table == null) return;
-    final field = table.fields.where((f) => f.id == _filterFieldId).firstOrNull;
+    if (_table == null) return;
+    final field = _fieldOf(_filterFieldId);
     final raw = _filterText.trim();
     if (field == null || raw.isEmpty) {
       setState(() {
@@ -1236,16 +1245,13 @@ class _TablesState extends State<_Tables> {
       unawaited(_loadRows(reset: true));
       return;
     }
-    var value = raw;
-    if (field.kind == TableFieldKind.boolean) {
-      value = raw.toLowerCase();
-      if (value != 'true' && value != 'false') {
-        setState(() => _filterError = _TablesText.enterBooleanFilter);
-        return;
-      }
+    final typed = _copy.typed(field.kind, raw);
+    if (typed.problem case final problem?) {
+      setState(() => _filterError = problem);
+      return;
     }
     setState(() {
-      _appliedFilter = _AppliedFilter(field.id, value);
+      _appliedFilter = _AppliedFilter(field.id, typed.text);
       _filterOpen = false;
       _filterError = null;
     });
@@ -1280,8 +1286,12 @@ class _TablesState extends State<_Tables> {
       _filterOpen = !_filterOpen;
       _sortOpen = false;
       if (_filterOpen) {
-        _filterFieldId = _appliedFilter?.fieldId ?? _filterFieldId;
-        _filterText = _appliedFilter?.value ?? _filterText;
+        if (_appliedFilter case final applied?) {
+          _filterFieldId = applied.fieldId;
+          final kind = _fieldOf(applied.fieldId)?.kind ?? TableFieldKind.text;
+          _filterText = _copy.shown(kind, applied.value);
+          _filterError = null;
+        }
         _filterController.text = _filterText;
       }
     });
@@ -1717,18 +1727,38 @@ class _TablesState extends State<_Tables> {
                 ],
               ),
               SizedBox(height: tokens.space3),
-              TextField(
-                controller: _filterController,
-                enabled: _filterFieldId.isNotEmpty,
-                decoration: InputDecoration(
-                  labelText: copy.filterValue,
-                  errorText: _filterError == null
-                      ? null
-                      : _tablesText(copy, _filterError!),
+              if (_fieldOf(_filterFieldId)?.kind == TableFieldKind.boolean) ...[
+                Text(copy.filterValue, style: theme.textTheme.labelLarge),
+                SizedBox(height: tokens.space1),
+                Wrap(
+                  spacing: tokens.space2,
+                  runSpacing: tokens.space2,
+                  children: [
+                    for (final (value, label) in [
+                      ('true', copy.yes),
+                      ('false', copy.no),
+                    ])
+                      ChoiceChip(
+                        label: ChipLabel(label),
+                        selected: _filterText == value,
+                        onSelected: (_) => setState(() => _filterText = value),
+                      ),
+                  ],
                 ),
-                onChanged: (value) => _filterText = value,
-                onSubmitted: (_) => _applyFilter(),
-              ),
+              ] else
+                TextField(
+                  controller: _filterController,
+                  enabled: _filterFieldId.isNotEmpty,
+                  decoration: InputDecoration(
+                    labelText: copy.filterValue,
+                    errorText: _filterError == null
+                        ? null
+                        : _tablesText(copy, _filterError!),
+                    errorMaxLines: 4,
+                  ),
+                  onChanged: (value) => _filterText = value,
+                  onSubmitted: (_) => _applyFilter(),
+                ),
               SizedBox(height: tokens.space2),
               Wrap(
                 spacing: tokens.space2,
@@ -2565,6 +2595,9 @@ class _RowEditorState extends State<_RowEditor> {
   String? _failedServer;
   StubeProblem? _refused;
 
+  /// What is wrong with a typed value, by field, before anything is sent.
+  Map<String, _TablesText> _mistyped = const {};
+
   bool get _editable => widget.table.role != TableRole.reader;
 
   @override
@@ -2577,6 +2610,16 @@ class _RowEditorState extends State<_RowEditor> {
   void didUpdateWidget(_RowEditor oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.table.id == widget.table.id) _ensureFields();
+    for (final field in widget.table.fields) {
+      final controller = _controllers[field.id];
+      if (controller == null) continue;
+      final text = widget.copy.retyped(
+        field.kind,
+        controller.text,
+        oldWidget.copy,
+      );
+      if (text != controller.text) controller.text = text;
+    }
   }
 
   void _ensureFields() {
@@ -2590,7 +2633,7 @@ class _RowEditorState extends State<_RowEditor> {
       } else if (!_controllers.containsKey(field.id)) {
         final cell = _base?.cells[field.id];
         _controllers[field.id] = TextEditingController(
-          text: cell == null ? '' : _cellText(cell),
+          text: widget.copy.shown(field.kind, _cellText(cell)),
         );
       }
     }
@@ -2628,18 +2671,19 @@ class _RowEditorState extends State<_RowEditor> {
     return false;
   }
 
-  String _editableText(TableField field) {
+  ({String text, _TablesText? problem}) _typed(TableField field) {
     final raw = _controllers[field.id]?.text ?? '';
-    return field.kind == TableFieldKind.decimal ||
-            field.kind == TableFieldKind.date
-        ? raw.trim()
-        : raw;
+    return widget.copy.typed(
+      field.kind,
+      field.kind == TableFieldKind.text ? raw : raw.trim(),
+    );
   }
 
-  String _textOf(TableField field, TableRow? row) {
-    final cell = row?.cells[field.id];
-    return cell == null ? '' : _cellText(cell);
-  }
+  /// The text to store. One that cannot be read stays as it was typed.
+  String _editableText(TableField field) => _typed(field).text;
+
+  String _textOf(TableField field, TableRow? row) =>
+      _cellText(row?.cells[field.id]);
 
   TableCell _textCellFor(TableField field) {
     final text = _editableText(field);
@@ -2696,6 +2740,13 @@ class _RowEditorState extends State<_RowEditor> {
       widget.onClose();
       return;
     }
+    final mistyped = {
+      for (final field in widget.table.fields)
+        if (field.kind != TableFieldKind.boolean)
+          field.id: ?_typed(field).problem,
+    };
+    setState(() => _mistyped = mistyped);
+    if (mistyped.isNotEmpty) return;
     NewTableRow? addBody;
     String? addKey;
     if (base == null) {
@@ -2790,13 +2841,17 @@ class _RowEditorState extends State<_RowEditor> {
           } else {
             final controller = _controllers[field.id] ??=
                 TextEditingController();
-            controller.text = _textOf(field, fresh);
+            controller.text = widget.copy.shown(
+              field.kind,
+              _textOf(field, fresh),
+            );
           }
         }
         _conflict = false;
         _failedKind = null;
         _failedServer = null;
         _refused = null;
+        _mistyped = const {};
       });
       widget.onRefreshed(fresh);
     } on StubeProblem catch (e) {
@@ -2954,9 +3009,16 @@ class _RowEditorState extends State<_RowEditor> {
                           : TextInputType.text,
                       decoration: InputDecoration(
                         labelText: field.name,
-                        errorText: _fieldErrorText(_refused, field.id),
+                        errorText: switch (_mistyped[field.id]) {
+                          final problem? => _tablesText(copy, problem),
+                          null => _fieldErrorText(_refused, field.id),
+                        },
+                        errorMaxLines: 4,
                       ),
-                      onChanged: (_) => setState(() => _refused = null),
+                      onChanged: (_) => setState(() {
+                        _refused = null;
+                        _mistyped = {..._mistyped}..remove(field.id);
+                      }),
                       onSubmitted: (_) => unawaited(_save()),
                     ),
                   ),

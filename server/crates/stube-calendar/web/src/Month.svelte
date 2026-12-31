@@ -216,8 +216,9 @@
     box-shadow: inset 0 0 0 2px var(--accent);
   }
   button {
-    min-width: var(--space-6);
-    height: var(--space-6);
+    /* A circle around the number, also when that is large. */
+    min-width: max(var(--space-6), 1lh);
+    height: max(var(--space-6), 1lh);
     padding: 0;
     border: none;
     border-radius: var(--radius-full);

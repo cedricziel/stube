@@ -121,7 +121,7 @@ export const en = {
     /** Before the day under a weekly task; without a person in a list that only one sees. */
     due_on: (who: string | undefined) =>
       `Weekly · ${who === undefined ? "" : `${who} · `}`,
-    onPhone: "Change its name and date on your phone.",
+    onPhone: "Change its name and date in your reminders or calendar app.",
     saveFirst: "Save your changes before you move it.",
   },
   complete: {
@@ -131,7 +131,7 @@ export const en = {
     /** The same button for a screen reader. */
     named: (action: string, name: string) => `${action} ${name}`,
     onPhone: (done: boolean): string =>
-      done ? "Reopen it on your phone." : "Tick it off on your phone.",
+      done ? "Reopen it in your reminders or calendar app." : "Tick it off in your reminders or calendar app.",
   },
   completed: {
     title: (count: number) => `Completed (${String(count)})`,

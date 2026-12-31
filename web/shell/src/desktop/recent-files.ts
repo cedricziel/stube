@@ -3,6 +3,7 @@ import type { ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { paths } from "@stube/sdk/openapi";
 import { ICON_NAMES, type IconName } from "@stube/tokens/icons";
+import { folderOf } from "../place.ts";
 import { stillIn } from "./household.ts";
 
 export interface RecentFile {
@@ -50,7 +51,7 @@ export async function recentFiles(
         name: item.title,
         icon: ICON_NAMES.find((name) => name === item.icon) ?? "file",
         changedAt,
-        folder: item.subtitle?.split(" › ").at(-1),
+        folder: folderOf(item),
       },
     ];
   });

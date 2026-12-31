@@ -108,7 +108,7 @@ To connect by hand:
    - **Android:** install **DAVx5** and **Tasks.org**, then add the account in DAVx5 and select your lists.
 4. Stop if the device asks to merge or upload its own reminders.
 
-**Weekly tasks.** Ticking one off in another app moves it on by a week, as **Complete** does, and the same person stays responsible. You can also tick off or delete a single later week there. Stube skips it when its turn comes. If you give a single week another name, date or note there, the task keeps its date and person in Stube, but until that week is over you tick it off in that app and change its name and date there. You can still give it to somebody else in Stube. If you change all weeks from one on, the task loses its date and person in Stube. To change what somebody does every week, change the whole task.
+**Weekly tasks.** Ticking one off in another app moves it on by a week, as **Complete** does, and the same person stays responsible. You can also tick off or delete a single later week there. Stube skips it when its turn comes. If you give a single week another name, date or note there, the task keeps its date and person in Stube, but until that week is over you tick it off and change its name and date in that app. Stube then says **Tick it off in your reminders or calendar app.**, also on the Watch. You can still give it to somebody else in Stube. If you change all weeks from one on, the task loses its date and person in Stube. To change what somebody does every week, change the whole task.
 
 You cannot add, rename or delete a list on the device. Do that in Stube. **Connected phones** on the same page lists the devices, and **Disconnect** ends the connection of one.
 
@@ -183,6 +183,8 @@ If Hub is missing on the Watch, open the Watch app on the paired iPhone and inst
 Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time. Tap a chore to open its shared list. Go back to Today to see what’s still due.
 
 If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
+
+Hub on the Watch is in German when your Watch uses German, and in English otherwise. The language you choose in Hub on the iPhone doesn’t change it.
 
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 

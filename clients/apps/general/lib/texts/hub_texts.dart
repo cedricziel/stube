@@ -358,6 +358,9 @@ abstract class HubTexts {
   /// Heads the files changed last.
   String get recentFiles;
 
+  /// The person's own space in Files, where a file lies.
+  String get ownFiles;
+
   /// When something changed; [age] comes from [ago] or is a date.
   String changed(String age);
 

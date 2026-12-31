@@ -12,6 +12,8 @@ export const en = {
     home: "Home",
     search: "Search",
     apps: "Apps",
+    /** The person's own space in Files; the server calls it "Home" in every language. */
+    ownFiles: "Home",
   },
   systemApps: { search: "Search", settings: "Settings", admin: "Admin" },
   home: {
