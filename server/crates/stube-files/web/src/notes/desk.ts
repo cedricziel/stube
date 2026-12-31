@@ -232,13 +232,14 @@ export class Desk {
 
   /**
    * Whether the server has, or may have, text other than `text` for this note from a save that
-   * is running or accepted under another text.
+   * is running, lost or accepted under another text.
    */
   unsettled(id: string, text: string, base?: Base): boolean {
     const running = this.#running.get(id);
     if (running) return running.text !== text;
     const state = this.#states.get(id);
     if (!state || (base !== undefined && !same(state.pane, base))) return false;
+    if (state.lost) return true;
     return state.base?.text !== undefined && state.base.text !== text;
   }
 
@@ -288,32 +289,84 @@ export class Desk {
   #current(id: string, epoch: number): boolean {
     return (this.#epoch.get(id) ?? 0) === epoch;
   }
+  /** Retires only the lost attempt `lost` from `state` in this epoch, keeping its base and way. */
+  #retireLost(id: string, epoch: number, state: State, lost: NonNullable<State["lost"]>): void {
+    if (!this.#current(id, epoch)) return;
+    const now = this.#states.get(id);
+    if (now !== state || now.lost !== lost) return;
+    this.#states.set(id, { ...now, lost: undefined });
+  }
+
+  /** Replaces the lost attempt with the accepted version and its destination, before a next save. */
+  #settleLost(
+    id: string,
+    epoch: number,
+    state: State,
+    target: Target,
+    base: Base | undefined,
+    confirmed?: { readonly file: string; readonly text: string },
+  ): void {
+    if (!this.#current(id, epoch)) return;
+    const now = this.#states.get(id);
+    if (now !== state || now.lost === undefined) return;
+    this.#states.set(
+      id,
+      slot(
+        target.pane,
+        confirmed ? undefined : base,
+        target.parent,
+        target.name,
+        target.copy,
+        target.within,
+        confirmed ? { confirmed } : undefined,
+      ),
+    );
+  }
+
 
   /** Sends one exact draft, which is on the device by then. */
-  async #send(id: string, draft: Draft, copy?: CopyRef, reconcile = false): Promise<Report> {
-    if (draft.base && this.#shelf) {
-      const { base, text } = draft;
-      const again = reconcile ? true : undefined;
-      this.#sending.set(id, { draft: { ...draft, base }, keys: keysOf({ base, text, reconcile: again }), reconcile: again });
-      await this.#shelf.before(id);
+  async #send(
+    id: string,
+    draft: Draft,
+    copy?: CopyRef,
+    reconcile = false,
+    exact = false,
+  ): Promise<Report> {
+    try {
+      if (draft.base && this.#shelf) {
+        const { base, text } = draft;
+        const again = reconcile ? true : undefined;
+        this.#sending.set(id, {
+          draft: { ...draft, base },
+          keys: keysOf({ base, text, reconcile: again }),
+          reconcile: again,
+        });
+        await this.#shelf.before(id);
+      }
+      const report = draft.base
+        ? await save(
+            this.#api,
+            {
+              ...draft,
+              base: draft.base,
+              ...(!exact && { join }),
+              ...(reconcile && { reconcile: true }),
+            },
+            this.#texts,
+          )
+        : await saveCopy(this.#api, draft, this.#texts);
+      if (!copy || !report.written || report.written.copy) return report;
+      return {
+        ...report,
+        written: {
+          ...report.written,
+          copy: copy.id,
+          ...(copy.parent !== null && { parent: copy.parent }),
+        },
+      };
+    } finally {
+      this.#sending.delete(id);
     }
-    const report = draft.base
-      ? await save(this.#api, {
-          ...draft,
-          base: draft.base,
-          join,
-          ...(reconcile && { reconcile: true }),
-        }, this.#texts)
-      : await saveCopy(this.#api, draft, this.#texts);
-    if (!copy || !report.written || report.written.copy) return report;
-    return {
-      ...report,
-      written: {
-        ...report.written,
-        copy: copy.id,
-        ...(copy.parent !== null && { parent: copy.parent }),
-      },
-    };
   }
 
   /** Remembers a confirmed version, or the base to reconcile when the file also changed. */
@@ -447,6 +500,8 @@ export class Desk {
     draft: Draft,
     sentText: string,
     settled: Report,
+    undo = false,
+    self?: { run: Running | undefined },
   ): Promise<Report> {
     const written = settled.written;
     if (!written) return settled;
@@ -498,6 +553,10 @@ export class Desk {
         name: nextName,
         within: nextWithin,
       };
+      this.#settleLost(id, epoch, state, target, undefined, {
+        file,
+        text: sentText,
+      });
       const result = await this.#send(id, next, copy, true);
       return this.#result(id, epoch, target, undefined, next, result, {
         file,
@@ -510,14 +569,60 @@ export class Desk {
       this.#learn(id, epoch, state.pane, report.written, sentText, nextParent, nextWithin, copy);
       return report;
     }
+    const target = {
+      pane: state.pane,
+      parent: nextParent,
+      name: nextName,
+      within: nextWithin,
+      copy,
+    };
+    this.#settleLost(
+      id,
+      epoch,
+      state,
+      target,
+      nextBase,
+      merged ? { file: nextBase.file, text: sentText } : undefined,
+    );
     const sent: Draft = {
       ...draft,
       base: merged ? { file: nextBase.file, etag: "", text: sentText } : nextBase,
-      parent: nextParent,
+      parent: undo ? null : nextParent,
       name: nextName,
       within: nextWithin,
     };
     const result = await this.#send(id, sent, copy, merged);
+    if (undo && !result.written && !result.unsure && !result.later) {
+      const takesAccepted = (result.alone ?? result.denied) === true;
+      const refused = {
+        ...result,
+        message: this.#texts.save.undoRefused(
+          result.alone ? this.#texts.save.undoConflict : (result.why ?? result.message),
+        ),
+        undoRefused: true as const,
+        ...(takesAccepted &&
+          nextBase.text !== undefined &&
+          !(result.alone && nextBase.text === sent.text) && { accepted: nextBase }),
+      };
+      if (this.#current(id, epoch)) {
+        const words = this.#words.get(id);
+        const held = this.#drafts.get(id);
+        if (
+          this.#running.get(id) === self?.run &&
+          words?.text === sent.text &&
+          held?.text === sent.text
+        )
+          this.drop(id);
+        else {
+          if (this.#running.get(id) === self?.run && held?.text === sent.text)
+            this.#drafts.delete(id);
+          if (words && words.text !== sent.text && takesAccepted)
+            this.#words.set(id, { ...words, base: nextBase });
+          void this.#shelf?.write(id);
+        }
+      }
+      return refused;
+    }
     return this.#result(
       id,
       epoch,
@@ -560,14 +665,22 @@ export class Desk {
             result.alone ? this.#texts.save.undoConflict : (result.why ?? result.message),
           ),
           undoRefused: true as const,
-          ...(takesAccepted && accepted?.text !== undefined && { accepted }),
+          ...(takesAccepted &&
+            accepted?.text !== undefined &&
+            !(result.alone && accepted.text === sent.text) && { accepted }),
         };
-        if (this.#current(id, epoch) && this.#running.get(id) === self.run) {
+        if (this.#current(id, epoch)) {
           const words = this.#words.get(id);
           const held = this.#drafts.get(id);
-          if (words?.text === sent.text && held?.text === sent.text) this.drop(id);
+          if (
+            this.#running.get(id) === self.run &&
+            words?.text === sent.text &&
+            held?.text === sent.text
+          )
+            this.drop(id);
           else {
-            if (held?.text === sent.text) this.#drafts.delete(id);
+            if (this.#running.get(id) === self.run && held?.text === sent.text)
+              this.#drafts.delete(id);
             if (words && words.text !== sent.text && takesAccepted && accepted)
               this.#words.set(id, { ...words, base: accepted });
             void this.#shelf?.write(id);
@@ -577,19 +690,44 @@ export class Desk {
       };
       if (state?.lost) {
         const lost = state.lost;
+        const undo = this.#isUndo(draft, state);
+        const replay =
+          undo && lost.draft.base ? { ...lost.draft, parent: null } : lost.draft;
         const settled = await this.#send(
           id,
-          lost.draft,
+          replay,
           state.copy,
           lost.reconcile === true,
+          undo && lost.draft.base !== undefined,
         );
         if (!this.#current(id, epoch)) return settled;
         if (settled.unsure) return settled;
         if (!settled.written) {
-          this.#states.set(id, { ...state, lost: undefined });
+          let landed: Base | undefined;
+          if (undo && settled.denied && lost.draft.base) {
+            landed = await holding(
+              this.#api,
+              lost.draft.base.file,
+              lost.draft.text,
+              new AbortController().signal,
+            ).catch(() => undefined);
+            if (!this.#current(id, epoch)) return settled;
+          }
+          if (landed) this.#settleLost(id, epoch, state, state, landed);
+          else this.#retireLost(id, epoch, state, lost);
+          if (undo && !settled.later) return refuseUndo(draft, settled, landed);
           return settled;
         }
-        return this.#continue(id, epoch, state, draft, lost.draft.text, settled);
+        return this.#continue(
+          id,
+          epoch,
+          state,
+          draft,
+          lost.draft.text,
+          settled,
+          undo,
+          self,
+        );
       }
       if (state?.confirmed) {
         const target: Draft = {
@@ -625,7 +763,13 @@ export class Desk {
           name: state.name,
           within: state.within,
         };
-        const result = await this.#send(id, sent, state.copy);
+        const result = await this.#send(
+          id,
+          sent,
+          state.copy,
+          false,
+          undo && base.text === draft.text,
+        );
         if (undo && !result.written && !result.unsure && !result.later) {
           return refuseUndo(sent, result, base);
         }
@@ -645,10 +789,11 @@ export class Desk {
             { ...before.from, text: before.text }
           : last
         : draft.base;
+      const sameBase = base?.text !== undefined && base.text === draft.text;
       const undo =
         base?.text !== undefined && base.text !== draft.text && this.#isUndo(draft);
       const sent: Draft = { ...draft, base, ...(undo && { parent: null }) };
-      const result = await this.#send(id, sent);
+      const result = await this.#send(id, sent, undefined, false, undo && sameBase);
       if (!this.#current(id, epoch)) return result;
       if (result.written) {
         if (
@@ -751,7 +896,18 @@ export class Desk {
   async saveAll(): Promise<boolean> {
     await Promise.all([...this.#ticks.values()].map((one) => one.flush()));
     await Promise.all([...this.#running.values()].map((run) => run.report));
-    for (const [id, draft] of [...this.#drafts]) await this.save(id, draft, true);
+    const ids = new Set([...this.#drafts.keys(), ...this.#words.keys()]);
+    for (const id of ids) {
+      const words = this.#words.get(id);
+      const latest = (() => {
+        if (words === undefined) return this.#drafts.get(id);
+        if (words.base === undefined) return words;
+        if (words.text !== words.base.text) return words;
+        if (this.unsettled(id, words.text, words.base)) return words;
+        return this.#drafts.get(id);
+      })();
+      if (latest) await this.save(id, latest, true);
+    }
     return !this.waiting;
   }
 }

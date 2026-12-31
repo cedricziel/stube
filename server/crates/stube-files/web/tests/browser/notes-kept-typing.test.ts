@@ -449,25 +449,29 @@ it("a_text_is_deleted_only_when_the_server_took_what_the_page_shows", async () =
   await unmount();
   who = ctx.session;
   const desk = new Desk(server.api, texts, new Shelf(ctx, () => undefined));
-  const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
-  const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
-  expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
-  desk.typed(GARDEN, { ...draft, text: "Beans in May" });
-  desk.release(GARDEN, base);
-  lose = false;
-  // The window saves everything: the server takes June, while the page shows May.
-  expect(await desk.saveAll()).toBe(true);
-  expect(garden(server)?.text).toBe("Beans in June");
-  desk.typed(GARDEN, { ...draft, text: "Beans in May" });
-  desk.release(GARDEN, base);
-  await new Promise((done) => setTimeout(done, 600));
-  expect(await count()).toBe(1);
-  // The undone text is saved, and the page goes on from it.
-  const { written } = await desk.save(GARDEN, { ...draft, text: "Beans in May" });
-  expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
-  desk.release(GARDEN, written?.base);
-  await isKept(0);
-  await desk.close();
+  try {
+    const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
+    const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+    expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
+    desk.typed(GARDEN, { ...draft, text: "Beans in May" });
+    desk.release(GARDEN, base);
+    await vi.waitFor(async () => {
+      expect(garden(server)).toMatchObject({ text: "Beans in June", version: 2 });
+      expect(await count()).toBe(1);
+    }, WAIT);
+    lose = false;
+    // The window saves everything: June is replayed, then the undo takes over.
+    expect(await desk.saveAll()).toBe(true);
+    expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+    expect(
+      [...server.files.values()]
+        .filter(({ name }) => name.startsWith("Garden"))
+        .map(({ name }) => name),
+    ).toEqual(["Garden.md"]);
+    await isKept(0);
+  } finally {
+    await desk.close();
+  }
 });
 
 describe("the desk behind an open page", () => {
@@ -486,6 +490,44 @@ describe("the desk behind an open page", () => {
     await Promise.all(desks.splice(0).map((desk) => desk.close()));
   };
   afterEach(close);
+
+  it("a_second_release_after_a_stale_save_keeps_the_newest_text", async () => {
+    const server = filled();
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let held = false;
+    let free = (): void => undefined;
+    const gate = new Promise<void>((resolve) => {
+      free = resolve;
+    });
+    api.fetch = async (path, init) => {
+      if (init?.method === "PUT" && !held) {
+        held = true;
+        await gate;
+      }
+      return fetch(path, init);
+    };
+    const desk = await deskOf(server);
+    const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
+    const june = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+    const saving = desk.save(GARDEN, june);
+    await vi.waitFor(() => {
+      expect(held).toBe(true);
+    }, WAIT);
+    desk.typed(GARDEN, { ...june, text: "Beans in May" });
+    desk.release(GARDEN, base);
+    free();
+    expect((await saving).written?.base?.text).toBe("Beans in June");
+    desk.typed(GARDEN, { ...june, text: "Beans in May" });
+    desk.release(GARDEN, base);
+    await new Promise((done) => setTimeout(done, 600));
+    expect([garden(server)?.text, await count()]).toEqual(["Beans in June", 1]);
+    const { written, unsure } = await desk.save(GARDEN, { ...june, text: "Beans in May" });
+    expect(unsure).toBeUndefined();
+    expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+    desk.release(GARDEN, written?.base);
+    await isKept(0);
+  });
 
   it("an_undo_without_room_waits_after_its_lost_save_was_settled", async () => {
     const server = filled();

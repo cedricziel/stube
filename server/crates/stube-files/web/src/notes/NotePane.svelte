@@ -637,6 +637,7 @@
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
     const pageTitle = untrack(() => title);
+    const stillChanged = (): boolean => changed;
     if (!changed) {
       // Until the page is ready, a draft that was refused may still be on its way into it.
       if (phase === "ready") desk.release(noteId, base);
@@ -713,8 +714,8 @@
         return false;
       }
       pace.answered();
-      await load();
-      return !changed;
+      if (!stillChanged()) await load();
+      return !stillChanged();
     }
     if (offline && !gone) {
       loud = true;
