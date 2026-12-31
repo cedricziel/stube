@@ -262,6 +262,7 @@ void main() {
     AccountSessions? usingSessions,
     AccountSession? asSession,
     SaveDialog? picker,
+    VoidCallback? onSignInAgain,
     Size size = const Size(390, 844),
     StubeLanguage language = StubeLanguage.english,
     ValueListenable<StubeLanguage>? languageListenable,
@@ -294,7 +295,7 @@ void main() {
           webSession: WebSessionCleanup(FakeCookieStore()),
           nativeModules: hubModulesFor(registry, saveDialog: picker),
           openInBrowser: (_) => fail('browser handoff'),
-          onSignInAgain: () {},
+          onSignInAgain: onSignInAgain ?? () {},
           onSignedOut: (_, _) {},
         ),
       ),
@@ -330,9 +331,8 @@ void main() {
     await tapShown(tester, last ? finder.last : finder.first);
   }
 
-  Future<void> openGrid(
-    WidgetTester tester,
-    _Seed seed, {
+  Future<void> openTables(
+    WidgetTester tester, {
     String navLabel = 'Tables',
   }) async {
     final bar = find.descendant(
@@ -347,6 +347,15 @@ void main() {
           );
     expect(nav, findsOneWidget);
     await tester.tap(nav);
+    await settle(tester);
+  }
+
+  Future<void> openGrid(
+    WidgetTester tester,
+    _Seed seed, {
+    String navLabel = 'Tables',
+  }) async {
+    await openTables(tester, navLabel: navLabel);
     await settleOrFail(
       tester,
       done: () => find.text('Inventory').evaluate().isNotEmpty,
@@ -446,6 +455,37 @@ void main() {
     );
     return ctx;
   }
+
+  testWidgets('a_session_older_than_tables_is_asked_to_sign_in_again', (
+    tester,
+  ) async {
+    households.extraManifestModules.last['authorized'] = false;
+    final older = (await tester.runAsync(() => signInTo(phone, server)))!;
+    var signInAgain = 0;
+    await openHub(
+      tester,
+      usingSessions: older.sessions,
+      asSession: older.session,
+      onSignInAgain: () => signInAgain++,
+    );
+    await openTables(tester);
+
+    expect(find.text('No access to Tables'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in again'));
+    await tester.pump();
+    expect(signInAgain, 1);
+  });
+
+  testWidgets('a_person_without_access_is_not_asked_to_sign_in_again', (
+    tester,
+  ) async {
+    households.extraManifestModules.last['authorized'] = false;
+    await openHub(tester);
+    await openTables(tester);
+
+    expect(find.text('No access to Tables'), findsOneWidget);
+    expect(find.text('Sign in again'), findsNothing);
+  });
 
   testWidgets('hub_inventory_compact_and_wide', (tester) async {
     final seed = await _seedInventory(server);
