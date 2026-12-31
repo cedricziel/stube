@@ -6,6 +6,7 @@ use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventId, EventSubscriber, RecordMatch, SubscriberScope,
 };
 use stube_sdk::jobs::ErrorCode;
+use stube_sdk::time::OffsetDateTime;
 use stube_sdk::{AllContributions, GlobalId, HouseholdId, Module, TxScope};
 use stube_workflows::Workflows;
 use uuid::Uuid;
@@ -17,11 +18,27 @@ const PANTRY: &str = "workflows.pantry";
 const PURCHASE: &str = "workflows.purchase";
 const LABEL: &str = "Buy pantry rice";
 
+async fn enable_workflows(h: &Harness, household: HouseholdId) {
+    let scope = TxScope::for_job(household, "workflows.test");
+    let mut tx = h.begin(&scope).await;
+    sqlx::query(
+        "INSERT INTO core.household_modules (household_id, module_id, enabled) \
+         VALUES ($1, $2, true) \
+         ON CONFLICT (household_id, module_id) DO UPDATE SET enabled = true",
+    )
+    .bind(household)
+    .bind(MODULE)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
 fn subscriber(contributions: &AllContributions) -> EventSubscriber {
     let (_, sub) = contributions
         .get::<EventSubscriber>()
         .find(|(owner, sub)| *owner == MODULE && sub.name == PANTRY)
-        .expect("Workflows must contribute the trusted workflows.pantry subscriber");
+        .unwrap();
     assert_eq!(sub.patterns.len(), 1);
     assert_eq!(sub.patterns[0], UPDATED);
     assert!(sub.record_matches);
@@ -58,19 +75,23 @@ impl Source {
             field: Uuid::now_v7(),
         }
     }
-
-    fn event(&self, revision: i64) -> Update {
-        Update {
-            id: EventId::new(),
-            revision,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
 struct Update {
     id: EventId,
     revision: i64,
+    time: OffsetDateTime,
+}
+
+impl Update {
+    fn new(revision: i64) -> Self {
+        Self {
+            id: EventId::new(),
+            revision,
+            time: OffsetDateTime::now_utc(),
+        }
+    }
 }
 
 async fn deliver(
@@ -96,7 +117,7 @@ async fn deliver(
         UPDATED,
         subject.clone(),
         data,
-        stube_sdk::time::OffsetDateTime::now_utc(),
+        update.time,
     )
     .with_subject_version(Some(update.revision));
     assert!(delivery.attach_record_matches(vec![RecordMatch::mint(
@@ -106,9 +127,7 @@ async fn deliver(
         update.revision,
     )]));
     delivery.set_automation_parent(Some(update.id.uuid()));
-    if let Err(code) = sub.handler.handle(&mut delivery, &event).await {
-        return Err(code);
-    }
+    sub.handler.handle(&mut delivery, &event).await?;
     delivery.into_household().unwrap().commit().await.unwrap();
     Ok(())
 }
@@ -130,7 +149,7 @@ async fn race_batch(h: &Harness, sub: &EventSubscriber, source: &Source, updates
         deliver_batch(h, sub, source, updates),
         deliver_batch(h, sub, source, updates),
     );
-    assert!(first.is_ok() || second.is_ok(), "{first:?} {second:?}");
+    assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
 }
 
 async fn runs(h: &Harness, household: HouseholdId) -> Vec<(Uuid, i64)> {
@@ -161,6 +180,11 @@ async fn jobs(h: &Harness, household: HouseholdId) -> Vec<(Uuid, Option<String>,
     .unwrap();
     tx.rollback().await.unwrap();
     rows
+}
+
+async fn assert_no_work(h: &Harness, household: HouseholdId) {
+    assert_eq!(runs(h, household).await, []);
+    assert_eq!(jobs(h, household).await, []);
 }
 
 async fn expire_jobs(h: &Harness, household: HouseholdId) -> u64 {
@@ -243,13 +267,14 @@ fn assert_opaque(jobs: &[(Uuid, Option<String>, String, String)], label: &str) {
 async fn reordered_duplicate_delivery_one_run() {
     let h = harness().await;
     let home = h.f.home;
+    enable_workflows(&h, home).await;
     let binding = Uuid::now_v7();
     let row = Uuid::now_v7();
     h.seed_rule_at(&h.principals[0], LABEL, binding, 1, true)
         .await;
     let sub = subscriber(&h.contributions);
     let source = Source::new(home, binding, 1, row);
-    let (rev5, rev2) = (source.event(5), source.event(2));
+    let (rev5, rev2) = (Update::new(5), Update::new(2));
     assert_ne!(rev5.id, rev2.id);
 
     race_batch(&h, &sub, &source, &[rev5, rev2, rev5, rev2]).await;
@@ -265,8 +290,7 @@ async fn reordered_duplicate_delivery_one_run() {
     assert_eq!(expire_jobs(&h, home).await, 2);
 
     let restarted = restarted(&h).await;
-    let replay5 = source.event(5);
-    let replay2 = source.event(2);
+    let (replay5, replay2) = (Update::new(5), Update::new(2));
     assert_ne!(replay5.id, rev5.id);
     assert_ne!(replay2.id, rev2.id);
     race_batch(&h, &restarted, &source, &[replay5, replay2]).await;
@@ -291,12 +315,21 @@ async fn enqueue_rollback_preserves_receipt() {
         .await;
     let sub = subscriber(&h.contributions);
     let source = Source::new(home, binding, 1, row);
-    let update = source.event(2);
+    let update = Update::new(2);
 
+    assert_eq!(
+        deliver(&h, &sub, &source, &update)
+            .await
+            .unwrap_err()
+            .as_str(),
+        "handoff-failed"
+    );
+    assert_no_work(&h, home).await;
+
+    enable_workflows(&h, home).await;
     reject_purchase_jobs(&h, true).await;
     assert!(deliver(&h, &sub, &source, &update).await.is_err());
-    assert!(runs(&h, home).await.is_empty());
-    assert!(jobs(&h, home).await.is_empty());
+    assert_no_work(&h, home).await;
 
     reject_purchase_jobs(&h, false).await;
     deliver(&h, &sub, &source, &update).await.unwrap();
@@ -309,9 +342,7 @@ async fn enqueue_rollback_preserves_receipt() {
     let job_id = first_jobs[0].0;
 
     assert_eq!(expire_jobs(&h, home).await, 1);
-    let replay = source.event(2);
-    assert_ne!(replay.id, update.id);
-    deliver(&h, &sub, &source, &replay).await.unwrap();
+    deliver(&h, &sub, &source, &update).await.unwrap();
     assert_eq!(runs(&h, home).await, first_runs);
     let after_jobs = jobs(&h, home).await;
     assert_eq!(after_jobs.len(), 1);
@@ -324,7 +355,9 @@ async fn old_generation_cannot_select_new_input() {
     let h = harness().await;
     let home = h.f.home;
     let other = h.f.other;
+    enable_workflows(&h, home).await;
     let binding = Uuid::now_v7();
+    let old_row = Uuid::now_v7();
     let new_row = Uuid::now_v7();
     let other_row = Uuid::now_v7();
     let rule = h
@@ -332,29 +365,29 @@ async fn old_generation_cannot_select_new_input() {
         .await;
     let sub = subscriber(&h.contributions);
     let source = Source::new(home, binding, 2, new_row);
-    let update = source.event(2);
+    let update = Update::new(2);
 
     // The comparison rebinds to a new row at generation 2 while the rule is old.
     deliver(&h, &sub, &source, &update).await.unwrap();
-    assert!(runs(&h, home).await.is_empty());
-    assert!(jobs(&h, home).await.is_empty());
+    assert_no_work(&h, home).await;
 
     update_rule(&h, home, rule.id, 2, "Edited pantry rice", false).await;
     deliver(&h, &sub, &source, &update).await.unwrap();
-    assert!(runs(&h, home).await.is_empty());
-    assert!(jobs(&h, home).await.is_empty());
+    assert_no_work(&h, home).await;
 
-    // Re-enabled at generation 2, a foreign household's identical binding still does nothing.
+    // Re-enabled at generation 2: stale generation 1 and foreign deliveries still do nothing.
     update_rule(&h, home, rule.id, 2, "Edited pantry rice", true).await;
+    let old_source = Source::new(home, binding, 1, old_row);
+    let old_update = Update::new(2);
+    deliver(&h, &sub, &old_source, &old_update).await.unwrap();
+    assert_no_work(&h, home).await;
     let other_source = Source::new(other, binding, 2, other_row);
-    let other_update = other_source.event(2);
+    let other_update = Update::new(2);
     deliver(&h, &sub, &other_source, &other_update)
         .await
         .unwrap();
-    assert!(runs(&h, home).await.is_empty());
-    assert!(runs(&h, other).await.is_empty());
-    assert!(jobs(&h, home).await.is_empty());
-    assert!(jobs(&h, other).await.is_empty());
+    assert_no_work(&h, home).await;
+    assert_no_work(&h, other).await;
 
     // The current generation and household act once.
     deliver(&h, &sub, &source, &update).await.unwrap();
