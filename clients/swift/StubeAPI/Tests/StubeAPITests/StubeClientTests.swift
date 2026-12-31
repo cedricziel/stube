@@ -27,6 +27,10 @@ private final class Server: URLProtocol, @unchecked Sendable {
                     "next_cursor":"more"}
                     """#
                 )
+            case "added.invalid":
+                (201, #"{"id":"\#(uuid)","label":"Milk","checked":false,"revision":1}"#)
+            case "changed.invalid":
+                (409, #"{"type":"urn:stube:problem:conflict","title":"Conflict","status":409}"#)
             case "denied.invalid":
                 (403, #"{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}"#)
             case "proxy.invalid": (401, "<html>Sign in</html>")
@@ -45,9 +49,11 @@ private func client(_ origin: String) throws -> StubeClient {
     return try StubeClient(origin: origin, token: "secret", session: URLSession(configuration: config))
 }
 
-private func refusal(of origin: String) async -> StubeResponseError? {
+private func refusal(
+    of origin: String, call: (StubeClient) async throws -> Void = { _ = try await $0.listTracks() }
+) async -> StubeResponseError? {
     do {
-        _ = try await client(origin).listTracks()
+        try await call(client(origin))
         return nil
     } catch {
         return error as? StubeResponseError
@@ -105,6 +111,48 @@ func otherOriginsAreRefused(origin: String) {
     let denied = await refusal(of: "https://proxy.invalid")
     #expect(denied?.status == 401)
     #expect(denied?.problem == nil)
+}
+
+@Test func sendsBodyAndKey() async throws {
+    let request = try client("https://home.example").setShoppingCheckedRequest(
+        id: uuid, body: SetShoppingChecked(checked: true, revision: 7), key: "tick-1")
+    #expect(request.httpMethod == "PUT")
+    #expect(request.url?.absoluteString == "https://home.example/api/tasks/v1/shopping/\(uuid)/checked")
+    #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    #expect(request.value(forHTTPHeaderField: "Idempotency-Key") == "\"tick-1\"")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
+    struct Sent: Decodable, Equatable {
+        let checked: Bool
+        let revision: Int64
+    }
+    let sent = try JSONDecoder().decode(Sent.self, from: #require(request.httpBody))
+    #expect(sent == Sent(checked: true, revision: 7))
+
+    // A value that is not given is left out, not sent as null.
+    let add = try client("https://home.example").addShoppingItemRequest(
+        body: AddShoppingItem(label: "Milk"), key: uuid)
+    #expect(try #require(add.httpBody) == Data(#"{"label":"Milk"}"#.utf8))
+
+    let added = try await client("https://added.invalid").addShoppingItem(
+        body: AddShoppingItem(label: "Milk", listId: uuid), key: uuid)
+    #expect(added.label == "Milk")
+}
+
+@Test(arguments: ["", "a\"b", "a b", "ü"])
+func aKeyThatNeedsQuotingIsRefused(key: String) throws {
+    let api = try client("https://home.example")
+    #expect(throws: StubeClientError.key) {
+        try api.addShoppingItemRequest(body: AddShoppingItem(label: "Milk"), key: key)
+    }
+}
+
+@Test func readsProblem() async {
+    let refused = await refusal(of: "https://changed.invalid") {
+        _ = try await $0.setShoppingChecked(
+            id: uuid, body: SetShoppingChecked(checked: true, revision: 1), key: uuid)
+    }
+    #expect(refused?.status == 409)
+    #expect(refused?.problem?.type == "urn:stube:problem:conflict")
 }
 
 /// Asks the delegate itself: Foundation on Linux cannot redirect from a `URLProtocol`.

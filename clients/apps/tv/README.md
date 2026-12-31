@@ -38,7 +38,9 @@ Move left or right along the album covers to see a larger preview and the item c
 
 Choose **All photos** at the top to see your whole library. The months are on the left, newest first. Select one to show its photos on the right.
 
-Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. At the last photo, press Play/Pause again to replay from the first loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. With VoiceOver, use the photo’s Actions menu to move between photos, play and pause the slideshow, or choose Replay slideshow at the last photo.
+Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. At the last photo, press Play/Pause again to replay from the first loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. Choose **Shuffle** above the photos to show the whole album or month in random order, without pressing Load more first. The show starts over at the end and runs until you press Play/Pause or Back. Start an album in **Music** first to hear it meanwhile.
+
+With VoiceOver, use the photo’s Actions menu to move between photos, play and pause the slideshow, or choose Replay slideshow at the last photo.
 
 ## Listen to music
 

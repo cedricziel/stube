@@ -214,6 +214,7 @@ class AlbumAddPage extends StatefulWidget {
     required this.httpClient,
     required this.isCurrent,
     required this.onAuthenticationFailure,
+    this.onSignInAgain,
     required this.retryDeadline,
     required this.onRetryAfter,
     required this.contributions,
@@ -236,6 +237,10 @@ class AlbumAddPage extends StatefulWidget {
 
   /// Ends the expired account through its account-scoped sign-out path.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// Asks the person to sign in again from the Library here; see
+  /// [OwnerAlbumContentsView.onSignInAgain].
+  final Future<void> Function(AccountSession session)? onSignInAgain;
 
   /// The time until which the server asked this account to wait.
   final DateTime? Function() retryDeadline;
@@ -338,8 +343,9 @@ class _AlbumAddPageState extends State<AlbumAddPage> {
             canSendRequest: canSendRequest,
           ),
     ),
-    onReauthenticate: () =>
-        unawaited(widget.onAuthenticationFailure(widget.session)),
+    onReauthenticate: () => unawaited(
+      (widget.onSignInAgain ?? widget.onAuthenticationFailure)(widget.session),
+    ),
     onPick: (assets, {required video}) => setState(() {
       _chosen = assets;
       _video = video;

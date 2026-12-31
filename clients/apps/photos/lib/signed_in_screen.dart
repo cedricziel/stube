@@ -358,6 +358,9 @@ class _SignedInScreenState extends State<SignedInScreen> {
             onReauthenticate: widget.onReauthenticate == null
                 ? null
                 : () => widget.onReauthenticate!(session),
+            onSignInAgain: widget.onReauthenticate == null
+                ? null
+                : (refused) async => widget.onReauthenticate!(refused),
             retryDeadline: retryDeadline ?? (_) => null,
             onRetryAfter: onRetryAfter ?? (_, _) {},
             copies: widget.copies,
