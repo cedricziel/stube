@@ -359,6 +359,11 @@ async fn deleting_last_owner_names_the_household() {
         matches!(err, AccountError::LastOwner { household: h } if h == household),
         "{err}"
     );
+    // The words reach people in apps and tools, so no ID is in them.
+    assert_eq!(
+        err.to_string(),
+        "the household would have no owner left: make someone else an owner first"
+    );
     assert!(accounts.get(owner).await.unwrap().is_some());
 }
 

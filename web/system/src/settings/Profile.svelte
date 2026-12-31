@@ -14,12 +14,18 @@
   let saved: Me | null = null;
   let username = $state("");
   let displayName = $state("");
-  let problem: ProblemError | null = $state(null);
+  let problem = $state<ProblemError | null>(null);
   let saving = $state(false);
 
   const FIELDS = ["/username", "/display_name"];
   /** The problem's title, unless a field shows one of its errors. */
-  const general = $derived(formMessage(problem, FIELDS));
+  // Changing one's own profile conflicts only over the username.
+  const taken = $derived(
+    problem?.type === "urn:stube:problem:conflict"
+      ? t.profile.usernameTaken
+      : undefined,
+  );
+  const general = $derived(taken ? null : formMessage(problem, FIELDS));
 
   /** Shows the server's version; with `keepEdits`, only in fields the person has not edited. */
   function show(me: Me, tag: string | null, keepEdits = false): void {
@@ -81,6 +87,7 @@
       <TextField
         label={t.profile.username}
         bind:value={username}
+        error={taken}
         pointer="/username"
         {problem}
         required

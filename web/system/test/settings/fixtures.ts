@@ -44,3 +44,17 @@ export function openSettings(
   const handle = mount(el, ctx);
   return { ctx, el, handle };
 }
+
+export const home = {
+  id: "stube:core:household:00000000-0000-7000-8000-000000000002",
+  name: "Lovelace",
+  role: "member",
+  current: true,
+};
+export const club = {
+  id: "stube:core:household:00000000-0000-7000-8000-000000000003",
+  name: "Chess club",
+  role: "owner",
+  current: false,
+};
+/** The caller's own membership, as it appears in the path. */

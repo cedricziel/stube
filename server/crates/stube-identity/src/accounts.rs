@@ -241,7 +241,7 @@ pub enum AccountError {
     #[error("already a member")]
     AlreadyMember,
     /// The change would leave the household without an owner.
-    #[error("household {household} would have no owner left")]
+    #[error("the household would have no owner left: make someone else an owner first")]
     LastOwner {
         /// The household that would lose its last owner.
         household: HouseholdId,
