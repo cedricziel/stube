@@ -82,6 +82,8 @@ Use `showStubeChoiceSheet` for saved servers and households. Keep the scrollable
 
 Open a Flutter dialog with `showStubeDialog`, not `showDialog`. A dialog sits outside the screen that opens it, so with `showDialog` a screen reader names the dialog and the area behind it in English.
 
+Open a Flutter sheet from the bottom with `showStubeChoiceSheet`, or with `StubeSheetRoute` for other content, not `showModalBottomSheet`. It names the area behind the sheet and the handle in the language of the app. A `DialogRoute` or date picker that can be dismissed needs a `barrierLabel` from `StubeTranslated.materialOf(context)`; the test `no_dialog_or_sheet_leaves_its_labels_to_the_language_of_the_device` finds one without.
+
 The Flutter theme boxes every `TextField`, so a screen sets no border of its own. A search field sets `border: const UnderlineInputBorder()` to keep its line, as `StubeFilterField` does.
 
 Use `StubeFilterField` for local filtering of loaded lists. The list owns the controller and matching rules. The field handles Clear and Escape. Supply `onSubmitted` only when the current results support a Go action, as in Hub’s Modules filter and the Albums list. Keep Add to album explicit. Wrap the list in `StubeFilterField.withEscape` when Escape should also clear the filter from a result action. `slim: true` is the lower field with a search icon that sits on a list's own line, as on the Albums tab.

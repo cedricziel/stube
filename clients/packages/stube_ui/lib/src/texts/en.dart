@@ -10,6 +10,8 @@ class EnglishTexts extends StubeTexts {
   const EnglishTexts();
 
   @override
+  String get close => 'Close';
+  @override
   String get connectToYours => 'Connect to your Stube';
   @override
   String get haveInvitation => 'I have an invitation link';

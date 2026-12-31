@@ -295,7 +295,9 @@ void main() {
     await tester.tap(dismissed);
     await tester.pumpAndSettle();
     expect(
-      find.text('Die Mitteilung konnte nicht entfernt werden.'),
+      find.bySemanticsLabel(
+        'Fehler: Die Mitteilung konnte nicht entfernt werden.',
+      ),
       findsOneWidget,
     );
   });

@@ -1381,6 +1381,8 @@ class _TasksState extends State<_Tasks> {
       initialDate: current,
       firstDate: current != null && current.isBefore(first) ? current : first,
       lastDate: current != null && current.isAfter(last) ? current : last,
+      barrierLabel: StubeTranslated.materialOf(context)
+          .modalBarrierDismissLabel,
       builder: (_, child) => inDeviceLocale(child!),
     );
     if (picked != null && mounted) setState(() => use(picked));

@@ -599,7 +599,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (!current()) return;
       final messenger = ScaffoldMessenger.maybeOf(context);
       if (messenger != null && messenger.mounted) {
-        showStubeToast(messenger, message, kind: StubeToastKind.error);
+        showStubeToast(
+          messenger,
+          message,
+          kind: StubeToastKind.error,
+          says: StubeTexts.of(context),
+        );
       }
     }
 
@@ -965,6 +970,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       messenger,
       message,
       kind: StubeToastKind.values.byName(kind.name),
+      says: StubeTexts.of(context),
     );
   }
 
@@ -1795,7 +1801,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (message == null || !current()) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger != null && messenger.mounted) {
-      showStubeToast(messenger, message, kind: StubeToastKind.error);
+      showStubeToast(
+        messenger,
+        message,
+        kind: StubeToastKind.error,
+        says: StubeTexts.of(context),
+      );
     }
   }
 

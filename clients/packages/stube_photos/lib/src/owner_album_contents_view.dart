@@ -1373,9 +1373,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       }
     }
 
-    final route = ModalBottomSheetRoute<void>(
-      isScrollControlled: true,
-      useSafeArea: true,
+    final route = StubeSheetRoute<void>(
+      context: context,
       enableDrag: false,
       builder: (_) => StubeTranslated(
         child: AlbumCoverSheet(

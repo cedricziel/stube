@@ -153,8 +153,14 @@ class _NotificationsPageState extends State<NotificationsPage> {
   /// Runs [change] and says [failure] when the server did not take it.
   Future<void> _change(Future<bool> Function() change, String failure) async {
     final messenger = ScaffoldMessenger.of(context);
+    final shared = StubeTexts.of(context);
     if (!await change() && messenger.mounted) {
-      showStubeToast(messenger, failure, kind: StubeToastKind.error);
+      showStubeToast(
+        messenger,
+        failure,
+        kind: StubeToastKind.error,
+        says: shared,
+      );
     }
   }
 

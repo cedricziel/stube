@@ -180,7 +180,9 @@ void main() {
       await tester.tap(find.text('Photo albums'));
       await tester.pumpAndSettle();
       expect(
-        find.text('Die Einstellung konnte nicht geändert werden.'),
+        find.bySemanticsLabel(
+          'Fehler: Die Einstellung konnte nicht geändert werden.',
+        ),
         findsOneWidget,
       );
     });
