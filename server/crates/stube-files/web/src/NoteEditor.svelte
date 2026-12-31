@@ -23,6 +23,7 @@
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import LeaveQuestion from "./LeaveQuestion.svelte";
   import { previewOf } from "./open.ts";
+  import { noteTexts } from "./texts/note.ts";
   import { uploads } from "./upload.ts";
   import Writer from "./write/Writer.svelte";
 
@@ -184,7 +185,7 @@
       saving = true;
       const report =
         from && sent
-          ? await saveNote(ctx.api, { base: from, parent: folder, name, text: sent })
+          ? await saveNote(ctx.api, { base: from, parent: folder, name, text: sent }, t)
           : { message: refused };
       finish(report, sent, quiet);
     }));
@@ -195,11 +196,12 @@
       const sent = text;
       saving = true;
       notice = error = "";
-      finish(await saveCopy(ctx.api, { parent: folder, name, text: sent }), sent);
+      finish(await saveCopy(ctx.api, { parent: folder, name, text: sent }, t), sent);
     }));
   }
 
-  const asking = new Asking();
+  const t = noteTexts();
+  const asking = new Asking(t);
   /** Saves what is unsaved, and asks before text goes that could not be saved. */
   export function mayLeave(): MayLeave {
     if (!unsaved() && !saving) return true;

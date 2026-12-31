@@ -1,0 +1,207 @@
+/**
+ * Writes what the desk holds to the device until the server has it, and brings it back after a
+ * page ended (`files-offline-notes`, "Keep unsaved text on the device").
+ */
+import type { ModuleContext } from "@stube/sdk";
+import { type Base, type Keys, keysOf } from "../note-save.ts";
+import { find } from "./began.ts";
+import type { Draft } from "./desk.ts";
+import { type Began, hashOf, Kept, type KeptText } from "./kept.ts";
+
+/** A draft of a note that has a file. */
+type Based = Draft & { readonly base: Base };
+
+/** A save that may have reached the server. */
+export interface Sent {
+  readonly draft: Based;
+  readonly keys: Keys;
+  readonly reconcile?: true | undefined;
+}
+/** The newest text of a note, and the save before it that has no answer yet. */
+export interface Held {
+  readonly draft: Based;
+  readonly sent?: Sent | undefined;
+}
+interface Back {
+  readonly held: Held;
+  /** The person cannot open the note any more. */
+  readonly gone?: true;
+}
+
+/** Typing is written once it stops for this long. */
+const REST_MS = 300;
+/** Storage that hangs holds a save up no longer than this. */
+const PATIENCE_MS = 1000;
+
+export class Shelf {
+  readonly #tell: (keeps: boolean) => void;
+  #keeps = false;
+  readonly #ctx: Pick<ModuleContext, "api" | "signal">;
+  readonly #kept: Promise<Kept | undefined>;
+  readonly #records = new Map<string, string>();
+  /** The records that are on the device. */
+  readonly #there = new Set<string>();
+  readonly #lines = new Map<string, Promise<void>>();
+  readonly #timers = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #hashes = new WeakMap<Base, Promise<string>>();
+  #held: (id: string) => Held | undefined = () => undefined;
+  #closed = false;
+  #asked = false;
+
+  /** `tell` hears whether the browser keeps text that is not saved. */
+  constructor(
+    ctx: Pick<ModuleContext, "api" | "session" | "signal">,
+    tell: (keeps: boolean) => void,
+  ) {
+    this.#ctx = ctx;
+    this.#tell = tell;
+    this.#kept = Kept.open(ctx.session, ctx.signal);
+    void this.#kept.then((kept) => {
+      this.#told(kept !== undefined);
+    });
+  }
+
+  #told(keeps: boolean): void {
+    this.#keeps = keeps;
+    this.#tell(keeps);
+  }
+
+  /** `held` says what should be on the device for a note. It is asked again for each write. */
+  from(held: (id: string) => Held | undefined): void {
+    this.#held = held;
+  }
+
+  typed(id: string): void {
+    clearTimeout(this.#timers.get(id));
+    this.#timers.set(
+      id,
+      setTimeout(() => void this.write(id), REST_MS),
+    );
+  }
+
+  /** Brings the device up to date, one write after the other. */
+  write(id: string): Promise<void> {
+    clearTimeout(this.#timers.get(id));
+    this.#timers.delete(id);
+    const line = (this.#lines.get(id) ?? Promise.resolve()).then(() => this.#write(id));
+    this.#lines.set(id, line);
+    return line;
+  }
+
+  /** The same, for a save that waits for it. */
+  async before(id: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const enough = new Promise<void>((done) => {
+      timer = setTimeout(done, PATIENCE_MS);
+    });
+    await Promise.race([this.write(id), enough]);
+    clearTimeout(timer);
+  }
+
+  /** Asks the browser once not to clear its storage by itself. */
+  stay(): void {
+    if (this.#asked || !this.#keeps) return;
+    this.#asked = true;
+    void navigator.storage.persist().catch(() => undefined);
+  }
+
+  /** The person's texts that no window has. `later`, notes may be open here with a text of their own. */
+  async back(later = false): Promise<(Back & { readonly id: string })[]> {
+    const kept = await this.#kept;
+    const found = await Promise.all(
+      ((await kept?.take()) ?? []).map((one) => this.#find(one.id, one.text)),
+    );
+    return found.flatMap((one) => {
+      if (!one) return [];
+      const file = one.held.draft.base.file;
+      // A second text of the same note is saved as if from another window.
+      const id = later || one.gone || this.#records.has(file) ? one.record : file;
+      this.#records.set(id, one.record);
+      this.#there.add(id);
+      return [{ ...one, id }];
+    });
+  }
+
+  /** Lets the next window have the texts. */
+  async close(): Promise<void> {
+    await Promise.all([...this.#timers.keys()].map((id) => this.write(id)));
+    await Promise.all(this.#lines.values());
+    this.#closed = true;
+    await (await this.#kept)?.close();
+  }
+
+  async #write(id: string): Promise<void> {
+    const kept = await this.#kept;
+    if (!kept || this.#closed) return;
+    const held = this.#held(id);
+    const record = this.#records.get(id) ?? crypto.randomUUID();
+    if (!held) {
+      if (this.#there.delete(id)) await kept.drop(record);
+      return;
+    }
+    this.#records.set(id, record);
+    this.#there.add(id);
+    this.#told(await kept.put(record, await this.#text(held)));
+  }
+
+  async #text({ draft, sent }: Held): Promise<KeptText> {
+    const { book, parent, name, text, base } = draft;
+    return {
+      note: base.file,
+      book,
+      parent,
+      name,
+      text,
+      base: await this.#began(base),
+      ...(sent && {
+        attempt: {
+          text: sent.draft.text,
+          name: sent.draft.name,
+          parent: sent.draft.parent,
+          base: await this.#began(sent.draft.base),
+          reconcile: sent.reconcile,
+          ...sent.keys,
+        },
+      }),
+    };
+  }
+
+  async #began(base: Base): Promise<Began> {
+    const { file, etag, text } = base;
+    if (text === undefined) return { file, etag };
+    const hash = this.#hashes.get(base) ?? hashOf(text);
+    this.#hashes.set(base, hash);
+    return { file, etag, hash: await hash };
+  }
+
+  async #find(record: string, kept: KeptText): Promise<(Back & { record: string }) | undefined> {
+    const { attempt, book, parent, name, text } = kept;
+    const began = attempt?.base ?? kept.base;
+    if (!began) return undefined;
+    const found = await find(this.#ctx.api, text, began, this.#ctx.signal);
+    if (found.kind === "saved" && !attempt) {
+      await (await this.#kept)?.drop(record);
+      return undefined;
+    }
+    const { file, etag } = began;
+    // Without an answer the version it began from is still safe to name: a newer one refuses it.
+    const base = found.kind === "goes-on" ? found.base : { file, etag };
+    const draft = { base, book, parent, name, text };
+    if (found.kind === "no-access") return { record, held: { draft }, gone: true };
+    if (!attempt) return { record, held: { draft } };
+    // The server knows this very request by its key, so its version stays as it was sent.
+    const sent: Sent = {
+      draft: {
+        ...draft,
+        base: { ...base, etag },
+        parent: attempt.parent,
+        name: attempt.name,
+        text: attempt.text,
+      },
+      keys: { key: attempt.key, copyKey: attempt.copyKey },
+      reconcile: attempt.reconcile,
+    };
+    keysOf({ ...sent.draft, reconcile: sent.reconcile }, sent.keys);
+    return { record, held: { draft: { ...draft, base: sent.draft.base }, sent } };
+  }
+}

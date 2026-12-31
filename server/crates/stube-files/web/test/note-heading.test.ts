@@ -1,7 +1,7 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { pathId } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { SPACES, fileId, filesContext, node, nodePath } from "./fixtures.ts";
 import { parseInPage } from "./parse-in-page.ts";
 

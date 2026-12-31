@@ -6,6 +6,7 @@
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { type FileNode, toProblem } from "../api.ts";
 import { type Base, exact, readNote } from "../note-save.ts";
+import type { NoteTexts } from "../texts/note-en.ts";
 import { type UploadItem, uploads } from "../upload.ts";
 import { type Desk, type Draft, join } from "./desk.ts";
 import { UNWRITABLE } from "./tree.ts";
@@ -35,11 +36,16 @@ export const isPicture = (file: File): boolean => endingOf(file) !== undefined;
 const NAMELESS = /^(?:image|blob)?$/i;
 
 /** `file` with a name to find it by. One without gets the title of the note and the day. */
-export function named(file: File, title: string, day: string): File {
+export function named(
+  file: File,
+  title: string,
+  day: string,
+  unnamed: string,
+): File {
   const ending = endingOf(file) ?? "png";
   const own = file.name.replace(/\.[a-z0-9]+$/i, "").trim();
   // The longest part that ends with a whole sign, so that the day still fits into a file name.
-  const from = /^.{0,60}/u.exec(title.replace(/[[\]|#^\\/:*?"<>]+/g, " ").replace(/\s+/g, " ").trim() || "Picture")?.[0].trim() ?? "";
+  const from = /^.{0,60}/u.exec(title.replace(/[[\]|#^\\/:*?"<>]+/g, " ").replace(/\s+/g, " ").trim() || unnamed)?.[0].trim() ?? "";
   const name = NAMELESS.test(own) ? `${from} ${day}` : own;
   return new File([file], `${name}.${ending}`, {
     type: TYPES[ending.toLowerCase()] ?? file.type,
@@ -133,6 +139,7 @@ export class Adding {
   readonly #desk: Desk;
   readonly #id: string;
   readonly #say: (words: string) => void;
+  readonly texts: NoteTexts;
   items = $state.raw<readonly Coming[]>([]);
   /** What happened last, for a screen reader. */
   said = $state("");
@@ -143,7 +150,14 @@ export class Adding {
   #last = Promise.resolve();
   #stop: (() => void) | undefined;
 
-  constructor(api: ApiAccess, desk: Desk, id: string, say: (words: string) => void) {
+  constructor(
+    api: ApiAccess,
+    desk: Desk,
+    id: string,
+    say: (words: string) => void,
+    texts: NoteTexts,
+  ) {
+    this.texts = texts;
     this.#api = api;
     this.#desk = desk;
     this.#id = id;
@@ -166,11 +180,13 @@ export class Adding {
     const coming = files.map((file) => new Coming(file, at, own));
     this.items = [...this.items, ...coming];
     for (const one of coming) onWay(one, true);
-    this.said = `Uploading ${coming.map(({ name }) => name).join(", ")}`;
+    this.said = this.texts.write.coming.uploading(
+      coming.map(({ name }) => name).join(", "),
+    );
     // Once for each, since the queue tells what it made but not from what.
     for (const one of coming)
       [one.upload = ""] = uploads.add(
-        [{ file: one.file, parent: note.parent, quiet: true, ...(note.within && { path: note.within.split("/") }) }],
+        [{ file: one.file, parent: note.parent, quiet: true, texts: this.texts.upload, ...(note.within && { path: note.within.split("/") }) }],
         undefined,
         (file) => {
           this.#arrived(one, file);
@@ -209,9 +225,9 @@ export class Adding {
         continue;
       }
       one.percent = item.size ? Math.floor((100 * item.sent) / item.size) : 0;
-      const error = item.state === "failed" ? (item.error ?? "The upload failed").replace(/[^.!?]$/, "$&.") : undefined;
+      const error = item.state === "failed" ? (item.error ?? this.texts.upload.failed).replace(/[^.!?]$/, "$&.") : undefined;
       if (error !== undefined && one.error === undefined) {
-        this.said = `${one.name} is not in the note. ${error}`;
+        this.said = this.texts.write.coming.missing(one.name, error);
         if (!this.#page) this.#say(`${title}: ${this.said}`);
       }
       one.error = error;
@@ -231,7 +247,7 @@ export class Adding {
   #show(page: Page, coming: Coming, link: string, file: FileNode): void {
     page.added(file);
     page.insert(coming, link);
-    this.said = `${file.name} is in the note.`;
+    this.said = this.texts.write.coming.there(file.name);
     this.#drop(coming);
   }
 
@@ -272,8 +288,8 @@ export class Adding {
       this.moved(coming, put.length);
       this.#left = { note, text: mine };
     } catch (error) {
-      const why = error instanceof ProblemError ? toProblem(error).title : (error as Error).message;
-      this.#say(`${file.name} is uploaded, but its link is not in ${note.title}: ${why}`);
+      const why = error instanceof ProblemError ? this.texts.upload.other(toProblem(error).title) : (error as Error).message;
+      this.#say(this.texts.write.coming.notLinked(file.name, note.title, why));
     }
     this.#drop(coming);
   }
@@ -283,7 +299,7 @@ export class Adding {
     // No window's signal: the note may be left by closing it.
     const read = await readNote(this.#api, file, new AbortController().signal);
     const text = read && exact(read.bytes);
-    if (!read?.etag || typeof text !== "string") throw new Error("The note could not be read.");
+    if (!read?.etag || typeof text !== "string") throw new Error(this.texts.write.coming.noteUnread);
     return { text, base: { file, etag: read.etag, text } };
   }
 }

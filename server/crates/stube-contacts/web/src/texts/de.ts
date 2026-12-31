@@ -85,6 +85,7 @@ export const de: Texts = {
     share: "Adressbuch teilen",
     rename: "Umbenennen",
     leave: "Adressbuch verlassen",
+    takeOver: "Adressbuch übernehmen",
   },
   did: {
     saved: "Kontakt gespeichert",
@@ -95,6 +96,7 @@ export const de: Texts = {
     bookRestored: (name) => `${name} wiederhergestellt`,
     bookDeleted: (name) => `${name} gelöscht`,
     bookLeft: (name) => `${name} verlassen`,
+    bookTaken: (name) => `${name} gehört jetzt dir`,
   },
   notices: {
     denied: "Das darfst du nicht mehr. Deshalb wurde nichts geändert.",
@@ -111,6 +113,8 @@ export const de: Texts = {
     people: (who) => who.replace(/^du/, "Du"),
     from: (owner, change) =>
       `${owner ? `Von ${owner}` : "Mit dir geteilt"}${change ? "" : ", nur zum Ansehen"}`,
+    left: (change) =>
+      `Gehört niemandem mehr${change ? "" : ", nur zum Ansehen"}`,
     more: (name) => `Mehr zu ${name}`,
   },
   audience: {
@@ -131,6 +135,8 @@ export const de: Texts = {
       owner
         ? ` ${owner} kann dieses Adressbuch mit weiteren Personen teilen.`
         : " Wem das Adressbuch gehört, kann es mit weiteren Personen teilen.",
+    left: (take) =>
+      ` Dieses Adressbuch gehört niemandem mehr.${take ? " Du kannst es übernehmen." : ""}`,
   },
   labels: {
     mobile: "Mobil",
@@ -325,6 +331,20 @@ export const de: Texts = {
     lost: lost(
       "ändern",
       "du das Adressbuch verlassen hast",
+      "Mehr als einmal geht nicht",
+    ),
+    ownerless: (name) =>
+      `Du siehst „${name}“ und seine Kontakte nicht mehr, auch nicht auf deinen Handys. Es gehört niemandem mehr, der es wieder mit dir teilen könnte.`,
+  },
+  takeOver: {
+    title: (name) => `„${name}“ übernehmen?`,
+    description: (change) =>
+      `Dieses Adressbuch gehört niemandem mehr. Danach gehört es dir, und du kannst ${change ? "" : "seine Kontakte ändern und "}es teilen, umbenennen und löschen. Für alle anderen bleibt alles gleich.`,
+    hasOwner: "Dieses Adressbuch gehört inzwischen jemandem.",
+    full: "Du hast schon 20 Adressbücher. Mehr sind für eine Person nicht möglich. Ein gelöschtes zählt mit, bis es endgültig weg ist.",
+    lost: lost(
+      "ändern",
+      "das Adressbuch dir gehört",
       "Mehr als einmal geht nicht",
     ),
   },

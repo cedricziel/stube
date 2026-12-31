@@ -79,7 +79,7 @@ not protect against someone who controls the browser or copies its data.
 
 - **WHEN** the server answers HTTP 403 or 404 for the note of a kept text
 - **THEN** the writer sees their own text and can copy it or save it as a new note where they may write
-- **AND** it is deleted from the device after that
+- **AND** it is deleted from the device once it is saved, or when the writer chooses to delete it and confirms
 - **AND** nothing newer from the note is shown
 
 #### Scenario: The browser refuses storage

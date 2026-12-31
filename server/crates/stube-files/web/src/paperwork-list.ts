@@ -9,6 +9,7 @@ import { type FileNode, type Space, getPath } from "./api.ts";
 import { canonicalLink } from "./link.ts";
 import { type Paperwork, decimal, isEmpty, justNoted } from "./paperwork.ts";
 import { locationOf } from "./search.ts";
+import type { FilesTexts } from "./texts/files.ts";
 
 export interface Filter {
   /** Four digits, or empty for all years. */
@@ -203,11 +204,12 @@ async function foldersOf(
   api: ApiAccess,
   rows: readonly PaperworkFile[],
   spaces: readonly Space[],
+  names: FilesTexts["places"],
   signal: AbortSignal,
 ): Promise<Map<string, string>> {
   const one = new Map(rows.map(({ id, parent }) => [parent ?? id, id]));
   const left = [...one];
-  const names = new Map<string, string>();
+  const folders = new Map<string, string>();
   const work = async (): Promise<void> => {
     for (let next = left.pop(); next; next = left.pop()) {
       const [folder, file] = next;
@@ -215,11 +217,11 @@ async function foldersOf(
         if (error instanceof ProblemError && error.status === 404) return null;
         throw error;
       });
-      names.set(folder, above ? locationOf(above, spaces) : "");
+      folders.set(folder, above ? locationOf(above, spaces, names) : "");
     }
   };
   await Promise.all(Array.from({ length: FOLDERS_AT_ONCE }, work));
-  return names;
+  return folders;
 }
 
 /** What people typed or named, so that no spreadsheet runs it as a formula. */
@@ -231,9 +233,10 @@ export async function tableOf(
   ctx: Pick<ModuleContext, "api" | "basePath">,
   rows: readonly PaperworkFile[],
   spaces: readonly Space[],
+  names: FilesTexts["places"],
   signal: AbortSignal,
 ): Promise<string> {
-  const folders = await foldersOf(ctx.api, rows, spaces, signal);
+  const folders = await foldersOf(ctx.api, rows, spaces, names, signal);
   const lines = rows.map((row) => {
     const { supplier, document_date: date, amount_minor: amount, currency } = row.paperwork;
     return [

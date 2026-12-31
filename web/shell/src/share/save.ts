@@ -43,7 +43,7 @@ export function linkSave(
   const started = new Set<string>();
 
   async function send(kind: string, id: string): Promise<void> {
-    // The form shows nothing when it is refused, so ask first what the page can say.
+    // A refused form leaves this page for one that says why, so ask first what this one can say.
     const { data: node } = await client.GET("/api/files/v1/nodes/{id}", {
       params: { path: { id } },
     });

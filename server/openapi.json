@@ -2865,6 +2865,13 @@
             "description": "Whether the caller can change its contacts, with the scopes that they have here.",
             "type": "boolean"
           },
+          "can_take_over": {
+            "description": "Only for one without an owner, and only when true: the caller can become its owner.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "contacts": {
             "description": "How many contacts are in it.",
             "format": "int64",
@@ -10972,6 +10979,10 @@
             "description": "Whether the caller can change the tasks in it.",
             "type": "boolean"
           },
+          "can_take_over": {
+            "description": "Only for an added list without an owner, and only when true: the caller can become its owner.",
+            "type": "boolean"
+          },
           "deletable": {
             "type": "boolean"
           },
@@ -14021,6 +14032,96 @@
         ]
       }
     },
+    "/api/contacts/v1/books/{id}/take-over": {
+      "post": {
+        "description": "Makes the caller the owner of an address book whose owner is gone. Who can change it can do that, and who can only see it when nobody can change it. Nobody gets or loses access",
+        "operationId": "takeOverContactBook",
+        "parameters": [
+          {
+            "description": "The address book's module-local UUID, the last part of its global ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContactBook"
+                }
+              }
+            },
+            "description": "The address book"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "contacts:write",
+              "contacts:read"
+            ]
+          }
+        ],
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
     "/api/contacts/v1/cards": {
       "get": {
         "operationId": "listSharedContacts",
@@ -15716,7 +15817,13 @@
             "description": "The file, as an attachment"
           },
           "204": {
-            "description": "Refused. The answer is empty, so the page that posted the form stays."
+            "description": "Posted from another site. The answer is empty."
+          },
+          "default": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Refused. A page in the browser's language says why."
           }
         },
         "security": [],
@@ -17023,7 +17130,13 @@
             "description": "The folder as a ZIP archive, as an attachment"
           },
           "204": {
-            "description": "Refused. The answer is empty, so the page that posted the form stays."
+            "description": "Posted from another site. The answer is empty."
+          },
+          "default": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Refused. A page in the browser's language says why."
           }
         },
         "security": [],
@@ -27458,6 +27571,100 @@
     "/api/tasks/v1/lists/{id}/restore": {
       "post": {
         "operationId": "restoreTaskList",
+        "parameters": [
+          {
+            "description": "Module-local UUID.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskList"
+                }
+              }
+            },
+            "description": "Confirmed change"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "404": {
+            "description": "Unknown or deleted"
+          },
+          "409": {
+            "description": "Refresh before changing it"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "tasks:write"
+            ]
+          }
+        ],
+        "tags": [
+          "tasks"
+        ]
+      }
+    },
+    "/api/tasks/v1/lists/{id}/take-over": {
+      "post": {
+        "operationId": "takeOverTaskList",
         "parameters": [
           {
             "description": "Module-local UUID.",

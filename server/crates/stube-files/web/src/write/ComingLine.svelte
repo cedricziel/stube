@@ -1,20 +1,32 @@
 <script lang="ts">
   import { Button, Icon, Spinner } from "@stube/ui";
+  import type { WriteTexts } from "../texts/write-en.ts";
   import type { Coming } from "../notes/adding.svelte.ts";
 
-  let { coming, onretry, onremove }: { coming: Coming; onretry: () => void; onremove: () => void } = $props();
+  let {
+    coming,
+    texts: t,
+    onretry,
+    onremove,
+  }: {
+    coming: Coming;
+    /** Given, since the editor puts this in its text and not into the window. */
+    texts: WriteTexts["coming"];
+    onretry: () => void;
+    onremove: () => void;
+  } = $props();
 </script>
 
 <span class="line" class:failed={coming.error !== undefined} role="group" aria-label={coming.name}>
   {#if coming.error === undefined}
-    <Spinner size="sm" label="Uploading" />
-    <span class="words">Uploading {coming.name}{coming.percent ? `, ${String(coming.percent)}%` : ""}</span>
+    <Spinner size="sm" label={t.label} />
+    <span class="words">{t.percent(coming.name, coming.percent)}</span>
   {:else}
     <Icon name="error" size="sm" />
-    <span class="words">{coming.name} is not in the note. {coming.error}</span>
-    {#if coming.again}<Button size="sm" onclick={onretry}>Try again</Button>{/if}
+    <span class="words">{t.missing(coming.name, coming.error)}</span>
+    {#if coming.again}<Button size="sm" onclick={onretry}>{t.again}</Button>{/if}
   {/if}
-  <Button size="sm" variant="quiet" onclick={onremove}>Remove</Button>
+  <Button size="sm" variant="quiet" onclick={onremove}>{t.remove}</Button>
 </span>
 
 <style>

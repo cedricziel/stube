@@ -13,7 +13,6 @@ import {
 import {
   appendAll,
   INSUFFICIENT_STORAGE,
-  noSpaceMessage,
   transient,
 } from "@stube/upload";
 import {
@@ -27,6 +26,7 @@ import {
   type FileNode,
 } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
+import { type UploadTexts, upload } from "./texts/upload-en.ts";
 
 export interface UploadRequest {
   readonly file: File;
@@ -36,6 +36,8 @@ export interface UploadRequest {
   readonly path?: readonly string[];
   /** Whoever asked for it says where it went, so no Files window does. */
   readonly quiet?: true;
+  /** What the window that asked for it says; unset in English. */
+  readonly texts?: UploadTexts;
 }
 
 /** Whether the claim has ended; an end that cannot be read counts as ended. */
@@ -69,6 +71,8 @@ export interface UploadHost {
   progress(taskId: string, state: ProgressState | null): void;
   /** Says how an upload of a folder ended that had files already. */
   uploaded?(message: string): void;
+  /** What the window says; unset in English. */
+  readonly texts?: UploadTexts;
 }
 
 export interface UploadOptions {
@@ -115,15 +119,10 @@ interface Item {
 }
 
 const TASK = "files-upload";
-const plural = (n: number, one: string): string =>
-  `${String(n)} ${one}${n === 1 ? "" : "s"}`;
 
-const outcomeOf = (added: number, there: number): string => {
-  const were = there === 1 ? "was" : "were";
-  return added > 0
-    ? `${plural(added, "file")} added, ${String(there)} ${were} already here.`
-    : `${plural(there, "file")} ${were} already here.`;
-};
+/** An upload says why it failed in the language of the window that added it. */
+const textsOf = ({ request }: Item): UploadTexts =>
+  (claimed(request) ? undefined : request.texts) ?? upload;
 
 const claimed = (request: Item["request"]): request is ClaimRequest =>
   "claim" in request;
@@ -142,18 +141,18 @@ class Final extends Error {}
  * The error to report for creating `name`: the server's own reason when it refuses the name.
  * The name is quoted because a space at either end is otherwise invisible.
  */
-function refusal(error: unknown, subject: string, name: string): unknown {
+function refusal(
+  error: unknown,
+  told: UploadTexts["name"],
+  name: string,
+): unknown {
   const field =
     error instanceof ProblemError
       ? error.errors.find((e) => e.pointer === "/name")
       : undefined;
-  return field
-    ? new Final(`The ${subject} “${name}” ${field.detail}. Rename it and add it again.`)
-    : error;
+  return field ? new Final(told(name, field.detail)) : error;
 }
 const TOO_LARGE = "urn:stube:problem:payload-too-large";
-const EXPIRED = "The shared file expired. Share it to Files again.";
-const GONE = "The shared file is no longer available. Share it to Files again.";
 
 const snapshot = (item: Item): UploadItem => ({
   id: item.id,
@@ -207,6 +206,10 @@ export class UploadQueue {
   /** Sends later requests through `host`; the queue keeps it after its window closes. */
   attach(host: UploadHost): void {
     this.#host = host;
+  }
+
+  get #texts(): UploadTexts {
+    return this.#host?.texts ?? upload;
   }
 
   get items(): readonly UploadItem[] {
@@ -273,7 +276,7 @@ export class UploadQueue {
   ): Promise<string[]> {
     const api = this.#api();
     const results = await Promise.allSettled(
-      paths.map((path) => this.#folder(api, parent, path)),
+      paths.map((path) => this.#folder(api, parent, path, this.#texts)),
     );
     return paths.flatMap((path, i) => {
       const result = results[i];
@@ -284,7 +287,7 @@ export class UploadQueue {
   }
 
   pause(): void {
-    this.#pause("Uploads paused");
+    this.#pause(this.#texts.paused);
   }
 
   resume(): void {
@@ -395,7 +398,7 @@ export class UploadQueue {
   #endBatch(): void {
     if (this.#batch.count > 0) this.#host?.progress(TASK, null);
     const { added, there } = this.#outcome;
-    if (there > 0) this.#host?.uploaded?.(outcomeOf(added, there));
+    if (there > 0) this.#host?.uploaded?.(this.#texts.outcome(added, there));
     this.#outcome = { added: 0, there: 0 };
     this.#batch = { count: 0, sent: 0, total: 0 };
     this.#folders = new Map();
@@ -411,7 +414,7 @@ export class UploadQueue {
     this.#view = null;
     if (this.#batch.count > 0)
       this.#host?.progress(TASK, {
-        label: this.#paused ?? `Uploading ${plural(this.#batch.count, "file")}`,
+        label: this.#paused ?? this.#texts.uploading(this.#batch.count),
         done: this.#batch.sent,
         total: this.#batch.total,
       });
@@ -435,9 +438,10 @@ export class UploadQueue {
         return;
       }
       const { file } = request;
+      const texts = textsOf(item);
       // Hashing reads the whole file; it needs no folder, so the two overlap.
       const [parent, blake3] = await Promise.all([
-        this.#folder(api, request.parent, request.path ?? []),
+        this.#folder(api, request.parent, request.path ?? [], texts),
         item.blake3 ?? this.#hash(file, signal),
       ]);
       item.blake3 = blake3;
@@ -450,7 +454,7 @@ export class UploadQueue {
         modified_at: new Date(file.lastModified).toISOString(),
       };
       if (blake3 && ofFolder(request) && !item.location && !this.#fresh.has(parent)) {
-        const known = await this.#known(api, { ...body, blob: blake3 }, signal);
+        const known = await this.#known(api, { ...body, blob: blake3 }, texts, signal);
         if (known) {
           this.#sent(item, file.size);
           this.#done(item, parent, known);
@@ -461,7 +465,7 @@ export class UploadQueue {
       const blob = await this.#append(api, item, file, item.location, signal);
       signal.throwIfAborted();
       const saved = await addFile(api, { ...body, blob }, signal, item.key).catch((error: unknown) => {
-        throw refusal(error, "name", file.name);
+        throw refusal(error, texts.name, file.name);
       });
       this.#done(item, parent, saved);
     } catch (error) {
@@ -472,18 +476,19 @@ export class UploadQueue {
       const problem = error instanceof ProblemError ? error : null;
       if (!transient(error)) item.key = newKey();
       item.state = "failed";
-      item.error = problem?.title ?? "The upload failed.";
+      const t = textsOf(item);
+      item.error = problem ? t.other(problem.title) : t.failed;
       if (error instanceof Final) {
         item.error = error.message;
         item.final = true;
       }
       if (problem?.type === TOO_LARGE) {
-        item.error = "The file is larger than this server takes.";
+        item.error = t.tooLarge;
         item.final = true;
       }
       item.full = problem?.type === INSUFFICIENT_STORAGE;
-      if (problem && item.full) item.error = noSpaceMessage(problem);
-      if (item.full) this.#pause(`Uploads paused: ${item.error}`);
+      if (problem && item.full) item.error = t.noSpace(problem);
+      if (item.full) this.#pause(this.#texts.pausedFor(item.error));
     } finally {
       item.controller = null;
       // Nothing of this run outlives it, such as a hash still reading after a folder failed.
@@ -498,13 +503,14 @@ export class UploadQueue {
   async #known(
     api: ApiAccess,
     body: Parameters<typeof addFile>[1],
+    texts: UploadTexts,
     signal: AbortSignal,
   ): Promise<Awaited<ReturnType<typeof addFile>> | undefined> {
     try {
       return await addFile(api, body, signal);
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404) return undefined;
-      throw refusal(error, "name", body.name);
+      throw refusal(error, texts.name, body.name);
     }
   }
 
@@ -533,7 +539,7 @@ export class UploadQueue {
     { claim, parent }: ClaimRequest,
     signal: AbortSignal,
   ): Promise<void> {
-    if (claimEnded(claim, this.#now())) throw new Final(EXPIRED);
+    if (claimEnded(claim, this.#now())) throw new Final(textsOf(item).expired);
     try {
       await createFile(
         api,
@@ -549,8 +555,8 @@ export class UploadQueue {
       );
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404)
-        throw new Final(GONE);
-      throw refusal(error, "name", claim.name);
+        throw new Final(textsOf(item).gone);
+      throw refusal(error, textsOf(item).name, claim.name);
     }
     this.#done(item, parent);
   }
@@ -569,6 +575,7 @@ export class UploadQueue {
     api: ApiAccess,
     root: string,
     path: readonly string[],
+    texts: UploadTexts,
   ): Promise<string> {
     let parent = root;
     for (const name of path) {
@@ -583,7 +590,7 @@ export class UploadQueue {
           (error: unknown) => {
             const existing = existingFolder(error);
             if (existing) return existing;
-            throw refusal(error, "folder name", name);
+            throw refusal(error, texts.folderName, name);
           },
         );
         this.#folders.set(key, id);

@@ -19,8 +19,8 @@ use http::{
     header::{CONTENT_LENGTH, CONTENT_TYPE},
 };
 use stube_dav::{
-    Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
-    parse_propfind,
+    Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, Write,
+    need_privileges, parse_depth, parse_propfind, privileges,
 };
 use stube_ical::Timestamp;
 use stube_sdk::{
@@ -333,9 +333,10 @@ async fn answer(
             .position(|folder| path.starts_with(&folder.path));
         Some(folders.swap_remove(at.ok_or(Status::NOT_FOUND)?))
     };
-    let only_seen = folder.as_ref().is_some_and(|folder| !folder.writes);
-    if matches!(method, "PUT" | "DELETE") && only_seen {
-        return Err(Status::FORBIDDEN);
+    if let Some(folder) = folder.as_ref().filter(|folder| !folder.writes)
+        && let Some(refusal) = only_seen(&mut store, folder, method, path).await?
+    {
+        return Ok(refusal);
     }
     let response = match (method, &folder) {
         ("OPTIONS", _) => options(),
@@ -355,6 +356,28 @@ async fn answer(
     };
     store.tx.commit().await.map_err(refused)?;
     Ok(response)
+}
+
+/// Why a change is refused in a list that the caller can only see.
+async fn only_seen(
+    store: &mut Store,
+    folder: &Folder,
+    method: &str,
+    path: &str,
+) -> Result<Option<Response>, Status> {
+    let (write, at) = match method {
+        "DELETE" => (Write::Unbind, folder.path.as_str()),
+        "PUT" => {
+            folder.name(path).ok_or(Status::NOT_FOUND)?;
+            match found(store, folder, path).await {
+                Ok(_) => (Write::Content, path),
+                Err(Status::NOT_FOUND) => (Write::Bind, folder.path.as_str()),
+                Err(status) => return Err(status),
+            }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(task_error(&need_privileges(write, at))))
 }
 
 fn options() -> Response {
@@ -427,21 +450,7 @@ fn collection(folder: &Folder) -> Vec<Property> {
         PropName::new(CAL, "max-resource-size"),
         stube_ical::MAX_BYTES.to_string(),
     ));
-    let read = ["read", "read-current-user-privilege-set"];
-    let write: &[_] = if folder.writes {
-        &["write-content", "bind", "unbind"]
-    } else {
-        &[]
-    };
-    let held: Vec<_> = read
-        .iter()
-        .chain(write)
-        .map(|name| format!("<D:privilege><D:{name}/></D:privilege>"))
-        .collect();
-    props.push(Property::xml(
-        PropName::dav("current-user-privilege-set"),
-        held.concat(),
-    ));
+    props.push(privileges(folder.writes));
     props
 }
 

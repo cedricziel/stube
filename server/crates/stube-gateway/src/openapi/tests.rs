@@ -156,7 +156,7 @@ fn a_link_form_route_documents_no_problem_responses() {
         ]
     })]);
 
-    // The gateway turns every refusal into an empty 204, which the route declares itself.
+    // The gateway turns every refusal into a page, which the route declares itself.
     let responses = &doc["paths"]["/api/files/v1/files/{id}/link-download"]["post"]["responses"];
     for status in ["401", "403", "422", "429"] {
         assert_eq!(responses[status], Value::Null, "{status}");

@@ -4,6 +4,7 @@
   import type { Activity, FileNode } from "./api.ts";
   import { type Formats, iconOf, kindOf, scanStatus } from "./format.ts";
   import RecentActivity from "./RecentActivity.svelte";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     node,
@@ -36,7 +37,8 @@
     onclose: () => void;
   } = $props();
 
-  const scan = $derived(scanStatus(node));
+  const { kinds, scan: scans } = filesTexts();
+  const scan = $derived(scanStatus(node, scans));
 </script>
 
 <aside class="details" aria-label="Details" {@attach formAboveKeyboard}>
@@ -49,7 +51,7 @@
   </div>
   <dl>
     <dt>Kind</dt>
-    <dd>{kindOf(node)}</dd>
+    <dd>{kindOf(node, kinds)}</dd>
     {#if node.size !== null}
       <dt>Size</dt>
       <dd>{formats.size(node.size)}</dd>

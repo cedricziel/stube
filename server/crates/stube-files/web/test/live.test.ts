@@ -1,7 +1,7 @@
 import type { CollectionEvent } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { collectionOf, followSpace } from "../src/live.ts";
 import {
   HOME,

@@ -1,6 +1,6 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { HOME, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
 
 const ROOT = node(HOME, "");

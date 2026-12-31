@@ -8,8 +8,9 @@ in an assistant.
 COMMAND reads the address, tokens and cookies from the JSON file named by
 STUBE_LIVE. Everything is removed afterwards. The exit status is COMMAND's.
 Set STUBE_LIVE_HOST=localhost for a server that offers passkeys: an address has none.
-Set STUBE_LIVE_MEMBERS=2 for a second member, whose tokens and cookies are in "other".
-Set STUBE_LIVE_TABLES=1 to enable Tables for the household and give both members'
+Set STUBE_LIVE_MEMBERS=2 for a second member, whose tokens and cookies are in "other", or to 3 for one
+more in "third".
+Set STUBE_LIVE_TABLES=1 to enable Tables for the household and give the members'
 web sessions, Hub tokens and MCP tokens tables:read and tables:write.
 """
 import base64
@@ -237,13 +238,14 @@ def main():
             # Sign in after enabling so the web session's grant includes the Tables scopes.
             alex.sign_in()
         live = {"origin": origin, **alex.live()}
-        if os.environ.get("STUBE_LIVE_MEMBERS") == "2":
+        members = int(os.environ.get("STUBE_LIVE_MEMBERS", "1"))
+        for name, key in (("robin", "other"), ("kim", "third"))[:members - 1]:
             invitation = json.loads(Browser(origin).request("/api/v1/household/invitations", b'{"role": "member"}', {
                 "Authorization": "Bearer " + live["hub"]["access_token"], "Content-Type": "application/json",
-                "Idempotency-Key": '"second-member"'}))
-            robin = Browser(origin)
-            robin.join("robin", invitation["url"])
-            live["other"] = robin.live()
+                "Idempotency-Key": f'"invite-{name}"'}))
+            person = Browser(origin)
+            person.join(name, invitation["url"])
+            live[key] = person.live()
         file = work / "live.json"
         file.touch(0o600)
         file.write_text(json.dumps(live))

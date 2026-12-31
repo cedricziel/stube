@@ -36,6 +36,8 @@
   import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
   import SourceText from "./SourceText.svelte";
+  import { windowTexts } from "./texts/context.ts";
+  import type { NoteTexts } from "./texts/note-en.ts";
 
   let {
     ctx,
@@ -50,6 +52,10 @@
     /** Set when the viewer is a preview over a window: its button closes it instead of going Back. */
     onclose?: (() => void) | undefined;
   } = $props();
+  const noteTexts = windowTexts()?.note;
+  /** Loaded with the first note, so that no folder waits for them. */
+  const loadNoteTexts = async (): Promise<NoteTexts> =>
+    noteTexts ?? (await import("./texts/note-en.ts")).note;
 
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -126,9 +132,10 @@
   });
   async function prepare(note: string, read: Read, ticks: Ticks | undefined): Promise<void> {
     try {
-      const [{ default: Pane }, { Desk }] = await Promise.all([
+      const [{ default: Pane }, { Desk }, t] = await Promise.all([
         import("./notes/NotePane.svelte"),
         import("./notes/desk.ts"),
+        loadNoteTexts(),
         // Here before the note changes over, so that the person sees no gap.
         import("./write/Writer.svelte"),
       ]);
@@ -136,7 +143,7 @@
       while (ticks?.waiting) await ticks.flush();
       if (prepared !== note) return;
       const top = article?.scrollTop ?? 0;
-      writing = { Pane, desk: new Desk(ctx.api), read: ticks?.base ?? read };
+      writing = { Pane, desk: new Desk(ctx.api, t), read: ticks?.base ?? read };
       await tick();
       // Somebody who read on already stays about there.
       if (top) article?.querySelector("[role=region]")?.scrollTo({ top });
@@ -167,8 +174,12 @@
   async function ticksOf(
     node: FileNode, read: Read, note: readonly NotePart[],
   ): Promise<Ticks> {
-    const { Ticks } = await import("./note-tick.ts");
+    const [{ Ticks }, texts] = await Promise.all([
+      import("./note-tick.ts"),
+      loadNoteTexts(),
+    ]);
     return new Ticks(ctx.api, node.name, read, note, {
+      texts,
       show: (base, other) => {
         if (shown.kind === "file" && shown.node.id === node.id)
           shown = { ...shown, body: base.text, ...(other !== undefined && { note: other }) };
@@ -331,8 +342,11 @@
         if (id === from.id) goToHeading(article, link.heading);
         return;
       }
-      const { target } = await import("./note-follow.ts");
-      const found = await target(ctx.api, from, link, ctx.signal);
+      const [{ target }, texts] = await Promise.all([
+        import("./note-follow.ts"),
+        loadNoteTexts(),
+      ]);
+      const found = await target(ctx.api, from, link, texts, ctx.signal);
       if (id !== from.id) return;
       if ("id" in found) ctx.navigate(`/file/${found.id}`);
       else ctx.toast(found.says);

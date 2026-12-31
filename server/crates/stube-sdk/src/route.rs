@@ -100,8 +100,8 @@ pub enum AuthMethods {
     /// A share link's access token in the `access_token` field of an
     /// `application/x-www-form-urlencoded` body (RFC 6750 §2.2), for a download a
     /// browser starts by submitting a form. No header or cookie counts, no other
-    /// principal is accepted, and the gateway answers every refusal `204` with no
-    /// body, so the page that submitted stays. Only for `POST` REST routes built
+    /// principal is accepted, and the gateway answers every refusal with a page
+    /// that tells the guest why. Only for `POST` REST routes built
     /// with [`RouteMeta::link_download`].
     LinkForm,
 }

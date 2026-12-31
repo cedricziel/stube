@@ -4,6 +4,7 @@ import { pathId } from "../src/api.ts";
 import { type Request, save } from "../src/note-save.ts";
 import { Desk, type Draft, join } from "../src/notes/desk.ts";
 import { PAUSE_MS } from "../src/notes/pace.ts";
+import { note as texts } from "../src/texts/note-en.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "./notes-server.ts";
 import { parseInPage } from "./parse-in-page.ts";
@@ -50,7 +51,7 @@ const fresh = (text = MAY): NotesServer => {
   garden(server, text);
   return server;
 };
-const newDesk = (server: NotesServer): Desk => new Desk(server.api);
+const newDesk = (server: NotesServer): Desk => new Desk(server.api, texts);
 const at = (server: NotesServer, id = GARDEN) => server.files.get(id);
 const expectFile = (server: NotesServer, text: string, version: number): void => {
   expect(at(server)).toMatchObject({ text, version });
@@ -526,7 +527,7 @@ describe("Continuing after a lost reply", () => {
       text: "Beans in July\n\nWater daily",
       join,
     };
-    const saved = await save(server.api, request);
+    const saved = await save(server.api, request, texts);
     expect(empty).toBe(0);
     expect(saved.written?.base?.text).toBe("Beans in July\n\nWater twice daily");
     expectFile(server, "Beans in July\n\nWater twice daily", 3);

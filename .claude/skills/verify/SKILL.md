@@ -488,12 +488,13 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'idempotency-key: "verify-stop"' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/stop" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
-# A guest's form download refuses with an empty 204, never a page or a problem.
+# A guest's form download is refused with a page that opens, never a problem or a file.
 for kind in files folders; do
-  status=$(curl -s -o "$work/link-download" -w '%{http_code}' --data 'access_token=nope' \
+  status=$(curl -s -D "$work/h" -o "$work/link-download" -w '%{http_code}' --data 'access_token=nope' \
     "http://127.0.0.1:$port/api/files/v1/$kind/0190aa00-0000-7000-8000-000000000001/link-download")
-  test "$status" = 204
-  test ! -s "$work/link-download"
+  test "$status" = 403
+  grep -q '<h1>This link does not work</h1>' "$work/link-download"
+  if grep -qi '^content-disposition' "$work/h"; then exit 1; fi
 done
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
@@ -682,11 +683,28 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py ta
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
+Unsaved text on the device is checked in the same way: pages that reload or close without a connection, a save whose answer was lost, two tabs, a change by somebody else, a second member in the same browser, and a note that is deleted while its text waits.
+
+```bash
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-kept-live.test.ts
+```
+
 Moving notes in and out follows `docs/notes-in-and-out.md` in Chromium: upload a synthetic export, use it as a notebook, and take it out as a ZIP with the same files and dates. Run `make web` and `cargo build -p stube` first. `GUIDE_SHOTS=<folder>` draws the guide's pictures.
 
 ```sh
 STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-in-and-out-live.test.ts
+```
+
+## Verify sharing from the page
+
+One person adds a task list and an address book and shares each with a second person from the page. The second person sees them, read-only, until the share ends. A third person never sees them. CI skips it, like the ones above.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=3 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/sharing-live.test.ts
 ```
 
 ## Keep this current

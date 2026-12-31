@@ -206,7 +206,8 @@ a share SHALL take effect with the next request.
 
 - **WHEN** the share ends
 - **THEN** B's next request answers 404 on REST, MCP and CalDAV
-- **AND** when the owner leaves instead, B keeps the list, and someone who can change it can take it over once after 30 days
+- **AND** when the owner leaves instead, B keeps the list, and someone who can change it can take it over once after 30 days, or anyone who sees it when nobody can change it
+- **AND** what was deleted before then stays unknown to the new owner, unless they could see the list at that time
 
 #### Scenario: The access changes while a task is being saved
 

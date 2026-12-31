@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
-  import { newKey, toProblem } from "../api.ts";
+  import { newKey } from "../api.ts";
+  import { notesTexts } from "../texts/notes.ts";
   import { moveNote } from "./api.ts";
-  import { type MovedNote, inNotes } from "./moved.ts";
+  import type { MovedNote } from "./moved.ts";
   import { titleOf } from "./tree.ts";
   import UndoLine from "./UndoLine.svelte";
 
@@ -22,13 +23,11 @@
     onclose: () => void;
   } = $props();
 
+  const t = notesTexts();
   const title = $derived(titleOf(moved.note.name));
   const words = $derived.by(() => {
     const { changed, not_changed } = moved.done;
-    const said = [`${title} is in ${moved.folder} now.`];
-    if (changed) said.push(`${inNotes(changed)} changed.`);
-    if (not_changed) said.push(`${inNotes(not_changed)} may not work.`);
-    return said.join(" ");
+    return t.move.done(title, moved.folder, changed, not_changed);
   });
   /** Kept while the server may have done it, or is not able to now. */
   let key = newKey();
@@ -40,7 +39,7 @@
     try {
       // What was typed since stays: the server puts no earlier text over a later save.
       if (!(await settle())) {
-        ctx.toast(`${title} is still in ${moved.folder}, because some text is not saved yet.`, {
+        ctx.toast(t.move.unsaved(title, moved.folder), {
           kind: "error",
         });
         return;
@@ -55,14 +54,14 @@
         key,
         ctx.signal,
       );
-      if (back.not_changed) ctx.toast(`${title} is back. ${inNotes(back.not_changed)} may not work.`);
+      if (back.not_changed) ctx.toast(t.move.back(title, back.not_changed));
       onback();
     } catch (error) {
       if (ctx.signal.aborted) return;
-      const problem = toProblem(error);
+      const problem = t.problem(error);
       // A refusal is kept for its key, and would be given again.
       if (problem.status < 500) key = newKey();
-      ctx.toast(`${title} is still in ${moved.folder}. ${problem.detail ?? problem.title}`, {
+      ctx.toast(t.move.still(title, moved.folder, problem.detail ?? problem.title), {
         kind: "error",
       });
     } finally {

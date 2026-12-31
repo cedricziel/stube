@@ -7,10 +7,13 @@
   import type { NotePart } from "./note-tree.ts";
   import NoteView from "./NoteView.svelte";
   import SourceText from "./SourceText.svelte";
+  import { versionsTexts } from "./texts/versions.ts";
 
   /** What a note said in one of its versions, to read before it comes back. */
   let { ctx, id, version }: { ctx: ModuleContext; id: string; version: number } = $props();
 
+  const words = versionsTexts();
+  const t = words.text;
   let text = $state<string | null>();
   let parts = $state.raw<readonly NotePart[] | null>(null);
   let failure = $state("");
@@ -27,8 +30,8 @@
       if (signal.aborted) return;
       failure =
         toProblem(error).type === "urn:stube:problem:not-found"
-          ? "This version is no longer available."
-          : "Could not load this version.";
+          ? t.gone
+          : t.unread;
     }
   }
   onMount(() => {
@@ -41,16 +44,16 @@
 
 {#if failure}
   <p role="status">{failure}</p>
-  <Button onclick={() => void load()}>Try again</Button>
+  <Button onclick={() => void load()}>{words.tryAgain}</Button>
 {:else if text === undefined}
-  <Spinner label="Loading version" />
+  <Spinner label={t.loading} />
 {:else if text === null}
-  <p>This version can't be shown here. You can still restore it.</p>
+  <p>{t.notShown}</p>
 {:else if !text.trim()}
-  <p>This version is empty.</p>
+  <p>{t.empty}</p>
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <div class="text" role="region" aria-label="Text of this version" tabindex="0">
+  <div class="text" role="region" aria-label={t.label} tabindex="0">
     {#if parts?.length}<NoteView tree={parts} named />{:else}<SourceText {text} />{/if}
   </div>
 {/if}

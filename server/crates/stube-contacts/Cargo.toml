@@ -33,6 +33,7 @@ utoipa.workspace = true
 uuid = { workspace = true, features = ["v7", "serde"] }
 
 [dev-dependencies]
+stube-gateway.workspace = true
 stube-identity.workspace = true
 tower = { workspace = true, features = ["util"] }
 stube-authz.workspace = true

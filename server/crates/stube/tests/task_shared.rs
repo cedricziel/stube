@@ -32,7 +32,21 @@ const SHARES: &str = "/api/v1/shares";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const NONE: [Value; 0] = [];
+const WRITES: [&str; 4] = ["write-content", "write-properties", "bind", "unbind"];
 const TODO: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Phone//EN\r\nBEGIN:VTODO\r\nUID:new\r\nSUMMARY:Rope\r\nEND:VTODO\r\nEND:VCALENDAR\r\n";
+
+/// Whether `text` says that the caller has this right.
+fn may(text: &str, privilege: &str) -> bool {
+    text.contains(&format!("<D:privilege><D:{privilege}/></D:privilege>"))
+}
+
+/// What a phone reads when a right is missing at this address.
+fn lacks(privilege: &str, at: &str) -> String {
+    format!(
+        "<D:need-privileges><D:resource><D:href>{at}</D:href>\
+         <D:privilege><D:{privilege}/></D:privilege></D:resource></D:need-privileges>"
+    )
+}
 
 fn account(who: &Person) -> String {
     format!("stube:core:account:{}", who.account.uuid())
@@ -303,6 +317,71 @@ async fn viewer_changes_nothing() {
     }
     assert_eq!(anna.found(&f, club), before);
     assert_eq!(listed(&f, &anna, club).unwrap()["revision"], 0);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn can_see_is_read_only_on_the_phone() {
+    let f = setup().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let item = anna.item(&f, "Tent", &club);
+    let_in(&f, &anna, &club, &account(&ben), "viewer");
+    let (theirs, mine) = (phone(&f, &ben).await, phone(&f, &anna).await);
+    let folder = folder(&club);
+    let path = format!("{folder}{}.ics", text(&item["id"]));
+    let new = format!("{folder}new.ics");
+    let kept = theirs.send("GET", &path, &[], "");
+    assert_eq!(kept.status, 200, "{}", kept.text);
+    let kind = ("Content-Type", "text/calendar; charset=utf-8");
+    let saved = ("If-Match", kept.headers["etag"].as_str());
+    for (method, path, header, right, at) in [
+        ("PUT", &path, saved, "write-content", &path),
+        ("PUT", &new, ("If-None-Match", "*"), "bind", &folder),
+        ("DELETE", &path, saved, "unbind", &folder),
+    ] {
+        let refused = theirs.send(method, path, &[kind, header], TODO);
+        assert_eq!(refused.status, 403, "{method} {}", refused.text);
+        assert!(refused.text.contains(&lacks(right, at)), "{}", refused.text);
+    }
+    let rights = |phone: &Phone| {
+        let found = phone.send("PROPFIND", &folder, &[("Depth", "0")], "").text;
+        assert!(may(&found, "read"), "{found}");
+        WRITES.map(|right| may(&found, right))
+    };
+    assert_eq!(rights(&theirs), [false; 4]);
+    assert_eq!(rights(&mine), [true; 4]);
+    let reader = Phone::scoped(&f, anna.account, &["tasks:read"]).await;
+    assert_eq!(rights(&reader), [false; 4]);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ended_share_leaves_the_phones_list() {
+    let f = setup().await;
+    let (anna, ben) = (member(&f).await, member(&f).await);
+    let club = add(&f, &anna, "Club")["id"].clone();
+    let item = anna.item(&f, "Tent", &club);
+    let share = let_in(&f, &anna, &club, &account(&ben), "viewer");
+    let phone = phone(&f, &ben).await;
+    assert!(folders(&phone).contains(text(&club)));
+    end(&f, &anna, &share);
+    let left = folders(&phone);
+    assert!(
+        !left.contains(text(&club)) && !left.contains("Club"),
+        "{left}"
+    );
+    let nowhere = key();
+    for method in ["GET", "PUT", "DELETE", "PROPFIND"] {
+        let ask = |list: &Value| {
+            let path = format!("{}{}.ics", folder(list), text(&item["id"]));
+            let answer = phone.send(method, &path, &[], TODO);
+            (answer.status, answer.text.replace(text(list), ""))
+        };
+        let ended = ask(&club);
+        assert_eq!(ended.0, 404, "{method}");
+        assert_eq!(ended, ask(&nowhere), "{method}");
+    }
     f.stop().await;
 }
 
