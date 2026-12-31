@@ -33,6 +33,9 @@ class RefusingServer {
   /// The status of a refusal: 401 as an unauthenticated problem, else 403 or 404.
   var status = 401;
 
+  /// Whether the Library holds the two photos of the album.
+  var libraryFilled = false;
+
   /// Which API requests find the server broken.
   bool Function(Uri url) fails = (_) => false;
 
@@ -70,7 +73,17 @@ class RefusingServer {
       return _problem(503, 'unavailable');
     }
     if (path == '/api/photos/v1/timeline/buckets') {
-      return _json({'buckets': <Object>[]});
+      return _json({
+        'buckets': [
+          if (libraryFilled) {'key': '2026-01', 'count': 2, 'etag': 'e1'},
+        ],
+      });
+    }
+    if (path == '/api/photos/v1/timeline/buckets/2026-01') {
+      return _json({
+        'key': '2026-01',
+        'items': [_asset(photoId, 'photo'), _asset(videoId, 'video')],
+      });
     }
     if (path == '/api/photos/v1/albums') {
       return _json({

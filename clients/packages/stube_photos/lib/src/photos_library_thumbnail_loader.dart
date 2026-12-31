@@ -276,6 +276,15 @@ class PhotosLibraryThumbnailLoader extends ChangeNotifier {
     }
   }
 
+  /// Forgets the refusals that asked for a sign-in, so that their tiles ask again.
+  void forgetRefusals() {
+    if (_disposed) return;
+    for (final MapEntry(key: id, value: entry) in _entries.entries.toList()) {
+      if (entry.failure is PhotosThumbnailReauthenticate) _drop(id);
+    }
+    notifyListeners();
+  }
+
   /// Cancels and evicts work outside the month loader's retained window.
   /// A denied row remains as a tombstone until its accepted body is replaced,
   /// so a tile cannot re-demand it during the parent's next rebuild.
