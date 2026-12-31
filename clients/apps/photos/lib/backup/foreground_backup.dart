@@ -13,6 +13,7 @@ import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_news.dart';
 import 'backup_policy.dart';
+import 'backup_sign_in.dart';
 import 'backup_status_reader.dart';
 import 'current_household.dart';
 import 'existing_device_folders.dart';
@@ -171,8 +172,9 @@ final class ForegroundBackup {
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
-    required this.httpClient,
-    required this.uploadClient,
+    required http.Client httpClient,
+    required http.Client uploadClient,
+    BackupSignIn? signIn,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.chunkReserveBytes = 0,
     this.nativeUploads,
@@ -182,7 +184,10 @@ final class ForegroundBackup {
     this.makeDirectory = _createRecursively,
     this.continuing,
     this.lockSteps,
-  }) : durable = directories.durableFor(
+  }) : signIn = signIn ?? BackupSignIn(),
+       _transport = httpClient,
+       _uploadTransport = uploadClient,
+       durable = directories.durableFor(
          session.record.server,
          session.record.accountId,
        ),
@@ -256,11 +261,18 @@ final class ForegroundBackup {
   /// Ends the account after the server confirmed it no longer accepts the session.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
 
+  /// The watch on this run's requests, over both transports: a server that refuses a
+  /// refreshed sign-in ends the run and signs nobody out.
+  final BackupSignIn signIn;
+
+  final http.Client _transport;
+  final http.Client _uploadTransport;
+
   /// The transport of the Files and sharing calls.
-  final http.Client httpClient;
+  late final http.Client httpClient = signIn.watching(_transport);
 
   /// The transport of the uploads.
-  final http.Client uploadClient;
+  late final http.Client uploadClient = signIn.watching(_uploadTransport);
 
   /// The free space of the staging folder's volume.
   final StagingSpaceBridge stagingSpace;
@@ -492,6 +504,7 @@ final class ForegroundBackup {
                       includeVideos: saved.includeVideos,
                     );
             },
+      signIn: signIn,
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(

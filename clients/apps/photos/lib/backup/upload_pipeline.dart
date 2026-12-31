@@ -665,6 +665,10 @@ final class UploadPipeline {
           ? ItemHandedOver(full: failure.handoffFull, stop: failure.handoffStop)
           : const ItemHandedOver();
     }
+    // The client has refreshed the token: the one resend goes now, not after a backoff.
+    if (failure.kind == UploadFailureKind.authRetry) {
+      return const ItemWaiting(Duration.zero);
+    }
     try {
       switch (classifyUploadFailure(
         failure,

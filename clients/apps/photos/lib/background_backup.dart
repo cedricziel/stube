@@ -246,6 +246,14 @@ Future<bool> runScheduledBackupFor(
   // No second account takes this one's place in an engine that serves one task.
   final never = Completer<void>().future;
   Future<void> ignoreFailure(AccountSession _) async {}
+  Future<String?> Function() household(http.Client transport) =>
+      parts.currentHousehold ??
+      currentHouseholdReader(
+        session: session,
+        httpClient: transport,
+        isCurrent: () => !over,
+        onAuthenticationFailure: ignoreFailure,
+      );
   final start = BackupRunStart(
     session: session,
     directories: AccountDirectories(base),
@@ -256,14 +264,8 @@ Future<bool> runScheduledBackupFor(
     onAuthenticationFailure: ignoreFailure,
     httpClient: client,
     uploadClient: client,
-    currentHousehold:
-        parts.currentHousehold ??
-        currentHouseholdReader(
-          session: session,
-          httpClient: client,
-          isCurrent: () => !over,
-          onAuthenticationFailure: ignoreFailure,
-        ),
+    currentHousehold: household(client),
+    householdOver: household,
     openLedger: parts.openLedger,
     stagingSpace: parts.stagingSpace ?? const MethodChannelStagingSpaceBridge(),
     nativeUploads: parts.nativeUploads ?? platformNativeUploads(),

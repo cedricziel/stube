@@ -234,6 +234,17 @@ enum PhotosBackupHold {
     needsPerson: true,
   ),
 
+  /// The server refused a freshly refreshed sign-in too. The next run tries again.
+  signInRefused(
+    'sign-in-refused',
+    "The server didn't accept this {device}'s sign-in. Nothing is lost, and the "
+        'next backup tries again. If this keeps happening, ask whoever runs your '
+        'server to check its date and time. If those are right, sign out and '
+        'sign in again.',
+    needsPerson: true,
+    shortMessage: "The server didn't accept this {device}'s sign-in",
+  ),
+
   /// The phone no longer lets the app read the photo library.
   accessRequired(
     'no-library-access',
