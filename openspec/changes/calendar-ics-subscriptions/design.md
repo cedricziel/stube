@@ -17,7 +17,7 @@ What is missing, as of `8692ab675` on December 31, 2026:
 - **One guard exists elsewhere.** `stube-identity/src/egress.rs` fetches documents of sign-in
   providers with checked addresses. It follows no redirect and is not open to modules.
 - **Cancelled events.** Nothing in Calendar reads `STATUS`. A cancelled event looks normal.
-- **Numbers.** The module contract is 1.57, so this change takes 1.58. The last migration of
+- **Numbers.** The module contract is 1.58, so this change takes 1.59. The last migration of
   Calendar is 0010.
 
 ## Goals / Non-Goals
@@ -36,7 +36,7 @@ module needs to read one public document. The rest stays open in its change.
 | --- | --- | --- |
 | 1.1 Host patterns | Nothing. A manifest with `Hosts::Allow` stops the start, so that no module believes in a list that nobody enforces | Patterns |
 | 1.2 Request types | `OutboundRequest::get`, `OutboundResponse`, `EgressError` | Methods, headers, body, problem types |
-| 1.3 Trait and accessor | All, with the WIT interface and contract 1.58 | – |
+| 1.3 Trait and accessor | All, with the WIT interface and contract 1.59 | – |
 | 1.4 Check patterns at the start | Only the refusal above | The check |
 | 2 Mail contract | Nothing | All |
 | 4.1, 4.2 Crate and address rules | All, moved from Identity | – |
@@ -61,17 +61,27 @@ pub trait HttpOutbound: Send + Sync {
     fn check(&self, url: &str) -> Result<(), EgressError>;
     fn send(&self, req: OutboundRequest) -> BoxFuture<'_, Result<OutboundResponse, EgressError>>;
 }
-#[non_exhaustive] pub struct OutboundRequest { pub url: String, pub accept: &'static str,
-    pub timeout: Option<Duration>, pub max_response_bytes: Option<u64> }
+#[non_exhaustive] pub struct OutboundRequest { pub url: String,
+    pub accept: Cow<'static, str>, pub timeout: Option<Duration>, pub max_response_bytes: Option<u64> }
 #[non_exhaustive] pub struct OutboundResponse { pub status: u16, pub body: Bytes,
-    pub host: String }  // the server of the last answer, in ASCII form
+    pub host: String }  // the final answering server, ASCII only, complete bounded response
 #[non_exhaustive] pub enum EgressError { DestinationNotAllowed(Reason), UpstreamFailed,
     UpstreamTimeout, ResponseTooLarge, TooManyRedirects }
 ```
 
 `check` lets Calendar refuse a wrong address while the person still looks at the form,
-without a second copy of the rules. Every type is `#[non_exhaustive]`, so the open parts can
-follow as additions. `Debug` of a request leaves the URL out, and no error carries one. Text
+without a second copy of the rules. `OutboundRequest::get(url, accept)` takes
+`impl Into<Cow<'static, str>>`, so a WIT guest passes an owned string without a leak. Every
+type is `#[non_exhaustive]`, so the open parts can follow as additions. `Reason::Invalid`
+separates a malformed or hostless URL from a refused destination; a private redirect
+destination is `Address`, and a missing or malformed redirect `Location` is `Redirect`. Each
+hop is checked before that hop is sent, so a later refusal still leaves earlier hops already
+sent. `Debug` and `Display` of a request hide the URL and `Accept` value; of a response hide
+the body and host, and `Debug` shows only status and body length; no error carries a URL.
+The redaction covers `Accept` because a media type may carry a secret, the body because it is
+untrusted content, and the answering host because a name can itself carry a secret. A final
+answer is a complete HTTP response within the limits, including `4xx` or `5xx`; an aborted,
+oversized or timed-out transfer gives no new host, so consumers keep the earlier name. Text
 instead of a parsed URL keeps the SDK free of a new dependency and maps to WIT as it is:
 
 ```wit
@@ -197,10 +207,11 @@ that is long enough to be one.
 
 **The server that answered.** A redirect can end at another server. `answered_by` is its name,
 sealed for the purpose `stube/calendar/feed-server/v1`, because a name can carry a secret too. It
-is stored with the result of a read that got a final answer, also one with an error, and is null
-when that server is the one in the address. A read without a final answer leaves it. A new
-address and the deletion of an address clear it. A restored calendar keeps it, since its address
-is the same. No export has it.
+is stored with the result of a read that got a final answer, meaning a complete HTTP response
+within the limits, including `4xx` or `5xx`, and is null when that server is the one in the
+address. An aborted, oversized or timed-out transfer, or one refused before an answer, is no
+final answer and leaves it. A new address and the deletion of an address clear it. A restored
+calendar keeps it, since its address is the same. No export has it.
 
 **Only a person enters an address.** `POST /subscriptions` and `PUT /calendars/{id}/address` have
 no MCP tool. This exemption is only written down: at the top of their file, as in
@@ -475,7 +486,7 @@ stores an address that nobody can end or replace, or sends requests without a li
 screens follow in groups 9 and 10, and the form to subscribe comes last. The first release is
 groups 1 to 10.
 
-SDK: additive, contract 1.58, which is reserved for this change.
+SDK: additive, contract 1.59, which is reserved for this change.
 
 ## Spec amendments
 
