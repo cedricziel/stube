@@ -5,7 +5,7 @@
     /// Hub leaves the sign-in.
     open class FilesProvider: NSObject, NSFileProviderReplicatedExtension {
         private let domain: NSFileProviderDomain
-        private let place: FilesPlace
+        let place: FilesPlace
         private let shelf: AnchorShelf
 
         public required convenience init(domain: NSFileProviderDomain) {
@@ -123,7 +123,7 @@
         }
 
         /// Does `work`, which ends early when the system cancels the progress.
-        private func run(_ work: @escaping @Sendable (Progress) async -> Void) -> Progress {
+        func run(_ work: @escaping @Sendable (Progress) async -> Void) -> Progress {
             let progress = Progress(totalUnitCount: 100)
             let task = Task {
                 await work(progress)

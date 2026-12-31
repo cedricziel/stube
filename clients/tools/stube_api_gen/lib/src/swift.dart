@@ -29,6 +29,7 @@ const swiftOperations = {
   'listSpaceChanges',
   'batchStatNodes',
   'downloadFile',
+  'fileThumbnail',
   'createFile',
   'createFolder',
   'replaceFileContent',

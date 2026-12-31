@@ -49,7 +49,9 @@ public actor FilesPlace {
 
     private let homeName: String
     private let client: @Sendable (_ fresh: Bool) async throws -> StubeClient
-    private let fetch: Fetch
+    let fetch: Fetch
+    /// How long the server wants to be left alone while it makes a preview.
+    let wait: Duration
     let draftLabel: String
     let digest: Digest
     /// How many bytes one request sends. The system gives an extension little memory.
@@ -76,8 +78,10 @@ public actor FilesPlace {
         homeName: String, draftLabel: String = "",
         client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient,
         fetch: @escaping Fetch = { try await $0.download($1, started: $2) },
-        digest: @escaping Digest = { _ in throw CocoaError(.featureUnsupported) }, part: Int = 4 << 20
+        digest: @escaping Digest = { _ in throw CocoaError(.featureUnsupported) }, part: Int = 4 << 20,
+        wait: Duration = .seconds(3)
     ) {
+        self.wait = wait
         self.draftLabel = draftLabel
         self.digest = digest
         self.part = part
