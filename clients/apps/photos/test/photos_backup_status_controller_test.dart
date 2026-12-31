@@ -125,6 +125,25 @@ void main() {
   }
 
   group('what the ledger says', () {
+    test('a_refused_sign_in_is_said_until_a_run_goes_through', () async {
+      await scan(['A']);
+      await completedRun(stopReason: 'sign-in-refused');
+
+      final refused = await read();
+      expect(
+        (refused.phase, refused.hold),
+        (PhotosBackupPhase.paused, PhotosBackupHold.signInRefused),
+      );
+      expect(
+        refused.mainAction(automatic: true),
+        PhotosBackupMainAction.backUp,
+      );
+
+      await completedRun();
+
+      expect((await read()).hold, isNull);
+    });
+
     test('an_unread_shared_item_does_not_blame_the_server', () async {
       await scan(['A']);
       await ledger.holdShared(_key('A'), now: DateTime.now().toUtc());

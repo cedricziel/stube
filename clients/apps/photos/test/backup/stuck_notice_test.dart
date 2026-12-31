@@ -258,6 +258,13 @@ void main() {
       expect(reading.phoneWait, isFalse);
     });
 
+    test('a_refused_sign_in_counts_for_the_notice', () async {
+      await enrolled(pending: ['a'], stopReason: 'sign-in-refused');
+
+      final reading = await read();
+      expect((reading!.waiting, reading.phoneWait), (true, false));
+    });
+
     test('a_wait_for_the_phone_is_said_apart', () async {
       await enrolled(pending: ['a'], stopReason: 'waiting-for-wifi');
 

@@ -175,6 +175,7 @@ void main() {
   var current = true;
   var conditions = _wifi;
   var policy = const BackupPolicy();
+  late bool Function(http.BaseRequest) refused;
 
   LibraryAsset photo(int n) => LibraryAsset(
     localId: 'p$n',
@@ -187,7 +188,10 @@ void main() {
   AccountScope scopeOf(String account, [Uri? server]) =>
       backupScopeFor(server ?? _origin, account);
 
-  Future<AccountSession> sessionFor(String account) async {
+  Future<AccountSession> sessionFor(
+    String account, {
+    Future<http.Response> Function(http.Request)? tokenEndpoint,
+  }) async {
     final tokens = TokenManager.forAccount(
       secrets: FakeSecrets(),
       accountId: account,
@@ -195,7 +199,9 @@ void main() {
       tokenEndpoint: Uri.parse('https://home.example.test/token'),
       clientId: 'stube-app-photos',
       lockDirectory: locks,
-      httpClient: MockClient((_) async => http.Response('{}', 500)),
+      httpClient: MockClient(
+        tokenEndpoint ?? (_) async => http.Response('{}', 500),
+      ),
     );
     await tokens.adopt(
       TokenSet(
@@ -226,8 +232,11 @@ void main() {
     int chunkReserveBytes = 0,
     NativeUploads? nativeUploads,
     Future<void> Function(Directory)? makeDirectory,
+    Future<void> Function(AccountSession)? onAuthenticationFailure,
     DateTime? Function()? since,
     Set<String>? sharedAlbums,
+    DateTime Function()? clock,
+    Future<void> Function(Duration)? sleep,
   }) => ForegroundBackup(
     session: as ?? session,
     enrolled: BackupEnrolled(
@@ -244,14 +253,14 @@ void main() {
     sharedAlbums: () => sharedAlbums,
     isCurrent: () => current,
     sessionEnded: sessionEnd.future,
-    onAuthenticationFailure: (_) async {},
+    onAuthenticationFailure: onAuthenticationFailure ?? (_) async {},
     httpClient: network,
     uploadClient: network,
     stagingSpace: bridge ?? space,
     chunkReserveBytes: chunkReserveBytes,
     nativeUploads: nativeUploads,
-    clock: () => DateTime.utc(2026, 4, 1),
-    sleep: (_) async {},
+    clock: clock ?? () => DateTime.utc(2026, 4, 1),
+    sleep: sleep ?? (_) async {},
     makeDirectory: makeDirectory ?? (d) => d.create(recursive: true),
   );
 
@@ -278,8 +287,21 @@ void main() {
     files = FakeFilesServer();
     uploads = FakeUploadServer();
     requests = [];
+    refused = (_) => false;
     network = MockClient.streaming((request, body) async {
       requests.add(request);
+      if (refused(request)) {
+        await body.drain<void>();
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              '{"type":"urn:stube:problem:unauthenticated","status":401}',
+            ),
+          ),
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
       final path = request.url.path;
       final target =
           path.startsWith('/api/files/') ||
@@ -1006,6 +1028,147 @@ void main() {
         expect((await first as RunEnded).uploaded, 1);
       },
     );
+  });
+
+  group('a server that refuses the sign-in', () {
+    late int refreshes;
+    late int signedOut;
+    var endpointStatus = 200;
+
+    Future<http.Response> tokenEndpoint(http.Request request) async {
+      refreshes++;
+      return endpointStatus == 200
+          ? http.Response(
+              jsonEncode({
+                'access_token': 'token-$refreshes',
+                'refresh_token': 'refresh-$refreshes',
+                'token_type': 'Bearer',
+                'expires_in': 3600,
+              }),
+              200,
+            )
+          : http.Response('{"error":"invalid_grant"}', endpointStatus);
+    }
+
+    setUp(() async {
+      refreshes = 0;
+      signedOut = 0;
+      endpointStatus = 200;
+      session = await sessionFor(_account, tokenEndpoint: tokenEndpoint);
+      // One transfer at a time: two first links at once can make the folder twice.
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      conditions = _cellular;
+      library.assetList = [photo(2), photo(1)];
+      claim([1, 2]);
+    });
+
+    // Time moves only when the run sleeps, so a wait it parks for comes due.
+    var now = DateTime.utc(2026, 4, 1);
+
+    ForegroundBackup refusing() => assemble(
+      onAuthenticationFailure: (_) async => signedOut++,
+      clock: () => now,
+      sleep: (wait) async => now = now.add(wait),
+    );
+
+    int appends() => requests.where((r) => r.method == 'PATCH').length;
+
+    Future<void> expectUntouched() async {
+      for (final n in [1, 2]) {
+        final row = await ledger.asset(
+          AssetKey(deviceId: 'dev-1', localId: 'p$n', resource: 'photo'),
+        );
+        expect(row?.attempts ?? 0, 0, reason: 'p$n');
+        expect(row?.status, isNot(anyOf('failed', 'skipped')), reason: 'p$n');
+      }
+    }
+
+    for (final origin in RunOrigin.values) {
+      test('a_refused_fresh_token_stops_the_run_and_counts_nothing '
+          '(${origin.name})', () async {
+        library.assetList = [photo(1)];
+        refused = (r) => r.method == 'PATCH';
+        await AutomaticBackupSwitch(durable, scopeOf(_account)).write(on: true);
+
+        final ended = await refusing().run(origin: origin) as RunEnded;
+
+        expect(
+          (appends(), refreshes, ended.stopReason),
+          (2, 1, 'sign-in-refused'),
+        );
+        expect(signedOut, 0);
+        final row = await ledger.asset(
+          const AssetKey(deviceId: 'dev-1', localId: 'p1', resource: 'photo'),
+        );
+        expect((row!.status, row.attempts), ('uploading', 0));
+      });
+    }
+
+    test('refused_earlier_requests_stop_the_run_and_send_no_more', () async {
+      refused = (_) => true;
+
+      final ended = await refusing().run() as RunEnded;
+
+      expect(ended.stopReason, 'sign-in-refused');
+      expect(requests, hasLength(2));
+      expect(refreshes, 1);
+      expect(signedOut, 0);
+      await expectUntouched();
+    });
+
+    test('a_token_the_refresh_cures_backs_everything_up', () async {
+      refused = (r) => r.headers['authorization'] == 'Bearer active-token';
+
+      final ended = await refusing().run() as RunEnded;
+
+      expect((ended.stopReason, ended.uploaded), (null, 2));
+      expect(refreshes, 1);
+    });
+
+    test('a_later_expiry_in_the_same_run_is_refreshed_again', () async {
+      var appended = 0;
+      refused = (r) {
+        final token = r.headers['authorization'];
+        if (r.method == 'PATCH' && token != 'Bearer active-token') appended++;
+        return token == 'Bearer active-token' ||
+            token == 'Bearer token-1' && appended > 1;
+      };
+
+      final ended = await refusing().run() as RunEnded;
+
+      expect((ended.stopReason, ended.uploaded), (null, 2));
+      expect((refreshes, signedOut), (2, 0));
+    });
+
+    test('a_refresh_that_could_not_happen_is_not_a_refusal', () async {
+      endpointStatus = 503;
+      refused = (_) => true;
+
+      final ended = await refusing().run() as RunEnded;
+
+      expect(ended.stopReason, isNot('sign-in-refused'));
+      expect(signedOut, 0);
+    });
+
+    test('a_refused_refresh_still_ends_the_session', () async {
+      endpointStatus = 400;
+      refused = (_) => true;
+
+      final ended = await refusing().run() as RunEnded;
+
+      expect(signedOut, greaterThan(0));
+      expect(ended.stopReason, isNot('sign-in-refused'));
+    });
+
+    test('the_next_run_tries_again_and_goes_through', () async {
+      refused = (r) => r.method == 'PATCH';
+      await refusing().run();
+      refused = (_) => false;
+
+      final ended = await refusing().run() as RunEnded;
+
+      expect((ended.stopReason, ended.uploaded), (null, 2));
+    });
   });
 
   group('phone albums when a run was interrupted', () {

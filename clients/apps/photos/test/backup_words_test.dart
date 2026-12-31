@@ -49,6 +49,37 @@ void main() {
     }
   });
 
+  test('a_refused_sign_in_says_that_nothing_is_lost_and_what_to_do', () {
+    const hold = PhotosBackupHold.signInRefused;
+
+    expect(
+      hold.messageOn(TargetPlatform.android),
+      "The server didn't accept this phone's sign-in. Nothing is lost, and "
+      'the next backup tries again. If this keeps happening, ask whoever runs '
+      'your server to check its date and time. If those are right, sign out '
+      'and sign in again.',
+    );
+    expect(
+      hold.messageOn(TargetPlatform.iOS, words: const GermanBackupWords()),
+      'Der Server hat die Anmeldung dieses iPhones nicht angenommen. Es geht '
+      'nichts verloren, und die nächste Sicherung versucht es noch einmal. '
+      'Wenn das öfter passiert, bitte die Person, die euren Server betreibt, '
+      'Datum und Uhrzeit des Servers zu prüfen. Stimmen beide, melde dich ab '
+      'und wieder an.',
+    );
+    expect(
+      hold.messageOn(
+        TargetPlatform.android,
+        words: const GermanBackupWords(formal: true),
+      ),
+      'Der Server hat die Anmeldung dieses Geräts nicht angenommen. Es geht '
+      'nichts verloren, und die nächste Sicherung versucht es noch einmal. '
+      'Wenn das öfter passiert, bitten Sie die Person, die Ihren Server '
+      'betreibt, Datum und Uhrzeit des Servers zu prüfen. Stimmen beide, '
+      'melden Sie sich ab und wieder an.',
+    );
+  });
+
   test('a_reason_under_a_headline_loses_its_german_lead', () {
     expect(
       PhotosBackupHold.roaming.reasonOn(

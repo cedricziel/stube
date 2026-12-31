@@ -137,6 +137,7 @@ class GermanBackupWords extends BackupWords {
     final noun = device.startsWith('i') ? device : 'Gerät';
     final dein = _say('Dein $noun', 'Ihr $noun');
     final cloud = android ? '' : ' oder aus iCloud';
+    final ofNoun = noun == 'Gerät' ? 'Geräts' : '${noun}s';
     if (short) {
       final label = switch (hold) {
         PhotosBackupHold.serverBusy => 'Wartet auf Stube',
@@ -151,6 +152,8 @@ class GermanBackupWords extends BackupWords {
           'Wartet, bis Sie den Zugriff auf den Standort erlauben',
         ),
         PhotosBackupHold.folderShared => 'Der Sicherungsordner ist freigegeben',
+        PhotosBackupHold.signInRefused =>
+          'Der Server hat die Anmeldung dieses $ofNoun nicht angenommen',
         PhotosBackupHold.folderUnverified =>
           'Der Sicherungsordner konnte nicht geprüft werden',
         PhotosBackupHold.folderNameTaken =>
@@ -298,6 +301,13 @@ class GermanBackupWords extends BackupWords {
         'Melde dich an, um die Sicherung fortzusetzen',
         'Melden Sie sich an, um die Sicherung fortzusetzen',
       ),
+      PhotosBackupHold.signInRefused =>
+        'Der Server hat die Anmeldung dieses $ofNoun '
+            'nicht angenommen. Es geht nichts verloren, und die nächste '
+            'Sicherung versucht es noch einmal. Wenn das öfter passiert, '
+            '${_say('bitte die Person, die euren', 'bitten Sie die Person, die Ihren')} '
+            'Server betreibt, Datum und Uhrzeit des Servers zu prüfen. Stimmen '
+            'beide, ${_say('melde dich', 'melden Sie sich')} ab und wieder an.',
       PhotosBackupHold.accessRequired => _say(
         'Erlaube den Zugriff auf deine Fotos, um die Sicherung fortzusetzen',
         'Erlauben Sie den Zugriff auf Ihre Fotos, um die Sicherung fortzusetzen',
@@ -312,7 +322,7 @@ class GermanBackupWords extends BackupWords {
             'freigegeben ist, deshalb wird nichts gesendet. Beim nächsten Lauf '
             'wird erneut geprüft. ${_say('Bleibt es so, prüfe den Zugriff dieses Kontos in Dateien.', 'Bleibt es so, prüfen Sie den Zugriff dieses Kontos in Dateien.')}',
       PhotosBackupHold.folderNameTaken =>
-        'Angehalten: Ein Ordner mit dem Sicherungsnamen dieses ${noun == 'Gerät' ? 'Geräts' : '${noun}s'} '
+        'Angehalten: Ein Ordner mit dem Sicherungsnamen dieses $ofNoun '
             'existiert bereits, und Stube Photos verwendet keinen Ordner, den es '
             'nicht angelegt hat. ${_say('Benenne ihn in Dateien um oder verschiebe ihn und versuche es dann erneut.', 'Benennen Sie ihn in Dateien um oder verschieben Sie ihn und versuchen Sie es dann erneut.')}',
     };

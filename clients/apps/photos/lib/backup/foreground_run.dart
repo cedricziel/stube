@@ -7,6 +7,7 @@ import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_problem.dart' show StorageScope;
 import 'backup_run.dart';
+import 'backup_sign_in.dart';
 import 'backup_stage.dart';
 import 'backup_status_reader.dart';
 import 'continue_reconciliation.dart' show ContinueRefused;
@@ -77,8 +78,8 @@ final class RunEnded extends ForegroundRunResult {
 
   /// Why the run stopped before it was done: `cancelled`, `account-switched`, a refusal of the
   /// policy (`offline`, `roaming`, `waiting-for-wifi`, `waiting-for-charger`, `battery-saver`),
-  /// `storage-full`, `waiting-for-space`, `sign-in-required`, `access-denied`, `no-library-access`,
-  /// a folder reason (`backup-folder-shared`, `backup-folder-unverified`,
+  /// `storage-full`, `waiting-for-space`, `sign-in-required`, `sign-in-refused`, `access-denied`,
+  /// `no-library-access`, a folder reason (`backup-folder-shared`, `backup-folder-unverified`,
   /// `backup-folder-deleted`, ...), `files-unreachable` or `error`.
   final String? stopReason;
 
@@ -188,6 +189,7 @@ final class ForegroundRun {
     this.sharedAlbums,
     this.stillChosen = _yes,
     this.savedPolicy,
+    this.signIn,
     required this.conditions,
     required this.lockFile,
     required this.freeBytes,
@@ -261,6 +263,9 @@ final class ForegroundRun {
   /// The policy as saved now, so that rules changed during a run apply from the next item; null
   /// keeps [policy].
   final Future<BackupPolicy?> Function()? savedPolicy;
+
+  /// The watch on the run's requests; a refused sign-in ends the run with [signInRefused].
+  final BackupSignIn? signIn;
 
   static Future<bool> _yes() async => true;
 
@@ -540,6 +545,13 @@ final class _Session {
     _release();
   }
 
+  void _watchSignIn() {
+    final signIn = run.signIn;
+    if (signIn == null) return;
+    if (signIn.refused) return _stopWith(signInRefused);
+    unawaited(signIn.whenRefused.then((_) => _stopWith(signInRefused)));
+  }
+
   Future<ForegroundRunResult> start() async {
     final startedAt = run.clock();
     final id = await run.ledger.startRun(trigger: origin.name, at: startedAt);
@@ -554,6 +566,7 @@ final class _Session {
       // no signal has come: the conditions first, then the folder, each followed by a look at
       // the signals.
       await _dropUnticked();
+      _watchSignIn();
       if (!_halted) await _gate();
       if (!_halted) await _storagePause();
       if (!_halted) await _verify();
@@ -579,7 +592,9 @@ final class _Session {
       await producer;
       await Future.wait(_active.toList());
       retryNotBefore = await _earliestLeft();
+      // Whatever the refusal looked like where it was met, it is why the run stopped.
       reason =
+          (run.signIn?.refused ?? false ? signInRefused : null) ??
           _reason ??
           _stageReason ??
           // The pass ended because the system takes no more: not everything was looked at.

@@ -9,6 +9,7 @@ import 'backup_ledger.dart';
 import 'backup_policy.dart';
 import 'backup_problem.dart';
 import 'backup_registration.dart';
+import 'backup_sign_in.dart';
 import 'continue_completion.dart';
 import 'covered_library.dart';
 import 'existing_device_folders.dart';
@@ -233,6 +234,7 @@ final class BackupRunStart {
     required this.httpClient,
     required this.uploadClient,
     required this.currentHousehold,
+    this.householdOver,
     this.openLedger = openExistingBackupLedger,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.nativeUploads,
@@ -271,6 +273,11 @@ final class BackupRunStart {
 
   /// The id of the household the account is bound to now (`currentHouseholdReader`), or `null`.
   final Future<String?> Function() currentHousehold;
+
+  /// [currentHousehold] over a given transport, for the read before the run: with it that read
+  /// is watched like the run's own requests (see [BackupSignIn]).
+  final Future<String?> Function() Function(http.Client httpClient)?
+  householdOver;
 
   /// How long the server has to answer the question for the household: a connection to a host
   /// that is away can hang for minutes.
@@ -380,20 +387,24 @@ final class BackupRunStart {
       throw const BackupRunRefused(BackupRunRefusal.setupUnfinished);
     }
 
-    final String? served;
+    final signIn = BackupSignIn();
+    final read =
+        householdOver?.call(signIn.watching(httpClient)) ?? currentHousehold;
+    String? served;
     try {
-      served = await _unlessCancelled(
-        currentHousehold().timeout(answerWithin),
-        cancel,
-      );
+      served = await _unlessCancelled(read().timeout(answerWithin), cancel);
     } on BackupRunRefused {
       rethrow;
     } on Exception catch (error) {
       requireActive();
-      if (_unanswered(error)) {
+      if (signIn.refused) {
+        // The run starts so that it records why it stops; nothing more reaches the server.
+        served = bound;
+      } else if (_unanswered(error)) {
         throw const BackupRunRefused(BackupRunRefusal.serverUnreachable);
+      } else {
+        throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
       }
-      throw const BackupRunRefused(BackupRunRefusal.householdUnknown);
     }
     requireActive();
     if (served == null || served.trim().isEmpty) {
@@ -453,6 +464,7 @@ final class BackupRunStart {
           final captured = setup;
           final recorder = completing ? ContinueCompletionRecorder() : null;
           final backup = ForegroundBackup(
+            signIn: signIn,
             session: session,
             enrolled: enrollment,
             directories: directories,
