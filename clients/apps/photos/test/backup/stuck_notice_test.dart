@@ -82,10 +82,20 @@ void main() {
     await notice.turnOn();
     await look(_waiting, 0);
 
-    await notice.saved(_words, now: _at(20));
+    await notice.saved(_words, now: _at(20), waiting: true);
     expect(phone.pending, const Duration(hours: 24));
     await look(_waiting, 21);
     expect(phone.pending, const Duration(hours: 23));
+  });
+
+  test('a_run_that_saves_the_last_item_leaves_no_notice', () async {
+    await notice.turnOn();
+    await look(_waiting, 0);
+
+    await notice.saved(_words, now: _at(20), waiting: false);
+    expect(phone.pending, isNull, reason: 'the run may never look again');
+    await look(_waiting, 40);
+    expect(phone.pending, const Duration(hours: 24));
   });
 
   test('nothing_waiting_takes_the_notice_back', () async {
