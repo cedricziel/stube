@@ -47,15 +47,15 @@ This applies to Stube Photos on Android only.
 
 ## Notifications
 
-This applies to Stube Photos on Android 13 or later.
+This applies to Stube Photos on iPhone and Android.
 
-**When.** Android asks when a backup starts.
+**When.** An Android phone with Android 13 or later asks when a backup starts. An iPhone or an Android phone can also ask when you turn on **Tell me when backup is stuck** on the Backup screen. The switch is there while **Keep backing up automatically** is on.
 
-**Why.** A notification shows how many items are left, or what the backup waits for.
+**Why.** On Android, a notification shows how many items are left, or what the backup waits for. With **Tell me when backup is stuck** on, your phone tells you when photos wait and nothing is saved for a day. That notification is called **Backup is stuck** and contains no file names or counts.
 
-**If you say no.** The backup still runs. You do not see this notification.
+**If you say no.** The backup still runs. You do not see these notifications. The switch stays off, and the app says **Notifications are off for Stube Photos.**
 
-**Change it later.** Open your phone's settings, find **Stube Photos** and change its notifications.
+**Change it later.** Choose **Open settings** below that message, or open your phone's settings and find **Stube Photos**. Allow notifications. Then turn on **Tell me when backup is stuck** if you want it.
 
 ## Saving a picture to an iPhone
 

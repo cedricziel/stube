@@ -45,17 +45,17 @@ Das gilt nur für Stube Photos auf Android.
 
 **Später ändern.** Öffne die Einstellungen deines Handys. Erlaube Stube Photos, deine Fotos und ihren Aufnahmeort zu verwenden. Wähle dann in der App **Jetzt sichern**.
 
-## Benachrichtigungen
+## Mitteilungen
 
-Das gilt für Stube Photos auf Android 13 oder neuer.
+Das gilt für Stube Photos auf dem iPhone und auf Android.
 
-**Wann.** Android fragt, wenn eine Sicherung beginnt.
+**Wann.** Ein Android-Handy ab Android 13 fragt, wenn eine Sicherung beginnt. Ein iPhone oder ein Android-Handy fragt vielleicht auch, wenn du auf der Seite **Sicherung** den Schalter **Melden, wenn die Sicherung hängt** einschaltest. Den Schalter gibt es, solange **Automatisch weiter sichern** eingeschaltet ist.
 
-**Warum.** Eine Benachrichtigung zeigt, wie viele Fotos und Videos noch fehlen oder worauf die Sicherung wartet.
+**Warum.** Auf Android zeigt eine Mitteilung, wie viele Fotos und Videos noch fehlen oder worauf die Sicherung wartet. Ist **Melden, wenn die Sicherung hängt** eingeschaltet, sagt dir dein Handy Bescheid, wenn Fotos einen Tag lang warten und nichts gesichert wird. Diese Mitteilung heißt **Die Sicherung hängt** und enthält keine Dateinamen und keine Anzahl.
 
-**Wenn du Nein sagst.** Die Sicherung läuft trotzdem. Du siehst nur diese Benachrichtigung nicht.
+**Wenn du Nein sagst.** Die Sicherung läuft trotzdem. Du siehst nur diese Mitteilungen nicht. Der Schalter bleibt aus, und die App sagt **Mitteilungen sind für Stube Photos ausgeschaltet.**
 
-**Später ändern.** Öffne die Einstellungen deines Handys, suche **Stube Photos** und ändere die Benachrichtigungen.
+**Später ändern.** Wähle unter diesem Satz **Einstellungen öffnen**, oder öffne die Einstellungen deines Handys und suche **Stube Photos**. Erlaube die Mitteilungen. Schalte dann **Melden, wenn die Sicherung hängt** ein, wenn du das möchtest.
 
 ## Ein Bild auf dem iPhone speichern
 
