@@ -272,12 +272,12 @@ pub(crate) fn routes(store: &Store) -> [RouteSpec; 2] {
 
 pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
     Ok([
-        ToolSpec::builder("suggest_album","Suggest an album","Suggest one global Photos album ID for your review in Photos for two minutes. This does not open, share or download anything.")
+        ToolSpec::builder("suggest_album","Suggest an album","Suggest one global Photos album ID for your review in Photos for two minutes. This does not open, share or download anything.").title_in("de", "Album vorschlagen")
         .input_schema(json!(PhotosSuggestAlbum::schema()))
         .output_schema(json!(PhotosAlbumPending::schema()))
         .annotations(ToolAnnotations::new(false,false,true,false))
         .output_trust(OutputTrust::UserControlled).rest_counterpart("PUT",PATH).build()?,
-        ToolSpec::builder("get_album_suggestion","Check album suggestion","Read your pending album ID and expiry. This does not open or download the album.")
+        ToolSpec::builder("get_album_suggestion","Check album suggestion","Read your pending album ID and expiry. This does not open or download the album.").title_in("de", "Albumvorschlag prüfen")
         .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
         .output_schema(json!(PhotosAlbumSuggestion::schema()))
         .annotations(ToolAnnotations::new(true,false,true,false))

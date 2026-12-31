@@ -7,8 +7,10 @@ pub(super) struct Texts {
     pub(super) access: fn(ToolAccess) -> &'static str,
     pub(super) outside: &'static str,
     pub(super) always: &'static str,
-    /// `when` is the module's own English clause.
+    /// `when` is the module's English clause, for a module without one in this language.
     pub(super) sometimes: fn(when: &str) -> String,
+    /// `when` is the module's clause in the language of these texts.
+    pub(super) sometimes_translated: fn(when: &str) -> String,
     pub(super) core_tools: &'static str,
     pub(super) area_tools: fn(name: &str) -> String,
     pub(super) changes: &'static str,
@@ -39,6 +41,7 @@ const EN: Texts = Texts {
     outside: ", and send data outside your household",
     always: ". Stube always asks for confirmation.",
     sometimes: |when| format!(". Stube always asks {when}."),
+    sometimes_translated: |when| format!(". Stube always asks {when}."),
     core_tools: "Account and household tools",
     area_tools: |name| format!("{name} tools"),
     changes: "Changes",
@@ -76,6 +79,7 @@ const DE: Texts = Texts {
     outside: "; außerdem darf es Daten aus deinem Haushalt hinaus senden",
     always: ". Stube fragt immer nach.",
     sometimes: |when| format!(". Stube fragt in bestimmten Fällen immer nach: {when}."),
+    sometimes_translated: |when| format!(". Stube fragt immer nach, {when}."),
     core_tools: "Werkzeuge für Konto und Haushalt",
     area_tools: |name| format!("Werkzeuge: {name}"),
     changes: "Änderungen",

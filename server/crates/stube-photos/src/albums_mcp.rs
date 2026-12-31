@@ -32,6 +32,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
          is 1 to 200 characters; the description is at most 2000. A repeated call creates another \
          album.",
     )
+    .title_in("de", "Album anlegen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -53,7 +54,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
         "Get album",
         "Reads an album of the caller's own or shared with them. An album that is unknown or \
          neither is `not-found`, whatever the reason. The cover is a photo the caller may see.",
-    )
+    ).title_in("de", "Album lesen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -77,6 +78,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 7], IncompleteTool> {
          it is one of those, otherwise the newest of them. Pass `next_cursor` as `cursor` for \
          the next page.",
     )
+    .title_in("de", "Alben auflisten")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -116,7 +118,7 @@ fn update_tool() -> Result<ToolSpec, IncompleteTool> {
          newest photo again); one left out is kept. Values that all equal the stored ones \
          change nothing. Changing `sort` ends the paging cursors of the album's photos. An \
          album that is unknown or not the caller's is `not-found`.",
-    )
+    ).title_in("de", "Album bearbeiten")
     // Only the shape is in the schema. The host checks a schema before the tool runs, so a
     // value keyword (`enum`, `minLength`, `maxLength`, `minimum`) would refuse a value before
     // the caller is authorized or the revision is compared; the service judges values, in the
@@ -157,7 +159,7 @@ fn list_assets_tool() -> Result<ToolSpec, IncompleteTool> {
          videos all pages hold and their first and last date. An item somebody else added since \
          the caller's last look has `new`; `totals.new` counts them and `totals.new_since` may \
          be passed back as `new_since` to count from the same look again.",
-    )
+    ).title_in("de", "Fotos eines Albums auflisten")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -187,7 +189,7 @@ fn add_tool() -> Result<ToolSpec, IncompleteTool> {
          their library) or `already-present`. 1 to 500 global asset ids; repeats count once. An \
          album that is unknown or not the caller's is `not-found`. Adding changes nothing about \
          who can see a photo, and adding a photo twice is the same as adding it once.",
-    )
+    ).title_in("de", "Fotos zu einem Album hinzufügen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -224,7 +226,7 @@ fn remove_tool() -> Result<ToolSpec, IncompleteTool> {
          clip from the album. Only the album's membership changes: the photos stay in the \
          library, and nobody gains or loses access to one. An album that is unknown or not the \
          caller's is `not-found`. Adding the photos again undoes it.",
-    )
+    ).title_in("de", "Fotos aus einem Album entfernen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {

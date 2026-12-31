@@ -316,6 +316,7 @@ struct ItemView {
     label: String,
     detail: String,
     destructive: bool,
+    translated: bool,
 }
 
 struct ChoiceView {
@@ -420,6 +421,7 @@ fn consent_blocks(
                             label: item.label,
                             detail: item.detail,
                             destructive: item.destructive,
+                            translated: item.translated,
                         })
                         .collect(),
                     choices: section
