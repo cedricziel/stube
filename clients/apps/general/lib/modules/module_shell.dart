@@ -2188,7 +2188,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           ),
           TextButton(
             onPressed: messenger.hideCurrentMaterialBanner,
-            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+            child: Text(says.transfers.close),
           ),
         ],
       ),
