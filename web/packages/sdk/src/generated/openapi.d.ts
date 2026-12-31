@@ -16834,7 +16834,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `not-found`: the caller sees no such face, or faces are not recognised */
+            /** @description `not-found`: the caller sees no such face, faces are not recognised, or the photo changed and its faces are not found again yet */
             404: {
                 headers: {
                     [name: string]: unknown;
