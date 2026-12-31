@@ -154,6 +154,107 @@ async fn action(
     Ok(())
 }
 
+async fn lock_bob_membership(fixture: &Fixture, conn: &mut sqlx::PgConnection) -> i32 {
+    let bob = fixture.house.bob.account_id().unwrap();
+    let locked = sqlx::query(
+        "SELECT 1 FROM core.memberships
+         WHERE household_id = $1 AND account_id = $2
+         FOR UPDATE",
+    )
+    .bind(fixture.house.home)
+    .bind(bob)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    assert_eq!(locked.rows_affected(), 1);
+    backend_pid(conn).await
+}
+
+fn spawn_action(fixture: &Fixture, row: &GlobalId) -> tokio::task::JoinHandle<Result<(), Problem>> {
+    let fixture = fixture.clone();
+    let row = row.clone();
+    tokio::spawn(async move {
+        let mut tx = fixture.house.tx().await;
+        let locked = locked_in(&fixture, &mut tx, &fixture.house.bob, 1, PANTRY, &row).await;
+        if locked.is_ok() {
+            tx.commit().await.unwrap();
+        } else {
+            tx.rollback().await.unwrap();
+        }
+        locked
+    })
+}
+
+#[tokio::test]
+async fn membership_removal_and_rejoin_without_regrant_denies_action() {
+    let fixture = ready().await;
+    marker_table(&fixture).await;
+    let row = fixture.source.row.clone();
+    let mut blocker = fixture.house.db.db().instance_tx().await.unwrap();
+    let pid = lock_bob_membership(&fixture, blocker.conn()).await;
+    let pending = spawn_action(&fixture, &row);
+    wait_until_blocked(blocker.conn(), pid, 1).await;
+
+    let bob = fixture.house.bob.account_id().unwrap();
+    let delete =
+        sqlx::query("DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2")
+            .bind(fixture.house.home)
+            .bind(bob);
+    assert_eq!(
+        delete
+            .execute(blocker.conn())
+            .await
+            .unwrap()
+            .rows_affected(),
+        1
+    );
+    let insert = sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at)
+         VALUES ($1, $2, 'member', now())",
+    )
+    .bind(fixture.house.home)
+    .bind(bob);
+    insert.execute(blocker.conn()).await.unwrap();
+    blocker.commit().await.unwrap();
+
+    assert_hidden(released(pending).await);
+    assert_eq!(markers(&fixture).await, Vec::<String>::new());
+    assert_hidden(
+        fixture
+            .store
+            .check_comparison(&fixture.house.bob, &fixture.source)
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn revoked_reader_while_blocked_on_membership_denies_action() {
+    let fixture = ready().await;
+    marker_table(&fixture).await;
+    let row = fixture.source.row.clone();
+    let mut blocker = fixture.house.db.db().instance_tx().await.unwrap();
+    let pid = lock_bob_membership(&fixture, blocker.conn()).await;
+    let pending = spawn_action(&fixture, &row);
+    wait_until_blocked(blocker.conn(), pid, 1).await;
+
+    let revoked = sqlx::query(
+        "DELETE FROM core.authz_tuples
+         WHERE household_id = $1 AND object_type = 'tables/collection' AND object_id = $2
+           AND relation = 'reader' AND subject_type = 'core/account' AND subject_id = $3",
+    )
+    .bind(fixture.house.home)
+    .bind(fixture.table)
+    .bind(fixture.house.bob.account_id().unwrap())
+    .execute(blocker.conn())
+    .await
+    .unwrap();
+    assert_eq!(revoked.rows_affected(), 1);
+    blocker.commit().await.unwrap();
+
+    assert_hidden(released(pending).await);
+    assert_eq!(markers(&fixture).await, Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn source_grant_serializes_with_action_commit() {
     let fixture = ready().await;
@@ -209,20 +310,7 @@ async fn source_grant_serializes_with_action_commit() {
     let pid = backend_pid(guard.conn()).await;
     let remove = remove_reader(&fixture, revision);
     wait_until_blocked(guard.conn(), pid, 1).await;
-    let action = {
-        let fixture = fixture.clone();
-        let row = row.clone();
-        tokio::spawn(async move {
-            let mut tx = fixture.house.tx().await;
-            let locked = locked_in(&fixture, &mut tx, &fixture.house.bob, 1, PANTRY, &row).await;
-            if locked.is_ok() {
-                tx.commit().await.unwrap();
-            } else {
-                tx.rollback().await.unwrap();
-            }
-            locked
-        })
-    };
+    let action = spawn_action(&fixture, &row);
     wait_until_blocked(guard.conn(), pid, 2).await;
     guard.commit().await.unwrap();
     assert_eq!(released(remove).await.unwrap().revision, 10);
