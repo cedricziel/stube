@@ -1,0 +1,17 @@
+package stube:core@1.63.0;
+
+// What a component tells the host about itself (wasm-modules design D2). The host asks once
+// at startup, without a member: every function of `records` answers with a problem then.
+interface guest {
+  use mcp-types.{tool-spec};
+  tools: func() -> list<tool-spec>;
+}
+
+// The world a module built outside Stube targets. It is the whole of what such a module can
+// reach; the host refuses a component that imports anything else. A function here never
+// changes its type within a major version, because components are not rebuilt.
+world wasm-module {
+  import records;
+  export guest;
+  export mcp-handler;
+}

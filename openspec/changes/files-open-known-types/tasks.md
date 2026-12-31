@@ -18,7 +18,7 @@ A member opens an iPhone photo, a CSV or a settings file in the browser and in H
 
 A member reads a letter or a spreadsheet inside Hub. PDFs open in Files already (1.4), so this group is for office files and other types Files does not show.
 
-- [ ] 2.1 Add the optional `objects.preview` to the web contract (1.6.0), the bridge and the host page, with one request at a time; prove with `clients/packages/stube_module/test/module_bridge_preview_test.dart` `preview_passes_only_a_global_id`, `preview_is_absent_without_a_viewer` and the contract's conformance and version tests.
+- [ ] 2.1 Add the optional `objects.preview` to the web contract (the next free minor, 1.7.0 today), the bridge and the host page, with one request at a time; prove with `clients/packages/stube_module/test/module_bridge_preview_test.dart` `preview_passes_only_a_global_id`, `preview_is_absent_without_a_viewer` and the contract's conformance and version tests.
 - [ ] 2.2 Read the file into a private directory, refuse types outside the host's list and delete the copy in every case, sharing the code of `ObjectSaver`; prove with `object_previewer_test.dart` beside it: `closing_the_viewer_deletes_the_copy`, `revoked_access_opens_no_viewer`, `an_html_file_is_refused_unread`, `signing_out_closes_the_viewer` and `a_leftover_copy_is_deleted_at_start`.
 - [ ] 2.3 Show the system viewer without editing in the iOS runner; prove with a runner test `preview_reports_when_it_closes`.
 - [ ] 2.4 Show **Open** in the viewer where the host offers it; prove with `web/test/known-types.test.ts` `open_hands_the_file_to_the_host` and `an_unsupported_file_offers_the_download`.

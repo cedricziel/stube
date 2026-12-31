@@ -262,12 +262,13 @@ If you added Calendar, Contacts or Tasks of this household to the device by hand
 remove those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Contacts** in Hub or on the web in Safari. Choose
-   **Connect a phone** and then **Set up this device**. Hub continues in your default
+   **More actions**, then **Connect a phone** and **Set up this device**. Hub continues in your default
    browser, which must be Safari.
-2. Check the device name and the apps. Every app that is on is selected. The server may
+2. Check the device name and the apps, then choose **Continue**. Every app that is on is selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
    connection as soon as the device uses the new one. A connection that also opens an app
-   you did not choose stays. You can disconnect it in **Connected phones**.
+   you did not choose stays. You can disconnect it in **Connected phones**. For a name that is
+   already connected, the button says **Replace and continue**.
 3. The next page names the server, the account and the device. Check that the account is
    yours. With someone else's link, what you add to these apps on the device goes to
    them. Choose **Download setup file**. The link works once and for 10 minutes. It also
@@ -286,7 +287,7 @@ knows. Check that the server address in it is yours. Photos and Files are not pa
 the setup: they have their own Stube apps.
 
 To set up a phone or tablet from a computer, open **Contacts** on the web there, choose
-**Connect a phone** and then **Set up another device**. Name the device and choose
+**More actions**, then **Connect a phone** and **Set up another device**. Name the device and choose
 **Show code**. Scan the code with the device's camera, open it in Safari and go on with
 step 3. The code works once and for 10 minutes. Do not show it to anyone else, because it
 connects a device to your account.
@@ -296,7 +297,7 @@ connects a device to your account.
 No one has tried this on a real device yet. Android needs an extra app: install **DAVx5**
 first.
 
-1. On the phone, open **Contacts** in Hub or on the web. Choose **Connect a phone** and then
+1. On the phone, open **Contacts** in Hub or on the web. Choose **More actions**, then **Connect a phone** and
    **Set up this device**, or scan the code from **Set up another device**.
 2. Check that the account on the next page is yours, and choose **Continue with DAVx5**.
 3. Choose **Open DAVx5**. The server, username and password are filled in. Finish adding
@@ -321,7 +322,7 @@ downloaded stays until the profile is removed.
 ### Connect by hand
 
 1. Each member opens **Contacts** on the web or in Hub and chooses
-   **Connect a phone**. The page shows the server address, which ends in
+   **More actions**, then **Connect a phone**. The page shows the server address, which ends in
    `/dav/contacts/`, and the username.
 2. Choose **Create app password** and name the phone. The password opens
    Contacts only and is shown once. The server may ask for a new sign-in first.

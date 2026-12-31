@@ -1,5 +1,5 @@
 /**
- * The web module contract (design D3), version 1.5.0: what a module bundle exports and what
+ * The web module contract (design D3), version 1.6.0: what a module bundle exports and what
  * every host (web shell, share page, mobile webview) hands it.
  */
 
@@ -138,9 +138,24 @@ export interface ObjectAccess {
   save?(idOrRef: string | ObjectRef): Promise<SaveResult>;
   /** From 1.4.0, true when save also accepts a Files folder ID for a ZIP archive. */
   readonly folderArchives?: boolean;
+  /**
+   * From 1.6.0, present only where the host can save text a page made. The page passes a name, a
+   * `text/csv` type and a callback that makes the text after the tap; the host checks the tap,
+   * awaits the callback and saves the UTF-8 bytes itself. At most 1 MiB of UTF-8. Separate from
+   * `save`, which stays ID-only.
+   */
+  saveText?(request: SaveTextRequest): Promise<SaveResult>;
 }
 
-/** What `ObjectAccess.save` resolves. */
+/** What `ObjectAccess.saveText` takes. */
+export interface SaveTextRequest {
+  readonly name: string;
+  readonly type: "text/csv";
+  /** Makes the text; called by the host after it checked the recent tap. */
+  text(): Promise<string>;
+}
+
+/** What `ObjectAccess.save` and `ObjectAccess.saveText` resolve. */
 export interface SaveResult {
   readonly saved: boolean;
 }

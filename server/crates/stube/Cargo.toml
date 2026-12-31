@@ -41,6 +41,7 @@ stube-blobs.workspace = true
 stube-calendar = { workspace = true, optional = true }
 stube-contacts = { workspace = true, optional = true }
 stube-db.workspace = true
+stube-egress.workspace = true
 stube-ops.workspace = true
 stube-files = { workspace = true, optional = true }
 stube-gateway.workspace = true
@@ -94,6 +95,7 @@ stube-contacts.workspace = true
 base64.workspace = true
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 jsonschema = { workspace = true, default-features = false }
+log.workspace = true
 blake3 = { workspace = true }
 sha2.workspace = true
 stube-blobs = { workspace = true, features = ["testing"] }

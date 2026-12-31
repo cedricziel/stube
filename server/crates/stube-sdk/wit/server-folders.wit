@@ -1,7 +1,7 @@
+package stube:core@1.63.0;
+
 // The folders the server keeps its own data in, which no module may offer to people. A
 // guest passes the folder it opened, never a path; the answer names no folder.
-package stube:core@1.62.0;
-
 interface server-folders {          // host import
   use wasi:filesystem/types@0.2.0.{descriptor};
   // Whether the folder is one of the server's, contains one or lies in one; true when that

@@ -1,9 +1,9 @@
+package stube:core@1.63.0;
+
 // Blob storage (blob-storage design D1): content-addressed, household-scoped bytes
 // that modules reference from their own objects. The calling module, the transaction
 // and the principal are implicit in the host call context, so a WASM module cannot
 // act for another module or household.
-package stube:core@1.62.0;
-
 interface blobs-types {
   use wasi:io/streams@0.2.0.{input-stream};
   use authz-types.{timestamp};
@@ -45,6 +45,7 @@ interface blobs-types {
 }
 
 interface blobs {                    // host import; needs the `blobs` capability
+  use wasi:io/streams@0.2.0.{input-stream};
   use blobs-types.{blob-error, blob-hash, blob-meta, blob-read, byte-range, grant, put-receipt,
     storage-space};
 

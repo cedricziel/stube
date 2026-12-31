@@ -305,6 +305,12 @@ curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=
   "http://127.0.0.1:$port/oauth/token" | grep -q '"authorization_pending"'
 curl -s -d 'client_id=stube-tv&scope=photos:write' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
 curl -s -d 'client_id=stube-app&scope=photos:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
+# The Watch gets its code from Hub: it cannot start a request, a made-up code opens nothing,
+# and asking for a code needs Hub's token.
+curl -s -d 'client_id=stube-watch&scope=tasks:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
+curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=stube-watch \
+  -d device_code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "http://127.0.0.1:$port/oauth/token" | grep -q '"invalid_grant"'
+curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/api/v1/me/watch-sign-ins" | grep -q '^401$'
 # App-link association files are absent without [identity.app_links].
 for file in assetlinks.json apple-app-site-association; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/$file" | grep -q '^404$'
@@ -681,9 +687,9 @@ With a synthetic track, check artwork and a missing cover, pause and resume with
 
 On Music, check searching by part of a title keeps typing local until submission, Clear returns to title order, paging and retry keep the search, an unmatched title shows the empty state, and the remote reaches the search field, Search and Clear.
 
-Play an album whose third track is not audio. Each track must follow the one before, the broken one must offer Next track, and focus must then be on Play/Pause. Check Previous before and after three seconds, Replay after the last track, an album with two discs and one without a cover. Open an artist with own albums and appearances, play one of each and return with Back.
+Play an album whose third track is not audio. Each track must follow the one before, the broken one must offer Next track, and focus must then be on Play/Pause. Check Previous before and after three seconds, Replay after the last track, an album with two discs and one without a cover. Open an artist with own albums and appearances, play one of each and return with Back. Show lyrics on a track with timed ones, skip, let a track with plain ones and one without any follow, and scroll the plain ones. Leave Now Playing and wait on Photos for a track change, then return through the track name on Music. Play a video, which must pause the music, and go to the Home screen, which must end it.
 
-In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
+In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. Shuffle an album with more than one page while music plays: the slides must start by themselves, pass the end and never meet the screen saver. With a single album, Down from the switch must reach it, in Photos and in Music. Under All photos, open an older month and repeat this there. Check that an archived photo is missing. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
 
 On Account, check the server address, both libraries and the app version. Sign out must ask first with focus on Cancel. Back keeps the TV signed in. A confirmed sign-out returns to the sign-in screen and stays signed out after a relaunch.
 

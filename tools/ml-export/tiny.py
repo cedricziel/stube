@@ -186,7 +186,7 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def model_entry(output, key, task, files, index_name=None):
+def model_entry(output, key, task, files):
     fields = [
         "[[model]]",
         f'key = "{key}@1"',
@@ -204,8 +204,6 @@ def model_entry(output, key, task, files, index_name=None):
         'source = "generated in-repo (photo-intelligence D17)"',
     ]
     fields = [field for field in fields if field]
-    if index_name:
-        fields.append(f'index_name = "{index_name}"')
     fields.append("files = [")
     for name in files:
         path = output / f"{key}@1" / name
@@ -281,7 +279,6 @@ def generate(output):
             "test-tiny-face",
             "face",
             ["detector.onnx", "recognizer.onnx"],
-            "ml_faces_hnsw_test_tiny",
         ),
     ]
     (output / "test-models.lock").write_text("\n\n".join(entries) + "\n")

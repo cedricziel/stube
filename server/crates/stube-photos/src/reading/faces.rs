@@ -125,7 +125,8 @@ async fn known_in(
     Ok((known.collect(), count, same_picture))
 }
 
-/// Writes a face as `id`. One that is there already keeps its person.
+/// Writes a face as `id`. One that is there already keeps its person. Either is compared with
+/// the others again.
 async fn write(
     tx: &mut HouseholdTx,
     model: &str,
@@ -141,7 +142,8 @@ async fn write(
          ON CONFLICT (household_id, id) DO UPDATE SET \
            asset_revision = excluded.asset_revision, model_key = excluded.model_key, \
            box = excluded.box, landmarks = excluded.landmarks, score = excluded.score, \
-           quality = excluded.quality, embedding = excluded.embedding, updated_at = now()",
+           quality = excluded.quality, embedding = excluded.embedding, settled = false, \
+           updated_at = now()",
     )
     .bind(tx.household())
     .bind(id)

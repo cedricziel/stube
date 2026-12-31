@@ -3848,6 +3848,26 @@
         ],
         "type": "object"
       },
+      "CreatedWatchSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_in",
+          "server"
+        ],
+        "type": "object"
+      },
       "CurrentSave": {
         "properties": {
           "saved_at": {
@@ -5010,6 +5030,10 @@
           "audience": {
             "$ref": "#/components/schemas/FilesSpaceAudience",
             "description": "Who a shared space is for; left out for a home."
+          },
+          "can_edit": {
+            "description": "Whether the caller may change what the space holds. A folder inside it can still be\nshared with them for editing when this is `false`. Older servers leave it out.",
+            "type": "boolean"
           },
           "id": {
             "description": "The space id.",
@@ -15322,7 +15346,7 @@
           {
             "oidc": [
               "files:write",
-              "core:write"
+              "core:upload"
             ]
           }
         ],
@@ -15868,7 +15892,7 @@
           {
             "oidc": [
               "files:write",
-              "core:write"
+              "core:upload"
             ]
           }
         ],
@@ -30892,7 +30916,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks the `core:write` scope; only the caller's own references and live claims count, so another account's blobs read as absent"
+            "description": "`forbidden`: the token lacks the `core:upload` scope; only the caller's own references and live claims count, so another account's blobs read as absent"
           },
           "422": {
             "content": {
@@ -30918,8 +30942,7 @@
         "security": [
           {
             "oidc": [
-              "core:write",
-              "core:write"
+              "core:upload"
             ]
           }
         ],
@@ -35386,6 +35409,73 @@
         ]
       }
     },
+    "/api/v1/me/watch-sign-ins": {
+      "post": {
+        "operationId": "createWatchSignIn",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedWatchSignIn"
+                }
+              }
+            },
+            "description": "The code, sent only this once"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
     "/api/v1/notifications": {
       "get": {
         "operationId": "listNotifications",
@@ -38180,7 +38270,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks `core:write` or the principal has no account"
+            "description": "`forbidden`: the token lacks `core:upload` or the principal has no account"
           },
           "404": {
             "content": {
@@ -38287,7 +38377,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks `core:write`"
+            "description": "`forbidden`: the token lacks `core:upload`"
           },
           "404": {
             "content": {
@@ -38611,7 +38701,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks `core:write`"
+            "description": "`forbidden`: the token lacks `core:upload`"
           },
           "404": {
             "content": {

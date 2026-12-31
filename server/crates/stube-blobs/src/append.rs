@@ -25,7 +25,7 @@ use stube_sdk::openapi::openapi::schema::{KnownFormat, ObjectBuilder, Schema, Sc
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::{
     AccountId, BlobError, CoreProblem, HouseholdId, Problem, RouteMeta, RouteSpec, ScopeLevel,
-    TxScope,
+    TxScope, UPLOAD_SCOPE,
 };
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -169,7 +169,7 @@ fn append_problems(operation: OperationBuilder) -> OperationBuilder {
         )
         .response(
             "403",
-            problem_response("`forbidden`: the token lacks `core:write`"),
+            problem_response("`forbidden`: the token lacks `core:upload`"),
         )
         .response(
             "404",
@@ -287,7 +287,7 @@ pub(crate) async fn append(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
-    if !principal.scopes().has("core:write") {
+    if !principal.scopes().has(UPLOAD_SCOPE) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     if !is_partial_upload(&headers) {

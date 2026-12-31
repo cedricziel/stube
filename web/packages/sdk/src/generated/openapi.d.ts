@@ -3126,6 +3126,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/watch-sign-ins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["createWatchSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/notifications": {
         parameters: {
             query?: never;
@@ -4984,6 +5000,11 @@ export interface components {
             client_secret: string;
             id: string;
         };
+        CreatedWatchSignIn: {
+            code: string;
+            expires_in: number;
+            server: string;
+        };
         /** @description The body of `POST /exports`. */
         CreateExport: {
             /** @description `household` or `account`. */
@@ -5399,6 +5420,11 @@ export interface components {
         FilesSpace: {
             /** @description Who a shared space is for; left out for a home. */
             audience?: components["schemas"]["FilesSpaceAudience"];
+            /**
+             * @description Whether the caller may change what the space holds. A folder inside it can still be
+             *     shared with them for editing when this is `false`. Older servers leave it out.
+             */
+            can_edit?: boolean;
             /**
              * Format: uuid
              * @description The space id.
@@ -21369,7 +21395,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks the `core:write` scope; only the caller's own references and live claims count, so another account's blobs read as absent */
+            /** @description `forbidden`: the token lacks the `core:upload` scope; only the caller's own references and live claims count, so another account's blobs read as absent */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24577,6 +24603,62 @@ export interface operations {
             };
         };
     };
+    createWatchSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, sent only this once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedWatchSignIn"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listNotifications: {
         parameters: {
             query?: {
@@ -26463,7 +26545,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks `core:write` or the principal has no account */
+            /** @description `forbidden`: the token lacks `core:upload` or the principal has no account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26600,7 +26682,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks `core:write` */
+            /** @description `forbidden`: the token lacks `core:upload` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26787,7 +26869,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks `core:write` */
+            /** @description `forbidden`: the token lacks `core:upload` */
             403: {
                 headers: {
                     [name: string]: unknown;

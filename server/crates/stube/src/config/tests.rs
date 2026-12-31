@@ -536,6 +536,26 @@ fn trusted_proxies_are_a_json_array_in_the_environment() {
 }
 
 #[test]
+fn outbound_and_identity_deny_accept_empty_or_array_in_environment() {
+    for value in ["", "[]"] {
+        let mut sections = ConfigSections::default();
+        register_sections(&mut sections);
+        let fx = fixture()
+            .env("STUBE_HTTP_OUTBOUND__DENY", value)
+            .env("STUBE_IDENTITY__EGRESS_DENY", value);
+        let config = sections.load(&fx.sources()).unwrap();
+        let outbound: stube_egress::HttpOutboundConfig = config
+            .section(stube_egress::HttpOutboundConfig::SECTION)
+            .unwrap();
+        let identity: stube_identity::IdentityConfig = config
+            .section(stube_identity::IdentityConfig::SECTION)
+            .unwrap();
+        assert!(outbound.deny.is_empty(), "{value:?}");
+        assert!(identity.egress_deny.is_empty(), "{value:?}");
+    }
+}
+
+#[test]
 fn server_rate_limit_section_is_read() {
     let fx = fixture().file("[server.rate_limit.ip]\nper_minute = 30\nburst = 5\n");
     let mut sections = ConfigSections::default();

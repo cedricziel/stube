@@ -68,7 +68,10 @@ services:
       STUBE_SERVER__TRUSTED_PROXIES: ${STUBE_SERVER__TRUSTED_PROXIES:-[]}
       STUBE_DATABASE__URL_FILE: /keys/db/app.url
       STUBE_MCP__ENABLED: ${STUBE_MCP__ENABLED:-false}
+      # No default here: it would replace the list in a mounted stube.toml.
+      STUBE_IDENTITY__EGRESS_DENY:
       # Passed only when .env sets them: a server from before them refuses to start with them.
+      STUBE_HTTP_OUTBOUND__DENY:
       STUBE_MODULES__PHOTOS__ML_URL:
       STUBE_MODULES__PHOTOS__ML_TOKEN_FILE:
     volumes:

@@ -16,6 +16,7 @@ mod recovery_links;
 mod service_accounts;
 mod sign_out;
 mod tokens;
+mod watch_sign_in;
 
 use std::sync::{Arc, OnceLock};
 
@@ -47,6 +48,7 @@ use crate::federation::flow::Federation;
 use crate::household::HouseholdStore;
 use crate::invitations::Invitations;
 use crate::join_rules::JoinRules;
+use crate::oauth::token::device::DeviceGrants;
 use crate::service_accounts::ServiceAccounts;
 use crate::tokens::app_passwords::AppPasswords;
 use crate::tokens::pat::PersonalAccessTokens;
@@ -73,6 +75,7 @@ pub struct ApiServices {
     household_creation: HouseholdCreation,
     federation: Option<Federation>,
     device_setups: DeviceSetups,
+    devices: Option<DeviceGrants>,
 }
 
 impl std::fmt::Debug for ApiServices {
@@ -121,6 +124,7 @@ impl ApiServices {
             household_creation: HouseholdCreation::default(),
             federation: None,
             device_setups: DeviceSetups::new(db.clone(), public_url.clone(), clock.clone()),
+            devices: None,
             public_url: public_url.clone(),
             db,
             clock,
@@ -145,6 +149,14 @@ impl ApiServices {
     #[must_use]
     pub fn with_device_setups(mut self, setups: DeviceSetups) -> Self {
         self.device_setups = setups;
+        self
+    }
+
+    /// The services letting Hub sign the Watch in through `devices`; without them that
+    /// route answers `not-ready`.
+    #[must_use]
+    pub fn with_devices(mut self, devices: DeviceGrants) -> Self {
+        self.devices = Some(devices);
         self
     }
 
@@ -301,6 +313,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(tokens::routes())
         .chain(device_setup::routes())
         .chain(sign_out::routes())
+        .chain(watch_sign_in::routes())
         .map(|route| spec(handle, route))
         .chain(admin)
         .collect()
@@ -348,11 +361,12 @@ const SEALED: [(&str, &str); 6] = [
     ("POST", "/household/service-accounts/{id}/secret"),
 ];
 
-/// Routes whose secret is not even kept sealed: a retry runs again, and its result replaces
-/// the first one's.
-const UNSTORED: [(&str, &str); 2] = [
+/// Routes whose secret is not even kept sealed: a retry runs again. Its result replaces the
+/// first one's, except that an unused Watch code expires by itself.
+const UNSTORED: [(&str, &str); 3] = [
     ("POST", "/accounts/{id}/recovery-link"),
     ("POST", "/me/device-setups"),
+    ("POST", "/me/watch-sign-ins"),
 ];
 
 /// Requests an `instance:admin` token may make although it carries no

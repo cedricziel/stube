@@ -79,6 +79,24 @@ private let pages = [
     {"items":[{"id":"match2","title":"Blue 50% North Live","file":"f","file_name":"b2.mp3","mime":"audio/mpeg",
     "size":1,"artists":[]}],"next_cursor":null}
     """#,
+    "https://home.invalid/api/photos/v1/timeline/buckets": #"""
+    {"buckets":[{"key":"2026-12","count":2,"etag":"a"},{"key":"2025-01","count":1,"etag":"b"}]}
+    """#,
+    "https://home.invalid/api/photos/v1/timeline/buckets/2026-12": #"""
+    {"items":[{"id":"p","kind":"photo","taken_local":"2026-12-24T18:00:00","favourite":false,"archived":false,
+    "thumb_v":"1","has_motion":false},{"id":"v","kind":"video","taken_local":"2026-12-24T17:00:00",
+    "favourite":false,"archived":false,"thumb_v":"1","has_motion":false}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks/stube:music:track:\(uuid)/lyrics": #"""
+    {"lang":"en","unsynced":"plain","synced":[{"start_ms":4000,"text":"Second"},{"start_ms":1500,"text":" First "},
+    {"start_ms":6000,"text":""}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks/stube:music:track:01903111-1111-7111-8111-111111111112/lyrics": #"""
+    {"unsynced":"One\r\ntwo\n\n\n three \n","synced":[]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks/stube:music:track:01903111-1111-7111-8111-111111111113/lyrics": #"""
+    {"unsynced":"  \n ","synced":[{"start_ms":0,"text":" "}]}
+    """#,
     "https://home.invalid/api/music/v1/artists": #"""
     {"items":[{"id":"stube:music:artist:\#(uuid)","name":" Ada ","album_count":2,"track_count":9},
     {"id":"guest","name":"Low Lanterns","album_count":0,"track_count":1}]}
@@ -443,6 +461,54 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     }
 }
 
+@Test func monthsOpenTheirPhotos() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let months = try await api.page(.months)
+    #expect(months.items.map(\.id) == ["2026-12", "2025-01"] && months.nextCursor == nil)
+    #expect(months.items.map(\.count) == [2, 1])
+    let english = Locale(identifier: "en_GB")
+    #expect(Entry.monthName("2026-12", locale: english) == "December 2026")
+    #expect(Entry.monthName("2025-01", locale: english) == "January 2025")
+    #expect(Entry.monthName("undated", locale: english) == "undated")
+
+    let month = try await api.page(.month("2026-12"))
+    #expect(month.items.map(\.kind) == ["photo", "video"] && month.nextCursor == nil)
+    await #expect(throws: MediaError.denied) { try await api.page(.month("2025-01")) }
+}
+
+private func lyrics(_ id: String) async throws -> Lyrics? {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    return try await api.lyrics(id)
+}
+
+@Test func timedLyricsFollowPlayback() async throws {
+    let timed = try #require(try await lyrics("stube:music:track:\(uuid)"))
+    #expect(timed.timed && timed.lines.map(\.text) == ["First", "Second", ""])
+    #expect(timed.current(at: 0) == nil)
+    #expect(timed.current(at: 1.5) == 0 && timed.current(at: 3.9) == 0)
+    #expect(timed.current(at: 4) == 1 && timed.current(at: 60) == 2)
+    await #expect(throws: MediaError.invalid) { try await lyrics("stube:music:album:\(uuid)") }
+    await #expect(throws: MediaError.denied) {
+        try await lyrics("stube:music:track:01903111-1111-7111-8111-111111111119")
+    }
+}
+
+@Test func plainLyricsSplitIntoVerses() async throws {
+    let plain = try #require(try await lyrics(albumTracks[1].id))
+    #expect(!plain.timed && plain.lines.map(\.text) == ["One\ntwo", "three"])
+    #expect(plain.current(at: 5) == nil)
+}
+
+@Test func trackWithoutLyricsHasNone() async throws {
+    #expect(try await lyrics(albumTracks[2].id) == nil)
+}
+
 @Test func artistListsAlbumsAndAppearances() async throws {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Fixture.self]
@@ -516,4 +582,33 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     #expect(stream.track == nil && !stream.hasNext && !stream.hasPrevious)
     stream.next()
     #expect(!stream.isPlaying)
+}
+
+@MainActor @Test func musicOutlivesNowPlaying() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    let connection = makeConnection(api)
+    connection.play(TrackQueue(tracks: albumTracks))
+    let first = try #require(connection.music)
+    try #require(await wait { first.elapsed > 0.05 })
+
+    let video = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
+    video.play()
+    #expect(await wait { !first.isPlaying })
+    video.stop()
+    #expect(connection.music === first && first.player.currentItem != nil)
+    first.togglePlayback()
+    #expect(first.isPlaying && connection.playing === first)
+
+    connection.play(TrackQueue(tracks: albumTracks, start: 2))
+    let second = try #require(connection.music)
+    #expect(first.player.currentItem == nil && !first.isPlaying)
+    #expect(second.track?.title == "Track 3" && second.isPlaying)
+
+    // A paused album is no longer the one playing, but leaves with the session too.
+    let other = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
+    other.play()
+    connection.suspend()
+    #expect(connection.music == nil && second.player.currentItem == nil && other.player.currentItem == nil)
 }

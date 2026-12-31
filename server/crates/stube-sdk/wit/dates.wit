@@ -1,9 +1,9 @@
+package stube:core@1.63.0;
+
 // Dates (change calendar-birthdays): a module reads the days on which another module's
 // objects fall, through the core. The calling module and the transaction scope are implicit
 // in the host call context, so a WASM module cannot ask on behalf of anyone else. The
 // module that offers the dates checks access.
-package stube:core@1.62.0;
-
 interface dates-types {
   // `object` is a global ID of the offering module, `etag` its current revision. Dates are
   // `YYYY-MM-DD`; `since` is the day it goes back to, when its year is known.

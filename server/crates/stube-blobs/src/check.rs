@@ -21,7 +21,9 @@ use stube_sdk::openapi::openapi::schema::{ArrayBuilder, Object, ObjectBuilder, S
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
 use stube_sdk::openapi::{PartialSchema as _, ToSchema};
 use stube_sdk::problem::FieldError;
-use stube_sdk::{BlobError, BlobHash, Problem, RouteMeta, RouteSpec, TxScope};
+use stube_sdk::{
+    BlobError, BlobHash, Problem, RouteMeta, RouteSpec, ScopeLevel, TxScope, UPLOAD_SCOPE,
+};
 use time::OffsetDateTime;
 
 use crate::api::BlobsApiHandle;
@@ -81,7 +83,7 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
         .response(
             "403",
             problem_response(
-                "`forbidden`: the token lacks the `core:write` scope; only the caller's \
+                "`forbidden`: the token lacks the `core:upload` scope; only the caller's \
                  own references and live claims count, so another account's blobs read as absent",
             ),
         )
@@ -95,7 +97,11 @@ pub fn routes(handle: &BlobsApiHandle) -> Vec<RouteSpec> {
             operation,
         )
         .with_components(components())
-        .with_meta(RouteMeta::rest(&Method::POST).with_extra_scope("core:write")),
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_scope(ScopeLevel::ExtraOnly)
+                .with_extra_scope(UPLOAD_SCOPE),
+        ),
     ]
 }
 

@@ -11,16 +11,17 @@ struct StubeTV: App {
                 if let api = connection.api {
                     TabView {
                         if connection.scopes.contains("photos:read") {
-                            Library(api: api, listing: .albums, title: "Photos and videos")
+                            Library(api: api, listing: .albums)
                                 .tabItem { Label("Photos and videos", systemImage: "photo.on.rectangle") }
                         }
                         if connection.scopes.contains("music:read") {
-                            Library(api: api, listing: .tracks, title: "Music")
+                            Library(api: api, listing: .tracks)
                                 .tabItem { Label("Music", systemImage: "music.note") }
                         }
                         Account(connection: connection)
                             .tabItem { Label("Account", systemImage: "person.circle") }
                     }
+                    .onPlayPauseCommand { connection.music?.togglePlayback() }
                 } else {
                     Connect(connection: connection)
                 }
@@ -74,7 +75,6 @@ struct Library: View {
     @Environment(Connection.self) private var connection
     let api: Media
     let listing: Listing
-    let title: String
 
     var body: some View {
         NavigationStack {
@@ -82,7 +82,7 @@ struct Library: View {
                 if listing == .tracks {
                     MusicShelf(api: api, connection: connection)
                 } else {
-                    Shelf(api: api, listing: listing).navigationTitle(listing == .albums ? "" : title)
+                    PhotoShelf(api: api, connection: connection)
                 }
             }
         }
@@ -120,6 +120,8 @@ struct Shelf: View {
                     }
                     .scrollClipDisabled()
                     .frame(height: 360)
+                    // Down from the switch must also reach a lone album at the far left.
+                    .focusSection()
                     .onChange(of: focused) { _, id in
                         if let id { lastAlbum = id }
                     }
@@ -127,6 +129,16 @@ struct Shelf: View {
             } else {
                 ScrollViewReader { reader in
                     ScrollView {
+                        if items.lazy.filter({ $0.kind != "video" }).prefix(2).count > 1 {
+                            NavigationLink {
+                                AlbumViewer(api: api, shuffling: items, listing: listing, cursor: cursor)
+                            } label: {
+                                Label("Shuffle", systemImage: "shuffle")
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding([.horizontal, .top])
+                            .focusSection()
+                        }
                         LazyVGrid(columns: [.init(.adaptive(minimum: 360))], spacing: 48) {
                             ForEach(items) { entry in
                                 tile(entry)
@@ -186,7 +198,7 @@ struct Shelf: View {
         } else if loading {
             ProgressView()
         } else if items.isEmpty {
-            Text(listing == .albums ? "No albums" : "This album is empty")
+            Text(listing == .albums ? "No albums" : "No photos here")
         }
     }
 

@@ -1,0 +1,7 @@
+package stube:core@1.63.0;
+
+// What several interfaces share.
+interface types {
+  // An RFC 9457 problem, e.g. `urn:stube:problem:not-found` with status 404.
+  record problem { type-uri: string, status: u16, detail: option<string> }
+}

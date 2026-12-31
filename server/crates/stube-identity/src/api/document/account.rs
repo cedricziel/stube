@@ -62,6 +62,10 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
             "201",
             json("The new codes, sent only this once", "RecoveryCodes"),
         ),
+        ("POST", "/me/watch-sign-ins") => operation.response(
+            "201",
+            json("The code, sent only this once", "CreatedWatchSignIn"),
+        ),
         _ => household(credentials(operation, method, path), method, path),
     }
 }
@@ -283,7 +287,7 @@ fn page_of(name: &str) -> Schema {
     )
 }
 
-fn integer() -> Schema {
+pub(super) fn integer() -> Schema {
     Schema::Object(ObjectBuilder::new().schema_type(Type::Integer).build())
 }
 
