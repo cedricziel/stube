@@ -1,10 +1,13 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { ModuleContext, ProblemError } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { Dialog, ProblemView, Spinner, Switch } from "@stube/ui";
   import { getReadScans, setReadScans, toProblem } from "./api.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let { ctx, onclose }: { ctx: ModuleContext; onclose: () => void } = $props();
+  const w = frameTexts();
+  const t = w.scans;
   let open = $state(true);
   /** The household's setting; undefined until it has been read. */
   let on = $state<boolean>();
@@ -21,7 +24,7 @@
         on = value;
       })
       .catch((error: unknown) => {
-        if (!controller.signal.aborted) problem = toProblem(error);
+        if (!controller.signal.aborted) problem = toProblem(error, w.unread);
       });
     return () => {
       controller.abort();
@@ -35,30 +38,26 @@
     notice = "";
     try {
       await setReadScans(ctx.api, next, ctx.signal);
-      notice = next
-        ? "Reading is on. Scans are read in the background."
-        : "Reading is off. The words already read are being erased.";
+      notice = next ? t.on : t.off;
     } catch (error) {
       on = !next;
-      refusal = `Not saved: ${toProblem(error).title}`;
+      refusal = t.notSaved(error instanceof ProblemError ? error.title : null);
     } finally {
       saving = false;
     }
   }
 </script>
 
-<Dialog bind:open title="Read scans" {onclose}>
+<Dialog bind:open title={t.title} {onclose}>
   <p>
-    Search also finds scanned PDFs by the German or English words printed on them. Turning this off
-    erases the words already read; your files stay as they are. It applies to everyone in the
-    household.
+    {t.about}
   </p>
   {#if problem}
     <ProblemView {problem} onretry={load} />
   {:else if on === undefined}
-    <Spinner label="Loading the setting" />
+    <Spinner label={t.loading} />
   {:else}
-    <Switch label="Read scans" bind:checked={on} disabled={saving} error={refusal} onchange={save} />
+    <Switch label={t.title} bind:checked={on} disabled={saving} error={refusal} onchange={save} />
   {/if}
   <p role="status">{notice}</p>
 </Dialog>

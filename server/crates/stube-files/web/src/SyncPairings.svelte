@@ -1,5 +1,6 @@
 <script module lang="ts">
   import type { ModuleContext } from "@stube/sdk";
+  import type { SyncTexts } from "./texts/sync-en.ts";
 
   // Per window, so a retry after closing the details sends the same key.
   const attempts = new WeakMap<
@@ -7,25 +8,16 @@
     Record<string, string | undefined>
   >();
 
-  const PRESETS: Readonly<Record<string, string>> = {
-    home: "Home",
-    work: "Work",
-    travel: "Travel",
-    shared: "Shared",
-    other: "Other",
-  };
   const STALE_AFTER = 120_000;
 
-  function ago(age: number): string {
+  function ago(age: number): Parameters<SyncTexts["contact"]>[0] {
     const minutes = Math.floor(age / 60_000);
-    if (minutes < 1) return "less than a minute ago";
-    const [count, unit] =
-      minutes < 60
-        ? [minutes, "minute"]
-        : minutes < 1440
-          ? [Math.floor(minutes / 60), "hour"]
-          : [Math.floor(minutes / 1440), "day"];
-    return `${String(count)} ${unit}${count === 1 ? "" : "s"} ago`;
+    if (minutes < 1) return null;
+    return minutes < 60
+      ? [minutes, "minute"]
+      : minutes < 1440
+        ? [Math.floor(minutes / 60), "hour"]
+        : [Math.floor(minutes / 1440), "day"];
   }
 
   // The Mac shows the same code. It comes from the random end of the ID.
@@ -42,6 +34,7 @@
     syncPairings,
     type SyncPairing,
   } from "./api.ts";
+  import { syncTexts } from "./texts/sync.ts";
 
   let {
     ctx,
@@ -54,6 +47,8 @@
     label: string;
   } = $props();
 
+  const t = syncTexts();
+  const macs: Readonly<Record<string, string>> = t.macs;
   const uid = $props.id();
   const controller = new AbortController();
   let reading: AbortController | undefined;
@@ -143,18 +138,17 @@
     const clash =
       (rows ?? []).filter((other) => codeOf(other.pairing_id) === code).length >
       1;
-    return `${PRESETS[mac.label] ?? "Other"} Mac · ${clash ? mac.pairing_id : code}`;
+    return `${macs[mac.label] ?? t.macs.other} · ${clash ? mac.pairing_id : code}`;
   }
 
   function contact(mac: SyncPairing): string {
     const age = mac.age + elapsed;
-    const quiet = mac.stale || age >= STALE_AFTER ? "No recent contact. " : "";
-    return `${quiet}Last contact ${ago(age)}.`;
+    return t.contact(ago(age), mac.stale || age >= STALE_AFTER);
   }
 
   async function stop(mac: SyncPairing, name: string): Promise<void> {
     asked = null;
-    outcome = { text: `Asking ${name} to stop…`, hidden: false };
+    outcome = { text: t.stop.asking(name), hidden: false };
     sending = true;
     const keys = attempts.get(ctx) ?? {};
     attempts.set(ctx, keys);
@@ -174,8 +168,8 @@
       said = {
         text:
           state === "stopped"
-            ? `${name} had already stopped.`
-            : `Stop requested for ${name}.`,
+            ? t.stop.already(name)
+            : t.stop.asked(name),
         hidden: true,
       };
     } catch (error) {
@@ -186,8 +180,8 @@
       said = {
         text: refused
           ? // An earlier try, or a resend after a lost reply, may have arrived.
-            `The server refused the request to stop ${name}. Check its state before you try again.`
-          : `Could not confirm the stop for ${name}. Check its state before you try again.`,
+            t.stop.refused(name)
+          : t.stop.unsure(name),
         hidden: false,
       };
     }
@@ -212,8 +206,7 @@
 </script>
 
 <p role="status">
-  {#if loading}Checking Macs…{:else if failed}Mac list unavailable.{:else if rows?.length === 0}No
-    Mac has reported for this folder.{/if}
+  {#if loading}{t.list.checking}{:else if failed}{t.list.unavailable}{:else if rows?.length === 0}{t.list.none}{/if}
 </p>
 <p
   role="status"
@@ -224,7 +217,7 @@
   {outcome?.text}
 </p>
 {#if rows?.length}
-  <h3 id="{uid}-macs">Macs for this folder</h3>
+  <h3 id="{uid}-macs">{t.list.title}</h3>
   <ul aria-labelledby="{uid}-macs" bind:this={list}>
     {#each rows as mac (mac.pairing_id)}
       {@const name = nameOf(mac)}
@@ -232,23 +225,22 @@
         <p class="name">{name}</p>
         {#if mac.state === "stop_requested"}
           <p>
-            Stop requested, not yet confirmed. This Mac may keep syncing until
-            it checks in. Its copies stay.
+            {t.list.requested}
           </p>
         {:else if mac.state === "stopped"}
-          <p>Stopped. This Mac reported the disconnect and keeps its copies.</p>
+          <p>{t.list.stopped}</p>
         {/if}
         <p class="contact">{contact(mac)}</p>
         {#if mac.state === "reported"}
           <Button
             size="sm"
-            aria-label="Stop syncing {name}"
+            aria-label={t.stop.openNamed(name)}
             disabled={sending}
             onclick={() => {
               asked = { mac, name };
             }}
           >
-            Stop syncing…
+            {t.stop.open}
           </Button>
         {/if}
       </li>
@@ -257,15 +249,14 @@
 {/if}
 <Dialog
   open={asked !== null}
-  title="Stop folder sync on {asked?.name ?? ''}?"
-  description="Only this Mac is asked to stop syncing “{label}”. It may keep syncing until it receives the request: a closed or offline Mac stops at its next check. It keeps its copies."
+  title={t.stop.title(asked?.name ?? "")}
+  description={t.stop.about(label)}
   onclose={() => {
     asked = null;
   }}
 >
   <p>
-    This does not sign the Mac out. To do that, use Sessions and devices in
-    Settings.
+    {t.stop.signOut}
   </p>
   {#snippet actions()}
     <Button
@@ -273,7 +264,7 @@
         asked = null;
       }}
     >
-      Cancel
+      {t.stop.cancel}
     </Button>
     <Button
       variant="danger"
@@ -281,7 +272,7 @@
         if (asked) void stop(asked.mac, asked.name);
       }}
     >
-      Stop syncing
+      {t.stop.stop}
     </Button>
   {/snippet}
 </Dialog>

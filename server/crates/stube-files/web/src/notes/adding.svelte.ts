@@ -4,7 +4,7 @@
  * the note, so a note that was left gets its link as well.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import { type FileNode, toProblem } from "../api.ts";
+import type { FileNode } from "../api.ts";
 import { type Base, exact, readNote } from "../note-save.ts";
 import type { NoteTexts } from "../texts/note-en.ts";
 import { type UploadItem, uploads } from "../upload.ts";
@@ -288,7 +288,7 @@ export class Adding {
       this.moved(coming, put.length);
       this.#left = { note, text: mine };
     } catch (error) {
-      const why = error instanceof ProblemError ? this.texts.upload.other(toProblem(error).title) : (error as Error).message;
+      const why = error instanceof ProblemError ? this.texts.upload.other(error.title) : (error as Error).message;
       this.#say(this.texts.write.coming.notLinked(file.name, note.title, why));
     }
     this.#drop(coming);

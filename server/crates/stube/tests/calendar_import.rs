@@ -375,6 +375,7 @@ fn status(stream: &mut TcpStream) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn foreign_calendar_is_refused_before_reading() {
     let f = enabled().await;
+    f.join_other().await;
     enable(&f, f.other).await;
     let owner = Person::new(&f, f.account, callers(&f));
     let anna = Person::joined(&f).await;

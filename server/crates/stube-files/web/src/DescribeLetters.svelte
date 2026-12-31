@@ -19,6 +19,9 @@
   import type { PaperworkFile } from "./paperwork-list.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
   import { pictureOf } from "./previews.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { lettersTexts } from "./texts/letters.ts";
+  import { paperworkTexts } from "./texts/paperwork.ts";
 
   /** Sender, date and amount of one letter after the other, from the list. */
   let {
@@ -37,6 +40,10 @@
     onclose: (id: string) => void;
   } = $props();
 
+  const words = paperworkTexts();
+  const list = lettersTexts();
+  const t = list.form;
+  const { loading } = frameTexts();
   const gone = new AbortController();
   onDestroy(() => {
     gone.abort();
@@ -102,12 +109,12 @@
     trouble = undefined;
     try {
       if (!(await show(letter)))
-        trouble = { text: "You can't add details to this letter. It may have changed meanwhile." };
+        trouble = { text: t.refused };
       else await focus();
     } catch (error) {
       if (signal.aborted) return;
       console.error(error);
-      trouble = { text: "This letter could not be loaded.", again: begin };
+      trouble = { text: t.unread, again: begin };
     }
   }
   void begin();
@@ -129,11 +136,11 @@
         if (signal.aborted) return;
         if (!next) {
           done = true;
-          said = "Saved. That was the last letter.";
+          said = t.savedLast;
           break;
         }
         if (await show(next)) {
-          said = `Saved. Next letter: ${next.name}`;
+          said = t.savedNext(next.name);
           break;
         }
         at = next.id;
@@ -144,7 +151,7 @@
     } catch (error) {
       if (signal.aborted) return;
       console.error(error);
-      trouble = { text: "It was saved, but the next letter could not be loaded.", again: goOn };
+      trouble = { text: t.nextFailed, again: goOn };
     } finally {
       busy = false;
     }
@@ -163,7 +170,7 @@
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof Overtaken) file = error.now;
-      notice = refusal(error, locale);
+      notice = refusal(error, locale, words.refused);
     } finally {
       busy = false;
     }
@@ -197,8 +204,8 @@
 <svelte:window bind:innerWidth={width} />
 <Dialog
   bind:open
-  title={done ? "All done" : "Add details"}
-  description={done ? "That was the last letter in this list without details." : letter.name}
+  title={done ? list.done.title : t.title}
+  description={done ? t.last : letter.name}
   locked={busy}
   onclose={closed}
   fullscreen={filled}
@@ -208,7 +215,7 @@
     <p class="spoken" role="status">{said}</p>
   {#if trouble}
     <p role="alert">{trouble.text}</p>
-    {#if trouble.again}<Button onclick={() => void trouble?.again?.()}>Try again</Button>{/if}
+    {#if trouble.again}<Button onclick={() => void trouble?.again?.()}>{list.tryAgain}</Button>{/if}
   {:else if draft}
     <form
       {id}
@@ -228,29 +235,29 @@
                 reading = !reading;
               }}
             >
-              {reading ? "Hide the letter" : "Show the letter"}
+              {reading ? t.hide : t.show}
             </Button>
           </div>
           {#if reading}
             <div class="paper">
                 {#if look === "pdf"}
                   {#await Promise.all([import("./PdfView.svelte"), bytesOf(letter.id)])}
-                    <Spinner label="Loading the letter" />
+                    <Spinner label={t.opening} />
                   {:then [{ default: PdfView }, bytes]}
                     <PdfView {bytes} />
                   {:catch}
-                    <p role="alert">The letter could not be shown.</p>
+                    <p role="alert">{t.notShown}</p>
                   {/await}
                 {:else}
                   {#await pictureFor(letter, look === "picture")}
-                    <Spinner label="Loading the letter" />
+                    <Spinner label={t.opening} />
                   {:then url}
                     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-                    <div class="picture" role="region" aria-label="Picture" tabindex="0">
+                    <div class="picture" role="region" aria-label={t.picture} tabindex="0">
                       <img src={url} alt={letter.name} />
                     </div>
                   {:catch}
-                    <p role="alert">The letter could not be shown.</p>
+                    <p role="alert">{t.notShown}</p>
                   {/await}
                 {/if}
             </div>
@@ -261,7 +268,7 @@
       {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
     </form>
   {:else if !done}
-    <Spinner label="Loading" />
+    <Spinner label={loading} />
   {/if}
   </div>
   {#snippet actions()}
@@ -273,7 +280,7 @@
           open = false;
         }}
       >
-        Close
+        {t.close}
       </Button>
       </span>
     {:else}
@@ -284,9 +291,9 @@
           open = false;
         }}
       >
-        Cancel
+        {words.cancel}
       </Button>
-      <Button disabled={busy || !values || isEmpty(values)} onclick={() => void save(false)}>Save</Button>
+      <Button disabled={busy || !values || isEmpty(values)} onclick={() => void save(false)}>{words.details.save}</Button>
       <Button
         type="submit"
         form={id}
@@ -294,7 +301,7 @@
         loading={busy}
         disabled={!values || isEmpty(values)}
       >
-        Save and next
+        {t.next}
       </Button>
     {/if}
   {/snippet}
@@ -307,11 +314,11 @@
         if (!wanted && asking) keep();
       }
     }
-    title="Close without saving?"
-    description="What you typed for {letter.name} is not saved."
+    title={t.sure}
+    description={t.sureAbout(letter.name)}
   >
     {#snippet actions()}
-      <Button onclick={keep}>Keep editing</Button>
+      <Button onclick={keep}>{t.keep}</Button>
       <Button
         variant="danger"
         onclick={() => {
@@ -319,7 +326,7 @@
           onclose(letter.id);
         }}
       >
-        Close without saving
+        {t.leave}
       </Button>
     {/snippet}
   </Dialog>

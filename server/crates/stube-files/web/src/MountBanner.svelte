@@ -5,6 +5,7 @@
   import { type FileNode, type Mount, listMounts, scanMount } from "./api.ts";
   import { adviceOf, refusalOf } from "./mounts.ts";
   import { isAdmin } from "./places.ts";
+  import { mountsTexts } from "./texts/mounts.ts";
 
   let {
     ctx,
@@ -17,6 +18,7 @@
     labelOf: (node: FileNode) => string;
   } = $props();
 
+  const t = mountsTexts();
   const admin = untrack(() => isAdmin(ctx.session));
   const unavailable = $derived(trail.some((node) => node.available === false));
   let mount = $state<Mount | null>(null);
@@ -50,7 +52,7 @@
   });
 
   const advice = $derived(
-    mount && mount.state !== "ready" ? adviceOf(mount, ctx.session.locale) : null,
+    mount && mount.state !== "ready" ? adviceOf(mount, ctx.session.locale, t.advice) : null,
   );
   const action = $derived(advice?.action);
 
@@ -58,19 +60,19 @@
     const target = mount;
     if (!target || !action) return;
     const folder = trail.find((node) => node.id === target.folder);
-    const name = folder ? labelOf(folder) : "The mount";
+    const name = folder ? labelOf(folder) : t.banner.folder;
     busy = true;
     scanMount(ctx.api, target.id, action.body, ctx.signal).then(
       () => {
         busy = false;
         read(ctx.signal);
-        ctx.toast(`${name} is being scanned.`, { kind: "success" });
+        ctx.toast(t.scanned(name), { kind: "success" });
       },
       (error: unknown) => {
         busy = false;
         // A changed count, for one, needs the current one.
         read(ctx.signal);
-        ctx.toast(refusalOf(error, name), { kind: "error" });
+        ctx.toast(refusalOf(error, name, t), { kind: "error" });
       },
     );
   }
@@ -80,8 +82,8 @@
   <div class="banner" role="status">
     <Icon name="warning" />
     <p>
-      {advice?.text ?? "The disk of this folder is unavailable."}
-      {#if unavailable}You see its last known contents.{/if}
+      {advice?.text ?? t.banner.gone}
+      {#if unavailable}{t.banner.lastKnown}{/if}
     </p>
     {#if action}
       <Button disabled={busy} onclick={confirm}>{action.label}</Button>
@@ -92,6 +94,7 @@
 <style>
   .banner {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
@@ -100,7 +103,8 @@
   }
 
   p {
-    flex: 1;
+    /* On a phone the button moves below the text. */
+    flex: 1 1 14rem;
     margin: 0;
   }
 </style>

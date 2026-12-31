@@ -1,7 +1,7 @@
 import { catalogue } from "@stube/ui";
 import type { WindowTexts } from "./context.ts";
 
-/** The texts of the window of Notes; null in English, which each part has itself. */
+/** The texts of the windows of Files and Notes; null in English, which each part has itself. */
 export const { texts: loadedTexts, load: loadTexts } =
   catalogue<WindowTexts | null>(
     null,

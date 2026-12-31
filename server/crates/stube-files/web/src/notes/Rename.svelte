@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { onDestroy, untrack } from "svelte";
-  import { newKey, toProblem } from "../api.ts";
+  import { newKey, refusedWith } from "../api.ts";
   import NameDialog from "../NameDialog.svelte";
   import { type Entry, type Renamed, renameNote } from "./api.ts";
   import { titleOf } from "./tree.ts";
@@ -105,8 +105,7 @@
       ctx.signal,
     ).catch((failure: unknown) => {
       // Sent before the count was there: the next press renames only the note.
-      const problem = toProblem(failure);
-      if (problem.type === "urn:stube:problem:files:too-many-links")
+      if (refusedWith(failure, "urn:stube:problem:files:too-many-links"))
         count(name);
       throw failure;
     });

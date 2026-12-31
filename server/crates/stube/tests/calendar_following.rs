@@ -200,8 +200,8 @@ async fn nobody_else_splits_a_private_series() {
         assert!(!reply.text.contains("Choir"), "{}", reply.text);
     }
     // Nor does the same person in another household.
-    enable(&f, f.other).await;
     f.join_other().await;
+    enable(&f, f.other).await;
     let shared = f.token("user", "calendar:read calendar:write", "/api", f.other);
     let away = f.rest(&shared, "GET", &format!("{API}{}", query(&own.0)), None);
     assert_eq!(away.status, 404, "{}", away.text);

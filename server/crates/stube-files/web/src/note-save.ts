@@ -91,6 +91,8 @@ export interface Report {
      */
     readonly base: Base | undefined;
     readonly name: string;
+    /** When the server says the version was changed. */
+    readonly modified_at?: string;
     /** The folder of a separate file, unset when the note itself was written. */
     readonly parent?: string;
     /** The ID of that separate file. */
@@ -108,6 +110,12 @@ export interface Report {
   readonly alone?: true;
   /** The person may not change the note any more, or it is gone. */
   readonly denied?: true;
+  /** The refused save was an undo, which was dropped and the file is shown as it is. */
+  readonly undoRefused?: true;
+  /** The server version already accepted before an undo was refused. */
+  readonly accepted?: Base;
+  /** The refused undo stays for the next close or open instead of being dropped. */
+  readonly retained?: true;
 }
 
 export interface Keys {
@@ -252,7 +260,13 @@ async function beside(
   );
   // The copy exists now; failing to read its version only means the next save is a copy too.
   const base = await holding(api, copy.id, text, signal).catch(() => undefined);
-  return { base, name: copy.name, parent, copy: copy.id };
+  return {
+    base,
+    name: copy.name,
+    parent,
+    copy: copy.id,
+    modified_at: copy.modified_at,
+  };
 }
 
 /** Replaces the contents while the file is at `etag`. */
@@ -280,9 +294,18 @@ async function write(
   signal: AbortSignal,
 ): Promise<Report> {
   const blob = await uploadText(api, text, signal);
-  const saved = (next: Base | undefined, now: string, moved: boolean): Report => ({
+  const saved = (
+    next: Base | undefined,
+    now: string,
+    moved: boolean,
+    modified_at?: string,
+  ): Report => ({
     message: t.saved(now, moved),
-    written: { base: next, name: now },
+    written: {
+      base: next,
+      name: now,
+      ...(modified_at !== undefined && { modified_at }),
+    },
   });
   if (!reconcile && base.etag) {
     try {
@@ -291,6 +314,7 @@ async function write(
         etag ? { file: base.file, etag, text } : undefined,
         item.name,
         item.name !== name || (parent !== null && item.parent !== parent),
+        item.modified_at,
       );
     } catch (error) {
       if (!(error instanceof ProblemError) || error.status !== 412) throw error;

@@ -389,7 +389,7 @@ When the person returns with Back after a successful Previous, Next or swipe mov
 
 #### Scenario: Reveal survives later layout, bounded
 
-- **WHEN** variable-height day headings between the viewport and the tile are not yet built
+- **WHEN** rows between the viewport and the tile are not yet built
 - **THEN** the reveal re-runs after layout for at most two passes, and when the target or month is invalidated first or the tile is still not visible, focus goes to the safe target below
 
 #### Scenario: A swipe-only move

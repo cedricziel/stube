@@ -12,7 +12,6 @@ class PhotosTimelineMetrics {
     required this.tileExtent,
     required this.rowSpacing,
     required this.monthHeadingExtent,
-    required this.dayHeadingExtent,
   });
 
   /// Tiles in one row.
@@ -21,36 +20,28 @@ class PhotosTimelineMetrics {
   /// The height of one row of tiles.
   final double tileExtent;
 
-  /// The gap between two rows of one day.
+  /// The gap between two rows of one month.
   final double rowSpacing;
 
   /// The height of a month heading with its padding.
   final double monthHeadingExtent;
 
-  /// The height of a day heading with its padding.
-  final double dayHeadingExtent;
-
-  double _dayExtent(int tiles) {
+  double _tilesExtent(int tiles) {
     final rows = (tiles + columns - 1) ~/ columns;
-    return rows == 0
-        ? 0
-        : dayHeadingExtent + rows * tileExtent + (rows - 1) * rowSpacing;
+    return rows == 0 ? 0 : rows * tileExtent + (rows - 1) * rowSpacing;
   }
 }
 
 /// One month of the bucket list.
 class PhotosTimelineMonth {
   /// A month by its bucket key, such as `2019-07`.
-  const PhotosTimelineMonth(this.key, {required this.count, this.days});
+  const PhotosTimelineMonth(this.key, {required this.count});
 
   /// The bucket key.
   final String key;
 
   /// How many photos the bucket list counts.
   final int count;
-
-  /// Tiles under each day heading, once the month is loaded.
-  final List<int>? days;
 }
 
 /// The places of all months in one list, newest first.
@@ -64,11 +55,7 @@ class PhotosTimelineLayout {
     for (final month in months) {
       _indexes[month.key] = _offsets.length;
       _offsets.add(offset);
-      // Day breaks are unknown until the month is loaded: take it as one day.
-      offset += metrics.monthHeadingExtent;
-      for (final tiles in month.days ?? [month.count]) {
-        offset += metrics._dayExtent(tiles);
-      }
+      offset += metrics.monthHeadingExtent + metrics._tilesExtent(month.count);
     }
     extent = offset;
   }

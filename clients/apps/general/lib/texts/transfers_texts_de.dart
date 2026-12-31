@@ -147,15 +147,14 @@ class GermanTransfersTexts extends TransfersTexts {
     ShareProblem.failed => 'Die Datei konnte nicht hochgeladen werden. $_again',
   };
 
-  // Files itself still calls the place "Home".
   @override
-  String get copyLoading => '„Home“ wird gelesen';
+  String get copyLoading => '„Eigene Dateien“ werden gelesen';
   @override
   String get copyNotLoaded =>
-      '„Home“ konnte nicht gelesen werden. ${_say('Öffne', 'Öffnen Sie')} diese Seite noch einmal.';
+      '„Eigene Dateien“ konnten nicht gelesen werden. ${_say('Öffne', 'Öffnen Sie')} diese Seite noch einmal.';
   @override
   String get copyNoFolders =>
-      'In „Home“ gibt es keinen Ordner, den Stube verwaltet.';
+      'In „Eigene Dateien“ gibt es keinen Ordner, den Stube verwaltet.';
   @override
   String get copying => _say(
     'Dateien werden kopiert und geprüft. Wenn du zurückgehst, hört das Kopieren auf. Unvollständige Dateien können zurückbleiben.',
@@ -163,7 +162,7 @@ class GermanTransfersTexts extends TransfersTexts {
   );
   @override
   String get copyHow =>
-      '${_say('Wähle', 'Wählen Sie')} einen Ordner aus „Home“ und dann ein privates Ziel, das nicht in einem synchronisierten Ordner liegt. '
+      '${_say('Wähle', 'Wählen Sie')} einen Ordner aus „Eigene Dateien“ und dann ein privates Ziel, das nicht in einem synchronisierten Ordner liegt. '
       'Jede Kopie enthält auch versteckte Dateien und bleibt auf diesem Mac, selbst wenn der Zugriff endet. Änderungen daran werden nicht synchronisiert.';
   @override
   String get copyChoose => 'Ziel wählen …';

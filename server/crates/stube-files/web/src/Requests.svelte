@@ -12,6 +12,7 @@
     type ShareLink,
   } from "@stube/ui";
   import type { Formats } from "./format.ts";
+  import { requestsTexts } from "./texts/requests.ts";
 
   let {
     ctx,
@@ -26,6 +27,7 @@
     formats: Formats;
     onclose: () => void;
   } = $props();
+  const t = requestsTexts();
   let open = $state(true);
   let links = $state<ShareLink[]>([]);
   let creating = $state(false);
@@ -80,8 +82,7 @@
       created = { id: link.id, url: link.url };
       links = [link, ...links];
     } catch {
-      error =
-        "Could not create a request. Check that you can edit and share this folder.";
+      error = t.notCreated;
     } finally {
       creating = false;
       busy = false;
@@ -94,10 +95,9 @@
       await unshare(ctx.api, "share-links", id, ctx.signal);
       links = links.filter((link) => link.id !== id);
       if (created?.id === id) created = undefined;
-      notice = "Request revoked. Received files are still in the folder.";
+      notice = t.ended;
     } catch {
-      error =
-        "Could not revoke this request. Reopen File requests to check its status.";
+      error = t.notEnded;
     } finally {
       busy = false;
     }
@@ -106,72 +106,70 @@
     if (!created) return;
     try {
       await navigator.clipboard.writeText(created.url);
-      notice = "Link copied.";
+      notice = t.copied;
     } catch {
-      notice = "Select the link and copy it manually.";
+      notice = t.notCopied;
     }
   }
 </script>
 
-<Dialog bind:open title="File requests" {onclose}>
+<Dialog bind:open title={t.title} {onclose}>
   <div class="requests" bind:this={panel}>
     {#if created}
       <TextField
-        label="Upload link"
+        label={t.link}
         readonly
         value={created.url}
         onfocus={(event: FocusEvent & { currentTarget: HTMLInputElement }) => {
           event.currentTarget.select();
         }}
       />
-      <p>Copy this link before closing. It will only be shown once.</p>
-      <Button onclick={() => void copy()}>Copy upload link</Button>
+      <p>{t.once}</p>
+      <Button onclick={() => void copy()}>{t.copy}</Button>
     {:else if folder}
       <p>
-        Anyone with this link can send files to <strong>{label}</strong>. They
-        cannot see or download files. Each file can be up to 100 MB.
+        {t.about[0]}<strong>{label}</strong>{t.about[1]}
       </p>
       <Select
-        label="Expires after"
+        label={t.lasts}
         bind:value={days}
-        options={[
-          { value: "1", label: "1 day" },
-          { value: "7", label: "7 days" },
-          { value: "30", label: "30 days" },
-        ]}
+        options={[1, 7, 30].map((count) => ({
+          value: String(count),
+          label: t.days(count),
+        }))}
       />
       <Button variant="primary" disabled={busy} onclick={() => void create()}>
-        Create upload link
+        {t.create}
       </Button>
     {/if}
     <p role="status">{notice}</p>
     {#if error}<p role="alert">{error}</p>{/if}
-    <h3>My active requests</h3>
+    <h3>{t.mine}</h3>
     {#if loadFailed}<p role="alert">
-        Could not load earlier requests. Reopen File requests to try again.
+        {t.unread}
       </p>{/if}
     {#each links as link (link.id)}
       {@const reference = link.id.slice(-8)}
       <div class="request">
         <div>
           {link.object.title}
-          <p>Request {reference}</p>
+          <p>{t.request(reference)}</p>
           {#if link.expires_at}<p>
-              Expires {formats.date(link.expires_at)}
+              {t.until(formats.date(link.expires_at))}
             </p>{/if}
         </div>
         <Button
           size="sm"
-          aria-label={`Revoke request ${reference} for ${link.object.title}`}
+          aria-label={t.endNamed(reference, link.object.title)}
           disabled={busy}
           onclick={() => void revoke(link.id)}
         >
-          Revoke
+          {t.end}
         </Button>
       </div>
     {:else}
       {#if !error && !loadFailed}<p>
-          {busy ? "Loading…" : "No active requests."}
+          {busy ? t.loading : t.none}
         </p>{/if}
     {/each}
   </div>
@@ -181,7 +179,7 @@
         open = false;
       }}
     >
-      Done
+      {t.done}
     </Button>{/snippet}
 </Dialog>
 
@@ -196,6 +194,10 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
+    overflow-wrap: normal;
+  }
+  .request > div {
+    overflow-wrap: anywhere;
   }
   p,
   h3 {

@@ -23,6 +23,7 @@ import {
   searchHit as hit,
 } from "./fixtures.ts";
 import { files } from "../src/texts/files-en.ts";
+import { frame } from "../src/texts/frame-en.ts";
 
 const HOME_SPACE: Space = {
   id: "sp_home",
@@ -63,6 +64,7 @@ function harness(api: Record<string, unknown>, delay?: number) {
     signal: stop.signal,
     spaces: () => SPACE_LIST,
     names: files.places,
+    unread: frame.unread,
     onChange: (state) => states.push(state),
     ...(delay === undefined ? {} : { delay }),
   });

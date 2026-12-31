@@ -77,7 +77,7 @@ function words(polite: boolean): ImportTexts {
       `${items(count)} eines Typs, den Fotos nicht anzeigen kann, ${will(count)} in Dateien aufbewahrt.`,
     leftOut: (count) => `${things(count, "andere Datei", "andere Dateien")} ${will(count)} ausgelassen.`,
     shared: (count) =>
-      `${items(count)}, ${count === 1 ? "das" : "die"} ${you} in Stube ${say("siehst", "sehen")}, ${count === 1 ? "liegt" : "liegen"} nicht in ${say("deinem", "Ihrem")} eigenen Bereich, zum Beispiel weil andere ${count === 1 ? "es" : "sie"} mit ${say("dir", "Ihnen")} teilen oder ${count === 1 ? "es" : "sie"} auf einem externen Laufwerk ${count === 1 ? "liegt" : "liegen"}. ${say("Du bekommst deine", "Sie bekommen Ihre")} eigene Kopie.`,
+      `${items(count)}, ${count === 1 ? "das" : "die"} ${you} in Stube ${say("siehst", "sehen")}, ${count === 1 ? "liegt" : "liegen"} nicht in ${say("deinem", "Ihrem")} eigenen Bereich, zum Beispiel weil andere ${count === 1 ? "es" : "sie"} mit ${say("dir", "Ihnen")} teilen oder weil ${count === 1 ? "es" : "sie"} aus einem Ordner auf den Festplatten des Servers ${count === 1 ? "kommt" : "kommen"}. ${say("Du bekommst deine", "Sie bekommen Ihre")} eigene Kopie.`,
     joins: (count) =>
       `${things(count, "Album", "Alben")} ${will(count)} zu ${count === 1 ? "einem gleichnamigen Album" : "gleichnamigen Alben"} hinzugefügt, ${count === 1 ? "das" : "die"} ${you} schon ${say("hast", "haben")}.`,
     detailing: (count) =>

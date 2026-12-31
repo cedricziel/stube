@@ -94,7 +94,17 @@ screen in German.
 - [x] 6.1c "opens notes in german", "notes speak with sie", "files stays in english beside german notes": the window of Notes has German texts and speaks the language of the person. Files, the other window of the bundle, stays in English until its own texts are translated.
 - [x] 6.1d "lists files in german", "names the places in german", "says in german that nothing was found": the lists, the places, the search and the actions on a file have German texts.
 - [x] 6.1e "opens a folder of the files window in german", "says in german where items went": the toolbar, the menus, the dialogs and the messages of the window of Files have German texts.
-- [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
+- [x] 6.1f "moves items in german", "shows the details of an item in german", "says in german who else sees an item": moving, the details with their link and activity, downloading a folder, and who else sees an item have German texts.
+- [x] 6.1g "restores from the trash in german", "tells in german what was not restored", "saves shared files in german", "opens a shared link in german": restoring from the trash, saving what another app shared, and the window of a shared link have German texts.
+- [x] 6.1h "opens a file in german", "shows a document and a table in german", "speaks german in a german window", "a table keeps its name and its buttons on a small phone in german": the page of a file, a PDF, an office document and a table have German texts.
+- [x] 6.1i "writes a new note in german", "locks and unlocks a copy on this device in german": the dialog that edits one note in Files, and the locked copy it keeps on the device, have German texts.
+- [x] 6.1j "adds a letter in german", "notes sender, date and amount in german": adding a letter from photos or as a PDF, and its sender, date and amount in the details, have German texts.
+- [x] 6.1k "lists paperwork in german", "adds details one letter after the other in german", "turns reading scans off in german": the list of paperwork, its download, adding details one letter after the other, and the switch for reading scans have German texts.
+- [x] 6.1l "asks for files in german", "finds and imports a private bill in german": links with which other people send files, and private bills with their key and the import of a scan, have German texts.
+- [x] 6.1m "manages the folders of the server in german", "says in german what to do about a folder": folders on the server's disks, attaching and detaching them, and the banner above their files have German texts.
+- [x] 6.1n "tells_in_german_which_macs_sync_a_folder", "exports_a_folder_in_german": the sync of a folder with a computer, and copying a folder to a chosen place, have German texts.
+- [x] 6.1o "previews_and_copies_a_folder_in_german", "keeps the words of saved progress": the preview of a folder of another service, and its copy, have German texts.
+- [x] 6.1 Start with `opens_files_in_german`, `a_file_without_an_answer_is_told_in_german` and `a_note_without_an_answer_is_told_in_german`. Files on the web shows German. What Files and Notes say without an answer from the server is in the language of the window. Hub calls a person's own files "Eigene Dateien", as Files does. Settings no longer says that the apps are in English.
 
 ## 7. Photos and Music on the web in German
 
@@ -107,15 +117,16 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1d2 Start with `says_what_the_album_holds`. The page of one album and its edit, share and leave dialogs.
 - [x] 7.1d3 Start with `names_the_grid_and_how_to_select`. The photos of an album: selecting, menus, removing and the cover. Adding to an album is 7.1d4.
 - [x] 7.1d4 Start with `names_the_dialog_for_adding_photos`. Adding to an album, who will see the photos, and the album an assistant suggests.
-- [ ] 7.1e The link window and Shared links.
+- [x] 7.1e Start with `lists_the_shared_links_and_ends_one`. The link window and Shared links.
 - [x] 7.1f Start with `says_how_the_phones_are_and_what_each_one_reported`. Phone backups: the line and its list.
 - [x] 7.1f2 Start with `asks_for_the_export_and_says_what_it_will_do`. The dialog that imports an exported library.
 - [x] 7.1f2b Start with `says_every_note_in_german`. What the import finds about single files, its stops and its receipt.
 - [x] 7.1f2c Start with `says_every_upload_note_in_german`. Adding photos by upload.
-- [ ] 7.1f3 Mounted folders.
-- [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
+- [x] 7.1f3 Start with `says_how_far_the_mounted_folders_are_read`. Mounted folders.
+- [x] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
 - [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
 - [x] 7.2 Start with "plays an album in German". Translate Music.
+- [x] 7.3 Start with `opens_in_english_after_ten_seconds_and_stays_english`. A translated window on the web whose German fails or takes more than ten seconds opens in English.
 
 ## 8. Calendar, Contacts, Tasks and Tables in German
 
@@ -139,5 +150,5 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 ## 9. Guides in German
 
-- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German. Remove the sentence about apps that are still in English.
+- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
 - [ ] 9.2 Run the proof from the proposal with `verify` and record it here.

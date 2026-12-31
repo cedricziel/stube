@@ -4,7 +4,7 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, focusedElement, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, type Point } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, provideUiTexts, type Point, type UiTexts } from "@stube/ui";
   import Download from "./Download.svelte";
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
@@ -85,7 +85,11 @@
   const mountedPhotos = import("./Mounted.svelte");
   mountedPhotos.catch(() => undefined);
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } = $props();
+  // For the shared panels inside, so that the window speaks one language.
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const texts = photosTexts();
   /**
    * The route of the timeline: the last one that was not the Albums screen or a single asset. The

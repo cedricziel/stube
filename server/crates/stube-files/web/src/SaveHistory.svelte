@@ -8,7 +8,7 @@
     versions,
     restoreVersion,
     newKey,
-    toProblem,
+    refusedWith,
   } from "./api.ts";
   import type { Formats } from "./format.ts";
   import { type Save, type Sitting, sittings } from "./sittings.ts";
@@ -153,7 +153,7 @@
     } catch (error) {
       if (
         !signal.aborted &&
-        toProblem(error).type !== "urn:stube:problem:not-found"
+        !refusedWith(error, "urn:stube:problem:not-found")
       ) {
         message = t.problems.unread;
         retry = true;
@@ -196,7 +196,7 @@
       const had = wholeOf(groupsOf(history)).length;
       history = await onward(await joined(history), had);
     } catch (error) {
-      if (toProblem(error).type === "urn:stube:problem:not-found") gone();
+      if (refusedWith(error, "urn:stube:problem:not-found")) gone();
       else message = t.problems.moreUnread;
     } finally {
       busy = false;
@@ -234,14 +234,13 @@
       }
       if (!signal.aborted) refresh();
     } catch (error) {
-      const problem = toProblem(error);
-      if (problem.type === "urn:stube:problem:precondition-failed") {
+      if (refusedWith(error, "urn:stube:problem:precondition-failed")) {
         history = undefined;
         message = t.problems.changed;
         retry = true;
-      } else if (problem.type === "urn:stube:problem:not-found") {
+      } else if (refusedWith(error, "urn:stube:problem:not-found")) {
         gone();
-      } else if (problem.type === "urn:stube:problem:insufficient-storage") {
+      } else if (refusedWith(error, "urn:stube:problem:insufficient-storage")) {
         message = t.problems.full;
       } else {
         message = t.problems.unsure;

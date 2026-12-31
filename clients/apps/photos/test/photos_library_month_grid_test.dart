@@ -166,7 +166,7 @@ void main() {
     );
     ScrollPosition position() => tester.state<ScrollableState>(scroll).position;
     final top = tester.getTopLeft(scroll).dy;
-    // The second day starts at item 12. Leave part of its heading visible.
+    // The second day starts at item 12, mid-flow.
     position().jumpTo(tester.getTopLeft(tile(12)).dy - top - 24);
     await tester.pumpAndSettle();
     for (final width in [840.0, 390.0]) {
@@ -543,17 +543,11 @@ void main() {
         (DateTime(2026, 4, 10), 'vendredi 10 avril 2026'),
         (DateTime(2026, 4, 9), 'jeudi 9 avril 2026'),
       ]) {
-        final compact = localizations.formatMediumDate(day);
-        expect(compact, isNot(full));
-        expect(find.text(compact), findsOneWidget);
+        final chip = localizations.formatShortMonthDay(day);
+        expect(find.text(chip), findsOneWidget);
         expect(find.text(full), findsNothing);
-        expect(localizations.formatFullDate(day), full);
-        expect(headerLabels(tester), contains(full));
-        expect(
-          headerLabels(tester).where((label) => label == full),
-          hasLength(1),
-        );
-        expect(semanticLabels(tester), isNot(contains(compact)));
+        expect(headerLabels(tester).where((l) => l == full), hasLength(1));
+        expect(semanticLabels(tester), isNot(contains(chip)));
       }
       expect(
         tester
@@ -669,41 +663,192 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-  testWidgets(
-    'photos_library_grid_day_heading_is_compact_with_full_date_for_readers',
-    (tester) async {
-      final semantics = tester.ensureSemantics();
-      await tester.pumpWidget(
-        app(
-          _monthGrid(
-            bucketKey: '2026-07',
-            items: [
-              _asset(0, '2026-07-05T09:00:00'),
-              _asset(1, '2026-07-04T09:00:00'),
-            ],
-          ),
-          locale: const Locale('en', 'US'),
+  testWidgets('photos_library_grid_dates_the_first_photo_of_each_day', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final opened = <String>[];
+    await tester.pumpWidget(
+      app(
+        _monthGrid(
+          bucketKey: '2026-07',
+          items: _twoDays,
+          onOpen: (item) => opened.add(item.id),
         ),
-      );
+        locale: const Locale('en', 'US'),
+      ),
+    );
 
-      expect(find.text('Sun, Jul 5'), findsOneWidget);
-      expect(find.text('Sat, Jul 4'), findsOneWidget);
-      expect(find.text('Sunday, July 5, 2026'), findsNothing);
-      final headers = headerLabels(tester);
-      expect(headers.where((l) => l == 'Sunday, July 5, 2026'), hasLength(1));
-      expect(headers.where((l) => l == 'Saturday, July 4, 2026'), hasLength(1));
-      expect(
-        semanticLabels(tester).where((l) => l.contains('Sun, Jul 5')),
-        isEmpty,
-        reason: 'the compact form is visual only, so it is not read twice',
-      );
-      expect(
-        tester.widget<Text>(find.text('Sun, Jul 5')).style,
-        Theme.of(tester.element(find.text('Sun, Jul 5'))).textTheme.titleSmall,
-      );
-      semantics.dispose();
-    },
-  );
+    Finder tile(int i) =>
+        find.byKey(ValueKey('photos-library-item-${_assetId(i)}'));
+    for (final (i, chip) in [(0, 'Jul 5'), (2, 'Jul 4')]) {
+      final at = tester.getRect(find.text(chip));
+      final picture = tester.getRect(tile(i));
+      expect(picture.contains(at.topLeft), isTrue, reason: chip);
+      expect(at.center.dx, lessThan(picture.center.dx));
+      expect(at.center.dy, lessThan(picture.center.dy));
+    }
+    expect(find.text('Sun, Jul 5'), findsNothing, reason: 'no day heading');
+    // The days follow each other in the month's rows.
+    expect(tester.getTopLeft(tile(2)).dy, tester.getTopLeft(tile(0)).dy);
+    expect(tester.getTopLeft(tile(3)).dy - tester.getBottomLeft(tile(0)).dy, 2);
+    await tester.tap(find.text('Jul 4'));
+    expect(opened, [_assetId(2)], reason: 'the chip takes no tap');
+    semantics.dispose();
+  });
+
+  testWidgets('photos_library_grid_reads_each_day_as_a_heading_before_it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      app(
+        _monthGrid(bucketKey: '2026-07', items: _twoDays, onOpen: (_) {}),
+        locale: const Locale('en', 'US'),
+      ),
+    );
+
+    const sunday = 'Sunday, July 5, 2026';
+    const saturday = 'Saturday, July 4, 2026';
+    expect(headerLabels(tester).where((l) => l == sunday), hasLength(1));
+    expect(headerLabels(tester).where((l) => l == saturday), hasLength(1));
+    final read = [
+      for (final node in tester.semantics.simulatedAccessibilityTraversal())
+        if (node.label.contains('July')) node.label,
+    ];
+    expect(read, [
+      'July 2026\n4 items',
+      sunday,
+      'Open photo, $sunday',
+      'Open photo, $sunday',
+      saturday,
+      'Open photo, $saturday',
+      'Open photo, $saturday',
+    ]);
+    semantics.dispose();
+  });
+
+  testWidgets('photos_library_grid_chosen_first_photo_keeps_its_day_heading', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await tester.pumpWidget(
+      app(
+        _monthGrid(
+          bucketKey: '2026-07',
+          items: _twoDays,
+          selectedIds: {_assetId(0)},
+          onOpen: (_) {},
+        ),
+        locale: const Locale('en', 'US'),
+      ),
+    );
+
+    // The check mark takes the chip's corner.
+    expect(find.text('Jul 5'), findsNothing);
+    expect(find.text('Jul 4'), findsOneWidget);
+    expect(headerLabels(tester), contains('Sunday, July 5, 2026'));
+    semantics.dispose();
+  });
+
+  testWidgets('photos_library_grid_date_chip_fits_its_tile_at_2x_text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        _monthGrid(
+          bucketKey: '2026-09',
+          items: [_badged(0, 'photo', favourite: true)],
+        ),
+        locale: const Locale('en', 'US'),
+        textScale: 2,
+      ),
+    );
+
+    final tile = tester.getRect(find.byType(StubeMediaTile));
+    final chip = tester.getRect(find.text('Jul 5'));
+    final heart = tester.getRect(find.byKey(StubeMediaTile.favouriteBadgeKey));
+    expect(tile.contains(chip.bottomRight), isTrue);
+    expect(chip.overlaps(heart), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('photos_library_grid_date_chip_names_the_year_of_an_older_one', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            for (final (i, year) in [2026, 2025].indexed)
+              PhotosLibraryTimelineMonth(
+                '$year-07',
+                count: 1,
+                items: [_asset(i, '$year-07-05T10:00:00')],
+              ),
+          ],
+          headingMonth: '2026-07',
+        ),
+        locale: const Locale('en', 'US'),
+      ),
+    );
+
+    // Once its month heading has scrolled away, the chip alone says the year.
+    expect(find.text('Jul 5'), findsOneWidget);
+    expect(find.text('Jul 5, 2025'), findsOneWidget);
+  });
+
+  testWidgets('photos_library_grid_german_date_chips_fit_at_2x_text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      app(
+        PhotosLibraryTimelineGrid(
+          months: [
+            for (final (i, year) in [2026, 2025].indexed)
+              PhotosLibraryTimelineMonth(
+                '$year-07',
+                count: 1,
+                items: [
+                  _badged(
+                    i,
+                    'photo',
+                    favourite: true,
+                    takenLocal: '$year-07-05T10:00:00',
+                  ),
+                ],
+              ),
+          ],
+          headingMonth: '2026-07',
+        ),
+        locale: const Locale('de', 'DE'),
+        textScale: 2,
+      ),
+    );
+
+    for (final (i, chip) in ['5. Juli', '5. Juli 2025'].indexed) {
+      final tile = tester.getRect(find.byType(StubeMediaTile).at(i));
+      final at = tester.getRect(find.text(chip));
+      expect(tile.contains(at.topLeft), isTrue, reason: chip);
+      expect(tile.contains(at.bottomRight), isTrue, reason: chip);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('photos_library_grid_month_count_is_the_rendered_tile_count', (
     tester,
@@ -996,6 +1141,7 @@ Widget app(Widget page, {Locale? locale, double textScale = 1}) => MaterialApp(
     Locale('en', 'US'),
     Locale('en', 'GB'),
     Locale('fr', 'FR'),
+    Locale('de', 'DE'),
   ],
   builder: (context, child) => MediaQuery(
     data: MediaQuery.of(context)
@@ -1032,6 +1178,13 @@ class _GridTestShellState extends State<_GridTestShell> {
   );
 }
 
+final _twoDays = [
+  _asset(0, '2026-07-05T10:00:00'),
+  _asset(1, '2026-07-05T09:00:00'),
+  _asset(2, '2026-07-04T10:00:00'),
+  _asset(3, '2026-07-04T09:00:00'),
+];
+
 List<PhotosTimelineBucketItem> _assets(int count) => List.generate(
   count,
   (index) => _asset(
@@ -1058,6 +1211,7 @@ PhotosTimelineBucketItem _badged(
   bool favourite = false,
   bool hasMotion = false,
   int? durationMs,
+  String? takenLocal,
 }) => PhotosTimelineBucketItem(
   archived: false,
   durationMs: durationMs,
@@ -1065,7 +1219,8 @@ PhotosTimelineBucketItem _badged(
   hasMotion: hasMotion,
   id: _assetId(index),
   kind: kind,
-  takenLocal: '2026-07-05T09:${index.toString().padLeft(2, '0')}:00',
+  takenLocal:
+      takenLocal ?? '2026-07-05T09:${index.toString().padLeft(2, '0')}:00',
   thumbV: 'v1',
   thumbhash: null,
 );

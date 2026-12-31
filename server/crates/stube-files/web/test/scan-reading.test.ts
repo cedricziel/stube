@@ -1,6 +1,10 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it } from "vitest";
+import { render } from "@testing-library/svelte";
 import { mount } from "./mount.ts";
+import ReadScans from "../src/ReadScans.svelte";
+import { texts as formal } from "../src/texts/de-formal.ts";
+import WithTexts from "./WithTexts.svelte";
 import { axeViolations } from "./axe.ts";
 import { HOME, SETTINGS, SPACES, filesContext, folder, node, problem } from "./fixtures.ts";
 
@@ -108,4 +112,32 @@ it("a refused save puts the switch back and says why", async () => {
   expect(dialog.textContent).toContain("Forbidden");
   expect(dialog.querySelector("[role=status]")?.textContent).toBe("");
   expect(await axeViolations(dialog)).toEqual([]);
+});
+
+it("turns_reading_scans_off_in_german", async () => {
+  let answer = (): Response => Response.json({});
+  const ctx = filesContext({
+    session: { locale: "de-x-formal" },
+    api: {
+      [SETTINGS]: { household: { read_scans: true }, account: ACCOUNT },
+      [SAVE]: () => answer(),
+    },
+  });
+  const ui = render(WithTexts, { texts: formal, shows: ReadScans as never, given: { ctx, onclose: () => undefined } });
+  const toggle = await ui.findByRole("switch", { name: "Scans lesen" });
+  ui.getByText(/Wenn Sie das ausschalten, werden die schon gelesenen Wörter gelöscht\./);
+  fireEvent.click(toggle);
+  await ui.findByText("Das Lesen ist ausgeschaltet. Die schon gelesenen Wörter werden gelöscht.");
+  answer = () => {
+    throw new TypeError("Connection lost");
+  };
+  fireEvent.click(toggle);
+  await ui.findByText("Nicht gespeichert. Prüfen Sie die Verbindung und versuchen Sie es noch einmal.");
+  answer = () => problem(403, "urn:stube:problem:forbidden", "Forbidden");
+  await waitFor(() => {
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+  fireEvent.click(toggle);
+  await ui.findByText("Nicht gespeichert. Der Server meldet: „Forbidden“");
+  ui.unmount();
 });

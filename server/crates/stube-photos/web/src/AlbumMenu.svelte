@@ -33,7 +33,7 @@
   async function save(album: string): Promise<void> {
     try {
       const { download } = await import("./download.ts");
-      const outcome = await download(ctx.api, { album }, ctx.signal, ctx.session.locale);
+      const outcome = await download(ctx.api, { album }, ctx.signal, ctx.session.locale, texts);
       if (ctx.signal.aborted) return;
       if (outcome.kind === "started") ctx.toast(texts.download.starting(outcome.coming));
       else if (outcome.kind === "nothing") ctx.toast(texts.download.nothing);

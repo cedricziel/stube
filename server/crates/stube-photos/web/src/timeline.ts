@@ -1,8 +1,9 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { en } from "./texts/en.ts";
-import type { PhotosTexts } from "./texts/index.ts";
+import { said, translated, type PhotosTexts } from "./texts/index.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import { thumbHashToDataURL } from "thumbhash";
+import { inPageLanguage } from "@stube/ui";
 
 export type TimelineBucket = Schemas["PhotosTimelineBucket"];
 
@@ -26,13 +27,13 @@ export const throwProblem = async (
   title = "The timeline could not be loaded",
 ): Promise<never> => {
   const problem = await ProblemError.fromResponse(response);
-  if (problem) throw problem;
+  if (problem) throw inPageLanguage(problem);
   throw new ProblemError(
     {
       type: "about:blank",
-      title,
+      title: said(title),
       status: response.status,
-      detail: response.statusText || undefined,
+      detail: translated() ? undefined : response.statusText || undefined,
     },
     response,
   );
@@ -49,7 +50,7 @@ const listOptions = (
   failure: string,
 ) => ({
   query: { view, ...(kind ? { kind } : {}) },
-  rest: { signal, failure, ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
+  rest: { signal, failure: said(failure), ...(etag ? { init: { headers: { "If-None-Match": etag } } } : {}) },
 });
 
 const unchanged = (error: unknown): boolean => error instanceof ProblemError && error.status === 304;

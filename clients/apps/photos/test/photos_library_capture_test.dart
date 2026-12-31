@@ -16,11 +16,11 @@ const _syntheticText = {
   'Select',
   '8 items',
   '1:23',
-  'Sun, Jul 5',
-  'Sat, Jul 4',
+  'Jul 5',
+  'Jul 4',
   'June 2026',
   '3 items',
-  'Fri, Jun 5',
+  'Jun 5',
   'Library',
   'All',
   'Photos',
@@ -180,15 +180,16 @@ void main() {
     expect(third.right, closeTo(390, 0.01));
     expect(fourth.left, first.left);
     expect(fourth.top - first.bottom, closeTo(2, 0.01));
-    expect(visibleTileIds(tester), hasLength(8));
+    expect(visibleTileIds(tester), hasLength(11));
     expect(find.text('July 2026'), findsOneWidget);
-    expect(find.text('Select').hitTestable(), findsOneWidget);
+    // Without day headings, June's heading fits below July's photos.
+    expect(find.text('Select').hitTestable(), findsNWidgets(2));
     expect(find.text('8 items'), findsOneWidget);
     expect(find.byKey(StubeMediaTile.favouriteBadgeKey), findsNWidgets(2));
     expect(find.byKey(StubeMediaTile.durationBadgeKey), findsOneWidget);
     expect(find.text('1:23'), findsOneWidget);
-    expect(find.text('Sun, Jul 5'), findsOneWidget);
-    expect(find.text('Sat, Jul 4'), findsOneWidget);
+    expect(find.text('Jul 5'), findsOneWidget);
+    expect(find.text('Jul 4'), findsOneWidget);
     expect(find.text('Sunday, July 5, 2026'), findsNothing);
     expect(
       find.descendant(of: find.byType(AppBar), matching: find.text('Library')),

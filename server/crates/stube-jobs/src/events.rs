@@ -109,6 +109,7 @@ impl Events for ModuleEvents {
     ) -> BoxFuture<'a, Result<EventId, EventError>> {
         Box::pin(async move {
             let household = tx.household();
+            let automation_parent = crate::automation::parent(tx);
             let declared = self
                 .types
                 .get(&ev.type_)
@@ -130,7 +131,7 @@ impl Events for ModuleEvents {
                     ev.collection, ev.collection_state, self.module
                 )));
             }
-            write(tx.conn(), household, self.module, ev).await
+            write(tx.conn(), household, self.module, ev, automation_parent).await
         })
     }
 
@@ -167,6 +168,7 @@ pub(crate) async fn write(
     household: HouseholdId,
     module: &str,
     ev: NewEvent,
+    automation_parent: Option<Uuid>,
 ) -> Result<EventId, EventError> {
     let data: Value = serde_json::from_str(&ev.data)
         .ok()
@@ -186,8 +188,8 @@ pub(crate) async fn write(
     .to_cloudevent_json();
     sqlx::query(
         "INSERT INTO core.events (id, household_id, type, module, subject, collection, \
-                                  coll_state, envelope) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                                  coll_state, envelope, automation_parent) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(id.uuid())
     .bind(household)
@@ -197,6 +199,7 @@ pub(crate) async fn write(
     .bind(&ev.collection)
     .bind(&ev.collection_state)
     .bind(envelope)
+    .bind(automation_parent)
     .execute(&mut *conn)
     .await
     .map_err(internal)?;
@@ -223,7 +226,7 @@ pub async fn publish_instance(
     ev: NewEvent,
 ) -> Result<EventId, EventError> {
     bind_scope(tx.conn(), &household.uuid().to_string(), "").await?;
-    let id = write(tx.conn(), household, CORE_ID, ev).await?;
+    let id = write(tx.conn(), household, CORE_ID, ev, None).await?;
     bind_scope(tx.conn(), "", "instance").await?;
     Ok(id)
 }
@@ -262,7 +265,7 @@ pub(crate) async fn dead_lettered(
     .await
     .map_err(internal)?;
     let ev = NewEvent::new(DEAD_LETTERED, id.into(), data.to_string());
-    write(conn, household, CORE_ID, ev).await
+    write(conn, household, CORE_ID, ev, None).await
 }
 
 #[expect(

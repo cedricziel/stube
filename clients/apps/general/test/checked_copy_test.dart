@@ -279,6 +279,7 @@ void main() {
       await tester.pump();
       expect(find.text('Geprüfte Kopie eines Ordners'), findsOneWidget);
       expectGerman(tester, formal: formal);
+      await tester.scrollUntilVisible(find.text('Trip'), 100);
       await tester.tap(find.text('Trip'));
       await tester.pumpAndSettle();
       expect(

@@ -432,7 +432,13 @@ export function notesServer() {
         file.version += 1;
       }
       return Response.json(
-        { id, kind: "file", name: file.name, parent: file.parent },
+        {
+          id,
+          kind: "file",
+          name: file.name,
+          parent: file.parent,
+          modified_at: `2026-12-02T10:00:${String(file.version).padStart(2, "0")}Z`,
+        },
         { headers: tags() },
       );
     }

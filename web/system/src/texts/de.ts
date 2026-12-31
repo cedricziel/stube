@@ -384,8 +384,6 @@ export const de: Texts = {
     english: "English",
     german: "Deutsch (du)",
     formalGerman: "Deutsch (Sie)",
-    progress:
-      "Der Schreibtisch, die Einstellungen und die Verwaltung sind auch auf Deutsch. Die Apps sind noch auf Englisch und folgen mit späteren Updates.",
     later:
       "Gespeichert. Stube verwendet die Sprache, wenn du die Seite das nächste Mal lädst.",
   },

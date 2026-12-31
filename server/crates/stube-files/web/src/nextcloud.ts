@@ -1,4 +1,4 @@
-type LocalFile = Pick<FileSystemFileHandle,"name"|"kind"|"getFile">;
+type LocalFile = Pick<FileSystemFileHandle, "name" | "kind" | "getFile">;
 export type Entry = Directory | LocalFile;
 export interface Directory {
   kind: "directory";
@@ -16,6 +16,19 @@ export interface Source {
   file?: File;
 }
 
+/** Why something is left out. The words are part of saved progress, so they never change. */
+export type GapReason =
+  | "unreadable folder"
+  | "unsupported name or depth"
+  | "name conflict"
+  | "Nextcloud client file"
+  | "unreadable file";
+
+export interface Gap {
+  path: string;
+  why: GapReason;
+}
+
 export interface Preview {
   root: Directory;
   entries: Source[];
@@ -23,7 +36,7 @@ export interface Preview {
   files: number;
   folders: number;
   bytes: number;
-  gaps: string[];
+  gaps: Gap[];
 }
 
 export function supported(name: string) {
@@ -55,7 +68,7 @@ export async function inspect(
     files: 0,
     folders: 0,
     bytes: 0,
-    gaps: [] as string[],
+    gaps: [],
   };
   const pending = [{ dir: root, path: "", depth: 0 }];
   for (const { dir, path, depth } of pending) {
@@ -72,7 +85,7 @@ export async function inspect(
     } catch (error) {
       signal.throwIfAborted();
       if (!path) throw error;
-      result.gaps.push(`${path} — unreadable folder`);
+      result.gaps.push({ path, why: "unreadable folder" });
       continue;
     }
     result.entries.push({ path });
@@ -81,11 +94,11 @@ export async function inspect(
       signal.throwIfAborted();
       const child = path ? `${path}/${entry.name}` : entry.name;
       if (!supported(entry.name) || depth >= 31) {
-        result.gaps.push(`${child} — unsupported name or depth`);
+        result.gaps.push({ path: child, why: "unsupported name or depth" });
       } else if (counts.get(key(entry.name)) !== 1) {
-        result.gaps.push(`${child} — name conflict`);
+        result.gaps.push({ path: child, why: "name conflict" });
       } else if (entry.kind === "file" && clientFile.test(entry.name)) {
-        result.gaps.push(`${child} — Nextcloud client file`);
+        result.gaps.push({ path: child, why: "Nextcloud client file" });
       } else if (entry.kind === "directory") {
         pending.push({ dir: entry, path: child, depth: depth + 1 });
       } else {
@@ -96,7 +109,7 @@ export async function inspect(
           result.bytes += file.size;
         } catch {
           signal.throwIfAborted();
-          result.gaps.push(`${child} — unreadable file`);
+          result.gaps.push({ path: child, why: "unreadable file" });
         }
       }
     }
@@ -112,6 +125,6 @@ export function manifest(preview: Preview) {
   return JSON.stringify([
     preview.name,
     entries.sort(),
-    [...preview.gaps].sort(),
+    preview.gaps.map(({ path, why }) => `${path} — ${why}`).sort(),
   ]);
 }

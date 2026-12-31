@@ -23,6 +23,8 @@
   import { Button, Dialog, Spinner, ProblemView } from "@stube/ui";
   import LeaveQuestion from "./LeaveQuestion.svelte";
   import { previewOf } from "./open.ts";
+  import { editorTexts } from "./texts/editor.ts";
+  import { frameTexts } from "./texts/frame.ts";
   import { noteTexts } from "./texts/note.ts";
   import { uploads } from "./upload.ts";
   import Writer from "./write/Writer.svelte";
@@ -53,9 +55,13 @@
     discard: () => void;
   } = $props();
 
+  const t = noteTexts();
+  const says = editorTexts();
+  const { unread } = frameTexts();
+
   /** Where a separate file goes; null for Notes in the person's Home. */
   let folder = $state(untrack(() => parent));
-  const place = $derived(folder ? label : "Notes in your Home");
+  const place = $derived(folder ? label : null);
   let name = $state(untrack(() => created ?? ""));
   let text = $state("");
   let alive = true;
@@ -126,7 +132,7 @@
       const found =
         (item.size ?? 0) > NOTE_LIMIT ? null : await readNote(ctx.api, item.id, signal);
       if (!found) {
-        error = "This note exceeds 1 MiB.";
+        error = says.refused.tooLong;
         return;
       }
       if (signal.aborted) return;
@@ -135,7 +141,7 @@
       savedText = text;
       if (found.etag) base = { file: item.id, etag: found.etag, text };
     } catch (failure) {
-      if (!signal.aborted) problem = toProblem(failure);
+      if (!signal.aborted) problem = toProblem(failure, unread);
     } finally {
       reading = false;
     }
@@ -145,7 +151,7 @@
     if (!file) return;
     error = "";
     if (!/\.(md|markdown)$/i.test(file.name) || file.size > NOTE_LIMIT) {
-      error = "Choose a .md or .markdown file up to 1 MiB.";
+      error = says.refused.notNote;
       return;
     }
     reading = true;
@@ -155,7 +161,7 @@
       );
       name = file.name;
     } catch {
-      error = "Could not read the file as UTF-8 Markdown.";
+      error = says.refused.notText;
     } finally {
       reading = false;
     }
@@ -165,7 +171,7 @@
     if (!file) return;
     error = "";
     if (previewOf(file.type) !== "image" || file.size > 16 * 1024 * 1024) {
-      error = "Choose a PNG, JPEG, GIF, WebP or AVIF image up to 16 MiB.";
+      error = says.refused.notPicture;
       return;
     }
     map = file;
@@ -180,8 +186,8 @@
       if (!unsaved()) return;
       notice = error = "";
       const refused = !sent
-        ? "An empty note is not saved. The note keeps its earlier text."
-        : "This text can only be saved as a separate file.";
+        ? says.refused.empty
+        : says.refused.alone;
       saving = true;
       const report =
         from && sent
@@ -200,7 +206,6 @@
     }));
   }
 
-  const t = noteTexts();
   const asking = new Asking(t);
   /** Saves what is unsaved, and asks before text goes that could not be saved. */
   export function mayLeave(): MayLeave {
@@ -254,7 +259,7 @@
     name = file.name;
     savedText = sent;
     inFolder = undefined;
-    notice = `${name} was created in ${label}. Save note now updates it.`;
+    notice = says.createdUpdates(name, label);
   }
 
   function upload(): void {
@@ -314,7 +319,7 @@
     else if (unsaved()) void save();
   }}
   bind:open
-  title={name || (source?.name ?? "Edit offline note")}
+  title={name || (source?.name ?? says.title)}
   fullscreen
   fill
 >
@@ -322,8 +327,8 @@
     {#if name}
       <div class="page">
         <Writer
-          label={`Text of ${name}`}
-          placeholder="Write, or type / for more"
+          label={t.page.textOf(name)}
+          placeholder={t.page.write}
           focused={created !== undefined}
           source={markdown}
           readonly={busy}
@@ -341,11 +346,11 @@
             markdown = !markdown;
           }}
         >
-          {markdown ? "Show finished text" : "Show Markdown"}
+          {markdown ? t.menu.finished : t.menu.markdown}
         </Button>
       </div>
       <label>
-        Map or photo<input
+        {says.map}<input
           type="file"
           accept="image/png,image/jpeg,image/gif,image/webp,image/avif"
           onchange={(event) => {
@@ -358,13 +363,13 @@
       {/if}
     {:else if source}
       {#if reading}
-        <Spinner label="Opening note" />
+        <Spinner label={t.opening} />
       {:else if problem}
         <ProblemView {problem} />
       {/if}
     {:else}
       <label>
-        Markdown file<input
+        {says.file}<input
           type="file"
           disabled={reading || busy}
           onchange={(event) => void read(event.currentTarget.files?.[0])}
@@ -375,17 +380,10 @@
     {#if !source || name}
       <p>
         {#if base}
-          Save note updates {name}. Closing the editor or leaving does the same. If
-          someone else changed it meanwhile, nothing is overwritten and your text is
-          saved as a separate file. Save a copy leaves {name} unchanged.
-        {:else if created}
-          The note is saved in {place} when you choose Create note. If the name is
-          taken, both files are kept.
+          {says.about.updates(name)}
         {:else}
-          Only the note will upload to {place} as a separate copy.
-        {/if}
-        {#if !base}
-          Unsaved edits last until you {uploadSource ? "close this Files window" : "leave this note"}.
+          {created ? says.about.creates(place) : says.about.uploads(place)}
+          {says.about.lasts(uploadSource !== undefined)}
         {/if}
       </p>
     {/if}
@@ -400,35 +398,33 @@
             error = "";
           }} />
         {:else}
-          <p>Reconnect to enable device copies.</p>
-          <Button onclick={() => { recovery = loadRecovery(); }}>Retry device storage</Button>
+          <p>{says.device.offline}</p>
+          <Button onclick={() => { recovery = loadRecovery(); }}>{says.device.again}</Button>
         {/if}
       {/await}
     {/if}
     {#if inFolder !== undefined && pending === undefined && !saving}<p role="status">
         {text === inFolder
-          ? `${name} was created in ${label}.`
-          : `The first version of ${name} is already in ${label}. Create note saves your changes as a separate copy.`}
+          ? says.created(name, label)
+          : says.createdEarlier(name, label)}
       </p>{/if}
     {#if pending !== undefined}<p role="status">
-        {created ? "Note" : "Copy"} queued. Check Uploads for progress or retry.
+        {says.queued(created !== undefined)}
       </p>{/if}
-    {#if saving}<p role="status">Saving…</p>{/if}
+    {#if saving}<p role="status">{t.status.saving}</p>{/if}
     {#if notice}<p role="status">{notice}</p>{/if}
     {#if name}
       {#if confirming}
         <div class="question" {@attach ask}>
           <p role="alert">
-            Discard this draft? {created || base
-              ? "Files already in the folder stay unchanged."
-              : "Your local file stays unchanged."}
+            {says.discard.sure(created !== undefined || base !== undefined)}
           </p>
           <Button
             onclick={() => {
               confirming = false;
             }}
           >
-            Keep editing
+            {says.discard.keep}
           </Button>
           <Button
             variant="danger"
@@ -438,7 +434,7 @@
               discard();
             }}
           >
-            Discard
+            {says.discard.yes}
           </Button>
         </div>
       {:else}
@@ -448,7 +444,7 @@
             confirming = true;
           }}
         >
-          Discard draft
+          {says.discard.draft}
         </Button>
       {/if}
     {/if}
@@ -459,18 +455,18 @@
         open = false;
       }}
     >
-      Close
+      {says.close}
     </Button>
     {#if base}
       <Button disabled={busy || saving || !text || pending !== undefined} onclick={upload}>
-        {folder ? "Save a copy" : "Save a copy in Notes"}
+        {folder ? says.copy : says.copyHome}
       </Button>
       <Button
         variant="primary"
         disabled={busy || saving || !text || text === base.text}
         onclick={() => void save()}
       >
-        Save note
+        {says.save}
       </Button>
     {:else}
       <Button
@@ -478,7 +474,7 @@
         disabled={busy || saving || !name || !text || text === inFolder || pending !== undefined}
         onclick={upload}
       >
-        {created ? "Create note" : "Upload copy"}
+        {created ? says.create : says.upload}
       </Button>
     {/if}
   {/snippet}

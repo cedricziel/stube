@@ -17,7 +17,7 @@
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { fileContentUrl, toProblem } from "../api.ts";
+  import { fileContentUrl } from "../api.ts";
   import { Asking } from "../asking.svelte.ts";
   import { type MayLeave, inTime } from "../leave.ts";
   import LeaveQuestion from "../LeaveQuestion.svelte";
@@ -40,6 +40,7 @@
   import Versions from "./Versions.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
   import { noteTexts } from "../texts/note.ts";
+  import { notesTexts } from "../texts/notes.ts";
 
   type Writer = typeof import("../write/Writer.svelte").default;
 
@@ -128,6 +129,7 @@
   } = $props();
 
   const t = noteTexts();
+  const around = notesTexts();
   // A pane keeps its note after it is gone, while a save it started may still finish.
   const noteId = untrack(() => id);
 
@@ -148,6 +150,8 @@
   let own = $state(false);
   let saving = $state(false);
   let failure = $state("");
+  /** A refused undo waits after a blocked close until the person retries or types. */
+  let heldUndo = $state(false);
   /** What was refused may go through later, so it is tried again like a save without an answer. */
   let later = false;
   /** The person can add no file beside this note, so their text can only go to their Home. */
@@ -184,7 +188,9 @@
   const changed = $derived(
     fresh
       ? text.trim() !== start.trim()
-      : own && base !== undefined && text !== (ticks?.text ?? base.text),
+      : own &&
+          base !== undefined &&
+          (text !== (ticks?.text ?? base.text) || desk.unsettled(noteId, text, base)),
   );
   /** What is on the page, as the desk takes it. */
   const drafted = (): Draft => ({
@@ -199,7 +205,7 @@
   $effect(() => {
     if (phase !== "ready" || !base) return;
     if (own) desk.typed(noteId, drafted());
-    if (saving || ticks?.waiting) return;
+    if (saving || ticks?.waiting || desk.unsettled(noteId, text, base)) return;
     if (text === (ticks?.text ?? base.text)) desk.release(noteId, base);
   });
   /** The note is a page to write in. Without its version nothing could be saved. */
@@ -384,7 +390,7 @@
     const hidden = (): void => {
       if (!document.hidden) return;
       void ticks?.flush();
-      void keep();
+      if (!heldUndo) void keep();
     };
     // A phone may end a page it hid, and nothing runs after that.
     document.addEventListener("visibilitychange", hidden);
@@ -413,7 +419,7 @@
     gone = true;
     pace.stop();
     void ticks?.flush();
-    if (!given) void keep();
+    if (!given && !(heldUndo && desk.closing)) desk.track(keep());
   });
 
   const asking = new Asking(t);
@@ -443,11 +449,18 @@
 
   // Somebody else's change shows by itself, unless there is text of one's own to keep.
   let seen: string | undefined;
+  let ownEntry: string | undefined;
   $effect(() => {
     // A tick is saved over the version that was read, and finds such a change itself.
     if (ticks?.waiting) return;
     const now = entry?.modified_at;
-    if (seen !== undefined && seen !== now && !changed && !saving) void load();
+    if (seen !== undefined && seen !== now && !changed && !saving) {
+      if (ownEntry !== undefined && ownEntry === now) ownEntry = undefined;
+      else {
+        ownEntry = undefined;
+        void load();
+      }
+    }
     seen = now;
   });
 
@@ -486,8 +499,14 @@
     origin = { book: left.book, folder: left.parent, within: left.within };
     if (base || left.name !== nameOf(left.text, t.note)) named = left.name;
     phase = "ready";
-    offline = true;
-    pace.typed();
+    if (desk.undoRetained(noteId, left.text)) {
+      heldUndo = true;
+      failure = t.status.failed;
+      pace.stop();
+    } else {
+      offline = true;
+      pace.typed();
+    }
   }
 
   async function load(): Promise<void> {
@@ -521,7 +540,7 @@
       phase = "ready";
     } catch (error) {
       if (gone || ctx.signal.aborted) return;
-      problem = toProblem(error);
+      problem = around.problem(error);
       phase = "failed";
     }
   }
@@ -627,6 +646,8 @@
 
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
+    const pageTitle = untrack(() => title);
+    const stillChanged = (): boolean => changed;
     if (!changed) {
       // Until the page is ready, a draft that was refused may still be on its way into it.
       if (phase === "ready") desk.release(noteId, base);
@@ -634,6 +655,7 @@
     }
     pace.saving();
     loud = !quiet || offline || failure !== "";
+    if (!quiet) heldUndo = false;
     const sent = text;
     const from = entry;
     const away = lost;
@@ -665,8 +687,51 @@
     offline = report.unsure === true;
     later = report.later === true;
     const { written } = report;
+    if (written) ownEntry = written.modified_at;
     alone = report.alone === true;
     denied = report.denied === true;
+    if (report.undoRefused) {
+      offline = false;
+      later = false;
+      failure = "";
+      denied = false;
+      alone = false;
+      ctx.toast(gone ? `${pageTitle}: ${report.message}` : report.message, {
+        kind: "error",
+      });
+      if (report.retained) {
+        pace.stop();
+        return false;
+      }
+      if (gone) {
+        pace.stop();
+        return true;
+      }
+      const accepted = report.accepted;
+      if (accepted?.text !== undefined) {
+        if (text === sent) {
+          base = accepted;
+          text = accepted.text;
+          own = false;
+          said = "";
+          if (entry) follow(accepted.text);
+          pace.stop();
+          if (report.alone) {
+            await load();
+            return !changed;
+          }
+          return true;
+        }
+        base = accepted;
+        own = true;
+        pace.answered();
+        pace.typed();
+        return false;
+      }
+      pace.answered();
+      if (!stillChanged()) await load();
+      return !stillChanged();
+    }
     if (offline && !gone) {
       loud = true;
       pace.again();
@@ -684,7 +749,7 @@
       if (gone)
         ctx.toast(
           from
-            ? `${title}: ${failure}`
+            ? `${pageTitle}: ${failure}`
             : away
               ? failure
               : t.save.reopen(failure),
@@ -706,7 +771,7 @@
       : undefined;
     if (from && other) {
       ctx.toast(
-        t.save.both(title, titleOf(written.name)),
+        t.save.both(pageTitle, titleOf(written.name)),
       );
     }
     if (from && other && !written.base && text !== sent) {
@@ -1129,6 +1194,10 @@
         oninput={() => {
           own = true;
           given = false;
+          if (heldUndo) {
+            heldUndo = false;
+            failure = "";
+          }
           pace.typed();
         }}
       />

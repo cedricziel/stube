@@ -22,6 +22,12 @@ or phone, unless the person chose a language. It SHALL use English if none match
 - **WHEN** a signed-in person with "Same as this device" uses a device set to `en-GB`
 - **THEN** the texts are the English ones, and dates are written as in the United Kingdom
 
+#### Scenario: German does not arrive
+
+- **WHEN** a German member opens a window on the web and its German texts fail to load, or
+  have not arrived after 10 seconds
+- **THEN** the window opens in English, and texts that arrive later do not change it
+
 ### Requirement: Choose a language
 
 A signed-in person SHALL be able to choose **Same as this device**, **English**,

@@ -13,6 +13,7 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/library_session.dart';
+import 'support/semantics_labels.dart';
 import 'support/vertical_scrollable.dart';
 
 void main() {
@@ -73,22 +74,19 @@ void main() {
       expect(rects[2].top - rects[0].bottom, closeTo(2, 0.01));
 
       final month = tester.getRect(find.text('April 2026'));
-      final friday = find.text('Fri 10 Apr');
-      final thursday = find.text('Thu 9 Apr');
       expect(find.text('Friday, 10 April 2026'), findsNothing);
       expect(find.text('Thursday, 9 April 2026'), findsNothing);
       expect(find.text('7 items'), findsOneWidget);
-      expect(month.bottom, lessThanOrEqualTo(tester.getRect(friday).top));
-      expect(tester.getRect(friday).bottom, lessThanOrEqualTo(rects[0].top));
-      expect(rects[3].bottom, lessThanOrEqualTo(tester.getRect(thursday).top));
-      expect(tester.getRect(thursday).bottom, lessThanOrEqualTo(rects[4].top));
-      for (final (day, full) in [
-        (friday, 'Friday, 10 April 2026'),
-        (thursday, 'Thursday, 9 April 2026'),
-      ]) {
-        final data = tester.getSemantics(day).getSemanticsData();
-        expect(data.flagsCollection.isHeader, isTrue);
-        expect(data.label, full, reason: 'readers hear the full date once');
+      expect(month.bottom, lessThanOrEqualTo(rects[0].top));
+      for (final (chip, rect) in [('10 Apr', rects[0]), ('9 Apr', rects[4])]) {
+        expect(rect.contains(tester.getTopLeft(find.text(chip))), isTrue);
+      }
+      for (final full in ['Friday, 10 April 2026', 'Thursday, 9 April 2026']) {
+        expect(
+          headerLabels(tester).where((label) => label == full),
+          hasLength(1),
+          reason: 'readers hear the full date once',
+        );
       }
 
       await _pump(tester, const Size(320, 400), items);
@@ -242,7 +240,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('7 items'), findsOneWidget);
-        expect(find.text('Fri 10 Apr'), findsOneWidget);
+        expect(find.text('10 Apr'), findsOneWidget);
         final account = find.byTooltip('Account');
         expect(tester.getSize(account).width, greaterThanOrEqualTo(48));
         expect(tester.getSize(account).height, greaterThanOrEqualTo(48));
