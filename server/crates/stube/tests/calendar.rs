@@ -908,3 +908,182 @@ async fn a_large_multiget_says_which_events_did_not_fit() {
     assert_eq!(rounds, 2);
     f.stop().await;
 }
+
+fn put_ical(phone: &Phone, name: &str, source: &str) {
+    let path = format!("{COLLECTION}{name}.ics");
+    let create = [
+        ("If-None-Match", "*"),
+        ("Content-Type", "text/calendar; charset=utf-8"),
+    ];
+    let saved = phone.send("PUT", &path, &create, source);
+    assert_eq!(saved.status, 201, "{}", saved.text);
+}
+
+fn documented_calendar() -> &'static stube_testkit::documented::Documented {
+    static DOCUMENTED: std::sync::OnceLock<stube_testkit::documented::Documented> =
+        std::sync::OnceLock::new();
+    DOCUMENTED.get_or_init(|| {
+        let contributions =
+            stube::server::contributions_for(vec![Box::new(stube_calendar::Calendar::default())])
+                .unwrap();
+        stube_testkit::documented::Documented::new(
+            contributions
+                .get::<stube_sdk::RouteSpec>()
+                .filter(|(module, _)| *module == "calendar")
+                .map(|(_, route)| route),
+        )
+    })
+}
+
+fn answers_documented_occurrences(reply: &parity::Reply) {
+    let headers = axum::http::HeaderMap::new();
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    documented_calendar().check(stube_testkit::documented::Exchange {
+        method: &axum::http::Method::GET,
+        path: "/occurrences",
+        request: &serde_json::Value::Null,
+        status: axum::http::StatusCode::OK,
+        headers: &headers,
+        answer: &reply.body,
+    });
+}
+
+const CANCELLED_SERIES: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stube//Test//EN\r\n\
+BEGIN:VEVENT\r\nUID:cancelled-series\r\nDTSTAMP:20270301T080000Z\r\n\
+DTSTART:20270323T140000Z\r\nDTEND:20270323T150000Z\r\nRRULE:FREQ=DAILY;COUNT=2\r\n\
+SUMMARY:School sports\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+const CANCELLED_DAY: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stube//Test//EN\r\n\
+BEGIN:VEVENT\r\nUID:cancelled-day\r\nDTSTAMP:20270301T080000Z\r\n\
+DTSTART:20270310T160000Z\r\nDTEND:20270310T170000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\n\
+SUMMARY:Choir\r\nEND:VEVENT\r\n\
+BEGIN:VEVENT\r\nUID:cancelled-day\r\nDTSTAMP:20270301T080000Z\r\n\
+RECURRENCE-ID:20270311T160000Z\r\nDTSTART:20270311T160000Z\r\nDTEND:20270311T170000Z\r\n\
+SUMMARY:Choir\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+const ORDINARY: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Stube//Test//EN\r\n\
+BEGIN:VEVENT\r\nUID:ordinary\r\nDTSTAMP:20270301T080000Z\r\n\
+DTSTART:20270315T100000Z\r\nDTEND:20270315T110000Z\r\nSUMMARY:Dentist\r\n\
+END:VEVENT\r\nEND:VCALENDAR\r\n";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_parity() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    put_ical(&phone, "cancelled-series", CANCELLED_SERIES);
+    put_ical(&phone, "cancelled-day", CANCELLED_DAY);
+    put_ical(&phone, "ordinary", ORDINARY);
+    let members = callers(&f);
+    let month = occurrences(&f, &members, &MARCH);
+    answers_documented_occurrences(&month);
+    let items = month.body["items"].as_array().unwrap();
+    let series: Vec<_> = items
+        .iter()
+        .filter(|item| item["title"] == "School sports")
+        .collect();
+    assert_eq!(series.len(), 2, "{}", month.text);
+    assert!(series.iter().all(|item| item["cancelled"] == true));
+    let choir: Vec<_> = items
+        .iter()
+        .filter(|item| item["title"] == "Choir")
+        .collect();
+    assert_eq!(choir.len(), 3, "{}", month.text);
+    for item in choir {
+        if item["changed"] == true {
+            assert_eq!(item["cancelled"], true, "{item}");
+        } else {
+            assert!(item.get("cancelled").is_none(), "{item}");
+        }
+    }
+    let ordinary = items
+        .iter()
+        .find(|item| item["title"] == "Dentist")
+        .unwrap();
+    assert!(ordinary.get("cancelled").is_none());
+
+    // A caller without access never sees the cancelled day.
+    let unscoped = f.token("user", "core:read calendar:write", "/api", f.home);
+    let refused = f.rest(
+        &unscoped,
+        "GET",
+        "/api/calendar/v1/occurrences?from=2027-03-01&to=2027-04-01&time_zone=Europe/Berlin",
+        None,
+    );
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    assert!(!refused.text.contains("School sports"));
+    let guest = f.new_member().await;
+    demote(&f, guest).await;
+    let guest = f.token_for(guest, "user", "core:read calendar:read", "/api");
+    let refused = f.rest(
+        &guest,
+        "GET",
+        "/api/calendar/v1/occurrences?from=2027-03-01&to=2027-04-01&time_zone=Europe/Berlin",
+        None,
+    );
+    assert_eq!(refused.status, 403, "{}", refused.text);
+    assert_eq!(refused.problem(), "urn:stube:problem:forbidden");
+    assert!(!refused.text.contains("School sports"));
+
+    // Another household gets no day of it.
+    f.join_other().await;
+    f.approve_client_in(f.account, "parity", f.other).await;
+    enable(&f, f.other).await;
+    let away = (
+        f.token(
+            "user",
+            "core:read calendar:read calendar:write",
+            "/api",
+            f.other,
+        ),
+        f.token(
+            "agent",
+            "core:read calendar:read calendar:write",
+            "/mcp",
+            f.other,
+        ),
+    );
+    let foreign = occurrences(&f, &away, &MARCH);
+    answers_documented_occurrences(&foreign);
+    assert_eq!(
+        foreign.body["items"],
+        serde_json::json!([]),
+        "{}",
+        foreign.text
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn other_days_answer_as_before() {
+    let f = enabled().await;
+    let phone = Phone::new(&f, f.account).await;
+    put_ical(&phone, "ordinary", ORDINARY);
+    let month = occurrences(&f, &callers(&f), &MARCH);
+    answers_documented_occurrences(&month);
+    let items = month.body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{}", month.text);
+    let item = items[0].as_object().unwrap();
+    let mut keys: Vec<_> = item.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "all_day",
+            "calendar",
+            "changed",
+            "end",
+            "etag",
+            "first",
+            "id",
+            "place",
+            "recurrence_id",
+            "repeats",
+            "start",
+            "title",
+            "too_often"
+        ]
+    );
+    assert!(month.text.contains("\"title\":\"Dentist\""));
+    f.stop().await;
+}

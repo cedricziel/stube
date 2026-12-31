@@ -2250,6 +2250,7 @@ class CalendarOccurrence {
     required this.allDay,
     this.birthday,
     required this.calendar,
+    this.cancelled,
     required this.changed,
     required this.end,
     required this.etag,
@@ -2272,6 +2273,7 @@ class CalendarOccurrence {
                 json['birthday'] as Map<String, dynamic>,
               ),
         calendar: json['calendar'] as String,
+        cancelled: json['cancelled'] == null ? null : json['cancelled'] as bool,
         changed: json['changed'] as bool,
         end: json['end'] as String,
         etag: json['etag'] as String,
@@ -2290,6 +2292,7 @@ class CalendarOccurrence {
   final bool allDay;
   final CalendarBirthday? birthday;
   final String calendar;
+  final bool? cancelled;
   final bool changed;
   final String end;
   final String etag;
@@ -2305,6 +2308,7 @@ class CalendarOccurrence {
     'all_day': allDay,
     if (birthday != null) 'birthday': birthday!.toJson(),
     'calendar': calendar,
+    if (cancelled != null) 'cancelled': cancelled!,
     'changed': changed,
     'end': end,
     'etag': etag,
