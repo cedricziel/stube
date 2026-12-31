@@ -44,7 +44,7 @@ impl Guest for Module {
 }
 
 impl handler::Guest for Module {
-    fn call_tool(_: &CallCtx, action: String, arguments: String) -> Result<String, Problem> {
+    fn call_tool(ctx: &CallCtx, action: String, arguments: String) -> Result<String, Problem> {
         match action.as_str() {
             "echo" => Ok(arguments),
             "count" => Ok(CALLS.fetch_add(1, Ordering::Relaxed).to_string()),
@@ -67,6 +67,23 @@ impl handler::Guest for Module {
                 Ok(table
                     .insert(&[(field, records::CellValue::Text("Rice".to_owned()))])?
                     .id)
+            }
+            "row" => {
+                let (id, row) = arguments.split_once(' ').unwrap();
+                Ok(records::open(id)?.get(row)?.cells.len().to_string())
+            }
+            "progress" => {
+                ctx.progress(1.0, Some(2.0), Some("half"));
+                assert!(ctx.replayed_result().is_none());
+                assert!(ctx.complete_replay("{}").is_ok());
+                Ok(ctx.is_cancelled().to_string())
+            }
+            // Keeps an export open until the time is over.
+            "keep_export" => {
+                let _snapshot = records::open(&arguments)?.export()?;
+                loop {
+                    std::hint::black_box(());
+                }
             }
             "rows" => {
                 let (table, field) = open(&arguments)?;

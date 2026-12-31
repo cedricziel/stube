@@ -28,6 +28,10 @@ struct Home {
 
 impl Home {
     async fn new() -> Self {
+        Self::within(Limits::default()).await
+    }
+
+    async fn within(limits: Limits) -> Self {
         let db = TestDb::new().await.unwrap();
         stube_db::migrate::migrate(
             db.db(),
@@ -75,10 +79,7 @@ impl Home {
         let first = households.create("first").await.unwrap().id;
         let second = households.create("second").await.unwrap().id;
         Self {
-            module: Host::new(Limits::default())
-                .unwrap()
-                .load(COMPONENT)
-                .unwrap(),
+            module: Host::new(limits).unwrap().load(COMPONENT).unwrap(),
             records: store("inventory"),
             other: store("tables"),
             ada: member(&db, first, "ada").await,
@@ -176,6 +177,7 @@ async fn component_acts_as_the_caller() {
     assert_eq!(row.cells.len(), 1);
 
     let patched = format!("{id} {}", made.result);
+    assert_eq!(home.ok(&home.ada, Rights::Read, "row", &patched).await, "1");
     assert_eq!(
         home.ok(&home.ada, Rights::Write, "patch", &patched).await,
         "2"
@@ -298,4 +300,26 @@ async fn undeclared_deletion_is_refused() {
         home.refused(&home.bo, Rights::Read, "titles", &id).await,
         404
     );
+}
+
+#[tokio::test]
+async fn exports_wait_for_their_turn() {
+    let home = Home::within(Limits {
+        exports: 1,
+        time: std::time::Duration::from_secs(2),
+        ..Limits::default()
+    })
+    .await;
+    let id = home.ok(&home.ada, Rights::Write, "create", "Pantry").await;
+    let keep = home.call(&home.ada, Rights::Read, "keep_export", &id);
+    let second = async {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        // Other work does not wait for the export.
+        assert_eq!(home.ok(&home.ada, Rights::Read, "rows", &id).await, "0");
+        home.ok(&home.ada, Rights::Read, "export", &id).await
+    };
+    let start = std::time::Instant::now();
+    let (keep, _) = tokio::join!(keep, second);
+    assert!(matches!(keep, Err(CallError::TimedOut)));
+    assert!(start.elapsed() >= std::time::Duration::from_secs(2));
 }

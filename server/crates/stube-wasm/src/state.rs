@@ -1,5 +1,8 @@
 //! What the host keeps for one call, and the functions that the component can call.
 
+use std::sync::Arc;
+
+use tokio::sync::Semaphore;
 use wasmtime::component::{HasData, Resource, ResourceTable};
 
 use crate::bindings::stube::core::{call_context, mcp_types, types};
@@ -21,6 +24,8 @@ pub(crate) struct State {
     pub(crate) caller: Caller,
     pub(crate) seen: Seen,
     pub(crate) exporting: bool,
+    /// The turns for exports, of the whole server.
+    pub(crate) exports: Arc<Semaphore>,
     budget: Budget,
 }
 
@@ -33,7 +38,7 @@ impl HasData for Access {
 }
 
 impl State {
-    pub(crate) fn new(caller: Caller, memory: usize) -> Self {
+    pub(crate) fn new(caller: Caller, exports: Arc<Semaphore>, memory: usize) -> Self {
         let mut table = ResourceTable::new();
         table.set_max_capacity(HANDLES);
         Self {
@@ -41,6 +46,7 @@ impl State {
             caller,
             seen: Seen::default(),
             exporting: false,
+            exports,
             budget: Budget::new(memory),
         }
     }

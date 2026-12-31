@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use stube_sdk::records::{self as sdk, Records, Role};
 use stube_sdk::{AccountId, CoreProblem, FieldError, Principal, Problem};
+use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 use wasmtime::component::Resource;
 
@@ -78,9 +79,12 @@ const fn rank(role: Role) -> u8 {
 #[expect(unreachable_pub, reason = "the generated bindings re-export it")]
 pub struct Collection(Uuid);
 
-/// A running export.
+/// A running export, and its turn.
 #[expect(unreachable_pub, reason = "the generated bindings re-export it")]
-pub struct Snapshot(Box<dyn sdk::Snapshot>);
+pub struct Snapshot {
+    rows: Box<dyn sdk::Snapshot>,
+    _turn: OwnedSemaphorePermit,
+}
 
 impl Caller {
     fn need(&self, rights: Rights) -> Result<(), Problem> {
@@ -94,6 +98,15 @@ impl Caller {
 impl State {
     fn id(&self, collection: &Resource<Collection>) -> wasmtime::Result<Uuid> {
         Ok(self.table.get(collection)?.0)
+    }
+
+    fn described(
+        &mut self,
+        found: Result<sdk::Collection, Problem>,
+    ) -> Result<wit::Metadata, wit::Problem> {
+        let found = found?;
+        self.seen.add(&found);
+        Ok(found.into())
     }
 
     fn opened(&mut self, found: Result<sdk::Collection, Problem>) -> Answer<Resource<Collection>> {
@@ -139,12 +152,12 @@ impl wit::Host for State {
 
 impl wit::HostSnapshot for State {
     fn schema(&mut self, snapshot: Resource<Snapshot>) -> wasmtime::Result<Vec<u8>> {
-        Ok(self.table.get(&snapshot)?.0.schema().to_vec())
+        Ok(self.table.get(&snapshot)?.rows.schema().to_vec())
     }
 
     async fn next(&mut self, snapshot: Resource<Snapshot>) -> Answer<Option<Vec<u8>>> {
         let snapshot = self.table.get_mut(&snapshot)?;
-        Ok(snapshot.0.next().await.map_err(Into::into))
+        Ok(snapshot.rows.next().await.map_err(Into::into))
     }
 
     fn drop(&mut self, snapshot: Resource<Snapshot>) -> wasmtime::Result<()> {
@@ -155,16 +168,21 @@ impl wit::HostSnapshot for State {
 }
 
 impl wit::HostCollection for State {
-    /// One at a time: each holds a database connection until it is dropped.
+    /// Each holds a database connection until it is dropped, so a call has one at a time and
+    /// waits until few enough run in the whole server.
     async fn export(&mut self, collection: Resource<Collection>) -> Answer<Resource<Snapshot>> {
         let id = self.id(&collection)?;
         if self.exporting {
             return Ok(Err(Problem::core(CoreProblem::RateLimited).into()));
         }
+        let turn = Arc::clone(&self.exports).acquire_owned().await?;
         let started = self.caller.records.export(&self.caller.actor, id).await;
         Ok(match started {
             Ok(snapshot) => {
-                let snapshot = self.table.push(Snapshot(snapshot))?;
+                let snapshot = self.table.push(Snapshot {
+                    rows: snapshot,
+                    _turn: turn,
+                })?;
                 self.exporting = true;
                 Ok(snapshot)
             }
@@ -270,13 +288,13 @@ impl wit::HostCollection for State {
         let id = self.id(&collection)?;
         let caller = &self.caller;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let changed = async {
             caller.need(Rights::Write)?;
-            let changed = records.alter(actor, None, id, revision, change.try_into()?);
-            Ok(changed.await?.into())
+            let change = change.try_into()?;
+            records.alter(actor, None, id, revision, change).await
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.described(changed))
     }
 
     async fn grants(&mut self, collection: Resource<Collection>) -> Answer<Vec<wit::Grant>> {
@@ -297,7 +315,7 @@ impl wit::HostCollection for State {
         let id = self.id(&collection)?;
         let caller = &self.caller;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let changed = async {
             caller.need(match access {
                 Some(_) => Rights::Write,
                 None => Rights::Delete,
@@ -306,17 +324,18 @@ impl wit::HostCollection for State {
                 .parse()
                 .map_err(|_| invalid("/account-id", "not an account ID"))?;
             let role = access.map(Into::into);
-            let changed = records.grant(actor, None, id, revision, account, role);
-            Ok(changed.await?.into())
+            records
+                .grant(actor, None, id, revision, account, role)
+                .await
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.described(changed))
     }
 
     async fn describe(&mut self, collection: Resource<Collection>) -> Answer<wit::Metadata> {
         let id = self.id(&collection)?;
         let found = self.caller.records.open(&self.caller.actor, id).await;
-        Ok(found.map(Into::into).map_err(Into::into))
+        Ok(self.described(found))
     }
 
     fn drop(&mut self, collection: Resource<Collection>) -> wasmtime::Result<()> {

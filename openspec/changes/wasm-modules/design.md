@@ -63,11 +63,11 @@ The component is compiled once at startup. Each call instantiates it, runs one e
 
 ### D5. The host names the actor
 
-The Records functions take no actor, household or module. The host binds them from `ToolCallCtx`, and `RecordStore` checks grants as it does for Tables. One call can hold 1,000 handles and run one export, because an export keeps a database connection. A component can pass any collection ID and gets not-found for one that the member cannot read or that belongs to another module.
+The Records functions take no actor, household or module. The host binds them from `ToolCallCtx`, and `RecordStore` checks grants as it does for Tables. One call can hold 1,000 handles and run one export. Two exports can run in the whole server, because each keeps a database connection. A component can pass any collection ID and gets not-found for one that the member cannot read or that belongs to another module.
 
 ### D6. The host enforces what an action declares
 
-A tool description is a claim from untrusted code, and an assistant acts on it. So the host refuses record changes from an action declared `read-only`, and refuses deletions and grant removals from one not declared `destructive`. The confirmation that MCP asks for destructive tools then covers every deletion. `output-trust` is always `user-controlled`. The host refuses a package whose action asks for extra scopes.
+A tool description is a claim from untrusted code, and an assistant acts on it. So the host refuses record changes from an action declared `read-only`, and refuses deletions and grant removals from one not declared `destructive`. Clearing cells and lowering an editor to a reader are changes, not removals; the author guide says so. The confirmation that MCP asks for destructive tools then covers every deletion. `output-trust` is always `user-controlled`. The host refuses a package whose action asks for extra scopes.
 
 ### D7. REST comes from the same declaration
 

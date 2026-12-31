@@ -82,6 +82,7 @@ pub struct Output {
 pub struct Host {
     engine: Engine,
     limits: Limits,
+    exports: Arc<Semaphore>,
 }
 
 impl Host {
@@ -106,7 +107,11 @@ impl Host {
                     std::thread::sleep(TICK);
                 }
             })?;
-        Ok(Self { engine, limits })
+        Ok(Self {
+            engine,
+            exports: Arc::new(Semaphore::new(limits.exports)),
+            limits,
+        })
     }
 
     /// Compiles `bytes`. This takes processor time in proportion to the file, so call it at
@@ -160,6 +165,7 @@ pub struct Loaded {
     engine: Engine,
     limits: Limits,
     running: Arc<Semaphore>,
+    exports: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for Loaded {
@@ -174,6 +180,7 @@ impl Loaded {
             module: WasmModulePre::new(instance).map_err(LoadError::Invalid)?,
             engine: host.engine.clone(),
             running: Arc::new(Semaphore::new(host.limits.calls)),
+            exports: Arc::clone(&host.exports),
             limits: host.limits.clone(),
         })
     }
@@ -228,7 +235,10 @@ impl Loaded {
     }
 
     fn store(&self, caller: Caller) -> Store<State> {
-        let mut store = Store::new(&self.engine, State::new(caller, self.limits.memory));
+        let mut store = Store::new(
+            &self.engine,
+            State::new(caller, Arc::clone(&self.exports), self.limits.memory),
+        );
         store.limiter(State::budget);
         store.set_hostcall_fuel(self.limits.message);
         // Wasmtime's own yield asks to run again at once, and tokio then looks at timers and

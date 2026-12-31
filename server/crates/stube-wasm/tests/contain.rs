@@ -44,6 +44,13 @@ async fn component_from_the_first_contract_still_loads() {
     ));
 }
 
+#[tokio::test]
+async fn component_reaches_its_call() {
+    let module = load(Limits::default());
+    let cancelled = module.call(nobody(), "progress", "").await.unwrap();
+    assert_eq!(cancelled.result, "false");
+}
+
 /// One thread runs everything here, so a loop that never yields would stop the test.
 #[tokio::test(flavor = "current_thread")]
 async fn endless_loop_ends_at_the_deadline_while_others_run() {
@@ -90,14 +97,20 @@ async fn waiting_for_a_turn_counts_as_time() {
 async fn memory_limit_ends_only_the_call() {
     let module = load(Limits::default());
     // A 32-bit memory could hold both, so only the limit of 64 MiB tells them apart.
-    assert_eq!(module.call(nobody(), "hold", "50").await.unwrap().result, "52428800");
+    assert_eq!(
+        module.call(nobody(), "hold", "50").await.unwrap().result,
+        "52428800"
+    );
     for (action, arguments) in [("hold", "70"), ("fill", "")] {
         assert!(matches!(
             module.call(nobody(), action, arguments).await,
             Err(CallError::Failed)
         ));
     }
-    assert_eq!(module.call(nobody(), "echo", "next").await.unwrap().result, "next");
+    assert_eq!(
+        module.call(nobody(), "echo", "next").await.unwrap().result,
+        "next"
+    );
 }
 
 /// Each asks for memory of the server that its own memories do not show.
