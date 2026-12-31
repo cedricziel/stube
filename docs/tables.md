@@ -27,11 +27,11 @@ When Stube is in German, numbers have a decimal comma and dates start with the d
 
 To change a row select **Open** on the web (its accessible name is **Open row Drill**) or select the row in Hub. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
 
-To see changes from another person select **Refresh** or return to the window. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
+To see changes from another person select **Refresh** or return to the window. In an open table in Hub, **Refresh**, **Share** and **Export** are behind **More actions** (⋮) at the top. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
 
 ## Share, change a role or revoke access
 
-Only the owner sees **Share**. Select **Share** to open **Share “Household inventory”**.
+Only the owner sees **Share**. Select **Share**, in Hub behind **More actions**, to open **Share “Household inventory”**.
 
 - To add someone on the web choose a member under **Person** and a role under **Access**, then select **Share**. In Hub choose the person and role chips, then select **Share**. A confirmed change closes **Share** in Hub; open it again to see the updated access.
 - **Reader** can see and export the table. **Editor** can also add, change and delete rows. Only the owner can change the table name, columns or sharing.
@@ -48,7 +48,7 @@ On the web choose a column under **Filter column**, enter **Filter value** and w
 
 On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Sort by** and **Sort direction**. **Default order** is the original row order.
 
-In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. For a **Boolean** column choose **Yes** or **No** instead of entering a value. After applying, select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**.
+In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. For a **Boolean** column choose **Yes** or **No** instead of entering a value. After applying, the chip names the column, such as **Filtered: Price**. Select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**. The chip then reads, for example, **Sorted: Price**.
 
 Filtering and sorting apply on the server. The grid loads 50 rows at a time. More rows load as you scroll; Hub also shows **Load more**.
 
@@ -65,7 +65,7 @@ If the web cannot confirm a change, the dialog offers **Try again** and repeats 
 
 ## Export a copy
 
-Select **Export** on any table you can see. The **Export “Household inventory”** dialog says the whole table is included, even rows hidden by a filter, and saved copies stay on the device after access is revoked. Select **Save ZIP** on the web to save `Household inventory.zip`. In Hub select **Export**, then **Export** again in the dialog and choose where to save the ZIP.
+Select **Export** on any table you can see. The **Export “Household inventory”** dialog says the whole table is included, even rows hidden by a filter, and saved copies stay on the device after access is revoked. Select **Save ZIP** on the web to save `Household inventory.zip`. In Hub select **More actions**, then **Export**, then **Export** again in the dialog and choose where to save the ZIP.
 
 The ZIP has two files, `schema.json` and `rows.jsonl`. `schema.json` holds the format version, the table details and the ordered columns with stable IDs, names and types. `rows.jsonl` holds one JSON object per line with each row's ID, revision and cells keyed by column ID. Values keep their type. Decimals keep the written digits, dates use ISO text, Boolean is true or false and blank cells are left out. The archive is one consistent snapshot of all rows, not only the filtered page. Make a new export after later changes.
 

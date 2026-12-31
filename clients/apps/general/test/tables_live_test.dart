@@ -21,6 +21,7 @@ import 'package:stube_module/stube_module.dart'
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/fixture.dart' show real, settleOrFail;
+import 'support/page_bar.dart';
 
 void main() {
   final livePath = Platform.environment['STUBE_LIVE'];
@@ -106,6 +107,7 @@ void main() {
       String text, {
       bool last = false,
     }) async {
+      await showBarAction(tester, text);
       final finder = find.text(text);
       expect(finder, findsWidgets, reason: 'missing text: $text');
       final target = last ? finder.last : finder.first;
@@ -130,7 +132,7 @@ void main() {
       done: () => find.text('No rows yet').evaluate().isNotEmpty,
       what: 'empty Hub inventory grid',
     );
-    expect(find.text('Share'), findsNothing, reason: 'grants are owner-only');
+    expect(barOffers('Share'), isFalse, reason: 'grants are owner-only');
     expect(find.text('Columns'), findsNothing, reason: 'schema is owner-only');
 
     // Robin adds Drill in the real mounted TablesModule editor.
