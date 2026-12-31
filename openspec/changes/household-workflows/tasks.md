@@ -113,7 +113,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12d-handoff. Deliver only approved crossings
 
-- [ ] 12d-handoff.1 After 12c3, fail `unapproved_crossing_leaves_no_run_or_job` and `refused_rule_does_not_block_another_rule` before the pantry subscriber hands its match to the approved enqueue. Send no deduplication key. Treat `Forbidden` as final for that match, keep no run for it and handle the rest of the event. Any other failure rolls the delivery back. Move the existing delivery tests to real, approved Records crossings and keep every case they cover.
+- [x] 12d-handoff.1 After 12c3, fail `unapproved_crossing_leaves_no_run_or_job` and `refused_rule_does_not_block_another_rule` before the pantry subscriber hands its match to the approved enqueue. Send no deduplication key. Treat `Forbidden` as final for that match, keep no run for it and handle the rest of the event. Any other failure rolls the delivery back. Move the existing delivery tests to real, approved Records crossings and keep every case they cover.
 
 ## 12d. Execute an authorized shopping action
 
