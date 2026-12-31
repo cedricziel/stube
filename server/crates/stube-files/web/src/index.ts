@@ -26,11 +26,7 @@ export function mount(
     });
     return { unmount: () => unmount(app) };
   };
-  // Files is the other window of this bundle, and still in English.
-  const german =
-    ctx.module.id === "notes"
-      ? translateWindow(el, ctx.session.locale, loadTexts)
-      : null;
+  const german = translateWindow(el, ctx.session.locale, loadTexts);
   return german
     ? german.then((uiTexts) => show(loadedTexts(), uiTexts))
     : show(null);

@@ -104,7 +104,7 @@ screen in German.
 - [x] 6.1m "manages the folders of the server in german", "says in german what to do about a folder": folders on the server's disks, attaching and detaching them, and the banner above their files have German texts.
 - [x] 6.1n "tells_in_german_which_macs_sync_a_folder", "exports_a_folder_in_german": the sync of a folder with a computer, and copying a folder to a chosen place, have German texts.
 - [x] 6.1o "previews_and_copies_a_folder_in_german", "keeps the words of saved progress": the preview of a folder of another service, and its copy, have German texts.
-- [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
+- [x] 6.1 Start with `opens_files_in_german`, `a_file_without_an_answer_is_told_in_german` and `a_note_without_an_answer_is_told_in_german`. Files on the web shows German. What Files and Notes say without an answer from the server is in the language of the window. Hub calls a person's own files "Eigene Dateien", as Files does. Settings no longer says that the apps are in English.
 
 ## 7. Photos and Music on the web in German
 
@@ -150,5 +150,5 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 ## 9. Guides in German
 
-- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German. Remove the sentence about apps that are still in English.
+- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
 - [ ] 9.2 Run the proof from the proposal with `verify` and record it here.

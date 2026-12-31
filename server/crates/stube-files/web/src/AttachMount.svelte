@@ -9,7 +9,7 @@
     attachMount,
     getNode,
     newKey,
-    toProblem,
+    refusedWith,
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
   import { offerName } from "./mounts.ts";
@@ -104,14 +104,13 @@
       onattached(wanted);
       open = false;
     } catch (error) {
-      if (!unanswered(error) || toProblem(error).status === 409) sent = null;
-      const problem = toProblem(error);
-      if (problem.type === "urn:stube:problem:files:name-conflict")
+      if (!unanswered(error) || (error instanceof ProblemError && error.status === 409)) sent = null;
+      if (refusedWith(error, "urn:stube:problem:files:name-conflict"))
         nameError = t.attach.taken(labelOf(destination));
       else
         failure =
           error instanceof ProblemError
-            ? t.refused(problem.detail ?? problem.title)
+            ? t.refused(error.detail ?? error.title)
             : w.unread.detail;
     } finally {
       busy = false;

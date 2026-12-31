@@ -495,6 +495,7 @@
         signal: ctx.signal,
         spaces: () => spaces,
         names: t.places,
+        unread: w.unread,
         onChange: (state) => {
           found = state;
         },
