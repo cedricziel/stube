@@ -72,6 +72,20 @@ describe("Photos for a German account", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("Die Mediathek konnte nicht geladen werden");
   });
 
+  it("offers_another_try_when_the_timeline_did_not_load", async () => {
+    let down = true;
+    open("/", {
+      session: { kind: "user", role: "member", locale: "de" },
+      timeline: () => (down ? new Response("no", { status: 502 }) : undefined),
+    });
+
+    const retry = await screen.findByRole("button", { name: "Noch einmal versuchen" });
+    down = false;
+    await fireEvent.click(retry);
+
+    expect(await screen.findByRole("option", { name: /^Foto vom/ })).toBeTruthy();
+  });
+
   it("stays_english_for_others", async () => {
     const { element, ctx } = open("/", { session: { kind: "user", role: "member", locale: "fr" } });
 

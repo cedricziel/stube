@@ -29,7 +29,7 @@
   import { uploadTexts } from "./texts/upload-en.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
+  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, readProblem, type AlbumSummary } from "./albums.ts";
   import NewAlbum from "./NewAlbum.svelte";
   import AlbumMenu from "./AlbumMenu.svelte";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
@@ -986,13 +986,7 @@
         })
         .catch((error: unknown) => {
           if (ctx.signal.aborted || job.generation !== generation) return;
-          const failure =
-            error instanceof ProblemError
-              ? error
-              : new ProblemError(
-                  { title: texts.timeline.monthFailed, status: 500 },
-                  new Response(null, { status: 500 }),
-                );
+          const failure = readProblem(error, texts.timeline.monthFailed);
           const keep = keepsItems(error);
           contents = {
             ...contents,
@@ -1104,13 +1098,8 @@
       listFailed = true;
       // As for a month: what may pass takes nothing off the screen, nor a dialog open over it.
       if (buckets.length > 0 && keepsItems(error)) return true;
-      problem =
-        error instanceof ProblemError
-          ? error
-          : new ProblemError(
-              { title: texts.timeline.loadFailed, status: 500 },
-              new Response(null, { status: 500 }),
-            );
+      // Also one the server does not explain offers another try.
+      problem = readProblem(error, texts.timeline.loadFailed);
       return true;
     } finally {
       if (started === generation) loading = false;
