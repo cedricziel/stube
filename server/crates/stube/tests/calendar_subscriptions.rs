@@ -2919,6 +2919,160 @@ async fn reads_are_spread_over_the_hour() {
 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pages_and_phones_cause_no_request() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    assert_eq!(outbound.requests(), 1);
+    let before: i64 = {
+        let pool = f.admin_pool().await;
+        let found: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.jobs WHERE kind='calendar.feed'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        pool.close().await;
+        found
+    };
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1);
+    let event = event_uuid(&days[0]);
+    let got = anna.text(&f, &event);
+    assert_eq!(got.status, 200, "{}", got.text);
+    let tool = anna.tool(
+        &f,
+        "get_event",
+        &json!({"id": format!("stube:calendar:event:{event}")}),
+    );
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    let listed = anna.listed(&f);
+    assert!(listed.iter().any(|item| item["id"] == id));
+    assert!(search(&f, &anna, "sports").text.contains("Sports day"));
+    let folder = format!("/dav/calendar/{calendar}/");
+    let props = anna.phone.send("PROPFIND", &folder, &[("Depth", "1")], "");
+    assert_eq!(props.status, 207, "{}", props.text);
+    assert_eq!(caldav_get(&anna, calendar, &event).status, 200);
+    let report = r#"<C:calendar-query xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"><D:prop><D:getetag/><C:calendar-data/></D:prop><C:filter><C:comp-filter name="VCALENDAR"><C:comp-filter name="VEVENT"/></C:comp-filter></C:filter></C:calendar-query>"#;
+    let reported = anna
+        .phone
+        .send("REPORT", &folder, &[("Depth", "1")], report);
+    assert_eq!(reported.status, 207, "{}", reported.text);
+    assert_eq!(outbound.requests(), 1, "pages or phones asked the feed");
+    let after: i64 = {
+        let pool = f.admin_pool().await;
+        let found: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.jobs WHERE kind='calendar.feed'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        pool.close().await;
+        found
+    };
+    assert_eq!(after, before);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn feed_job_of_one_household_leaves_the_other() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    f.join_other().await;
+    enable(&f, f.other).await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    let scopes = "core:read calendar:read calendar:write";
+    let other = Person {
+        account: f.account,
+        callers: (
+            f.token("user", scopes, "/api", f.other),
+            f.token("agent", scopes, "/mcp", f.other),
+        ),
+        phone: Phone::scoped_in(&f, f.other, f.account, &["calendar:read", "calendar:write"]).await,
+    };
+
+    let (home_id, home_calendar) = subscribe_feeding(
+        &f,
+        &anna,
+        &outbound,
+        &feed(&school(
+            "school-1@example",
+            "Home event",
+            SPORTS,
+            SPORTS_END,
+            "",
+        )),
+    )
+    .await;
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Other event",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    let other_token = f.web_token_in(f.other, f.account, scopes);
+    let made = subscribe_with(
+        &f,
+        &other_token,
+        &json!({"address": FEED_URL, "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let other_id = made.body["id"].as_str().unwrap().to_owned();
+    let other_calendar = Uuid::parse_str(last(&other_id)).unwrap();
+    wait_feed_jobs(&f, 2).await;
+    let other_before = snapshot(&f, f.other, &other, &other_id, other_calendar).await;
+    assert_eq!(other_before.events.len(), 1);
+    assert!(other_before.events[0].4.contains("SUMMARY:Other event"));
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Home moved",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, home_calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    let home_days = shown(&f, &anna, &home_id);
+    assert_eq!(home_days.len(), 1, "{home_days:?}");
+    assert_eq!(home_days[0]["title"], "Home moved");
+    let other_days = shown(&f, &other, &other_id);
+    assert_eq!(other_days.len(), 1, "{other_days:?}");
+    assert_eq!(other_days[0]["title"], "Other event");
+    assert_eq!(
+        snapshot(&f, f.other, &other, &other_id, other_calendar).await,
+        other_before,
+        "a read in one household changed the other"
+    );
+    for households in [f.home, f.other] {
+        let pool = f.admin_pool().await;
+        let payloads: Vec<Value> = sqlx::query_scalar(
+            "SELECT payload FROM core.jobs WHERE kind='calendar.feed' AND household_id=$1",
+        )
+        .bind(households)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        assert_ne!(payloads.len(), 0);
+        for payload in payloads {
+            assert_eq!(payload.as_object().unwrap().len(), 1, "{payload}");
+            assert!(payload["calendar"].is_string(), "{payload}");
+            assert!(!payload.to_string().contains("school.example"));
+            assert!(!payload.to_string().contains("feed.ics"));
+        }
+    }
+    f.stop().await;
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn school_event_appears_moves_and_is_cancelled() {
     let outbound = Outbound::default();
     let f = feeding(&outbound).await;
