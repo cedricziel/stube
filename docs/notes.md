@@ -47,7 +47,7 @@ What you type in a note stays in your browser, encrypted, until the server has i
 Two things to know:
 
 - A new note that was never saved is not kept yet. Leave its page open until the top says **Saved**.
-- In Hub, leave Notes open until your text is saved.
+- So far this is checked in Chromium only, which Chrome and Edge are built on. In any other browser, and in Hub, leave Notes open until your text is saved.
 
 If a note says "This browser does not keep unsaved text", leave its page open until the note is saved. This happens when the browser refuses to store anything, for example because the address of your server does not start with `https://`.
 
