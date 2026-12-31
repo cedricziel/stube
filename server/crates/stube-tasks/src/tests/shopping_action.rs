@@ -1,6 +1,6 @@
 //! Regression tests for the Tasks shopping action (household-workflows task 2.1).
 //!
-//! They run the service entry `shopping_action::execute(ctx, actor, execution_key, input)`
+//! They run the service entry `shopping_action::execute(ctx, actor, execution_key, input, None)`
 //! and the action handler registered through the Tasks SDK contributions. The entry returns
 //! the receipt's item ID, runs under the actor's principal, rechecks live membership and
 //! destination on every execution and replay, and commits one item with one household-scoped
@@ -103,7 +103,7 @@ async fn purchase(
     label: &str,
 ) -> Result<Uuid, Problem> {
     let input = action_input(list, label);
-    crate::shopping_action::execute(ctx, actor, key, &input).await
+    crate::shopping_action::execute(ctx, actor, key, &input, None).await
 }
 
 fn shopping_handler(all: &AllContributions) -> Option<&dyn ActionHandler> {

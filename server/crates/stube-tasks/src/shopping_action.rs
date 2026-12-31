@@ -40,15 +40,6 @@ pub(crate) async fn execute(
     actor: &Principal,
     execution_key: &str,
     input: &Value,
-) -> Result<Uuid, Problem> {
-    run(ctx, actor, execution_key, input, None).await
-}
-
-async fn run(
-    ctx: &ModuleCtx,
-    actor: &Principal,
-    execution_key: &str,
-    input: &Value,
     supplied: Option<HouseholdTx>,
 ) -> Result<Uuid, Problem> {
     if !actor.scopes().has("tasks:write") {
@@ -157,20 +148,9 @@ impl ActionHandler for ShoppingAction {
     ) -> BoxFuture<'a, Result<String, ActionError>> {
         Box::pin(async move {
             let tx = call.take_transaction()?;
-            let answer = match tx {
-                Some(tx) => {
-                    run(
-                        ctx,
-                        call.actor(),
-                        call.execution_key(),
-                        call.input(),
-                        Some(tx),
-                    )
-                    .await
-                }
-                None => execute(ctx, call.actor(), call.execution_key(), call.input()).await,
-            };
-            let item = answer.map_err(|problem| action_error(&problem))?;
+            let item = execute(ctx, call.actor(), call.execution_key(), call.input(), tx)
+                .await
+                .map_err(|problem| action_error(&problem))?;
             let id =
                 GlobalId::from_parts("tasks", "item", item).map_err(|_| ActionError::Internal)?;
             Ok(json!({"item_id": id}).to_string())
