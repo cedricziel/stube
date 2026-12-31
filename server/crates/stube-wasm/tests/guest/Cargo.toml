@@ -1,4 +1,4 @@
-# The source of `../components/contract-1.62.wasm`; see `../components/README.md`.
+# The source of `../components/contract-1.63.wasm`; see `../components/README.md`.
 [package]
 name = "stube-wasm-test-guest"
 version = "0.0.0"

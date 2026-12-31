@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use stube_wasm::{CallError, Host, Limits, LoadError, Loaded};
 
 /// Built for the first contract with a `wasm-module` world; see `components/README.md`.
-const FIRST_CONTRACT: &[u8] = include_bytes!("components/contract-1.62.wasm");
+const FIRST_CONTRACT: &[u8] = include_bytes!("components/contract-1.63.wasm");
 
 fn load(limits: Limits) -> Loaded {
     Host::new(limits).unwrap().load(FIRST_CONTRACT).unwrap()

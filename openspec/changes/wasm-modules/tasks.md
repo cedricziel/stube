@@ -1,6 +1,6 @@
 # Tasks
 
-One group per PR, in order. Write each named failing test first. Group 1 takes module contract 1.62.
+One group per PR, in order. Write each named failing test first. Group 1 took module contract 1.62. Contract 1.63 then added two fields to `tool-spec`, before any server could load a component, so 1.63 is the first version that a component can be built for.
 
 ## 1. Publish a contract that authors can build against
 
