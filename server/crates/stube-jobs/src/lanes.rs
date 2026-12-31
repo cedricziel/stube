@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use stube_db::{Db, InstanceTx, ModuleTxSource};
 use stube_sdk::HouseholdId;
-use stube_sdk::events::{DeliveryTx, SubscriberScope};
+use stube_sdk::events::{DeliveryTx, RecordMatch, SubscriberScope};
 use stube_sdk::jobs::ErrorCode;
 use stube_sdk::problem::Problem;
 use stube_sdk::scope::{TxScope, TxSource};
@@ -75,6 +75,9 @@ pub enum DeliverError {
     /// The delivery transaction was not the subscriber's scope, which only a bug produces.
     #[error("delivery transaction is not the subscriber's scope")]
     Scope,
+    /// The lane does not match the registered subscriber or its module prefix.
+    #[error("delivery lane does not match the subscriber")]
+    Mismatch,
 }
 
 impl From<Problem> for DeliverError {
@@ -166,6 +169,11 @@ async fn deliver_household_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
+    if lane.subscriber != sub.subscriber.name
+        || !has_module_prefix(&sub.module, &sub.subscriber.name)
+    {
+        return Err(DeliverError::Mismatch);
+    }
     let source = ModuleTxSource::new(db.clone(), &sub.module)?;
     let mut position = lane.position;
     while position < lane.target {
@@ -211,6 +219,15 @@ async fn deliver_household_lane(
                 event.automation_parent
             };
             delivery.set_automation_parent(parent);
+            if comparison {
+                if event.household != lane.household {
+                    return Err(DeliverError::Mismatch);
+                }
+                let matches = consume_record_matches(&mut delivery, &event, lane).await?;
+                if !delivery.attach_record_matches(matches) {
+                    return Err(DeliverError::Mismatch);
+                }
+            }
             let envelope = event.envelope();
             if let Err(code) = sub
                 .subscriber
@@ -265,6 +282,101 @@ fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent) -> bool {
         && sub.subscriber.patterns[0] == COMPARISON_EVENT
         && event.type_ == COMPARISON_EVENT
         && event.module == "records"
+}
+
+/// Whether `name` is a subscriber name under the registered `module` prefix.
+fn has_module_prefix(module: &str, name: &str) -> bool {
+    name.strip_prefix(module)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .is_some_and(|rest| {
+            !rest.is_empty()
+                && rest.split('.').all(|segment| {
+                    segment
+                        .as_bytes()
+                        .first()
+                        .is_some_and(u8::is_ascii_lowercase)
+                        && segment.bytes().all(|byte| {
+                            byte.is_ascii_lowercase()
+                                || byte.is_ascii_digit()
+                                || matches!(byte, b'_' | b'-')
+                        })
+                })
+        })
+}
+
+/// The positive revision of a well-formed Records row update, matching both its
+/// subject version and its payload.
+fn record_update_revision(event: &StoredEvent) -> Option<i64> {
+    if event.type_ != COMPARISON_EVENT
+        || event.module != "records"
+        || event.subject.type_name() != "record"
+    {
+        return None;
+    }
+    if let Some(collection) = event
+        .data
+        .get("collection_id")
+        .and_then(serde_json::Value::as_str)
+    {
+        let collection: stube_sdk::GlobalId = collection.parse().ok()?;
+        if collection.module() != event.subject.module() || collection.type_name() != "collection" {
+            return None;
+        }
+    }
+    let revision = event
+        .data
+        .get("revision")
+        .and_then(serde_json::Value::as_i64)?;
+    (revision > 0 && event.subject_version == Some(revision)).then_some(revision)
+}
+
+/// Consume this delivery's private receipts for its registered consumer, returning
+/// only host-minted matches; no cells, fields or collection identifiers are exposed.
+async fn consume_record_matches(
+    delivery: &mut DeliveryTx,
+    event: &StoredEvent,
+    lane: &Lane,
+) -> Result<Vec<RecordMatch>, DeliverError> {
+    let Some(revision) = record_update_revision(event) else {
+        return Ok(Vec::new());
+    };
+    let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+        "DELETE FROM core.record_crossings AS crossing \
+         USING core.record_comparisons AS comparison \
+         WHERE crossing.household_id = $1 \
+           AND comparison.household_id = $1 \
+           AND crossing.binding_id = comparison.binding_id \
+           AND crossing.event_id = $2 \
+           AND crossing.module = $3 \
+           AND comparison.module = $3 \
+           AND crossing.row_id = $4 \
+           AND comparison.row_id = $4 \
+           AND crossing.generation = comparison.generation \
+           AND crossing.generation > 0 \
+           AND comparison.generation > 0 \
+           AND crossing.revision = $5 \
+           AND crossing.revision > 0 \
+           AND comparison.collection_id IS NOT NULL \
+           AND comparison.row_id IS NOT NULL \
+           AND comparison.stock_field_id IS NOT NULL \
+           AND comparison.minimum_field_id IS NOT NULL \
+           AND comparison.consumer = $6 \
+         RETURNING comparison.binding_id, crossing.generation, crossing.revision",
+    )
+    .bind(lane.household)
+    .bind(event.id.uuid())
+    .bind(event.subject.module())
+    .bind(event.subject.uuid())
+    .bind(revision)
+    .bind(&lane.subscriber)
+    .fetch_all(delivery.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(binding, generation, revision)| {
+            RecordMatch::mint(binding, generation, event.subject.clone(), revision)
+        })
+        .collect())
 }
 
 /// Delivers an instance-scope subscriber's lane in an instance transaction, so a purge

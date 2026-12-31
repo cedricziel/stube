@@ -130,8 +130,6 @@ async fn foreign_receipt_never_claimed() {
     let fx = Fixture::new().await;
     let a = fx.household("A").await;
     let b = fx.household("B").await;
-    let add_consumer = "ALTER TABLE core.record_comparisons ADD COLUMN IF NOT EXISTS consumer text";
-    exec(&fx, a, add_consumer.to_owned()).await;
 
     let column_ids = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
     let row_event = Uuid::now_v7();
