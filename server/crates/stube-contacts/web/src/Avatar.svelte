@@ -50,9 +50,9 @@
     block-size: 100%;
     object-fit: cover;
   }
-  /* The circle keeps its size when the text grows, so its letters stop where they fill it. */
+  /* The letters grow with the text until they fill the circle, also in a wide font of the device. */
   .letters {
-    font-size: min(1em, 46cqi);
+    font-size: min(1em, var(--avatar-letters, 36cqi));
   }
   .large {
     inline-size: var(--avatar, calc(var(--space-12) * 2));

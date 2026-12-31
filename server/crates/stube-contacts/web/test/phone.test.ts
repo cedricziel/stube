@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
 import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
+import "../../../../../web/packages/tokens/dist/fonts.css";
 import { ada, entry, Fake, own, person, route, shop, show, sound } from "./fake.ts";
 
 afterEach(async () => {
@@ -52,31 +53,39 @@ test("large_text_keeps_the_form_apart", async () => {
   await sound(container);
 });
 
-test("the_initials_stay_inside_their_circle", async () => {
-  const fake = new Fake({ "max.vcf": person({ name: "Max Wood" }) }, route("max.vcf"));
-  const { container, view, press } = show(fake, 320);
-  await view.findByRole("button", { name: "Edit" });
-  const letters = () => {
-    const circle = [...container.querySelectorAll(".avatar")].find((one) => box(one).width > 0);
-    const text = document.createRange();
-    if (circle) text.selectNodeContents(circle);
-    const [glyphs] = text.getClientRects();
-    const inner = circle?.firstElementChild ?? circle;
-    return {
-      size: inner && parseFloat(getComputedStyle(inner).fontSize),
-      part: (glyphs?.width ?? Infinity) / (circle ? box(circle).width : 1),
+// The page is seen in a font of the device until its own font is there, and some are wide.
+test.each(['"Atkinson Hyperlegible Next"', 'Verdana, "DejaVu Sans"'])(
+  "the_initials_stay_inside_their_circle in %s",
+  async (font) => {
+    document.documentElement.style.setProperty("--font-sans", font);
+    if (font.includes("Atkinson")) expect(await document.fonts.load(`550 14px ${font}`)).not.toEqual([]);
+    const fake = new Fake({ "max.vcf": person({ name: "Max Wood" }) }, route("max.vcf"));
+    const { container, view, press } = show(fake, 320);
+    await view.findByRole("button", { name: "Edit" });
+    const letters = () => {
+      const all = [...container.querySelectorAll(".avatar .letters")];
+      const shown = all.find((one) => box(one).width > 0);
+      const circle = shown?.parentElement;
+      return {
+        size: shown && parseFloat(getComputedStyle(shown).fontSize),
+        part: shown && circle && box(shown).width / box(circle).width,
+      };
     };
-  };
-  expect(letters().size).toBe(32);
-  largeText();
-  expect(letters().part).toBeLessThanOrEqual(0.85);
-  largeText(1);
-  await press("Edit");
-  await view.findByLabelText("Day");
-  expect(letters().size).toBe(22);
-  largeText();
-  expect(letters().part).toBeLessThanOrEqual(0.85);
-});
+    const fits = () => {
+      for (const scale of [1.3, 2]) {
+        largeText(scale);
+        expect(letters().part, String(scale)).toBeLessThanOrEqual(0.85);
+      }
+      largeText(1);
+    };
+    expect(letters().size).toBe(32);
+    fits();
+    await press("Edit");
+    await view.findByLabelText("Day");
+    expect(letters().size).toBe(22);
+    fits();
+  },
+);
 
 test("large_text_leaves_the_import_its_width", async () => {
   largeText();
