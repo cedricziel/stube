@@ -79,6 +79,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         val share = identifier == ShareWork.NAME
         val engine = FlutterEngine(applicationContext)
         ShareNotice.listen(applicationContext, engine.dartExecutor.binaryMessenger)
+        StuckNotice.listen(applicationContext, engine.dartExecutor.binaryMessenger)
         val finished = CompletableDeferred<Boolean>()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, BackgroundBackup.CHANNEL)
         val task = Task(channel, identifier, ++launches, onYield)

@@ -1,15 +1,24 @@
 // The phone's notice that backup is stuck: one for each stuck period, a day ahead, and taken back
 // as soon as that stops being true.
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/backup_enrollment.dart';
+import 'package:photos/backup/backup_ledger.dart';
+import 'package:photos/backup/backup_registration.dart';
+import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/stuck_notice.dart';
 
+import '../support/backup_world.dart';
 import '../support/fake_stuck_notice.dart';
 
+const _device = '01a26f42-61de-7532-a567-24ef9be60008';
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
 const _words = StuckNoticeWords(channel: 'c', title: 't', body: 'b');
 final _start = DateTime.utc(2026, 3, 10, 12);
@@ -19,6 +28,7 @@ DateTime _at(int hours) => _start.add(Duration(hours: hours));
 const _waiting = StuckReading(saved: 3, waiting: true);
 
 void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late Directory durable;
   late FakeStuckNotice phone;
   late StuckNotice notice;
@@ -153,6 +163,101 @@ void main() {
     await notice.turnOn();
     const other = AccountScope(server: 'https://home.example', account: 'bea');
     expect(await StuckNotice(durable, other, phone).isOn(), isFalse);
+  });
+
+  group('the reading', () {
+    Future<BackupLedger> open(File file, AccountScope scope) =>
+        BackupLedger.open(NativeDatabase(file), scope);
+
+    Future<void> enrolled({
+      List<String> pending = const [],
+      String? stopReason,
+    }) async {
+      await AutomaticBackupSwitch(durable, _scope).write(on: true);
+      final ledger = await open(
+        File('${durable.path}/$backupLedgerFileName'),
+        _scope,
+      );
+      await ledger.registerDevice(
+        id: _device,
+        owner: _scope,
+        household: 'h1',
+        name: 'Phone',
+        createdAt: _start,
+      );
+      await ledger.recordScan(_device, [
+        for (final id in pending)
+          ScannedResource(localId: id, resource: 'photo', modifiedAt: _start),
+      ]);
+      if (stopReason != null) {
+        final id = await ledger.startRun(trigger: 'scheduled', at: _start);
+        await ledger.endRun(
+          id,
+          at: DateTime.now(),
+          uploaded: 0,
+          skipped: 0,
+          failed: 0,
+          bytes: 0,
+          stopReason: stopReason,
+        );
+      }
+      await ledger.close();
+      File('${durable.path}/$backupSetupFileName').writeAsStringSync(
+        jsonEncode({
+          'version': 1,
+          'server': _scope.server,
+          'account': _scope.account,
+          'state': 'complete',
+          'deviceId': _device,
+          'deviceName': 'Phone',
+          'household': 'h1',
+          'since': null,
+          'confirmedAt': _start.millisecondsSinceEpoch,
+          'policy': {
+            'cellular': 'never',
+            'pauseOnBatterySaver': true,
+            'onlyWhileCharging': false,
+            'includeVideos': true,
+          },
+        }),
+      );
+    }
+
+    Future<StuckReading?> read({LibrarySource? source}) => readStuck(
+      durable: durable,
+      scope: _scope,
+      openLedger: open,
+      source: source,
+    );
+
+    test('a_ledger_that_holds_unsent_items_is_waiting', () async {
+      await enrolled(pending: ['a'], stopReason: 'server-unreachable');
+
+      final reading = await read();
+      expect(reading!.waiting, isTrue);
+      expect(reading.phoneWait, isFalse);
+    });
+
+    test('a_wait_for_the_phone_is_said_apart', () async {
+      await enrolled(pending: ['a'], stopReason: 'waiting-for-wifi');
+
+      expect((await read())!.phoneWait, isTrue);
+    });
+
+    test('items_the_ledger_never_saw_count_as_waiting', () async {
+      await enrolled();
+      expect((await read(source: WorldLibrary([])))!.waiting, isFalse);
+
+      final library = WorldLibrary([backupWorldPhoto('new')]);
+      expect((await read(source: library))!.waiting, isTrue);
+    });
+
+    test('with_automatic_backup_off_nothing_waits', () async {
+      await enrolled(pending: ['a']);
+      await AutomaticBackupSwitch(durable, _scope).write(on: false);
+
+      expect((await read())!.waiting, isFalse);
+    });
   });
 
   test('the_channel_carries_the_delay_and_the_words', () async {

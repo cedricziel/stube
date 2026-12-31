@@ -120,6 +120,7 @@ enum AppChannels {
     DeviceConditionsChannel.register(messenger: messenger)
     StagingSpaceChannel.register(messenger: messenger)
     BackgroundUploadChannel.register(messenger: messenger)
+    StuckNoticeChannel.register(messenger: messenger)
   }
 
   /// Keeps the app's own folder (the server list and the accounts' records:
