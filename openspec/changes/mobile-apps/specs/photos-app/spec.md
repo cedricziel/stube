@@ -383,7 +383,15 @@ While a backup waits or is paused, the Backup screen SHALL set the status mark a
 - **THEN** no number of saved items is given
 
 ### Requirement: Mobile data is offered where a backup waits for Wi-Fi
-While a backup that goes on by itself waits for Wi-Fi and mobile data is not allowed, the Backup screen SHALL offer to use mobile data. Before anything is saved it SHALL say how many items wait, as photos where that is known, that videos keep waiting, and where to turn it off. Confirming SHALL allow mobile data for photos only.
+While a backup waits for Wi-Fi and mobile data is not allowed, the Backup screen SHALL offer to use mobile data, also where nothing goes on by itself, unless it knows that only videos wait. Before anything is saved it SHALL say how many items wait, as photos where that is known, that videos keep waiting, and where to turn it off. Confirming SHALL allow mobile data for photos only.
+
+#### Scenario: A press on mobile data
+- **WHEN** automatic backup is off and the person presses "Back up now" on mobile data
+- **THEN** mobile data is offered
+
+#### Scenario: Only videos wait
+- **WHEN** the backup waits for Wi-Fi and no photo waits
+- **THEN** mobile data is not offered
 
 #### Scenario: Cancel
 - **WHEN** the person cancels the question

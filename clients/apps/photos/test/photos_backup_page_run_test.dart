@@ -708,6 +708,34 @@ void main() {
       await tester.pump();
     }
 
+    pageTest('a_press_on_mobile_data_offers_it_and_confirming_sends', (
+      tester,
+    ) async {
+      w.source.items = [...w.source.items, backupWorldPhoto('c')];
+      w.files.claimed.add(backupWorldHash('c'));
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      // No Wi-Fi from the start and no automatic backup: the run ends at once.
+      w.link = NetworkLink.cellular;
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, use, 'the offer of mobile data');
+      await tester.ensureVisible(use);
+      await tester.pump();
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      await tester.tap(find.widgetWithText(FilledButton, 'Use mobile data'));
+      await until(
+        tester,
+        () => w.filed().contains('c.jpg'),
+        'the new photo to be sent',
+      );
+
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+    });
+
     pageTest('use_mobile_data_changes_nothing_on_cancel', (tester) async {
       await waiting(tester);
       final before = w.filed();

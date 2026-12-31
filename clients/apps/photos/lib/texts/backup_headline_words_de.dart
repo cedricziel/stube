@@ -267,7 +267,7 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
     required String setting,
   }) =>
       '${switch (photos) {
-        null => '${items == 1 ? '1 Element wartet' : '$items Elemente warten'}.',
+        null => '${_items(items)} ${items == 1 ? 'wartet' : 'warten'}.',
         1 => '1 Foto wartet.',
         _ => '$photos Fotos warten.',
       }} '

@@ -98,8 +98,9 @@ class PhotosBackupStatusScreen extends StatelessWidget {
   final VoidCallback? onReload;
 
   /// The person asked to let photos go over mobile data, with how many items wait and how
-  /// many of them are photos, where that is known. Offered while the backup waits for Wi-Fi;
-  /// null where mobile data is allowed already or cannot be changed.
+  /// many of them are photos, where that is known. Offered while the backup waits for Wi-Fi
+  /// and photos may be among them; null where mobile data is allowed already or cannot be
+  /// changed.
   final void Function(int items, int? photos)? onUseMobileData;
 
   /// Account-wide actions available from Backup.
@@ -752,6 +753,13 @@ class _Headline extends StatelessWidget {
             (progress != null || notRecorded != null)
         ? (saved: saved, waiting: open)
         : null;
+    // What mobile data would be for. What the record does not hold yet is not known to be a
+    // photo or a video.
+    final mobileItems =
+        status.stillToSend + (progress == null ? notRecorded ?? 0 : 0);
+    final mobilePhotos = progress != null || notRecorded == 0
+        ? status.waitingPhotoCount
+        : null;
     final failed = status.lastRunError;
     final failedAtRest =
         status.phase == PhotosBackupPhase.idle && status.failedCount > 0;
@@ -946,25 +954,17 @@ class _Headline extends StatelessWidget {
             ),
           ],
           if (running) BackupRunItem(progress: progress!, pictures: pictures),
-          // Only where backup goes on by itself; else "Back up now" is what to press.
+          // Also where nothing goes on by itself: a press on mobile data ends at once.
           if (hold == PhotosBackupHold.waitingForWifi &&
-              (automatic || !status.holdEnded))
+              mobileItems > 0 &&
+              mobilePhotos != 0)
             if (onUseMobileData case final use?) ...<Widget>[
               SizedBox(height: tokens.space3),
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton(
                   key: const ValueKey('photos-backup-use-mobile-data'),
-                  onPressed: () {
-                    // What the record does not hold yet is not known to be a photo.
-                    final unrecorded = progress == null ? notRecorded ?? 0 : 0;
-                    use(
-                      status.stillToSend + unrecorded,
-                      progress != null || notRecorded == 0
-                          ? status.waitingPhotoCount
-                          : null,
-                    );
-                  },
+                  onPressed: () => use(mobileItems, mobilePhotos),
                   child: Text(words.useMobileData),
                 ),
               ),

@@ -12,6 +12,7 @@ import 'package:photos/byte_size.dart';
 import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
+import 'package:photos/texts/backup_headline_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 final _now = DateTime(2026, 4, 20, 14, 30);
@@ -148,12 +149,14 @@ void main() {
     PhotosBackupStatus waitingFor(
       PhotosBackupHold hold, {
       bool ended = false,
+      int waiting = 915,
+      int photos = 900,
     }) => PhotosBackupStatus(
       phase: PhotosBackupPhase.waiting,
       hold: hold,
       holdEnded: ended,
-      waitingCount: 915,
-      waitingPhotoCount: 900,
+      waitingCount: waiting,
+      waitingPhotoCount: photos,
     );
 
     await offer(waitingFor(PhotosBackupHold.waitingForWifi), notRecorded: 0);
@@ -162,14 +165,56 @@ void main() {
     await tester.tap(use);
     expect(asked, [(915, 900), (920, null)]);
 
-    // Nothing goes on by itself: "Back up now" is what to press.
+    // Also where nothing goes on by itself: a press on mobile data does not wait.
     await offer(
       waitingFor(PhotosBackupHold.waitingForWifi, ended: true),
       notRecorded: 0,
     );
-    expect(use, findsNothing);
+    expect(use, findsOneWidget);
     await offer(waitingFor(PhotosBackupHold.offline), notRecorded: 0);
     expect(use, findsNothing);
+  });
+
+  testWidgets('mobile_data_is_not_offered_when_only_videos_wait', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: ValueNotifier(
+            PhotosBackupStatus(
+              phase: PhotosBackupPhase.waiting,
+              hold: PhotosBackupHold.waitingForWifi,
+              waitingCount: 3,
+              waitingPhotoCount: 0,
+            ),
+          ),
+          onRetryFailed: () {},
+          onUseMobileData: (_, _) {},
+          notRecorded: 0,
+        ),
+      ),
+    );
+
+    expect(
+      find.byKey(const ValueKey('photos-backup-use-mobile-data')),
+      findsNothing,
+    );
+  });
+
+  test('the_mobile_data_question_says_objekte_in_german', () {
+    for (final formal in [false, true]) {
+      final words = GermanBackupHeadlineWords(formal: formal);
+      expect(
+        words.mobileDataQuestion(items: 3, photos: null, setting: 'Netz'),
+        startsWith('3 Objekte warten.'),
+      );
+      expect(
+        words.mobileDataQuestion(items: 1, photos: null, setting: 'Netz'),
+        startsWith('1 Objekt wartet.'),
+      );
+    }
   });
 
   testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
