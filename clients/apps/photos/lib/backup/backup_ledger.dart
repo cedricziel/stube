@@ -364,6 +364,10 @@ final class BackupLedger {
       if (row != null && row.sharedAlbumIds != shared) {
         await _update(key, AssetsCompanion(sharedAlbumIds: Value(shared)));
       }
+      // A shared item can get its date later, with no change of its modification.
+      if (row != null && takenAt != null && row.takenAt != takenAt) {
+        await _update(key, AssetsCompanion(takenAt: Value(takenAt)));
+      }
       if (row == null) {
         await _db
             .into(_db.assets)
@@ -613,32 +617,44 @@ final class BackupLedger {
   /// The problem of a shared-album item that could not be read and waits (mobile-apps A37).
   static const String sharedUnreadable = 'shared-unreadable';
 
+  /// The problem of a shared-album item for which the phone hands out another item's file
+  /// (mobile-apps A43). It waits like [sharedUnreadable].
+  static const String sharedMixedUp = 'shared-mixed-up';
+
+  /// Whether [problem] is that of a shared item that waits.
+  static bool isSharedWait(String? problem) =>
+      problem == sharedUnreadable || problem == sharedMixedUp;
+
   /// Puts a shared-album resource that could not be read back to `pending`, to be tried again
   /// after a wait that doubles from 15 minutes to at most a day. It is never given up; the
-  /// count of waits is cleared once it is read ([recordHash]).
-  Future<void> holdShared(AssetKey key, {required DateTime now}) => _tx(
-    () async {
-      final row = await _require(key);
-      if (row.status != 'pending' && row.status != 'hashing') return;
-      final waits = row.lastProblem == sharedUnreadable ? row.attempts + 1 : 1;
-      const longest = Duration(days: 1);
-      final doubled = waits > 8
-          ? longest
-          : const Duration(minutes: 15) * (1 << (waits - 1));
-      final wait = doubled > longest ? longest : doubled;
-      await _update(
-        key,
-        AssetsCompanion(
-          status: const Value('pending'),
-          blake3: const Value(null),
-          size: const Value(null),
-          attempts: Value(waits),
-          lastProblem: const Value(sharedUnreadable),
-          retryNotBefore: Value(now.add(wait).toUtc().millisecondsSinceEpoch),
-        ),
-      );
-    },
-  );
+  /// count of waits is cleared once it is read ([recordHash]). One the phone [mixedUp] waits a
+  /// day at once: it gives the same file until the phone's own copy changes.
+  Future<void> holdShared(
+    AssetKey key, {
+    required DateTime now,
+    bool mixedUp = false,
+  }) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'pending' && row.status != 'hashing') return;
+    final problem = mixedUp ? sharedMixedUp : sharedUnreadable;
+    final waits = row.lastProblem == problem ? row.attempts + 1 : 1;
+    const longest = Duration(days: 1);
+    final doubled = mixedUp || waits > 8
+        ? longest
+        : const Duration(minutes: 15) * (1 << (waits - 1));
+    final wait = doubled > longest ? longest : doubled;
+    await _update(
+      key,
+      AssetsCompanion(
+        status: const Value('pending'),
+        blake3: const Value(null),
+        size: const Value(null),
+        attempts: Value(waits),
+        lastProblem: Value(problem),
+        retryNotBefore: Value(now.add(wait).toUtc().millisecondsSinceEpoch),
+      ),
+    );
+  });
 
   /// The other shared-album items that [blake3] is recorded for, as what they hold in Files or
   /// are about to send, though they were taken at another time than the item of [key]. iOS can
@@ -764,7 +780,7 @@ final class BackupLedger {
             ))
             .get();
     for (final row in waiting) {
-      if (row.lastProblem == sharedUnreadable || !gone(row)) continue;
+      if (isSharedWait(row.lastProblem) || !gone(row)) continue;
       if (row.fileId != null) {
         if (row.fileBlake3 == null || row.fileSize == null) continue;
         await _update(
@@ -812,6 +828,15 @@ final class BackupLedger {
     return {for (final row in await query.get()) row.localId};
   });
 
+  /// Those of [unreadSharedIds] for which the phone hands out another item's file.
+  Future<Set<String>> mixedUpSharedIds(String deviceId) => _read(() async {
+    final query = _db.select(_db.assets)
+      ..where(
+        (a) => _waitsShared(deviceId)(a) & a.lastProblem.equals(sharedMixedUp),
+      );
+    return {for (final row in await query.get()) row.localId};
+  });
+
   /// How many of the items [unreadSharedIds] names each shared album holds, by album id.
   Future<Map<String, int>> unreadSharedByAlbum(String deviceId) => _read(
     () async {
@@ -832,7 +857,7 @@ final class BackupLedger {
       (a) =>
           a.deviceId.equals(deviceId) &
           a.status.isIn(const ['pending', 'hashing']) &
-          a.lastProblem.equals(sharedUnreadable) &
+          a.lastProblem.isIn(const [sharedUnreadable, sharedMixedUp]) &
           a.fileId.isNull();
 
   /// `hashing`, `uploading` or `linking` back to `pending` for a resource whose staged copy nobody holds
@@ -895,7 +920,7 @@ final class BackupLedger {
     final sameUpload = row.uploadBlake3 == blake3 && row.uploadSize == size;
     // Read at last: the upload has its full number of attempts.
     final waited =
-        row.lastProblem == sharedUnreadable ||
+        isSharedWait(row.lastProblem) ||
         isOriginalChosen(row.lastProblem) ||
         _isItemWait(row.lastProblem);
     await _update(

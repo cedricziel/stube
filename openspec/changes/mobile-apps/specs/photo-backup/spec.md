@@ -724,12 +724,17 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 
 ### Requirement: A shared item is backed up with its own content
 
-A shared item whose bytes are also recorded for a shared item taken at another time SHALL be backed up with them only if the time in the content is nearer to its own. Otherwise the app SHALL read a photo once more by the phone's other route, and then SHALL treat the item as one that cannot be read. When the item recorded earlier is the wrong one, that item SHALL be read again.
+A shared item whose bytes are also recorded for a shared item taken at another time SHALL be backed up with them only if the time in the content is nearer to its own. Otherwise the item SHALL wait and SHALL NOT count as backed up. When the item recorded earlier is the wrong one, that item SHALL be read again.
 
 #### Scenario: Another item's file
 
-- **WHEN** the phone gives a shared photo the file of another one, by both routes
-- **THEN** nothing is sent for it, it counts as "couldn't be read from iCloud", and a later run that gets its own file sends that
+- **WHEN** the phone gives a shared photo the file of another one
+- **THEN** nothing is sent for it, and a run a day later, or "Back up now", that gets its own file sends that
+
+#### Scenario: Many of them
+
+- **WHEN** the phone gives the wrong file for several shared items
+- **THEN** the Backup screen says so once with their number, lists none of them, and offers neither to try one again nor to leave it out
 
 #### Scenario: The wrong one was first
 
@@ -740,6 +745,15 @@ A shared item whose bytes are also recorded for a shared item taken at another t
 
 - **WHEN** two shared items have the same bytes and the same date, or bytes that name no time
 - **THEN** both are backed up
+
+### Requirement: A shared item keeps the date it was taken
+
+The file of a shared item SHALL get the date the item was taken as its date, where the phone names it, and so SHALL any item whose last change the phone does not name.
+
+#### Scenario: No date in the content
+
+- **WHEN** a shared picture that names no time in its content is backed up
+- **THEN** Stube shows it on the day the phone says it was taken, not on the day it was shared or in 1970
 
 ### Requirement: Shared items an earlier version mixed up are put right
 

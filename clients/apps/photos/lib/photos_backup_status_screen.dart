@@ -366,7 +366,10 @@ class _Body extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final scheme = Theme.of(context).colorScheme;
-    final othersCount = max(status.stillToSend, status.waiting.length);
+    final othersCount = max(
+      status.stillToSend - status.mixedUpCount,
+      status.waiting.length,
+    );
     final words = PhotosTexts.of(context).backupWords.lists;
     return Center(
       child: ConstrainedBox(
@@ -492,6 +495,16 @@ class _Body extends StatelessWidget {
                       ],
                       moreKey: 'too-large',
                     ),
+                  if (status.mixedUpCount > 0) ...<Widget>[
+                    _SectionHeader(title: words.mixedUpTitle(deviceWord())),
+                    SizedBox(height: tokens.space2),
+                    StubeMessageBlock.info(
+                      message: words.mixedUpNote(
+                        status.mixedUpCount,
+                        deviceWord(),
+                      ),
+                    ),
+                  ],
                   if (othersCount > 0)
                     ..._group(
                       context,
@@ -817,11 +830,13 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium,
             ),
           ],
-          if (status.unreadSharedCount > 0 &&
+          if (status.unreadSharedCount > status.mixedUpCount &&
               status.phase != PhotosBackupPhase.backingUp) ...<Widget>[
             SizedBox(height: tokens.space1),
             Text(
-              words.unreadShared(status.unreadSharedCount),
+              words.unreadShared(
+                status.unreadSharedCount - status.mixedUpCount,
+              ),
               style: style.bodyMedium,
             ),
           ],
