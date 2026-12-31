@@ -109,6 +109,21 @@ Hub’s iOS Release archive SHALL embed the Watch companion. Both manual archive
 - **WHEN** the Watch app is missing, incorrectly signed, attached to another parent or versioned differently
 - **THEN** the lane fails before upload without changing profiles or certificates.
 
+### Requirement: German on the Watch
+
+The Watch app SHALL show its texts, dates and times in German when the Watch uses German, and in English otherwise. German texts SHALL avoid addressing the person, because the phone does not say whether they chose "du" or "Sie". Names that people wrote SHALL stay unchanged.
+
+#### Scenario: Read lists on a German Watch
+
+- **WHEN** a member whose Watch uses German opens Hub
+- **THEN** titles, sections, buttons, messages and VoiceOver hints are German, and the first two lists read "Einkaufen" and "Hausarbeit" as in Hub on iPhone.
+- **AND** a list that someone renamed keeps the name they gave it.
+
+#### Scenario: Denied list on a German Watch
+
+- **WHEN** the phone reports that access was denied or the session ended
+- **THEN** the message is German and the Watch clears the household data as before.
+
 ### Requirement: Identify the installed companion
 
 The Watch SHALL display its own marketing version and build number at the bottom of the list independently of phone connectivity or sign-in.

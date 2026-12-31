@@ -1,0 +1,60 @@
+/* Without "du" or "Sie": the phone does not tell the Watch which one a person chose. */
+
+/* Lists */
+"Lists" = "Listen";
+"List" = "Liste";
+"Shopping" = "Einkaufen";
+"Chores" = "Hausarbeit";
+"Today" = "Heute";
+"My due tasks" = "Meine fälligen Aufgaben";
+"No shared lists" = "Keine geteilten Listen";
+"Watch %@" = "Watch %@";
+"Refresh" = "Neu laden";
+"Loading" = "Wird geladen …";
+"Updated %@" = "Stand: %@";
+
+/* A list */
+"No items" = "Keine Einträge";
+"To do · %lld" = "Offen · %lld";
+"Done · %lld" = "Erledigt · %lld";
+"Weekly · %lld" = "Jede Woche · %lld";
+"Checked" = "Erledigt";
+"Unchecked" = "Offen";
+"Check off" = "Erledigen";
+"Undo check" = "Wieder öffnen";
+"Retry change" = "Änderung erneut versuchen";
+"List changed. Review before trying again." = "Die Liste hat sich geändert. Bitte vor einem neuen Versuch prüfen.";
+"Change unconfirmed. Refresh or retry the item." = "Änderung nicht bestätigt. Neu laden oder den Eintrag erneut versuchen.";
+
+/* Adding an item */
+"Add item" = "Hinzufügen";
+"Item name" = "Name des Eintrags";
+"Edit the name. Use up to 200 characters." = "Bitte den Namen ändern. Höchstens 200 Zeichen.";
+"Confirm add" = "Hinzufügen bestätigen";
+"Cancel" = "Abbrechen";
+"Waiting for Hub" = "Warten auf Hub";
+"Add unconfirmed" = "Hinzufügen nicht bestätigt";
+"Retry add" = "Erneut hinzufügen";
+
+/* Chores and Today */
+"Nothing due" = "Nichts fällig";
+"Due · %lld" = "Fällig · %lld";
+"Due %@" = "Fällig: %@";
+"Overdue · %@" = "Überfällig · %@";
+"Next due %@" = "Nächster Termin: %@";
+"Complete this occurrence" = "Diesen Termin erledigen";
+"Retry completion" = "Erledigen erneut versuchen";
+"Completion unconfirmed. Refresh to check." = "Erledigen nicht bestätigt. Zum Prüfen neu laden.";
+"Open shared list" = "Geteilte Liste öffnen";
+"Next event" = "Nächster Termin";
+"No more timed events" = "Keine weiteren Termine mit Uhrzeit";
+
+/* When something is missing */
+"Offline" = "Offline";
+"Sign in to Hub on iPhone." = "Bitte in Hub auf dem iPhone anmelden.";
+"Open Hub on your paired iPhone." = "Bitte Hub auf dem gekoppelten iPhone öffnen.";
+"Hub access changed. Refresh to reconnect." = "Der Zugriff auf Hub hat sich geändert. Zum Verbinden neu laden.";
+"List unavailable." = "Liste nicht verfügbar.";
+"Tasks unavailable" = "Aufgaben nicht verfügbar";
+"Calendar unavailable" = "Kalender nicht verfügbar";
+"Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh." = "Wöchentliche Aufgaben nicht verfügbar. Bitte Hub auf dem iPhone aktualisieren und öffnen, dann neu laden.";

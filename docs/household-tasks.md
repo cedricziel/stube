@@ -184,6 +184,8 @@ Choose **Lists → Today** to see the next timed event starting today on a calen
 
 If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
 
+Hub on the Watch is in German when your Watch uses German, and in English otherwise. The language you choose in Hub on the iPhone doesn’t change it.
+
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 
 To add a one-time item, tap **Add item**, then **Item name**. Dictate using the Watch microphone or enter text. Check the name shown below the field. Tap the field to correct it, **Cancel** to discard it or **Confirm add** to send it to the open list.
