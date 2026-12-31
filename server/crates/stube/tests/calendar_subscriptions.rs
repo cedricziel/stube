@@ -6691,14 +6691,30 @@ async fn taking_over_deletes_the_address() {
         1,
     )
     .await;
-    assert_eq!(
-        snapshot(&f, f.home, &ben, &id, calendar)
-            .await
-            .sub
-            .answered_by,
-        before.sub.answered_by,
-        "the old answer stayed until take-over"
-    );
+    let triggered = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(triggered.sub.address, None);
+    assert_eq!(triggered.sub.answered_by, None);
+    assert_eq!(triggered.sub.problem, None);
+    assert_eq!(triggered.sub.skipped, 0);
+    assert_eq!(triggered.sub.withheld, 0);
+    set_address(&f, calendar, FEED_URL).await;
+    set_answered_by(&f, calendar, "files.example.net").await;
+    let attempt = Uuid::now_v7();
+    admin_run(
+        &f,
+        format!(
+            "UPDATE m_calendar.subscriptions
+             SET attempt='{attempt}',problem='unreachable',skipped=1,withheld=1
+             WHERE calendar_id='{calendar}'"
+        ),
+    )
+    .await;
+    let before_takeover = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert!(before_takeover.sub.address.is_some());
+    assert!(before_takeover.sub.answered_by.is_some());
+    assert_eq!(before_takeover.sub.problem.as_deref(), Some("unreachable"));
+    assert_eq!(before_takeover.sub.skipped, 1);
+    assert_eq!(before_takeover.sub.withheld, 1);
     assert_eq!(sub_item(&f, &ben, &id)["can_take_over"], true);
     let taken = ben.rest(
         &f,
@@ -6733,6 +6749,19 @@ async fn taking_over_deletes_the_address() {
     f.stop().await;
 }
 
+type StrippedSubscription = (
+    Option<Vec<u8>>,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<Uuid>,
+    i32,
+    i32,
+);
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "a feed with counts and a reason, a switched-off module and a deleted owner are one scenario"
+)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn calendar_without_owner_keeps_no_address() {
     let outbound = Outbound::default();
@@ -6765,6 +6794,20 @@ async fn calendar_without_owner_keeps_no_address() {
     assert!(before.sub.problem.is_some());
     assert_eq!(before.sub.skipped, 1);
     assert_eq!(before.sub.withheld, 1);
+    role(&f, f.account, "owner").await;
+    let owner = f.token_for(
+        f.account,
+        "user",
+        "core:read core:write core:admin calendar:read calendar:write",
+        "/api",
+    );
+    let off = f.rest(
+        &owner,
+        "PUT",
+        "/api/v1/household/modules/calendar",
+        Some(json!({"enabled": false})),
+    );
+    assert_eq!(off.status, 200, "{}", off.text);
     f.leave_home(anna.account).await;
     publish(&f, "account.deleted", anna.account).await;
     reaches(
@@ -6773,13 +6816,42 @@ async fn calendar_without_owner_keeps_no_address() {
         1,
     )
     .await;
-    assert_eq!(
-        snapshot(&f, f.home, &ben, &id, calendar).await.sub.address,
-        before.sub.address
-    );
     let jobs = feed_job_count(&f).await;
-    run_hourly(&f).await;
-    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+    let row: StrippedSubscription = {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let row = sqlx::query_as(
+            "SELECT address,answered_by,problem,attempt,skipped,withheld
+             FROM m_calendar.subscriptions WHERE household_id=$1 AND calendar_id=$2",
+        )
+        .bind(f.home)
+        .bind(calendar)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let events: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM m_calendar.events
+             WHERE household_id=$1 AND calendar_id=$2",
+        )
+        .bind(f.home)
+        .bind(calendar)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(events, i64::try_from(before.events.len()).unwrap());
+        pool.close().await;
+        row
+    };
+    assert_eq!(row, (None, None, None, None, 0, 0));
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(feed_job_count(&f).await, jobs);
+    let on = f.rest(
+        &owner,
+        "PUT",
+        "/api/v1/household/modules/calendar",
+        Some(json!({"enabled": true})),
+    );
+    assert_eq!(on.status, 200, "{}", on.text);
     let after = snapshot(&f, f.home, &ben, &id, calendar).await;
     assert_eq!(after.events, before.events);
     assert_eq!(after.sub.address, None);
@@ -6789,8 +6861,6 @@ async fn calendar_without_owner_keeps_no_address() {
     assert_eq!(after.sub.skipped, 0);
     assert_eq!(after.sub.withheld, 0);
     assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
-    assert_eq!(outbound.requests(), 2);
-    assert_eq!(feed_job_count(&f).await, jobs);
     let listed = sub_item(&f, &ben, &id);
     assert_eq!(listed["subscription"]["state"], "stopped", "{listed}");
     for hidden in ["server", "answered_by", "problem"] {
@@ -6876,7 +6946,7 @@ async fn address_is_gone_after_30_days() {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "both the new address and the hourly deletion are raced by a late read"
+    reason = "both the new address and the deleted owner's clearing are raced by a late read"
 )]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn taking_over_ends_a_read_under_way() {
@@ -6968,15 +7038,13 @@ async fn taking_over_ends_a_read_under_way() {
             1,
         )
         .await;
-        run_hourly(&f).await;
-        wait_kind_jobs(&f, "calendar.feeds", 1).await;
         let before = snapshot(&f, f.home, &ben, &id, calendar).await;
         old_hold.release();
         wait_feed_jobs(&f, 2).await;
         let after = snapshot(&f, f.home, &ben, &id, calendar).await;
         assert_eq!(
             after, before,
-            "old_fails={old_fails}: a late read changed the hourly-deleted address"
+            "old_fails={old_fails}: a late read changed the deleted owner's address"
         );
         assert_eq!(after.sub.address, None);
         assert_eq!(after.sub.answered_by, None);

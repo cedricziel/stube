@@ -311,8 +311,10 @@ An owner who becomes a guest changes no row of Calendar. Step 3 asks for their a
 they are a member again by then, the address and the events are still theirs, and the result is
 right. The lock order of `several-calendars` decision 5 holds: the job never takes the household lock.
 
-The hourly job also deletes the address of a calendar without an owner, and taking one over
-deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
+When a calendar loses its owner, the same statement that clears `account_id` fires a trigger on
+`calendars` that deletes the address, the server that answered, the problem, the attempt and both
+counts of its subscription, also while Calendar is switched off. Taking a calendar over calls the
+same reset again. A failed read is not repeated before the next hour. Only a failure of our
 own database is. If that failure repeats until the job is dead, nothing is written: the reason
 `delayed` is derived when the list is read from `greatest(refreshed_at, asked_at)` older than
 three hours, for a first read that never ended too. While the owner may not read, the state is

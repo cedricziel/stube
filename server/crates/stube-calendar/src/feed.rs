@@ -231,6 +231,13 @@ async fn read(
     scope: &TxScope,
     calendar: Uuid,
 ) -> Result<(), Problem> {
+    if !ctx
+        .household_modules()
+        .is_enabled(scope.household(), "calendar")
+        .await?
+    {
+        return Ok(());
+    }
     let mut tx = ctx.begin(scope).await?;
     let Some(start) = begin_read(ctx, &mut tx, calendar).await? else {
         tx.commit().await?;
@@ -336,14 +343,6 @@ async fn owner_may_read(
     owner: Uuid,
     calendar: Uuid,
 ) -> Result<bool, Problem> {
-    let household = tx.household();
-    if !ctx
-        .household_modules()
-        .is_enabled(household, "calendar")
-        .await?
-    {
-        return Ok(false);
-    }
     let Ok(account) = AccountId::from_uuid(owner) else {
         return Ok(false);
     };
@@ -510,8 +509,12 @@ async fn finish(
     attempt: Uuid,
     outcome: Outcome,
 ) -> Result<(), Problem> {
+    let module_on = ctx
+        .household_modules()
+        .is_enabled(scope.household(), "calendar")
+        .await?;
     let mut tx = ctx.begin(scope).await?;
-    if !still_current(ctx, &mut tx, calendar, attempt).await? {
+    if !still_current(ctx, &mut tx, calendar, attempt, module_on).await? {
         return Ok(());
     }
     let place = Place::new(calendar, CalendarKind::Added, false);
@@ -581,7 +584,11 @@ async fn still_current(
     tx: &mut HouseholdTx,
     calendar: Uuid,
     attempt: Uuid,
+    module_on: bool,
 ) -> Result<bool, Problem> {
+    if !module_on {
+        return Ok(false);
+    }
     let household = tx.household().uuid();
     let row: Option<CurrentRow> = sqlx::query_as(
         "SELECT s.attempt,s.address,c.account_id,c.deleted_at,c.left_at
@@ -729,20 +736,6 @@ impl JobHandler for Feeds {
 async fn ask_due(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(), Problem> {
     let mut tx = ctx.begin(scope).await?;
     let household = tx.household().uuid();
-    // Lock each calendar row before its subscription row, as every access change does.
-    let ownerless: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT c.id FROM calendars c
-         JOIN subscriptions s ON s.household_id=c.household_id AND s.calendar_id=c.id
-         WHERE c.household_id=$1 AND c.added AND c.account_id IS NULL AND s.address IS NOT NULL
-         ORDER BY c.id FOR UPDATE OF c",
-    )
-    .bind(household)
-    .fetch_all(tx.conn())
-    .await
-    .map_err(database_error)?;
-    for calendar in ownerless {
-        subscriptions::forget_address(&mut tx, calendar).await?;
-    }
     let due: Vec<Uuid> = sqlx::query_scalar(
         "SELECT s.calendar_id
          FROM subscriptions s
