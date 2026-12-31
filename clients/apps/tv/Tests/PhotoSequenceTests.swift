@@ -83,9 +83,72 @@ private func advanced(_ sequence: inout PhotoSequence) -> Bool {
     #expect(!sequence.isPlaying)
     #expect(!advanced(&sequence))
     #expect(sequence.currentId == "c")
+    #expect(sequence.status == .last)
+}
+
+@Test func playAtLastRestartsFromFirstStill() {
+    var sequence = PhotoSequence(items: [still("a"), still("b"), still("c")], start: "a")
+    sequence.togglePlayback()
+    #expect(advanced(&sequence))
+    #expect(advanced(&sequence))
+    #expect(sequence.currentId == "c")
+    #expect(sequence.status == .last)
+
+    sequence.togglePlayback()
+    #expect(sequence.isPlaying)
+    #expect(sequence.currentId == "a")
+    #expect(sequence.position == 1)
+    #expect(sequence.status == .playing)
+}
+
+@Test func replayWaitsForFirstPreview() {
+    var sequence = PhotoSequence(items: [still("a"), still("b")], start: "b")
+    sequence.presented("b")
+
+    sequence.togglePlayback()
+    #expect(sequence.currentId == "a")
+    #expect(sequence.isPlaying)
+    sequence.presented("b")
+    #expect(sequence.timedSlide == nil)
+
+    sequence.presented("a")
+    #expect(sequence.timedSlide == "a")
+    #expect(advanced(&sequence))
+    #expect(sequence.currentId == "b")
+    #expect(!sequence.isPlaying)
+    #expect(sequence.status == .last)
+}
+
+@Test func replaySkipsVideosAndKeepsBoundaries() {
+    let items = [
+        still("v1", kind: "video"), still("a"), still("v2", kind: "video"), still("b"),
+    ]
+    var sequence = PhotoSequence(items: items, start: "b")
+    #expect(sequence.status == .last)
+    #expect(!moved(&sequence, 1))
+
+    sequence.togglePlayback()
+    #expect(sequence.currentId == "a")
+    #expect(sequence.position == 1 && sequence.count == 2)
+    #expect(!moved(&sequence, -1))
+    #expect(sequence.currentId == "a")
+    #expect(moved(&sequence, 1))
+    #expect(sequence.currentId == "b")
+    #expect(!sequence.isPlaying)
+    #expect(!moved(&sequence, 1))
+    #expect(sequence.currentId == "b")
+}
+
+@Test func singleAlbumIgnoresReplay() {
+    var sequence = PhotoSequence(items: [still("a")], start: "a")
+    #expect(sequence.status == .single)
 
     sequence.togglePlayback()
     #expect(!sequence.isPlaying)
+    #expect(sequence.currentId == "a")
+    #expect(sequence.status == .single)
+    #expect(sequence.timedSlide == nil)
+    #expect(!advanced(&sequence))
 }
 
 @Test func movingToLastStopsSlideshow() {

@@ -41,7 +41,14 @@ struct PhotoSequence {
     }
 
     mutating func togglePlayback() {
-        isPlaying = !isPlaying && canAdvance
+        guard count > 1 else { return }
+        if canAdvance {
+            isPlaying.toggle()
+            return
+        }
+        presentedId = nil
+        index = 0
+        isPlaying = true
     }
 
     mutating func advance() -> Bool {
