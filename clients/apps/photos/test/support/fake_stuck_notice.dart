@@ -9,6 +9,9 @@ import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/stuck_notice.dart';
 
 final class FakeStuckNotice implements StuckNoticePlatform {
+  /// Scheduling fails, as iOS does when it does not authorize the app.
+  var fails = false;
+
   /// The delay of the pending notice, or null.
   Duration? pending;
 
@@ -22,9 +25,6 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   /// How often the phone was asked for the permission, and sent to its settings.
   var asked = 0;
   var settingsOpened = 0;
-
-  /// Scheduling fails, as iOS does when it does not authorize the app.
-  var fails = false;
 
   /// The pending notice's time has come.
   void fire() {
