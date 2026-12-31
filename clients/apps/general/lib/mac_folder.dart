@@ -19,6 +19,7 @@ import 'mac_remote_stop.dart';
 import 'mac_snapshot.dart';
 import 'mac_stop.dart';
 import 'texts/hub_texts.dart';
+import 'texts/mac_texts.dart';
 
 // The binding is stored under this key alone, so another account or household
 // can never find it.
@@ -112,23 +113,27 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   @override
   Future<Directory> Function() get _documents => widget.documents;
   @override
-  void _describe(DateTime? checked, DraftCounts counts) {
-    if (checked == null) {
-      _summary =
-          '${counts.pending} pending · ${counts.review} need review\nNo completed check yet.';
-      return;
-    }
-    final local = checked.toLocal();
+  void _describe(DateTime? checked, DraftCounts counts) =>
+      _summary = (checked: checked?.toLocal(), counts: counts);
+
+  String _summaryText(
+    MacTexts says,
+    ({DateTime? checked, DraftCounts counts}) summary,
+  ) {
+    final (:checked, :counts) = summary;
     final dates = MaterialLocalizations.of(context);
-    _summary =
-        '${counts.pending} pending · ${counts.review} need review\nLast check completed ${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+    return says.counts(counts.pending, counts.review, switch (checked) {
+      null => null,
+      final at =>
+        '${dates.formatShortDate(at)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(at))}',
+    });
   }
 
   List<FilesNode> _choices = [];
   FilesNode? _choice;
   int _generation = 0;
   bool _busy = false, _stopping = false;
-  String _message = '';
+  _Says? _message;
   @override
   bool _active(int run) => _currentRun(run) && _abort?.isCompleted != true;
   bool _currentRun(int run) =>
@@ -154,9 +159,9 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     }
     _show(null);
     _summary = null;
-    _message = 'Another household is active now. Your files are safe. Go back and switch households in Settings to use this folder.';
+    _message = (MacTexts says) => says.replaced;
   });
-  String? _summary;
+  ({DateTime? checked, DraftCounts counts})? _summary;
   bool get _canSend =>
       widget.session.tokens.hasScope('core:write') &&
       widget.session.tokens.hasScope('files:write');
@@ -175,15 +180,15 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   Future<EditOutcome>? _sending;
 
   void _review(VerifiedDocument doc) => unawaited(
-    _run('Reading edit…', (_, run) async {
+    _run((MacTexts says) => says.readingEdit, (_, run) async {
       if (!_stops.permits(_binding!)) return _paused;
       final local = await _read(doc);
       if (local == null || !_active(run) || digest(local.bytes) == doc.hash) {
-        return 'The copy changed. Check again.';
+        return (MacTexts says) => says.editChanged;
       }
       if (_conflicts.containsKey(doc) &&
           (!await _intact(doc) || !_active(run))) {
-        return 'The saved Files copy changed. Check both copies again.';
+        return (MacTexts says) => says.siblingChanged;
       }
       _consent = (
         scope: _live,
@@ -195,7 +200,7 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
           hash: digest(local.bytes),
         ),
       );
-      return '';
+      return null;
     }),
   );
 
@@ -248,10 +253,10 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       return;
     }
     unawaited(
-      _run('Checking local edits…', (_, run) async {
+      _run((MacTexts says) => says.checkingEdits, (_, run) async {
         await _sending;
         if (_active(run)) await _inspect(_journal(), run);
-        return '';
+        return null;
       }),
     );
   }
@@ -295,16 +300,16 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _endedFolder = null;
     _stopping = false;
     unawaited(
-      _run('Looking for your offline folder…', (source, run) async {
+      _run((MacTexts says) => says.looking, (source, run) async {
         try {
           await _stops.resume(active: () => _active(run));
         } on FileSystemException {
           // Unreadable records block a check. Still show what is paired.
         }
         await _readUnreadable();
-        if (!_active(run)) return '';
+        if (!_active(run)) return null;
         final saved = await _stops.current();
-        if (!_active(run)) return '';
+        if (!_active(run)) return null;
         _show(saved);
         if (saved != null) {
           try {
@@ -315,22 +320,22 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
           }
           await _stops.report(source, active: () => _active(run));
           return _stops.permits(saved)
-              ? 'Check now for new and updated documents.'
+              ? (MacTexts says) => says.ready
               : _paused;
         }
         await _readEnded();
-        if (!_active(run)) return '';
+        if (!_active(run)) return null;
         await _stops.report(source, active: () => _active(run));
-        return _active(run) ? _list(source) : '';
+        return _active(run) ? _list(source) : null;
       }),
     );
   }
 
-  Future<String> _list(DesktopFolder source) async {
+  Future<_Says?> _list(DesktopFolder source) async {
     _choices = await source.folders();
     return _choices.isEmpty
-        ? 'No available folders in Home.'
-        : 'Choose a folder in Home.';
+        ? (MacTexts says) => says.noFolders
+        : (MacTexts says) => says.chooseFolder;
   }
 
   @override
@@ -352,11 +357,11 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     _readStatus();
   });
 
-  String get _paused => [
-    'Syncing is paused until this folder is stopped. Your files are safe.',
-    if (_binding case final binding?) ?_reasons[_stops.held(binding)],
-    'Choose Stop and keep files.',
-  ].join(' ');
+  _Says get _paused {
+    final binding = _binding;
+    final why = binding == null ? null : _stops.held(binding);
+    return (MacTexts says) => says.paused(why);
+  }
 
   /// Folders that keep unsent drafts Hub could not read.
   List<String> _unreadable = [];
@@ -387,8 +392,8 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   }
 
   Future<void> _run(
-    String message,
-    Future<String> Function(DesktopFolder, int) task,
+    _Says message,
+    Future<_Says?> Function(DesktopFolder, int) task,
   ) async {
     final run = ++_generation;
     setState(() {
@@ -411,15 +416,15 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
               ? _paused
               : error is TransferBlocked ||
                     refused && _binding?['controlled'] != null
-              ? _unconfirmed
+              ? (MacTexts says) => says.notConfirmed
               : refused
-              ? 'Access denied or folder unavailable. Your local files remain here.'
-              : 'Could not finish. Check your connection and private folder. Local edits are safe.';
+              ? (MacTexts says) => says.refused
+              : (MacTexts says) => says.notFinished;
         }
       } finally {
         if (_currentRun(run)) {
           setState(() {
-            if (!_active(run)) _message = 'Check paused. Your files are safe.';
+            if (!_active(run)) _message = (MacTexts says) => says.copyPaused;
             _busy = false;
             _stopping = false;
             _readStatus();
@@ -434,42 +439,41 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
   /// Finish a recorded stop even when no folder is paired anymore.
   Future<void> _resume() => _binding != null
       ? _receive()
-      : _run('Reporting the last stop…', (source, run) async {
+      : _run((MacTexts says) => says.reportingStop, (source, run) async {
           await _finishStops(source, run);
-          return _choice == null && _active(run) ? _list(source) : '';
+          return _choice == null && _active(run) ? _list(source) : null;
         });
 
   /// What the server listed, while the member decides on remote stop.
   List<ReportedPairing>? _offer;
 
   void _discover() => unawaited(
-    _run('Checking your server…', (source, run) async {
+    _run((MacTexts says) => says.checkingServer, (source, run) async {
       try {
         final others = await _stops.others(_binding!, source);
         if (_active(run)) _offer = others;
-        return '';
+        return null;
       } on Object {
-        return 'Stopping from another device is not available right now. '
-            'Your server may need an update. This folder keeps syncing as before.';
+        return (MacTexts says) => says.remoteStopMissing;
       }
     }),
   );
 
   void _allow(MacLabel label) => unawaited(
-    _run('Setting up remote stop…', (source, run) async {
+    _run((MacTexts says) => says.settingUpStop, (source, run) async {
       try {
         await _stops.enrollment.enroll(_binding!, label);
       } on Object {
         // The saved state below tells how far this got.
       }
       final saved = await _stops.current();
-      if (!_active(run)) return '';
+      if (!_active(run)) return null;
       if (saved == null) throw StateError('No folder');
       _show(saved);
       final (:pairing, :blocked) = _stops.status(saved);
       if (blocked) return _paused;
       return pairing == null
-          ? 'Could not set up remote stop. This folder keeps syncing as before.'
+          ? (MacTexts says) => says.remoteStopFailed
           : _pass(source, run);
     }),
   );
@@ -487,13 +491,14 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
     if (explainEnded) unawaited(_readEnded());
   }
 
-  Future<void> _receive() => _run('Checking access…', _pass);
+  Future<void> _receive() =>
+      _run((MacTexts says) => says.checkingAccess, _pass);
 
-  Future<String> _pass(DesktopFolder source, int run) async {
+  Future<_Says?> _pass(DesktopFolder source, int run) async {
     if (await _finishStops(source, run)) {
       return _stops.waiting ? _unshared : _ended;
     }
-    if (!_active(run)) return '';
+    if (!_active(run)) return null;
     if (_binding != null && !_stops.permits(_binding!)) return _paused;
     final folder = _binding?['folder'] ?? _choice!.id;
     final result = await _checkFolder(
@@ -513,14 +518,18 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
                 _show(saved);
               }
             },
-      progress: (done, total) =>
-          setState(() => _message = 'Checked $done of $total items.'),
+      progress: (done, total) => setState(
+        () => _message = (MacTexts says) => says.progress(done, total),
+      ),
     );
     if (result == null) return _stops.waiting ? _unshared : _ended;
-    if (!_active(run)) return '';
-    return '${result.verified} verified · ${result.skipped} skipped · ${result.different} different. '
-        '${result.different > 0 ? "Local and server copies kept. " : ""}'
-        '${result.reported ? "" : "Status could not be shared."}';
+    if (!_active(run)) return null;
+    return (MacTexts says) => says.result(
+      verified: result.verified,
+      skipped: result.skipped,
+      different: result.different,
+      reported: result.reported,
+    );
   }
 
   void _stop() {
@@ -538,27 +547,27 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
       recorded = false;
     }
     unawaited(
-      _run('Stopping…', (source, run) async {
+      _run((MacTexts says) => says.stopping, (source, run) async {
         if (!recorded) {
-          return 'Could not save the stop. The folder is still paired. Make sure this Mac has free space, restart it and try again.';
+          return (MacTexts says) => says.stopNotSaved;
         }
         try {
           await _sending;
           await _stops.preserve(binding, pairing, active: () => _active(run));
         } on HeldStop catch (why) {
-          return '${_reasons[why]} Then try Stop again. The folder is still paired and its files are safe.';
+          return (MacTexts says) => says.stopHeld(why);
         } on Object {
-          return 'Could not finish the stop. The folder is still paired and its files are safe. Try Stop again.';
+          return (MacTexts says) => says.stopNotDone;
         }
         await _readUnreadable();
-        if (!_active(run)) return '';
+        if (!_active(run)) return null;
         try {
           await _stops.detach(binding, pairing);
         } on Object {
           // The folder can be gone although recording that failed.
           if ((await _stops.current())?['name'] == binding['name']) rethrow;
         }
-        if (!_active(run)) return '';
+        if (!_active(run)) return null;
         _forget(explainEnded: pairing != null);
         // Local stop also works without access to the server. A damaged pairing
         // record leaves nothing to acknowledge.
@@ -610,154 +619,146 @@ class _MacFolderState extends State<MacFolderPage> with _MacReceive {
 
   /// How this folder can be stopped. A damaged pairing shows its advice in the
   /// message instead.
-  Widget? _control(PairingStatus status) {
+  Widget? _control(PairingStatus status, MacTexts says) {
     if (status.pairing case final pairing?) {
       return StubeValueTile(
-        title: '${pairing.label.title} · ${pairing.code}',
+        title: '${says.label(pairing.label)} · ${pairing.code}',
         value: pairing.stopRequested
-            ? 'Stop requested. Syncing is paused.'
+            ? says.remoteStopAsked
             : pairing.registration != null
-            ? 'Your server has not confirmed this Mac yet. Syncing waits for it.'
-            : 'Your other devices can ask this Mac to stop this folder.',
+            ? says.remoteStopWaiting
+            : says.remoteStopOn,
       );
     }
     if (status.blocked) return null;
     final allowed = widget.session.tokens.hasScope('files:write');
     return StubeValueTile(
-      title: 'Stop from another device',
-      value:
-          'Not set up. This folder can only be stopped on this Mac.'
-          '${allowed || widget.session.tokens.household == null ? '' : ' Sign in with upload access to change this.'}',
+      title: says.remoteStop,
+      value: says.remoteStopOff(
+        signIn: !allowed && widget.session.tokens.household != null,
+      ),
       onTap: _busy || !allowed ? null : _discover,
     );
   }
 
-  Widget _folderPage(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Offline folder')),
-    body: StubeActionPage(
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: Theme.of(context).extension<StubeTokens>()!.space4,
-        children: [
-          if (_summary case final summary?) Text(summary),
-          if (_binding?['source'] case final name?) Text('Home / $name'),
-          if (_binding != null)
-            Text("Hub Documents / ${_binding!['name']}")
-          else if (_choice != null)
-            Text('Home / ${_choice!.name}'),
-          if (_binding != null || _choice != null)
-            const Text(
-              'Hub receives documents up to 16 MiB and updates unchanged copies. Subfolders are skipped. New files stay local. Only Send replaces a document in Files.',
-            ),
-          if (_choice != null)
-            const Text(
-              'Copies stay on this Mac even if you lose access to the folder. '
-              'If you share or lose this Mac, someone else could read them.\n\n'
-              'Create a new private folder in Hub’s Documents on this Mac?',
-            ),
-          if (!_busy && _binding?['source']?.isNotEmpty == true)
-            for (final doc in [..._conflicts.keys, if (_canSend) ..._pending])
+  Widget _folderPage(BuildContext context) {
+    final says = HubTexts.ofScreen(context).mac;
+    return Scaffold(
+      appBar: AppBar(title: Text(says.folderTitle)),
+      body: StubeActionPage(
+        body: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: Theme.of(context).extension<StubeTokens>()!.space4,
+          children: [
+            if (_summary case final summary?) Text(_summaryText(says, summary)),
+            if (_binding?['source'] case final name?) Text(says.inHome(name)),
+            if (_binding != null)
+              Text(says.inDocuments(_binding!['name']!))
+            else if (_choice != null)
+              Text(says.inHome(_choice!.name)),
+            if (_binding != null || _choice != null) Text(says.about),
+            if (_choice != null) Text(says.askCreate),
+            if (!_busy && _binding?['source']?.isNotEmpty == true)
+              for (final doc in [..._conflicts.keys, if (_canSend) ..._pending])
+                StubeValueTile(
+                  title: doc.name,
+                  value: _conflicts.containsKey(doc)
+                      ? says.reviewBoth
+                      : says.reviewEdit,
+                  onTap: () => _review(doc),
+                ),
+            if (_binding?['recovery'] != null)
               StubeValueTile(
-                title: doc.name,
-                value: _conflicts.containsKey(doc)
-                    ? 'Review both copies'
-                    : 'Review edit',
-                onTap: () => _review(doc),
+                title: says.recovery,
+                value: says.recoveryMeaning,
+                onTap: _busy
+                    ? null
+                    : () => unawaited(
+                        _run((MacTexts says) => says.openingRecovery, (
+                          _,
+                          _,
+                        ) async {
+                          await _channel.invokeMethod<void>(
+                            'openRecovery',
+                            _args,
+                          );
+                          return (MacTexts says) => says.recoveryShown;
+                        }),
+                      ),
               ),
-          if (_binding?['recovery'] != null)
-            StubeValueTile(
-              title: 'Open recovery copies',
-              value: 'Previous copies and edits saved during updates are in Hub’s Documents.',
-              onTap: _busy
-                  ? null
-                  : () => unawaited(
-                      _run('Opening recovery copies…', (_, _) async {
-                        await _channel.invokeMethod<void>(
-                          'openRecovery',
-                          _args,
-                        );
-                        return 'Recovery copies shown in Finder.';
-                      }),
-                    ),
-            ),
-          for (final name in _unreadable)
-            StubeValueTile(
-              title: 'An unsent copy could not be read',
-              value:
-                  'Hub kept its data unchanged in Hub Documents / $name. Remove that folder when you no longer need it.',
-            ),
-          if (_binding == null)
-            if (_endedFolder case final ended?)
+            for (final name in _unreadable)
               StubeValueTile(
-                title: HubTexts.ofScreen(context).endedFolder,
-                value: HubTexts.ofScreen(context).endedFolderValue(ended),
+                title: says.unreadable,
+                value: says.unreadableValue(name),
               ),
-          if (_status case final status?) ?_control(status),
-          if (_message.isNotEmpty)
-            Semantics(liveRegion: true, child: Text(_message)),
+            if (_binding == null)
+              if (_endedFolder case final ended?)
+                StubeValueTile(
+                  title: HubTexts.ofScreen(context).endedFolder,
+                  value: HubTexts.ofScreen(context).endedFolderValue(ended),
+                ),
+            if (_status case final status?) ?_control(status, says),
+            if (_message case final message?)
+              Semantics(liveRegion: true, child: Text(message(says))),
+            if (!_busy && _binding == null && _choice == null)
+              for (final item in _choices)
+                StubeValueTile(
+                  title: item.name,
+                  value: says.home,
+                  onTap: () => setState(() {
+                    _choice = item;
+                    _message = null;
+                  }),
+                ),
+          ],
+        ),
+        actions: [
+          if (!_busy && (_binding != null || _choice != null))
+            FilledButton(
+              onPressed: _receive,
+              child: Text(_binding == null ? says.create : says.checkNow),
+            ),
           if (!_busy && _binding == null && _choice == null)
-            for (final item in _choices)
-              StubeValueTile(
-                title: item.name,
-                value: 'Home',
-                onTap: () => setState(() {
-                  _choice = item;
-                  _message = '';
+            TextButton(
+              onPressed: () => unawaited(
+                _run(
+                  (MacTexts says) => says.checkingHome,
+                  (source, _) => _list(source),
+                ),
+              ),
+              child: Text(says.reload),
+            ),
+          if (!_busy && _choice != null)
+            TextButton(
+              onPressed: () => setState(() => _choice = null),
+              child: Text(says.cancel),
+            ),
+          if (!_busy && _binding != null)
+            TextButton(
+              onPressed: () => unawaited(
+                _run((MacTexts says) => says.openingFinder, (_, _) async {
+                  await _channel.invokeMethod<void>('open', _args);
+                  return (MacTexts says) => says.openedFinder;
                 }),
               ),
+              child: Text(says.openFinder),
+            ),
+          if (_binding != null && !_stopping)
+            TextButton(onPressed: _stop, child: Text(says.stopFolder)),
         ],
       ),
-      actions: [
-        if (!_busy && (_binding != null || _choice != null))
-          FilledButton(
-            onPressed: _receive,
-            child: Text(_binding == null ? 'Create private copy' : 'Check now'),
-          ),
-        if (!_busy && _binding == null && _choice == null)
-          TextButton(
-            onPressed: () =>
-                unawaited(_run('Checking Home…', (source, _) => _list(source))),
-            child: const Text('Reload'),
-          ),
-        if (!_busy && _choice != null)
-          TextButton(
-            onPressed: () => setState(() => _choice = null),
-            child: const Text('Cancel'),
-          ),
-        if (!_busy && _binding != null)
-          TextButton(
-            onPressed: () => unawaited(
-              _run('Opening Finder…', (_, _) async {
-                await _channel.invokeMethod<void>('open', _args);
-                return 'Opened in Finder.';
-              }),
-            ),
-            child: const Text('Open in Finder'),
-          ),
-        if (_binding != null && !_stopping)
-          TextButton(
-            onPressed: _stop,
-            child: const Text('Stop and keep files'),
-          ),
-      ],
-    ),
-  );
+    );
+  }
 }
 
 const _channel = MethodChannel('dev.stube.general/offline');
 
-/// Completed by the caller with what happens to the folder.
-const _reasons = {
-  HeldStop.unopenable: 'Hub cannot open the stored data of an unsent copy, so it cannot keep it. Restart this Mac first.',
-  HeldStop.unsaved: 'Hub could not save an unsent copy in its Documents. Make sure this Mac has free space first.',
-};
+/// Worded when it is shown, in the language of the page.
+typedef _Says = String Function(MacTexts says);
 
-const _unconfirmed =
-    'Your server did not confirm this Mac, so syncing is paused. Your files are safe. '
-    'Check now to try again. If this continues, choose Stop and keep files, then create a new private copy.';
-const _ended = 'Stopped. Files kept on this Mac.';
-const _unshared =
-    'Stopped. Files kept on this Mac. Status could not be shared.';
+// Compared with the message shown, so each is one function.
+String _ended(MacTexts says) => says.stopped;
+String _unshared(MacTexts says) => says.stoppedUnshared;
 
 // One journal per account and household. The page owns it throughout review,
 // including while another route covers it. Drain cancelled native work before

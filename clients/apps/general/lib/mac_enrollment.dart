@@ -21,16 +21,7 @@ enum MacLabel {
   shared,
 
   /// Other Mac.
-  other;
-
-  /// The words a member sees.
-  String get title => switch (this) {
-    home => 'Home Mac',
-    work => 'Work Mac',
-    travel => 'Travel Mac',
-    shared => 'Shared Mac',
-    other => 'Other Mac',
-  };
+  other,
 }
 
 /// The last proven step of a stop. A restart resumes at the next one.
