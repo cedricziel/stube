@@ -17,6 +17,7 @@ import 'album_share_view.dart';
 import 'owner_albums_section.dart';
 import 'photo_capture_time.dart';
 import 'photos_archive_save.dart';
+import 'photos_kept_notice.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
 import 'photos_people_initials.dart';
@@ -569,7 +570,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             ..clear()
             ..addAll(newItems);
           _addedBy.clear();
-          _thumbnails.clear();
+          // Where a refusal keeps pictures, those still listed stay until their new ones arrive.
+          final staying = _keeps
+              ? knownIds.difference(awaitingThumbnails)
+              : const <String>{};
+          _thumbnails.removeWhere((id, _) => !staying.contains(id));
           _requestedThumbnails.clear();
           _deferredThumbnails.clear();
           _awaitingThumbnailAuthorization
@@ -616,9 +621,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ? _noAnswer
           : _notLoaded;
       final accessLost =
+          _ended ||
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found' ||
-          problem.status == 401 ||
+          problem.status == 401 && !_refusal(problem) ||
           problem.status == 403 ||
           problem.status == 404;
       if (accessLost) {
@@ -914,7 +920,19 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!_currentThumbnailAttempt(asset, generation, pageRequestId)) return;
       final problem = error is StubeProblem ? error : null;
       if (problem == null) return;
-      if (problem.type == 'urn:stube:problem:derivative-unavailable' &&
+      if (_ended || _refusal(problem)) {
+        _requestedThumbnails.remove(asset.id);
+        setState(() {
+          if (_ended) {
+            _clearContents();
+            _accessLost = true;
+          }
+          _loading = false;
+          _loadingMore = false;
+          _waitingForDeadline = false;
+          _error = problem;
+        });
+      } else if (problem.type == 'urn:stube:problem:derivative-unavailable' &&
           problem.status == 404) {
         // The authorized asset exists; only this derived representation is pending.
         // Keep any prior authorization quarantine until a successful thumbnail read.
@@ -1459,7 +1477,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     } on Object catch (error) {
       if (!current()) return null;
       final problem = error is StubeProblem ? error : null;
-      if (problem != null && const {401, 403, 404}.contains(problem.status)) {
+      if (_refusal(problem)) {
+        setState(() => _signInNeeded = true);
+      } else if (problem != null &&
+          const {401, 403, 404}.contains(problem.status)) {
         setState(() {
           _clearContents();
           _accessLost = true;
@@ -1788,7 +1809,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     } on Object catch (error) {
       if (!current()) return;
       final problem = error is StubeProblem ? error : null;
-      if (problem != null && const {401, 403, 404}.contains(problem.status)) {
+      if (_refusal(problem)) {
+        _signInNeeded = true;
+      } else if (problem != null &&
+          const {401, 403, 404}.contains(problem.status)) {
         setState(() {
           _clearContents();
           _accessLost = true;
@@ -2008,12 +2032,29 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _error == null &&
       _remaining == null;
 
+  /// Whether what is shown stays when a request is refused: only where the person can sign in
+  /// again from here.
+  bool get _keeps => widget.onSignInAgain != null;
+
+  bool get _ended => _keeps && photosSignInEnded(widget.session);
+
+  /// A 401 for a sign-in that has not ended, so nobody's access was taken.
+  bool _refusal(StubeProblem? problem) =>
+      _keeps && !_ended && problem?.status == 401;
+
   List<Widget> _pageStatus() => [
     if (_loadingMore)
       StubeLoading(label: _says.loadingMore)
-    else if (widget.onSignInAgain != null &&
-        (_error?.status == 401 || _error == null && _signInNeeded))
+    else if (_keeps &&
+        (_error?.status == 401 ||
+            _error != null && _ended ||
+            _error == null && _signInNeeded))
       _signInQuestion()
+    else if (_keeps &&
+        _assets.isNotEmpty &&
+        _error != null &&
+        _error!.retryAfter == null)
+      _keptFailure(_error!)
     else if (_error case final error?)
       StubeProblemView(
         problem: error,
@@ -2026,23 +2067,31 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ),
   ];
 
+  /// Why the photos below could not be read again.
+  Widget _keptFailure(StubeProblem error) => Padding(
+    padding: AlbumPage.inset(context)
+        .copyWith(bottom: Theme.of(context).extension<StubeTokens>()!.space4),
+    child: PhotosKeptNotice(
+      message: '${_says.notLoaded}. ${_whyNotLoaded(error)}',
+      isError: true,
+      tryAgain: (label: AlbumWords.of(context).tryAgain, onPressed: _retry),
+    ),
+  );
+
   Widget _signInQuestion() {
     final says = AlbumWords.of(context);
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return Padding(
       padding: AlbumPage.inset(context).copyWith(bottom: tokens.space4),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.info(message: says.signInToView),
-          ),
-          FilledButton(
-            onPressed: () => unawaited(widget.onSignInAgain!(widget.session)),
-            child: Text(says.signInAgain),
-          ),
-        ],
+      child: PhotosKeptNotice(
+        message: says.signInToView,
+        signIn: (
+          label: says.signInAgain,
+          onPressed: () => unawaited(widget.onSignInAgain!(widget.session)),
+        ),
+        tryAgain: _accessLost
+            ? null
+            : (label: says.tryAgain, onPressed: _retry),
       ),
     );
   }
@@ -2635,7 +2684,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// When the album's pictures were taken, once all of them are loaded.
   String? get _dates {
-    if (!_hasLoadedContents || _nextCursor != null || _error != null) {
+    // Kept photos are still all of them when reading them again failed.
+    if (!_hasLoadedContents ||
+        _nextCursor != null ||
+        _error != null && !_keeps) {
       return null;
     }
     final days = [

@@ -763,5 +763,7 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 78. Photos app: only an ended sign-in signs people out (scope `app-photos`)
 
 - [x] 78.1 A refusal of a fresh token keeps the person signed in; refused photos, videos, the add-photos page and albums lead to the sign-in; an ended sign-in still signs out. Failing tests `a refused photo asks to sign in, and cancel stays on the album`, `a refused album says so and offers the sign-in` and `a refusal after a fresh sign-in is said again, without a loop` in `clients/apps/photos/test/app_root_refused_sign_in_test.dart`. The Library message and its button keep the inset of the title, the album button stands clear of the grid, and opening a photo or video clears the earlier message: `the refused library keeps the inset of its title` and `opening a photo clears the earlier sign-in message` there.
-- [ ] 78.2 The Library, albums and viewers show their load error with "Try again" and keep what they already show.
+- [x] 78.2 The album list and an open album keep what they show when a read is refused or fails, with "Try again", and remove it only when access was taken or the sign-in ended. Failing tests `a refused refresh keeps the album and offers both ways on`, `a failed refresh keeps the album without asking to sign in` and `a refused album list keeps the albums` in `clients/apps/photos/test/app_root_kept_content_test.dart`.
 - [ ] 78.3 Hub keeps the person signed in the same way. Its app pages already offer "Sign in again" for a sign-in that ended or is older than an app (#3412).
+- [ ] 78.4 The Library keeps its photos the same way.
+- [ ] 78.5 The photo and video viewers keep what they show the same way.
