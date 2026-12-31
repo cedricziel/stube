@@ -35,6 +35,25 @@ Files SHALL index live files and folders outside request transactions, with the 
 - **WHEN** a member uploads a zero-byte text file named `quokka notes.md` and searches for "quokka"
 - **THEN** the result includes the file
 
+### Requirement: Search with lost content
+
+When the stored content of a text file is lost for good, Files SHALL index the file with its name, facets and paperwork values and without text, and a rebuild SHALL go on with the other files. While storage only cannot be read, Files SHALL keep the documents as they are and try again. A run SHALL log how many such files it met, without their names.
+
+#### Scenario: One lost file among several
+
+- **WHEN** the content of one text file is missing or fails its check and the index is rebuilt
+- **THEN** the rebuild ends, the lost file is found by its name by those who may view it and nobody else, and the other files are still found by their text
+
+#### Scenario: Storage is away during a rebuild
+
+- **WHEN** storage cannot be read while the index is rebuilt
+- **THEN** every file is still found by its text, and the rebuild ends once storage is back
+
+#### Scenario: A good version follows
+
+- **WHEN** a new version is saved over a file whose content was lost
+- **THEN** the file is found by the text of the new version
+
 ### Requirement: Search within Files
 
 `GET /api/files/v1/search?q=&folder=&media=` and `files_search` SHALL query the core search restricted to Files types and, with `folder`, keep only that folder's descendants after checking `view` on it and that it is not trashed, scanning a bounded number of hits and marking a page cut short as `truncated`.

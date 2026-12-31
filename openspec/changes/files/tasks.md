@@ -387,3 +387,9 @@ Design D29, issue #2824.
 - [x] 46.6 Keep what a scan misses for 30 days, so that favourites, album places and playlists survive (D14, Files migration 26); prove with `stube-files` `tests/missing.rs` and `stube` `tests/mounted_files_away.rs::what_people_made_survives_a_missed_scan_and_ends_after_thirty_days`
 - [x] 46.7 Name Photos on the switch, and show the admins how many mounted photos are done and why the reading waits, in `mounted` of `GET /status` and `photos_status` and as a line in Photos; merge it together with 46.5, so that no preview comes before the switch says so. Prove with `stube` `tests/photos_mounted.rs::a_switch_turned_off_for_music_stays_off_for_photos`, `mounted::tests::a_nearly_full_disk_makes_the_reading_wait` and `mounted.test.ts`
 - [x] 46.8 Read mounted films in the same way, after the photos. Prove with `stube-photos` `mounted::tests::a_film_waits_for_scratch_space`, `films_are_read_after_the_photos` and `derive_worker_makes_the_previews_of_a_mounted_film`
+
+## 47. Search with lost content
+
+A person whose disk lost one file still finds all others by their text, and the lost one by its name (D16).
+
+- [x] 47.1 Index a file whose content is lost without its text, and try again while storage is away; prove with `stube` `tests/files_lost_content.rs`
