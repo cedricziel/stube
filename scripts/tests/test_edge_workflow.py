@@ -27,6 +27,14 @@ class EdgeWorkflowTest(unittest.TestCase):
 
         self.assertIn("    timeout-minutes: 45\n", build.split("    steps:\n")[0])
 
+    def test_a_lost_cache_upload_does_not_fail_a_finished_image(self):
+        text = (WORKFLOWS / "images.yml").read_text()
+        exports = [line for line in text.splitlines() if "cache-to:" in line]
+
+        self.assertTrue(exports)
+        for export in exports:
+            self.assertIn("ignore-error=true", export)
+
 
 if __name__ == "__main__":
     unittest.main()
