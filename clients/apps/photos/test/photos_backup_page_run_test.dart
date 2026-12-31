@@ -1218,7 +1218,9 @@ void main() {
         await untilShown(tester, _backUpNow, 'the status');
         await until(
           tester,
-          () => tester.widget<SwitchListTile>(automatic).onChanged != null,
+          () =>
+              automatic.evaluate().isNotEmpty &&
+              tester.widget<SwitchListTile>(automatic).onChanged != null,
           'the switch',
         );
         return backup;
