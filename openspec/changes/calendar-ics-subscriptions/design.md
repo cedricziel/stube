@@ -45,7 +45,7 @@ module needs to read one public document. The rest stays open in its change.
 | 5.2 Connect only to checked addresses | Yes | The second look at the peer |
 | 5.3 TLS, no proxy, no cookies | All | – |
 | 6.1 Allowlist and headers | A fixed user agent without the address of the instance | Allowlist, header rules |
-| 6.2 Redirects | At most 3, each checked anew, never to `http:` | Rules for methods and credentials: a request has neither |
+| 6.2 Redirects | At most 3, also to another server, each checked anew, never to `http:` | Rules for methods and credentials: a request has neither |
 | 6.3 Limits | Time and size, which a request can only lower | A limit for each caller |
 | 7.1 Configuration | `[http_outbound] deny` | Everything else |
 | 7.2 Private ranges for named callers | Nothing | All |
@@ -63,7 +63,8 @@ pub trait HttpOutbound: Send + Sync {
 }
 #[non_exhaustive] pub struct OutboundRequest { pub url: String, pub accept: &'static str,
     pub timeout: Option<Duration>, pub max_response_bytes: Option<u64> }
-#[non_exhaustive] pub struct OutboundResponse { pub status: u16, pub body: Bytes }
+#[non_exhaustive] pub struct OutboundResponse { pub status: u16, pub body: Bytes,
+    pub host: String }  // the server of the last answer, in ASCII form
 #[non_exhaustive] pub enum EgressError { DestinationNotAllowed(Reason), UpstreamFailed,
     UpstreamTimeout, ResponseTooLarge, TooManyRedirects }
 ```
@@ -105,7 +106,15 @@ address that was dialled, so this finds a mistake in our connector and no interm
 stays open there as a second line. System root certificates replace `webpki-roots`, as today.
 
 **Redirects** are followed by our own loop. Each step parses, checks, looks up and connects as
-if it were the first. Publishers move feeds often, so following none would fail many.
+if it were the first. Publishers move feeds often and to other servers, so following none, or
+only those within one server, would fail many.
+
+Each step is a new request with `Host`, `User-Agent`, `Accept` and `Accept-Encoding`, and nothing
+else. There is no `Referer`, `Origin`, cookie or credential. The next address is the `Location`
+alone, resolved as RFC 9110 says. A relative one stays on the server that sent it. No path or
+query of an earlier step is added, and a fragment is never sent. A publisher that writes its
+own secret into the `Location` has sent it on itself. The answer names the server that sent it,
+as `host`, and never its URL.
 
 **Limits.** 10 seconds for everything, 5 MiB after any decoding. The request asks for
 `identity` encoding and the client decodes nothing, so a small body cannot grow.
@@ -126,6 +135,7 @@ CREATE TABLE subscriptions (
     attempted_at timestamptz,
     refreshed_at timestamptz, -- the last success
     problem text,             -- one of the fixed reasons. null: none
+    answered_by bytea,        -- sealed. the server of the last answer, if another one
     skipped integer NOT NULL DEFAULT 0,  -- events that could not be read
     withheld integer NOT NULL DEFAULT 0, -- private events, of which nothing is kept
     PRIMARY KEY (household_id, calendar_id),
@@ -161,7 +171,8 @@ Clients know its `kind`. A new kind would break lists of kinds that they hold on
 | `state` | All who see it | `waiting` for the first read, `current`, `failing`, `stopped` when nobody's address is in use |
 | `refreshed_at` | All who see it | The last success, or null |
 | `server` | Owner | The host name of the address, in ASCII form |
-| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `empty` or `sealed` |
+| `answered_by` | Owner | The host name of the last answer, only when it is another one than `server` |
+| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `no_uid`, `empty` or `sealed` |
 | `skipped` | Owner | How many events could not be read |
 | `private` | Owner | How many events the feed marks as private. They are not stored |
 
@@ -171,25 +182,75 @@ subscription at all, because they could change none. The checks for who shares, 
 ends it stay on the owner. The core still accepts the role "can change" for the object. It
 grants nothing here, and a subscription never becomes a normal calendar, so it never will.
 
-### 3. The address
+### 3. The address, and who may enter it
 
 It is sealed with `ctx.sealer()` for the purpose `stube/calendar/feed-address/v1` and the
 household and calendar as context. A copy of the row in another calendar does not open. It is
 opened in the job, and for the server name in the owner's list.
 
-Only the owner sees the server, and nobody sees more. The address is never returned, also not
+Only the owner sees the servers, and nobody sees more. The address is never returned, also not
 to its owner. A person who has lost it finds it at the school.
-A screen, an assistant's memory or a screenshot could otherwise carry it on. The path and the
+A screen or a screenshot could otherwise carry it on. The path and the
 query never appear in a route of ours, so no access log has them. The job's payload is the
-calendar ID. The audit and replay of MCP keep a keyed hash of the arguments. The replay of
-REST keeps a plain SHA-256 of the request until it expires, which does not reveal a secret
+calendar ID. The replay of REST keeps a plain SHA-256 of the request until it expires, which does not reveal a secret
 that is long enough to be one.
 
-**An assistant could send data out** by subscribing to an address that carries it. So
-`calendar_subscribe` and `calendar_set_address` use `always_confirm`, and the question begins
-with the server: "Reads example.org every hour, for a calendar that only you see (School)".
-The name, which the assistant chose, stands last. The tool's description says that the address
-passes through the assistant and that the form in Calendar avoids that.
+**The server that answered.** A redirect can end at another server. `answered_by` is its name,
+sealed for the purpose `stube/calendar/feed-server/v1`, because a name can carry a secret too. It
+is stored with the result of a read that got a final answer, also one with an error, and is null
+when that server is the one in the address. A read without a final answer leaves it. A new
+address and the deletion of an address clear it. A restored calendar keeps it, since its address
+is the same. No export has it.
+
+**Only a person enters an address.** `POST /subscriptions` and `PUT /calendars/{id}/address` have
+no MCP tool. This exemption is only written down: at the top of their file, as in
+`stube-calendar/src/save.rs`, and tests show that no tool takes an address. Nothing is
+registered. `ParityExemption::new(tool, reason)` of the SDK is for the other direction, a tool
+without a route, and the start refuses one that names a tool which does not exist. Two reasons:
+
+- The address is a secret. In a tool call it would pass through the assistant and its provider.
+- An address is an outgoing request. An assistant that follows planted text could put what it
+  has read into the path or the query, and Stube would send it every hour. A question that hides
+  the address, as it must, cannot show that.
+
+An API token of an assistant's client could do the same without a tool. So both routes accept
+one kind of caller: `principal.kind()` is `User` **and** `principal.client_id()` is exactly
+`stube-web`. The check uses only what the gateway has authenticated, needs nothing new in the
+core or the SDK, and was compared with the code at `c8d2e1502`:
+
+| Caller | Kind and client | Answer |
+| --- | --- | --- |
+| Web session | `User`, `stube-web` | Accepted |
+| Module view in Hub | `User`, `stube-web`. The handoff starts a session of its own for that client | Accepted |
+| API grant of a registered client or one with a metadata document | `User`, its own ID | 403 |
+| The same after a token exchange | `User`, its own ID. An exchange needs a token of the same client | 403 |
+| Personal access token | `User`, `pat:<id>` | 403 |
+| Stube's apps, TV and command line | `User`, `stube-app` and others | 403 |
+| Service account, share link | `Service`, `Link` | 403 |
+| Token for `/mcp`, app password | – | 401 from the gateway, as today |
+
+`User` alone is not enough: every token for `/api` that a person grants to a client has it. The
+name `stube-web` cannot be borrowed. It is a confidential client without a secret, so
+`/oauth/token` refuses it, and only the token service inside the server issues its tokens
+(`stube-identity/src/web.rs`). Hub reaches it through `stube-web/src/bff/handoff.rs`, which takes
+only a `User` token of `stube-app`. `stube-app` itself is refused, because no native screen
+needs the routes. A header such as `Origin` or `Sec-Fetch-Site` is no proof and is not asked.
+
+The check is an extractor before the body and before the calendar is looked up. So a refused
+caller learns nothing about an ID, and nothing is stored, counted or queued. It is
+one function, and both routes name it.
+
+**What an assistant does instead.** The descriptions of `calendar_create_calendar` and
+`calendar_list_calendars` say: to subscribe, send the person to `/calendar/subscribe`, and for
+a new address to the calendar's menu in Calendar. They also say to add no name, address or
+query and not to ask for the address. The route is fixed. The form ignores a query, a fragment and anything a
+window was opened with, and replaces the address bar with the bare route. A link that filled it
+in would let an assistant choose the address and leave only a press to the person. All other
+tools work on a subscription as on any calendar, and `calendar_refresh_calendar` reads only an
+address that a person entered.
+
+Alternative: a tool with a question each time. The person would agree to a server's name and not
+to what is sent there.
 
 ### 4. When it is read
 
@@ -206,10 +267,21 @@ A read has three steps, and no transaction is open while it waits for the networ
    that its owner holds `view` now. A guest and a leaver do not. It writes a new `attempt`.
 2. The job fetches and reads the feed.
 3. One transaction locks the calendar's row, checks all of step 1 again and that `attempt` is
-   still its own, takes the lock for new events, and stores the result with the job's end.
+   still its own, takes the lock for new events, and stores the result with the job's end. This
+   holds for a failure as for a success.
 
-So a read that ends late, after a deletion, a new address or a newer read, stores nothing. The
-lock order of `several-calendars` decision 5 holds: the job never takes the household lock.
+**A change ends the reads under way.** A new address, a deletion, a restore, taking over and
+the deletion of an address lock the same row and set `attempt` to null in their own transaction.
+They do not wait for the next job to replace it. An `attempt` that is null matches no read. So a
+read that began before stores no event, state, reason, time, count or server, whether it ends
+before or after the next one begins. Without that, a calendar that is deleted and restored
+within a read would pass every check of step 1 again, and a new address would get the events of
+the old one. A new address also clears `problem` and `answered_by`. A newer read replaces
+`attempt` in step 1 and has the same effect.
+
+An owner who becomes a guest changes no row of Calendar. Step 3 asks for their access again. If
+they are a member again by then, the address and the events are still theirs, and the result is
+right. The lock order of `several-calendars` decision 5 holds: the job never takes the household lock.
 
 The hourly job also deletes the address of a calendar without an owner, and taking one over
 deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
@@ -252,13 +324,25 @@ no caller.
 | Known `UID`, same text | Nothing |
 | A changed day (`RECURRENCE-ID`) | Part of the text of its `UID`, which is replaced as a whole |
 | `STATUS:CANCELLED` | Stays, and is shown as cancelled, see decision 6 |
-| `UID` missing | The event is deleted, and search forgets it |
+| A stored `UID` that no event has, in a feed where every event has one | The event is deleted, and search forgets it |
 | Any part of a `UID` is private | Nothing is stored. A stored event of that `UID` is deleted like a missing one. Counts once in `private` |
-| `UID` there, but damaged or too large, and not private | The stored event stays and counts in `skipped` |
+| Damaged or too large, not private, and its one `UID` can be read | The stored event stays and counts in `skipped` |
+| Any event without one usable `UID` | A failure, `no_uid`. Nothing changes |
 | Only private events | A success. The stored events are deleted |
 | No event at all, private ones included, and Stube has some | A failure, `empty` |
 
-For the damaged ones, `LeftOut` of `stube-ical` learns the `UID`. A feed that shrinks without
+**An event without a usable `UID`** fails the whole refresh: no `UID`, an empty one, two different
+ones, or damage before the `UID` could be read. It may be a new event or any of the stored ones.
+If it were skipped, the stored one would look as if the feed had dropped it, and Stube would
+delete it. The import makes up a `UID` from a hash of the text. In a feed that hash would change
+with every edit, and a moved event would be a deleted and a new one. So nothing is stored, also
+not the good events beside it, and the last good events and their time stay. This check comes
+before the private events are left out, so a private event without a `UID` fails too. RFC 5545
+requires a `UID`, so a feed without one is broken at its source, and the owner reads that. Tasks
+and other parts that are no events do not count. The import keeps its rule.
+
+For the damaged ones, `LeftOut` of `stube-ical` learns the `UID`, or that there is no usable one.
+A feed that shrinks without
 being empty counts as true: a new school year looks like that. An empty one is kept until the
 feed has events again or the owner unsubscribes. No time limit decides that for them.
 
@@ -331,9 +415,12 @@ and goes with them. A route of its own would do the same with other words. The q
 ### 9. Screens
 
 **New calendar** gets a second choice beside it, **Subscribe to a calendar**, with address,
-name and colour. The list says "Subscribed" under the name, and the state in words when it is
-not current: "Last refreshed yesterday at 14:07". The owner also reads "3 private events are not
-shown" and, apart from it, "1 event could not be read". After 429 the page says when they can
+name and colour, at `/calendar/subscribe`. Under the address it says: "The server can pass
+Stube on to another public server. Each of them learns your home's internet address." The form
+for a new address says the same. The list says "Subscribed" under the name, and the state in
+words when it is not current: "Last refreshed yesterday at 14:07". The owner also reads "3 private events are not
+shown" and, apart from it, "1 event could not be read". When another server answered, the
+owner reads "example.org, answered by files.example.net". After 429 the page says when they can
 ask again and keeps what was typed. The owner's menu has **Refresh now**, **New
 address**, rename, colour, share and **Unsubscribe**. After a subscription or a press the page
 asks `GET /calendars` again for up to 30 seconds, which reads what the job stored. The share
@@ -354,7 +441,13 @@ tag of the collection.
 ## Risks / Trade-offs
 
 - [A feed's own server learns the home's public address and that Stube reads it] → That is
-  what following means. The guide says it, and the user agent names no instance.
+  what following means, also for a server that the feed leads to. Form and guide say it, the
+  owner sees who answered last, and the user agent names no instance.
+- [A program that controls the person's browser, or holds the session of the web or of an app,
+  can enter an address] → It can do everything that the person can. The rule of decision 3 keeps
+  out clients with a token of their own, and no program that acts as the person.
+- [A feed with one event without a `UID` is never read] → The owner reads why, and the last good
+  events stay. Skipping it could delete a real event.
 - [A program stamps every event anew on each download, in more than `DTSTAMP`] → All events
   get new revisions each hour, and phones load them again. It is bounded by 5,000 events.
   Look at `LAST-MODIFIED` when a real feed shows it.
@@ -404,7 +497,10 @@ Decided on December 31, 2026. No product question is open.
 
 | Question | Decision | Group |
 | --- | --- | --- |
-| Who sees the address? | Nobody again after it is entered. The owner sees the server's name only, and others not even that | 4 |
+| Who can enter an address? | Only a person, in the form on the web or in Hub. No assistant, token or link | 4, 8 |
+| Who sees the address? | Nobody again after it is entered. The owner sees the names of the servers only, and others not even that | 4 |
+| May a feed lead to another server? | Yes, at most three times and only to public ones. The form says so, and the owner sees who answered last | 2, 6 |
+| What if an event has no usable `UID`? | The whole refresh fails and nothing changes | 6 |
 | How often is a feed read? | Once an hour | 5 |
 | Are private events of a feed stored? | Never, also when nobody else sees the calendar. The owner sees their number | 5 |
 | Is a cancelled event shown or left out? | Shown, crossed out | 3 |

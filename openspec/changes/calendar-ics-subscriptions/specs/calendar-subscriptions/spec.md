@@ -9,16 +9,15 @@ address. Stube keeps it current, shows it beside their own events and never chan
 
 ### Requirement: Subscribe to a published calendar
 
-`POST /api/calendar/v1/subscriptions` and `calendar_subscribe` SHALL make an added calendar
-from an address, a name and an optional colour, and SHALL ask a background job to read the
-address. Only its owner SHALL see the calendar until they share it. It SHALL count for the 20
-added calendars of a person. The assistant's call SHALL be confirmed each time, also under a
-standing approval, with a question that names the server and not the address.
+`POST /api/calendar/v1/subscriptions` SHALL make an added calendar from an address, a name
+and an optional colour, and SHALL ask a background job to read the address. Only its owner
+SHALL see the calendar until they share it. It SHALL count for the 20 added calendars of a
+person.
 
 #### Scenario: See a school event
 
-- **WHEN** a member subscribes to a synthetic feed with one school event through REST, and to a second one through MCP
-- **THEN** each answer is a calendar with `subscription.state` `waiting`, and after the job both calendars have their event, with the same fields in `GET /calendars` and `calendar_list_calendars`
+- **WHEN** a member subscribes to a synthetic feed with one school event in the form on the web or in Hub
+- **THEN** the answer is a calendar with `subscription.state` `waiting`, and after the job it has the event, with the same fields in `GET /calendars` and `calendar_list_calendars`
 
 #### Scenario: Nobody else finds it
 
@@ -36,7 +35,42 @@ standing approval, with a question that names the server and not the address.
 - **WHEN** a guest or a caller without `calendar:write` and `calendar:read` subscribes
 - **THEN** the answer is 403 `urn:stube:problem:forbidden` and no request leaves the server
 - **AND** the 21st added calendar gets 507 `urn:stube:problem:insufficient-storage`
-- **AND** a standing approval of an assistant subscribes to nothing without a new yes
+
+### Requirement: Only a person enters an address
+
+Only the signed-in web session of a person, on the web or in Hub, SHALL be able to subscribe
+or to enter a new address. Every other authenticated caller SHALL get 403 before anything is
+read or changed. No MCP tool SHALL take an address. This exemption from parity is deliberate:
+an address is a secret, and a chosen one makes Stube send a request. An assistant SHALL name the
+form at `/calendar/subscribe` and nothing more. No link SHALL fill in the form.
+
+#### Scenario: Web and Hub
+
+- **WHEN** a member subscribes and later enters a new address with the session of the web, and with the session that Hub hands to its module view
+- **THEN** each request is accepted
+
+#### Scenario: Every delegated caller
+
+- **WHEN** an API grant of a registered client or of one with a metadata document, a token that such a client exchanged, a personal access token, a service account, a share link, the TV or an app's own token sends either request, with full Calendar scopes where it can have them and also with a malformed body or an unknown calendar
+- **THEN** each answer is 403 `urn:stube:problem:forbidden`
+- **AND** no calendar, address, request of the hour or job is stored, and the feed receives no request
+- **AND** no header that names a client, an origin or the web changes that
+
+#### Scenario: Credentials that the gateway refuses
+
+- **WHEN** a token for `/mcp`, an expired token or an app password is sent to either route
+- **THEN** the answer is 401 `urn:stube:problem:unauthenticated`, as on every other REST route of Calendar
+
+#### Scenario: Ask an assistant
+
+- **WHEN** a member asks an assistant to subscribe to a calendar or to change an address
+- **THEN** no tool in `tools/list` takes an address, and the descriptions of the calendar tools tell the assistant to send the person to `/calendar/subscribe`, or to the menu of the calendar in Calendar for a new address, without a name, an address or a query
+- **AND** the assistant can still list the calendar with its state, refresh, rename, recolour, hide, share, unsubscribe and restore it
+
+#### Scenario: A link with an address
+
+- **WHEN** a person opens `/calendar/subscribe` with an address, a name or a colour in the query or the fragment
+- **THEN** the form is empty, nothing is sent, and the address bar shows `/calendar/subscribe` alone
 
 ### Requirement: Limit what one person can cause
 
@@ -48,7 +82,7 @@ back and SHALL never be limited.
 
 #### Scenario: Eleventh request
 
-- **WHEN** a member has subscribed, changed an address, restored and refreshed 10 times within the hour, over several calendars and partly through an assistant, and tries each of the four once more
+- **WHEN** a member has subscribed, changed an address, restored and refreshed 10 times within the hour, over several calendars, with refreshes and restores through an assistant among them, and tries each of the four once more, the last two through REST and MCP
 - **THEN** each answer is 429 `urn:stube:problem:rate-limited` with the seconds until the oldest of the 10 is an hour old in `Retry-After`, and an assistant reads the same time in the text
 - **AND** no calendar, address or restore is stored, no job is queued and the feed receives no request
 
@@ -105,6 +139,39 @@ the server process sees on its own interfaces, and ranges that the operator deni
 
 - **WHEN** a feed redirects to another public HTTPS address, to `http:`, to `https://10.0.0.5/` or four times in a row
 - **THEN** only the first is followed, and for the others no request reaches the target and the last good events stay
+
+### Requirement: Say where a feed leads
+
+Stube SHALL follow at most three redirects, also to another server. A request SHALL carry
+nothing of an earlier address: no `Referer`, cookie, credential, path or query. The form and the
+guide SHALL say that a feed can lead to another server. When the last answer came from
+another server than the one in the address, its owner SHALL see that server's name, and
+nobody SHALL see its address.
+
+#### Scenario: Another server
+
+- **WHEN** a feed with a secret in its path and query redirects to a public address on another server
+- **THEN** the second server gets only the address that the redirect names, and no `Referer`, `Cookie`, `Authorization` or `Origin`, and nothing of the first path or query
+
+#### Scenario: Who sees it
+
+- **WHEN** the other server answered last, well or with an error
+- **THEN** `subscription.answered_by` is its name for the owner over REST and MCP, web and Hub show it beside the server of the address, and it is in no log line, no export and no answer to anyone else
+
+#### Scenario: No longer true
+
+- **WHEN** a later answer comes from the server in the address, or the owner enters a new address, or the address is deleted because another person takes the calendar over
+- **THEN** `subscription.answered_by` is gone
+
+#### Scenario: No answer
+
+- **WHEN** a later read gets no final answer
+- **THEN** the name of the last server that answered stays
+
+#### Scenario: Read it before subscribing
+
+- **WHEN** a person opens the form to subscribe or to enter a new address
+- **THEN** it says that the server can pass Stube on to another public server, which then learns the home's internet address
 
 ### Requirement: Read a feed in the background only
 
@@ -165,6 +232,66 @@ repeating it SHALL change nothing.
 
 - **WHEN** a feed has an event with a `UID` that the household's calendar or somebody else's calendar has too
 - **THEN** that other event does not change, and nothing tells that it exists
+
+### Requirement: A late read changes nothing
+
+A read SHALL store its result only while it is the current one. Entering a new address,
+deleting, restoring, taking over and deleting an address SHALL end every read under way in the
+same transaction. The result of an ended read, good or bad, SHALL change no event, state,
+time, reason, count or server name, also when no new read has begun.
+
+#### Scenario: New address during a read
+
+- **WHEN** a read of the old address is under way, the owner enters a new one, and the old read ends well or fails before the new one begins
+- **THEN** no event of the old feed is stored or removed, and state, reason, last success, counts and `answered_by` are as the change left them
+
+#### Scenario: Deleted and restored during a read
+
+- **WHEN** the owner deletes and restores the calendar while a read is under way, and that read ends well or fails before the new one begins
+- **THEN** it stores nothing, and only the read after the restore changes the calendar
+
+#### Scenario: Taken over during a read
+
+- **WHEN** another person takes the calendar over, or its address is deleted, while a read is under way
+- **THEN** that read stores nothing, also after the new owner has entered an address
+
+### Requirement: Every event of a feed needs a UID
+
+When any event of a feed has no `UID`, an empty one, two different ones, or is so damaged that
+its `UID` cannot be read, the whole refresh SHALL fail. Stube cannot tell which stored event
+it is, so it SHALL change, add and remove nothing and SHALL make up no `UID`. This SHALL
+hold for feeds and not for the import of a file.
+
+#### Scenario: Good events and one without a UID
+
+- **WHEN** a feed with stored events now has one of them moved, one missing, one new and one event without a `UID`
+- **THEN** every stored event stays as it was, the new one is not there, `refreshed_at` is still the last success, and `private` and `skipped` are unchanged
+- **AND** the state is `failing` for everyone, and the owner reads that the feed has an event without a usable ID, without its title or text
+
+#### Scenario: No usable UID
+
+- **WHEN** an event has an empty `UID`, two different ones, or no end and no `UID` before the damage, or an event without a `UID` is private
+- **THEN** the refresh fails in the same way
+
+#### Scenario: A damaged event with a UID
+
+- **WHEN** an event is damaged and its one `UID` can be read
+- **THEN** the refresh goes on, and the last good version of that event stays
+
+#### Scenario: A UID that is no longer there
+
+- **WHEN** every event of a readable feed has one `UID`, and a stored `UID` is not among them
+- **THEN** that event is removed
+
+#### Scenario: Repaired
+
+- **WHEN** the next read has a `UID` for every event
+- **THEN** the events follow the feed and the state is `current`
+
+#### Scenario: Import of a file
+
+- **WHEN** a person imports a file with an event without a `UID`
+- **THEN** it is imported as before
 
 ### Requirement: Never store private events of a feed
 
@@ -310,7 +437,7 @@ recolour, share, hide and end it. `can_change` SHALL be false.
 
 The address SHALL be stored only in sealed form. No answer, question, log line, trace, error,
 job, event, audit entry, search entry or export SHALL contain it, its path or its query. Only
-the owner SHALL learn the name of the server, and nobody SHALL be able to read the address
+the owner SHALL learn the names of the servers, and nobody SHALL be able to read the address
 again.
 
 #### Scenario: Look for a secret
@@ -321,7 +448,7 @@ again.
 #### Scenario: What others learn
 
 - **WHEN** a person with whom the calendar is shared lists calendars through REST and MCP
-- **THEN** they get its state and the time of the last success, and neither the server nor the reason of a failure
+- **THEN** they get its state and the time of the last success, and neither a server nor the reason of a failure
 
 #### Scenario: Another key
 
@@ -369,7 +496,7 @@ SHALL stay.
 #### Scenario: Someone takes it over
 
 - **WHEN** the owner's account is deleted and another person takes the calendar over
-- **THEN** the old address is gone, that person learns neither it nor the server, and the calendar stays `stopped` until they enter an address
+- **THEN** the old address is gone, that person learns neither it nor a server, and the calendar stays `stopped` until they enter an address
 
 #### Scenario: Calendar app switched off
 
@@ -405,15 +532,14 @@ SHALL be able to bring it back for 30 days. After that the sealed address SHALL 
 
 ### Requirement: Enter a new address
 
-`PUT /api/calendar/v1/calendars/{id}/address` and `calendar_set_address` SHALL let the owner
-replace the address and SHALL ask for a read. Name, colour, shares and events SHALL stay. The
-rules for an address and the confirmation of an assistant's call SHALL be those of
-subscribing.
+`PUT /api/calendar/v1/calendars/{id}/address` SHALL let the owner replace the address in the
+form of Calendar and SHALL ask for a read. Name, colour, shares and events SHALL stay. The
+rules for an address and for who may send it SHALL be those of subscribing.
 
 #### Scenario: The school sends a new address
 
-- **WHEN** the owner enters the new address through REST and through MCP, and the feed has the same events
-- **THEN** both answers are the same, each event keeps its ID, the old address receives no further request, and the people who see the calendar stay the same
+- **WHEN** the owner enters the new address on the web or in Hub, and the feed has the same events
+- **THEN** each event keeps its ID, the old address receives no further request, and the people who see the calendar stay the same
 
 #### Scenario: Retried change
 
@@ -427,7 +553,7 @@ subscribing.
 
 #### Scenario: Not the owner
 
-- **WHEN** a person who only sees the calendar, or a member of another household, sends an address
+- **WHEN** a person who only sees the calendar, or a member of another household, sends an address with their web session
 - **THEN** the answer is 403 `urn:stube:problem:forbidden` for the first and 404 `urn:stube:problem:not-found` for the second, and the address stays
 
 #### Scenario: A calendar that is no subscription

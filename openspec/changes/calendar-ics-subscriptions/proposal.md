@@ -20,13 +20,16 @@ it. The feed moves the event, then cancels it. After each refresh the event is t
 with the same ID, first at the new time and then marked as cancelled. The feed then fails,
 and later answers with no events: the events stay and the calendar says when it was last
 refreshed. Another member and another household find nothing. REST, MCP, web, Hub and CalDAV
-give the same answers.
+show the same events.
 
 ## What Changes
 
 - A member subscribes with an address, a name and a colour. The result is an added calendar
   of [`several-calendars`](../several-calendars/proposal.md): seen only by its owner until
   they share it, with a colour and a switch to hide it for each person.
+- Only a person enters an address, in the form of Calendar on the web or in Hub. No assistant,
+  token or link can enter or fill in one. An assistant names the form and does everything else:
+  list, refresh, rename, colour, hide, share, unsubscribe and restore.
 - Nobody can change its events on any surface, its owner included.
 - A background job reads the address about once an hour, and when the owner presses
   **Refresh now**. Opening a page never reads it.
@@ -34,8 +37,10 @@ give the same answers.
   suddenly empty, the last good events stay, with the time of the last success.
 - A cancelled event is shown as cancelled. This is new for every calendar: today a cancelled
   event looks like any other.
+- A feed may lead to another public server, at most three times. The form says so, and the owner
+  sees which server answered last when it is another one.
 - The address is treated as a password. It is sealed, never returned, logged or exported, and
-  only the owner learns the name of the server.
+  only the owner learns the names of the servers.
 - An event that the feed marks as anything but public is never stored, also while nobody else
   sees the calendar. The owner sees only how many there are.
 - Alarms in the feed are left out. No phone rings because of a subscription.
@@ -70,14 +75,19 @@ contract grows additively from 1.57 to 1.58.
 
 | REST | MCP tool | |
 | --- | --- | --- |
-| `POST /api/calendar/v1/subscriptions` | `calendar_subscribe` | New |
+| `POST /api/calendar/v1/subscriptions` | None, on purpose | New, only for the web session |
 | `POST /api/calendar/v1/calendars/{id}/refresh` | `calendar_refresh_calendar` | New |
-| `PUT /api/calendar/v1/calendars/{id}/address` | `calendar_set_address` | New |
+| `PUT /api/calendar/v1/calendars/{id}/address` | None, on purpose | New, only for the web session |
 | `GET /api/calendar/v1/calendars` | `calendar_list_calendars` | New field `subscription` |
 | `GET /api/calendar/v1/occurrences` | `calendar_list_occurrences` | New field `cancelled` |
 | `PATCH`, `DELETE`, `restore`, `take-over`, `display` of a calendar | as today | Accept a subscription |
 
-Web and Hub use the same bundle, at `/calendar/agenda`. Unfinished paths and device evidence
+The two routes without a tool are a documented exemption from parity: an address is a secret,
+and an assistant that chooses one could make Stube send data out. Nothing is registered. See
+[design decision 3](design.md#3-the-address-and-who-may-enter-it).
+
+Web and Hub use the same bundle, at `/calendar/agenda`, and the form is at
+`/calendar/subscribe`. Unfinished paths and device evidence
 stay in #1829 and #2635.
 
 Standards: RFC 5545 (iCalendar: `UID`, `RECURRENCE-ID`, `STATUS`), RFC 4791 and RFC 3744
@@ -87,6 +97,8 @@ Standards: RFC 5545 (iCalendar: `UID`, `RECURRENCE-ID`, `STATUS`), RFC 4791 and 
 ## Non-goals
 
 - Addresses that need a sign-in, a password in the address, or a client certificate.
+- Entering an address through an assistant, a personal access token, another client or a link
+  that fills in the form, and a native form in an app.
 - Publishing a calendar of Stube as a feed.
 - Changing an event of a feed, answering an invitation in it, or copying single events out.
 - Plain HTTP, other ports than 443, and addresses in the home network.
