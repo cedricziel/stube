@@ -166,6 +166,20 @@ async fn crossing_stamps(fx: &Fixture, household: HouseholdId) -> Vec<(Uuid, Opt
     rows
 }
 
+async fn live_approval(fx: &Fixture, household: HouseholdId, binding: Uuid) -> Option<Uuid> {
+    let mut tx = fx.tx("core", household).await;
+    let approval: Option<Uuid> = sqlx::query_scalar(
+        "SELECT approval_id FROM core.record_approvals WHERE household_id = $1 AND binding_id = $2",
+    )
+    .bind(household.uuid())
+    .bind(binding)
+    .fetch_optional(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    approval
+}
+
 async fn receipts(fx: &Fixture, household: HouseholdId) -> Vec<(Uuid, Uuid)> {
     let mut tx = fx.tx("core", household).await;
     let query =
@@ -559,7 +573,6 @@ async fn consumed_match_keeps_its_original_approval() {
 
     seed_binding(&fx, a, column_ids, &plain_seed).await;
     seed_crossing(&fx, a, plain_binding, 1, "tables", row_event, event, 2).await;
-    seed_approval(&fx, a, column_ids, row_event, plain_binding, 1, later).await;
 
     seed_binding(&fx, b, column_ids, &foreign_seed).await;
     seed_approval(
@@ -600,6 +613,17 @@ async fn consumed_match_keeps_its_original_approval() {
     );
     assert_eq!(receipts(&fx, a).await.len(), 2);
     assert_eq!(receipts(&fx, b).await, [(foreign_binding, event)]);
+    seed_approval(&fx, a, column_ids, row_event, plain_binding, 1, later).await;
+    assert_eq!(
+        live_approval(&fx, a, plain_binding).await,
+        Some(later),
+        "later approval was not stored for the plain binding"
+    );
+    assert_eq!(
+        crossing_stamps(&fx, a).await,
+        expected_stamps,
+        "later approval changed a rolled-back crossing stamp"
+    );
 
     let sql = format!(
         "UPDATE core.event_lanes SET next_attempt_at = now() WHERE subscriber = '{PANTRY}'"

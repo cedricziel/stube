@@ -74,7 +74,7 @@ fn match_origin_is_private_and_clone_bound() {
     let (binding, row, household, event, approval) = (
         uuid::Uuid::now_v7(),
         global("records", "row"),
-        HouseholdId::from_uuid(uuid::Uuid::now_v7()).unwrap(),
+        HouseholdId::new(),
         uuid::Uuid::now_v7(),
         uuid::Uuid::now_v7(),
     );
@@ -99,6 +99,7 @@ fn match_origin_is_private_and_clone_bound() {
         "structural equality ignores the private mint"
     );
     assert_eq!(first, clone);
+    assert_eq!(clone.origin(), first.origin());
     assert!(first.same_mint(&clone), "a clone keeps its host mint");
     assert!(
         !first.same_mint(&separate),
@@ -119,6 +120,10 @@ fn match_origin_is_private_and_clone_bound() {
         row.clone(),
         3,
         (household, event, subscriber, None),
+    );
+    assert_eq!(
+        first, unapproved,
+        "structural equality ignores private origin metadata"
     );
     assert_eq!(
         unapproved.origin(),
