@@ -89,6 +89,7 @@ screen in German.
 
 ## 6. Files in German
 
+- [x] 6.1a "a note and its versions speak the language of their window", "a refused save is told in the language of the window": each window of Files and Notes hands its texts to what is inside it. The page of a note and its versions have German texts; no window uses them yet.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German
