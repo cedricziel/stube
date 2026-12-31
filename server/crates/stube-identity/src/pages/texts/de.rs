@@ -183,7 +183,7 @@ pub(super) const DE: Texts = Texts {
         as_account: "als",
         in_household: "im Haushalt",
         sentence_end: " anmelden.",
-        it_may: "Es darf dann:",
+        it_may: "Die Anwendung darf dann:",
         photos: "Deine Fotos und Videos ansehen",
         music: "Deine Musik hören",
         allow: "Erlauben",

@@ -494,6 +494,16 @@ mod tests {
             german[1].items[0].detail,
             "Werkzeuge, die Daten aus deinem Haushalt hinaus senden, fragen immer nach."
         );
+        let de = texts::of("de");
+        assert_eq!(
+            (de.sometimes)("when it rings"),
+            ". Stube fragt in bestimmten Fällen immer nach: when it rings."
+        );
+        assert!(
+            de.asks_before_deleting
+                .starts_with("Du wirst gefragt, bevor die App ")
+        );
+        assert!((de.changes_unasked)(true, false).starts_with("Die App kann andere "));
         let formal = sections("de-x-formal");
         assert!(formal[0].items[0].detail.contains("aus Ihrem Haushalt"));
     }

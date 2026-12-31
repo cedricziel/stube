@@ -1215,7 +1215,7 @@ async fn consent_is_german_for_a_german_account() {
         "Tool Zugriff erlauben?",
         "(nicht geprüft)",
         "möchte als <strong>alice</strong> (alice) in <strong>Home</strong>",
-        "Es darf dann:",
+        "Die Anwendung darf dann:",
         "Darf ansehen, ändern und löschen",
         "<li>files ansehen und ändern</li>",
         "<li>Konto und Haushalt ansehen, etwa Mitglieder, Aktivität und Freigaben</li>",

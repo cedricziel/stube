@@ -75,13 +75,11 @@ const DE: Texts = Texts {
     },
     outside: "; außerdem darf es Daten aus deinem Haushalt hinaus senden",
     always: ". Stube fragt immer nach.",
-    sometimes: |when| {
-        format!(". Stube fragt in diesem Fall immer nach (Angabe des Moduls auf Englisch): {when}.")
-    },
+    sometimes: |when| format!(". Stube fragt in bestimmten Fällen immer nach: {when}."),
     core_tools: "Werkzeuge für Konto und Haushalt",
     area_tools: |name| format!("Werkzeuge: {name}"),
     changes: "Änderungen",
-    asks_before_deleting: "Du wirst gefragt, bevor es ein Werkzeug nutzt, das löschen oder \
+    asks_before_deleting: "Du wirst gefragt, bevor die App ein Werkzeug nutzt, das löschen oder \
                            überschreiben kann. Kann die App nicht fragen, lehnt Stube ab.",
     changes_unasked: |other, except| {
         let what = if other { "andere" } else { "diese" };
@@ -90,7 +88,7 @@ const DE: Texts = Texts {
         } else {
             ""
         };
-        format!("Es kann {what} Änderungen vornehmen, ohne dich jedes Mal zu fragen{except}.")
+        format!("Die App kann {what} Änderungen vornehmen, ohne dich jedes Mal zu fragen{except}.")
     },
     revoking_asks: "Bevor ein Freigabelink widerrufen wird, fragt Stube immer nach.",
     sharing_asks: "Beim Teilen einer Datei, eines Ordners, Kalenders, Adressbuchs oder einer \
@@ -111,7 +109,7 @@ const DE: Texts = Texts {
 
 const DE_FORMAL: Texts = Texts {
     outside: "; außerdem darf es Daten aus Ihrem Haushalt hinaus senden",
-    asks_before_deleting: "Sie werden gefragt, bevor es ein Werkzeug nutzt, das löschen oder \
+    asks_before_deleting: "Sie werden gefragt, bevor die App ein Werkzeug nutzt, das löschen oder \
                            überschreiben kann. Kann die App nicht fragen, lehnt Stube ab.",
     changes_unasked: |other, except| {
         let what = if other { "andere" } else { "diese" };
@@ -120,7 +118,7 @@ const DE_FORMAL: Texts = Texts {
         } else {
             ""
         };
-        format!("Es kann {what} Änderungen vornehmen, ohne Sie jedes Mal zu fragen{except}.")
+        format!("Die App kann {what} Änderungen vornehmen, ohne Sie jedes Mal zu fragen{except}.")
     },
     outside_asks: |whatever| {
         let choice = if whatever {
