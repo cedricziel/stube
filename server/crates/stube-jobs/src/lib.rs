@@ -54,6 +54,7 @@ mod approval;
 pub mod automation;
 pub mod backfill;
 pub mod config;
+pub mod dispatch;
 mod enqueue;
 pub mod events;
 pub mod lanes;

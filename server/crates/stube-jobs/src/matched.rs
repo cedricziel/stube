@@ -50,12 +50,10 @@ pub(crate) async fn enqueue(
         row: matched.row().uuid(),
         consumer: verified.subscriber,
     };
-    if !lock_live(&mut savepoint, &consent)
+    lock_live(&mut savepoint, &consent)
         .await
         .map_err(internal)?
-    {
-        return Err(JobError::Forbidden);
-    }
+        .ok_or(JobError::Forbidden)?;
     let job = insert(
         &mut savepoint,
         registry,
