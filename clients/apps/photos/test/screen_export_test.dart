@@ -80,7 +80,7 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
 
-/// The German screen, for the invitation.
+/// The German screen, for the invitation and photo access.
 const _german = bool.fromEnvironment('PHOTOS_SCREEN_GERMAN');
 const _language = _german ? StubeLanguage.german : StubeLanguage.english;
 const _drawTiles = bool.fromEnvironment('PHOTOS_SCREEN_TILES');
@@ -163,14 +163,18 @@ void main() {
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
-            home: Scaffold(
-              body: PhotosBackupOnboarding(
-                scope: const AccountScope(
-                  server: 'https://home.example.org',
-                  account: 'alex',
+            builder: (context, child) =>
+                StubeLanguageScope(language: _language, child: child!),
+            home: StubeTranslated(
+              child: Scaffold(
+                body: PhotosBackupOnboarding(
+                  scope: const AccountScope(
+                    server: 'https://home.example.org',
+                    account: 'alex',
+                  ),
+                  ports: ports.ports,
+                  onFinished: (_) {},
                 ),
-                ports: ports.ports,
-                onFinished: (_) {},
               ),
             ),
           ),
@@ -178,13 +182,15 @@ void main() {
       );
       ports.reads.single.complete(access(LibraryAccess.notDetermined));
       await tester.pumpAndSettle();
+      final allow = _german ? 'Zugriff erlauben' : 'Allow access';
+      final settings = _german ? 'Einstellungen öffnen' : 'Open settings';
       if (off) {
-        await tester.tap(find.text('Allow access'));
+        await tester.tap(find.text(allow));
         await tester.pump();
         ports.requests.single.complete(access(LibraryAccess.denied));
         await tester.pumpAndSettle();
       }
-      expect(find.text(off ? 'Open settings' : 'Allow access'), findsOneWidget);
+      expect(find.text(off ? settings : allow), findsOneWidget);
       await _export(tester, screen, _size, output!);
       return;
     }

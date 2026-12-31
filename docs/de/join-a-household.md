@@ -79,7 +79,7 @@ Wenn du in der App anfängst und noch nicht beigetreten bist:
 3. Wähle **Einladung öffnen**. Du trittst im Browser bei.
 4. Kehre zur App zurück und wähle **Im Browser anmelden**.
 
-Dein Handy fragt vielleicht nach Berechtigungen. [Wonach die Apps fragen und warum](../app-permissions.md) erklärt sie (auf Englisch).
+Dein Handy fragt vielleicht nach Berechtigungen. [Wonach die Apps fragen und warum](app-permissions.md) erklärt sie.
 
 ## Die ersten Schritte
 
