@@ -184,7 +184,15 @@ impl Module for Photos {
                 | "add_to_album" | "remove_from_album" | "update_album" => {
                     albums_mcp::call_tool(module, ctx, action, args).await
                 }
-                _ => assets::call_tool(module, ctx, action, args).await,
+                _ => {
+                    if let Some(intelligence) = &self.2
+                        && let Some(answer) =
+                            intelligence.call_tool(ctx, action, args.clone()).await
+                    {
+                        return answer;
+                    }
+                    assets::call_tool(module, ctx, action, args).await
+                }
             }
         })
     }

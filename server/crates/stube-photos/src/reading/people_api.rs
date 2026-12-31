@@ -129,6 +129,24 @@ pub(super) struct PhotosFaceOwner {
     name: Option<String>,
 }
 
+impl From<Page<PhotosPerson>> for PhotosPersonPage {
+    fn from(page: Page<PhotosPerson>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
+impl From<Page<PhotosPersonFace>> for PhotosPersonFacePage {
+    fn from(page: Page<PhotosPersonFace>) -> Self {
+        Self {
+            items: page.items,
+            next_cursor: page.next_cursor,
+        }
+    }
+}
+
 /// Which people to list.
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct PeopleQuery {
@@ -336,15 +354,15 @@ pub(super) async fn gate(
     }
 }
 
-async fn list(
+pub(super) async fn list(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     query: &PeopleQuery,
 ) -> Result<Page<PhotosPerson>, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     gate(ctx, &mut tx, principal, "view").await?;
     if !is_on {
         return Ok(Page {
@@ -408,30 +426,30 @@ pub(super) async fn find(
     Ok((row.ok_or_else(not_found)?, seen))
 }
 
-async fn read(
+pub(super) async fn read(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     let (row, _) = find(store, &mut tx, principal, is_on, person).await?;
     tx.commit().await?;
     row.into_person()
 }
 
-async fn list_faces(
+pub(super) async fn list_faces(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
     page: &PageRequest,
 ) -> Result<Page<PhotosPersonFace>, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     let (_, seen) = find(store, &mut tx, principal, is_on, person).await?;
     let filter = query_fingerprint(&serde_json::json!({"person": person}))?;
     let after: Option<AfterFace> = after(ctx, principal, FACES, filter, page)?;
@@ -472,8 +490,9 @@ async fn list_faces(
 }
 
 /// The faces in a photo that the caller sees, so they may see whose these are too.
-async fn faces_in(
+pub(super) async fn faces_in(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     asset: Uuid,
     include_hidden: bool,
@@ -482,9 +501,8 @@ async fn faces_in(
         return Err(Problem::core(CoreProblem::NotFound));
     }
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = crate::assets::open_visible(ctx, &scope, principal, asset, include_hidden).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = crate::assets::open_visible(ctx, scope, principal, asset, include_hidden).await?;
     gate(ctx, &mut tx, principal, "view").await?;
     if !is_on {
         return Ok(PhotosAssetFaces { items: Vec::new() });
@@ -532,11 +550,9 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         Query(query): Query<PeopleQuery>| {
         let store = people.clone();
         async move {
-            let page = list(&store, &principal, &query).await?;
-            Ok::<_, Problem>(Json(PhotosPersonPage {
-                items: page.items,
-                next_cursor: page.next_cursor,
-            }))
+            let scope = TxScope::from_principal(&principal)?;
+            let page = list(&store, &scope, &principal, &query).await?;
+            Ok::<_, Problem>(Json(PhotosPersonPage::from(page)))
         }
     };
     let mut routes = vec![route("/persons", get(handler), list_operation())];
@@ -545,7 +561,8 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
         move |State(_): State<ModuleCtx>, principal: HouseholdPrincipal, Path(id): Path<Uuid>| {
             let store = people.clone();
             async move {
-                let person = read(&store, &principal, id).await?;
+                let scope = TxScope::from_principal(&principal)?;
+                let person = read(&store, &scope, &principal, id).await?;
                 Ok::<_, Problem>((people_edit::tag(person.revision)?, Json(person)))
             }
         };
@@ -557,11 +574,9 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         Query(page): Query<PageRequest>| {
         let store = people.clone();
         async move {
-            let page = list_faces(&store, &principal, id, &page).await?;
-            Ok::<_, Problem>(Json(PhotosPersonFacePage {
-                items: page.items,
-                next_cursor: page.next_cursor,
-            }))
+            let scope = TxScope::from_principal(&principal)?;
+            let page = list_faces(&store, &scope, &principal, id, &page).await?;
+            Ok::<_, Problem>(Json(PhotosPersonFacePage::from(page)))
         }
     };
     let operation = list_faces_operation();
@@ -573,7 +588,8 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         Query(query): Query<HiddenQuery>| {
         let store = people.clone();
         async move {
-            faces_in(&store, &principal, id, query.include_hidden)
+            let scope = TxScope::from_principal(&principal)?;
+            faces_in(&store, &scope, &principal, id, query.include_hidden)
                 .await
                 .map(Json)
         }
@@ -585,7 +601,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     routes
 }
 
-fn components() -> Components {
+pub(super) fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("PhotosPerson", PhotosPerson::schema()),

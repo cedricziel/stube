@@ -52,7 +52,7 @@ enum NewName {
 }
 
 impl PhotosUpdatePerson {
-    fn parse(body: &[u8]) -> Result<Self, Problem> {
+    pub(super) fn parse(body: &[u8]) -> Result<Self, Problem> {
         let fields: BTreeMap<String, serde_json::Value> = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
         let mut update = Self::default();
@@ -122,8 +122,9 @@ fn faces_disabled() -> Problem {
 
 /// Changes a person whom the caller sees. `precondition` judges the revision that the change
 /// replaces, after it is known that the caller may change it.
-async fn update(
+pub(super) async fn update(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
     precondition: impl FnOnce(i64) -> Result<(), Problem>,
@@ -131,9 +132,8 @@ async fn update(
     completion: Option<&IdempotencyCompletion>,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     gate(ctx, &mut tx, principal, "edit").await?;
     if !is_on {
         return Err(faces_disabled());
@@ -183,13 +183,13 @@ async fn update(
 /// before an earlier answer is given again.
 async fn still_theirs(
     store: &PhotosStore,
+    scope: &TxScope,
     principal: &Principal,
     person: Uuid,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let scope = TxScope::from_principal(principal)?;
-    let is_on = faces_are_on(ctx, &scope).await?;
-    let mut tx = ctx.begin(&scope).await?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
     gate(ctx, &mut tx, principal, "edit").await?;
     if !is_on {
         return Err(faces_disabled());
@@ -212,7 +212,7 @@ fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
 }
 
 /// `answer` as the routes write it: `to_value` would widen a box's 0.4 to 0.4000000059604645.
-fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Problem> {
+pub(super) fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Problem> {
     serde_json::to_vec(answer)
         .and_then(|json| serde_json::from_slice(&json))
         .map_err(|error| Problem::internal(&error))
@@ -251,8 +251,9 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                         body: Bytes| {
         let store = store.clone();
         async move {
+            let scope = TxScope::from_principal(&principal)?;
             if let Some(Extension(stored)) = replay {
-                let now = still_theirs(&store, &principal, id).await?;
+                let now = still_theirs(&store, &scope, &principal, id).await?;
                 return again(stored, &now);
             }
             let change = PhotosUpdatePerson::parse(&body)?;
@@ -264,7 +265,16 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
                 if_match.check(&tag(revision)?)
             };
             let completion = completion.as_ref();
-            let person = update(&store, &principal, id, precondition, change, completion).await?;
+            let person = update(
+                &store,
+                &scope,
+                &principal,
+                id,
+                precondition,
+                change,
+                completion,
+            )
+            .await?;
             Ok::<_, Problem>((tag(person.revision)?, Json(person)).into_response())
         }
     };

@@ -22,6 +22,7 @@ mod library;
 mod people;
 mod people_api;
 mod people_edit;
+mod people_mcp;
 mod query;
 mod seed;
 mod work;
@@ -33,6 +34,7 @@ use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob,
 };
+use stube_sdk::mcp::ToolCallCtx;
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::search::QueryEmbedder;
 use stube_sdk::{
@@ -332,6 +334,9 @@ impl PhotoIntelligence for Reading {
             );
         }
         cluster::contribute(contributions, self);
+        for tool in people_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
+            contributions.add(tool);
+        }
         for route in people_api::routes(&self.store) {
             contributions.add(route);
         }
@@ -350,6 +355,15 @@ impl PhotoIntelligence for Reading {
             contributions.add::<Box<dyn QueryEmbedder>>(Box::new(embedder));
         }
         Ok(())
+    }
+
+    fn call_tool<'a>(
+        &'a self,
+        tool: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: serde_json::Value,
+    ) -> BoxFuture<'a, Option<Result<serde_json::Value, Problem>>> {
+        Box::pin(people_mcp::call(&self.store, tool, action, args))
     }
 
     fn preview_ready<'a>(

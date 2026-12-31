@@ -551,6 +551,7 @@ Photos defines the trait in `stube_photos::intelligence` (photos D13) and regist
 | `preview_ready(tx, asset: AssetRef, wants: Wants)` | `photos.derive`, final transaction | upsert the photo's state row of each work the household wants as due (D9); `photos.ml-kick` enqueues the work |
 | `asset_deleted(tx, asset: Id<Asset>)` | the transaction that deletes the asset | remove the search document; the foreign keys delete the rest (D14) |
 | `people_in(tx, asset)`, `people_left(tx, people)` | the same transaction, before the asset is deleted and as its last step | delete unnamed persons left empty, with events; last because persons are locked after photos and faces (D11) |
+| `call_tool(call, action, args) -> Option<Result<Value, Problem>>` | Photos' `call_tool`, for an action it does not serve itself | the tools for people and faces, with the functions that the routes use (D12); `None` for an action that is no tool of these |
 | `imported_regions(tx, asset, regions: Vec<NamedRegion>)` | `photos.extract` | replace the asset's `ml_imported_regions` rows (D11, D14) |
 | `named_regions(tx, asset) -> Vec<NamedRegion>` | Photos' sidecar writer and exporter | boxes and names of the asset's faces assigned to named persons |
 | `person_assets(tx, p, person, wants) -> PersonPhotos` | Photos' `person=` filter | the photos in which the caller sees the person, `not-found` otherwise (D12) |

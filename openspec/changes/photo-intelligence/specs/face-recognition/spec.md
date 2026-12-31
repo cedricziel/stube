@@ -292,7 +292,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 ### Requirement: Naming and hiding persons
 
-`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`.
+`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), and publish `dev.stube.photos.person.updated`.
 
 #### Scenario: Name a person
 
@@ -328,6 +328,11 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 - **WHEN** Alice repeats the patch with the same `Idempotency-Key` and body
 - **THEN** the first response is replayed with `Idempotency-Replayed: true` and only one `updated` event exists
+
+#### Scenario: Retried tool call
+
+- **WHEN** an assistant repeats `photos_update_person` with the same `revision` after the first call worked
+- **THEN** the tool answers `precondition-failed` and nothing changes: tools that take a revision keep no `Idempotency-Key`, as `photos_update_album`, while `PATCH` supports it
 
 #### Scenario: Retried after access ended
 
