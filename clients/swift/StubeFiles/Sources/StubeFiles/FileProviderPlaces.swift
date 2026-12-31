@@ -1,7 +1,7 @@
 #if canImport(FileProvider)
     import FileProvider
 
-    /// The places in the Files app or Finder. Only the app that contains the extension may use it.
+    /// The places in the Files app or Finder, for the app and its extension.
     public struct FileProviderPlaces: SystemPlaces {
         public init() {}
 

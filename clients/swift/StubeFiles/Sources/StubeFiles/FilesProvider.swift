@@ -10,10 +10,13 @@
 
         public required convenience init(domain: NSFileProviderDomain) {
             let group = Bundle.main.object(forInfoDictionaryKey: "StubeKeychainGroup") as? String ?? ""
-            let signIn = SignIn(store: KeychainStore(group: group, place: domain.identifier.rawValue))
+            let keeper = PlaceKeeper(places: FileProviderPlaces()) {
+                SignIn(store: KeychainStore(group: group, place: $0))
+            }
             let home = NSLocalizedString("Home", bundle: .main, comment: "The member's own space")
             self.init(
-                domain: domain, place: FilesPlace(homeName: home) { try await signIn.client(fresh: $0) },
+                domain: domain,
+                place: FilesPlace(homeName: home, client: keeper.client(of: domain.identifier.rawValue)),
                 anchors: URL.applicationSupportDirectory.appending(path: "Anchors"))
         }
 

@@ -1,4 +1,5 @@
 import Foundation
+import StubeAPI
 
 /// The account and household whose files a place shows. Its identifier names both, so a place
 /// says whom it belongs to even without a sign-in.
@@ -55,10 +56,34 @@ public actor PlaceKeeper {
     private let places: any SystemPlaces
     /// Each place has a sign-in of its own, so that one never shows the files of another.
     private let signIn: @Sendable (String) -> SignIn
+    private let pause: Duration
 
-    public init(places: any SystemPlaces, signIn: @escaping @Sendable (_ identifier: String) -> SignIn) {
+    /// `pause` is how long a place stays after its sign-in ended, so that the system gets its
+    /// answer first.
+    public init(
+        places: any SystemPlaces, pause: Duration = .seconds(2),
+        signIn: @escaping @Sendable (_ identifier: String) -> SignIn
+    ) {
         self.places = places
+        self.pause = pause
         self.signIn = signIn
+    }
+
+    /// Gives the extension its clients, and takes the place out once the server ended its
+    /// sign-in. Works while Hub is closed.
+    nonisolated func client(of identifier: String) -> @Sendable (_ fresh: Bool) async throws -> StubeClient {
+        let signIn = signIn(identifier)
+        return { fresh in
+            do {
+                return try await signIn.client(fresh: fresh)
+            } catch SignInError.ended {
+                Task {
+                    try await Task.sleep(for: self.pause)
+                    try await self.tidy()
+                }
+                throw SignInError.ended
+            }
+        }
     }
 
     /// The signed-in place, else one that is left over.
