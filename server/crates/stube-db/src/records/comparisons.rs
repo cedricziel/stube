@@ -3,7 +3,7 @@ use super::RecordStore;
 use std::collections::BTreeMap;
 use stube_sdk::authz::is_valid_type_name;
 use stube_sdk::events::EventId;
-use stube_sdk::records::{Collection, ComparisonSource, FieldKind, Value};
+use stube_sdk::records::{Collection, ComparisonApproval, ComparisonSource, FieldKind, Value};
 use stube_sdk::{AccountId, CoreProblem, GlobalId, HouseholdTx, Principal, Problem};
 use uuid::Uuid;
 
@@ -214,6 +214,195 @@ impl RecordStore {
             minimum: GlobalId::from_parts(self.module, "field", minimum).map_err(|_| hidden())?,
         };
         self.verify_comparison(tx, &table, &source).await?;
+        Ok(())
+    }
+
+    /// Confirm one active comparison approval inside the caller's transaction,
+    /// holding the collection, membership, direct grant, binding and approval in
+    /// that order.
+    ///
+    /// # Errors
+    /// Returns forbidden for missing required scopes, not-found for an opt-out,
+    /// foreign or absent binding or changed source, and conflict when the binding
+    /// already holds a different approval.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one confirmation under the D8 lock order"
+    )]
+    pub async fn confirm_comparison_in(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        approval: &ComparisonApproval,
+        required_scopes: &[&str],
+    ) -> Result<(), Problem> {
+        type Existing = (
+            String,
+            i64,
+            String,
+            Vec<String>,
+            String,
+            sqlx::types::Json<serde_json::Value>,
+            Option<Uuid>,
+        );
+        if !self.comparisons || approval.generation <= 0 || !qualified_consumer(&approval.consumer)
+        {
+            return Err(hidden());
+        }
+        let Ok((scope, account)) = Self::scope(actor) else {
+            return Err(hidden());
+        };
+        let mut approved: Vec<String> = required_scopes.iter().map(ToString::to_string).collect();
+        approved.sort_unstable();
+        approved.dedup();
+        if approved.is_empty()
+            || !approved
+                .iter()
+                .all(|scope| !scope.is_empty() && actor.scopes().has(scope))
+        {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        if scope.household() != tx.household() {
+            return Err(hidden());
+        }
+        let Some((Some(collection), _)) = self
+            .owner_binding(tx, approval.binding, account, &approval.consumer)
+            .await?
+        else {
+            return Err(hidden());
+        };
+        self.lock_collection(tx, collection).await?;
+        if !Self::member(tx, account).await? {
+            return Err(hidden());
+        }
+        let table = self.authorized(tx, account, collection, false).await?;
+        let tuple_id = if table.role == stube_sdk::records::Role::Owner {
+            None
+        } else {
+            let found: Option<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM core.authz_tuples
+                 WHERE household_id = $1 AND object_type = $2 AND object_id = $3
+                   AND relation IN ('reader', 'editor') AND subject_type = 'core/account'
+                   AND subject_id = $4 AND subject_relation IS NULL
+                   AND (expires_at IS NULL OR expires_at > clock_timestamp())
+                 ORDER BY relation DESC LIMIT 1 FOR SHARE",
+            )
+            .bind(tx.household())
+            .bind(self.object(collection).type_name)
+            .bind(collection)
+            .bind(account)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            Some(found.ok_or_else(hidden)?)
+        };
+        let (stock, minimum) = (approval.source.stock.uuid(), approval.source.minimum.uuid());
+        let locked: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT stock_field_id, minimum_field_id
+             FROM core.record_comparisons
+             WHERE household_id = $1 AND module = $2 AND binding_id = $3
+               AND creator_id = $4 AND consumer = $5 AND generation = $6
+               AND collection_id = $7 AND row_id = $8
+               AND stock_field_id = $9 AND minimum_field_id = $10
+             FOR SHARE",
+        )
+        .bind(tx.household())
+        .bind(self.module)
+        .bind(approval.binding)
+        .bind(account)
+        .bind(&approval.consumer)
+        .bind(approval.generation)
+        .bind(collection)
+        .bind(approval.source.row.uuid())
+        .bind(stock)
+        .bind(minimum)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if locked.is_none() {
+            return Err(hidden());
+        }
+        self.verify_comparison(tx, &table, &approval.source).await?;
+        let (rule, target) = (approval.rule.to_string(), approval.target.to_string());
+        let existing: Option<Existing> = sqlx::query_as(
+            "SELECT rule, generation, action, approved_scopes, target, input, tuple_id
+             FROM core.record_approvals
+             WHERE household_id = $1 AND binding_id = $2
+             FOR UPDATE",
+        )
+        .bind(tx.household())
+        .bind(approval.binding)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if let Some(tuple_id) = tuple_id {
+            let live: bool = sqlx::query_scalar(
+                "SELECT EXISTS (
+                   SELECT 1 FROM core.authz_tuples
+                   WHERE household_id = $1 AND id = $2
+                     AND object_type = $3 AND object_id = $4
+                     AND relation IN ('reader', 'editor')
+                     AND subject_type = 'core/account' AND subject_id = $5
+                     AND subject_relation IS NULL
+                     AND (expires_at IS NULL OR expires_at > clock_timestamp())
+                 )",
+            )
+            .bind(tx.household())
+            .bind(tuple_id)
+            .bind(self.object(collection).type_name)
+            .bind(collection)
+            .bind(account)
+            .fetch_one(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            if !live {
+                return Err(hidden());
+            }
+        }
+        if let Some((saved_rule, generation, action, scopes, saved_target, input, saved_tuple)) =
+            existing
+        {
+            return if saved_rule == rule
+                && generation == approval.generation
+                && action == approval.action
+                && scopes == approved
+                && saved_target == target
+                && input.0 == approval.input
+                && saved_tuple == tuple_id
+            {
+                Ok(())
+            } else {
+                Err(Problem::core(CoreProblem::Conflict))
+            };
+        }
+        sqlx::query(
+            "INSERT INTO core.record_approvals
+               (household_id, binding_id, approval_id, rule, generation, module,
+                collection_id, row_id, stock_field_id, minimum_field_id, creator_id,
+                consumer, tuple_id, approved_scopes, action, target, input)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+                     $15, $16, $17)",
+        )
+        .bind(tx.household())
+        .bind(approval.binding)
+        .bind(Uuid::now_v7())
+        .bind(&rule)
+        .bind(approval.generation)
+        .bind(self.module)
+        .bind(collection)
+        .bind(approval.source.row.uuid())
+        .bind(stock)
+        .bind(minimum)
+        .bind(account)
+        .bind(&approval.consumer)
+        .bind(tuple_id)
+        .bind(approved)
+        .bind(&approval.action)
+        .bind(&target)
+        .bind(&approval.input)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         Ok(())
     }
 
