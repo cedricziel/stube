@@ -13,7 +13,7 @@ This unblocks the switch in group 3. The Watch sign-in can be created, listed an
 
 ## 2. Swift client that can write
 
-- [ ] 2.1 Generate `POST` and `PUT` with a JSON body and `Idempotency-Key`, and add the Tasks and Calendar operations and watchOS. Prove with failing tests `writes_with_a_key` and `refuses_other_methods` in `clients/tools/stube_api_gen/test/swift_test.dart`, and `sendsBodyAndKey` and `readsProblem` in `StubeClientTests.swift`.
+- [x] 2.1 Generate `POST` and `PUT` with a JSON body and `Idempotency-Key`, and add the Tasks and Calendar operations and watchOS. Prove with failing tests `writes_with_a_key` and `refuses_other_methods` in `clients/tools/stube_api_gen/test/swift_test.dart`, and `sendsBodyAndKey` and `readsProblem` in `StubeClientTests.swift`.
 
 This unblocks reading lists in group 3 and changing them in group 5.
 
