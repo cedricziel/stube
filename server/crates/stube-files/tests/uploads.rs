@@ -229,7 +229,7 @@ async fn create_with_unclaimed_hash_is_not_found() {
 }
 
 #[tokio::test]
-async fn create_without_core_write_scope_is_forbidden() {
+async fn create_without_the_upload_scope_is_forbidden() {
     let world = World::new().await;
     let hash = world.storage.upload(&world.alice, b"scoped", None).await;
     let scoped = principal_with(&world.alice, &["files:read", "files:write"]);
@@ -251,6 +251,25 @@ async fn create_without_core_write_scope_is_forbidden() {
         world.file_count(world.alice.household_id().unwrap()).await,
         0
     );
+}
+
+#[tokio::test]
+async fn create_needs_only_the_upload_scope_beside_its_own() {
+    let world = World::new().await;
+    let hash = world.storage.upload(&world.alice, b"narrow", None).await;
+    let scoped = principal_with(&world.alice, &["files:read", "files:write", "core:upload"]);
+
+    let (status, _, _) = send(
+        world.app(&scoped),
+        Method::POST,
+        FILES,
+        TOKEN,
+        &[("content-type", "application/json")],
+        Some(&create_body(world.root, "narrow.txt", &hash)),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CREATED);
 }
 
 #[tokio::test]

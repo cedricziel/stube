@@ -486,6 +486,10 @@ class GermanHubTexts extends HubTexts {
   @override
   String get noMatches => 'Keine Treffer';
   @override
+  String get privatePlace => 'Privat';
+  @override
+  String get untitled => 'Ohne Titel';
+  @override
   String get note => 'Notiz';
   @override
   String get taskList => 'Liste';

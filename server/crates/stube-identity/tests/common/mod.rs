@@ -12,9 +12,11 @@ pub mod api;
 pub mod authenticator;
 pub mod consent;
 pub mod device;
+pub mod log;
 pub mod oauth;
 pub mod qr;
 pub mod upstream;
+pub mod watch;
 
 use std::sync::Arc;
 

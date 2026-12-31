@@ -71,7 +71,9 @@ Select **Paperwork** at the side of Files. On a phone, open **More** in Files. Y
 
 - To take a file out of the list, open its **Details**, select **Edit** and then **Remove from paperwork**.
 
-In a browser, **Download list** saves what the list shows as a table (`.csv`) that you can open in a spreadsheet: name, folder, sender, date, amount, currency and a link to the file. The amounts are written in the language of Stube: `84.20` with commas between the columns in English, `84,20` with semicolons in German. If the numbers look wrong in your spreadsheet, open the file again and choose the language you use in Stube in the import window. The table is a copy: it does not change later, and anyone you send it to can read it. Hub cannot save the table yet.
+**Download list** saves what the list shows as a table (`.csv`) that you can open in a spreadsheet: name, folder, sender, date, amount, currency and a link to the file. The amounts are written in the language of Stube: `84.20` with commas between the columns in English, `84,20` with semicolons in German. If the numbers look wrong in your spreadsheet, open the file again and choose the language you use in Stube in the import window. The table is a copy: it does not change later, and anyone you send it to can read it.
+
+In a browser, **Download list** downloads the file as usual. In Stube Hub on an iPhone or Android, open **Paperwork**, select **Download list**, then choose where to save the `.csv` file in the system dialog. Hub on a Mac and older versions of Hub cannot save the table; open Files in a browser there.
 
 ## Who can read it
 

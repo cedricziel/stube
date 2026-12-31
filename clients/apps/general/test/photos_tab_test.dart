@@ -87,6 +87,7 @@ void main() {
     SharedLinkInbox? inbox,
     IncomingLinks? links,
     Map<String, NativeModuleFactory> nativeModules = hubNativeModules,
+    StubeLanguage language = StubeLanguage.english,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -94,6 +95,8 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: ModuleShell(
           session: session,
           sessions: sessions,
@@ -894,6 +897,47 @@ void main() {
       await ready(tester, page);
       expect(page.scripts.join(), contains('/event/$eventUuid?day=2027-03-23'));
       expect(launched, isEmpty);
+    });
+
+    testWidgets('the_line_of_a_result_is_in_german', (tester) async {
+      enableContacts();
+      enableCalendar();
+      server.tripHits = [
+        {
+          ...event,
+          'title': 'Untitled',
+          'line': {
+            'day': '2027-03-23',
+            'time': '10:00',
+            'place': 'private',
+            'untitled': true,
+          },
+        },
+        {
+          ...contact,
+          'subtitle': 'Dental Practice · Household',
+          'line': {'about': 'Dental Practice', 'place': 'household'},
+        },
+      ];
+      await open(tester, language: StubeLanguage.german);
+      await tester.tap(find.byTooltip('Im Haushalt suchen'));
+      await turnPage(tester);
+      await tester.enterText(find.byType(TextField), 'Marienplatz');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await idle(tester);
+      expect(find.text('Ohne Titel'), findsOneWidget);
+      expect(
+        find.textContaining(
+          RegExp(r'· Di\., 23\. März( 2027)?, 10:00 · Privat$'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('· Dental Practice · Haushalt'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Private'), findsNothing);
+      expect(find.textContaining('Untitled'), findsNothing);
     });
 
     /// The page of an app, once it was opened.

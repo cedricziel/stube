@@ -40,6 +40,8 @@ pub enum Bucket {
     /// Webview handoff codes issued per account: 10 per minute. Every code
     /// counts, used or not.
     WebHandoff,
+    /// Codes for the Watch asked for per account: 10 per minute, used or not.
+    WatchSignIn,
     /// Device setup links made per account: 10 per minute, used or not.
     DeviceSetupAccount,
     /// Failed `/device-setup` attempts per client IP: 20 per 15 minutes.
@@ -54,7 +56,7 @@ pub enum Bucket {
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::AppPasswordUsername,
@@ -66,6 +68,7 @@ impl Bucket {
         Self::CimdIp,
         Self::ClientAuth,
         Self::WebHandoff,
+        Self::WatchSignIn,
         Self::DeviceSetupAccount,
         Self::DeviceSetupIp,
         Self::DeviceStartIp,
@@ -88,6 +91,7 @@ impl Bucket {
             Self::CimdIp => "cimd:ip",
             Self::ClientAuth => "client_auth:client",
             Self::WebHandoff => "web_handoff:account",
+            Self::WatchSignIn => "watch_sign_in:account",
             Self::DeviceSetupAccount => "device_setup:account",
             Self::DeviceSetupIp => "device_setup:ip",
             Self::DeviceStartIp => "device_start:ip",
@@ -104,6 +108,7 @@ impl Bucket {
             Self::DcrIp
             | Self::ClientAuth
             | Self::WebHandoff
+            | Self::WatchSignIn
             | Self::DeviceSetupAccount
             | Self::DeviceIp
             | Self::DeviceSession => 10,
@@ -129,7 +134,9 @@ impl Bucket {
             | Self::DeviceIp
             | Self::DeviceSession => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
-            Self::ClientAuth | Self::WebHandoff | Self::DeviceSetupAccount => Duration::minutes(1),
+            Self::ClientAuth | Self::WebHandoff | Self::WatchSignIn | Self::DeviceSetupAccount => {
+                Duration::minutes(1)
+            }
         }
     }
 }

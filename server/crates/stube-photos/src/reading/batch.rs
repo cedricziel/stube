@@ -18,7 +18,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::work::Work;
-use super::{Reading, database, faces, retry_after, start_if_due};
+use super::{Reading, database, faces, people, retry_after, start_if_due};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
 use crate::ml::{Found, Worker, WorkerState};
@@ -173,6 +173,15 @@ enum Outcome {
     /// It is not ready or in the trash. It waits until it is ready and out of it.
     NoPreview,
     Failed(&'static str),
+}
+
+/// What storing a batch leads to.
+#[derive(Default)]
+struct Stored {
+    /// Photos with a new vector. Their search documents need it.
+    vectors: Vec<Uuid>,
+    /// People who lost a face.
+    left: Vec<Uuid>,
 }
 
 /// Photos that only this job reads, for five minutes.
@@ -331,7 +340,10 @@ impl Batch {
                 tracing::warn!(%error, "what the photo worker read could not be stored");
                 database()
             })?;
-            crate::search::refresh(ctx, &mut tx, &read)
+            people::delete_emptied(ctx, &mut tx, &read.left)
+                .await
+                .map_err(|_| database())?;
+            crate::search::refresh(ctx, &mut tx, &read.vectors)
                 .await
                 .map_err(|_| retry(crate::search::INDEX_FAILED))?;
         }
@@ -340,13 +352,12 @@ impl Batch {
         Ok(on)
     }
 
-    /// Returns the photos that have a new vector; their search documents need it.
     async fn store(
         &self,
         tx: &mut HouseholdTx,
         model: &CatalogEntry,
         mut outcomes: BTreeMap<Uuid, Outcome>,
-    ) -> Result<Vec<Uuid>, sqlx::Error> {
+    ) -> Result<Stored, sqlx::Error> {
         // The photo before its row, as `photos.derive` and a deletion lock them. The lock keeps
         // a photo until this is stored. One that somebody else holds is changing: waiting for
         // it while holding others could end in a deadlock. In order, because their faces are
@@ -359,7 +370,7 @@ impl Batch {
         .bind(self.assets())
         .fetch_all(tx.conn())
         .await?;
-        let mut read = Vec::new();
+        let mut stored = Stored::default();
         for (asset, revision, has_preview) in held {
             if self.photos.get(&asset) != Some(&revision) {
                 continue;
@@ -373,13 +384,14 @@ impl Batch {
                         .store_vector(tx, model, asset, revision, &vector)
                         .await?
                     {
-                        read.push(asset);
+                        stored.vectors.push(asset);
                     }
                 }
                 Outcome::Read(Found::Faces(found)) => {
                     let done = self.settle(tx, asset, DONE).await?;
                     if done {
-                        faces::store(tx, model, asset, revision, &found).await?;
+                        let left = faces::store(tx, model, asset, revision, &found).await?;
+                        stored.left.extend(left);
                     }
                 }
                 Outcome::NoPreview if !has_preview => {
@@ -390,7 +402,7 @@ impl Batch {
                 Outcome::Failed(code) => self.fail(tx, asset, code).await?,
             }
         }
-        Ok(read)
+        Ok(stored)
     }
 
     /// Counts a failure of `asset`: it is read again after 1, 4, 16 and 64 minutes, then never.
