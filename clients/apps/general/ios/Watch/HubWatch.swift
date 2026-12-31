@@ -42,7 +42,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  func refresh(list: String? = nil, canRetry: Bool = true) {
+  func refresh(list: String? = nil, canRetry: Bool = true, toggling item: Shopping.Page.Item? = nil) {
     guard active else { return }
     retry?.cancel()
     shopping.expire(at: .now)
@@ -59,7 +59,13 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       disconnected(list: list, canRetry: canRetry)
       return
     }
-    let request = shopping.begin(list: list ?? path.last)
+    let request: Shopping.Request
+    if let item {
+      guard let list, path.last == list, let edit = shopping.toggle(item, list: list) else { return }
+      request = edit
+    } else {
+      request = shopping.begin(list: list ?? path.last)
+    }
     session.sendMessage(request.arguments) { response in
       DispatchQueue.main.async {
         let rediscover = self.shopping.receive(response, for: request, at: .now)
@@ -174,7 +180,13 @@ struct ShoppingView: View {
               Text("Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh.")
                 .font(.footnote)
             }
-            TaskRows(page: page)
+            if shopping.conflict {
+              Text("List changed. Review before trying again.").font(.footnote)
+            }
+            if shopping.unconfirmed != nil && !shopping.loading {
+              Text("Change unconfirmed. Refresh or retry the item.").font(.footnote)
+            }
+            TaskRows(page: page, phone: phone)
           } else if shopping.message == nil {
             ProgressView("Loading")
           }
@@ -241,6 +253,30 @@ private struct WatchControls: ViewModifier {
 
 private struct TaskRows: View {
   let page: Shopping.Page
+  @ObservedObject var phone: Phone
+
+  private func row(_ item: Shopping.Page.Item) -> some View {
+    let retry = phone.shopping.unconfirmed?.matches(item) == true
+    let icon = item.checked ? "checkmark.circle.fill" : "circle"
+    return Button {
+      phone.refresh(list: page.selected, toggling: item)
+    } label: {
+      Label {
+        Text(item.label).strikethrough(item.checked)
+      } icon: {
+        if retry && phone.shopping.loading {
+          ProgressView()
+        } else {
+          Image(systemName: retry ? "arrow.clockwise" : icon).foregroundStyle(.mint)
+        }
+      }
+    }
+    .accessibilityLabel(Text(item.label))
+    .accessibilityValue(item.checked ? "Checked" : "Unchecked")
+    .accessibilityHint(retry ? "Retry change" : item.checked ? "Undo check" : "Check off")
+    .disabled(phone.shopping.loading || phone.shopping.message != nil ||
+      (phone.shopping.unconfirmed != nil && !retry))
+  }
 
   var body: some View {
     let remaining = page.remaining
@@ -249,8 +285,7 @@ private struct TaskRows: View {
     if !remaining.isEmpty {
       Section("To do · \(remaining.count)") {
         ForEach(remaining) { item in
-          Label(item.label, systemImage: "circle.fill")
-            .labelStyle(TaskLabelStyle())
+          row(item)
         }
       }
     }
@@ -270,19 +305,9 @@ private struct TaskRows: View {
     if !completed.isEmpty {
       Section("Done · \(completed.count)") {
         ForEach(completed) { item in
-          Label(item.label, systemImage: "checkmark")
-            .foregroundStyle(.secondary)
+          row(item)
         }
       }
-    }
-  }
-}
-
-private struct TaskLabelStyle: LabelStyle {
-  func makeBody(configuration: Configuration) -> some View {
-    HStack {
-      configuration.icon.font(.caption2).foregroundStyle(.mint)
-      configuration.title
     }
   }
 }
