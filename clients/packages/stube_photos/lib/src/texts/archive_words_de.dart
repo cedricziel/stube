@@ -34,6 +34,9 @@ class GermanArchiveWords extends ArchiveWords {
     'Wählen Sie, wo $name gespeichert werden soll.',
   );
   @override
+  String get newName =>
+      '${_say('Wähle', 'Wählen Sie')} einen neuen Namen für das ZIP. Hub überschreibt keine vorhandenen Dateien.';
+  @override
   String get saved =>
       'ZIP gespeichert. Wurde etwas ausgelassen, steht es im ZIP in der Datei _stube-skipped.txt.';
   @override

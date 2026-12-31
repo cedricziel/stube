@@ -16,7 +16,12 @@ import 'texts/library_words.dart';
 /// A panel that checks the active export again before publishing the file.
 abstract interface class PhotosArchivePanel implements SaveDialog {
   @override
-  Future<bool> save({required String sourcePath, bool Function()? isCurrent});
+  /// The panel shows [message] to the person.
+  Future<bool> save({
+    required String sourcePath,
+    bool Function()? isCurrent,
+    String? message,
+  });
 }
 
 /// The iOS document picker opens Files. A desktop panel chooses a file directly.
@@ -149,7 +154,11 @@ class _PhotosArchiveSaveState extends State<PhotosArchiveSave> {
       if (!_active) return (ArchiveWords says) => says.cancelled;
       setState(() => _progress = (says) => says.chooseWhere(name));
       final saved = dialog is PhotosArchivePanel
-          ? await dialog.save(sourcePath: file.path, isCurrent: () => _active)
+          ? await dialog.save(
+              sourcePath: file.path,
+              isCurrent: () => _active,
+              message: ArchiveWords.of(context).newName,
+            )
           : await dialog.save(sourcePath: file.path);
       return (ArchiveWords says) => saved ? says.saved : says.cancelled;
     } finally {

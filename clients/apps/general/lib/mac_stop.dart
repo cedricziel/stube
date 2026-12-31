@@ -8,6 +8,7 @@ import 'package:stube_core/offline_draft.dart';
 import 'package:stube_core/stube_core.dart' show StubeProblem;
 
 import 'mac_enrollment.dart';
+import 'texts/mac_texts.dart';
 
 /// [blocked] without a pairing means that its record is damaged or unreadable.
 /// Neither means an ordinary folder.
@@ -34,11 +35,18 @@ final class MacStop {
     required this._storage,
     required this._scope,
     required this._documents,
+    this._says = english,
   }) : enrollment = MacEnrollment(_storage, _scope);
 
   final Directory _storage;
   final String _scope;
   final Future<Directory> Function() _documents;
+
+  /// Words the note beside an unreadable edit, when it is written.
+  final MacTexts Function() _says;
+
+  /// The texts where no language is known.
+  static MacTexts english() => const EnglishMacTexts();
 
   /// Private pairing records of this account and household.
   final MacEnrollment enrollment;
@@ -262,11 +270,7 @@ final class MacStop {
         base,
         documents,
         prefix: _unreadable,
-        note:
-            'While stopping the folder “${binding['name']}”, Hub could not read one of its unsent edits.\n\n'
-            'What Hub had stored is in “Unreadable edit.data”, unchanged. An empty file means that nothing was left of it. '
-            'Stopping does not change the documents in “${binding['name']}”, so look there for your edit first.\n\n'
-            'Delete this folder when you no longer need it.\n',
+        note: _says().unreadableNote(binding['name']!),
       );
     } on FileSystemException {
       throw HeldStop.unsaved;
