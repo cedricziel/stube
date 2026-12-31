@@ -7,6 +7,8 @@ const swiftOperations = {
   'listAlbumAssets',
   'getAssetThumbnail',
   'getAssetOriginal',
+  'listTimelineBuckets',
+  'getTimelineBucket',
   'listTracks',
   'streamTrack',
   'getMusicArtwork',
