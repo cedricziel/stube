@@ -63,6 +63,7 @@ struct Slot {
 /// One module's contributions, by kind.
 pub struct Contributions {
     module: &'static str,
+    capabilities: &'static [Capability],
     slots: HashMap<TypeId, Slot>,
 }
 
@@ -70,8 +71,14 @@ impl Contributions {
     pub(crate) fn new(module: &'static str) -> Self {
         Self {
             module,
+            capabilities: &[],
             slots: HashMap::new(),
         }
+    }
+
+    pub(crate) const fn with_capabilities(mut self, capabilities: &'static [Capability]) -> Self {
+        self.capabilities = capabilities;
+        self
     }
 
     /// The contributing module's id.
@@ -148,6 +155,16 @@ impl AllContributions {
         self.modules
             .iter()
             .flat_map(|c| c.get::<T>().map(move |item| (c.module, item)))
+    }
+
+    pub(crate) fn declares(&self, module: &'static str, capability: Capability) -> bool {
+        self.modules.iter().any(|contributions| {
+            contributions.module == module
+                && contributions
+                    .capabilities
+                    .iter()
+                    .any(|declared| declared.name() == capability.name())
+        })
     }
 }
 
@@ -311,7 +328,8 @@ pub fn collect(
     let mut warnings = Vec::new();
     let mut modules = Vec::new();
     for (manifest, module) in order.iter() {
-        let mut contributions = Contributions::new(manifest.id);
+        let mut contributions =
+            Contributions::new(manifest.id).with_capabilities(manifest.capabilities);
         if let Err(error) = module.contribute(&mut contributions) {
             // A half-built set would only add misleading errors.
             errors.push(ContributionError {
