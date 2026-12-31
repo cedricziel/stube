@@ -47,6 +47,8 @@ export interface KeptText extends Place {
   readonly note: string;
   readonly book: string;
   readonly text: string;
+  /** The text is an undo of an accepted version; a refusal drops it while Notes is open. */
+  readonly undo?: true | undefined;
   readonly base?: Began | undefined;
   readonly attempt?: Attempt | undefined;
 }

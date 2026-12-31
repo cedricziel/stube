@@ -114,6 +114,8 @@ export interface Report {
   readonly undoRefused?: true;
   /** The server version already accepted before an undo was refused. */
   readonly accepted?: Base;
+  /** The refused undo stays for the next close or open instead of being dropped. */
+  readonly retained?: true;
 }
 
 export interface Keys {

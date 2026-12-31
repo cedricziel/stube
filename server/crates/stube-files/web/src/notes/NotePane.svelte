@@ -148,6 +148,8 @@
   let own = $state(false);
   let saving = $state(false);
   let failure = $state("");
+  /** A refused undo waits after a blocked close until the person retries or types. */
+  let heldUndo = $state(false);
   /** What was refused may go through later, so it is tried again like a save without an answer. */
   let later = false;
   /** The person can add no file beside this note, so their text can only go to their Home. */
@@ -386,7 +388,7 @@
     const hidden = (): void => {
       if (!document.hidden) return;
       void ticks?.flush();
-      void keep();
+      if (!heldUndo) void keep();
     };
     // A phone may end a page it hid, and nothing runs after that.
     document.addEventListener("visibilitychange", hidden);
@@ -415,7 +417,7 @@
     gone = true;
     pace.stop();
     void ticks?.flush();
-    if (!given) void keep();
+    if (!given && !(heldUndo && desk.closing)) desk.track(keep());
   });
 
   const asking = new Asking(t);
@@ -495,8 +497,14 @@
     origin = { book: left.book, folder: left.parent, within: left.within };
     if (base || left.name !== nameOf(left.text, t.note)) named = left.name;
     phase = "ready";
-    offline = true;
-    pace.typed();
+    if (desk.undoRetained(noteId, left.text)) {
+      heldUndo = true;
+      failure = t.status.failed;
+      pace.stop();
+    } else {
+      offline = true;
+      pace.typed();
+    }
   }
 
   async function load(): Promise<void> {
@@ -645,6 +653,7 @@
     }
     pace.saving();
     loud = !quiet || offline || failure !== "";
+    if (!quiet) heldUndo = false;
     const sent = text;
     const from = entry;
     const away = lost;
@@ -688,6 +697,10 @@
       ctx.toast(gone ? `${pageTitle}: ${report.message}` : report.message, {
         kind: "error",
       });
+      if (report.retained) {
+        pace.stop();
+        return false;
+      }
       if (gone) {
         pace.stop();
         return true;
@@ -1179,6 +1192,10 @@
         oninput={() => {
           own = true;
           given = false;
+          if (heldUndo) {
+            heldUndo = false;
+            failure = "";
+          }
           pace.typed();
         }}
       />
