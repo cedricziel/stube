@@ -301,6 +301,8 @@ pub struct StoredEvent {
     pub subject_version: Option<i64>,
     /// The data.
     pub data: Value,
+    /// The host-stamped automation root event this event derives from, if any.
+    pub(crate) automation_parent: Option<Uuid>,
 }
 
 impl StoredEvent {
@@ -342,7 +344,8 @@ pub async fn next_after(
     loop {
         let rows: Vec<StoredRow> = sqlx::query_as(
             "SELECT id, position, household_position, type, module, subject, created_at, \
-                    envelope -> 'data', (envelope ->> 'subjectversion')::bigint \
+                    envelope -> 'data', (envelope ->> 'subjectversion')::bigint, \
+                    automation_parent \
              FROM core.events \
              WHERE household_id = $1 AND position > $2 AND position <= $4 \
              ORDER BY position LIMIT $3",
@@ -373,6 +376,7 @@ pub async fn next_after(
                     time: row.6,
                     subject_version: row.8,
                     data: row.7.clone(),
+                    automation_parent: row.9,
                 }));
             }
         }
@@ -391,4 +395,5 @@ type StoredRow = (
     OffsetDateTime,
     Value,
     Option<i64>,
+    Option<Uuid>,
 );

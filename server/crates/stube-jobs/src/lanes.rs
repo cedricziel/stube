@@ -19,6 +19,9 @@ use crate::enqueue::lock_shared;
 use crate::events::{StoredEvent, next_after};
 use crate::subscriptions::{SubscriberInfo, Subscriptions, module_enabled};
 
+/// The event type a live comparison subscriber is allowed to consume.
+const COMPARISON_EVENT: &str = "dev.stube.records.record.updated";
+
 /// How long a claim holds a lane before another runner may take it.
 pub const LEASE: Duration = Duration::from_secs(60);
 
@@ -199,17 +202,27 @@ async fn deliver_household_lane(
                 module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
         }
         let deliver = enabled || event.type_.starts_with("dev.stube.core.");
-        if deliver
-            && let Err(code) = sub
+        let comparison = trusted_comparison(sub, &event);
+        let suppress = comparison && event.automation_parent.is_some();
+        if deliver && !suppress {
+            let parent = if comparison {
+                Some(event.id.uuid())
+            } else {
+                event.automation_parent
+            };
+            delivery.set_automation_parent(parent);
+            let envelope = event.envelope();
+            if let Err(code) = sub
                 .subscriber
                 .handler
-                .handle(&mut delivery, &event.envelope())
+                .handle(&mut delivery, &envelope)
                 .await
-        {
-            // Undoes the handler's writes: the transaction never advanced the cursor.
-            drop(delivery);
-            record_failure(db, lane, &code, HOUSEHOLD_BACKOFF_CAP).await?;
-            return Ok(Delivered::Failed);
+            {
+                // Undoes the handler's writes: the transaction never advanced the cursor.
+                drop(delivery);
+                record_failure(db, lane, &code, HOUSEHOLD_BACKOFF_CAP).await?;
+                return Ok(Delivered::Failed);
+            }
         }
         let Some(mut tx) = delivery.into_household() else {
             return Ok(Delivered::LeaseLost);
@@ -241,6 +254,17 @@ async fn deliver_household_lane(
     // target meanwhile, is claimable at once instead of after the lease.
     release(db, lane).await?;
     Ok(Delivered::Advanced)
+}
+
+/// Whether this is a trusted live opt-in comparison delivery.
+fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent) -> bool {
+    sub.subscriber.record_matches
+        && !sub.subscriber.backfill
+        && sub.subscriber.scope == SubscriberScope::Household
+        && sub.subscriber.patterns.len() == 1
+        && sub.subscriber.patterns[0] == COMPARISON_EVENT
+        && event.type_ == COMPARISON_EVENT
+        && event.module == "records"
 }
 
 /// Delivers an instance-scope subscriber's lane in an instance transaction, so a purge

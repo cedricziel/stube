@@ -276,6 +276,17 @@ impl DeliveryTx {
         }
     }
 
+    /// Stamps the host automation parent on this household delivery's scope and
+    /// transaction before its handler runs; host code only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn set_automation_parent(&mut self, parent: Option<uuid::Uuid>) {
+        if let Delivery::Household { tx, scope } = &mut self.delivery {
+            scope.set_automation_parent(parent);
+            tx.set_automation_parent(parent);
+        }
+    }
+
     /// Host-minted comparison matches for this delivery; empty by default.
     #[must_use]
     pub fn record_matches(&self) -> &[RecordMatch] {

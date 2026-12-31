@@ -576,7 +576,8 @@ pub async fn run_claimed(
         completed: Arc::clone(&completed),
     });
     let attempt = u32::try_from(job.attempt).unwrap_or(0);
-    let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control);
+    let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control)
+        .with_automation_parent(job.automation_parent);
     let run = info.kind.handler.clone();
     let (waiting_db, waiting_job, mut stop) = (db.clone(), job.clone(), cancelled);
     let mut handler = tokio::spawn(async move {
