@@ -175,12 +175,14 @@ impl RecordStore {
         let peers: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM core.record_comparisons
              WHERE module = $1 AND row_id = $2
-               AND NOT (binding_id = $3 AND creator_id = $4)",
+               AND NOT (binding_id = $3 AND creator_id = $4
+                 AND consumer IS NOT DISTINCT FROM $5)",
         )
         .bind(self.module)
         .bind(source.row.uuid())
         .bind(binding)
         .bind(account)
+        .bind(consumer)
         .fetch_one(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
