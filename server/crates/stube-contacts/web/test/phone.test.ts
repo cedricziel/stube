@@ -38,6 +38,12 @@ test("large_text_keeps_the_list_usable", async () => {
   expect(box(view.getByRole("listbox")).height).toBeGreaterThanOrEqual(
     2 * box(option).height,
   );
+  // The letter that starts a group keeps clear of the picture beside it.
+  const letter = option.querySelector(".letter");
+  const letters = document.createRange();
+  if (letter) letters.selectNodeContents(letter);
+  const end = box(letter?.nextElementSibling ?? option).left;
+  expect(end - letters.getBoundingClientRect().right).toBeGreaterThanOrEqual(8);
   await sound(container);
 });
 
