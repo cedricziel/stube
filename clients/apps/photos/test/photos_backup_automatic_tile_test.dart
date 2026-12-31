@@ -221,6 +221,9 @@ void main() {
   const off =
       'Background App Refresh is off for Stube Photos, so your iPhone backs up '
       'only while the app is open.';
+  const greyed =
+      'If the switch is greyed out, first turn on Background App Refresh under '
+      'Settings > General.';
   final iPhone = TargetPlatformVariant.only(TargetPlatform.iOS);
 
   testWidgets('background_refresh_turned_off_is_named_with_the_way_to_it', (
@@ -229,7 +232,7 @@ void main() {
     refreshStatus = 'denied';
     await showRefused(tester);
 
-    expect(find.text(off), findsOneWidget);
+    expect(find.text('$off $greyed'), findsOneWidget);
     expect(find.textContaining('couldn’t schedule'), findsNothing);
     await tester.tap(find.text('Open Settings'));
     expect(settingsOpened, 1);
@@ -273,9 +276,19 @@ void main() {
     expect(asked, isNot(contains('refreshStatus')));
   });
 
-  for (final (language, words) in [
-    (StubeLanguage.german, 'nur, während die App geöffnet ist.'),
-    (StubeLanguage.germanFormal, 'deshalb sichert Ihr iPhone'),
+  for (final (language, words, advice) in [
+    (
+      StubeLanguage.german,
+      'nur, während die App geöffnet ist.',
+      'Ist der Schalter ausgegraut, schalte zuerst unter Einstellungen > '
+          'Allgemein die Hintergrundaktualisierung ein.',
+    ),
+    (
+      StubeLanguage.germanFormal,
+      'deshalb sichert Ihr iPhone',
+      'Ist der Schalter ausgegraut, schalten Sie zuerst unter Einstellungen > '
+          'Allgemein die Hintergrundaktualisierung ein.',
+    ),
   ]) {
     testWidgets(
       'background_refresh_is_named_as_the_iphone_names_it_$language',
@@ -288,6 +301,7 @@ void main() {
           findsOneWidget,
         );
         expect(find.textContaining(words), findsOneWidget);
+        expect(find.textContaining(advice), findsOneWidget);
         expect(find.text('Einstellungen öffnen'), findsOneWidget);
       },
       variant: iPhone,
