@@ -61,7 +61,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12. Bind action dispatch to the host Job
 
-- [ ] 12.1 After group 11b, fail `dispatch_refuses_untrusted_job` and `action_transaction_is_single_use` before extending the SDK and WIT at the next coordinated minor. Only a host-authorized household Job may request execution of its bound run. Deny missing or mismatched authority. The target receives one host-prepared transaction carrying the verified principal and private automation parent. Clones cannot take a second transaction. Preserve ordinary action calls, existing modules and Debug redaction. Include fakes and contract parity.
+- [x] 12.1 After group 11b, fail `dispatch_refuses_untrusted_job` and `action_transaction_is_single_use` before extending the SDK and WIT at the next coordinated minor. Only a host-authorized household Job may request execution of its bound run. Deny missing or mismatched authority. The target receives one host-prepared transaction carrying the verified principal and private automation parent. Clones cannot take a second transaction. Preserve ordinary action calls, existing modules and Debug redaction. Include fakes and contract parity.
 
 ## 12b. Keep the shopping write in the authorized transaction
 
