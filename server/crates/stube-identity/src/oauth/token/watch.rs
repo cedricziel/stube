@@ -48,8 +48,10 @@ impl DeviceGrants {
         let Some(claims) = claims else {
             return Ok(None);
         };
+        // The token may have been narrowed to less than Hub's sign-in has.
         let offered: Vec<&str> = WATCH_SCOPES
             .into_iter()
+            .filter(|scope| claims.scope.split(' ').any(|held| held == *scope))
             .filter(|scope| self.has_module_of(scope))
             .collect();
         let code = OpaqueToken::generate(OpaqueKind::Bare).map_err(|e| internal(&e))?;

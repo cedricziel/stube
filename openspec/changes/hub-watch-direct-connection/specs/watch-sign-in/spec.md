@@ -62,12 +62,17 @@ The token endpoint SHALL redeem the code only for client `stube-watch`, once, in
 
 ### Requirement: The Watch gets only what it shows
 
-A Watch sign-in SHALL have at most `tasks:read`, `tasks:write` and `calendar:read`, never more than Hub's own sign-in has, and SHALL stay bound to one household. What devices such as the TV may ask for SHALL NOT change.
+A Watch sign-in SHALL have at most `tasks:read`, `tasks:write` and `calendar:read`, never more than Hub's own sign-in or the token that asked for the code has, and SHALL stay bound to one household. What devices such as the TV may ask for SHALL NOT change.
 
 #### Scenario: Request beyond the Watch's access
 
 - **WHEN** a Watch token is used for Files, Photos, household administration or the instance
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and nothing is read or changed.
+
+#### Scenario: Narrowed token
+
+- **WHEN** Hub's sign-in covers tasks and calendar, but the token that asks for a code covers neither
+- **THEN** the response is 403 with problem type `urn:stube:problem:forbidden` and no code exists.
 
 #### Scenario: Calendar is not installed
 

@@ -87,6 +87,8 @@ impl Home {
             "calendar:write",
         ])
         .await;
+        let answer = refresh(&home.tv.router, APP, &home.hub.refresh).await;
+        home.hub = home.signed_in(&answer).await;
         home
     }
 

@@ -4,7 +4,7 @@
 pub mod common;
 
 use common::device::{poll, start};
-use common::oauth::{TokenAnswer, refresh};
+use common::oauth::{TokenAnswer, refresh, token_request};
 use common::watch::{Home, PATH, assert_invalid_grant};
 use http::{Method, StatusCode, header};
 use stube_identity::oauth::clients::{
@@ -62,6 +62,34 @@ async fn the_watch_gets_only_tasks_and_calendar() {
     home.grant_hub(&["core:write", "files:read"]).await;
     let refused = home.ask(&home.hub.access).await;
     assert_eq!(refused.status, StatusCode::FORBIDDEN);
+}
+
+/// A token that was narrowed hands on no more than it opens itself.
+#[tokio::test]
+async fn a_narrowed_token_hands_on_no_more() {
+    for (scope, handed_on) in [
+        ("core:write tasks:read", Some("tasks:read")),
+        ("core:write", None),
+    ] {
+        let home = Home::new().await;
+        let form = [
+            ("grant_type", "refresh_token"),
+            ("client_id", APP),
+            ("refresh_token", home.hub.refresh.as_str()),
+            ("scope", scope),
+        ];
+        let narrowed = token_request(&home.tv.router, &form, None).await;
+
+        let asked = home.ask(&narrowed.str("access_token")).await;
+
+        let Some(handed_on) = handed_on else {
+            assert_eq!(asked.status, StatusCode::FORBIDDEN, "{}", asked.text);
+            assert_eq!(home.codes_stored().await, 0);
+            continue;
+        };
+        let answer = home.redeem(asked.body["code"].as_str().unwrap()).await;
+        assert_eq!(scopes(&answer), [handed_on]);
+    }
 }
 
 #[tokio::test]
