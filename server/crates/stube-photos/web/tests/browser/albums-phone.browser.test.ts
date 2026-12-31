@@ -424,4 +424,17 @@ describe("Photos in German on a phone", () => {
     inView(all()[2]);
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
+
+  it("the_three_import_buttons_are_one_row_at_1280px", async () => {
+    await openAt(1280, "/albums", 6, 0, "de");
+    await waitFor(() => {
+      expect(byText("Exportierte Mediathek importieren")).toBeDefined();
+    });
+    await userEvent.click(byText("Exportierte Mediathek importieren") as HTMLElement);
+    const labels = ["Schließen", "ZIP-Dateien wählen", "Ordner wählen"];
+    await waitFor(() => {
+      for (const label of labels) expect(byText(label)).toBeDefined();
+    });
+    expect(new Set(labels.map((label) => Math.round(centre(byText(label) as HTMLElement)))).size).toBe(1);
+  });
 });
