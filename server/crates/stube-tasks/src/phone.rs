@@ -3,7 +3,7 @@
 
 use http::StatusCode;
 use serde::Serialize;
-use stube_ical::{Refusal, TaskChange, Timestamp};
+use stube_ical::{Date, Refusal, TaskChange, Timestamp};
 use stube_sdk::{FieldError, Problem, db::sqlx};
 use uuid::Uuid;
 
@@ -71,6 +71,13 @@ impl Store {
         .await
         .map_err(failed)?;
         Ok(row.map(|(ical, more, repeats)| (ical, OnPhone::new(more, repeats))))
+    }
+
+    /// The date after this one, without weeks that the phone did early or left out. `None` for
+    /// a task that no phone wrote.
+    pub(crate) async fn next_week(&mut self, id: Uuid) -> Result<Option<Date>, Problem> {
+        let written = self.written(id).await?;
+        Ok(written.and_then(|(text, _)| stube_ical::this_week(&text)?.1))
     }
 
     /// Carries a change from the web over to the phone's text of a locked task.

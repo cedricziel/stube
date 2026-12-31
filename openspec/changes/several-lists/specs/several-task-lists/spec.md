@@ -230,6 +230,23 @@ tasks as `VTODO`. A change in Stube SHALL keep every line that Stube does not sh
 - **WHEN** a phone completes a weekly task
 - **THEN** its date is one week later and the same person does it
 
+#### Scenario: One week of a weekly task
+
+- **WHEN** a program keeps a weekly task open and says that the week of its date is done, in a `VTODO` with that `RECURRENCE-ID`
+- **THEN** the task moves on to the next week that is neither done nor left out by `EXDATE`, its ID, person, notes and unknown lines stay, the `VTODO` of that week goes, and the answer has no `ETag`
+- **AND** the same request again moves it no further, and one with an older version gets 412
+
+#### Scenario: Another week that is done or left out
+
+- **WHEN** a program ticks off a later week, or leaves one out
+- **THEN** the task keeps its date and person, and **Complete** in Stube or a tick on the phone later skips that week
+- **AND** leaving out the week of the date moves the task on and gives it to nobody else
+
+#### Scenario: A week that Stube cannot show
+
+- **WHEN** a program gives one week from the date on another name, date or note and leaves it open, or changes all weeks from one on
+- **THEN** the task is shown as one that only the phone can tick off, without a date and a person
+
 #### Scenario: Unknown, foreign, deleted or no longer shared
 
 - **WHEN** a phone uses the address of such a list

@@ -256,7 +256,6 @@ fn other_repeats_are_not_weekly_and_keep_their_date() {
         rule("FREQ=WEEKLY;BYHOUR=7"),
         rule("nonsense"),
         rule("FREQ=WEEKLY\r\nRRULE:FREQ=DAILY"),
-        rule("FREQ=WEEKLY\r\nEXDATE;TZID=Europe/Berlin:20270309T190000"),
         rule("FREQ=WEEKLY\r\nRDATE;TZID=Europe/Berlin:20270310T190000"),
         // Half past midnight in Berlin is still the day before in UTC.
         BINS.replace(";TZID=Europe/Berlin:20270302T190000", ":20270301T233000Z")

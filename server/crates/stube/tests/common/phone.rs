@@ -6,7 +6,7 @@ use stube_identity::{
     clock::SystemClock,
     tokens::app_passwords::{AppPasswords, NewAppPassword},
 };
-use stube_sdk::{AccountId, db::sqlx};
+use stube_sdk::{AccountId, HouseholdId, db::sqlx};
 
 pub(crate) struct Phone {
     address: String,
@@ -19,6 +19,16 @@ impl Phone {
     }
 
     pub(crate) async fn scoped(f: &Fixture, account: AccountId, scopes: &[&str]) -> Self {
+        Self::scoped_in(f, f.home, account, scopes).await
+    }
+
+    /// One whose password is for this household.
+    pub(crate) async fn scoped_in(
+        f: &Fixture,
+        household: HouseholdId,
+        account: AccountId,
+        scopes: &[&str],
+    ) -> Self {
         let mut tx = f.db().instance_tx().await.unwrap();
         let name: String = sqlx::query_scalar("SELECT username FROM core.accounts WHERE id=$1")
             .bind(account)
@@ -29,7 +39,7 @@ impl Phone {
         let password = AppPasswords::new(f.db().clone(), Arc::new(SystemClock))
             .create(
                 account,
-                f.home,
+                household,
                 &NewAppPassword {
                     name: "test phone",
                     scopes,
