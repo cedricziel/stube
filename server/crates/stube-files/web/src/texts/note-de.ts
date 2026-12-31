@@ -24,6 +24,8 @@ export const note: NoteTexts = {
     saving: "Wird gespeichert …",
     notYet: "Noch nicht gespeichert",
     saved: "Gespeichert",
+    unkept:
+      "Dieser Browser bewahrt ungespeicherten Text nicht auf. Lass diese Seite offen, bis die Notiz gespeichert ist.",
   },
   noConnection: "Es gibt keine Verbindung.",
   links: {
@@ -97,6 +99,8 @@ export const note: NoteTexts = {
       `Jemand anderes hat „${title}“ geändert. Diese Änderungen sind jetzt auch hier.`,
     ownNotes: (title) =>
       `Dein Text steht in „${title}“, in deinen eigenen Notizen.`,
+    resumed: (title) =>
+      `Dein noch nicht gespeicherter Text in „${title}“ ist jetzt gespeichert.`,
     saved: (name, moved) =>
       `„${name}“ ist gespeichert.${moved ? " Seit dem Öffnen wurde die Notiz umbenannt oder verschoben." : ""}`,
     copied: (name, home, updates) =>

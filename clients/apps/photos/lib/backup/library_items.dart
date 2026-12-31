@@ -74,6 +74,21 @@ extension LibraryItems on LedgerDatabase {
     };
   }
 
+  /// How many of the waiting items are videos; a Live Photo counts as its photo.
+  Future<int> countWaitingVideos(
+    String deviceId, {
+    required bool includeVideos,
+  }) async {
+    final row = await customSelect(
+      'SELECT COUNT(*) AS n FROM ('
+      'SELECT local_id FROM asset WHERE device_id = ?1 AND $_present '
+      'GROUP BY local_id HAVING MAX(${_rank(includeVideos)}) = '
+      '${PartState.waiting.index} AND MAX(resource = \'video\') = 1)',
+      variables: [Variable.withString(deviceId)],
+    ).getSingle();
+    return row.read<int>('n');
+  }
+
   /// The newest [limit] items of [deviceId] that stand in one of [states], by library id.
   Future<List<String>> newestItems(
     String deviceId,

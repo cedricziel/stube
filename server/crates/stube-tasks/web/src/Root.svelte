@@ -44,6 +44,8 @@
     item?: Row | undefined;
     /** What to say when the thing to change is gone. */
     gone?: string | undefined;
+    /** What to say when somebody else was faster to get it. */
+    taken?: string | undefined;
     /** An edit: a conflict keeps its form and what was typed. */
     keep?: boolean | undefined;
     /** It changes a list, not a task. */
@@ -87,6 +89,8 @@
     list?.kind === "added" && list.owner === ctx.session.accountId;
   /** Somebody else added it and lets this person see it. */
   const ofOther = (list?: List) => list?.kind === "added" && !owns(list);
+  /** Its owner has left, and the others go on using it. */
+  const ownerless = (list?: List) => list?.kind === "added" && !list.owner;
   const own = $derived(lists.filter(isMine));
   const chosen = $derived(lists.filter(isChosen));
   const shared = $derived(
@@ -114,6 +118,7 @@
   let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
   let sharing = $state.raw<List>();
   let leaving = $state.raw<List>();
+  let taking = $state.raw<List>();
   const idOf = (list: List) => "stube:tasks:added:" + list.id;
   const ownerOf = (list: List) =>
     (list.owner && names.get(list.owner)) ?? "Its owner";
@@ -808,6 +813,24 @@
       },
     });
   }
+  function takeOver({ id, name }: List) {
+    taking = undefined;
+    send(
+      (header) =>
+        client.POST("/api/tasks/v1/lists/{id}/take-over", {
+          params: { path: { id }, header },
+          signal: ctx.signal,
+        }),
+      {
+        gone: "That list was removed.",
+        taken: "This list has an owner now.",
+        done: () => {
+          notice = { text: "The list “" + name + "” is yours now." };
+          return false;
+        },
+      },
+    );
+  }
   function saveName() {
     if (!editing || nameBlocked) return;
     const name = title.trim();
@@ -902,6 +925,11 @@
         message = "You cannot do this any more, so nothing was changed.";
         editing = undefined;
         edited = undefined;
+        await refresh();
+        return;
+      }
+      if (status === 409 && write.taken) {
+        message = write.taken;
         await refresh();
         return;
       }
@@ -1098,6 +1126,8 @@
                   l.name +
                   (isMine(l)
                     ? " · Only you"
+                    : ownerless(l)
+                      ? " · Its owner has left"
                     : ofOther(l)
                       ? " · From " + (names.get(l.owner ?? "") ?? "someone else")
                       : isChosen(l)
@@ -1157,6 +1187,14 @@
             >
               Share
             </Button>{/if}
+          {#if selected?.can_take_over}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (taking = selected)}
+            >
+              Take over list
+            </Button>{/if}
           {#if selected && shares.has(idOf(selected))}<Button
               variant="quiet"
               size="sm"
@@ -1178,7 +1216,7 @@
           {#if editing === "new"}
             <!-- The form asks who sees it. -->
           {:else if mine}
-            <Icon name="lock" size="sm" /> Only you can see and edit the tasks in this
+            <Icon name="lock" size="sm" /> Only you can see {looks ? "" : "and edit "}the tasks in this
             list.
           {:else if selected?.kind === "added"}
             <Icon name={isChosen(selected) ? "people" : "household"} size="sm" />
@@ -1186,7 +1224,9 @@
               ? peopleOf(selected)
               : "Everyone in this household except guests"} can see the tasks in this
             list.
-            {#if looks}
+            {#if ownerless(selected)}
+              {looks ? "You can only look at it." : ""}
+            {:else if looks}
               {ownerOf(selected)} lets you only look at it.
             {:else if ofOther(selected)}
               {ownerOf(selected)} can share it with more people.
@@ -1196,6 +1236,10 @@
             can see and edit {own.length || chosen.length
               ? "this list"
               : "these lists"}.
+          {/if}
+          {#if editing !== "new" && ownerless(selected)}
+            Its owner has left.
+            {selected?.can_take_over ? "You can take it over." : ""}
           {/if}
         </p>
         {#if editing}
@@ -1572,7 +1616,7 @@
         }
         title="Leave “{list.name}”?"
         description={isChosen(list)
-          ? `You no longer see “${list.name}” and its tasks, also on your phones. Only ${list.owner && names.has(list.owner) ? ownerOf(list) : "its owner"} can share it with you again.`
+          ? `You no longer see “${list.name}” and its tasks, also on your phones. ${ownerless(list) ? "It has no owner now who could share it with you again." : `Only ${list.owner && names.has(list.owner) ? ownerOf(list) : "its owner"} can share it with you again.`}`
           : `This ends only the share with your name. You still see “${list.name}”, because the whole household has it${looks ? "" : ", but you may no longer be able to change it"}.`}
       >
         {#snippet actions()}
@@ -1584,6 +1628,31 @@
             }}
           >
             Leave list
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
+    {#if taking}
+      {@const list = taking}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) taking = undefined;
+          }
+        }
+        title="Take over “{list.name}”?"
+        description={`Its owner has left. You become its owner, so you can ${changes(list) ? "" : "change its tasks, and "}share, rename and delete it. Nobody else gets or loses access.`}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (taking = undefined)}>Cancel</Button>
+          <Button
+            variant="primary"
+            onclick={() => {
+              takeOver(list);
+            }}
+          >
+            Take over list
           </Button>
         {/snippet}
       </Dialog>
@@ -1654,6 +1723,7 @@
       {removeList}
       {owns}
       share={(list: List) => (sharing = list)}
+      takeOver={(list: List) => (taking = list)}
       leave={(list: List) =>
         shares.has(idOf(list)) ? () => (leaving = list) : undefined}
     />
@@ -1725,7 +1795,7 @@
   }
   h2 {
     font: var(--type-title);
-    flex: 1;
+    flex: 1 1 9rem;
   }
   h3 {
     font: var(--type-label);

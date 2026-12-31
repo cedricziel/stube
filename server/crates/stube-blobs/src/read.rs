@@ -36,7 +36,7 @@ impl BlobStore {
     ///
     /// [`BlobError::NotFound`] when there is no present blob `hash`;
     /// [`BlobError::Corrupted`] when it was marked corrupt or its object is gone;
-    /// [`BlobError::Backend`] when the storage is away or cannot be read;
+    /// [`BlobError::Unavailable`] when the storage is away or cannot be read;
     /// [`BlobError::RangeNotSatisfiable`] when `range` selects no byte.
     pub async fn read(
         &self,
@@ -143,7 +143,7 @@ impl BlobStore {
                 self.confirm_lost(&key).await?;
                 return Err(BlobError::Corrupted);
             }
-            Err(e) => return Err(BlobError::Backend(e.to_string())),
+            Err(e) => return Err(crate::space::store_failed(&e)),
         };
         Ok(Box::pin(object.into_stream().map(|chunk| {
             chunk.map_err(|e| std::io::Error::other(e.to_string()))
@@ -170,10 +170,10 @@ impl BlobStore {
                 self.confirm_lost(&key).await?;
                 return Ok(false);
             }
-            Err(e) => return Err(BlobError::Backend(e.to_string())),
+            Err(e) => return Err(crate::space::store_failed(&e)),
         };
         while let Some(chunk) = object.next().await {
-            let chunk = chunk.map_err(|e| BlobError::Backend(e.to_string()))?;
+            let chunk = chunk.map_err(|e| crate::space::store_failed(&e))?;
             read = read.saturating_add(chunk.len() as u64);
             if read > size {
                 return Ok(false);

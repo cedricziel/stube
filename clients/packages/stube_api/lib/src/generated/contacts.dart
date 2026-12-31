@@ -108,6 +108,13 @@ class ContactsApi {
         decode: (json) => ContactBook.fromJson(json as Map<String, dynamic>),
       );
 
+  /// takeOverContactBook
+  Future<ContactBook> takeOverContactBook({required String id}) =>
+      _client.post<ContactBook>(
+        '/api/contacts/v1/books/${id}/take-over',
+        decode: (json) => ContactBook.fromJson(json as Map<String, dynamic>),
+      );
+
   /// updateContact
   Future<ContactCard> updateContact({
     required String name,

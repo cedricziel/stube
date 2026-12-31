@@ -342,6 +342,11 @@ async fn one_link_finds_both_apps() {
     let android = Android::new(&f, &["calendar", "contacts"]);
 
     assert!(android.page.contains("DAVx5"));
+    assert!(
+        android
+            .page
+            .contains("such as <b>Private</b> and <b>Household</b>")
+    );
     assert!(!android.page.contains("Tasks.org"));
     assert_eq!(android.paths, ["/"]);
     for (service, principal, (_, _, collections)) in [

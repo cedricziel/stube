@@ -14,7 +14,7 @@
 {% if several %}<li>Come back to this page and tap <b>Open DAVx5 for {{ account.apps }}</b>. Give this account another name.</li>
 {% endif %}<li>In the account for {{ account.apps }}, select your lists under CalDAV and nothing under CardDAV. They appear in the app <b>Tasks.org</b>, so install it too. If they do not, open the settings of DAVx5 and choose it under Tasks app.</li>
 {% else %}
-<li>Under CalDAV and CardDAV, select <b>Household</b> and let the app sync.</li>
+<li>Under CalDAV and CardDAV, select what you want on this device, such as <b>Private</b> and <b>Household</b>, and let the app sync.</li>
 {% endif %}
 {% endfor %}
 <li>Close this page. {% if several %}Its buttons hold{% else %}Its button holds{% endif %} a password that opens {{ apps }}.</li>

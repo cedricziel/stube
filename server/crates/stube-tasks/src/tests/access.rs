@@ -237,3 +237,33 @@ async fn two_that_change_access_at_once_both_succeed() {
         lists = [done.0, done.1].map(|made| made.unwrap()["id"].clone());
     }
 }
+
+/// Two people take over the same list at the same time. One of them gets it.
+#[tokio::test]
+async fn one_of_two_who_take_over_at_once_owns_the_list() {
+    let (db, home, _) = fixture().await;
+    let ctx = context(&db);
+    let [anna, _] = members(&db, &ctx, &home).await;
+    let [bert, carl] = members(&db, &ctx, &home).await;
+    let people = [call(&bert), call(&carl)];
+    for _ in 0..5 {
+        let club = club(&ctx, &anna).await;
+        let edits = [&bert, &carl].map(|who| share(club, "editor", who));
+        let owns = [share(club, "owner", &anna)];
+        let mut gone = shares(&ctx, &home, (&edits, &owns)).await;
+        let left = sqlx::query("UPDATE lists SET account_id=NULL WHERE id=$1").bind(club);
+        left.execute(gone.conn()).await.unwrap();
+        gone.commit().await.unwrap();
+        let take = |who| crate::api::call(&ctx, who, "take_over_list", json!({"id": club}));
+        let (one, other) = in_time(Box::pin(async {
+            tokio::join!(take(&people[0]), take(&people[1]))
+        }))
+        .await;
+        let mut answers = [one, other].map(|answer| match answer {
+            Ok(_) => 200,
+            Err(problem) => problem.status().as_u16(),
+        });
+        answers.sort_unstable();
+        assert_eq!(answers, [200, 409]);
+    }
+}

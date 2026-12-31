@@ -99,11 +99,35 @@ abstract class ListShareTexts {
   /// The question before that.
   String leaveQuestion(String list);
 
-  /// What it means: the household may [keep] the list for the person.
-  String leaveEffect(String? owner, {required bool keep});
+  /// What it means: the household may [keep] the list for the person, and an [ownerless] one
+  /// has nobody who could share it again.
+  String leaveEffect(
+    String? owner, {
+    required bool keep,
+    required bool ownerless,
+  });
 
   /// It was left.
   String left(String list);
+
+  /// Says that the owner of the open list has left, whether the person can [change] its tasks,
+  /// and whether they can [take] it over.
+  String ownerLeft({required bool change, required bool take});
+
+  /// The button and menu entry that make the person the owner.
+  String get takeOver;
+
+  /// The question before that.
+  String takeOverQuestion(String list);
+
+  /// What it means, for somebody who can already [change] the tasks or not.
+  String takeOverEffect({required bool change});
+
+  /// It is theirs.
+  String tookOver(String list);
+
+  /// Somebody else was faster.
+  String get hasOwner;
 
   /// The person lost the right to do that.
   String get notAllowed;
@@ -220,14 +244,32 @@ class EnglishListShareTexts extends ListShareTexts {
   @override
   String leaveQuestion(String list) => 'Leave “$list”?';
   @override
-  String leaveEffect(String? owner, {required bool keep}) => keep
+  String leaveEffect(
+    String? owner, {
+    required bool keep,
+    required bool ownerless,
+  }) => keep
       ? 'This ends only the share with your name. You still see the list, because the whole household has it, but you may no longer be able to change it.'
-      : 'You no longer see the list and its tasks, also on your phones. Only ${owner ?? 'its owner'} can share it with you again.';
+      : 'You no longer see the list and its tasks, also on your phones. ${ownerless ? 'It has no owner now who could share it with you again.' : 'Only ${owner ?? 'its owner'} can share it with you again.'}';
   @override
   String left(String list) => 'Left the list “$list”.';
   @override
   String get notAllowed =>
       'You cannot do this any more, so nothing was changed.';
+  @override
+  String ownerLeft({required bool change, required bool take}) =>
+      'Its owner has left. ${change ? 'You can change the tasks' : 'You can only look at it'}${take ? ', or take it over' : ''}.';
+  @override
+  String get takeOver => 'Take over list';
+  @override
+  String takeOverQuestion(String list) => 'Take over “$list”?';
+  @override
+  String takeOverEffect({required bool change}) =>
+      'Its owner has left. You become its owner, so you can ${change ? '' : 'change its tasks, and '}share, rename and delete it. Nobody else gets or loses access.';
+  @override
+  String tookOver(String list) => 'The list “$list” is yours now.';
+  @override
+  String get hasOwner => 'This list has an owner now.';
   @override
   String get cannotDoTask =>
       'This person cannot change this list. Choose someone who can.';

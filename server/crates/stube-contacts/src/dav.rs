@@ -12,6 +12,7 @@ use http::{
     HeaderMap, Method, StatusCode as Status, Uri,
     header::{CONTENT_LENGTH, CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
 };
+use stube_dav::{Write, need_privileges};
 use stube_sdk::{ETag, IfMatch, IfNoneMatch, ModuleCtx, Principal, ProtocolSpec};
 use uuid::Uuid;
 
@@ -60,8 +61,8 @@ impl Folder {
                 .and_then(|path| path.split_once('/'));
             let (id, _) = inside.ok_or(Status::NOT_FOUND)?;
             let added = |place: &Place| place.kind() == ContactBookKind::Added;
-            let place = books.numbered(id).map_err(|p| p.status())?;
-            Some(place).filter(added).ok_or(Status::NOT_FOUND)?
+            let place = books.seen(id);
+            place.filter(added).ok_or(Status::NOT_FOUND)?
         };
         Ok(Some(Self::new(place)))
     }
@@ -228,6 +229,14 @@ async fn transfer(
             source
         };
         return Ok((etag, [(CONTENT_TYPE, VCARD), (CONTENT_LENGTH, &len)], data).into_response());
+    }
+    if !books.edits(place) {
+        let (write, at) = match (&req.method, current) {
+            (&Method::DELETE, _) => (Write::Unbind, folder.path.as_str()),
+            (_, Some(_)) => (Write::Content, req.uri.path()),
+            (_, None) => (Write::Bind, folder.path.as_str()),
+        };
+        return Err(error(&need_privileges(write, at)));
     }
     let create = req.method == Method::PUT
         && req.headers.get(IF_NONE_MATCH).is_some_and(|v| v == "*")

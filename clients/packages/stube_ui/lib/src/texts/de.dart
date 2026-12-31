@@ -235,6 +235,10 @@ class GermanTexts extends StubeTexts {
       title: 'Stube startet noch',
       detail: 'Versuche es in einer Minute noch einmal.',
     ),
+    'urn:stube:problem:blobs:storage-unavailable' => (
+      title: 'Der Speicher ist nicht verfügbar',
+      detail: 'Versuche es später noch einmal.',
+    ),
     'urn:stube:problem:internal' => (
       title: 'Auf dem Server ist etwas schiefgegangen',
       detail: 'Versuche es später noch einmal.',
