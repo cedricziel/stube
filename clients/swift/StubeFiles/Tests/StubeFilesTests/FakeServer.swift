@@ -17,6 +17,13 @@ final class FakeServer: @unchecked Sendable {
         var version = 1
         var content = 7
         var blob: String?
+        var preview = Preview.ready
+    }
+
+    enum Preview {
+        case ready, none
+        /// How often the server answers that it still makes it.
+        case making(Int)
     }
 
     struct Reply {
@@ -83,7 +90,11 @@ final class FakeServer: @unchecked Sendable {
     /// Downloads without a session.
     func download(_ request: URLRequest) throws -> URL {
         let (status, body) = answer(request)
-        guard status == 200 else { throw StubeResponseError(status: status, problem: nil) }
+        guard status == 200 else {
+            let problem = try? JSONDecoder().decode(
+                StubeProblem.self, from: JSONSerialization.data(withJSONObject: body))
+            throw StubeResponseError(status: status, problem: problem)
+        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try JSONSerialization.data(withJSONObject: body).write(to: file)
         return file
@@ -176,6 +187,17 @@ final class FakeServer: @unchecked Sendable {
                     return problem(412, "precondition-failed")
                 }
                 return (200, ["bytes of version": content])
+            case ("files", "thumbnail"):
+                guard let index = nodes.firstIndex(where: { $0.id == file(path[1]) }) else {
+                    return problem(404, "not-found")
+                }
+                switch nodes[index].preview {
+                case .none: return problem(404, "files:no-preview")
+                case .making(let left) where left > 0:
+                    nodes[index].preview = .making(left - 1)
+                    return (202, [String]())
+                default: return (200, ["preview": query["size"] ?? "small"])
+                }
             case ("nodes", "stat"):
                 let ids = (try? JSONDecoder().decode([String: [String]].self, from: body(of: request)))?["ids"] ?? []
                 guard ids.count <= 100 else { return problem(400, "validation") }
