@@ -209,6 +209,15 @@ have their own words, and they do not speak of Private and Household.
   because a rule needs a start. One from a phone that names a time keeps it. A phone that
   completes it moves it on by one week, as **Complete** does. A phone that moves the date
   changes the date. An unassigned one goes to the person who completes it.
+- Some programs keep a weekly task open and write that one week is done, in a second `VTODO`
+  with its `RECURRENCE-ID`. If that is the week of the date, it counts as completing the task.
+  Done and left out weeks (`EXDATE`) after the date stay in the text, and the next date skips
+  them, also with **Complete** on the web. Those that are over are taken out when the date
+  moves. On another weekday none of them fits any more, so all go. A single week that is open
+  and says the same as the task says nothing. Any other makes the task one that only the phone
+  goes on with, as below. It then has no person, because only a weekly task has one.
+- A weekly task that an older server kept as one to tick off, because of such a tick, becomes
+  weekly again with the next write from the program. It then belongs to who writes it.
 - When a task gets to people who did not see it, the question adds "What you added on your
   phone, such as notes, goes with it." if its text says more than the web shows. The question
   of an assistant says so too, and comes every time, because a phone would ring for others.

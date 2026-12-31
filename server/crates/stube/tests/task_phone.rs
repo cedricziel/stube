@@ -16,6 +16,8 @@ mod phone;
 
 #[path = "task_phone/deleted.rs"]
 mod deleted;
+#[path = "task_phone/weeks.rs"]
+mod weeks;
 #[path = "task_phone/writing.rs"]
 mod writing;
 

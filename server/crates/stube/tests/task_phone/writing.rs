@@ -23,7 +23,7 @@ const KEPT: [&str; 4] = [
     "TRIGGER:-PT15M\r\n",
 ];
 
-fn put(phone: &Phone, path: &str, tag: Option<&str>, body: &str) -> Reply {
+pub(super) fn put(phone: &Phone, path: &str, tag: Option<&str>, body: &str) -> Reply {
     match tag {
         Some(tag) => phone.send("PUT", path, &[TEXT, ("If-Match", tag)], body),
         None => phone.send("PUT", path, &NEW, body),
@@ -49,7 +49,7 @@ fn check(f: &Fixture, who: &Person, task: &Value, checked: bool) -> Reply {
     who.rest(f, "PUT", &path, ticked)
 }
 
-fn complete(f: &Fixture, who: &Person, task: &Value) -> Reply {
+pub(super) fn complete(f: &Fixture, who: &Person, task: &Value) -> Reply {
     let path = format!("/chores/{}/complete", text(&task["id"]));
     let seen = json!({"due_on": task["due_on"], "take_over": false});
     who.rest(f, "POST", &path, seen)

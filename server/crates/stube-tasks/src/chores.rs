@@ -172,10 +172,13 @@ impl Store {
         } else {
             stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
         };
-        let next = current
-            .checked_add(stube_sdk::time::Duration::days(7))
-            .filter(|d| d.year() <= 9999)
-            .ok_or_else(|| invalid("/due_on"))?;
+        let next = match self.next_week(id).await? {
+            Some(day) => date(&day.to_string())?,
+            None => current
+                .checked_add(stube_sdk::time::Duration::days(7))
+                .filter(|d| d.year() <= 9999)
+                .ok_or_else(|| invalid("/due_on"))?,
+        };
         let phone = self.follow(id, &on(next)?).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET due_on=$2,assignee=$3,revision=core.next_version(revision),
