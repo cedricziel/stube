@@ -133,8 +133,7 @@ struct Shelf: View {
                                 tile(entry)
                                     .task(id: returnTo == entry.id) {
                                         guard returnTo == entry.id else { return }
-                                        focused = entry.id
-                                        returnTo = nil
+                                        if focused == entry.id { returnTo = nil } else { focused = entry.id }
                                     }
                             }
                         }.padding()
@@ -142,6 +141,16 @@ struct Shelf: View {
                     }
                     .task(id: returnTo) {
                         if let id = returnTo { reader.scrollTo(id, anchor: .center) }
+                    }
+                    .onChange(of: focused) { _, id in
+                        // tvOS first focuses the tile that opened the viewer, so move on from there.
+                        guard let id, let target = returnTo else { return }
+                        if id == target {
+                            returnTo = nil
+                        } else {
+                            reader.scrollTo(target, anchor: .center)
+                            focused = target
+                        }
                     }
                 }
             }

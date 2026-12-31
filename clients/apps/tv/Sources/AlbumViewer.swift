@@ -26,6 +26,7 @@ struct AlbumViewer: View {
                 ContentUnavailableView("No photos", systemImage: "photo")
             }
         }
+        .toolbar(.hidden, for: .tabBar)
         .focusable()
         .focusEffectDisabled()
         .accessibilityElement(children: .combine)

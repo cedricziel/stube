@@ -6,7 +6,7 @@ and passes every applicable required CI check. A group that changes the API runs
 `make api-client`. In each task the named tests come first and fail.
 
 Groups 1 to 3 can be merged one by one. Groups 4 to 8 are one stack and are merged together.
-The first release is groups 1 to 10, and the form to subscribe comes last in it. Contract 1.58
+The first release is groups 1 to 10, and the form to subscribe comes last in it. Contract 1.59
 and migration 0011 of Calendar are reserved for this change. New Rust tests about subscriptions
 are in `server/crates/stube/tests/calendar_subscriptions.rs`, unless another place is named.
 
@@ -15,9 +15,9 @@ are in `server/crates/stube/tests/calendar_subscriptions.rs`, unless another pla
 About 300 lines. Unblocks group 2. Nobody sees a difference yet. No mail, push or
 notification is part of it.
 
-- [ ] 1.1 Start with `http_outbound_without_capability_is_capability_error` and `outbound_types_show_no_url` in `stube-sdk`, which formats a request, an answer and every error with `{:?}` and `{}`. Add `OutboundRequest::get`, `OutboundResponse`, `EgressError`, the trait `HttpOutbound` with `check` and `send`, and `ctx.http_outbound()`.
-- [ ] 1.2 Start with `host_list_that_nobody_enforces_stops_the_start` in the registry tests. Refuse `Hosts::Allow` until patterns are built.
-- [ ] 1.3 Start with the parse test of `http-outbound.wit`. Add the interface, raise the contract from 1.57 to 1.58, run `make semver`, and update the `stube-module` and `stube-core-extension` skills.
+- [x] 1.1 Start with `http_outbound_without_capability_is_capability_error` and `outbound_types_show_no_url` in `stube-sdk`, which formats a request, an answer and every error with `{:?}` and `{}`. Add `OutboundRequest::get`, `OutboundResponse`, `EgressError`, the trait `HttpOutbound` with `check` and `send`, and `ctx.http_outbound()`.
+- [x] 1.2 Start with `host_list_that_nobody_enforces_stops_the_start` in the registry tests. Refuse `Hosts::Allow` until patterns are built.
+- [x] 1.3 Start with the parse test of `http-outbound.wit`. Add the interface, raise the contract from 1.58 to 1.59, run `make semver`, and update the `stube-module` and `stube-core-extension` skills.
 
 ## 2. The guarded client
 
@@ -76,7 +76,7 @@ About 480 lines. A family keeps its events when the school's server does not ans
 - [ ] 6.1 Start with `failure_keeps_events_and_last_success`, a table of 404, 500, no answer, a refused address, a wrong certificate, a web page and half a file, `works_again_after_a_failure`, `only_the_owner_learns_the_reason` and `key_that_is_gone_asks_for_the_address`. Add the states over REST and MCP.
 - [ ] 6.2 Start with `sudden_emptiness_keeps_events`, `new_empty_calendar_is_current`, `failure_after_private_events_changes_nothing` and `damaged_event_keeps_its_last_version`. Add the rules of design decision 5.
 - [ ] 6.3 Start with `event_without_uid_fails_the_whole_refresh`, where one stored event is moved, one is missing, one is new and one has no `UID`, and events, last success and counts stay, `every_unusable_uid_fails`, a table of an empty one, two different ones, damage before it and a private event without one, `damaged_event_with_a_uid_is_only_skipped`, `absent_uid_is_removed_from_a_good_feed`, `first_read_without_uid_stores_nothing`, `repaired_feed_is_followed_again` and `no_uid_reason_shows_no_title`. Add the reason `no_uid`.
-- [ ] 6.4 Start with `owner_sees_the_server_that_answered`, over REST and MCP, after a good answer and a 404, `answer_from_the_first_server_clears_it`, `no_answer_keeps_the_last_server` and `nobody_else_sees_the_server_that_answered`. Add `answered_by`.
+- [ ] 6.4 Start with `owner_sees_the_server_that_answered`, over REST and MCP, after a good answer and a 404, `answer_from_the_first_server_clears_it`, `no_answer_keeps_the_last_server`, `incomplete_answer_keeps_the_last_server` for an aborted, oversized and timed-out transfer and `nobody_else_sees_the_server_that_answered`. Add `answered_by`.
 - [ ] 6.5 Start with `feed_above_a_limit_changes_nothing` for size and 5,001 events, `endless_repetition_hides_no_other_event` and `slow_feed_delays_no_other_job`.
 - [ ] 6.6 Start with `refresh_parity`, `retried_refresh_reads_once`, `refresh_within_a_minute_reads_nothing`, `only_the_owner_refreshes` with 403 for a viewer and 404 for a stranger and another household, and `refresh_of_a_normal_calendar_is_refused`. Add `POST /calendars/{id}/refresh` and `calendar_refresh_calendar`.
 - [ ] 6.7 Start with `feed_secret_is_nowhere`, which looks for the path and the query in every table, all log lines at the finest level, answers, questions and errors, after a subscription, a read, a redirect to another server, a failure and a share. The name of that server is in no log line either.

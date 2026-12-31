@@ -21,6 +21,7 @@ pub mod events;
 pub mod exports;
 pub mod household_modules;
 pub mod http;
+pub mod http_outbound;
 pub mod icons;
 pub mod idempotency;
 pub mod ids;
@@ -108,6 +109,7 @@ pub use exports::{
     Importer,
 };
 pub use http::HouseholdPrincipal;
+pub use http_outbound::{EgressError, HttpOutbound, OutboundRequest, OutboundResponse, Reason};
 pub use idempotency::{
     IdemBegin, IdemKey, IdemTicket, Idempotency, IdempotencyCompletion, StoredResponse,
 };

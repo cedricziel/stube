@@ -167,7 +167,7 @@ async fn documents(
         let stored: Vec<(Uuid, Vec<f32>)> = sqlx::query_as(
             "SELECT e.asset_id, e.embedding FROM m_photos.ml_asset_embeddings e \
                JOIN m_photos.ml_household_state h \
-                 ON h.household_id = e.household_id AND h.semantic_on \
+                 ON h.household_id = e.household_id AND h.is_on \
               WHERE e.household_id = core.current_household() AND e.asset_id = ANY($1) \
                 AND e.model_key = $2",
         )
@@ -822,9 +822,9 @@ pub(crate) mod tests {
 
         for (on, expected) in [(true, vec![vector]), (false, vec![])] {
             sqlx::query(
-                "INSERT INTO m_photos.ml_household_state (household_id, semantic_on) \
+                "INSERT INTO m_photos.ml_household_state (household_id, is_on) \
                  VALUES (core.current_household(), $1) \
-                 ON CONFLICT (household_id) DO UPDATE SET semantic_on = excluded.semantic_on",
+                 ON CONFLICT (household_id) DO UPDATE SET is_on = excluded.is_on",
             )
             .bind(on)
             .execute(tx.conn())
