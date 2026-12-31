@@ -85,7 +85,8 @@ screen in German.
 - [x] 5.2e Start with `the_tasks_are_in_german`. Translate the tasks in Hub.
 - [x] 5.2f Start with `connecting_a_phone_is_in_german`, `the_setup_is_in_german` and `the_sign_ins_are_in_german`. Translate connecting a phone, setting up this device and the list of sign-ins in Hub, with the words of the web settings.
 - [x] 5.2g Start with `sending_as_a_guest_is_in_german`, `the_checked_copy_is_in_german` and `the_review_is_in_german`. Translate the guest page, the checked copy of a folder and files shared into Hub.
-- [ ] 5.3 Hub on the Mac: folder sync, menus and windows of its own.
+- [x] 5.3a Keep every text of the offline folder in Hub on the Mac, of sending an edit from it and of stopping it from another device, in one catalogue. The existing tests show that no word changed.
+- [ ] 5.3b Start with `the_offline_folder_is_in_german`, `sending_an_edit_is_in_german` and `stopping_from_another_device_is_in_german`. Translate them, and what the save windows of the Mac say for Hub.
 
 ## 6. Files in German
 
