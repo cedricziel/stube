@@ -142,7 +142,7 @@ function words(polite: boolean): ImportTexts {
         imported: "Importiert",
         known: "Schon in Stube",
         detailed: "Angaben ergänzt",
-        copy: "Gleich wie ein anderes Objekt",
+        copy: "Identisch mit einem anderen Objekt",
         files: "In Dateien aufbewahrt",
         waiting: "Noch nicht importiert",
         failed: "Nicht importiert",
