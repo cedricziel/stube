@@ -92,15 +92,9 @@ async fn an_answer_given_again_shows_a_photo_the_caller_still_sees() {
         request = request.header(header::IF_MATCH, "\"1\"");
         let mut request = request.body(Body::from(r#"{"name":"Anna"}"#)).unwrap();
         // As the gateway hands on what it kept.
-        request.extensions_mut().extend(
-            stored
-                .map(|stored| {
-                    let mut extensions = http::Extensions::new();
-                    extensions.insert(stored);
-                    extensions
-                })
-                .unwrap_or_default(),
-        );
+        if let Some(stored) = stored {
+            request.extensions_mut().insert(stored);
+        }
         request
     };
     let send = async |request| {
