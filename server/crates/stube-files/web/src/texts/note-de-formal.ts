@@ -1,5 +1,6 @@
 import { note as du } from "./note-de.ts";
 import type { NoteTexts } from "./note-en.ts";
+import { upload } from "./upload-de-formal.ts";
 
 const PART = "weil Sie nicht das ganze Notizbuch öffnen können.";
 const HERE = "Ihr Text ist noch hier.";
@@ -7,6 +8,7 @@ const HERE = "Ihr Text ist noch hier.";
 /** The page of a note in German with "Sie": only the texts that differ. */
 export const note: NoteTexts = {
   ...du,
+  upload,
   noEditor:
     "Der Editor konnte nicht geladen werden. Laden Sie die Seite neu, um zu schreiben.",
   page: {

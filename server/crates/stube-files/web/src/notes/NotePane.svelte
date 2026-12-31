@@ -355,7 +355,7 @@
     if (!adding || !pictures.length) return;
     const note = asNote();
     adding.add(
-      pictures.map((file) => pictureNamed(file, note.title, dayOf(new Date()))),
+      pictures.map((file) => pictureNamed(file, note.title, dayOf(new Date()), t.write.coming.unnamed)),
       at,
       own,
       note,

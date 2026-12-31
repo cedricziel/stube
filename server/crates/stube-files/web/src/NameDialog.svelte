@@ -1,7 +1,8 @@
 <script lang="ts">
+  import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, TextField } from "@stube/ui";
   import { untrack } from "svelte";
-  import { toProblem } from "./api.ts";
+  import { dialogTexts } from "./texts/dialogs.ts";
 
   let {
     open = $bindable(false),
@@ -29,6 +30,7 @@
     onclose?: (() => void) | undefined;
   } = $props();
 
+  const t = dialogTexts();
   const id = $props.id();
   let name = $state("");
   let error = $state<string | undefined>();
@@ -50,7 +52,7 @@
     event.preventDefault();
     const trimmed = name.trim();
     if (trimmed === "") {
-      error = "Enter a name.";
+      error = t.enterName;
       return;
     }
     const mine = opening;
@@ -62,8 +64,10 @@
     } catch (failure) {
       // Closed meanwhile: the outcome no longer has a field to show on.
       if (mine !== opening) return;
-      const problem = toProblem(failure);
-      error = problem.detail ?? problem.title;
+      error =
+        failure instanceof ProblemError
+          ? t.refused(failure.detail ?? failure.title)
+          : t.noAnswer;
     } finally {
       if (mine === opening) busy = false;
     }
@@ -73,7 +77,7 @@
 <Dialog bind:open {title} {onclose}>
   <form id="{id}-form" onsubmit={submit}>
     <TextField
-      label="Name"
+      label={t.name}
       bind:value={name}
       {error}
       {description}
@@ -94,7 +98,7 @@
         open = false;
       }}
     >
-      Cancel
+      {t.cancel}
     </Button>
     <Button variant="primary" type="submit" form="{id}-form" loading={busy}>
       {action}

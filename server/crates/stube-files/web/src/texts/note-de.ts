@@ -1,4 +1,6 @@
 import type { NoteTexts } from "./note-en.ts";
+import { upload } from "./upload-de.ts";
+import { write } from "./write-de.ts";
 
 /** Also after "in". */
 const notes = (count: number): string =>
@@ -9,6 +11,8 @@ const HERE = "Dein Text ist noch hier.";
 
 /** The page of a note in German with "du"; `note-de-formal.ts` has what differs with "Sie". */
 export const note: NoteTexts = {
+  write,
+  upload,
   new: "Neue Notiz",
   note: "Notiz",
   back: "Zurück zu den Notizen",

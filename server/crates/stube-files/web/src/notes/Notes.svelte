@@ -45,11 +45,13 @@
 
   const ROUTES = ["/book/{book}/note/{note}", "/book/{book}"];
   const LOOK_MS = 30_000;
-  const desk = new Desk(untrack(() => ctx.api), noteTexts());
+  const t = noteTexts();
+  const desk = new Desk(untrack(() => ctx.api), t);
   // The queue goes on once the window closes, as for Files.
   untrack(() => {
     uploads.attach({
       api: ctx.api,
+      texts: t.upload,
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },

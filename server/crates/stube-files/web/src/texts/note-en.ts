@@ -1,3 +1,6 @@
+import { upload } from "./upload-en.ts";
+import { write } from "./write-en.ts";
+
 const notes = (count: number): string =>
   count === 1 ? "1 note" : `${String(count)} notes`;
 
@@ -5,6 +8,8 @@ const PART = "because you cannot open the whole notebook.";
 
 /** The page of one note, saving it and ticking its checkboxes, in English. */
 export const note = {
+  write,
+  upload,
   new: "New note",
   note: "Note",
   back: "Back to the notes",

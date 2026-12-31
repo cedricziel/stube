@@ -71,9 +71,12 @@ const TRANSLATED_FILES = [
 /** The same for Files and Notes, whose windows are translated one after the other. */
 const TRANSLATED_IN_FILES = [
   "asking.svelte.ts",
+  "FolderPicker.svelte",
   "LeaveQuestion.svelte",
+  "NameDialog.svelte",
   "note-save.ts",
   "note-tick.ts",
+  "notes/adding.svelte.ts",
   "notes/LinkedFrom.svelte",
   "notes/NotePane.svelte",
   "notes/Rename.svelte",
@@ -81,6 +84,12 @@ const TRANSLATED_IN_FILES = [
   "NoteView.svelte",
   "SavedText.svelte",
   "SaveHistory.svelte",
+  "upload.ts",
+  "write/coming.ts",
+  "write/ComingLine.svelte",
+  "write/live.ts",
+  "write/menu.ts",
+  "write/Writer.svelte",
 ].map((file) => `server/crates/stube-files/web/src/${file}`);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
