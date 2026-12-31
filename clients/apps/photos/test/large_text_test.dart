@@ -10,6 +10,8 @@ import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
 import 'package:photos/backup_pill.dart';
 import 'package:photos/photos_backup_onboarding.dart';
+import 'package:photos/photos_backup_status.dart';
+import 'package:photos/photos_backup_status_screen.dart';
 import 'package:photos/photos_library_navigation.dart';
 import 'package:photos/texts/photos_texts.dart';
 import 'package:stube_core/stube_core.dart';
@@ -105,6 +107,46 @@ void main() {
         TargetPlatform.iOS,
       }),
     );
+  }
+
+  for (final language in StubeLanguage.values) {
+    testWidgets('the_running_card_is_whole, ${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (_, child) =>
+              StubeLanguageScope(language: language, child: child!),
+          home: StubeTranslated(
+            child: PhotosBackupStatusScreen(
+              status: ValueNotifier(
+                PhotosBackupStatus(
+                  phase: PhotosBackupPhase.backingUp,
+                  progress: PhotosBackupProgress(
+                    doneItems: 286,
+                    totalItems: 1327,
+                    currentName: 'IMG_2041.HEIC',
+                    currentBytesSent: 2000000,
+                    currentBytesTotal: 3400000,
+                    doneBytes: 1200000000,
+                    totalBytes: 5400000000,
+                    startedAt: DateTime(2026, 12, 19, 17, 45),
+                  ),
+                ),
+              ),
+              onRetryFailed: () {},
+              destination: PhotosTexts.inLanguage(language)
+                  .backupWords
+                  .page
+                  .onMobileData,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expectReadable(tester);
+    });
   }
 
   for (final language in StubeLanguage.values) {

@@ -794,10 +794,13 @@ Widget _backup({required bool paused}) => MaterialApp(
       PhotosBackupStatus(
         phase: paused ? PhotosBackupPhase.waiting : PhotosBackupPhase.backingUp,
         hold: paused ? PhotosBackupHold.waitingForWifi : null,
-        progress: const PhotosBackupProgress(
-          doneItems: 23,
-          totalItems: 41,
+        progress: PhotosBackupProgress(
+          doneItems: 286,
+          totalItems: 1327,
           currentName: 'IMG_2041.HEIC',
+          currentBytesSent: 2000000,
+          currentBytesTotal: 3400000,
+          startedAt: DateTime(2026, 6, 12, 17, 45),
         ),
         waitingCount: paused ? 18 : 0,
         waiting: [
@@ -814,7 +817,7 @@ Widget _backup({required bool paused}) => MaterialApp(
     ),
     onRetryFailed: () {},
     now: () => DateTime(2026, 6, 12, 9),
-    destination: paused ? null : 'to home.example.org · on Wi-Fi, charging',
+    destination: paused ? null : 'On Wi-Fi',
   ),
 );
 

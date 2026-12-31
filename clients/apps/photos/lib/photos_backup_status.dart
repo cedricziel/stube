@@ -519,6 +519,8 @@ final class PhotosBackupProgress {
     this.doneBytes = 0,
     this.totalBytes,
     this.currentName,
+    this.currentId,
+    this.startedAt,
     this.currentBytesSent,
     this.currentBytesTotal,
     this.endedItems = 0,
@@ -553,6 +555,12 @@ final class PhotosBackupProgress {
 
   /// The file the run is sending now.
   final String? currentName;
+
+  /// The library id of the current item, to ask the phone for its name.
+  final String? currentId;
+
+  /// When the run started.
+  final DateTime? startedAt;
 
   /// Bytes of the current item that are at the server.
   final int? currentBytesSent;

@@ -335,6 +335,25 @@ After a sign-in in Photos, the app SHALL offer backup setup before the library, 
 - **WHEN** a person signs in to an account whose backup is set up on this phone, or whose setup there cannot be told
 - **THEN** the step is not offered
 
+### Requirement: A run in progress is read at a glance
+
+While a run made in the open app sends, the Backup screen SHALL show a ring with the share of the run's items that are saved, "Backing up", how many of the run are saved, the network and the time the run started, and below a line the item being sent with its size and its own bar. It SHALL leave out whatever it does not know and SHALL NOT estimate when the run ends. A scheduled background run has no such card.
+
+#### Scenario: A run is sending
+
+- **WHEN** a person looks at the Backup screen while a run sends
+- **THEN** it shows the ring, "286 of 1327 in this backup", "On Wi-Fi · started 17:45", the file's name and size with its bar, the run's bytes and how many are left
+
+#### Scenario: The library is still being read
+
+- **WHEN** the run does not know its total yet
+- **THEN** the ring turns without a figure and no count of the whole is shown
+
+#### Scenario: Large text
+
+- **WHEN** the text is enlarged
+- **THEN** the ring stands above its words and no word is cut
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

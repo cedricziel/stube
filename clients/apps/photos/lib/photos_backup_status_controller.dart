@@ -386,6 +386,10 @@ class PhotosBackupStatusController {
           ? run.itemsFailed + run.itemsSkipped
           : run.itemsOver - done,
       failedItems: run.itemsFailed,
+      startedAt: run.startedAt,
+      currentId: run.current?.localId,
+      currentBytesSent: run.current?.sent,
+      currentBytesTotal: run.current?.bytes,
     );
     final held = run.holding;
     if (held != null) {

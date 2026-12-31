@@ -318,26 +318,12 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (mounted) setState(() => _conditions = read);
   }
 
-  /// "to Home · on Wi-Fi, charging"; only what is known.
-  String? get _destination {
-    final backup = widget.backup;
-    if (backup == null) return null;
-    final conditions = _conditions;
-    final says = _words.page;
-    final over = [
-      switch (conditions?.network.link) {
-        NetworkLink.wifi => says.onWifi,
-        NetworkLink.cellular => says.onMobileData,
-        _ => null,
-      },
-      if (conditions?.charging ?? false) says.charging,
-    ].nonNulls.join(', ');
-    final words = [
-      if (backup.serverName.isNotEmpty) says.to(backup.serverName),
-      if (over.isNotEmpty) over,
-    ].join(' · ');
-    return words.isEmpty ? null : words;
-  }
+  /// "On Wi-Fi" or "On mobile data"; null while that is not known.
+  String? get _destination => switch (_conditions?.network.link) {
+    NetworkLink.wifi => _words.page.onWifi,
+    NetworkLink.cellular => _words.page.onMobileData,
+    _ => null,
+  };
 
   void _startWaitChanged() {
     if (!mounted) return;

@@ -189,6 +189,16 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String waiting(int n) => '$n warten';
 
   @override
+  String get backingUpNow => 'Sicherung läuft';
+
+  @override
+  String inThisBackup(int done, int total) =>
+      '$done von $total in dieser Sicherung';
+
+  @override
+  String startedAt(String time) => 'seit $time';
+
+  @override
   String get skippedWhenContinued =>
       'Fotos, die schon bei Stube sind, werden beim Weitermachen übersprungen.';
 

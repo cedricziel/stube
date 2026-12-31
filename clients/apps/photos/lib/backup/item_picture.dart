@@ -14,6 +14,16 @@ class BackupItemPictures {
   /// A row's picture of [localId], or null when there is none to show.
   Future<Uint8List?> thumbnail(String localId) => deviceAlbumCover(localId);
 
+  /// The file name of [localId] as the library records it, or null. Nothing is fetched.
+  Future<String?> name(String localId) async {
+    try {
+      final name = await (await deviceAsset(localId))?.titleAsync;
+      return name == null || name.isEmpty ? null : name;
+    } on Object {
+      return null;
+    }
+  }
+
   /// What the phone says of [localId] without fetching it, or null when it is gone.
   Future<BackupItemDetails?> details(String localId) async {
     try {
