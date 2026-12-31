@@ -12,7 +12,7 @@ use stube_sdk::records::{Records, Role, collection_type, record_type};
 use stube_sdk::{HouseholdId, Id, Jti, Principal, PrincipalKind, Scopes};
 use stube_wasm::{CallError, Caller, Host, Limits, Loaded, Output, Rights};
 
-const COMPONENT: &[u8] = include_bytes!("components/contract-1.62.wasm");
+const COMPONENT: &[u8] = include_bytes!("components/contract-1.63.wasm");
 
 /// Two households: Ada and Bo live in the first, Cy in the second.
 struct Home {
