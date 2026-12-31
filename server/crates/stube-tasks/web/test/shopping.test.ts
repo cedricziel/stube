@@ -9,6 +9,7 @@ import {
 } from "@testing-library/svelte";
 import { afterEach, test, expect, vi } from "vitest";
 import Root from "../src/Root.svelte";
+import { press } from "./more.ts";
 
 afterEach(cleanup);
 const milk = { id: "one", label: "Milk", checked: false, revision: 0 };
@@ -111,7 +112,7 @@ test("denial_discards_late_response", async () => {
     .mockResolvedValueOnce(new Response(null, { status: 403 }));
   const view = phone(fetch);
   await view.findByText("Milk");
-  await fireEvent.click(view.getByText("Refresh"));
+  await press(view, "Refresh");
   await waitFor(() => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
@@ -152,7 +153,7 @@ test("two_members_confirm_purchase", async () => {
   );
   await sam.findByText("Completed (1)");
   expect(alex.queryByText("Completed (1)")).toBeNull();
-  await fireEvent.click(alex.getByText("Refresh"));
+  await press(alex, "Refresh");
   await alex.findByRole("button", { name: "Undo Milk" });
 });
 
@@ -172,7 +173,7 @@ test("in-flight add retains its key through a failed refresh", async () => {
   });
   await fireEvent.click(view.getByText("Add"));
   await fireEvent.click(await view.findByText("Retry"));
-  await fireEvent.click(view.getByText("Refresh"));
+  await press(view, "Refresh");
   await view.findByText(/out of date/);
   await fireEvent.click(view.getByText("Retry"));
   await view.findByText("Milk");

@@ -31,7 +31,7 @@ fn modules() -> Vec<Box<dyn Module>> {
         #[cfg(feature = "tasks")]
         Box::new(stube_tasks::Tasks::default()),
         #[cfg(feature = "workflows")]
-        Box::new(stube_workflows::Workflows),
+        Box::new(stube_workflows::Workflows::default()),
     ]
 }
 

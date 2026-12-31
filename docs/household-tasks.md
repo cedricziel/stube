@@ -16,7 +16,7 @@ The line under the name of a list says who sees it. Shopping and Chores keep the
 1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You can [share a list of your own](#share-a-list-with-chosen-people) later. A list for everyone stays that way, but you can move its tasks to another list.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
 3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in a list that only you see is always yours, so it asks for no member.
-4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
+4. Switch lists in the sidebar or use the list picker at the top of a narrow window. To change the current list’s name, choose **More actions** (**⋯**) beside it, then **Edit list**.
 
 ![The list Summer trip with two one-time tasks, a weekly task for Grace and a completed one](images/tasks/list.png)
 
@@ -50,9 +50,9 @@ Only you can share, rename or delete the list. Someone you shared it with by nam
 
 Select **Complete**. A one-time task moves to **Completed**. Choose **Undo** to put it back.
 
-A weekly task stays on the list. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
+A weekly task stays on the list. Its line says **Overdue**, **Today** or **Tomorrow** in place of the date when that applies. Its due date advances one week from the displayed date, even if you were late. The same person stays responsible. If the task says **Unassigned**, **Complete and take over** records this occurrence and assigns the next one to you.
 
-Changes appear when you return to the window or select **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and select **Refresh** before relying on the list.
+Changes appear when you return to the window, or choose **More actions**, then **Refresh**. If a reply is lost, use **Retry** in the same tab. If someone else changed what you are editing, the form keeps what you typed and shows the current value: select **Save** again, or **Cancel**. After any other conflict, check the refreshed list before acting again. If refresh fails, reconnect and choose **Refresh** before relying on the list.
 
 ## Correct or remove a task
 
@@ -65,9 +65,9 @@ These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-ta
 
 - To remove a task, open it the same way and select **Delete**. **Undo delete** puts it back where it was.
 - To remove every completed one-time task in a list, select **Clear completed**. **Undo clear** puts them back.
-- To remove a list, select **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks, and the page asks first. For 30 days, **Deleted lists** brings it back with all its tasks. Shopping, Chores and **Private** stay.
+- To remove a list, choose **More actions**, then **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks, and the page asks first. For 30 days, **Deleted lists** brings it back with all its tasks. Shopping, Chores and **Private** stay.
 
-Undo is offered until your next change. After that, open the list and select **Recently deleted** below its tasks. It shows what was deleted from this list in the last 30 days, also on a phone, and until when it can come back. Select **Restore** beside a task to put it back with its notes and reminders. Tasks that were cleared together are one row and come back together. Everyone who can use the list sees this, and what you delete from a list that only you see stays with you. An assistant can do the same.
+Undo is offered until your next change. After that, open the list, choose **More actions** and then **Recently deleted**. It shows what was deleted from this list in the last 30 days, also on a phone, and until when it can come back. Select **Restore** beside a task to put it back with its notes and reminders. Tasks that were cleared together are one row and come back together. Everyone who can use the list sees this, and what you delete from a list that only you see stays with you. An assistant can do the same.
 
 ![Recently deleted in Summer trip: one task and four completed tasks, each with its last day and Restore](images/tasks/recently-deleted.png)
 
@@ -87,7 +87,7 @@ Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in the app
 
 No one has tried this on a real device yet. The words on your device can differ.
 
-1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Select **Connect a phone** below the tasks, then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
+1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Choose **Connect a phone** (on the web under **More actions**, in Hub below the tasks), then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
 2. Check the device name and the apps. Every app that is on in your household is selected. On Apple devices, each one gets its own account. On Android, Calendar and Contacts share one account, and Tasks has another.
 3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
 
@@ -100,7 +100,7 @@ If Stube already set up the device without Tasks:
 
 To connect by hand:
 
-1. Select **Connect a phone**. The page shows the server address, which ends in `/dav/tasks/`, and your username.
+1. Choose **Connect a phone**. The page shows the server address, which ends in `/dav/tasks/`, and your username.
 2. Choose **Create app password** and name the phone. The password opens Tasks only and is shown once.
 3. Add the account on the device.
    - **iPhone:** open **Settings → Apps → Reminders → Reminders Accounts → Add Account → Other → Add CalDAV Account**. Turn on **Reminders** for it.
@@ -174,9 +174,21 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 ## Read a shared list on Apple Watch
 
-Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch and turn the Digital Crown to scroll. Choose a shared list such as **Chores** to see weekly tasks and their next due dates. Private lists stay off the Watch.
+Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch. On **Lists**, tap **Shopping** or **Chores** and turn the Digital Crown to scroll. **Weekly** shows recurring tasks with the earliest due dates first. Use the back button to switch lists. Private lists stay off the Watch.
 
-Tap **Refresh** to see changes from someone else. Use Hub on your phone or the web to check off an item or complete a chore. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
+If Hub is missing on the Watch, open the Watch app on the paired iPhone and install Hub under **My Watch → Available Apps**. Open Hub on the iPhone again after signing in or switching households.
+
+Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time. Tap a chore to open its shared list. Go back to Today to see what’s still due.
+
+If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
+
+Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
+
+Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
+
+On **Lists**, open **My due tasks** to see your weekly chores across shared lists, oldest first. Hub uses the date on your iPhone. Tap the circle beside a chore here or in its shared list to complete the displayed date. Hub shows the next due date. If you're more than a week behind, the chore can still be due.
+
+If the date changed elsewhere, review the refreshed date before tapping again. If completion is unconfirmed, reconnect and refresh. Use the retry arrow only for the same date. A new date is a separate occurrence.
 
 <!-- contributors -->
 

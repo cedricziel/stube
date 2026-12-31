@@ -33,6 +33,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/fake_native_uploads.dart';
 import 'support/app_fixture.dart';
+import 'support/backup_world.dart';
 import 'support/fake_stuck_notice.dart';
 import 'support/identity_fixture.dart';
 
@@ -300,6 +301,42 @@ void main() {
     );
     final shown = until ?? find.byType(PhotosLibraryNavigation);
     await settle(tester, done: () => shown.evaluate().isNotEmpty);
+  }
+
+  Directory durableOf(AccountSession s) =>
+      AccountDirectories(phone.accounts)
+          .durableFor(s.record.server, s.record.accountId);
+
+  void chooseAutomatic(AccountSession s) {
+    final scope = backupScopeFor(s.record.server, s.record.accountId);
+    final durable = durableOf(s)..createSync(recursive: true);
+    File('${durable.path}/backup-setup.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'state': 'complete',
+        'server': scope.server,
+        'account': scope.account,
+        'deviceId': 'dev-1',
+        'deviceName': 'Phone',
+        'household': 'h1',
+        'policy': {
+          'cellular': 'never',
+          'pauseOnBatterySaver': true,
+          'onlyWhileCharging': true,
+          'includeVideos': true,
+        },
+        'since': null,
+        'confirmedAt': _t0.millisecondsSinceEpoch,
+      }),
+    );
+    File('${durable.path}/$automaticBackupFileName').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'server': scope.server,
+        'account': scope.account,
+        'automatic': true,
+      }),
+    );
   }
 
   Future<void> real_(WidgetTester tester, Duration d) =>
@@ -1411,7 +1448,26 @@ void main() {
     ) async {
       await arrange(tester);
       await tester.runAsync(() => enrol(alex, failed: 2));
-      await start(tester, silentNetwork(), production: true);
+      chooseAutomatic(alex);
+      // The phone's library, which the question looks through, holds the two that wait.
+      await start(
+        tester,
+        silentNetwork(),
+        production: true,
+        backupBuilder: (s, isCurrent) => PhotosBackup(
+          session: s,
+          directories: AccountDirectories(phone.accounts),
+          httpClient: silentNetwork(),
+          isCurrent: isCurrent,
+          onAuthenticationFailure: (_) async {},
+          device: PhotosBackupDevice(
+            source: WorldLibrary([
+              backupWorldPhoto('IMG_0'),
+              backupWorldPhoto('IMG_1'),
+            ]),
+          ),
+        ),
+      );
 
       await tester.tap(find.byTooltip('Account'));
       await tester.pumpAndSettle();
@@ -1769,42 +1825,6 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    Directory durableOf(AccountSession s) =>
-        AccountDirectories(phone.accounts)
-            .durableFor(s.record.server, s.record.accountId);
-
-    void chooseAutomatic(AccountSession s) {
-      final scope = backupScopeFor(s.record.server, s.record.accountId);
-      final durable = durableOf(s)..createSync(recursive: true);
-      File('${durable.path}/backup-setup.json').writeAsStringSync(
-        jsonEncode({
-          'version': 1,
-          'state': 'complete',
-          'server': scope.server,
-          'account': scope.account,
-          'deviceId': 'dev-1',
-          'deviceName': 'Phone',
-          'household': 'h1',
-          'policy': {
-            'cellular': 'never',
-            'pauseOnBatterySaver': true,
-            'onlyWhileCharging': true,
-            'includeVideos': true,
-          },
-          'since': null,
-          'confirmedAt': _t0.millisecondsSinceEpoch,
-        }),
-      );
-      File('${durable.path}/$automaticBackupFileName').writeAsStringSync(
-        jsonEncode({
-          'version': 1,
-          'server': scope.server,
-          'account': scope.account,
-          'automatic': true,
-        }),
-      );
-    }
-
     testWidgets('a_saved_choice_is_asked_for_when_the_account_shows', (
       tester,
     ) async {
@@ -1973,6 +1993,48 @@ void main() {
           .session;
       expect(identical(after, before), isFalse, reason: 'a new session');
       expect(asked, isNot(contains('cancel')));
+    });
+
+    testWidgets('a_refused_schedule_is_asked_again_on_the_return', (
+      tester,
+    ) async {
+      var refuses = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            if (refuses) throw PlatformException(code: 'schedule_refused');
+            return null;
+          });
+      await arrange(tester);
+      chooseAutomatic(alex);
+      await start(tester, silentNetwork(), backgroundTasks: BackgroundTasks());
+      for (var i = 0; i < 80 && asked.isEmpty; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      Future<void> comeBack() async {
+        for (final state in const [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await real_(tester, const Duration(milliseconds: 200));
+      }
+
+      refuses = false;
+      await comeBack();
+      for (var i = 0; i < 80 && asked.length < 2; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      expect(asked, ['schedule', 'schedule']);
+
+      // One the system took is not asked for again at every return.
+      await comeBack();
+      expect(asked, ['schedule', 'schedule']);
     });
 
     testWidgets('an_android_phone_is_asked_without_being_told_how', (

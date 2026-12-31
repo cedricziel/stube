@@ -6,6 +6,9 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' show StubeClient;
 
+import 'watch_chores.dart';
+import 'watch_today.dart';
+
 /// The paired iOS bridge is absent on older Hub installations.
 const watchChannel = OptionalMethodChannel('dev.stube.general/watch');
 
@@ -14,10 +17,21 @@ void watchSignedOut() {
   watchChannel.setMethodCallHandler((_) async => {'status': 'signedOut'});
 }
 
-/// Reads only shared shopping data for one lifetime of a Hub household.
+/// Handles shared shopping requests for one lifetime of a Hub household.
 final class WatchShopping {
   /// [api] must stop supplying credentials when the household stops being current.
-  WatchShopping(this.api, this.household);
+  WatchShopping(
+    this.api,
+    this.household,
+    this.accountId, {
+    this.now = DateTime.now,
+  });
+
+  /// Account authenticated by Hub, never supplied by the Watch.
+  final String accountId;
+
+  /// Local calendar clock for weekly assignments.
+  final DateTime Function() now;
 
   /// Hub's session-bound client.
   final StubeClient api;
@@ -38,8 +52,15 @@ final class WatchShopping {
   void end() => _ended = true;
 
   /// The context is an opaque generation identifier, never a server credential.
-  Future<Map<String, Object>> read(Map<Object?, Object?> args) async {
-    if (_ended || (args.isNotEmpty && args['context'] != _context)) {
+  Future<Map<String, Object>> read(
+    Map<Object?, Object?> args, {
+    bool tasksEnabled = true,
+    bool calendarEnabled = true,
+  }) async {
+    final todayRequest = args['list'] == 'today';
+    final discovery =
+        args.isEmpty || todayRequest && !args.containsKey('context');
+    if (_ended || !discovery && args['context'] != _context) {
       return {'status': 'reset'};
     }
     final request = ++_request;
@@ -51,12 +72,84 @@ final class WatchShopping {
       );
       final home = manifest['household'] as Map<String, dynamic>;
       if (stale() || home['id'] != household) return {'status': 'reset'};
+      if (todayRequest) {
+        final summary = await watchToday(
+          api,
+          accountId,
+          args,
+          tasksEnabled: tasksEnabled,
+          calendarEnabled: calendarEnabled,
+        );
+        if (stale()) return {'status': 'reset'};
+        return {
+          'status': 'ok',
+          'context': _context,
+          'household': home['name'] as String,
+          ...summary,
+        };
+      }
       final tasks = TasksApi(api);
       final lists = await tasks
           .listTaskListsAll()
           .where((row) => row.kind == 'shared')
           .toList();
       if (stale()) return {'status': 'reset'};
+      final today = now().toIso8601String().substring(0, 10);
+      final directory = {
+        'status': 'ok',
+        'context': _context,
+        'household': home['name'] as String,
+        'lists': [
+          for (final row in lists)
+            {'id': row.id, 'name': row.name, 'legacy': ?row.legacy},
+        ],
+      };
+      if (args.containsKey('chore')) {
+        final source = args['source'];
+        final key = args['key'];
+        if (source is! String ||
+            key is! String ||
+            (args['list'] != 'assigned' && args['list'] != source) ||
+            !lists.any((row) => row.id == source)) {
+          return {'status': 'denied'};
+        }
+        final rows = await tasks.listChoresAll(listId: source).toList();
+        if (stale()) return {'status': 'reset'};
+        final chore = rows.where((row) => row.id == args['chore']).firstOrNull;
+        if (chore == null || chore.assignee != accountId) {
+          return {'status': 'denied'};
+        }
+        if (chore.dueOn != args['due'] ||
+            !isDueAssignment(chore, accountId, today)) {
+          return {'status': 'conflict'};
+        }
+        final updated =
+            await TasksApi(api.forMutation(key, retryConflict: false))
+                .completeChore(
+                  id: chore.id,
+                  body: CompleteChore(dueOn: chore.dueOn, takeOver: false),
+                );
+        if (stale()) return {'status': 'reset'};
+        final result = await read({'context': _context, 'list': args['list']});
+        if (result['status'] == 'ok') result['next'] = updated.dueOn;
+        return result;
+      }
+      if (args['list'] == 'assigned') {
+        final rows = await assignedChores(
+          tasks,
+          lists.map((l) => l.id),
+          accountId,
+          today,
+        );
+        if (stale()) return {'status': 'reset'};
+        return {
+          ...directory,
+          'selected': 'assigned',
+          'items': <Object>[],
+          'today': today,
+          'chores': rows,
+        };
+      }
       final selected =
           args['list'] as String? ??
           lists.where((row) => row.legacy == 'shopping').firstOrNull?.id ??
@@ -68,22 +161,48 @@ final class WatchShopping {
           ? <ShoppingItem>[]
           : await tasks.listShoppingAll(listId: selected).toList();
       if (stale()) return {'status': 'reset'};
+      if (args.containsKey('item')) {
+        if (selected == null ||
+            args['list'] != selected ||
+            args['key'] is! String) {
+          return {'status': 'denied'};
+        }
+        final item = items.where((row) => row.id == args['item']).firstOrNull;
+        if (item == null) return {'status': 'denied'};
+        if (args['revision'] != item.revision.toString() ||
+            args['checked'] != (!item.checked).toString()) {
+          return {'status': 'conflict'};
+        }
+        final edit = TasksApi(
+          api.forMutation(args['key']! as String, retryConflict: false),
+        );
+        await edit.setShoppingChecked(
+          id: item.id,
+          body: SetShoppingChecked(
+            checked: !item.checked,
+            revision: item.revision,
+          ),
+        );
+        if (stale()) return {'status': 'reset'};
+        return await read({'context': _context, 'list': selected});
+      }
       final chores = selected == null
           ? <WeeklyChore>[]
           : await tasks.listChoresAll(listId: selected).toList();
       if (stale()) return {'status': 'reset'};
       return {
-        'status': 'ok',
-        'context': _context,
-        'household': home['name'] as String,
-        'lists': [
-          for (final row in lists) {'id': row.id, 'name': row.name},
-        ],
+        ...directory,
+        'today': today,
         'selected': ?selected,
         'items': [for (final item in items) item.toJson()],
         'chores': [
           for (final chore in chores)
-            {'id': chore.id, 'title': chore.title, 'due_on': chore.dueOn},
+            {
+              'id': chore.id,
+              'title': chore.title,
+              'due_on': chore.dueOn,
+              if (isDueAssignment(chore, accountId, today)) 'list': selected!,
+            },
         ],
       };
     } on StubeProblem catch (e) {
@@ -92,6 +211,7 @@ final class WatchShopping {
         'status': switch (e.status) {
           401 => 'signedOut',
           403 || 404 => 'denied',
+          409 || 412 => 'conflict',
           410 => 'reset',
           _ => 'unavailable',
         },

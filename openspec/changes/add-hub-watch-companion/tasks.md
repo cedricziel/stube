@@ -28,20 +28,28 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [x] 1d.2 Start with `wristResume`. Show weekly rows, handle wake and reauthorization, and let the Crown scroll the first loaded page without touch.
 - [ ] 1d.3 Run focused Flutter and Swift tests, verify and CI. Check the TestFlight build on hardware with a long list and a weekly-only list.
 
+## 1e. Browse shared lists and identify the installed Watch build
+
+- [x] 1e.1 Start with `installedWatchBuild`. Show the local version and build beneath the list even without a phone connection.
+- [x] 1e.2 Start with `weeklyRows`. Distinguish an older phone reply missing weekly data from an authorized empty list.
+- [x] 1e.3 Start with `switchToChores` and `mixedList`. Separate directory and detail, guard list identity and group rows.
+- [ ] 1e.4 Run Watch tests, build the embedded target and run verify and applicable CI.
+
 ## 2. Finish shopping on the Watch
 
 - [ ] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.
-- [ ] 2.2 Start with `checkAndUndoRespectRevision`. Implement check and undo, testing disconnected, denied, conflicting and retried actions against a second shopper's refreshed web view.
+- [x] 2.2 Start with `checkAndUndoRespectRevision`. Implement check and undo, testing disconnected, denied, conflicting and retried actions.
+- [ ] 2.2a Compare check and undo with a second shopper's refreshed web view on a paired Watch.
 - [ ] 2.3 Run Shopping parity and paired device tests, verify and applicable CI.
 
 ## 3. Complete due chores
 
-- [ ] 3.1 Start with `assignedChoresAcrossPages`. Show due and overdue assignments, excluding unassigned, private and inaccessible entries.
-- [ ] 3.2 Start with `lostCompletionAdvancesOnce`. Complete the displayed date, test denial and conflict and check the next date across clients.
-- [ ] 3.3 Run Tasks parity and paired device tests, verify and applicable CI.
+- [x] 3.1 Start with `assignedChoresAcrossPages`. Show due and overdue assignments, excluding unassigned, private and inaccessible entries.
+- [x] 3.2 Start with `lostCompletionAdvancesOnce`. Complete the displayed date, test denial and conflict and check the next date on refresh.
+- [ ] 3.3 Compare the next date across clients. Run Tasks parity and paired device tests, verify and applicable CI.
 
 ## 4. Check Today
 
-- [ ] 4.1 Start with `nextVisibleOccurrenceToday`. Handle recurrence, hidden calendars, local midnight and daylight saving. Link due work to Tasks and refresh after completion.
-- [ ] 4.2 Start with `deniedSectionClearsIndependently`. Cover partial failures, empty days and late replies. Document pairing and recovery in the household guide.
+- [x] 4.1 Start with `nextVisibleOccurrenceToday`. Handle recurrence, hidden calendars, local midnight and daylight saving. Link due work to Tasks and refresh after completion.
+- [x] 4.2 Start with `deniedSectionClearsIndependently`. Cover partial failures, empty days and late replies. Document pairing and recovery in the household guide.
 - [ ] 4.3 Run Calendar parity and Watch tests, the stube-ui visual review and physical locked-phone journey. Record REST, MCP, web, Hub and Watch results including denied variants in #2618. Run verify and pass all applicable required CI checks.

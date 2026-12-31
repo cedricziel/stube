@@ -3,6 +3,8 @@ import 'package:stube_core/desktop_folder.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'mac_enrollment.dart';
+import 'texts/hub_texts.dart';
+import 'texts/mac_texts.dart';
 
 /// Asks which Mac this is before another device may stop its folder. Nothing is
 /// preselected, and leaving changes nothing.
@@ -36,21 +38,22 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
   MacLabel? _label;
 
   // A short code that two Macs share would not tell them apart.
-  String _describe(ReportedPairing mac) {
+  String _describe(ReportedPairing mac, MacTexts says) {
     final code = pairingCode(mac.id);
     final shared = widget.others
         .where((other) => pairingCode(other.id) == code)
         .length;
     final label = MacLabel.values.asNameMap()[mac.label] ?? MacLabel.other;
     return [
-      label.title,
+      says.label(label),
       shared > 1 ? mac.id : code,
-      if (mac.state == PairingState.stopRequested) 'Stop requested',
+      if (mac.state == PairingState.stopRequested) says.stopRequested,
     ].join(' · ');
   }
 
   @override
   Widget build(BuildContext context) {
+    final says = HubTexts.ofScreen(context).mac;
     final others = widget.others.where(
       (mac) => mac.state != PairingState.stopped,
     );
@@ -58,27 +61,20 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
     Widget header(String text) =>
         Semantics(header: true, child: Text(text, style: heading));
     final page = Scaffold(
-      appBar: AppBar(title: const Text('Stop from another device')),
+      appBar: AppBar(title: Text(says.remoteStop)),
       body: StubeActionPage(
         body: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: Theme.of(context).extension<StubeTokens>()!.space4,
           children: [
-            Text('Home / ${widget.folder}'),
-            const Text(
-              'Allow your other devices to ask this Mac to stop syncing this folder. '
-              'Your files and unsent edits stay on this Mac.\n\n'
-              'Hub then asks your server before every transfer, and syncing waits when the server does not answer. '
-              'To turn this off, stop the folder and create a new private copy.',
-            ),
+            Text(says.inHome(widget.folder)),
+            Text(says.remoteStopAbout),
             if (others.isNotEmpty) ...[
-              header('Already set up for this folder'),
-              for (final mac in others) Text(_describe(mac)),
+              header(says.otherMacs),
+              for (final mac in others) Text(_describe(mac, says)),
             ],
-            header('Which Mac is this?'),
-            const Text(
-              'Your server stores this choice, a random code and when this Mac last checked, never the name of your computer.',
-            ),
+            header(says.whichMac),
+            Text(says.whichMacAbout),
             RadioGroup<MacLabel>(
               groupValue: _label,
               onChanged: (label) => setState(() => _label = label),
@@ -87,7 +83,7 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
                   for (final label in MacLabel.values)
                     RadioListTile<MacLabel>(
                       value: label,
-                      title: Text(label.title),
+                      title: Text(says.label(label)),
                     ),
                 ],
               ),
@@ -100,9 +96,9 @@ class _MacRemoteStopState extends State<MacRemoteStopPage> {
               null => null,
               final label => () => widget.allow(label),
             },
-            child: const Text('Allow remote stop'),
+            child: Text(says.allowRemoteStop),
           ),
-          TextButton(onPressed: widget.cancel, child: const Text('Cancel')),
+          TextButton(onPressed: widget.cancel, child: Text(says.cancel)),
         ],
       ),
     );

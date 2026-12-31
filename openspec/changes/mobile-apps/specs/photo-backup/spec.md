@@ -253,6 +253,29 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** if saving a rule fails only at scheduling, settings name the refused operation (scheduling or cancellation) without suggesting an upload is still running
 - **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice, and a separate failure to stop uploads stays visible alongside the scheduling problem
 
+#### Scenario: A refused schedule is asked for again without a restart
+
+- **WHEN** the phone refused the schedule, as an iPhone does while "Background App Refresh" is off, and the person returns to the app
+- **THEN** the app asks the system again, and once it takes the request the warning is gone
+- **AND** a request the system took is not asked for again on every return
+- **AND** the Backup screen says of a refusal also after the app was started again
+
+#### Scenario: The person turned Background App Refresh off
+
+- **WHEN** an iPhone refuses the schedule, reports Background App Refresh as denied and is not in Low Power Mode
+- **THEN** the warning says "Background App Refresh is off for Stube Photos, so your iPhone backs up only while the app is open." and offers "Open Settings"
+- **AND** German names the setting "Hintergrundaktualisierung", as the iPhone does
+
+#### Scenario: Background App Refresh cannot be turned on
+
+- **WHEN** the iPhone reports it as restricted, by Screen Time or a profile, and is not in Low Power Mode
+- **THEN** the warning says the same sentence and offers no button
+
+#### Scenario: The cause is not known
+
+- **WHEN** the iPhone is in Low Power Mode or reports anything else, or the phone is not an iPhone
+- **THEN** the warning names no setting
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`

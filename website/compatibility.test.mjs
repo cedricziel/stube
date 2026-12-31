@@ -30,3 +30,14 @@ test("links versioned client evidence and rejects impossible dates", () => {
   row.evidence.date = "2026-02-30";
   assert.throws(() => render(data), /evidence/);
 });
+
+test("flags rclone 1.60.1 partial writes and same-size copy skips", () => {
+  const data = loadMatrix();
+  const row = data.clients.find(c => c.app === "rclone");
+  assert.equal(row.results[3], "Partial");
+  const text = render(data);
+  assert.match(text, /rclone warning:.*rclone 1\.60\.1 in generic WebDAV mode.*skip edits if file size stays the same/s);
+  assert.match(text, /--ignore-times.*including unchanged files/);
+  assert.match(text, /Do not rely on this command for backups/);
+  assert.match(text, /Stube 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13, app rclone 1\.60\.1\+dfsg-2\+b5 \(v1\.60\.1-DEV\), generic WebDAV vendor other, Debian 12\.15 amd64, 2026-12-31\]\(https:\/\/github\.com\/cedricziel\/stube\/issues\/2635#rclone-webdav-on-debian-12\)/);
+});

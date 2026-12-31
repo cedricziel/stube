@@ -16,9 +16,16 @@ export const de: Texts = {
   edit: "Bearbeiten",
   editNamed: (name) => `${name} bearbeiten`,
   refresh: "Aktualisieren",
+  more: "Weitere Aktionen",
+  due: { overdue: "Überfällig", today: "Heute", tomorrow: "Morgen" },
   day: (stored) => stored.split("-").reverse().join("."),
-  listName: (name, isPrivate) =>
-    isPrivate && name === "Private" ? "Privat" : name,
+  // Only the names that nobody has changed. What is stored stays.
+  listName: (name, isPrivate, first) => {
+    if (isPrivate && name === "Private") return "Privat";
+    if (first === "shopping" && name === "Shopping") return "Einkaufen";
+    if (first === "chores" && name === "Chores") return "Hausarbeit";
+    return name;
+  },
   groups: {
     you: "Nur du",
     people: "Mit einigen Personen geteilt",
@@ -99,8 +106,8 @@ export const de: Texts = {
       `Höchstens 100 Aufgaben auf einmal. Das sind ${String(count)}.`,
     tooLong: (line, start) =>
       `Aufgabe ${String(line)} hat mehr als 200 Zeichen: „${start}…“`,
-    due_on: (who, day) =>
-      `Jede Woche · ${who === undefined ? "" : `${who} · `}${day}`,
+    due_on: (who) =>
+      `Jede Woche · ${who === undefined ? "" : `${who} · `}`,
     saveFirst: "Speichere deine Änderungen, bevor du die Aufgabe verschiebst.",
   },
   complete: {

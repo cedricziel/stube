@@ -1,9 +1,21 @@
 import Foundation
 
 struct Shopping {
+  static let todayRoute = "today"
+  static let assigned = "assigned"
+
+  static func buildLabel(_ info: [String: Any]) -> String? {
+    guard let version = info["CFBundleShortVersionString"] as? String,
+      let build = info["CFBundleVersion"] as? String,
+      !version.isEmpty, !build.isEmpty
+    else { return nil }
+    return "\(version) (\(build))"
+  }
+
   struct Page: Codable {
     struct ListInfo: Codable, Identifiable {
       let id, name: String
+      let legacy: String?
     }
     struct Item: Codable, Identifiable {
       let id, label: String
@@ -12,8 +24,11 @@ struct Shopping {
     }
     struct Chore: Codable, Identifiable {
       let id, title, dueOn: String
+      let list: String?
 
-      var dueDate: String {
+      var dueDate: String { Self.dateLabel(dueOn) }
+
+      static func dateLabel(_ dueOn: String) -> String {
         let format = Date.ISO8601FormatStyle().year().month().day()
         guard let date = try? format.parse(dueOn) else { return dueOn }
         var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
@@ -22,7 +37,7 @@ struct Shopping {
       }
 
       enum CodingKeys: String, CodingKey {
-        case id, title
+        case id, title, list
         case dueOn = "due_on"
       }
     }
@@ -30,33 +45,132 @@ struct Shopping {
     var lists: [ListInfo]
     let selected: String?
     let items: [Item]
+    struct Event: Codable {
+      let title, start: String
+
+      func time(in zone: TimeZone) -> String? {
+        guard let date = try? Date(start, strategy: .iso8601) else { return nil }
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = zone
+        return date.formatted(style)
+      }
+    }
+    let event: Event?
+    let zone: String?
+    let calendarAvailable: Bool?
+    let today: String?
+    var next: String?
     var chores: [Chore]?
     var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
+    var remaining: [Item] { items.filter { !$0.checked } }
+    var completed: [Item] { items.filter(\.checked) }
+    var weekly: [Chore] { (chores ?? []).sorted { $0.dueOn < $1.dueOn } }
     var name: String? { lists.first { $0.id == selected }?.name }
+  }
+
+  struct Change {
+    let item: String
+    let revision: Int
+    let checked: Bool
+    let key = UUID().uuidString
+
+    func matches(_ row: Page.Item) -> Bool {
+      item == row.id && revision == row.revision && checked != row.checked
+    }
+  }
+
+  struct Completion {
+    let source, chore, due: String
+    let key = UUID().uuidString
+
+    func matches(_ row: Page.Chore) -> Bool {
+      source == row.list && chore == row.id && due == row.dueOn
+    }
   }
 
   struct Request {
     let id = UUID()
     let context, list: String?
+    var change: Change?
+    var completion: Completion?
     var arguments: [String: String] {
-      ["context": context, "list": list].compactMapValues { $0 }
+      var values = ["context": context, "list": list].compactMapValues { $0 }
+      if let change {
+        values["item"] = change.item
+        values["checked"] = String(change.checked)
+        values["revision"] = String(change.revision)
+        values["key"] = change.key
+      }
+      if let completion {
+        values["source"] = completion.source
+        values["chore"] = completion.chore
+        values["due"] = completion.due
+        values["key"] = completion.key
+      }
+      return values
     }
   }
 
+  private(set) var completion: Completion?
+  private(set) var unconfirmed: Change?
+  private(set) var conflict = false
   private var context, selection: String?
   private var pending: (id: UUID, suspended: Bool)?
   private(set) var page: Page?
   private(set) var updated: Date?
   private(set) var message: String?
-  var showsEmpty: Bool { message == nil && page?.isEmpty == true }
+  var weeklyUnavailable: Bool { message == nil && page?.selected != nil && page?.chores == nil }
+  var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
-  var deadline: Date? { updated?.addingTimeInterval(300) }
+  var deadline: Date? {
+    guard let updated else { return nil }
+    let expiry = updated.addingTimeInterval(300)
+    guard selection == Self.todayRoute, let zone = TimeZone(identifier: page?.zone ?? "") else {
+      return expiry
+    }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    return min(expiry, calendar.dateInterval(of: .day, for: updated)?.end ?? expiry)
+  }
+
+  func pageForList(_ id: String) -> Page? {
+    page?.selected == id ? page : nil
+  }
 
   func isPending(_ request: Request) -> Bool { pending?.id == request.id }
 
   mutating func begin(list: String? = nil) -> Request {
-    let request = Request(context: context, list: list ?? selection)
+    let previous = selection == Self.todayRoute ? nil : selection
+    let request = Request(context: context, list: list ?? previous)
     pending = (request.id, false)
+    return request
+  }
+
+  mutating func toggle(_ item: Page.Item, list: String) -> Request? {
+    guard !loading, completion == nil, message == nil, let page = pageForList(list),
+      page.items.contains(where: {
+        $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
+      }), unconfirmed?.matches(item) != false
+    else { return nil }
+    conflict = false
+    unconfirmed = unconfirmed ?? Change(item: item.id, revision: item.revision, checked: !item.checked)
+    var request = begin(list: list)
+    request.change = unconfirmed
+    return request
+  }
+
+  mutating func complete(_ row: Page.Chore, list: String) -> Request? {
+    guard !loading, unconfirmed == nil, message == nil, let source = row.list,
+      let page = pageForList(list), let today = page.today, row.dueOn <= today,
+      source == list || list == Self.assigned,
+      page.lists.contains(where: { $0.id == source })
+    else { return nil }
+    let intent = completion ?? Completion(source: source, chore: row.id, due: row.dueOn)
+    guard intent.matches(row), page.chores?.contains(where: intent.matches) == true else { return nil }
+    conflict = false
+    completion = intent
+    var request = begin(list: list)
+    request.completion = intent
     return request
   }
 
@@ -80,8 +194,9 @@ struct Shopping {
     pending = nil
     message = "Offline"
     page?.chores = nil
+    page?.next = nil
     page?.lists.removeAll { $0.id != selection }
-    if selection == nil || now >= (deadline ?? .distantPast) {
+    if selection == nil || selection == Self.todayRoute || now >= (deadline ?? .distantPast) {
       page = nil
       updated = nil
     }
@@ -103,6 +218,11 @@ struct Shopping {
     case "reset":
       clear("Hub access changed. Refresh to reconnect.")
       return request.context != nil
+    case "conflict" where request.change != nil || request.completion != nil:
+      completion = nil
+      unconfirmed = nil
+      conflict = true
+      return true
     case "ok":
       guard !pendingRequest.suspended else { return false }
       guard let data = try? JSONSerialization.data(withJSONObject: result),
@@ -110,11 +230,25 @@ struct Shopping {
         !incoming.context.isEmpty,
         context == nil || context == incoming.context,
         request.list == nil || request.list == incoming.selected,
-        incoming.name != nil || (incoming.selected == nil && incoming.isEmpty)
+        (request.list == Self.todayRoute && incoming.selected == Self.todayRoute &&
+          incoming.zone != nil && incoming.calendarAvailable != nil) ||
+        incoming.name != nil || (incoming.selected == nil && incoming.isEmpty) ||
+          (incoming.selected == Self.assigned && incoming.today != nil && incoming.chores != nil)
       else {
         clear("List unavailable.")
         return false
       }
+      if incoming.selected != Self.todayRoute, let intent = completion,
+        incoming.chores?.contains(where: intent.matches) != true
+      {
+        completion = nil
+      }
+      if incoming.selected != Self.todayRoute, let change = unconfirmed,
+        !incoming.items.contains(where: change.matches)
+      {
+        unconfirmed = nil
+      }
+      if selection != incoming.selected { conflict = false }
       context = incoming.context
       selection = incoming.selected
       page = incoming
@@ -122,6 +256,9 @@ struct Shopping {
       message = nil
     default:
       close()
+      completion = nil
+      unconfirmed = nil
+      conflict = false
       selection = nil
       message = "List unavailable."
     }
@@ -134,12 +271,34 @@ struct ShoppingBridge {
 
   mutating func invalidate() { generation = UUID() }
 
+  static func todayWindow(at now: Date, zone: TimeZone) -> [String: String] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    guard let day = calendar.dateInterval(of: .day, for: now) else { return [:] }
+    let date = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
+    return [
+      "zone": zone.identifier, "from": day.start.formatted(date),
+      "to": day.end.formatted(date), "now": now.ISO8601Format(),
+    ]
+  }
+
   func forward(
     _ message: [String: Any], paired: Bool,
     invoke: ([String: String], UUID) -> Void
   ) -> Bool {
-    guard paired, let arguments = message as? [String: String],
-      arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }),
+    guard paired, var arguments = message as? [String: String] else { return false }
+    if arguments["list"] == Shopping.todayRoute {
+      guard arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }),
+        arguments["context"]?.isEmpty != true else { return false }
+      arguments.merge(Self.todayWindow(at: .now, zone: .current)) { _, phone in phone }
+      invoke(arguments, generation)
+      return true
+    }
+    guard
+      arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }) ||
+        ((Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"] ||
+          Set(arguments.keys) == ["context", "list", "source", "chore", "due", "key"])
+          && UUID(uuidString: arguments["key"] ?? "") != nil),
       arguments.isEmpty || arguments["context"]?.isEmpty == false
     else { return false }
     invoke(arguments, generation)

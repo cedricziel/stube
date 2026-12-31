@@ -2,6 +2,7 @@ import BackgroundTasks
 import Flutter
 import Foundation
 import Testing
+import UIKit
 
 @testable import Runner
 
@@ -122,6 +123,13 @@ struct BackgroundTasksTests {
       scheduler.refused = Set(BackgroundTaskIdentifiers.all)
       #expect((window.call("schedule") as? FlutterError)?.code == "schedule_refused")
     }
+  }
+
+  @Test func backgroundRefreshIsNamedOnlyWhereItIsTheKnownCause() {
+    #expect(BackgroundRefreshReport.word(.denied, lowPower: false) == "denied")
+    #expect(BackgroundRefreshReport.word(.restricted, lowPower: false) == "restricted")
+    #expect(BackgroundRefreshReport.word(.available, lowPower: false) == "unknown")
+    #expect(BackgroundRefreshReport.word(.denied, lowPower: true) == "unknown")
   }
 
   @Test func turningItOffCancelsExactlyOurTwoIdentifiersAndNoOtherTask() {

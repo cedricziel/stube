@@ -728,3 +728,15 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 71. Photos app: never "Backed up" with something left (scope `app-photos`)
 
 - [x] 71.1 The pill and the Settings row look through the phone before they say "Backed up", and count what no run has seen as waiting; the library is read again only once it or the record changed. Failing test `keeps the pill from saying backed up, also offline` in `clients/apps/photos/test/backup_pill_test.dart`.
+
+## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
+
+- [x] 72.1 A schedule the phone refused is asked for again on the return to the app and when the Backup screen opens, which also says so after a restart. Failing tests `a_refused_schedule_is_asked_again_on_the_return` in `clients/apps/photos/test/app_root_backup_test.dart` and `a phone that refuses the schedule says so at a later opening` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.
+
+## 73. Photos app: the sign-out question counts the phone (scope `app-photos`)
+
+- [x] 73.1 The sign-out question counts what no run has seen, as the Library's pill does, and says it cannot tell when the phone cannot be looked through. Failing tests `a_photo_no_run_has_seen_is_counted`, `it_claims_no_count_it_does_not_have`, `it_says_in_both_germans_that_it_does_not_know`, `a_number_the_record_knows_is_said_as_the_least_there_is`, `during_a_run_what_the_record_knows_is_still_said` and `a_second_read_that_fails_is_not_taken_for_nothing_waiting` in `clients/apps/photos/test/photos_sign_out_test.dart`.
+
+## 74. Photos app: the scheduling warning says what to do (scope `app-photos`)
+
+- [x] 74.1 Where Background App Refresh is why an iPhone refused the schedule, the warning says so and, where the person can change it, opens the settings; Low Power Mode and unknown causes keep the general words. Failing tests `background_refresh_turned_off_is_named_with_the_way_to_it`, `background_refresh_that_cannot_be_turned_on_offers_no_settings` and `background_refresh_is_named_as_the_iphone_names_it` in `clients/apps/photos/test/photos_backup_automatic_tile_test.dart`, and `with Background App Refresh off, Backup leads to the settings` in `clients/apps/photos/test/photos_backup_page_run_test.dart`. A Mac build and unit test of 8bf9a5cb are running and not yet reported; they include `backgroundRefreshIsNamedOnlyWhereItIsTheKnownCause` in `clients/apps/photos/ios/RunnerTests/BackgroundTasksTests.swift`.

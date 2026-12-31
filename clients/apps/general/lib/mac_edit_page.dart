@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/reviewed_edit.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'texts/hub_texts.dart';
+import 'texts/mac_texts.dart';
+
 /// One account-scoped review.
 /// The sender must compare the approved review with the controller's fresh
 /// review, including the folder ID, before accepting consent.
@@ -101,21 +104,17 @@ class _MacEditPageState extends State<MacEditPage> {
     setState(() => _outcome = EditOutcome.retained);
   }
 
-  String get _message => switch (_outcome) {
-    EditOutcome.verified => 'The copy in Files matches your Mac.',
-    EditOutcome.laterEdit =>
-      'Files received the reviewed copy. A newer edit remains on this Mac.',
-    EditOutcome.review => 'Review both copies before sending again. Your local edit is still on this Mac.',
-    EditOutcome.retained => 'Your edit stays on this Mac. Hub could not confirm whether Files received it. Check both copies before sending again.',
-    null when _cancel == null => 'Replaces the file for everyone with access.',
-    null when _bytes == 0 => 'Checking access and preparing your edit…',
-    null when _bytes == 1 => 'Sending… 1 byte received by Files.',
-    null => 'Sending… $_bytes bytes received by Files.',
+  String _message(MacTexts says) => switch (_outcome) {
+    final outcome? => says.outcome(outcome),
+    null when _cancel == null => says.replaces,
+    null when _bytes == 0 => says.preparing,
+    null => says.sending(_bytes),
   };
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final says = HubTexts.ofScreen(context).mac;
     return Scaffold(
       body: StubeActionPage(
         key: ValueKey(_revision),
@@ -131,17 +130,16 @@ class _MacEditPageState extends State<MacEditPage> {
               ),
             ),
             Text(
-              'Home / ${widget.consent.destination}',
+              says.inHome(widget.consent.destination),
               style: theme.textTheme.titleMedium,
             ),
             if (widget.showSibling case final show?) ...[
-              const Text(
-                'Both copies changed. Keep both leaves the Mac file in place and the Files copy in recovery.',
-              ),
+              Text(says.bothChanged),
               StubeValueTile(
-                title:
-                    'Files version ${widget.consent.review.document.version}',
-                value: 'Show saved copy in Finder',
+                title: says.filesVersion(
+                  widget.consent.review.document.version,
+                ),
+                value: says.showCopy,
                 onTap: () async {
                   final generation = _generation;
                   try {
@@ -155,15 +153,10 @@ class _MacEditPageState extends State<MacEditPage> {
               ),
             ],
             if (_showFailed)
-              Semantics(
-                liveRegion: true,
-                child: const Text(
-                  'Cannot show the saved copy in Finder. Close this review and check again.',
-                ),
-              ),
+              Semantics(liveRegion: true, child: Text(says.copyNotShown)),
             if (widget.canSend &&
                 (!_showFailed || _cancel != null || _outcome != null))
-              Semantics(liveRegion: true, child: Text(_message)),
+              Semantics(liveRegion: true, child: Text(_message(says))),
           ],
         ),
         actions: [
@@ -171,25 +164,27 @@ class _MacEditPageState extends State<MacEditPage> {
             TextButton(
               autofocus: true,
               onPressed: _stop,
-              child: const Text('Stop'),
+              child: Text(says.stopSending),
             )
           else if (_showFailed || _outcome != null)
             TextButton(
               autofocus: true,
               onPressed: widget.close,
-              child: const Text('Close'),
+              child: Text(says.close),
             )
           else ...[
             TextButton(
               autofocus: true,
               onPressed: widget.close,
-              child: Text(widget.showSibling == null ? 'Cancel' : 'Keep both'),
+              child: Text(
+                widget.showSibling == null ? says.cancel : says.keepBoth,
+              ),
             ),
             if (widget.canSend)
               FilledButton(
                 onPressed: () => unawaited(_send()),
                 child: Text(
-                  widget.showSibling == null ? 'Send' : 'Send Mac copy',
+                  widget.showSibling == null ? says.send : says.sendMac,
                 ),
               ),
           ],

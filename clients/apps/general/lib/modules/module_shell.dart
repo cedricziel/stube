@@ -294,10 +294,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (home == null || !_isCurrentHousehold(home) || _modules.value == null) {
       return {'status': 'reset'};
     }
-    if (!_hostsTasks) return {'status': 'denied'};
     if (call.method != 'shopping' || call.arguments is! Map<Object?, Object?>) {
       return {'status': 'unavailable'};
     }
+    final args = call.arguments as Map<Object?, Object?>;
+    if (!_hostsTasks && args['list'] != 'today') return {'status': 'denied'};
     if (_shopping?.household != home) _forgetWatch();
     late final WatchShopping reader;
     reader = _shopping ??= WatchShopping(
@@ -311,8 +312,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         onAuthenticationFailure: _endSession,
       ),
       home,
+      session.record.accountId,
     );
-    return reader.read(call.arguments as Map<Object?, Object?>);
+    return reader.read(
+      args,
+      tasksEnabled: _hostsTasks,
+      calendarEnabled: _hostsCalendar,
+    );
   }
 
   void _forgetWatch() {
@@ -799,7 +805,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     bool notify = true,
     bool disposing = false,
   }) {
-    if (ids == null || !_hostsTasks) _forgetWatch();
+    if (ids == null || !_hostsTasks || ids.contains('calendar')) _forgetWatch();
     // The messenger outlives each page. A file name must not follow the
     // person into another household or onto the sign-in screen.
     if (!disposing && (ids == null || ids.isNotEmpty)) {
@@ -1198,16 +1204,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               ),
             )
           : offline && home != null
-          ? MacFolderPage(
-              storage: widget.sessions.durableFor(session),
-              session: session,
-              household: home,
-              httpClient: widget.httpClient,
-              isCurrent: () =>
-                  current() &&
-                  (widget.session.tokens.household ?? paired) == home,
-              onAuthenticationFailure: _endSession,
-              unconfirmed: confirmed == null,
+          ? StubeTranslated(
+              child: MacFolderPage(
+                storage: widget.sessions.durableFor(session),
+                session: session,
+                household: home,
+                httpClient: widget.httpClient,
+                isCurrent: () =>
+                    current() &&
+                    (widget.session.tokens.household ?? paired) == home,
+                onAuthenticationFailure: _endSession,
+                unconfirmed: confirmed == null,
+              ),
             )
           : phone != null
           ? StubeTranslated(

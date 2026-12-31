@@ -8,6 +8,8 @@ Check your app or explore the [roadmap](roadmap.md).
 
 **U** means unverified. **Fixture** marks a request replay in a server test. **—** means outside this workflow. DAV delta sync uses RFC 6578.
 
+> **rclone warning:** With rclone 1.60.1 in generic WebDAV mode, plain `rclone copy` can report success and skip edits if file size stays the same. `--ignore-times` transfers every file again, including unchanged files. Do not rely on this command for backups.
+
 | App | Workflow | Discover | Sign in | Read | Write | Delta sync | Conflicts | Revoke | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Apple Calendar | CalDAV events | U | U | U | U | U | U | U | — |
@@ -26,7 +28,7 @@ Check your app or explore the [roadmap](roadmap.md).
 | Windows Explorer | WebDAV files | U | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L431) |
 | GNOME Files / GVfs | WebDAV files | U | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L446) |
 | KDE Dolphin | WebDAV files | U | U | U | U | U | U | U | — |
-| rclone | WebDAV files | — | U | U | Fixture | U | U | U | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube-files/tests/locks.rs#L455) |
+| rclone | WebDAV files | — | Verified | Verified | Partial | U | U | Verified | [Stube 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13, app rclone 1.60.1+dfsg-2+b5 (v1.60.1-DEV), generic WebDAV vendor other, Debian 12.15 amd64, 2026-12-31](https://github.com/cedricziel/stube/issues/2635#rclone-webdav-on-debian-12) |
 | Cyberduck | WebDAV files | U | U | U | U | U | U | U | — |
 | Finder | SMB 3.x folder mount | U | U | U | U | — | U | U | — |
 | Windows Explorer | SMB 3.x folder mount | U | U | U | U | — | U | U | — |
@@ -48,7 +50,7 @@ Implemented covers only the operation listed. Planned work is tracked in [issue 
 | CardDAV (RFC 6352) | Address books with vCard 3.0 | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/contacts.rs) |
 | iCalendar (RFC 5545) | Import events from ICS files | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/calendar_import.rs) |
 | XMP | Photo metadata sidecars | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/photos_sidecar_writers.rs) |
-| CalDAV VTODO (RFC 5545) | Task lists | Planned | — |
+| CalDAV VTODO (RFC 5545) | Read, create and complete tasks in existing lists | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/task_phone.rs) |
 | iCalendar subscriptions | Refresh a remote ICS feed | Planned | — |
 | WebDAV Sync (RFC 6578) | Fetch only changed entries | Planned | — |
 | iTIP and iMIP (RFC 5546 and 6047) | Email invitations and replies | Planned | — |

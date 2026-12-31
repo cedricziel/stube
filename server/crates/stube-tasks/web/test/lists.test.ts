@@ -1,7 +1,16 @@
 import { createTestContext } from "@stube/sdk/testing";
 import { render, fireEvent, cleanup } from "@testing-library/svelte";
-import { afterEach, test, expect } from "vitest";
+import { afterEach, test, expect, beforeEach, vi } from "vitest";
 import Root from "../src/Root.svelte";
+import { press as press_, meta } from "./more.ts";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T10:00:00"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 afterEach(cleanup);
 
 test("named lists mix tasks and survive rename", async () => {
@@ -74,8 +83,7 @@ test("named lists mix tasks and survive rename", async () => {
       },
     },
   });
-  const click = async (name: string) =>
-    fireEvent.click(await view.findByRole("button", { name }));
+  const click = (name: string | RegExp) => press_(view, name);
   const fill = async (label: string, value: string) =>
     fireEvent.input(await view.findByLabelText(label), { target: { value } });
   await view.findByText("Your list is empty.");
@@ -94,7 +102,7 @@ test("named lists mix tasks and survive rename", async () => {
   await fireEvent.click(view.getByRole("combobox", { name: "Assigned to" }));
   await fireEvent.click(view.getByRole("option", { name: "Sam" }));
   await click("Add");
-  await view.findByText("Weekly · Sam · 2026-12-29");
+  await view.findByText(meta("Weekly · Sam · Dec 29"));
   await click("Edit list");
   await fill("List name", "Summer");
   await click("Save");

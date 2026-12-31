@@ -398,6 +398,7 @@ Map<String, Object?> module(
 }) => {
   'id': id,
   'version': '0.1.0',
+  if (nav && name != null) 'name': name,
   'protocols': <String>[],
   'enabled': enabled,
   if (enabled)

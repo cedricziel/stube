@@ -12,6 +12,9 @@ void main() {
   var home = 'home';
   var status = 200;
   var itemReads = 0;
+  var checked = false;
+  var writeStatus = 200;
+  final writes = <http.Request>[];
   var weeklyStatus = 200;
   var weeklyOnly = false;
   Completer<void>? gate;
@@ -70,6 +73,17 @@ void main() {
               },
             ],
           });
+        case '/api/tasks/v1/shopping/item/checked':
+          writes.add(request);
+          if (writeStatus == 0) throw http.ClientException('lost');
+          if (writeStatus != 200) return http.Response('{}', writeStatus);
+          checked = !checked;
+          return json({
+            'id': 'item',
+            'label': 'Milk',
+            'revision': checked ? 3 : 2,
+            'checked': checked,
+          });
         case '/api/tasks/v1/shopping':
           if (weeklyOnly) return json({'items': <Object>[]});
           itemReads++;
@@ -82,8 +96,8 @@ void main() {
               {
                 'id': 'item',
                 'label': 'Milk',
-                'revision': 2,
-                'checked': false,
+                'revision': checked ? 3 : 2,
+                'checked': checked,
                 'extra': 'secret',
               },
             ],
@@ -96,10 +110,13 @@ void main() {
 
   late WatchShopping watch;
   setUp(() {
-    watch = WatchShopping(api, 'home');
+    watch = WatchShopping(api, 'home', 'me');
     name = 'Groceries';
     home = 'home';
     itemReads = 0;
+    checked = false;
+    writeStatus = 200;
+    writes.clear();
     weeklyOnly = false;
     weeklyStatus = 200;
     status = 200;
@@ -110,7 +127,7 @@ void main() {
     final result = await watch.read({});
     expect(result['household'], 'Home');
     expect(result['lists'], [
-      {'id': 'shared', 'name': 'Groceries'},
+      {'id': 'shared', 'name': 'Groceries', 'legacy': 'shopping'},
     ]);
     expect(result['items'], [
       {'id': 'item', 'label': 'Milk', 'revision': 2, 'checked': false},
@@ -122,7 +139,7 @@ void main() {
       'list': 'shared',
     });
     expect(refresh['lists'], [
-      {'id': 'shared', 'name': 'Market'},
+      {'id': 'shared', 'name': 'Market', 'legacy': 'shopping'},
     ]);
     expect(refresh['context'], result['context']);
   });
@@ -166,7 +183,11 @@ void main() {
     gate!.complete();
     expect(await loading, {'status': 'reset'});
     expect(
-      await WatchShopping(api, 'home').read({'context': first['context']}),
+      await WatchShopping(
+        api,
+        'home',
+        'me',
+      ).read({'context': first['context']}),
       {'status': 'reset'},
     );
     expect(itemReads, 2);
@@ -199,9 +220,60 @@ void main() {
       0: 'offline',
     }.entries) {
       status = entry.key;
-      expect(await WatchShopping(api, 'home').read({}), {
+      expect(await WatchShopping(api, 'home', 'me').read({}), {
         'status': entry.value,
       });
     }
+  });
+
+  test('checkAndUndoRespectRevision', () async {
+    final first = await watch.read({});
+    final command = {
+      'context': first['context'],
+      'list': 'shared',
+      'item': 'item',
+      'revision': '2',
+      'checked': 'true',
+      'key': 'ab167732-3cc3-421d-ba73-7d82d901346e',
+    };
+    for (final fields in [
+      {'list': 'secret'},
+      {'item': 'hidden'},
+      {'context': 'old'},
+      {'revision': '1'},
+    ]) {
+      expect(
+        (await watch.read({...command, ...fields}))['status'],
+        isNot('ok'),
+      );
+    }
+    expect(writes, isEmpty);
+    for (final entry in {
+      403: 'denied',
+      409: 'conflict',
+      412: 'conflict',
+      0: 'offline',
+    }.entries) {
+      writeStatus = entry.key;
+      expect(await watch.read(command), {'status': entry.value});
+    }
+    writeStatus = 200;
+    final result = await watch.read(command);
+    expect(
+      (result['items'] as List<Map<String, dynamic>>).single['checked'],
+      true,
+    );
+    expect(writes.last.method, 'PUT');
+    expect(writes.last.headers['idempotency-key'], jsonEncode(command['key']));
+    expect(jsonDecode(writes.last.body), {'revision': 2, 'checked': true});
+    expect(await watch.read(command), {'status': 'conflict'});
+    await watch.read({
+      ...command,
+      'checked': 'false',
+      'revision': '3',
+      'key': 'fb167732-3cc3-421d-ba73-7d82d901346e',
+    });
+    expect(jsonDecode(writes.last.body), {'revision': 3, 'checked': false});
+    expect(checked, false);
   });
 }

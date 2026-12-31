@@ -29,6 +29,7 @@ About 450 lines. Requires: household-paperwork group 2 ("Say who sent it, when a
 - [x] 3.1 The facets; prove with `server/crates/stube/tests/paperwork.rs` `paperwork_is_listed_by_year`, `another_members_paperwork_is_not_listed_or_counted` and `removed_paperwork_leaves_the_list_and_keeps_the_file`.
 - [x] 3.2 The place **Paperwork** with the year, words, paging, empty and failed states; prove with `web/test/paperwork.test.ts` `lists_supplier_date_and_amount`, `the_year_and_the_words_narrow_it`, `a_letter_just_added_is_first_at_once`, `a_failed_list_can_be_retried`, an axe check, and the compact Files host test `paperwork_is_listed_on_a_phone`.
 - [x] 3.3 **Download list**; prove with `the_table_holds_what_is_shown_on_every_page` and `a_cell_that_looks_like_a_formula_is_text`. Update the guide with a picture.
+- [x] 3.3a Write the amounts as the language of the page does, so that a German spreadsheet reads numbers (#3318); prove with `a_german_table_opens_in_a_german_spreadsheet`.
 
 ## 4. Suggested supplier, date and amount
 

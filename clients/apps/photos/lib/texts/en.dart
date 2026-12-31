@@ -330,6 +330,10 @@ class EnglishPhotosTexts extends PhotosTexts {
       'Nothing is backed up while you’re signed out.';
 
   @override
+  String get signOutUncounted =>
+      'Stube Photos can’t tell whether everything is backed up. Signing out doesn’t delete anything here, and nothing is backed up while you’re signed out.';
+
+  @override
   String get signOutKeeps =>
       'Photos already in Stube stay there. If you sign in again, they aren’t sent twice.';
 
@@ -341,6 +345,9 @@ class EnglishPhotosTexts extends PhotosTexts {
   String signOutWaiting(int count) => count == 1
       ? '1 item isn’t backed up yet. Signing out doesn’t delete it, and nothing is backed up while you’re signed out.'
       : '$count items aren’t backed up yet. Signing out doesn’t delete them, and nothing is backed up while you’re signed out.';
+
+  @override
+  String signOutAtLeast(int count) => 'At least ${signOutWaiting(count)}';
 
   @override
   String get shareNewPhotosQuestion => 'Share new photos too?';

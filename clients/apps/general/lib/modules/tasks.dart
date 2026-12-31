@@ -130,7 +130,7 @@ class _TasksState extends State<_Tasks> {
 
   /// What the list is called on the screen.
   String nameOf(_ListInfo list) =>
-      says.listName(list.name, private: isFixed(list));
+      says.listName(list.name, private: isFixed(list), first: list.legacy);
 
   /// The private list keeps its name and stays.
   bool isFixed(_ListInfo list) => list.kind == 'private';
@@ -662,7 +662,7 @@ class _TasksState extends State<_Tasks> {
         _ => false,
       };
 
-  String listChanged(_ListInfo list) => says.listRenamed(list.name);
+  String listChanged(_ListInfo list) => says.listRenamed(nameOf(list));
 
   String described(Object row) => row is ShoppingItem
       ? says.describeTask(row.label, done: row.checked)
@@ -1267,7 +1267,10 @@ class _TasksState extends State<_Tasks> {
       original = mode == _Edit.rename
           ? lists.singleWhere((row) => row.id == selected)
           : null;
-      listName.text = original?.name ?? '';
+      listName.text = switch (original) {
+        final list? => nameOf(list),
+        null => '',
+      };
       onlyMe = true;
     });
   }
@@ -1279,6 +1282,14 @@ class _TasksState extends State<_Tasks> {
       return;
     }
     final row = original;
+    // Saved as shown. A first list keeps its stored name behind the German one.
+    if (row != null && name == nameOf(row)) {
+      setState(() {
+        notice = null;
+        endEdit();
+      });
+      return;
+    }
     write(
       row == null ? 'lists' : 'lists/${row.id}',
       {

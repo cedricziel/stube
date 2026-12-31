@@ -1302,6 +1302,58 @@ void main() {
         await untilShown(tester, byItself, 'the words for on');
       });
 
+      pageTest('a phone that refuses the schedule says so at a later opening', (
+        tester,
+      ) async {
+        platform(TargetPlatform.iOS);
+        await tester.runAsync(() async {
+          final first = w.makeBackup(offerAutomatic: true);
+          await w.register(first);
+          await first.automatic!.switchFile.write(on: true);
+          await first.close();
+        });
+        // Another start of the app, which knows nothing of what was refused before.
+        final backup = w.makeBackup(offerAutomatic: true);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('test/background_tasks'),
+          (_) async => throw PlatformException(code: 'schedule_refused'),
+        );
+        await show(tester, backup);
+
+        await untilShown(
+          tester,
+          find.textContaining('couldn’t schedule automatic backup'),
+          'the refusal',
+        );
+      });
+
+      pageTest(
+        'with Background App Refresh off, Backup leads to the settings',
+        (tester) async {
+          platform(TargetPlatform.iOS);
+          final backup = w.makeBackup(offerAutomatic: true);
+          await tester.runAsync(() => w.register(backup, automatic: null));
+          await tester.runAsync(
+            () => backup.automatic!.switchFile.write(on: true),
+          );
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            const MethodChannel('test/background_tasks'),
+            (call) async => call.method == 'refreshStatus'
+                ? 'denied'
+                : throw PlatformException(code: 'schedule_refused'),
+          );
+          await show(tester, backup);
+
+          await untilShown(
+            tester,
+            find.textContaining('Background App Refresh is off'),
+            'the cause',
+          );
+          await tester.tap(find.widgetWithText(TextButton, 'Open Settings'));
+          await until(tester, () => w.settings.opened == 1, 'the settings');
+        },
+      );
+
       pageTest('a run that was left goes on by itself on an iPhone', (
         tester,
       ) async {

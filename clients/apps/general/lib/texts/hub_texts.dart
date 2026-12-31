@@ -6,6 +6,7 @@ import 'de.dart';
 import 'devices_texts.dart';
 import 'en.dart';
 import 'list_share_texts.dart';
+import 'mac_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
 import 'transfers_texts.dart';
@@ -41,6 +42,9 @@ abstract class HubTexts {
 
   /// The words of the pages about phones, this device and sign-ins.
   DevicesTexts get devices;
+
+  /// The words of Hub on the Mac.
+  MacTexts get mac;
 
   /// The words for files that go in or out by hand.
   TransfersTexts get transfers;

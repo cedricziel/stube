@@ -20,6 +20,7 @@ struct HubWatch: App {
 
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var shopping = Shopping()
+  @Published var path: [String] = []
   private var active = false
   private var retry: Task<Void, Never>?
   private var lastInvalidation: String?
@@ -41,7 +42,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     }
   }
 
-  func refresh(list: String? = nil, canRetry: Bool = true) {
+  func refresh(
+    list: String? = nil, canRetry: Bool = true, toggling item: Shopping.Page.Item? = nil,
+    completing chore: Shopping.Page.Chore? = nil
+  ) {
     guard active else { return }
     retry?.cancel()
     shopping.expire(at: .now)
@@ -58,7 +62,16 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       disconnected(list: list, canRetry: canRetry)
       return
     }
-    let request = shopping.begin(list: list)
+    let request: Shopping.Request
+    if let chore {
+      guard let list, path.last == list, let edit = shopping.complete(chore, list: list) else { return }
+      request = edit
+    } else if let item {
+      guard let list, path.last == list, let edit = shopping.toggle(item, list: list) else { return }
+      request = edit
+    } else {
+      request = shopping.begin(list: list ?? path.last)
+    }
     session.sendMessage(request.arguments) { response in
       DispatchQueue.main.async {
         let rediscover = self.shopping.receive(response, for: request, at: .now)
@@ -119,6 +132,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     DispatchQueue.main.async {
+      if message["clockChanged"] != nil {
+        if self.path.last == Shopping.todayRoute { self.refresh() }
+        return
+      }
       guard let id = message["invalidate"] as? String, id != self.lastInvalidation else { return }
       self.lastInvalidation = id
       self.shopping.clear("Hub access changed. Refresh to reconnect.")
@@ -129,65 +146,240 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
 struct ShoppingView: View {
   @ObservedObject var phone: Phone
-  @Environment(\.scenePhase) private var phase
-  @FocusState private var scrollFocused: Bool
   private var shopping: Shopping { phone.shopping }
 
   var body: some View {
-    List {
-      if let message = shopping.message {
-        Text(message)
-        if let updated = shopping.updated {
-          Text("Updated \(updated, style: .time)")
+    NavigationStack(path: $phone.path) {
+      List {
+        status
+        NavigationLink(value: Shopping.todayRoute) {
+          Label("Today", systemImage: "calendar")
         }
-      }
-      if let page = shopping.page {
-        Text(page.household).font(.headline)
-        if let name = page.name {
-          Text(name).accessibilityAddTraits(.isHeader)
-          if shopping.showsEmpty { Text("No items") }
-          ForEach(page.items) { item in
-            Label(item.label, systemImage: item.checked ? "checkmark.circle.fill" : "circle")
-              .accessibilityLabel(Text(item.label))
-              .accessibilityValue(item.checked ? "Checked" : "Unchecked")
-          }
-          ForEach(page.chores ?? []) { chore in
-            VStack(alignment: .leading) {
-              Text(chore.title)
-              Text("Due \(chore.dueDate)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+        if let page = shopping.page, shopping.message == nil, page.selected != Shopping.todayRoute {
+          Section {
+            NavigationLink(value: Shopping.assigned) {
+              Label("My due tasks", systemImage: "checklist")
             }
-            .accessibilityElement(children: .combine)
+            ForEach(page.lists) { list in
+              NavigationLink(value: list.id) {
+                Label {
+                  Text(list.name).font(.headline)
+                } icon: {
+                  switch list.legacy {
+                  case "shopping": Image(systemName: "cart.fill").foregroundStyle(.mint)
+                  case "chores": Image(systemName: "repeat").foregroundStyle(.orange)
+                  default: Image(systemName: "list.bullet").foregroundStyle(.cyan)
+                  }
+                }
+              }
+            }
+            if page.lists.isEmpty { Text("No shared lists") }
+          } header: {
+            Label(page.household, systemImage: "house.fill")
           }
-        } else if page.lists.isEmpty {
-          Text("No shared shopping lists")
         }
-        ForEach(page.lists.filter { $0.id != page.selected }) { list in
-          Button(list.name) { phone.refresh(list: list.id) }
-            .accessibilityHint("Open shopping list")
+        if let label = Shopping.buildLabel(Bundle.main.infoDictionary ?? [:]) {
+          Text("Watch \(label)")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .listRowBackground(Color.clear)
         }
       }
-      if shopping.loading {
-        ProgressView("Loading")
-      } else {
-        Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh() }
+      .navigationTitle("Lists")
+      .modifier(WatchControls(phone: phone, list: nil))
+      .navigationDestination(for: String.self) { id in
+        List {
+          if id == Shopping.todayRoute {
+            TodayRows(phone: phone)
+          } else {
+            status
+          }
+          if id != Shopping.todayRoute, let page = shopping.pageForList(id) {
+            if let next = page.next {
+              Label("Next due \(Shopping.Page.Chore.dateLabel(next))", systemImage: "checkmark")
+            }
+            if shopping.showsEmpty {
+              Label(id == Shopping.assigned ? "Nothing due" : "No items", systemImage: "tray")
+            }
+            if shopping.weeklyUnavailable {
+              Text("Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh.")
+                .font(.footnote)
+            }
+            if shopping.conflict {
+              Text("List changed. Review before trying again.").font(.footnote)
+            }
+            if (shopping.unconfirmed != nil || shopping.completion != nil) && !shopping.loading {
+              Text("Change unconfirmed. Refresh or retry the item.").font(.footnote)
+            }
+            TaskRows(page: page, phone: phone)
+          } else if id != Shopping.todayRoute && shopping.message == nil {
+            ProgressView("Loading")
+          }
+        }
+        .navigationTitle(
+          id == Shopping.todayRoute ? "Today" :
+            id == Shopping.assigned ? "My due tasks" :
+              shopping.page?.lists.first { $0.id == id }?.name ?? "List"
+        )
+        .modifier(WatchControls(phone: phone, list: id))
+        .onAppear {
+          if id != Shopping.todayRoute && shopping.pageForList(id) == nil { phone.refresh(list: id) }
+        }
       }
     }
-    .focused($scrollFocused)
-    .defaultFocus($scrollFocused, true)
-    .task(id: shopping.updated) {
-      await Task.yield()
-      if phase == .active && !Task.isCancelled { scrollFocused = true }
+    .onChange(of: phone.path) { old, path in
+      if path.last == Shopping.todayRoute {
+        if shopping.completion == nil || !shopping.loading { phone.refresh() }
+      } else if path.isEmpty && old.first == Shopping.todayRoute && shopping.message == nil {
+        phone.refresh()
+      }
     }
-    .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
-    .navigationTitle("Shopping")
+    .onChange(of: shopping.loading) { _, loading in
+      // Returning before a completion replies must not supersede its write.
+      if !loading, phone.path.last == Shopping.todayRoute, let page = shopping.page,
+        page.selected != Shopping.todayRoute, shopping.message == nil
+      {
+        phone.refresh()
+      }
+    }
+    .onChange(of: shopping.page?.context) { _, context in
+      if context == nil && !shopping.loading { phone.path = [] }
+    }
     .task(id: shopping.deadline) {
       guard let deadline = shopping.deadline else { return }
       do {
         try await Task.sleep(for: .seconds(max(0, deadline.timeIntervalSinceNow)))
         phone.expire()
       } catch {}
+    }
+  }
+
+  @ViewBuilder private var status: some View {
+    if let message = shopping.message {
+      VStack(alignment: .leading) {
+        Text(message)
+        if shopping.completion != nil { Text("Completion unconfirmed. Refresh to check.") }
+        if let updated = shopping.updated {
+          Text("Updated \(updated, style: .time)").font(.footnote)
+        }
+      }
+    } else if shopping.page == nil {
+      ProgressView("Loading")
+    }
+  }
+}
+
+private struct WatchControls: ViewModifier {
+  @ObservedObject var phone: Phone
+  let list: String?
+  @Environment(\.scenePhase) private var phase
+  @FocusState private var scrollFocused: Bool
+
+  func body(content: Content) -> some View {
+    content
+      .focused($scrollFocused)
+      .defaultFocus($scrollFocused, true)
+      .task(id: phone.shopping.updated) {
+        await Task.yield()
+        if phase == .active && !Task.isCancelled { scrollFocused = true }
+      }
+      .onChange(of: phase) { _, phase in scrollFocused = phase == .active }
+      .toolbar {
+        ToolbarItem(placement: .bottomBar) {
+          if phone.shopping.loading {
+            ProgressView()
+          } else {
+            Button("Refresh", systemImage: "arrow.clockwise") { phone.refresh(list: list) }
+          }
+        }
+      }
+  }
+}
+
+private struct TaskRows: View {
+  let page: Shopping.Page
+  @ObservedObject var phone: Phone
+
+  private func row(_ item: Shopping.Page.Item) -> some View {
+    let retry = phone.shopping.unconfirmed?.matches(item) == true
+    let icon = item.checked ? "checkmark.circle.fill" : "circle"
+    return Button {
+      phone.refresh(list: page.selected, toggling: item)
+    } label: {
+      Label {
+        Text(item.label).strikethrough(item.checked)
+      } icon: {
+        if retry && phone.shopping.loading {
+          ProgressView()
+        } else {
+          Image(systemName: retry ? "arrow.clockwise" : icon).foregroundStyle(.mint)
+        }
+      }
+    }
+    .accessibilityLabel(Text(item.label))
+    .accessibilityValue(item.checked ? "Checked" : "Unchecked")
+    .accessibilityHint(retry ? "Retry change" : item.checked ? "Undo check" : "Check off")
+    .disabled(phone.shopping.loading || phone.shopping.message != nil ||
+      phone.shopping.completion != nil || (phone.shopping.unconfirmed != nil && !retry))
+  }
+
+  var body: some View {
+    let remaining = page.remaining
+    let completed = page.completed
+    if !remaining.isEmpty {
+      Section("To do · \(remaining.count)") {
+        ForEach(remaining) { item in
+          row(item)
+        }
+      }
+    }
+    if page.chores?.isEmpty == false {
+      ChoreRows(page: page, phone: phone)
+    }
+    if !completed.isEmpty {
+      Section("Done · \(completed.count)") {
+        ForEach(completed) { item in
+          row(item)
+        }
+      }
+    }
+  }
+}
+
+private struct TodayRows: View {
+  @ObservedObject var phone: Phone
+
+  var body: some View {
+    if phone.shopping.loading {
+      ProgressView("Loading")
+    } else if let page = phone.shopping.pageForList(Shopping.todayRoute) {
+      Label(page.household, systemImage: "house.fill").font(.footnote)
+      Section("Next event") {
+        if page.calendarAvailable != true {
+          Text("Calendar unavailable")
+        } else if let event = page.event, let zone = TimeZone(identifier: page.zone ?? ""),
+          let time = event.time(in: zone)
+        {
+          VStack(alignment: .leading) {
+            Text(event.title).font(.headline)
+            Text(time).foregroundStyle(.secondary)
+          }
+          .accessibilityElement(children: .combine)
+        } else {
+          Text("No more timed events")
+        }
+      }
+      if page.chores == nil {
+        Text("Tasks unavailable")
+      } else if page.chores?.isEmpty == true {
+        Text("Nothing due")
+      } else {
+        ChoreRows(page: page, phone: phone)
+      }
+    } else if let message = phone.shopping.message {
+      Text(message)
+    } else {
+      ProgressView("Loading")
     }
   }
 }

@@ -118,6 +118,29 @@ describe("Admin: apps", () => {
     expect(remove.classList).toContain("danger-outline");
   });
 
+  it("leaves_out_a_switched_off_module_without_anything_to_use", async () => {
+    // No navigation entry means no name, and it serves no protocol either.
+    const unfinished = { ...notes, id: "unfinished", name: undefined };
+    const sync = { ...unfinished, id: "sync", protocols: ["webdav"] };
+    const running = { ...unfinished, id: "running", enabled: true };
+    openAdmin({
+      route: "/apps",
+      session: { role: "owner" },
+      api: {
+        "GET /api/v1/household/modules": {
+          items: [files, unfinished, sync, running],
+        },
+      },
+    });
+    await row("Files");
+    expect(screen.queryByRole("switch", { name: "unfinished" })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Delete data of unfinished" }),
+    ).toBeNull();
+    expect(screen.getByRole("switch", { name: "sync" })).toBeTruthy();
+    expect(screen.getByRole("switch", { name: "running" })).toBeTruthy();
+  });
+
   it("turning_off_puts_enabled_false", async () => {
     const user = userEvent.setup();
     const bodies: unknown[] = [];
