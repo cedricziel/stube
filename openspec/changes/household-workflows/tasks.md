@@ -73,7 +73,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c2a. Carry approved inputs and the exact match through the SDK
 
-- [ ] 12c2a.1 After #3310 and 12c.1, fail `matched_enqueue_requires_host_receipt` and `comparison_approval_defaults_closed` before extending the SDK and WIT to 1.57. The cross-cutting concern is preserving the consenting member's authority across Records delivery, Jobs and a target module's write. Keep authority private to the host. Modules may submit confirmed inputs under the current authenticated request and pass a host-issued match back to Jobs. They cannot select an execution key, caller, parent, scope ceiling or approval. Keep existing 1.56 and earlier consumers working and deny unsupported approval paths. Check WIT shape, registry limits, redaction and the owning skill.
+- [x] 12c2a.1 After #3310 and 12c.1, fail `matched_enqueue_requires_host_receipt`, `default_matched_enqueue_never_falls_back` and `comparison_approval_defaults_closed` before extending the SDK and WIT to 1.57. The cross-cutting concern is preserving the consenting member's authority across Records delivery, Jobs and a target module's write. Keep authority private to the host. Modules may submit confirmed inputs under the current authenticated request and pass a host-issued match back to Jobs. They cannot select an execution key, caller, parent, scope ceiling or approval. Keep existing 1.56 and earlier consumers working and deny unsupported approval paths. Check WIT shape, registry limits, redaction and the owning skill.
 
 ## 12c2b. Store a generation's approval
 
