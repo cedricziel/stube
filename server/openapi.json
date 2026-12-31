@@ -2330,6 +2330,10 @@
             "description": "The global ID of its calendar.",
             "type": "string"
           },
+          "cancelled": {
+            "description": "Whether this day is cancelled. Only when true.",
+            "type": "boolean"
+          },
           "changed": {
             "description": "Whether this day differs from its series.",
             "type": "boolean"
@@ -13320,7 +13324,7 @@
     },
     "/api/calendar/v1/occurrences": {
       "get": {
-        "description": "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well",
+        "description": "Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well. A cancelled day has cancelled true",
         "operationId": "listCalendarOccurrences",
         "parameters": [
           {
