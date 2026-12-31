@@ -13,7 +13,7 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs};
 use stube_sdk::records::{ComparisonApproval, ComparisonApprovals, ComparisonSource};
 use stube_sdk::{BoxFuture, Capability, GlobalId, HouseholdTx, Manifest, Principal, Problem};
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
-use wit_parser::{Handle, PackageId, Resolve, Type, TypeDefKind, TypeId};
+use wit_parser::{Handle, Resolve, Type, TypeDefKind, TypeId};
 
 fn global(module: &str, ty: &str) -> GlobalId {
     GlobalId::from_parts(module, ty, uuid::Uuid::now_v7()).unwrap()
@@ -40,7 +40,8 @@ fn matched_enqueue_requires_host_receipt() {
         &'a mut DeliveryTx,
         &'a RecordMatch,
         EnqueueRequest,
-    ) -> BoxFuture<'a, Result<JobId, JobError>> = Jobs::enqueue_matched;
+    ) -> BoxFuture<'a, Result<JobId, JobError>> =
+        |jobs, delivery, matched, req| jobs.enqueue_matched(delivery, matched, req);
     assert_eq!(JobError::Forbidden.to_string(), "forbidden");
 
     let (binding, row) = (uuid::Uuid::now_v7(), global("records", "row"));
@@ -65,7 +66,8 @@ fn comparison_approval_defaults_closed() {
         &'a Principal,
         &'a mut HouseholdTx,
         ComparisonApproval,
-    ) -> BoxFuture<'a, Result<(), Problem>> = ComparisonApprovals::confirm;
+    ) -> BoxFuture<'a, Result<(), Problem>> =
+        |approvals, actor, tx, approval| approvals.confirm(actor, tx, approval);
 
     let declared = Manifest::new("workflows", "0.1.0")
         .contract("^1")
@@ -132,7 +134,7 @@ fn id(resolve: &Resolve, mut ty: Type) -> Option<TypeId> {
 
 #[test]
 fn comparison_authority_contract_round_trips_wit() {
-    assert!(stube_sdk::MODULE_CONTRACT_VERSION >= stube_sdk::semver::Version::new(1, 57, 0));
+    assert!(stube_sdk::MODULE_CONTRACT_VERSION >= semver::Version::new(1, 57, 0));
     let text: String = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("wit"))
         .unwrap()
         .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
@@ -170,8 +172,8 @@ fn comparison_authority_contract_round_trips_wit() {
     };
 
     let approval = named("comparison-approval");
-    let record = record(&resolve, approval).unwrap();
-    let names = record
+    let approval_record = record(&resolve, approval).unwrap();
+    let names = approval_record
         .fields
         .iter()
         .map(|field| field.name.as_str())
@@ -181,11 +183,11 @@ fn comparison_authority_contract_round_trips_wit() {
         names,
         "rule,generation,binding,consumer,source,action,target,input"
     );
-    let source_ty = record
+    let source_ty = approval_record
         .fields
         .iter()
         .find(|field| field.name == "source")
-        .map(|field| field.ty.clone())
+        .map(|field| field.ty)
         .unwrap();
     assert_eq!(id(&resolve, source_ty), Some(named("comparison-source")));
     let household_tx = named("household-tx");
@@ -195,20 +197,59 @@ fn comparison_authority_contract_round_trips_wit() {
         TypeDefKind::Handle(Handle::Borrow(owner)) => id(&resolve, Type::Id(*owner)),
         _ => None,
     };
-    assert_eq!(borrowed(confirm.params[0].ty.clone()), Some(household_tx));
-    assert_eq!(id(&resolve, confirm.params[1].ty.clone()), Some(approval));
+    assert_eq!(borrowed(confirm.params[0].ty), Some(household_tx));
+    assert_eq!(id(&resolve, confirm.params[1].ty), Some(approval));
     let request = named("enqueue-request");
     assert!(matches!(&resolve.types[request].kind, TypeDefKind::Record(r) if r.fields.len() == 5));
     let record_match = named("record-match");
-    assert!(
-        matches!(&resolve.types[record_match].kind, TypeDefKind::Record(r) if r.fields.len() == 4)
+    let match_record = record(&resolve, record_match).unwrap();
+    assert_eq!(
+        match_record
+            .fields
+            .iter()
+            .map(|field| field.name.as_str())
+            .collect::<Vec<_>>(),
+        ["binding", "generation", "row", "revision"]
     );
+    let old_matches = function("record-matches");
+    assert_eq!(old_matches.params.len(), 1);
+    let old_result = list_item(&resolve, old_matches.result.unwrap()).unwrap();
+    assert_eq!(id(&resolve, old_result), Some(record_match));
+    let source_handles = function("record-match-handles");
+    assert_eq!(source_handles.params.len(), 1);
+    let handle_item = list_item(&resolve, source_handles.result.unwrap()).unwrap();
+    let handle = resource(&resolve, handle_item).unwrap();
+    assert!(matches!(resolve.types[handle].kind, TypeDefKind::Resource));
+    assert_ne!(handle, record_match);
+    let metadata = function("metadata");
+    assert_eq!(metadata.params.len(), 1);
+    assert_eq!(id(&resolve, metadata.result.unwrap()), Some(record_match));
+
     let matched = function("enqueue-matched");
     assert_eq!(matched.params.len(), 3);
-    assert_eq!(borrowed(matched.params[0].ty.clone()), Some(household_tx));
+    assert_eq!(borrowed(matched.params[0].ty), Some(household_tx));
     assert_eq!(
-        id(&resolve, matched.params[1].ty.clone()),
-        Some(record_match)
+        borrowed(matched.params[1].ty),
+        Some(handle),
+        "enqueue-matched must borrow an opaque match handle, not metadata"
     );
-    assert_eq!(id(&resolve, matched.params[2].ty.clone()), Some(request));
+    assert_eq!(id(&resolve, matched.params[2].ty), Some(request));
+}
+
+fn list_item(resolve: &Resolve, ty: Type) -> Option<Type> {
+    match &resolve.types[id(resolve, ty)?].kind {
+        TypeDefKind::List(item) => Some(*item),
+        _ => None,
+    }
+}
+
+fn resource(resolve: &Resolve, ty: Type) -> Option<TypeId> {
+    let current = id(resolve, ty)?;
+    match &resolve.types[current].kind {
+        TypeDefKind::Handle(Handle::Own(owner) | Handle::Borrow(owner)) => {
+            id(resolve, Type::Id(*owner))
+        }
+        TypeDefKind::Resource => Some(current),
+        _ => None,
+    }
 }

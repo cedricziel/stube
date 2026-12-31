@@ -1,4 +1,4 @@
-package stube:core@1.56.0;
+package stube:core@1.57.0;
 
 interface event-types {
   record record-match {
@@ -7,8 +7,14 @@ interface event-types {
     row: string,
     revision: s64,
   }
+  // Opaque host-issued handle for a match on the current household delivery. Each
+  // handle carries its own metadata; do not pair the two lists by position.
+  resource record-match-handle {
+    metadata: func() -> record-match;
+  }
   resource household-tx {
     record-matches: func() -> list<record-match>;
+    record-match-handles: func() -> list<own<record-match-handle>>;
   }
   resource tx-scope;
   record event-envelope {
