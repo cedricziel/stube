@@ -343,6 +343,22 @@ public struct Disc: Decodable, Sendable {
     }
 }
 
+/// Embedded lyrics for a caller-visible track.
+public struct LyricsResponse: Decodable, Sendable {
+    /// Language tag, when present in the source.
+    public let lang: String?
+    /// Timestamped lines, when the source contains synchronized lyrics.
+    public let synced: [SyncedLyric]?
+    /// Plain lyric text, when present.
+    public let unsynced: String?
+
+    enum CodingKeys: String, CodingKey {
+        case lang = "lang"
+        case synced = "synced"
+        case unsynced = "unsynced"
+    }
+}
+
 /// One page of the photos of an album.
 public struct PhotosAlbumAssetPage: Decodable, Sendable {
     /// The photos, in the album's sort order.
@@ -436,6 +452,26 @@ public struct PhotosAlbumTotals: Decodable, Sendable {
     }
 }
 
+public struct PhotosTimelineBucket: Decodable, Sendable {
+    public let count: Int64
+    public let etag: String
+    public let key: String
+
+    enum CodingKeys: String, CodingKey {
+        case count = "count"
+        case etag = "etag"
+        case key = "key"
+    }
+}
+
+public struct PhotosTimelineBucketContents: Decodable, Sendable {
+    public let items: [PhotosTimelineBucketItem]
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+    }
+}
+
 public struct PhotosTimelineBucketItem: Decodable, Sendable {
     /// In an album, who added it: `stube:core:account:<uuid>`.
     public let addedBy: String?
@@ -469,6 +505,14 @@ public struct PhotosTimelineBucketItem: Decodable, Sendable {
         case thumbV = "thumb_v"
         case thumbhash = "thumbhash"
         case w = "w"
+    }
+}
+
+public struct PhotosTimelineBucketList: Decodable, Sendable {
+    public let buckets: [PhotosTimelineBucket]
+
+    enum CodingKeys: String, CodingKey {
+        case buckets = "buckets"
     }
 }
 
@@ -514,6 +558,19 @@ public struct ShoppingPage: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case items = "items"
         case nextCursor = "next_cursor"
+    }
+}
+
+/// One synchronized lyric line.
+public struct SyncedLyric: Decodable, Sendable {
+    /// Offset from the start of the track in milliseconds.
+    public let startMs: Int64
+    /// Lyric text at this offset.
+    public let text: String
+
+    enum CodingKeys: String, CodingKey {
+        case startMs = "start_ms"
+        case text = "text"
     }
 }
 

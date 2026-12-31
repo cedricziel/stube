@@ -5400,6 +5400,11 @@ export interface components {
             /** @description Who a shared space is for; left out for a home. */
             audience?: components["schemas"]["FilesSpaceAudience"];
             /**
+             * @description Whether the caller may change what the space holds. A folder inside it can still be
+             *     shared with them for editing when this is `false`. Older servers leave it out.
+             */
+            can_edit?: boolean;
+            /**
              * Format: uuid
              * @description The space id.
              */

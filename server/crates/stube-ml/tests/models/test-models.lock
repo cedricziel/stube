@@ -27,7 +27,6 @@ licence = "MIT"
 memory_estimate_mib = 1
 profiles = ["test"]
 source = "generated in-repo (photo-intelligence D17)"
-index_name = "ml_faces_hnsw_test_tiny"
 files = [
   { name = "detector.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-detector.onnx", size = 1060, sha256 = "b45a2ac1e377e43e9a7a51ec29d9c1ea1425c2018c95ad8753deaa4bdfa849dd" },
   { name = "recognizer.onnx", url = "https://github.com/cedricziel/stube/releases/download/models-2027.1/test-tiny-face-recognizer.onnx", size = 1132, sha256 = "07352718338d9c437c24071f744d51015792db2ead929a2e18625a9e6ecbb7cc" },

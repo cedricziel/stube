@@ -3472,6 +3472,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
                 httpClient: widget.httpClient,
                 isSessionActive: _isActiveSession,
                 onAuthenticationFailure: _authenticationFailure,
+                onSignInAgain: _signInAgain,
                 retryDeadline: _ownerAlbumRetryDeadline,
                 onRetryAfter: _rememberOwnerAlbumRetryDeadline,
                 copies: _sendCopy,
@@ -4154,10 +4155,26 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
-  /// Confirms the still-active session, persists its safe next route, then delegates all
-  /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
-  Future<void> _authenticationFailure(AccountSession session) =>
-      _signOut(session, authenticationFailure: true);
+  /// Signs [session]'s account out, if its sign-in has really ended. A server that refuses
+  /// even a fresh token has not ended it: the screen says so and the person stays.
+  Future<void> _authenticationFailure(AccountSession session) async {
+    if (await _signInEnded(session)) {
+      await _signOut(session, authenticationFailure: true);
+    }
+  }
+
+  Future<bool> _signInEnded(AccountSession session) async =>
+      session.tokens.serverConfirmedRevocation ||
+      await session.tokens.presence() == TokenPresence.absent;
+
+  /// The person asked to sign in again, or opened something that was refused.
+  Future<void> _signInAgain(AccountSession session) async {
+    if (await _signInEnded(session)) {
+      await _signOut(session, authenticationFailure: true);
+    } else {
+      await _reauthenticateLibrary(session);
+    }
+  }
 
   // ---- The iPhone Share extension's snapshot (photos-share-import 5.2), armed only by
   // `widget.shareSnapshot`.
@@ -4246,6 +4263,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(setup.feed.forget(_snapshotScopeOf(session)));
   }
 
+  /// Confirms the still-active session, persists its safe next route, then delegates all
+  /// account cleanup to the SDK. No account data is touched when the chooser cannot be saved.
   Future<void> _signOut(
     AccountSession session, {
     bool authenticationFailure = false,
@@ -4717,8 +4736,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           httpClient: widget.httpClient,
           isSessionActive: _isActiveSession,
           onAuthenticationFailure: _authenticationFailure,
-          onReauthenticate: (session) =>
-              unawaited(_reauthenticateLibrary(session)),
+          onReauthenticate: (session) => unawaited(_signInAgain(session)),
           retryDeadline: _ownerAlbumRetryDeadline,
           onRetryAfter: _rememberOwnerAlbumRetryDeadline,
           copies: _sendCopy,

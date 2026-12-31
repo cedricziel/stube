@@ -207,9 +207,6 @@ pub struct CatalogEntry {
     /// Its thresholds, for a face model.
     #[serde(default)]
     pub thresholds: Option<FaceThresholds>,
-    /// The HNSW index that holds its face embeddings.
-    #[serde(default)]
-    pub index_name: Option<String>,
     /// The upstream project.
     #[serde(default)]
     pub source: Option<String>,
@@ -310,9 +307,6 @@ impl Catalog {
                             "{key}: face models cannot have image-text metadata"
                         ));
                     }
-                    if model.index_name.is_none() {
-                        errors.push(format!("{key}: a face model needs an HNSW index name"));
-                    }
                     if model.thresholds.is_none() {
                         errors.push(format!("{key}: a face model needs its thresholds"));
                     }
@@ -348,9 +342,6 @@ impl Catalog {
                         }
                     } else {
                         errors.push(format!("{key}: image-text metadata is required"));
-                    }
-                    if model.index_name.is_some() {
-                        errors.push(format!("{key}: only a face model has an index name"));
                     }
                 }
             }
@@ -448,7 +439,6 @@ mod tests {
                 cluster_distance: 0.5,
                 min_faces: 3,
             }),
-            index_name: (task == Task::Face).then(|| "ml_faces_hnsw_test".to_owned()),
             source: None,
         }
     }
@@ -572,22 +562,5 @@ mod tests {
         );
 
         assert_eq!(errors(vec![model]), Vec::<String>::new());
-    }
-
-    #[test]
-    fn face_model_needs_index_name() {
-        let mut model = entry(
-            Task::Face,
-            "MIT",
-            "https://github.com/cedricziel/stube/releases/download/models-2027.1/a.onnx",
-        );
-        model.index_name = None;
-
-        let found = errors(vec![model]);
-
-        assert!(
-            found.iter().any(|error| error.contains("HNSW index")),
-            "{found:?}"
-        );
     }
 }

@@ -72,6 +72,28 @@ extension StubeClient {
             query: [("size", size.map { String($0) })])
     }
 
+    /// The request `getTimelineBucket` sends.
+    public func getTimelineBucketRequest(key: String, view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets", key],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketContents {
+        try await send(getTimelineBucketRequest(key: key, view: view, kind: kind))
+    }
+
+    /// The request `getTrackLyrics` sends.
+    public func getTrackLyricsRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "tracks", id, "lyrics"],
+            query: [])
+    }
+
+    public func getTrackLyrics(id: String) async throws -> LyricsResponse {
+        try await send(getTrackLyricsRequest(id: id))
+    }
+
     /// The request `listAlbumAssets` sends.
     public func listAlbumAssetsRequest(id: String, cursor: String? = nil, limit: Int? = nil, newSince: String? = nil) throws -> URLRequest {
         try request(
@@ -161,6 +183,17 @@ extension StubeClient {
 
     public func listTaskLists(cursor: String? = nil, limit: Int? = nil, deleted: Bool? = nil) async throws -> TaskListPage {
         try await send(listTaskListsRequest(cursor: cursor, limit: limit, deleted: deleted))
+    }
+
+    /// The request `listTimelineBuckets` sends.
+    public func listTimelineBucketsRequest(view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets"],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func listTimelineBuckets(view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketList {
+        try await send(listTimelineBucketsRequest(view: view, kind: kind))
     }
 
     /// The request `listTracks` sends.
