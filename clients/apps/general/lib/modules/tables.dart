@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
+import 'package:general/modules/chip_label.dart';
 import 'package:material_ui/material_ui.dart' hide TableRow, TableCell;
 import 'package:stube_core/stube_core.dart'
     show HouseholdMember, StubeProblem, newIdempotencyKey;
@@ -1704,7 +1705,7 @@ class _TablesState extends State<_Tables> {
                 children: [
                   for (final field in table.fields)
                     ChoiceChip(
-                      label: Text(field.name),
+                      label: ChipLabel(field.name),
                       selected: _filterFieldId == field.id,
                       onSelected: (_) => setState(() {
                         _filterFieldId = field.id;
@@ -1773,13 +1774,13 @@ class _TablesState extends State<_Tables> {
                 runSpacing: tokens.space2,
                 children: [
                   ChoiceChip(
-                    label: Text(copy.defaultOrder),
+                    label: ChipLabel(copy.defaultOrder),
                     selected: _sortFieldId.isEmpty,
                     onSelected: (_) => setState(() => _sortFieldId = ''),
                   ),
                   for (final field in table.fields)
                     ChoiceChip(
-                      label: Text(field.name),
+                      label: ChipLabel(field.name),
                       selected: _sortFieldId == field.id,
                       onSelected: (_) =>
                           setState(() => _sortFieldId = field.id),
@@ -1792,12 +1793,12 @@ class _TablesState extends State<_Tables> {
                 runSpacing: tokens.space2,
                 children: [
                   ChoiceChip(
-                    label: Text(copy.ascending),
+                    label: ChipLabel(copy.ascending),
                     selected: !_sortDescending,
                     onSelected: (_) => setState(() => _sortDescending = false),
                   ),
                   ChoiceChip(
-                    label: Text(copy.descending),
+                    label: ChipLabel(copy.descending),
                     selected: _sortDescending,
                     onSelected: (_) => setState(() => _sortDescending = true),
                   ),
@@ -2473,7 +2474,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
               children: [
                 for (final (kind, label) in kinds)
                   ChoiceChip(
-                    label: Text(label),
+                    label: ChipLabel(label),
                     selected: _kind == kind,
                     onSelected: enabled
                         ? (_) => setState(() => _kind = kind)
@@ -2926,7 +2927,7 @@ class _RowEditorState extends State<_RowEditor> {
                               (false, copy.no),
                             ])
                               ChoiceChip(
-                                label: Text(label),
+                                label: ChipLabel(label),
                                 selected: _booleans[field.id] == value,
                                 onSelected: enabled
                                     ? (_) => setState(() {

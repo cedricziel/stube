@@ -9,6 +9,7 @@ import 'package:stube_ui/stube_ui.dart';
 import '../texts/hub_texts.dart';
 import '../texts/list_share_texts.dart';
 import '../texts/tasks_texts.dart';
+import 'chip_label.dart';
 import 'module_status_page.dart';
 import 'task_lines.dart';
 import 'task_share.dart';
@@ -1487,7 +1488,7 @@ class _TasksState extends State<_Tasks> {
       Align(
         alignment: AlignmentDirectional.centerStart,
         child: ChoiceChip(
-          label: Text(says.repeatWeekly),
+          label: ChipLabel(says.repeatWeekly),
           selected: weekly,
           onSelected: enabled
               ? (value) => setState(() => weekly = value)

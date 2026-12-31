@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/chip_labels.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/german_screen.dart';
@@ -722,6 +723,15 @@ void main() {
     await open(t);
     await rightClick(t, find.text('Mlik'));
     expect(offered(t), ['Done']);
+  });
+
+  testWidgets('the_weekly_choice_is_whole_with_large_text', (t) async {
+    await open(t, language: StubeLanguage.german, textScale: 2);
+    t.view.physicalSize = const Size(320, 844);
+    await t.pumpAndSettle();
+    expect(find.text('Jede Woche wiederholen'), findsOneWidget);
+    expectWholeChips(t);
+    expect(t.takeException(), isNull);
   });
 
   for (final (language, textScale) in [
