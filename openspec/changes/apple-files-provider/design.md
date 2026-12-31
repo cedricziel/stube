@@ -1,0 +1,113 @@
+# Design
+
+## Context
+
+See proposal.md for the reason. What exists shapes the approach:
+
+- Files already has stable IDs, a content version and a row version per node, a change state per space, conditional writes, byte ranges, previews, a trash and resumable uploads.
+- A refresh token works once. Using it from two processes counts as theft and ends the sign-in, so an extension cannot share Hub's.
+- `hub-watch-direct-connection` lets Hub hand the Watch a sign-in of its own with a code that is already approved.
+- Saving a file asked for `core:write`, which also opens the household, shares, tokens and sign-ins.
+- Apple runs the extension in its own process, starts and stops it at will, and keeps the local copies itself.
+
+A small test extension on Xcode 27.3 showed what the two systems offer:
+
+| | iPhone and iPad (from 17.4) | Mac |
+| --- | --- | --- |
+| Listing, opening, saving, previews | yes | yes |
+| Trash | yes, can be switched off only from iOS 18 | from macOS 13 |
+| **Keep Downloaded** set by the extension | no | from macOS 13 |
+| Reading parts of a file | no, always the whole file | from macOS 12.3 |
+| Search answered by the extension | no | from macOS 26 |
+| Keeping unsent drafts when the place is removed | no | yes |
+| Works without the member allowing it | yes | no, System Settings asks first |
+
+## Goals / Non-Goals
+
+**Goals:** no lost edit, no file that stays after access ended and the device was online, one implementation for both platforms, and a sign-in that cannot do more than files.
+
+**Non-Goals:** a second sync engine, a shared database with Hub, push through Apple, and code shared with the Dart sync of **Offline folder**.
+
+## Decisions
+
+### Apple keeps the copies, Stube answers questions
+
+The extension implements the replicated File Provider protocol: the system owns downloads, eviction, local edits and retries, and asks the extension to list, fetch, create, change and delete. The extension keeps no index of files. The older protocol, where the app manages the copies itself, exists only on iOS. A sync engine of our own, as **Offline folder** has, would repeat what the system does and could not show files that are not downloaded.
+
+### One Swift package, two thin extensions
+
+`clients/swift/StubeFiles` holds the translation between Files and the File Provider types, the change states, the saves and the sign-in. It depends on `StubeAPI` only. The iOS and macOS extension targets hold the principal class and their entitlements. Tests call the package against a fake HTTP server, without a device.
+
+### Item identity
+
+An item's identifier is its global ID, so a rename or move keeps it. The root lists the spaces: a space's folder has the identifier of its root folder, and its name is the space's name, or **Home**. Nothing can be created, renamed or trashed at the top level, because a space is made in Hub.
+
+The content version is `content_version` and the metadata version is `version`. External nodes, whose bytes the server does not hand out, are left out of listings.
+
+### Changes
+
+The sync anchor is a small JSON document: a format number and the change state of every space, by space ID. For a change request the extension asks each space for what changed since its state, reads those nodes in batches of 100, and reports nodes it can no longer view as deleted. A space that disappeared is reported as deleted, a new one as an added folder. When a space answers 410 `cannot-calculate-changes`, the anchor counts as expired and the system lists again. That is also what happens after every change of visibility, because the ACL epoch is part of the state.
+
+An anchor holds IDs and states, never names.
+
+The system asks for changes when somebody looks at a folder. Hub signals it too, always for the working set, because the system ignores other signals: when it opens, after its own changes, and from the event stream while it is open. There is no push through Apple, because that would tell Apple when a household changes files.
+
+### Saving
+
+A save uploads the bytes in resumable parts and then attaches them with `createFile` or `replaceFileContent`. The `Idempotency-Key` is derived from the item, its base version and the BLAKE3 hash of the new bytes, so a repeat after a lost reply or a restarted extension changes nothing twice.
+
+- **New item:** `on_conflict: fail`. A taken name is reported as a collision, and the system renames the local file. When the bytes are the same, the existing file is adopted.
+- **Changed content:** `If-Match` with the base version. After 412 the local draft is saved beside the original as "Name (edited on Anna's Mac).ext", with the device's name as Hub knows it, and the answer for the original carries the server's version and asks the system to fetch it. Nothing is merged and nothing dropped.
+- **Rename and move:** `If-Match` with the row version. After 412 the server's name and place win, because no content is at stake.
+- **Trash:** always the trash of the space, never a permanent deletion. Only an item already in the trash can be deleted for good.
+- **Refused by the server:** a refused draft is never thrown away. It stays on the device, marked as not sent. Answering with the server's version would undo the edit without a trace, so that is only done when no content is at stake.
+
+A space with `can_edit: false` offers no writing, so apps show its files as read-only from the start. That only guides the apps: the system still passes on direct changes, and the server refuses them. In the simulator, items that allowed nothing but reading did not appear at all. Group 5 checks this on a real device before choosing what a read-only item allows.
+
+Files that only matter to the local machine (`.DS_Store`, lock and temporary files) are excluded from sync, by a fixed list.
+
+### A sign-in of its own
+
+The code and its redemption follow the Watch: a row in `core.device_authorizations`, approved, 60 seconds, linked to Hub's refresh family, redeemed by a preregistered public client that cannot start a request itself. The client is `stube-files-provider`. The Watch's code path becomes one function with a client and a scope list, not a copy.
+
+Hub's native side redeems the code and stores the refresh token in a Keychain group shared with the extension, on this device only and readable after the first unlock, because the system also syncs while the screen is locked. From then on only the extension renews it, one renewal at a time, and stores the new token before using it. Hub deletes it when the member turns the place off.
+
+Turning the place on again ends the previous one, so a member sees one entry per device.
+
+### `core:upload`
+
+The scope opens uploading and attaching a blob. `core:write` includes it, so no existing client changes. The alternatives were giving the extension `core:write`, which would let a stolen sign-in invite people and create tokens, or saving through WebDAV, which needs no core scope but cannot resume.
+
+### When access ends
+
+After `invalid_grant` or a 401 that a renewal does not fix, the extension reports that it is not signed in and stops asking. What follows depends on unsent drafts:
+
+- **Nothing waits to be sent:** the place and its downloaded copies are removed.
+- **Mac, with drafts:** the place is removed with the option that keeps unsent drafts in a folder outside it, and Hub names that folder.
+- **iPhone and iPad, with drafts:** the system would delete them with the place. So the downloaded copies without changes are removed, the place stays signed out with the drafts in it, and Hub asks whether to sign in again or to discard them.
+
+Hub does this, and the extension does it when Hub is closed and the system allows it. The extension cannot tell a lost reply from an ended sign-in, so it never reconnects by itself.
+
+A device that stays offline keeps its downloaded copies. The guide says so.
+
+### Portability
+
+Nothing new lands on the server's disk. Files saved through the extension are ordinary managed files.
+
+### Data, events and contracts
+
+The column that links a code to Hub's family comes with the Watch's migration, so this change adds none. No new event, no new module schema, no change to `Module` or `ModuleCtx`. `stube-sdk` gains the constant `UPLOAD_SCOPE`, additive.
+
+## Risks / Trade-offs
+
+- [The Mac shows the place only after the member allows it in System Settings] → Hub detects that and shows the way there.
+- [A renewal's reply gets lost and ends the sign-in] → A retry within 60 seconds. After that one tap in Hub. Drafts that were not sent survive.
+- [A household of 100 000 files makes the first listing slow] → Folders are listed when opened. The working set reports changes only.
+- [An app saves very often] → Each save is a version, as everywhere in Files.
+- [Case or Unicode differences between names] → The server's rule decides, and a collision is reported as such.
+- [Items could behave differently on iOS 17 and 18, which no simulator here can run] → The guide names the versions that were checked.
+- [New Apple identifiers and profiles are needed before a TestFlight build] → Simulator builds work without them, signed ad hoc so that the Keychain group exists. The Mac extension needs real signing. Creating them is the owner's step.
+
+## Migration Plan
+
+The server ships first. Hub offers the place only when the server knows the sign-in. To roll back, remove the setting from Hub, which removes the place on its next start, and end the `stube-files-provider` sign-ins.
