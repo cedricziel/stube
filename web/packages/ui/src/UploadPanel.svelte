@@ -123,7 +123,7 @@
             <ProgressBar label={t.uploads.all} value={overall} />
           </span>
           {#if progress}<span class="percent">
-              {Math.floor(overall * 100)}%
+              {t.uploads.percent(Math.floor(overall * 100))}
             </span>{/if}
         {/if}
       {:else}

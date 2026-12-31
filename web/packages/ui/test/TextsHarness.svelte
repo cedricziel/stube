@@ -4,7 +4,8 @@
   import { ProblemError } from "@stube/sdk";
   import { untrack } from "svelte";
 
-  let { texts }: { texts?: UiTexts } = $props();
+  let { texts, sending = false }: { texts?: UiTexts; sending?: boolean } =
+    $props();
   untrack(() => {
     if (texts) provideUiTexts(texts);
   });
@@ -29,3 +30,12 @@
   onretry={() => undefined}
   oncancel={() => undefined}
 />
+{#if sending}
+  <UploadPanel
+    rows={[{ id: "b", name: "b.jpg", state: "active", fraction: 0.44 }]}
+    onretry={() => undefined}
+    oncancel={() => undefined}
+    collapsible
+    progress
+  />
+{/if}
