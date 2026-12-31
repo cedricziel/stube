@@ -1,9 +1,10 @@
 import { flushSync, mount, unmount } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { axeViolations } from "../../../packages/ui/test/axe.ts";
 import { launcherApps } from "../../src/launcher/apps.ts";
 import { DynamicApps } from "../../src/launcher/dynamic.ts";
+import { loadTexts } from "../../src/texts/index.ts";
 import LauncherHost from "./LauncherHost.svelte";
 import "@stube/tokens/tokens.css";
 import { filesFixture, manifestFixture, shellFixture } from "../fixtures.ts";
@@ -312,6 +313,35 @@ describe("launcher results", () => {
     await expect
       .poll(() => shell.windows.deepLink())
       .toBe("/app" + (trip[0]?.deep_link ?? ""));
+  });
+
+  it.each([
+    ["de", ["Einkaufen", "Shopping"]],
+    ["en", ["Shopping", "Shopping"]],
+  ])("a_first_list_has_its_%s_name", async (language, names) => {
+    await loadTexts(language);
+    onTestFinished(async () => {
+      await loadTexts("en");
+    });
+    // Only the first list, which nobody renamed, comes with its German name as its text.
+    const lists = ["<b>Einkaufen</b>", ""].map((snippet, index) => ({
+      ...trip[0],
+      id: `stube:tasks:list:${String(index)}`,
+      type: "tasks/list",
+      icon: "list",
+      title: "Shopping",
+      snippet,
+      deep_link: `/tasks/lists/${String(index)}`,
+    }));
+    showLauncher(() => Promise.resolve(Response.json({ items: lists })));
+    typeQuery("Einkaufen");
+    await expect
+      .poll(() =>
+        [...document.querySelectorAll<HTMLElement>("[role=option]")].map(
+          (option) => option.innerText.trim(),
+        ),
+      )
+      .toEqual(names);
   });
 
   it("snippet_markup_rendered_as_text", async () => {

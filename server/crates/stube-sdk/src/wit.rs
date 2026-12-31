@@ -11,6 +11,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("content", include_str!("../wit/content.wit")),
     ("dates", include_str!("../wit/dates.wit")),
     ("events", include_str!("../wit/events.wit")),
+    ("http-outbound", include_str!("../wit/http-outbound.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
     ("module", include_str!("../wit/module.wit")),
@@ -115,6 +116,52 @@ mod tests {
         for interface in ["notify-types", "notify"] {
             assert!(interfaces.iter().any(|declared| declared == interface));
         }
+    }
+
+    #[test]
+    fn http_outbound_wit_declares_check_and_send() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "http-outbound")
+            .copied()
+            .expect("`http-outbound` WIT document");
+        let (resolve, package) = parse("http-outbound", source);
+        let interfaces = interfaces(&resolve, package);
+        for interface in ["http-outbound-types", "http-outbound"] {
+            assert!(
+                interfaces.iter().any(|declared| declared == interface),
+                "`http-outbound` lacks `{interface}`: {interfaces:?}"
+            );
+        }
+        assert!(source.contains("check: func(url: string) -> result<_, egress-error>;"));
+        assert!(source.contains(
+            "send: func(request: outbound-request) -> result<outbound-response, egress-error>;"
+        ));
+
+        let types = resolve.packages[package]
+            .interfaces
+            .values()
+            .map(|id| &resolve.interfaces[*id])
+            .find(|interface| interface.name.as_deref() == Some("http-outbound-types"))
+            .expect("`http-outbound-types` interface");
+        let TypeDefKind::Record(response) = &resolve.types[types.types["outbound-response"]].kind
+        else {
+            panic!("outbound-response must be a record");
+        };
+        assert!(
+            response
+                .fields
+                .iter()
+                .any(|field| field.name == "host" && field.ty == Type::String),
+            "outbound-response must carry the answering host"
+        );
+        let TypeDefKind::Enum(reasons) = &resolve.types[types.types["egress-reason"]].kind else {
+            panic!("egress-reason must be an enum");
+        };
+        assert!(
+            reasons.cases.iter().any(|case| case.name == "invalid"),
+            "egress-reason must have invalid"
+        );
     }
 
     #[test]

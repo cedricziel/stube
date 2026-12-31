@@ -40,10 +40,12 @@ Open a photo and press Left or Right to browse the loaded photos. Press Play/Pau
 
 ## Listen to music
 
-Choose **Music** and select a track. Now Playing shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. Select Replay at the end to listen again. Back stops playback and returns to the track list.
+Choose **Music** to browse tracks by title. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
+
+Select a track to open Now Playing, which shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. Select Replay at the end to listen again. Back stops playback and returns to your track list or results.
 
 ## Checks
 
 From the repository root on macOS with Xcode 27 and XcodeGen, run `make tv-check`. This builds the app from a temporary copy of its sources and verifies the simulator application identifier required for Keychain access. It removes the copy without launching a simulator.
 
-Run `swift test` on macOS for request, authorization, paging and AVFoundation checks. The playback fixture uses one second of silence and makes no network requests.
+Run `swift test` on macOS for request, authorization, paging, title search and AVFoundation checks. The fixtures make no network requests, and the playback fixture uses one second of silence.

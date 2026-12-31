@@ -72,13 +72,20 @@ struct Connect: View {
 }
 
 struct Library: View {
+    @Environment(Connection.self) private var connection
     let api: Media
     let listing: Listing
     let title: String
 
     var body: some View {
         NavigationStack {
-            Shelf(api: api, listing: listing).navigationTitle(listing == .albums ? "" : title)
+            Group {
+                if listing == .tracks {
+                    TracksShelf(api: api, connection: connection).navigationTitle(title)
+                } else {
+                    Shelf(api: api, listing: listing).navigationTitle(listing == .albums ? "" : title)
+                }
+            }
         }
     }
 }
@@ -121,24 +128,14 @@ struct Shelf: View {
             } else {
                 ScrollViewReader { reader in
                     ScrollView {
-                        LazyVGrid(
-                            columns: [.init(.adaptive(minimum: listing == .tracks ? 600 : 360))], spacing: 48
-                        ) {
+                        LazyVGrid(columns: [.init(.adaptive(minimum: 360))], spacing: 48) {
                             ForEach(items) { entry in
-                                if listing == .tracks {
-                                    NavigationLink {
-                                        NowPlaying(api: api, track: entry, connection: connection)
-                                    } label: {
-                                        MusicTrackCard(api: api, track: entry)
+                                tile(entry)
+                                    .task(id: returnTo == entry.id) {
+                                        guard returnTo == entry.id else { return }
+                                        focused = entry.id
+                                        returnTo = nil
                                     }
-                                } else {
-                                    tile(entry)
-                                        .task(id: returnTo == entry.id) {
-                                            guard returnTo == entry.id else { return }
-                                            focused = entry.id
-                                            returnTo = nil
-                                        }
-                                }
                             }
                         }.padding()
                         paging
@@ -159,7 +156,7 @@ struct Shelf: View {
                 var seen = Set(items.map(\.id))
                 let additions = page.items.filter { seen.insert($0.id).inserted }
                 items += additions
-                if cursor != nil, listing != .tracks, let next = additions.first { focused = next.id }
+                if cursor != nil, let next = additions.first { focused = next.id }
                 cursor = page.nextCursor
             } catch MediaError.denied {
                 connection.denied(api)
@@ -181,7 +178,7 @@ struct Shelf: View {
         } else if loading {
             ProgressView()
         } else if items.isEmpty {
-            Text(listing == .tracks ? "No tracks" : listing == .albums ? "No albums" : "This album is empty")
+            Text(listing == .albums ? "No albums" : "This album is empty")
         }
     }
 

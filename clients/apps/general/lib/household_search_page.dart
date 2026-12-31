@@ -27,7 +27,11 @@ class HouseholdSearchPage extends StatefulWidget {
 
   /// The row's label, starting with the local viewer's name, and its icon, or
   /// null for objects Hub cannot open.
-  final ({String label, String icon})? Function(SearchItem, HubTexts) source;
+  final ({String title, String label, String icon})? Function(
+    SearchItem,
+    HubTexts,
+  )
+  source;
 
   /// Opens a verified object and closes this page on success.
   final Future<bool> Function(SearchItem, bool Function()) open;
@@ -151,7 +155,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
       for (final item in _page?.items ?? const <SearchItem>[])
         if (widget.source(item, says) case final source?)
           StubeValueTile(
-            title: item.title,
+            title: source.title,
             value: source.label,
             icon: source.icon,
             onTap: _opening ? null : () => unawaited(_open(item)),

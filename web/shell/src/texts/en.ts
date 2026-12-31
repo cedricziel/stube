@@ -147,6 +147,8 @@ export const en = {
     albums: "Albums",
     album: "Album",
     note: "Note",
+    /** The German names of the first task lists, by their stored name. */
+    firstLists: {} as Record<string, string>,
     items: (count: number) =>
       `${String(count)} ${count === 1 ? "item" : "items"}`,
     sharedBy: (person: string) => `Shared by ${person}`,

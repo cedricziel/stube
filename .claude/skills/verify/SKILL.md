@@ -677,6 +677,8 @@ Run `make tv-check` from the repository root on macOS with Xcode 27 and XcodeGen
 
 With a synthetic track, check artwork and a missing cover, pause and resume with the remote, skip near either end, replay at completion and use Back to stop. With VoiceOver, focus progress and check spoken units, including a track over an hour and one without a known duration. Confirm that video still uses AVKit.
 
+On Music, check searching by part of a title keeps typing local until submission, Clear returns to title order, paging and retry keep the search, an unmatched title shows the empty state, and the remote reaches the search field, Search and Clear.
+
 ## Verify notes on every surface
 
 This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. It moves a note and takes the move back on the desktop, in that page and with the assistant. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.

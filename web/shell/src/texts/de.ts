@@ -140,6 +140,7 @@ export const de: Texts = {
     albums: "Alben",
     album: "Album",
     note: "Notiz",
+    firstLists: { Shopping: "Einkaufen", Chores: "Hausarbeit" },
     items: (count) =>
       `${String(count)} ${count === 1 ? "Element" : "Elemente"}`,
     sharedBy: (person) => `Geteilt von ${person}`,

@@ -3,6 +3,10 @@
 //! Core search checks `view` when a query runs, which only household editors hold, so a
 //! member losing access needs no reindex. Every write that changes a name, or deletes or
 //! restores a row, documents it in the same transaction.
+//!
+//! The text of a first list that nobody renamed is its German name: the search finds the list
+//! by it, and a client with German words knows from it to show that name. Any other document
+//! has no text.
 
 use std::sync::{Arc, OnceLock};
 
@@ -19,6 +23,9 @@ use crate::store::{HOUSEHOLD, failed};
 
 /// `2` from the start, so households that already have tasks are indexed after the upgrade.
 const DOCUMENT_VERSION: u32 = 2;
+
+/// `3` gave the first lists their German names, so their documents are built again.
+const LIST_VERSION: u32 = 3;
 
 const PAGE: usize = 200;
 
@@ -39,18 +46,27 @@ impl Indexed {
         }
     }
 
+    const fn version(self) -> u32 {
+        match self {
+            Self::List => LIST_VERSION,
+            Self::Item | Self::Chore => DOCUMENT_VERSION,
+        }
+    }
+
     const fn select(self) -> &'static str {
         match self {
             Self::List => {
-                "SELECT id,revision,name AS title,now() AS changed,
-                 deleted_at IS NOT NULL AS gone FROM household_lists"
+                "SELECT id,revision,name AS title,
+                 CASE WHEN legacy='shopping' AND name='Shopping' THEN 'Einkaufen'
+                 WHEN legacy='chores' AND name='Chores' THEN 'Hausarbeit' ELSE '' END AS body,
+                 now() AS changed,deleted_at IS NOT NULL AS gone FROM household_lists"
             }
             Self::Item => {
-                "SELECT id,revision,label AS title,updated_at AS changed,
+                "SELECT id,revision,label AS title,'' AS body,updated_at AS changed,
                  deleted_at IS NOT NULL AS gone FROM shopping_items"
             }
             Self::Chore => {
-                "SELECT id,revision,title,updated_at AS changed,
+                "SELECT id,revision,title,'' AS body,updated_at AS changed,
                  deleted_at IS NOT NULL AS gone FROM chores"
             }
         }
@@ -76,8 +92,8 @@ impl Indexed {
     }
 }
 
-/// ID, revision, title, when it changed, and whether it is deleted.
-type Row = (Uuid, i64, String, OffsetDateTime, bool);
+/// ID, revision, title, text, when it changed, and whether it is deleted.
+type Row = (Uuid, i64, String, String, OffsetDateTime, bool);
 
 fn global(kind: Indexed, id: Uuid) -> Result<GlobalId, Problem> {
     GlobalId::from_parts("tasks", kind.name(), id).map_err(|e| Problem::internal(&e))
@@ -85,11 +101,11 @@ fn global(kind: Indexed, id: Uuid) -> Result<GlobalId, Problem> {
 
 fn document(
     kind: Indexed,
-    (id, revision, title, changed, _): Row,
+    (id, revision, title, body, changed, _): Row,
 ) -> Result<IndexDocument, Problem> {
     let id = global(kind, id)?;
     Ok(IndexDocument::new(
-        id, revision, title, "", changed, changed,
+        id, revision, title, body, changed, changed,
     ))
 }
 
@@ -165,7 +181,7 @@ pub(super) fn contribute(contributions: &mut Contributions, context: &Arc<OnceLo
         let documents = Documents(context.clone(), kind);
         contributions.add(
             SearchSource::new(format!("tasks/{}", kind.name()), Arc::new(documents))
-                .version(DOCUMENT_VERSION),
+                .version(kind.version()),
         );
     }
 }

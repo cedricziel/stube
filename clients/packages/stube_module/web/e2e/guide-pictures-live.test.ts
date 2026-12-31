@@ -7,7 +7,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
  * Invites a person and joins as them on a real server, which checks the steps in the invitation
  * guides. A failure names the guides to update. Runs under `scripts/live-server.py`
  * with `STUBE_LIVE_HOST=localhost`, and is skipped without it. Set `GUIDE_SHOTS` to the
- * `docs/images` folder to save the pictures too.
+ * `docs/images` folder to save the pictures too, the German ones in `joining/de`.
  */
 interface Live {
   readonly origin: string;
@@ -104,7 +104,7 @@ it.skipIf(!file)("invite-someone.md and join-a-household.md: from the invitation
   await save(desk, "members.png");
 });
 
-it.skipIf(!file)("a person with a German phone joins in German", async () => {
+it.skipIf(!file)("de/join-a-household.md: a person with a German phone joins in German", async () => {
   const { origin, cookies } = JSON.parse(readFileSync(file ?? "", "utf8")) as Live;
   const desk = await openInvitations(origin, cookies);
   await desk.getByRole("button", { name: "Create link" }).click();
@@ -116,11 +116,22 @@ it.skipIf(!file)("a person with a German phone joins in German", async () => {
   expect(await phone.locator("html").getAttribute("lang")).toBe("de");
   await phone.getByLabel("Benutzername").fill("jonas");
   await phone.getByLabel("Dein Name").fill("Jonas");
+  await phone.getByLabel("Dein Name").blur();
+  // The steps come first on this page. The picture ends below the passkey button, above the key.
+  await phone
+    .getByRole("button", { name: "Passkey erstellen und beitreten" })
+    .evaluate((button) => window.scrollBy(0, button.getBoundingClientRect().bottom + 24 - window.innerHeight));
+  await save(phone, "de/join.png");
   await phone.getByRole("button", { name: "Passkey erstellen und beitreten" }).click();
+  await phone.getByRole("button", { name: "Wiederherstellungscodes zeigen" }).waitFor();
+  await save(phone, "de/recovery-offer.png");
   await phone.getByRole("button", { name: "Wiederherstellungscodes zeigen" }).click();
   await phone.getByRole("heading", { name: "Sichere diese Wiederherstellungscodes" }).waitFor();
   await phone.getByRole("link", { name: "Ich habe sie gesichert" }).click();
   await phone.getByRole("heading", { name: "Weiter als Jonas" }).waitFor();
+  await save(phone, "de/continue.png");
   await phone.getByRole("button", { name: "Weiter", exact: true }).click();
   await phone.getByRole("heading", { name: /, Jonas$/ }).waitFor();
+  await phone.getByRole("button", { name: "Fotos" }).waitFor();
+  await save(phone, "de/apps-phone.png");
 });

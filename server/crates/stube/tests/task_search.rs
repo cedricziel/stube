@@ -156,6 +156,69 @@ async fn tasks_are_searchable() {
     f.stop().await;
 }
 
+/// A client with German words shows the German name of a first list that nobody renamed,
+/// and knows it by this text of the hit.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_untouched_first_list_is_found_under_its_german_name() {
+    let f = setup().await;
+    let user = f.token("user", SCOPES, "/api", f.home);
+    let lists = send(&f, &user, "GET", "/lists", None);
+    let first = |legacy: &str| {
+        lists["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["legacy"] == legacy)
+            .unwrap()
+            .clone()
+    };
+    for (legacy, german, stored) in [
+        ("shopping", "Einkaufen", "Shopping"),
+        ("chores", "Hausarbeit", "Chores"),
+    ] {
+        let list = first(legacy);
+        finds(&f, &user, german, &[hit("list", &list, &list, stored)]).await;
+        let reply = f.rest(
+            &user,
+            "GET",
+            &format!("/api/v1/search?mode=lexical&query={german}"),
+            None,
+        );
+        let snippet = reply.body["items"][0]["snippet"].as_str().unwrap();
+        assert_eq!(snippet.replace("<b>", "").replace("</b>", ""), german);
+    }
+
+    let shopping = first("shopping");
+    let path = format!("/lists/{}", id(&shopping));
+    let body = json!({"name": "Markt", "revision": shopping["revision"]});
+    send(&f, &user, "PUT", &path, Some(body));
+    finds(
+        &f,
+        &user,
+        "Markt",
+        &[hit("list", &shopping, &shopping, "Markt")],
+    )
+    .await;
+    finds(&f, &user, "Einkaufen", &[]).await;
+    // Only the household's first lists have a German name, whatever others are called.
+    let own = send(
+        &f,
+        &user,
+        "POST",
+        "/lists",
+        Some(json!({"name": "Shopping"})),
+    );
+    finds(
+        &f,
+        &user,
+        "Shopping",
+        &[hit("list", &own, &own, "Shopping")],
+    )
+    .await;
+    finds(&f, &user, "Einkaufen", &[]).await;
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn search_follows_delete_and_undo() {
     let f = setup().await;

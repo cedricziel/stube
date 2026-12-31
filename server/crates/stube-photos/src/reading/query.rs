@@ -137,7 +137,7 @@ mod tests {
 
     fn embedder(url: &str) -> Embedder {
         let config = PhotosConfig::parse(&json!({"ml_url": url, "ml_token": TOKEN})).unwrap();
-        let worker = Worker::from_config(&config).unwrap().unwrap();
+        let worker = Worker::for_search(&config).unwrap().unwrap();
         Embedder::new(Arc::new(worker)).unwrap()
     }
 

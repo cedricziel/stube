@@ -14,7 +14,8 @@ import 'package:photos/app_root.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_start.dart';
 import 'package:photos/backup/item_picture.dart';
-import 'package:photos/backup/library_source.dart' show LibraryAccess;
+import 'package:photos/backup/library_source.dart'
+    show LibraryAccess, LibraryAlbum;
 import 'package:photos/backup/restore_check.dart';
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_status.dart';
@@ -63,6 +64,7 @@ final _screens = {
   'albums-tab-left-behind-delete',
   'photo-access',
   'photo-access-off',
+  'backup-setup',
   'backup-restored',
   'backup-idle',
   'backup-running',
@@ -79,6 +81,10 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
+
+/// The German screen, for the invitation, photo access, setup and a backup at rest.
+const _german = bool.fromEnvironment('PHOTOS_SCREEN_GERMAN');
+const _language = _german ? StubeLanguage.german : StubeLanguage.english;
 const _drawTiles = bool.fromEnvironment('PHOTOS_SCREEN_TILES');
 
 /// Another window for the album screens, as width x height, and its text size.
@@ -145,9 +151,15 @@ void main() {
       await _export(tester, screen, _size, output!);
       return;
     }
-    if (screen.startsWith('photo-access')) {
+    if (screen.startsWith('photo-access') || screen == 'backup-setup') {
       final off = screen == 'photo-access-off';
       final ports = FakePorts();
+      if (screen == 'backup-setup') {
+        ports.automaticPhone = 'phone';
+        ports.albums = const [
+          LibraryAlbum(id: 'camera', name: 'Camera', count: 1284),
+        ];
+      }
       tester.view.physicalSize = _size * _pixelRatio;
       tester.view.devicePixelRatio = _pixelRatio;
       addTearDown(tester.view.reset);
@@ -159,14 +171,18 @@ void main() {
           child: MaterialApp(
             debugShowCheckedModeBanner: false,
             theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
-            home: Scaffold(
-              body: PhotosBackupOnboarding(
-                scope: const AccountScope(
-                  server: 'https://home.example.org',
-                  account: 'alex',
+            builder: (context, child) =>
+                StubeLanguageScope(language: _language, child: child!),
+            home: StubeTranslated(
+              child: Scaffold(
+                body: PhotosBackupOnboarding(
+                  scope: const AccountScope(
+                    server: 'https://home.example.org',
+                    account: 'alex',
+                  ),
+                  ports: ports.ports,
+                  onFinished: (_) {},
                 ),
-                ports: ports.ports,
-                onFinished: (_) {},
               ),
             ),
           ),
@@ -174,13 +190,24 @@ void main() {
       );
       ports.reads.single.complete(access(LibraryAccess.notDetermined));
       await tester.pumpAndSettle();
+      final allow = _german ? 'Zugriff erlauben' : 'Allow access';
+      final settings = _german ? 'Einstellungen öffnen' : 'Open settings';
       if (off) {
-        await tester.tap(find.text('Allow access'));
+        await tester.tap(find.text(allow));
         await tester.pump();
         ports.requests.single.complete(access(LibraryAccess.denied));
         await tester.pumpAndSettle();
       }
-      expect(find.text(off ? 'Open settings' : 'Allow access'), findsOneWidget);
+      if (screen == 'backup-setup') {
+        await tester.tap(find.text(allow));
+        await tester.pump();
+        ports.requests.single.complete(access(LibraryAccess.full));
+        await tester.pump();
+        ports.countReplies.single.complete(1284);
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text(off ? settings : allow), findsOneWidget);
+      }
       await _export(tester, screen, _size, output!);
       return;
     }
@@ -439,6 +466,8 @@ void main() {
                 theme: StubeTheme.light(),
                 darkTheme: StubeTheme.dark(),
                 themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
+                builder: (context, child) =>
+                    StubeLanguageScope(language: _language, child: child!),
                 home: AppRoot(
                   httpClient: client,
                   openStorage: phone.open,
@@ -514,9 +543,18 @@ void main() {
         break;
       case 'invitation':
       case 'invited-sign-in':
-        await tester.tap(find.text('I have an invitation link'));
+        await tester.tap(
+          find.text(
+            _german
+                ? 'Ich habe einen Einladungslink'
+                : 'I have an invitation link',
+          ),
+        );
         await tester.pumpAndSettle();
-        expect(find.text('Use your invitation'), findsOneWidget);
+        expect(
+          find.text(_german ? 'Einladung verwenden' : 'Use your invitation'),
+          findsOneWidget,
+        );
         if (screen == 'invited-sign-in') {
           await tester.enterText(find.byType(TextField), '$home/invite/sample');
           await tester.pump();
@@ -873,6 +911,8 @@ final class _DrawnPictures extends BackupItemPictures {
 Widget _atRest() => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+  builder: (context, child) =>
+      StubeLanguageScope(language: _language, child: child!),
   home: PhotosBackupStatusScreen(
     status: ValueNotifier(
       PhotosBackupStatus(

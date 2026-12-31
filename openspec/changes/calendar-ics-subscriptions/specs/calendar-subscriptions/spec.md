@@ -144,9 +144,9 @@ the server process sees on its own interfaces, and ranges that the operator deni
 
 Stube SHALL follow at most three redirects, also to another server. A request SHALL carry
 nothing of an earlier address: no `Referer`, cookie, credential, path or query. The form and the
-guide SHALL say that a feed can lead to another server. When the last answer came from
-another server than the one in the address, its owner SHALL see that server's name, and
-nobody SHALL see its address.
+guide SHALL say that a feed can lead to another server. A final answer SHALL be a complete HTTP
+response within the limits, including `4xx` or `5xx`. When the final answer comes from another
+server than the one in the address, its owner SHALL see its name, and nobody SHALL see its address.
 
 #### Scenario: Another server
 
@@ -155,7 +155,7 @@ nobody SHALL see its address.
 
 #### Scenario: Who sees it
 
-- **WHEN** the other server answered last, well or with an error
+- **WHEN** the other server answered last, well or with a complete HTTP error response within the limits
 - **THEN** `subscription.answered_by` is its name for the owner over REST and MCP, web and Hub show it beside the server of the address, and it is in no log line, no export and no answer to anyone else
 
 #### Scenario: No longer true
@@ -165,7 +165,7 @@ nobody SHALL see its address.
 
 #### Scenario: No answer
 
-- **WHEN** a later read gets no final answer
+- **WHEN** a later read is aborted, oversized or timed out before a complete answer, or gets no answer at all
 - **THEN** the name of the last server that answered stays
 
 #### Scenario: Read it before subscribing
