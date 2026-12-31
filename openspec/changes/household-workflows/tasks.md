@@ -101,7 +101,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c2c-membership. Serialize membership removal with delivery
 
-- [ ] 12c2c-membership.1 After 12c2c, retain both commit orders with the gateway membership fixture. In `membership_removal_before_matched_enqueue_denies`, hold removal uncommitted, prove enqueue waits and require `JobError::Forbidden` after removal commits with no Job or execution. In `matched_enqueue_before_membership_removal_commits_job`, hold the accepted delivery open and prove removal waits for commit. Require removal to clear consent while preserving the original execution identity and Job. The default refusal fails these tests by never waiting or accepting the authorized handoff. Exercise dispatch races separately in 12c3.
+- [x] 12c2c-membership.1 After 12c2c, retain both commit orders with the gateway membership fixture. In `membership_removal_before_matched_enqueue_denies`, hold removal uncommitted, prove enqueue waits and require `JobError::Forbidden` after removal commits with no Job or execution. In `matched_enqueue_before_membership_removal_commits_job`, hold the accepted delivery open and prove removal waits for commit. Require removal to clear consent while preserving the original execution identity and Job. The default refusal fails these tests by never waiting or accepting the authorized handoff. Exercise dispatch races separately in 12c3.
 
 ## 12c3. Authorize the claimed Job
 
