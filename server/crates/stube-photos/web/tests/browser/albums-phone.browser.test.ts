@@ -351,6 +351,7 @@ describe("Photos tabs at phone width", () => {
 });
 
 describe("Photos in German on a phone", () => {
+  // Another system's fonts are a few pixels wider, so each row is held 10 px narrower than the phone.
   const byText = (label: string) =>
     [...document.querySelectorAll<HTMLButtonElement>("button")].find(
       (button) => button.textContent.trim() === label && button.checkVisibility(),
@@ -371,31 +372,31 @@ describe("Photos in German on a phone", () => {
     }
   }
 
-  it("the_timeline_title_line_is_one_row_at_390px", async () => {
-    await openAt(390, "/", 6, 0, "de");
+  it("the_timeline_title_line_is_one_row_at_390px_with_room_to_spare", async () => {
+    await openAt(380, "/", 6, 0, "de");
     await beside("Auswählen", "Hochladen");
     expect(byText("Hochladen")?.querySelector("svg")).not.toBeNull();
   });
 
-  it("select_stays_beside_the_tabs_at_320px_where_nothing_can_be_uploaded", async () => {
-    await openAt(320, "/", 6, 0, "de", false);
+  it("select_stays_beside_the_tabs_at_320px_with_room_to_spare_where_nothing_can_be_uploaded", async () => {
+    await openAt(310, "/", 6, 0, "de", false);
     await beside("Auswählen");
   });
 
   it("the_albums_title_line_is_one_row_at_390px", async () => {
-    await openAt(390, "/albums", 6, 0, "de");
+    await openAt(380, "/albums", 6, 0, "de");
     await beside("Neues Album");
     expect(byText("Neues Album")?.getBoundingClientRect().width).toBeLessThan(60);
   });
 
-  it("all_five_filters_are_on_one_line_at_320px", async () => {
-    await openAt(320, "/", 6, 0, "de");
+  it("all_five_filters_are_on_one_line_at_320px_with_room_to_spare", async () => {
+    await openAt(310, "/", 6, 0, "de");
     const chips = () => [...document.querySelectorAll<HTMLElement>(".filters label")];
     await waitFor(() => {
       expect(chips()).toHaveLength(5);
     });
     expect(new Set(chips().map((chip) => Math.round(chip.getBoundingClientRect().top))).size).toBe(1);
-    for (const chip of chips()) expect(chip.getBoundingClientRect().right).toBeLessThanOrEqual(320);
+    for (const chip of chips()) expect(chip.getBoundingClientRect().right).toBeLessThanOrEqual(310);
   });
 
   it.each([320, 390])("the_albums_switch_is_one_row_with_the_chosen_one_in_view_at_%ipx", async (width) => {

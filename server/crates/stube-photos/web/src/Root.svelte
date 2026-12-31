@@ -1794,7 +1794,7 @@
     />
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar" class:narrow={compact} class:slim>
+  <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
     {#if compact && albumsAllowed && !onAlbums}
@@ -2152,6 +2152,10 @@
     gap: var(--space-1) var(--space-2);
     min-block-size: 0;
     padding: var(--space-1) var(--space-3);
+  }
+  /* The smallest phones give up some margin, so that a row fits with wider fonts too. */
+  .topbar.narrow.tight {
+    padding-inline: var(--space-2);
   }
   /* Select and Upload move to a further line together. */
   .buttons {
