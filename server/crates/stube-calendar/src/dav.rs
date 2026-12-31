@@ -20,8 +20,8 @@ use axum::{
 };
 use http::{HeaderMap, Method, StatusCode as Status, Uri, header::CONTENT_TYPE};
 use stube_dav::{
-    Depth, Multistatus, PropFindMode, PropName, PropStat, Property, Response as Entry, parse_depth,
-    parse_propfind,
+    Asked, Multistatus, PropName, Property, Response as Entry, Write, asked, ctag_name, file,
+    need_privileges, privileges, refusal,
 };
 use stube_sdk::{
     AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, ProtocolSpec,
@@ -179,15 +179,6 @@ async fn handle(
     }
 }
 
-fn xml(result: &Multistatus) -> Response {
-    (
-        Status::MULTI_STATUS,
-        [(CONTENT_TYPE, "application/xml; charset=utf-8")],
-        result.render(),
-    )
-        .into_response()
-}
-
 /// What a phone needs to find its way, for a page or a calendar.
 fn page(label: &str, kind: &str) -> Vec<Property> {
     vec![
@@ -206,16 +197,6 @@ fn page(label: &str, kind: &str) -> Vec<Property> {
             format!("<D:href>{HOME}</D:href>"),
         ),
     ]
-}
-
-/// Changes with every name and `ETag` in a calendar, so a phone need not list one that is as it
-/// was. A vendor extension that many clients read; the standard one is RFC 6578.
-fn ctag_name() -> PropName {
-    PropName::new("http://calendarserver.org/ns/", "getctag")
-}
-
-fn asks_ctag(mode: &PropFindMode) -> bool {
-    matches!(mode, PropFindMode::Prop(names) if names.contains(&ctag_name()))
 }
 
 fn colour_name() -> PropName {
@@ -240,49 +221,8 @@ fn calendar(name: &str, colour: CalendarColour, edits: bool) -> Vec<Property> {
         colour_name(),
         format!("#{:06X}FF", colour.edge()),
     ));
-    // Some phones take `write-properties` alone for the right to change events.
-    let writes: &[_] = if edits {
-        &["write-content", "write-properties", "bind", "unbind"]
-    } else {
-        &[]
-    };
-    let held = ["read", "read-current-user-privilege-set"]
-        .iter()
-        .chain(writes);
-    let held = held.map(|name| format!("<D:privilege><D:{name}/></D:privilege>"));
-    props.push(Property::xml(
-        PropName::dav("current-user-privilege-set"),
-        held.collect::<String>(),
-    ));
+    props.push(privileges(edits));
     props
-}
-
-fn entry(path: &str, mut props: Vec<Property>, mode: &PropFindMode) -> Entry {
-    let mut absent = Vec::new();
-    match mode {
-        PropFindMode::AllProp => {}
-        PropFindMode::PropName => {
-            for p in &mut props {
-                p.value = None;
-            }
-        }
-        PropFindMode::Prop(names) => {
-            for name in names {
-                if !props.iter().any(|p| p.name == *name) {
-                    absent.push(Property::empty(name.clone()));
-                }
-            }
-            props.retain(|p| names.contains(&p.name));
-        }
-    }
-    let mut stats = Vec::new();
-    if !props.is_empty() || absent.is_empty() {
-        stats.push(PropStat::ok(props));
-    }
-    if !absent.is_empty() {
-        stats.push(PropStat::failed(Status::NOT_FOUND, absent));
-    }
-    Entry::props(path, stats)
 }
 
 async fn find(
@@ -292,30 +232,21 @@ async fn find(
     headers: &HeaderMap,
     body: &[u8],
 ) -> Result<Response, Status> {
-    let depth = parse_depth(headers.get("depth").and_then(|v| v.to_str().ok()))
-        .map_err(|_| Status::BAD_REQUEST)?;
-    if depth == Depth::Infinity {
-        return Err(Status::FORBIDDEN);
-    }
-    let mode = parse_propfind(body).map_err(|_| Status::BAD_REQUEST)?.mode;
-    if matches!(&mode,PropFindMode::Prop(names) if names.len()>32 || names.iter().any(|n|n.namespace.len()+n.name.len()>256))
-    {
-        return Err(Status::PAYLOAD_TOO_LARGE);
-    }
+    let depth = headers.get("depth").and_then(|v| v.to_str().ok());
+    let Asked { mode, deep } = asked(depth, body)?;
     let mut result = Multistatus::new();
-    let deep = depth == Depth::One;
     match folder {
         Some(folder) if folder.path == path => {
             let displays = store.displays().await.map_err(|e| e.status())?;
             let mut props = store.shown(&folder, &displays);
-            if asks_ctag(&mode) {
+            if mode.asks(&ctag_name()) {
                 props.push(store.ctag(&folder, account).await?);
             }
-            result.push(entry(path, props, &mode));
+            result.push(Entry::selected(path, props, &mode));
             if deep {
                 for (href, tag) in store.listing(&folder).await? {
                     let path = format!("{path}{href}");
-                    result.push(entry(&path, properties(tag), &mode));
+                    result.push(Entry::selected(&path, file(&tag.to_string(), ICAL), &mode));
                 }
             }
         }
@@ -323,38 +254,36 @@ async fn find(
             let name = folder.name(path).ok_or(Status::NOT_FOUND)?;
             let found = store.lookup(&folder, name).await?;
             let (_, tag, _) = found.ok_or(Status::NOT_FOUND)?;
-            result.push(entry(path, properties(tag), &mode));
+            result.push(Entry::selected(path, file(&tag.to_string(), ICAL), &mode));
         }
-        None if path == ME => result.push(entry(path, page("Me", "<D:principal/>"), &mode)),
+        None if path == ME => {
+            result.push(Entry::selected(path, page("Me", "<D:principal/>"), &mode));
+        }
         None => {
-            result.push(entry(path, page("Calendar", "<D:collection/>"), &mode));
+            result.push(Entry::selected(
+                path,
+                page("Calendar", "<D:collection/>"),
+                &mode,
+            ));
             if deep {
                 let displays = store.displays().await.map_err(|e| e.status())?;
                 for folder in store.places().map(Folder::new).collect::<Vec<_>>() {
                     let mut props = store.shown(&folder, &displays);
-                    if asks_ctag(&mode) {
+                    if mode.asks(&ctag_name()) {
                         props.push(store.ctag(&folder, account).await?);
                     }
-                    result.push(entry(&folder.path, props, &mode));
+                    result.push(Entry::selected(&folder.path, props, &mode));
                 }
             }
         }
     }
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }
 
 fn resource(folder: Option<Folder>, path: &str) -> Result<(Folder, &str), Status> {
     let folder = folder.ok_or(Status::NOT_FOUND)?;
     let name = folder.name(path).ok_or(Status::NOT_FOUND)?;
     Ok((folder, name))
-}
-
-fn properties(tag: Uuid) -> Vec<Property> {
-    vec![
-        Property::empty(PropName::dav("resourcetype")),
-        Property::text(PropName::dav("getetag"), format!("\"{tag}\"")),
-        Property::text(PropName::dav("getcontenttype"), ICAL),
-    ]
 }
 
 impl Store {
@@ -458,8 +387,8 @@ async fn upload(
     let (folder, href) = resource(folder, path)?;
     if !folder.place.edits() {
         return Ok(match store.lookup(&folder, href).await? {
-            Some(_) => needs("write-content", path),
-            None => needs("bind", &folder.path),
+            Some(_) => needs(Write::Content, path),
+            None => needs(Write::Bind, &folder.path),
         });
     }
     let media = headers
@@ -546,7 +475,7 @@ async fn remove(
     }
     let (folder, href) = resource(folder, path)?;
     if !folder.place.edits() {
-        return Ok(needs("unbind", &folder.path));
+        return Ok(needs(Write::Unbind, &folder.path));
     }
     let mut tags = headers.get_all(http::header::IF_MATCH).iter();
     if tags.next().and_then(ETag::parse).is_none() || tags.next().is_some() {
@@ -562,18 +491,10 @@ async fn remove(
 }
 
 /// The refusal of RFC 3744, section 7.1.1, for a calendar that the caller can only see.
-fn needs(privilege: &str, path: &str) -> Response {
-    calendar_error(&format!(
-        "<D:need-privileges><D:resource><D:href>{path}</D:href>\
-         <D:privilege><D:{privilege}/></D:privilege></D:resource></D:need-privileges>"
-    ))
+fn needs(write: Write, path: &str) -> Response {
+    calendar_error(&need_privileges(write, path))
 }
 
 fn calendar_error(element: &str) -> Response {
-    (
-        Status::FORBIDDEN,
-        [(CONTENT_TYPE, "application/xml; charset=utf-8")],
-        format!(r#"<D:error xmlns:D="DAV:" xmlns:C="{CAL}">{element}</D:error>"#),
-    )
-        .into_response()
+    refusal(CAL, element).into_response()
 }

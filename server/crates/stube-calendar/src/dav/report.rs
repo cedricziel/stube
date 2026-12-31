@@ -1,5 +1,5 @@
 //! Whole-event multiget, and collection queries for all events or a time range.
-use super::{CAL, Folder, Response, Status, Store, calendar_error, entry, properties, xml};
+use super::{CAL, Folder, ICAL, IntoResponse, Response, Status, Store, calendar_error};
 use crate::{import::MAX_EVENTS, occurrences::budget};
 use futures_util::TryStreamExt as _;
 use quick_xml::{
@@ -7,7 +7,7 @@ use quick_xml::{
     events::Event,
     name::{Namespace, ResolveResult},
 };
-use stube_dav::{DAV, Multistatus, PropFindMode, PropName, Property, Response as Entry};
+use stube_dav::{DAV, Multistatus, PropFindMode, PropName, Property, Response as Entry, file};
 use stube_ical::{Window, occurrences};
 
 #[derive(PartialEq, Eq)]
@@ -212,7 +212,7 @@ pub(super) async fn report(
         (names, _) => names,
     };
     let data = PropName::new(CAL, "calendar-data");
-    let include = matches!(&mode,PropFindMode::Prop(names) if names.contains(&data));
+    let include = mode.asks(&data);
     // One snapshot for the whole report. Omit payloads on ETag-only refreshes.
     let query =
         sqlx::query_as::<_, (String, Option<uuid::Uuid>, Option<String>)>(if requested.is_some() {
@@ -243,7 +243,7 @@ pub(super) async fn report(
         }
         let path = format!("{}{href}", folder.path);
         if let Some(tag) = tag {
-            let mut props = properties(tag);
+            let mut props = file(&tag.to_string(), ICAL);
             if let Some(source) = source {
                 let Some(left) = remaining.checked_sub(source.len()) else {
                     // A phone asks again for the names that did not fit. A query names
@@ -260,12 +260,12 @@ pub(super) async fn report(
                 field.value = field.value.map(|s| s.replace('\r', "&#13;"));
                 props.push(field);
             }
-            result.push(entry(&path, props, &mode));
+            result.push(Entry::selected(&path, props, &mode));
         } else if answer_missing {
             result.push(Entry::status(path, Status::NOT_FOUND));
         }
     }
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }
 
 #[cfg(test)]
