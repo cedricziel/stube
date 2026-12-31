@@ -2,6 +2,8 @@
 #![cfg(feature = "workflows")]
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+#[path = "workflows/handoff.rs"]
+mod handoff;
 #[path = "common/inprocess.rs"]
 mod inprocess;
 #[path = "common/net.rs"]
@@ -14,13 +16,18 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use parity::Fixture;
 use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
+use stube_jobs::events::{EventTypes, ModuleEvents};
+use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::authz::{Access, Authz, MAX_BATCH, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
+use stube_sdk::events::Events;
 use stube_sdk::exports::{ExportSink, ExportTarget, Exporter, FileWriter};
+use stube_sdk::jobs::Jobs;
 use stube_sdk::{
     AccountId, AllContributions, BoxFuture, Capability, GlobalId, HouseholdId, HouseholdTx, Jti,
-    Module, Principal, PrincipalKind::User, Problem, Role, Scopes, TxScope, TxSource,
+    Manifest, Migration, Module, Principal, PrincipalKind::User, Problem, Role, Scopes, TxScope,
+    TxSource,
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
 use stube_workflows::Workflows;
@@ -29,6 +36,20 @@ use uuid::Uuid;
 const MODULE: &str = "workflows";
 const SCOPES: [&str; 3] = ["core:read", "workflows:read", "workflows:write"];
 const SCOPE: &str = "workflows:write";
+
+/// Installs Workflows schema in the fixture database without contributing its subscriber
+/// to the fixture server's background event loops; handoff tests drive delivery directly.
+struct FixtureWorkflows(Workflows);
+
+impl Module for FixtureWorkflows {
+    fn manifest(&self) -> Manifest {
+        self.0.manifest()
+    }
+
+    fn migrations(&self) -> &'static [Migration] {
+        self.0.migrations()
+    }
+}
 
 struct Harness {
     f: Fixture,
@@ -54,14 +75,21 @@ fn principal(account: AccountId, household: HouseholdId) -> Principal {
 }
 
 async fn harness() -> Harness {
-    let f = Fixture::with_modules(vec![Box::new(Workflows)]).await;
-    let manifest = Workflows.manifest();
+    let f = Fixture::with_modules(vec![Box::new(FixtureWorkflows(Workflows::default()))]).await;
+    let module = Workflows::default();
+    let manifest = module.manifest();
     let contributions =
-        Arc::new(stube::server::contributions_for(vec![Box::new(Workflows)]).unwrap());
+        Arc::new(stube::server::contributions_for(vec![Box::new(module.clone())]).unwrap());
     let schema = Arc::new(stube_authz::validator::compile(&contributions).unwrap());
     let engine = Arc::new(stube_authz::engine::Engine::new(schema));
     let authz = stube_authz::ModuleAuthz::new(Arc::clone(&engine), manifest.id);
     let source = ModuleTxSource::new(f.db().clone(), manifest.id).unwrap();
+    let registry = Arc::new(KindRegistry::from_contributions(&contributions, |id| {
+        id != MODULE
+    }));
+    let jobs: Arc<dyn Jobs> = Arc::new(ModuleJobs::new(MODULE, registry));
+    let event_types = Arc::new(EventTypes::from_contributions(&contributions));
+    let events: Arc<dyn Events> = Arc::new(ModuleEvents::new(MODULE, event_types));
     let ctx = ModuleCtxBuilder::new(
         &manifest,
         json!({}),
@@ -72,8 +100,12 @@ async fn harness() -> Harness {
     .cursors(Arc::new(NoCursors))
     .tx_source(Arc::new(source))
     .service::<dyn Authz>(Capability::Authz, Arc::new(authz))
+    .service::<dyn Jobs>(Capability::Jobs, Arc::clone(&jobs))
+    .service::<dyn Events>(Capability::Events, events)
+    .service::<()>(Capability::RecordComparisons, Arc::new(()))
     .build()
     .unwrap();
+    module.start(ctx.clone()).await.unwrap();
     let principals = [
         principal(f.account, f.home),
         principal(f.new_member().await, f.home),
@@ -107,8 +139,19 @@ impl Harness {
     }
 
     async fn seed_rule(&self, owner: &Principal, label: &str) -> Rule {
-        let id = Uuid::now_v7();
         let binding = Uuid::now_v7();
+        self.seed_rule_at(owner, label, binding, 1, true).await
+    }
+
+    async fn seed_rule_at(
+        &self,
+        owner: &Principal,
+        label: &str,
+        binding: Uuid,
+        generation: i64,
+        enabled: bool,
+    ) -> Rule {
+        let id = Uuid::now_v7();
         let list = format!("stube:tasks:list:{}", Uuid::now_v7());
         let tx_scope = TxScope::from_principal(owner).unwrap();
         let mut tx = self.begin(&tx_scope).await;
@@ -116,16 +159,18 @@ impl Harness {
             "INSERT INTO m_workflows.rules ",
             "(household_id, id, owner_account_id, binding_id, generation, label, list_id, ",
             "approved_scopes, enabled, revision) ",
-            "VALUES ($1, $2, $3, $4, 1, $5, $6, ARRAY[$7], true, 1)"
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, ARRAY[$8], $9, 1)"
         );
         sqlx::query(insert)
             .bind(tx_scope.household())
             .bind(id)
             .bind(owner.account_id().unwrap())
             .bind(binding)
+            .bind(generation)
             .bind(label)
             .bind(&list)
             .bind(SCOPE)
+            .bind(enabled)
             .execute(tx.conn())
             .await
             .unwrap();

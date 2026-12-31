@@ -120,7 +120,7 @@ Use POST `/api/tasks/v1/chores/{id}/complete` or `tasks_complete_chore` with the
 
 ### Household Workflows
 
-The optional Workflows module keeps owner-only rules in `m_workflows.rules` under forced household RLS and the default purge. `workflows/rule` grants `view` and `manage` to its `owner`; the resolver requires `workflows:read`, filters to the caller's account and rechecks ownership through `ctx.authz()`. `list_id` is a global ID and no bearer token is stored. Account export writes sanitized rule definitions under `workflows/rules/` without binding, generation or approved scopes; household export leaves private labels out with a fixed note. Keep the launcher hidden until the group adds the editor.
+The optional Workflows module keeps owner-only rules in `m_workflows.rules` under forced household RLS and the default purge. `workflows/rule` grants `view` and `manage` to its `owner`; the resolver requires `workflows:read`, filters to the caller's account and rechecks ownership through `ctx.authz()`. `list_id` is a global ID and no bearer token is stored. Account export writes sanitized rule definitions under `workflows/rules/` without binding, generation or approved scopes; household export leaves private labels out with a fixed note. Keep the launcher hidden until the group adds the editor. For G11 d10b9bd4b, hand off private matches transactionally through `workflows.pantry`. Enforce durable uniqueness independently of queue dedup, and treat the `workflows.purchase` run ID as opaque. Keep production activation off until authorized dispatch exists, with dispatch left as an unavailable placeholder.
 
 ### Household Tables
 
