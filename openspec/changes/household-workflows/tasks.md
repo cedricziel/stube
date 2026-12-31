@@ -107,9 +107,17 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 12c3.1 After 12c2c-membership, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys. In `dispatch_before_revocation_commits_the_action`, prove the other commit order. Keep the claim's heartbeat running while its action waits, in `waiting_action_keeps_its_lease`. Refuse a cancelled Job or a replaced claim at the commit in `guarded_commit_needs_the_current_uncancelled_claim`, and never report a replaced claim as final in `replaced_claim_is_unavailable_and_the_new_one_writes_once`. Stop for a disabled account and a deleted household in `disabled_account_stops_the_action` and `household_deleted_after_the_claim_stops_the_action`. Prove both orders of a role change in `action_keeps_the_role_it_locked_while_a_change_waits` and `action_that_waits_for_a_role_change_runs_with_the_new_role`. Deny a Job of another household in `job_without_its_own_execution_is_denied`, and run the same path in a separate worker in `standalone_worker_runs_the_approved_action`. No migration, WIT or contract version changes.
 
+## 12d-suspended. Stop rules of a suspended household
+
+- [x] 12d-suspended.1 After 12c3, fail `household_suspended_after_the_claim_stops_the_action` and `lifted_suspension_never_revives_a_stopped_job` before a dispatch also requires that the household is not suspended. Answer `Stopped`, write nothing and keep the approval, so a later crossing works again once the suspension ends.
+
+## 12d-handoff. Deliver only approved crossings
+
+- [ ] 12d-handoff.1 After 12c3, fail `unapproved_crossing_leaves_no_run_or_job` and `refused_rule_does_not_block_another_rule` before the pantry subscriber hands its match to the approved enqueue. Send no deduplication key. Treat `Forbidden` as final for that match, keep no run for it and handle the rest of the event. Any other failure rolls the delivery back. Move the existing delivery tests to real, approved Records crossings and keep every case they cover.
+
 ## 12d. Execute an authorized shopping action
 
-- [ ] 12d.1 After group 12c3, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Keep activation unavailable until this passes.
+- [ ] 12d.1 After 12d-suspended and 12d-handoff, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Record the outcome on the run. In `stopped_retry_says_the_item_may_exist`, add a Workflows migration that marks a run that stops or fails after an earlier attempt as uncertain. Keep activation unavailable until this passes.
 
 ## 13a. Let Workflows manage its own comparison
 
@@ -129,7 +137,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 14. Inspect and retry
 
-- [ ] 14.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP.
+- [ ] 14.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP. Show an uncertain run as one whose item may already be on the list. Show a run whose worker died on its last attempt as failed, not as still running.
 
 ## 15. Configure on web
 
