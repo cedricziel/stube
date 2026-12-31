@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::contributions::{Contribution, Contributions};
-use crate::module::{Capability, MODULE_CONTRACT_VERSION};
+use crate::module::{Capability, Hosts, MODULE_CONTRACT_VERSION};
 use crate::{Manifest, Module};
 
 /// Why a module could not be registered.
@@ -55,6 +55,12 @@ pub enum RegistryError {
         module: &'static str,
         /// The capability name.
         capability: &'static str,
+    },
+    /// A module declares an HTTP host list, which no provider enforces yet.
+    #[error("module `{module}` declares an HTTP host list, which this server does not enforce yet")]
+    HostListNotEnforced {
+        /// The module id.
+        module: &'static str,
     },
     /// Module requirements form a cycle; the path starts and ends with the same id.
     #[error("module requirements form a cycle: {}", .0.join(" -> "))]
@@ -266,9 +272,10 @@ impl Registry {
     /// or names a module that is not registered,
     /// [`RegistryError::MissingRequirement`] when an enabled module requires a
     /// module that is not compiled in or is disabled, and [`RegistryError::Cycle`] when
-    /// requirements form a cycle, [`RegistryError::UnknownCapability`] and
+    /// requirements form a cycle, [`RegistryError::UnknownCapability`],
+    /// [`RegistryError::HostListNotEnforced`] and
     /// [`RegistryError::CapabilityNotProvided`] when an enabled module declares a
-    /// capability the server does not know or provide.
+    /// capability the server does not know, does not enforce or provide.
     pub fn resolve(&self, config: &ModulesConfig) -> Result<StartupOrder<'_>, RegistryError> {
         if let Some((unknown, _)) = config.configured.iter().find(|(id, enabled)| {
             (id.as_str() == CORE_ID && !**enabled)
@@ -302,6 +309,11 @@ impl Registry {
                     return Err(RegistryError::UnknownCapability {
                         module: manifest.id,
                         capability: name,
+                    });
+                }
+                if matches!(capability, Capability::HttpOutbound(Hosts::Allow(_))) {
+                    return Err(RegistryError::HostListNotEnforced {
+                        module: manifest.id,
                     });
                 }
                 if !self.provided.contains(name) {
@@ -848,6 +860,30 @@ mod tests {
             registry
                 .resolve(&ModulesConfig::default().disable("calendar"))
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn host_list_that_nobody_enforces_stops_the_start() {
+        let mut registry = Registry::default();
+        registry.provide(Capability::HttpOutbound(Hosts::Any));
+        registry
+            .register(Box::new(Using(
+                "calendar",
+                &[Capability::HttpOutbound(Hosts::Allow(&["school.example"]))],
+            )))
+            .unwrap();
+
+        let error = registry.resolve(&ModulesConfig::default()).unwrap_err();
+
+        assert_eq!(
+            error,
+            RegistryError::HostListNotEnforced { module: "calendar" }
+        );
+        assert!(
+            error.to_string().contains("`calendar`")
+                && error.to_string().contains("HTTP host list"),
+            "{error}"
         );
     }
 
