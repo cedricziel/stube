@@ -264,12 +264,13 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 
 - **WHEN** an iPhone refuses the schedule, reports Background App Refresh as denied and is not in Low Power Mode
 - **THEN** the warning says "Background App Refresh is off for Stube Photos, so your iPhone backs up only while the app is open." and offers "Open Settings"
-- **AND** German names the setting "Hintergrundaktualisierung", as the iPhone does
+- **AND** it goes on with "If the switch is greyed out, first turn on Background App Refresh under Settings > General.", without saying which of the two switches is off
+- **AND** German names the setting "Hintergrundaktualisierung" and the way to it "Einstellungen > Allgemein", as the iPhone does
 
 #### Scenario: Background App Refresh cannot be turned on
 
 - **WHEN** the iPhone reports it as restricted, by Screen Time or a profile, and is not in Low Power Mode
-- **THEN** the warning says the same sentence and offers no button
+- **THEN** the warning says only that Background App Refresh is off for Stube Photos and what follows, and offers no button
 
 #### Scenario: The cause is not known
 
