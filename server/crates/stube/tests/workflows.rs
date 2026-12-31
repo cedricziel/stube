@@ -103,8 +103,6 @@ async fn harness() -> Harness {
     .service::<dyn Jobs>(Capability::Jobs, Arc::clone(&jobs))
     .service::<dyn Events>(Capability::Events, events)
     .service::<()>(Capability::RecordComparisons, Arc::new(()))
-    .service::<()>(Capability::Actions, Arc::new(()))
-    .service::<()>(Capability::Mcp, Arc::new(()))
     .build()
     .unwrap();
     module.start(ctx.clone()).await.unwrap();
