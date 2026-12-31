@@ -34,6 +34,7 @@
   import type { MovedNote } from "./moved.ts";
   import MovedBack from "./MovedBack.svelte";
   import { Desk, type Draft } from "./desk.ts";
+  import { noteTexts } from "../texts/note.ts";
   import { Shelf } from "./shelf.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
@@ -46,12 +47,14 @@
 
   const ROUTES = ["/book/{book}/note/{note}", "/book/{book}"];
   const LOOK_MS = 30_000;
+  const n = noteTexts();
   /** This browser keeps text that is not saved. */
   let keeps = $state(true);
   const desk = untrack(
     () =>
       new Desk(
         ctx.api,
+        n,
         new Shelf(ctx, (now) => {
           keeps = now;
         }),
@@ -313,8 +316,8 @@
       const title = titleOf(name);
       if (!written) ctx.toast(`${title}: ${message}`, { kind: "error" });
       else if (written.copy)
-        ctx.toast(`Someone else changed ${title} meanwhile. Their text is kept, and yours is in ${titleOf(written.name)}.`);
-      else ctx.toast(`Your unsaved text in ${title} is saved now.`);
+        ctx.toast(n.save.both(title, titleOf(written.name)));
+      else ctx.toast(n.save.resumed(title));
       if (written) saved();
     });
 
@@ -630,8 +633,8 @@
         {/if}
         {#if gone}
           <div class="astray" role="alert">
-            <p>You can't open the note {titleOf(gone[1].name)} any more. Your unsaved text is still here.</p>
-            <Button size="sm" onclick={() => (rescuing = true)}>Show my text</Button>
+            <p>{n.rescue.line(titleOf(gone[1].name))}</p>
+            <Button size="sm" onclick={() => (rescuing = true)}>{n.rescue.show}</Button>
           </div>
         {/if}
         {#if problem}

@@ -1,0 +1,22 @@
+import { getContext, setContext } from "svelte";
+import type { NoteTexts } from "./note-en.ts";
+import type { VersionsTexts } from "./versions-en.ts";
+
+/** The texts of a window that is not in English, by the part of it that shows them. */
+export interface WindowTexts {
+  readonly note: NoteTexts;
+  readonly versions: VersionsTexts;
+}
+
+/**
+ * Files and Notes are two windows of one bundle, and only one of them may be translated yet. So
+ * each window hands its texts to the components inside it, and none reads them from the bundle.
+ */
+const TEXTS = Symbol("files-texts");
+
+export const provideTexts = (texts: WindowTexts): WindowTexts =>
+  setContext(TEXTS, texts);
+
+/** The texts of the window a component is in; unset in English. Call it while the component starts. */
+export const windowTexts = (): WindowTexts | undefined =>
+  getContext<WindowTexts | undefined>(TEXTS);

@@ -70,6 +70,20 @@ const TRANSLATED_FILES = [
   "PhotosSidebar.svelte",
   "empty-state.ts",
 ].map((file) => `server/crates/stube-photos/web/src/${file}`);
+/** The same for Files and Notes, whose windows are translated one after the other. */
+const TRANSLATED_IN_FILES = [
+  "asking.svelte.ts",
+  "LeaveQuestion.svelte",
+  "note-save.ts",
+  "note-tick.ts",
+  "notes/LinkedFrom.svelte",
+  "notes/NotePane.svelte",
+  "notes/Rename.svelte",
+  "notes/Versions.svelte",
+  "NoteView.svelte",
+  "SavedText.svelte",
+  "SaveHistory.svelte",
+].map((file) => `server/crates/stube-files/web/src/${file}`);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
  * apps use, which is translated with the first of them.
@@ -117,7 +131,7 @@ const styles: Linter.Config[] = [
     rules: { "stube/no-literal-colour": "error" },
   },
   {
-    files: [...TRANSLATED, ...TRANSLATED_FILES],
+    files: [...TRANSLATED, ...TRANSLATED_FILES, ...TRANSLATED_IN_FILES],
     ignores: UNTRANSLATED,
     plugins: { stube: plugin },
     rules: { "stube/no-literal-text": "error" },

@@ -7,6 +7,7 @@ import { INSUFFICIENT_STORAGE } from "@stube/upload";
 import { Desk } from "../../src/notes/desk.ts";
 import { hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 import { Shelf } from "../../src/notes/shelf.ts";
+import { note as texts } from "../../src/texts/note-en.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "../../test/notes-server.ts";
 import { saveNow, textOf, write } from "../../test/writing.ts";
@@ -447,7 +448,7 @@ it("a_text_is_deleted_only_when_the_server_took_what_the_page_shows", async () =
   const { ctx, unmount } = openNotes(server, "/");
   await unmount();
   who = ctx.session;
-  const desk = new Desk(server.api, new Shelf(ctx, () => undefined));
+  const desk = new Desk(server.api, texts, new Shelf(ctx, () => undefined));
   const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
   const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
   expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
@@ -477,7 +478,7 @@ describe("the desk behind an open page", () => {
     const { ctx, unmount } = openNotes(server, "/");
     await unmount();
     who = ctx.session;
-    const desk = new Desk(server.api, new Shelf(ctx, () => undefined));
+    const desk = new Desk(server.api, texts, new Shelf(ctx, () => undefined));
     desks.push(desk);
     return desk;
   };

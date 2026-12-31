@@ -4,6 +4,7 @@
   import { saveCopy } from "../note-save.ts";
   import type { Notebook } from "./api.ts";
   import type { Draft } from "./desk.ts";
+  import { noteTexts } from "../texts/note.ts";
   import { titleOf } from "./tree.ts";
 
   /** Gives a person their own text back whose note they cannot open any more. */
@@ -23,6 +24,9 @@
     ondone: (saved?: { readonly book: string; readonly note: string }) => void;
   } = $props();
 
+  const n = noteTexts();
+  const t = n.rescue;
+
   let chosen = $state<string>();
   const book = $derived(chosen ?? books.find((one) => one.own)?.id ?? books[0]?.id);
   let busy = $state(false);
@@ -39,10 +43,10 @@
     try {
       await navigator.clipboard.writeText(draft.text);
     } catch {
-      failure = "The text could not be copied. Select it here and copy it yourself.";
+      failure = t.notCopied;
       return;
     }
-    ctx.toast("Your text is copied. It also stays on this device.");
+    ctx.toast(t.copied);
   }
 
   async function save(): Promise<void> {
@@ -50,46 +54,50 @@
     if (parent === undefined || busy) return;
     busy = true;
     failure = "";
-    const { written, message, unsure, alone } = await saveCopy(ctx.api, { parent, name: draft.name, text: draft.text });
+    const { written, message, unsure, alone } = await saveCopy(
+      ctx.api,
+      { parent, name: draft.name, text: draft.text },
+      n,
+    );
     busy = false;
     if (written?.copy) ondone({ book: parent, note: written.copy });
-    else if (alone) failure = "You can't add notes to this notebook. Choose another one.";
-    else failure = unsure ? "Stube didn't confirm it. Your text is still here. Try again." : message;
+    else if (alone) failure = t.noNotes;
+    else failure = unsure ? t.unsure : message;
   }
 </script>
 
 <Dialog
   bind:open
   onclose={() => (sure = false)}
-  title="Your unsaved text"
-  description={`You can't open the note ${titleOf(draft.name)} any more. This text is only on this device.`}
+  title={t.title}
+  description={t.about(titleOf(draft.name))}
 >
   <div class="rescue">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <pre tabindex="0" role="region" aria-label="Your text">{draft.text}</pre>
+    <pre tabindex="0" role="region" aria-label={t.text}>{draft.text}</pre>
     {#if books.length}
       <Select
-        label="Notebook for the new note"
+        label={t.notebook}
         options={books.map(({ id, name }) => ({ value: id, label: name }))}
         bind:value={() => book, (id) => (chosen = id)}
         disabled={busy}
       />
     {/if}
     {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
-    {#if sure}<p role="alert">Delete this text from this device? Stube has no other copy of it.</p>{/if}
+    {#if sure}<p role="alert">{t.sure}</p>{/if}
   </div>
   {#snippet actions()}
     {#if sure}
       <div class="sure" {@attach focused}>
-        <Button variant="quiet" onclick={() => (sure = false)}>Cancel</Button>
-        <Button variant="danger" onclick={() => { ondone(); }}>Delete</Button>
+        <Button variant="quiet" onclick={() => (sure = false)}>{t.cancel}</Button>
+        <Button variant="danger" onclick={() => { ondone(); }}>{t.delete}</Button>
       </div>
     {:else}
-      <Button variant="quiet" disabled={busy} onclick={() => (open = false)}>Later</Button>
-      <Button variant="quiet" disabled={busy} onclick={() => (sure = true)}>Delete from this device</Button>
-      <Button disabled={busy} onclick={() => void copy()}>Copy text</Button>
+      <Button variant="quiet" disabled={busy} onclick={() => (open = false)}>{t.later}</Button>
+      <Button variant="quiet" disabled={busy} onclick={() => (sure = true)}>{t.remove}</Button>
+      <Button disabled={busy} onclick={() => void copy()}>{t.copy}</Button>
       <Button variant="primary" disabled={book === undefined} loading={busy} onclick={() => void save()}>
-        Save as a new note
+        {t.save}
       </Button>
     {/if}
   {/snippet}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { type Request, save, saveCopy } from "../src/note-save.ts";
+import { note as texts } from "../src/texts/note-en.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { BOOK, filled, type NotesServer } from "./notes-server.ts";
 
@@ -54,9 +55,9 @@ describe("Retrying a note save without an answer", () => {
       return response;
     });
     const request = replaced("Beans in June");
-    expect(await save(server.api, request)).toMatchObject({ unsure: true, unanswered: true });
-    expect(await save(server.api, request)).toMatchObject({ unsure: true, unanswered: true });
-    const saved = await save(server.api, request);
+    expect(await save(server.api, request, texts)).toMatchObject({ unsure: true, unanswered: true });
+    expect(await save(server.api, request, texts)).toMatchObject({ unsure: true, unanswered: true });
+    const saved = await save(server.api, request, texts);
     expect(saved.written?.base).toMatchObject({ etag: '"2"', text: "Beans in June" });
     expect(keys[0]).toEqual(expect.any(String) as unknown);
     expect(keys).toEqual([keys[0], keys[0], keys[0]]);
@@ -81,15 +82,15 @@ describe("Retrying a note save without an answer", () => {
       return response;
     });
     const request = { parent: BOOK, name: "Shopping.md", text: "Shopping\nMilk" };
-    expect(await saveCopy(server.api, request)).toMatchObject({
+    expect(await saveCopy(server.api, request, texts)).toMatchObject({
       unsure: true,
       unanswered: true,
     });
-    expect(await saveCopy(server.api, request)).toMatchObject({
+    expect(await saveCopy(server.api, request, texts)).toMatchObject({
       unsure: true,
       unanswered: true,
     });
-    const saved = await saveCopy(server.api, request);
+    const saved = await saveCopy(server.api, request, texts);
     expect(saved.written).toMatchObject({ name: "Shopping.md", copy: fileId(503) });
     expect([...server.files.values()].filter(({ name }) => name === "Shopping.md")).toHaveLength(1);
     expect(keys[0]).toEqual(expect.any(String) as unknown);
@@ -107,7 +108,7 @@ describe("Retrying a note save without an answer", () => {
         ? problem(409, "urn:stube:problem:files:name-conflict", "Name taken")
         : go(),
     );
-    const report = await save(server.api, replaced("Beans in June"));
+    const report = await save(server.api, replaced("Beans in June"), texts);
     expect(report.message).toContain("Name taken");
     expect(report.unsure).toBeUndefined();
     expect(report.unanswered).toBeUndefined();
@@ -122,8 +123,8 @@ describe("Retrying a note save without an answer", () => {
       return isPut(method, path) && puts++ === 0 ? proxy(status) : response;
     });
     const request = replaced("Beans in June");
-    expect(await save(server.api, request)).toMatchObject({ unsure: true, unanswered: true });
-    const saved = await save(server.api, request);
+    expect(await save(server.api, request, texts)).toMatchObject({ unsure: true, unanswered: true });
+    const saved = await save(server.api, request, texts);
     expect(saved.written?.base).toMatchObject({ etag: '"2"', text: "Beans in June" });
     expect(server.files.get(GARDEN)).toMatchObject({ text: "Beans in June", version: 2 });
     expect(server.writes).toHaveLength(2);
@@ -139,11 +140,11 @@ describe("Retrying a note save without an answer", () => {
       return isNew(method, path) && creates++ === 0 ? proxy(status) : response;
     });
     const request = { parent: BOOK, name: "Shopping.md", text: "Shopping\nMilk" };
-    expect(await saveCopy(server.api, request)).toMatchObject({
+    expect(await saveCopy(server.api, request, texts)).toMatchObject({
       unsure: true,
       unanswered: true,
     });
-    const saved = await saveCopy(server.api, request);
+    const saved = await saveCopy(server.api, request, texts);
     expect(saved.written).toMatchObject({ name: "Shopping.md", copy: fileId(503) });
     expect([...server.files.values()].filter(({ name }) => name === "Shopping.md")).toHaveLength(1);
     expect(server.writes).toHaveLength(2);
@@ -154,14 +155,14 @@ describe("Retrying a note save without an answer", () => {
   it("an_upload_that_fails_before_a_keyed_write_is_not_unanswered", async () => {
     const server = filled();
     intercept(server, async (method, _path, _init, go) => (method === "GET" ? go() : lost()));
-    const replace = await save(server.api, replaced("Beans in June"));
+    const replace = await save(server.api, replaced("Beans in June"), texts);
     expect(replace).toMatchObject({ unsure: true });
     expect(replace.unanswered).toBeUndefined();
     const copy = await saveCopy(server.api, {
       parent: BOOK,
       name: "Shopping.md",
       text: "Shopping\nMilk",
-    });
+    }, texts);
     expect(copy).toMatchObject({ unsure: true });
     expect(copy.unanswered).toBeUndefined();
     expect(server.writes).toEqual([]);

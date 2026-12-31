@@ -6,6 +6,7 @@
   import { itemWords } from "./note-parts.ts";
   import type { Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
+  import { noteTexts } from "./texts/note.ts";
 
   /**
    * A note, one fixed element for each part. Nothing from the note becomes an attribute besides
@@ -39,6 +40,7 @@
     named?: boolean;
   } = $props();
 
+  const t = noteTexts().view;
   const title = $derived(titled ? tree.find(({ is }) => /^(?:h\d|p)$/.test(is)) : undefined);
 
   const broken = new SvelteSet<string>();
@@ -109,7 +111,7 @@
           role="link"
           class="note"
           class:missing
-          title={missing ? "No note with this name yet" : undefined}
+          title={missing ? t.missing : undefined}
           onclick={() => {
             onfollow(part.link);
           }}>{words(part.link)}</button
@@ -144,7 +146,7 @@
           </span>
           <div class="ticked">{@render show(part.parts)}</div>
         {:else if part.done !== null}
-          <span class="box" class:done={part.done} role="img" aria-label={part.done ? "Done" : "Not done"}>
+          <span class="box" class:done={part.done} role="img" aria-label={part.done ? t.done : t.notDone}>
             {#if part.done}<Icon name="check" size="sm" />{/if}
           </span>
           <div>{@render show(part.parts)}</div>
