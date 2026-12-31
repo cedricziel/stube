@@ -178,10 +178,11 @@ impl RecordStore {
         else {
             return Err(hidden());
         };
-        let table = self.authorized(tx, account, collection, true).await?;
+        self.lock_collection(tx, collection).await?;
         if !Self::member(tx, account).await? {
             return Err(hidden());
         }
+        let table = self.authorized(tx, account, collection, false).await?;
         let locked: Option<(Uuid, Uuid)> = sqlx::query_as(
             "SELECT stock_field_id, minimum_field_id
              FROM core.record_comparisons
