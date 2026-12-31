@@ -127,7 +127,8 @@ pub(crate) async fn begin_event(
 pub(crate) fn engine() -> Engine {
     let core = stube_authz::builtins::builtins();
     let files = stube_testkit::fake_files::authz_type();
-    let photos = crate::authz::types();
+    let mut photos = crate::authz::types().to_vec();
+    photos.push(crate::authz::person());
     let schema = stube_authz::schema::compile(
         core.iter()
             .map(|def| (CORE_ID, def))

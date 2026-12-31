@@ -88,7 +88,7 @@ export const de: Texts = {
   close: "Schließen",
   cancel: "Abbrechen",
   tryAgain: "Noch einmal versuchen",
-  refresh: "Aktualisieren",
+  refresh: "Neu laden",
   events,
   names: { shared: "Haushalt", private: "Privat" },
   birthdays: {
@@ -222,7 +222,7 @@ export const de: Texts = {
     changedMeanwhile: (title) =>
       `„${title}“ wurde inzwischen geändert. Sieh es dir an und versuche es noch einmal.`,
     openFailed: (title) =>
-      `„${title}“ konnte nicht geöffnet werden. Aktualisiere die Ansicht und versuche es noch einmal.`,
+      `„${title}“ konnte nicht geöffnet werden. Lade die Ansicht neu und versuche es noch einmal.`,
     contactFailed: (title) =>
       `Der Kontakt „${title}“ konnte nicht geöffnet werden. Versuche es noch einmal.`,
     calendarGone: (name) => `„${name}“ gibt es nicht mehr.`,

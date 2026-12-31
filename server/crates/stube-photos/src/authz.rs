@@ -3,8 +3,7 @@
 //! `photos/asset` reads Files' permissions through its `source` relation, so a Files
 //! share or unshare changes what Photo viewers see without a Photos event. Albums are
 //! private by default: only their owner and sharees see them, never the household's
-//! administrators. `photos/person` belongs to photo-intelligence and is not declared
-//! here.
+//! administrators. `photos/person` is contributed by photo intelligence alone.
 
 use stube_sdk::authz::{AuthzTypeDef, SubjectType as S};
 
@@ -52,6 +51,18 @@ pub fn types() -> [AuthzTypeDef; 2] {
             .share_role("contributor", "add")
             .leavable(),
     ]
+}
+
+/// `photos/person`, someone whose face is in photos. Everybody but guests may see and name
+/// people, but each only those who are in a photo they may view (photo-intelligence design
+/// D12), which this type cannot say: see `PhotosStore::seen`.
+#[must_use]
+pub fn person() -> AuthzTypeDef {
+    AuthzTypeDef::new("person")
+        .permission("view", ["household:edit"])
+        .permission("edit", ["household:edit"])
+        .permission("delete", ["household:manage"])
+        .visibility("view")
 }
 
 #[cfg(test)]
@@ -330,6 +341,29 @@ mod tests {
         assert!(!can(&mut tx, &admin, "curate", &asset(asset_id)).await);
         assert!(!can(&mut tx, &alice, "share", &asset(asset_id)).await);
         assert!(!can(&mut tx, &alice, "curate", &asset(asset_id)).await);
+    }
+
+    #[tokio::test]
+    async fn guest_cannot_view_person() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "A").await;
+        let person = ObjectRef::new("photos/person", Uuid::now_v7());
+        for (role, may) in [
+            ("admin", [true, true, true]),
+            ("member", [true, true, false]),
+            ("guest", [false; 3]),
+        ] {
+            let principal = member(db, home, role).await;
+            let mut tx = begin(db, home).await;
+            for (permission, may) in ["view", "edit", "delete"].into_iter().zip(may) {
+                let can = can(&mut tx, &principal, permission, &person).await;
+                assert_eq!(can, may, "{role} {permission}");
+            }
+        }
+        let visitor = link_principal(db, home, &asset(Uuid::now_v7())).await;
+        let mut tx = begin(db, home).await;
+        assert!(!can(&mut tx, &visitor, "view", &person).await);
     }
 
     #[test]

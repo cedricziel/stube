@@ -65,6 +65,7 @@ const visible = (id: string) => !document.getElementById(id)?.hidden;
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.replaceChildren();
 });
 
@@ -202,7 +203,6 @@ describe("Device setup page", () => {
           .map((h) => h.textContent),
       ).toEqual([own]);
       expect(offered()).toEqual([action]);
-      vi.restoreAllMocks();
     },
   );
 
@@ -223,6 +223,7 @@ describe("Device setup page", () => {
   });
 
   it("asks for the Android link with its own button", async () => {
+    pretend("Linux armv8l", "Android 16", 5);
     open(`#${TOKEN}`, () => Response.json(details));
     await screen.findByText("Example family");
     const button = screen.getByRole("button", { name: "Continue with DAVx5" });
@@ -277,7 +278,6 @@ describe.each([
         .filter(Boolean);
       expect(steps).toEqual([kind]);
       expect(offered()).toHaveLength(1);
-      vi.restoreAllMocks();
     },
   );
 

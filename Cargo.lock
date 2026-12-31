@@ -6260,6 +6260,9 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "stube-sdk",
+ "stube-testkit",
+ "tokio",
+ "tracing",
  "uuid",
 ]
 

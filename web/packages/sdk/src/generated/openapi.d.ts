@@ -1473,6 +1473,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/assets/{id}/faces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The faces in a photo and whose they are. Empty while the household does not let faces be recognised. */
+        get: operations["listAssetFaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/assets/{id}/motion": {
         parameters: {
             query?: never;
@@ -1577,6 +1594,74 @@ export interface paths {
             cookie?: never;
         };
         get: operations["openDownload"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/faces/{id}/thumbnail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The picture of one face in a photo the caller sees. The `ETag` changes with it. */
+        get: operations["getFaceThumbnail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/persons": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The people whose faces are in photos the caller sees, those in the most of these photos first. Empty while the household does not let faces be recognised. */
+        get: operations["listPersons"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/persons/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description One person, hidden or not. The `ETag` is the revision. */
+        get: operations["getPerson"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/photos/v1/persons/{id}/faces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The faces of a person in photos the caller sees, the clearest first. */
+        get: operations["listPersonFaces"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6692,6 +6777,18 @@ export interface components {
             make?: string | null;
             model?: string | null;
         };
+        /** @description A face in a photo. */
+        PhotosAssetFace: {
+            box: components["schemas"]["PhotosFaceBox"];
+            /** @description The global id, `stube:photos:face:<uuid>`. */
+            id: string;
+            person?: components["schemas"]["PhotosFaceOwner"] | null;
+        };
+        /** @description The faces in a photo. */
+        PhotosAssetFaces: {
+            /** @description From left to right. */
+            items: components["schemas"]["PhotosAssetFace"][];
+        };
         PhotosAssetLocation: {
             /** Format: float */
             altitude?: number | null;
@@ -6747,6 +6844,32 @@ export interface components {
             album?: string | null;
             /** @description 1 to 500 global asset ids (`stube:photos:asset:<uuid>`); repeats count once. */
             assets?: string[] | null;
+        };
+        /** @description The place of a face as parts of the upright picture, from 0 to 1. */
+        PhotosFaceBox: {
+            /** Format: float */
+            height: number;
+            /** Format: float */
+            width: number;
+            /** Format: float */
+            x: number;
+            /** Format: float */
+            y: number;
+        };
+        /** @description A face and where it is. */
+        PhotosFaceInPhoto: {
+            /** @description The global id of the photo, `stube:photos:asset:<uuid>`. */
+            asset: string;
+            box: components["schemas"]["PhotosFaceBox"];
+            /** @description The global id of the face, `stube:photos:face:<uuid>`. */
+            face: string;
+        };
+        /** @description Whose face it is. */
+        PhotosFaceOwner: {
+            /** @description The global id, `stube:photos:person:<uuid>`. */
+            id: string;
+            /** @description `null` until somebody names them. */
+            name?: string | null;
         };
         /** @description What reads the photos, so that they are found by what they show. */
         PhotosIntelligence: {
@@ -6827,6 +6950,46 @@ export interface components {
             description?: string | null;
             /** @description 1 to 200 characters, trimmed. */
             title: string;
+        };
+        /** @description Someone whose face is in photos. */
+        PhotosPerson: {
+            /** @description The clearest of their faces that the caller sees. */
+            cover: components["schemas"]["PhotosFaceInPhoto"];
+            /** @description Left out of the list unless it is asked for. */
+            hidden: boolean;
+            /** @description The global id, `stube:photos:person:<uuid>`. */
+            id: string;
+            /** @description `null` until somebody names them. */
+            name?: string | null;
+            /**
+             * Format: int64
+             * @description Rises when the name or `hidden` changes.
+             */
+            revision: number;
+        };
+        /** @description A face of a person. */
+        PhotosPersonFace: {
+            /** @description The global id of the photo, `stube:photos:asset:<uuid>`. */
+            asset: string;
+            /** @description `auto` when Stube found whose face it is, `manual` when somebody said so. */
+            assignment: string;
+            box: components["schemas"]["PhotosFaceBox"];
+            /** @description The global id, `stube:photos:face:<uuid>`. */
+            id: string;
+        };
+        /** @description One page of the faces of a person. */
+        PhotosPersonFacePage: {
+            /** @description The clearest first. */
+            items: components["schemas"]["PhotosPersonFace"][];
+            /** @description The cursor of the next page; `null` on the last page. */
+            next_cursor?: string | null;
+        };
+        /** @description One page of people. */
+        PhotosPersonPage: {
+            /** @description Those in the most photos first. */
+            items: components["schemas"]["PhotosPerson"][];
+            /** @description The cursor of the next page; `null` on the last page. */
+            next_cursor?: string | null;
         };
         /** @description Resource counts for the selected, accessible media. A completed scan can still have failures. */
         PhotosPhoneBackup: {
@@ -16037,6 +16200,68 @@ export interface operations {
             };
         };
     };
+    listAssetFaces: {
+        parameters: {
+            query?: {
+                /** @description Also for a photo the caller has hidden, after a recent sign-in */
+                include_hidden?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The local UUID of the photo */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The faces */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosAssetFaces"];
+                };
+            };
+            /** @description Recent authentication is required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: guests see no faces */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller sees no such photo, or came by a link */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getAssetMotion: {
         parameters: {
             query?: {
@@ -16572,6 +16797,308 @@ export interface operations {
             };
         };
     };
+    getFaceThumbnail: {
+        parameters: {
+            query?: {
+                /** @description The side in pixels, 160 (default) or 320 */
+                size?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The local UUID of the face */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The face and a little around it, a square JPEG */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The caller has this picture */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `validation`: another size */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: guests see no faces */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller sees no such face, faces are not recognised, or the photo changed and its faces are not found again yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPersons: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the previous page */
+                cursor?: string;
+                /** @description Lists hidden people too */
+                include_hidden?: boolean;
+                /** @description The page size, 1 to 200 (default 50) */
+                limit?: number;
+                /** @description What the name begins with */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of people */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosPersonPage"];
+                };
+            };
+            /** @description `validation`: a cursor of another list, or a name that cannot be one */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: guests see no people */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPerson: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The local UUID of the person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosPerson"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller sees no such person, or faces are not recognised */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPersonFaces: {
+        parameters: {
+            query?: {
+                /** @description `next_cursor` of the previous page */
+                cursor?: string;
+                /** @description The page size, 1 to 200 (default 50) */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The local UUID of the person */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of faces */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosPersonFacePage"];
+                };
+            };
+            /** @description `validation`: a cursor of another list */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `not-found`: the caller sees no such person, or faces are not recognised */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `library-too-large`: the caller sees more photos than Stube can check */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listPhoneBackups: {
         parameters: {
             query?: never;
@@ -16741,6 +17268,8 @@ export interface operations {
             query?: {
                 /** @description photo or video */
                 kind?: string;
+                /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
+                person?: string;
                 /** @description timeline, favourites, archive or hidden */
                 view?: string;
             };
@@ -16766,7 +17295,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The view or kind is invalid */
+            /** @description The view, kind or person is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16786,6 +17315,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The caller sees no such person, or faces are not recognised */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Rate limit exceeded */
             429: {
@@ -16810,6 +17348,8 @@ export interface operations {
             query?: {
                 /** @description photo or video */
                 kind?: string;
+                /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
+                person?: string;
                 /** @description timeline, favourites, archive or hidden */
                 view?: string;
             };
@@ -16838,7 +17378,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The month, view or kind is invalid */
+            /** @description The month, view, kind or person is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16858,6 +17398,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The caller sees no such person, or faces are not recognised */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Rate limit exceeded */
             429: {

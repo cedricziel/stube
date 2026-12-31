@@ -25,3 +25,7 @@ The architecture check rejects direct dependency versions and paths, unapproved 
 Run `cargo tree -e features -p <crate>` for each affected crate. Do not rely on `cargo tree --workspace` alone because workspace builds unify features across selected members. Then build each affected crate on its own. A workspace build can hide a missing feature in one crate because another member enables it.
 
 Keep SQLx runtime and TLS features, storage backends, ML runtimes, and test features local to their consumers. Add a workspace baseline only when every direct user needs it, then update `WORKSPACE_FEATURES` or `WORKSPACE_DEFAULT_FEATURES_FALSE` in `scripts/check-architecture.py` and explain the reason here.
+
+## Keep one version of shared crates
+
+`make deny` fails when Cargo locks a second version of a crate that `deny.toml` marks with `deny-multiple-versions`, such as `http` or `tokio`. Run `cargo tree -d -i <crate>` to see which dependency brings it in, then move to a release that accepts the same version. If there is none, wait with the update. Other duplicates only cause a warning.

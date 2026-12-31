@@ -18,13 +18,13 @@ fn stranger(number: usize) -> Vec<f32> {
 }
 
 impl World {
-    async fn with_faces_on() -> Self {
+    pub(super) async fn with_faces_on() -> Self {
         let world = Self::with(json!({"face_recognition": true}), true).await;
         world.kick().await;
         world
     }
 
-    async fn person(&self, name: Option<&str>, hidden: bool) -> Uuid {
+    pub(super) async fn person(&self, name: Option<&str>, hidden: bool) -> Uuid {
         let id = Uuid::now_v7();
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query(

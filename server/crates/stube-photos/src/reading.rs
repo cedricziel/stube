@@ -15,10 +15,12 @@
 
 mod batch;
 mod cluster;
+mod crop;
 mod faces;
 mod forget;
 mod library;
 mod people;
+mod people_api;
 mod query;
 mod seed;
 mod work;
@@ -32,14 +34,16 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::search::QueryEmbedder;
-use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Principal, Problem,
+};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 use self::work::Work;
 use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
-use crate::intelligence::{AssetRef, PhotoIntelligence, PhotosStore, Wants};
+use crate::intelligence::{AssetRef, PersonPhotos, PhotoIntelligence, PhotosStore, Wants};
 use crate::ml::{Worker, WorkerState};
 use crate::status::{PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState};
 use crate::timeline::AssetKind;
@@ -327,6 +331,9 @@ impl PhotoIntelligence for Reading {
             );
         }
         cluster::contribute(contributions, self);
+        for route in people_api::routes(&self.store) {
+            contributions.add(route);
+        }
         contributions.add(
             JobKind::new(FORGET, Arc::new(forget::Handler(self.clone())))
                 .priority(-1)
@@ -419,6 +426,21 @@ impl PhotoIntelligence for Reading {
         people: &'a [Uuid],
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move { people::delete_emptied(self.store.ctx()?, tx, people).await })
+    }
+
+    fn person_assets<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        person: Uuid,
+        wants: Wants,
+    ) -> BoxFuture<'a, Result<PersonPhotos, Problem>> {
+        Box::pin(async move {
+            if !wants.faces {
+                return Err(Problem::core(CoreProblem::NotFound));
+            }
+            people::photos_of(&self.store, tx, principal, person).await
+        })
     }
 
     fn status<'a>(
