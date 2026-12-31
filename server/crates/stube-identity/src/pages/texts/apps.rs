@@ -25,6 +25,7 @@ pub(in crate::pages) struct Consent {
     pub(in crate::pages) name_and_username: &'static str,
     pub(in crate::pages) email: &'static str,
     pub(in crate::pages) stay_signed_in: &'static str,
+    pub(in crate::pages) upload: &'static str,
     pub(in crate::pages) administer_household: &'static str,
     pub(in crate::pages) administer_stube: &'static str,
     /// The core has no module name: its own line, with the examples after the verb.
@@ -127,6 +128,7 @@ pub(super) const EN_CONSENT: Consent = Consent {
     name_and_username: "See your name and username",
     email: "See your email address",
     stay_signed_in: "Stay signed in when you are not using it",
+    upload: "Upload content to your household",
     administer_household: "Administer your household (core:admin)",
     administer_stube: "Administer this Stube (instance:admin)",
     see_core: |changes| {
@@ -171,6 +173,7 @@ pub(super) const DE_CONSENT: Consent = Consent {
     name_and_username: "Deinen Namen und Benutzernamen ansehen",
     email: "Deine E-Mail-Adresse ansehen",
     stay_signed_in: "Angemeldet bleiben, auch wenn du die Anwendung nicht benutzt",
+    upload: "Inhalte in den Haushalt hochladen",
     administer_household: "Deinen Haushalt verwalten (core:admin)",
     administer_stube: "Dieses Stube verwalten (instance:admin)",
     see_core: |changes| {

@@ -372,6 +372,7 @@ Requested scopes SHALL be limited to `openid`, `profile`, `email`, `offline_acce
 
 - **WHEN** a client asks for `core:upload` instead of `core:write`
 - **THEN** the grant carries it, and the token may upload content and attach it but not change the household, shares, tokens or sign-ins
+- **AND** the consent page says that the client may upload content to the household
 
 #### Scenario: Member asks for core:admin
 

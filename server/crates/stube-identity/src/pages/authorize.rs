@@ -13,7 +13,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
 use serde_json::json;
 use stube_sdk::mcp::ConsentRequest;
-use stube_sdk::principal::Role;
+use stube_sdk::principal::{Role, UPLOAD_SCOPE};
 use stube_sdk::{AccountId, ClientId, HouseholdId};
 use url::Url;
 
@@ -494,6 +494,9 @@ fn describe(t: &Texts, names: &ModuleNames, scopes: &[String]) -> Vec<ScopeGroup
             ("profile", _) => c.name_and_username.to_owned(),
             ("email", _) => c.email.to_owned(),
             ("offline_access", _) => c.stay_signed_in.to_owned(),
+            // The line of `core:write` says it already.
+            (UPLOAD_SCOPE, _) if scopes.iter().any(|s| s == "core:write") => continue,
+            (UPLOAD_SCOPE, _) => c.upload.to_owned(),
             (CORE_ADMIN, _) => c.administer_household.to_owned(),
             (INSTANCE_ADMIN, _) => c.administer_stube.to_owned(),
             (_, Some((area, "read" | "write"))) => {
@@ -949,7 +952,34 @@ async fn issue(
 
 #[cfg(test)]
 mod tests {
+    use axum::http::HeaderMap;
+
     use super::*;
+    use crate::accounts::Language;
+
+    async fn said(language: Language, scopes: &[&str]) -> Vec<String> {
+        let scopes: Vec<String> = scopes.iter().map(|&s| s.to_owned()).collect();
+        let groups = async { describe(texts::current(), &ModuleNames::new(), &scopes) };
+        texts::answer_in(language, &HeaderMap::new(), groups)
+            .await
+            .into_iter()
+            .flat_map(|group| group.lines)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_consent_page_says_what_uploading_allows() {
+        for (language, line) in [
+            (Language::English, "Upload content to your household"),
+            (Language::German, "Inhalte in den Haushalt hochladen"),
+        ] {
+            assert_eq!(said(language, &["core:upload"]).await, [line]);
+            assert_eq!(
+                said(language, &["core:write", "core:upload"]).await,
+                said(language, &["core:write"]).await
+            );
+        }
+    }
 
     #[test]
     fn next_is_an_authorization_or_invitation() {
