@@ -125,7 +125,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13b-store. Change a comparison inside the caller's transaction
 
-- [ ] 13b-store.1 After 13a, fail `bind_and_disable_roll_back_with_the_caller` and `creator_disables_without_the_source_store` before giving the Records store check, bind and disable in a supplied household transaction. The existing calls open a transaction and use the same code. Refuse a transaction of another household. Lock the collection before membership and the comparison. Disable finds the source module from the stored binding, so it needs neither source access nor a running source module.
+- [x] 13b-store.1 After 13a, fail `bind_and_disable_roll_back_with_the_caller` and `creator_disables_without_the_source_store` before giving the Records store check, bind and disable in a supplied household transaction. The existing calls open a transaction and use the same code. Refuse a transaction of another household. Lock the collection before membership and the comparison. Disable finds the source module from the stored binding, so it needs neither source access nor a running source module.
 
 ## 13b. Serve comparison management from the host
 

@@ -730,3 +730,4 @@ async fn concurrent_bind_and_patch_serialize_under_collection_lock() {
 
 mod approvals;
 mod dispatch;
+mod transactions;

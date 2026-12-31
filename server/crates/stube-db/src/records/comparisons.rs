@@ -50,26 +50,203 @@ fn qualified_consumer(consumer: &str) -> bool {
 }
 
 impl RecordStore {
+    fn require_comparisons(&self) -> Result<(), Problem> {
+        if self.comparisons {
+            Ok(())
+        } else {
+            Err(hidden())
+        }
+    }
+
+    fn validate_binding(generation: i64, consumer: &str) -> Result<(), Problem> {
+        if qualified_consumer(consumer) && generation > 0 {
+            Ok(())
+        } else {
+            Err(invalid())
+        }
+    }
+
     /// Validate a comparison source under the collection lock and live grants.
     ///
     /// # Errors
     /// Returns not-found for an opt-out, missing, managed or foreign reference,
-    /// and validation for non-distinct or non-decimal operands.
+    /// forbidden for a non-member, and validation for non-distinct or non-decimal
+    /// operands.
     pub async fn check_comparison(
         &self,
         actor: &Principal,
         source: &ComparisonSource,
     ) -> Result<(), Problem> {
-        if !self.comparisons {
-            return Err(hidden());
-        }
-        let (mut tx, account) = self.begin(actor).await?;
-        let table = self
-            .authorized(&mut tx, account, source.collection.uuid(), true)
-            .await?;
-        self.verify_comparison(&mut tx, &table, source).await?;
+        self.require_comparisons()?;
+        let (mut tx, _) = self.begin(actor).await?;
+        self.check_comparison_in(&mut tx, actor, source).await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Validate a comparison source inside the caller's transaction under the collection lock.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, another household, missing, managed or foreign
+    /// reference, forbidden for a non-member, and validation for non-distinct or
+    /// non-decimal operands.
+    pub async fn check_comparison_in(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        source: &ComparisonSource,
+    ) -> Result<(), Problem> {
+        self.require_comparisons()?;
+        let (scope, account) = Self::scope(actor)?;
+        if scope.household() != tx.household() {
+            return Err(hidden());
+        }
+        let table = self
+            .authorized(tx, account, source.collection.uuid(), true)
+            .await?;
+        self.verify_comparison(tx, &table, source).await?;
+        Ok(())
+    }
+
+    /// Bind a comparison inside the caller's transaction under the collection lock.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, another household, hidden or foreign binding,
+    /// forbidden for a non-member, and validation for a malformed consumer, non-positive
+    /// generation, stale or changed same-generation binding or full row.
+    pub async fn bind_comparison_in(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        source: &ComparisonSource,
+        binding: Uuid,
+        generation: i64,
+        consumer: &str,
+    ) -> Result<(), Problem> {
+        self.require_comparisons()?;
+        Self::validate_binding(generation, consumer)?;
+        let (scope, account) = Self::scope(actor)?;
+        if scope.household() != tx.household() {
+            return Err(hidden());
+        }
+        let table = self
+            .authorized(tx, account, source.collection.uuid(), true)
+            .await?;
+        if !Self::member(tx, account).await? {
+            return Err(hidden());
+        }
+        self.verify_comparison(tx, &table, source).await?;
+        let peers: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.record_comparisons
+             WHERE module = $1 AND row_id = $2
+               AND NOT (binding_id = $3 AND creator_id = $4
+                 AND consumer IS NOT DISTINCT FROM $5)",
+        )
+        .bind(self.module)
+        .bind(source.row.uuid())
+        .bind(binding)
+        .bind(account)
+        .bind(consumer)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if peers >= MAX_BINDINGS_PER_ROW {
+            return Err(invalid());
+        }
+        let (stock, minimum) = (source.stock.uuid(), source.minimum.uuid());
+        let saved = sqlx::query(
+            "INSERT INTO core.record_comparisons
+               (household_id, binding_id, generation, module, collection_id, row_id,
+                stock_field_id, minimum_field_id, creator_id, consumer)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             ON CONFLICT (household_id, binding_id) DO UPDATE SET
+               generation = EXCLUDED.generation,
+               collection_id = EXCLUDED.collection_id,
+               row_id = EXCLUDED.row_id,
+               stock_field_id = EXCLUDED.stock_field_id,
+               minimum_field_id = EXCLUDED.minimum_field_id
+             WHERE record_comparisons.creator_id = EXCLUDED.creator_id
+               AND record_comparisons.module = EXCLUDED.module
+               AND record_comparisons.consumer = EXCLUDED.consumer
+               AND (
+                 EXCLUDED.generation > record_comparisons.generation
+                 OR (
+                   EXCLUDED.generation = record_comparisons.generation
+                   AND record_comparisons.collection_id = EXCLUDED.collection_id
+                   AND record_comparisons.row_id = EXCLUDED.row_id
+                   AND record_comparisons.stock_field_id = EXCLUDED.stock_field_id
+                   AND record_comparisons.minimum_field_id = EXCLUDED.minimum_field_id
+                 )
+               )",
+        )
+        .bind(tx.household())
+        .bind(binding)
+        .bind(generation)
+        .bind(self.module)
+        .bind(table.id)
+        .bind(source.row.uuid())
+        .bind(stock)
+        .bind(minimum)
+        .bind(account)
+        .bind(consumer)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if saved.rows_affected() == 0 {
+            let owner: Option<(AccountId, String, Option<String>)> = sqlx::query_as(
+                "SELECT creator_id, module, consumer FROM core.record_comparisons
+                 WHERE binding_id = $1",
+            )
+            .bind(binding)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            return match owner {
+                Some((creator, module, stored))
+                    if creator == account
+                        && module == self.module
+                        && stored.as_deref() == Some(consumer) =>
+                {
+                    Err(invalid())
+                }
+                _ => Err(hidden()),
+            };
+        }
+        Ok(())
+    }
+
+    /// Disable the creator's binding generation inside the caller's transaction.
+    ///
+    /// # Errors
+    /// Returns not-found for another household, another creator's, consumer's or
+    /// module's binding or a non-member, validation for a malformed consumer or
+    /// non-positive generation, and conflict when the generation is stale.
+    pub async fn disable_comparison_in(
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        binding: Uuid,
+        generation: i64,
+        consumer: &str,
+    ) -> Result<(), Problem> {
+        Self::validate_binding(generation, consumer)?;
+        let (scope, account) = Self::scope(actor)?;
+        if scope.household() != tx.household() {
+            return Err(hidden());
+        }
+        let module: Option<String> = sqlx::query_scalar(
+            "SELECT module FROM core.record_comparisons
+             WHERE binding_id = $1 AND creator_id = $2 AND consumer = $3",
+        )
+        .bind(binding)
+        .bind(account)
+        .bind(consumer)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let Some(module) = module else {
+            return Err(hidden());
+        };
+        Self::disable_owned(tx, &module, account, binding, generation, consumer).await
     }
 
     /// Check a source inside the caller's transaction while it holds the lock.
@@ -174,7 +351,7 @@ impl RecordStore {
             return Err(hidden());
         }
         let Some((Some(collection), _)) =
-            self.owner_binding(tx, binding, account, consumer).await?
+            Self::owner_binding(tx, self.module, binding, account, consumer).await?
         else {
             return Err(hidden());
         };
@@ -265,9 +442,14 @@ impl RecordStore {
         if scope.household() != tx.household() {
             return Err(hidden());
         }
-        let Some((Some(collection), _)) = self
-            .owner_binding(tx, approval.binding, account, &approval.consumer)
-            .await?
+        let Some((Some(collection), _)) = Self::owner_binding(
+            tx,
+            self.module,
+            approval.binding,
+            account,
+            &approval.consumer,
+        )
+        .await?
         else {
             return Err(hidden());
         };
@@ -434,100 +616,18 @@ impl RecordStore {
         generation: i64,
         consumer: &str,
     ) -> Result<(), Problem> {
-        if !self.comparisons {
-            return Err(hidden());
-        }
-        if !qualified_consumer(consumer) || generation <= 0 {
-            return Err(invalid());
-        }
-        let (mut tx, account) = self.begin(actor).await?;
-        let table = self
-            .authorized(&mut tx, account, source.collection.uuid(), true)
+        self.require_comparisons()?;
+        Self::validate_binding(generation, consumer)?;
+        let (mut tx, _) = self.begin(actor).await?;
+        self.bind_comparison_in(&mut tx, actor, source, binding, generation, consumer)
             .await?;
-        self.verify_comparison(&mut tx, &table, source).await?;
-        let peers: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM core.record_comparisons
-             WHERE module = $1 AND row_id = $2
-               AND NOT (binding_id = $3 AND creator_id = $4
-                 AND consumer IS NOT DISTINCT FROM $5)",
-        )
-        .bind(self.module)
-        .bind(source.row.uuid())
-        .bind(binding)
-        .bind(account)
-        .bind(consumer)
-        .fetch_one(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if peers >= MAX_BINDINGS_PER_ROW {
-            return Err(invalid());
-        }
-        let (stock, minimum) = (source.stock.uuid(), source.minimum.uuid());
-        let saved = sqlx::query(
-            "INSERT INTO core.record_comparisons
-               (household_id, binding_id, generation, module, collection_id, row_id,
-                stock_field_id, minimum_field_id, creator_id, consumer)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-             ON CONFLICT (household_id, binding_id) DO UPDATE SET
-               generation = EXCLUDED.generation,
-               collection_id = EXCLUDED.collection_id,
-               row_id = EXCLUDED.row_id,
-               stock_field_id = EXCLUDED.stock_field_id,
-               minimum_field_id = EXCLUDED.minimum_field_id
-             WHERE record_comparisons.creator_id = EXCLUDED.creator_id
-               AND record_comparisons.module = EXCLUDED.module
-               AND record_comparisons.consumer = EXCLUDED.consumer
-               AND (
-                 EXCLUDED.generation > record_comparisons.generation
-                 OR (
-                   EXCLUDED.generation = record_comparisons.generation
-                   AND record_comparisons.collection_id = EXCLUDED.collection_id
-                   AND record_comparisons.row_id = EXCLUDED.row_id
-                   AND record_comparisons.stock_field_id = EXCLUDED.stock_field_id
-                   AND record_comparisons.minimum_field_id = EXCLUDED.minimum_field_id
-                 )
-               )",
-        )
-        .bind(tx.household())
-        .bind(binding)
-        .bind(generation)
-        .bind(self.module)
-        .bind(table.id)
-        .bind(source.row.uuid())
-        .bind(stock)
-        .bind(minimum)
-        .bind(account)
-        .bind(consumer)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if saved.rows_affected() == 0 {
-            let owner: Option<(AccountId, String, Option<String>)> = sqlx::query_as(
-                "SELECT creator_id, module, consumer FROM core.record_comparisons
-                 WHERE binding_id = $1",
-            )
-            .bind(binding)
-            .fetch_optional(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
-            return match owner {
-                Some((creator, module, stored))
-                    if creator == account
-                        && module == self.module
-                        && stored.as_deref() == Some(consumer) =>
-                {
-                    Err(invalid())
-                }
-                _ => Err(hidden()),
-            };
-        }
         tx.commit().await?;
         Ok(())
     }
 
     async fn owner_binding(
-        &self,
         tx: &mut HouseholdTx,
+        module: &str,
         binding: Uuid,
         account: AccountId,
         consumer: &str,
@@ -536,13 +636,74 @@ impl RecordStore {
             "SELECT collection_id, generation FROM core.record_comparisons
              WHERE module = $1 AND binding_id = $2 AND creator_id = $3 AND consumer = $4",
         )
-        .bind(self.module)
+        .bind(module)
         .bind(binding)
         .bind(account)
         .bind(consumer)
         .fetch_optional(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))
+    }
+
+    async fn disable_owned(
+        tx: &mut HouseholdTx,
+        module: &str,
+        account: AccountId,
+        binding: Uuid,
+        generation: i64,
+        consumer: &str,
+    ) -> Result<(), Problem> {
+        let Some((collection, current)) =
+            Self::owner_binding(tx, module, binding, account, consumer).await?
+        else {
+            return Err(hidden());
+        };
+        let Some(collection) = collection else {
+            if !Self::member(tx, account).await? {
+                return Err(hidden());
+            }
+            return if current == generation {
+                Ok(())
+            } else {
+                Err(Problem::core(CoreProblem::PreconditionFailed))
+            };
+        };
+        let locked: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.record_collections
+             WHERE module = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(module)
+        .bind(collection)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if locked.is_none() || !Self::member(tx, account).await? {
+            return Err(hidden());
+        }
+        let cleared = sqlx::query(
+            "UPDATE core.record_comparisons
+             SET collection_id = NULL, row_id = NULL,
+                 stock_field_id = NULL, minimum_field_id = NULL
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3
+               AND generation = $4 AND collection_id = $5 AND consumer = $6",
+        )
+        .bind(module)
+        .bind(binding)
+        .bind(account)
+        .bind(generation)
+        .bind(collection)
+        .bind(consumer)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if cleared.rows_affected() == 0 {
+            return match Self::owner_binding(tx, module, binding, account, consumer).await? {
+                Some((None, current)) if current == generation => Ok(()),
+                Some(_) => Err(Problem::core(CoreProblem::PreconditionFailed)),
+                None => Err(hidden()),
+            };
+        }
+        Ok(())
     }
 
     /// Disable the creator's binding generation under the collection lock, even after
@@ -563,70 +724,10 @@ impl RecordStore {
         generation: i64,
         consumer: &str,
     ) -> Result<(), Problem> {
-        if !self.comparisons {
-            return Err(hidden());
-        }
-        if !qualified_consumer(consumer) || generation <= 0 {
-            return Err(invalid());
-        }
+        self.require_comparisons()?;
+        Self::validate_binding(generation, consumer)?;
         let (mut tx, account) = self.begin(actor).await?;
-        if !Self::member(&mut tx, account).await? {
-            return Err(hidden());
-        }
-        let Some((collection, current)) = self
-            .owner_binding(&mut tx, binding, account, consumer)
-            .await?
-        else {
-            return Err(hidden());
-        };
-        let Some(collection) = collection else {
-            if current == generation {
-                tx.commit().await?;
-                return Ok(());
-            }
-            return Err(Problem::core(CoreProblem::PreconditionFailed));
-        };
-        let locked: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM core.record_collections
-             WHERE module = $1 AND id = $2 FOR UPDATE",
-        )
-        .bind(self.module)
-        .bind(collection)
-        .fetch_optional(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if locked.is_none() {
-            return Err(hidden());
-        }
-        let cleared = sqlx::query(
-            "UPDATE core.record_comparisons
-             SET collection_id = NULL, row_id = NULL,
-                 stock_field_id = NULL, minimum_field_id = NULL
-             WHERE module = $1 AND binding_id = $2 AND creator_id = $3
-               AND generation = $4 AND collection_id = $5 AND consumer = $6",
-        )
-        .bind(self.module)
-        .bind(binding)
-        .bind(account)
-        .bind(generation)
-        .bind(collection)
-        .bind(consumer)
-        .execute(tx.conn())
-        .await
-        .map_err(|e| Problem::internal(&e))?;
-        if cleared.rows_affected() == 0 {
-            return match self
-                .owner_binding(&mut tx, binding, account, consumer)
-                .await?
-            {
-                Some((None, current)) if current == generation => {
-                    tx.commit().await?;
-                    Ok(())
-                }
-                Some(_) => Err(Problem::core(CoreProblem::PreconditionFailed)),
-                None => Err(hidden()),
-            };
-        }
+        Self::disable_owned(&mut tx, self.module, account, binding, generation, consumer).await?;
         tx.commit().await?;
         Ok(())
     }
