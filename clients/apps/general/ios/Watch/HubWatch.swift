@@ -132,6 +132,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
     DispatchQueue.main.async {
+      if message["clockChanged"] != nil {
+        if self.path.last == Shopping.todayRoute { self.refresh() }
+        return
+      }
       guard let id = message["invalidate"] as? String, id != self.lastInvalidation else { return }
       self.lastInvalidation = id
       self.shopping.clear("Hub access changed. Refresh to reconnect.")
@@ -148,7 +152,10 @@ struct ShoppingView: View {
     NavigationStack(path: $phone.path) {
       List {
         status
-        if let page = shopping.page, shopping.message == nil {
+        NavigationLink(value: Shopping.todayRoute) {
+          Label("Today", systemImage: "calendar")
+        }
+        if let page = shopping.page, shopping.message == nil, page.selected != Shopping.todayRoute {
           Section {
             NavigationLink(value: Shopping.assigned) {
               Label("My due tasks", systemImage: "checklist")
@@ -182,8 +189,12 @@ struct ShoppingView: View {
       .modifier(WatchControls(phone: phone, list: nil))
       .navigationDestination(for: String.self) { id in
         List {
-          status
-          if let page = shopping.pageForList(id) {
+          if id == Shopping.todayRoute {
+            TodayRows(phone: phone)
+          } else {
+            status
+          }
+          if id != Shopping.todayRoute, let page = shopping.pageForList(id) {
             if let next = page.next {
               Label("Next due \(Shopping.Page.Chore.dateLabel(next))", systemImage: "checkmark")
             }
@@ -201,22 +212,38 @@ struct ShoppingView: View {
               Text("Change unconfirmed. Refresh or retry the item.").font(.footnote)
             }
             TaskRows(page: page, phone: phone)
-          } else if shopping.message == nil {
+          } else if id != Shopping.todayRoute && shopping.message == nil {
             ProgressView("Loading")
           }
         }
         .navigationTitle(
-          id == Shopping.assigned ? "My due tasks" :
-            shopping.page?.lists.first { $0.id == id }?.name ?? "List"
+          id == Shopping.todayRoute ? "Today" :
+            id == Shopping.assigned ? "My due tasks" :
+              shopping.page?.lists.first { $0.id == id }?.name ?? "List"
         )
         .modifier(WatchControls(phone: phone, list: id))
         .onAppear {
-          if shopping.pageForList(id) == nil { phone.refresh(list: id) }
+          if id != Shopping.todayRoute && shopping.pageForList(id) == nil { phone.refresh(list: id) }
         }
       }
     }
+    .onChange(of: phone.path) { old, path in
+      if path.last == Shopping.todayRoute {
+        if shopping.completion == nil || !shopping.loading { phone.refresh() }
+      } else if path.isEmpty && old.first == Shopping.todayRoute && shopping.message == nil {
+        phone.refresh()
+      }
+    }
+    .onChange(of: shopping.loading) { _, loading in
+      // Returning before a completion replies must not supersede its write.
+      if !loading, phone.path.last == Shopping.todayRoute, let page = shopping.page,
+        page.selected != Shopping.todayRoute, shopping.message == nil
+      {
+        phone.refresh()
+      }
+    }
     .onChange(of: shopping.page?.context) { _, context in
-      if context == nil { phone.path = [] }
+      if context == nil && !shopping.loading { phone.path = [] }
     }
     .task(id: shopping.deadline) {
       guard let deadline = shopping.deadline else { return }
@@ -315,6 +342,44 @@ private struct TaskRows: View {
           row(item)
         }
       }
+    }
+  }
+}
+
+private struct TodayRows: View {
+  @ObservedObject var phone: Phone
+
+  var body: some View {
+    if phone.shopping.loading {
+      ProgressView("Loading")
+    } else if let page = phone.shopping.pageForList(Shopping.todayRoute) {
+      Label(page.household, systemImage: "house.fill").font(.footnote)
+      Section("Next event") {
+        if page.calendarAvailable != true {
+          Text("Calendar unavailable")
+        } else if let event = page.event, let zone = TimeZone(identifier: page.zone ?? ""),
+          let time = event.time(in: zone)
+        {
+          VStack(alignment: .leading) {
+            Text(event.title).font(.headline)
+            Text(time).foregroundStyle(.secondary)
+          }
+          .accessibilityElement(children: .combine)
+        } else {
+          Text("No more timed events")
+        }
+      }
+      if page.chores == nil {
+        Text("Tasks unavailable")
+      } else if page.chores?.isEmpty == true {
+        Text("Nothing due")
+      } else {
+        ChoreRows(page: page, phone: phone)
+      }
+    } else if let message = phone.shopping.message {
+      Text(message)
+    } else {
+      ProgressView("Loading")
     }
   }
 }
