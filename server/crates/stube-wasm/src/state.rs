@@ -21,8 +21,11 @@ pub struct Call;
 #[derive(Debug)]
 pub(crate) struct State {
     pub(crate) table: ResourceTable,
-    pub(crate) caller: Caller,
+    /// `None` while the host asks for the tools, at startup.
+    pub(crate) caller: Option<Caller>,
     pub(crate) seen: Seen,
+    /// Whether Records may have saved a change for this call.
+    pub(crate) changed: bool,
     pub(crate) exporting: bool,
     /// The turns for exports, of the whole server.
     pub(crate) exports: Arc<Semaphore>,
@@ -38,13 +41,14 @@ impl HasData for Access {
 }
 
 impl State {
-    pub(crate) fn new(caller: Caller, exports: Arc<Semaphore>, memory: usize) -> Self {
+    pub(crate) fn new(caller: Option<Caller>, exports: Arc<Semaphore>, memory: usize) -> Self {
         let mut table = ResourceTable::new();
         table.set_max_capacity(HANDLES);
         Self {
             table,
             caller,
             seen: Seen::default(),
+            changed: false,
             exporting: false,
             exports,
             budget: Budget::new(memory),

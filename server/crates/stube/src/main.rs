@@ -40,7 +40,7 @@ async fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     match args.first().and_then(|arg| arg.to_str()) {
         Some("openapi") => return openapi(),
-        Some("admin") => return stube::admin::run(args[1..].to_vec(), modules()).await,
+        Some("admin") => return stube::admin::run(args[1..].to_vec(), modules).await,
         Some("backup" | "restore" | "upgrade") => {
             let sources = modules()
                 .iter()
@@ -48,7 +48,7 @@ async fn main() -> ExitCode {
                 .collect();
             return stube_ops::run(&args, &stube::startup::known_migrations(sources)).await;
         }
-        Some("worker") => return stube::worker::main(args[1..].to_vec(), modules()).await,
+        Some("worker") => return stube::worker::main(args[1..].to_vec(), modules).await,
         _ => {}
     }
     let sources = match Sources::from_process() {
@@ -58,7 +58,14 @@ async fn main() -> ExitCode {
             return ExitCode::from(EXIT_CONFIG);
         }
     };
-    let (loaded, telemetry) = match server::prepare(&sources, modules()) {
+    let outside = match stube::wasm_modules::find(&sources, modules).await {
+        Ok(found) => found,
+        Err(error) => {
+            report_startup_error(&error);
+            return ExitCode::from(EXIT_CONFIG);
+        }
+    };
+    let (loaded, telemetry) = match server::prepare(&sources, outside.beside(modules())) {
         Ok(prepared) => prepared,
         Err(error) => {
             report_startup_error(&error);
@@ -71,6 +78,7 @@ async fn main() -> ExitCode {
         }
     };
     stube::install_panic_hook();
+    outside.report();
     if let Some(error) = telemetry.export_error() {
         tracing::warn!(%error, "OTLP exporter unavailable; traces are not exported");
     }

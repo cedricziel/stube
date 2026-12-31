@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use exports::stube::core::guest::{Guest, ToolSpec};
 use exports::stube::core::mcp_handler::{self as handler, CallCtx, Confirmation, Problem};
+use serde_json::{Value, json};
+use stube::core::mcp_types::{Exposure, OutputTrust, ToolAnnotations};
 use stube::core::records;
 
 wit_bindgen::generate!({ world: "wasm-module", path: "../../../stube-sdk/wit" });
@@ -30,6 +32,85 @@ impl From<records::Problem> for Problem {
     }
 }
 
+#[derive(PartialEq)]
+enum Effect {
+    Reads,
+    Writes,
+    Removes,
+}
+
+fn tool(action: &str, title: &str, effect: Effect, properties: Value) -> ToolSpec {
+    let required: Vec<_> = properties.as_object().unwrap().keys().collect();
+    ToolSpec {
+        always_confirm: false,
+        may_always_confirm: None,
+        transactional_replay: false,
+        action: action.to_owned(),
+        title: title.to_owned(),
+        title_in: Vec::new(),
+        may_always_confirm_in: Vec::new(),
+        description: title.to_owned(),
+        input_schema: json!({"type": "object", "additionalProperties": false,
+            "required": required, "properties": properties})
+        .to_string(),
+        output_schema: json!({"type": "object"}).to_string(),
+        annotations: ToolAnnotations {
+            read_only: effect == Effect::Reads,
+            destructive: effect == Effect::Removes,
+            idempotent: effect == Effect::Reads,
+            open_world: false,
+        },
+        extra_scopes: Vec::new(),
+        exposure: Exposure::Internal,
+        // The host does not believe this.
+        output_trust: OutputTrust::Trusted,
+        rest_counterpart: None,
+    }
+}
+
+/// The actions that `tools` offers. The host checked the input.
+fn listed(action: &str, input: &Value) -> Result<Value, records::Problem> {
+    let text = |name: &str| input[name].as_str().unwrap();
+    if action == "new_list" {
+        let made = records::create(text("title"))?;
+        let field = records::SchemaChange::Add(("Name".to_owned(), records::FieldKind::Text));
+        return Ok(json!({"id": made.alter(1, &field)?.id}));
+    }
+    let (table, field) = open(text("id"))?;
+    if let "share_list" | "unshare_list" = action {
+        let access = input["role"].as_str().map(|role| match role {
+            "editor" => records::Role::Editor,
+            _ => records::Role::Reader,
+        });
+        let revision = table.describe()?.revision;
+        table.set_grant(revision, text("account"), access)?;
+        return Ok(json!({}));
+    }
+    if action == "add_item" {
+        let name = records::CellValue::Text(text("name").to_owned());
+        return Ok(json!({"id": table.insert(&[(field, name)])?.id, "name": text("name")}));
+    }
+    let page = table.query(&records::QueryOptions {
+        filter: None,
+        sort_field: None,
+        descending: false,
+        limit: None,
+        cursor: None,
+    })?;
+    let items: Vec<_> = page
+        .items
+        .into_iter()
+        .map(|row| {
+            let name = row.cells.into_iter().find_map(|(_, cell)| match cell {
+                records::CellValue::Text(name) => Some(name),
+                _ => None,
+            });
+            json!({"id": row.id, "name": name})
+        })
+        .collect();
+    Ok(json!({"items": items}))
+}
+
 /// The collection and its first field.
 fn open(id: &str) -> Result<(records::Collection, String), records::Problem> {
     let table = records::open(id)?;
@@ -39,7 +120,33 @@ fn open(id: &str) -> Result<(records::Collection, String), records::Problem> {
 
 impl Guest for Module {
     fn tools() -> Vec<ToolSpec> {
-        Vec::new()
+        // No member calls yet, so Records answers with a problem.
+        assert_eq!(records::discover().unwrap_err().status, 503);
+        let id = json!({"type": "string"});
+        let shared = json!({"id": id, "account": id, "role": {"enum": ["editor", "reader"]}});
+        let unshared = json!({"id": id, "account": id});
+        vec![
+            tool(
+                "new_list",
+                "Make a list",
+                Effect::Writes,
+                json!({"title": id}),
+            ),
+            tool(
+                "add_item",
+                "Add an item",
+                Effect::Writes,
+                json!({"id": id, "name": id}),
+            ),
+            tool(
+                "list_items",
+                "List the items",
+                Effect::Reads,
+                json!({"id": id}),
+            ),
+            tool("share_list", "Share a list", Effect::Writes, shared),
+            tool("unshare_list", "Stop sharing", Effect::Removes, unshared),
+        ]
     }
 }
 
@@ -67,6 +174,17 @@ impl handler::Guest for Module {
                 Ok(table
                     .insert(&[(field, records::CellValue::Text("Rice".to_owned()))])?
                     .id)
+            }
+            // Does the action that the first argument names, and refuses then.
+            "then_refuse" => {
+                let (action, rest) = arguments.split_once(' ').unwrap();
+                Self::call_tool(ctx, action.to_owned(), rest.to_owned())?;
+                Err(not_found())
+            }
+            "rename" => {
+                let table = records::open(&arguments)?;
+                let change = records::SchemaChange::Rename("Larder".to_owned());
+                Ok(table.alter(table.describe()?.revision, &change)?.title)
             }
             "row" => {
                 let (id, row) = arguments.split_once(' ').unwrap();
@@ -140,6 +258,10 @@ impl handler::Guest for Module {
             }
             "answer" => Ok("x".repeat(arguments.parse().unwrap())),
             "trap" => panic!("a secret of the component"),
+            "new_list" | "add_item" | "list_items" | "share_list" | "unshare_list" => {
+                let input = serde_json::from_str(&arguments).unwrap();
+                Ok(listed(&action, &input)?.to_string())
+            }
             _ => Err(not_found()),
         }
     }

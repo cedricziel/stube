@@ -66,7 +66,8 @@ impl Seen {
     }
 }
 
-const fn rank(role: Role) -> u8 {
+/// Orders roles by what they allow.
+pub(crate) const fn rank(role: Role) -> u8 {
     match role {
         Role::Reader => 0,
         Role::Editor => 1,
@@ -95,9 +96,28 @@ impl Caller {
     }
 }
 
+/// The answer at startup, when no member calls.
+fn nobody() -> wit::Problem {
+    Problem::core(CoreProblem::NotReady).into()
+}
+
 impl State {
+    /// Whoever holds a collection got it as a member.
+    fn caller(&self) -> wasmtime::Result<&Caller> {
+        self.caller
+            .as_ref()
+            .ok_or_else(|| wasmtime::Error::msg("a collection without a caller"))
+    }
+
     fn id(&self, collection: &Resource<Collection>) -> wasmtime::Result<Uuid> {
         Ok(self.table.get(collection)?.0)
+    }
+
+    /// Remembers a change. Only a refusal says that nothing was saved.
+    fn noted<T>(&mut self, change: Result<T, Problem>) -> Result<T, Problem> {
+        let refused = matches!(&change, Err(problem) if problem.status().is_client_error());
+        self.changed |= !refused;
+        change
     }
 
     fn described(
@@ -122,16 +142,21 @@ impl State {
 
 impl wit::Host for State {
     async fn create(&mut self, title: String) -> Answer<Resource<Collection>> {
-        let caller = &self.caller;
+        let Some(caller) = &self.caller else {
+            return Ok(Err(nobody()));
+        };
         let made = match caller.need(Rights::Write) {
             Ok(()) => caller.records.create(&caller.actor, None, &title).await,
             Err(problem) => Err(problem),
         };
+        let made = self.noted(made);
         self.opened(made)
     }
 
     async fn open(&mut self, id: String) -> Answer<Resource<Collection>> {
-        let caller = &self.caller;
+        let Some(caller) = &self.caller else {
+            return Ok(Err(nobody()));
+        };
         let found = match object(&id) {
             Ok(id) => caller.records.open(&caller.actor, id).await,
             Err(problem) => Err(problem),
@@ -140,7 +165,10 @@ impl wit::Host for State {
     }
 
     async fn discover(&mut self) -> Answer<Vec<wit::Metadata>> {
-        let found = self.caller.records.list(&self.caller.actor).await;
+        let Some(caller) = &self.caller else {
+            return Ok(Err(nobody()));
+        };
+        let found = caller.records.list(&caller.actor).await;
         Ok(found.map_err(Into::into).map(|found| {
             for collection in &found {
                 self.seen.add(collection);
@@ -176,7 +204,8 @@ impl wit::HostCollection for State {
             return Ok(Err(Problem::core(CoreProblem::RateLimited).into()));
         }
         let turn = Arc::clone(&self.exports).acquire_owned().await?;
-        let started = self.caller.records.export(&self.caller.actor, id).await;
+        let caller = self.caller()?;
+        let started = caller.records.export(&caller.actor, id).await;
         Ok(match started {
             Ok(snapshot) => {
                 let snapshot = self.table.push(Snapshot {
@@ -196,7 +225,7 @@ impl wit::HostCollection for State {
         options: wit::QueryOptions,
     ) -> Answer<wit::Page> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
         Ok(async {
             let page = records.query(actor, id, options.try_into()?).await?;
@@ -215,20 +244,20 @@ impl wit::HostCollection for State {
         cells: Vec<(String, wit::CellValue)>,
     ) -> Answer<wit::Row> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let change = async {
             caller.need(Rights::Write)?;
             let cells = fields(cells, Into::into)?;
             Ok(records.insert(actor, None, id, cells).await?.into())
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.noted(change).map_err(Into::into))
     }
 
     async fn get(&mut self, collection: Resource<Collection>, row: String) -> Answer<wit::Row> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
         Ok(
             async { Ok(records.get(actor, id, object(&row)?).await?.into()) }
@@ -245,16 +274,16 @@ impl wit::HostCollection for State {
         cells: Vec<(String, Option<wit::CellValue>)>,
     ) -> Answer<wit::Row> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let change = async {
             caller.need(Rights::Write)?;
             let (row, cells) = (object(&row)?, fields(cells, |cell| cell.map(Into::into))?);
             let changed = records.patch(actor, None, id, row, revision, cells);
             Ok(changed.await?.into())
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.noted(change).map_err(Into::into))
     }
 
     async fn delete(
@@ -264,9 +293,9 @@ impl wit::HostCollection for State {
         revision: i64,
     ) -> Answer<wit::Deleted> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let change = async {
             caller.need(Rights::Delete)?;
             let deleted = records.delete(actor, None, id, object(&row)?, revision);
             let deleted = deleted.await?;
@@ -275,8 +304,8 @@ impl wit::HostCollection for State {
                 revision: deleted.revision,
             })
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.noted(change).map_err(Into::into))
     }
 
     async fn alter(
@@ -286,7 +315,7 @@ impl wit::HostCollection for State {
         change: wit::SchemaChange,
     ) -> Answer<wit::Metadata> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
         let changed = async {
             caller.need(Rights::Write)?;
@@ -294,12 +323,14 @@ impl wit::HostCollection for State {
             records.alter(actor, None, id, revision, change).await
         }
         .await;
+        let changed = self.noted(changed);
         Ok(self.described(changed))
     }
 
     async fn grants(&mut self, collection: Resource<Collection>) -> Answer<Vec<wit::Grant>> {
         let id = self.id(&collection)?;
-        let grants = self.caller.records.grants(&self.caller.actor, id).await;
+        let caller = self.caller()?;
+        let grants = caller.records.grants(&caller.actor, id).await;
         Ok(grants
             .map(|grants| grants.into_iter().map(Into::into).collect())
             .map_err(Into::into))
@@ -313,7 +344,7 @@ impl wit::HostCollection for State {
         access: Option<wit::Role>,
     ) -> Answer<wit::Metadata> {
         let id = self.id(&collection)?;
-        let caller = &self.caller;
+        let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
         let changed = async {
             caller.need(match access {
@@ -329,12 +360,14 @@ impl wit::HostCollection for State {
                 .await
         }
         .await;
+        let changed = self.noted(changed);
         Ok(self.described(changed))
     }
 
     async fn describe(&mut self, collection: Resource<Collection>) -> Answer<wit::Metadata> {
         let id = self.id(&collection)?;
-        let found = self.caller.records.open(&self.caller.actor, id).await;
+        let caller = self.caller()?;
+        let found = caller.records.open(&caller.actor, id).await;
         Ok(self.described(found))
     }
 

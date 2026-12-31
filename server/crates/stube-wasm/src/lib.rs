@@ -5,7 +5,9 @@
 
 mod bindings;
 mod limits;
+mod module;
 mod records;
+mod schema;
 mod state;
 
 use std::sync::Arc;
@@ -15,8 +17,10 @@ use tokio::sync::Semaphore;
 use wasmtime::component::{Component, InstancePre, Linker};
 use wasmtime::{Config, Engine, Store, UpdateDeadline};
 
+use bindings::stube::core::mcp_types::ToolSpec as Tool;
 use bindings::{WasmModule, WasmModulePre};
 pub use limits::Limits;
+pub use module::{Package, PackageError};
 pub use records::{Caller, Rights, Seen};
 use state::State;
 
@@ -56,6 +60,8 @@ pub enum CallError {
         type_uri: String,
         /// Its explanation.
         detail: Option<String>,
+        /// Whether the call may have changed something before.
+        changed: bool,
     },
     /// The arguments are longer than [`Limits::message`].
     #[error("the arguments are too long")]
@@ -207,21 +213,22 @@ impl Loaded {
                 .acquire()
                 .await
                 .map_err(wasmtime::Error::from)?;
-            let mut store = self.store(caller);
+            let mut store = self.store(Some(caller));
             let module = self.module.instantiate_async(&mut store).await?;
             let call = store.data_mut().begin()?;
             let answer = module
                 .stube_core_mcp_handler()
                 .call_call_tool(&mut store, call, action, arguments)
                 .await?;
-            Ok::<_, wasmtime::Error>(answer.map(|result| Output {
-                result,
-                seen: store.into_data().seen,
-            }))
+            Ok::<_, wasmtime::Error>((answer, store.into_data()))
         };
         match tokio::time::timeout(self.limits.time, run).await {
-            Ok(Ok(Ok(output))) => Ok(output),
-            Ok(Ok(Err(problem))) => Err(CallError::Refused {
+            Ok(Ok((Ok(result), state))) => Ok(Output {
+                result,
+                seen: state.seen,
+            }),
+            Ok(Ok((Err(problem), state))) => Err(CallError::Refused {
+                changed: state.changed,
                 status: problem.status,
                 type_uri: problem.type_uri,
                 detail: problem.detail,
@@ -234,7 +241,20 @@ impl Loaded {
         }
     }
 
-    fn store(&self, caller: Caller) -> Store<State> {
+    /// Asks the component what it offers, without a member. The error is for the operator.
+    async fn tools(&self) -> Result<Vec<Tool>, String> {
+        let run = async {
+            let mut store = self.store(None);
+            let module = self.module.instantiate_async(&mut store).await?;
+            module.stube_core_guest().call_tools(&mut store).await
+        };
+        match tokio::time::timeout(self.limits.time, run).await {
+            Ok(tools) => tools.map_err(|error| format!("{error:#}")),
+            Err(_) => Err(CallError::TimedOut.to_string()),
+        }
+    }
+
+    fn store(&self, caller: Option<Caller>) -> Store<State> {
         let mut store = Store::new(
             &self.engine,
             State::new(caller, Arc::clone(&self.exports), self.limits.memory),

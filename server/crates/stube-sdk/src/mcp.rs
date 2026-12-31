@@ -148,6 +148,9 @@ pub struct ToolSpec {
     pub may_always_confirm: Option<String>,
     /// Whether this write saves results atomically and reauthorizes retries.
     pub transactional_replay: bool,
+    /// Whether a call with an invalid input names only the first violation. Set for a schema
+    /// that Stube did not write: listing every violation can take far more memory than the input.
+    pub first_violation_only: bool,
     /// The action, without the module prefix (`<module>_<action>`).
     pub action: String,
     /// The human title the host lists.
@@ -187,6 +190,7 @@ impl ToolSpec {
             always_confirm: false,
             may_always_confirm: None,
             transactional_replay: false,
+            first_violation_only: false,
             action: action.into(),
             title: title.into(),
             title_in: BTreeMap::new(),
@@ -222,6 +226,7 @@ pub struct ToolSpecBuilder {
     always_confirm: bool,
     may_always_confirm: Option<String>,
     transactional_replay: bool,
+    first_violation_only: bool,
     action: String,
     title: String,
     title_in: BTreeMap<String, String>,
@@ -272,6 +277,13 @@ impl ToolSpecBuilder {
         when: impl Into<String>,
     ) -> Self {
         self.may_always_confirm_in.insert(tag.into(), when.into());
+        self
+    }
+
+    /// Name only the first violation of an invalid input, for a schema that Stube did not write.
+    #[must_use]
+    pub const fn first_violation_only(mut self) -> Self {
+        self.first_violation_only = true;
         self
     }
 
@@ -357,6 +369,7 @@ impl ToolSpecBuilder {
             always_confirm: self.always_confirm,
             may_always_confirm: self.may_always_confirm,
             transactional_replay: self.transactional_replay,
+            first_violation_only: self.first_violation_only,
             action: self.action,
             title: self.title,
             title_in: self.title_in,

@@ -659,6 +659,20 @@ impl Fixture {
         )
     }
 
+    /// Stops the server and starts one with `modules` on the same data.
+    pub async fn restart_with(&mut self, modules: Vec<Box<dyn stube_sdk::Module>>) {
+        if let Some(running) = self.running.take() {
+            running.shutdown().await.unwrap();
+        }
+        let mut env = self.env();
+        env.push(("STUBE_SERVER__PUBLIC_URL", format!("http://{}", self.addr)));
+        env.push(("STUBE_MCP__ENABLED", "true".to_owned()));
+        let loaded = server::load(&sources(&env, &self.dir), modules).unwrap();
+        let running = serve(loaded, Router::new());
+        running.wait_ready(&self.addr).await;
+        self.running = Some(running);
+    }
+
     /// Stops the server.
     pub async fn stop(mut self) {
         if let Some(running) = self.running.take() {
@@ -881,6 +895,23 @@ impl Fixture {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+    }
+
+    /// Extends every approval so far to an outside module and these tools of it.
+    pub async fn approve_module(&self, module: &str, tools: &[&str]) {
+        let names: Vec<_> = tools
+            .iter()
+            .map(|tool| format!("{module}_{tool}"))
+            .collect();
+        sqlx::query(
+            "UPDATE core.mcp_approvals SET scopes = scopes || $1, \
+               tool_snapshot = tool_snapshot || $2",
+        )
+        .bind(vec![format!("{module}:read"), format!("{module}:write")])
+        .bind(names)
+        .execute(&self.admin_pool().await)
+        .await
+        .unwrap();
     }
 
     /// Adds the account to the other household.

@@ -486,6 +486,25 @@ impl ModuleCtx {
         self.service(Capability::Records)
     }
 
+    /// [`Self::records`] as a handle of its own, for a host that lends it to a component.
+    ///
+    /// # Errors
+    /// Returns [`CapabilityError::NotDeclared`] unless the manifest declares `records`.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn shared_records(&self) -> Result<Arc<dyn crate::records::Records>, CapabilityError> {
+        let name = self.require(Capability::Records)?;
+        self.0
+            .services
+            .get(name)
+            .and_then(|service| service.downcast_ref::<Arc<dyn crate::records::Records>>())
+            .cloned()
+            .ok_or(CapabilityError::WrongType {
+                module: self.0.module,
+                capability: name,
+            })
+    }
+
     /// Host-owned comparison approvals.
     ///
     /// # Errors

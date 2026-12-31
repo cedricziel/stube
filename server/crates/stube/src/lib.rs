@@ -31,6 +31,7 @@ pub mod telemetry;
 mod thumbnails;
 mod update_record;
 mod verifiers;
+pub mod wasm_modules;
 pub mod worker;
 
 use std::any::Any;
