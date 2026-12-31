@@ -114,6 +114,9 @@ export const note = {
     unsure:
       "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
     unsureWhy: "Stube didn't confirm it.",
+    /** A new note whose first save got no answer, too long ago to send it again. */
+    maybe: (title: string) =>
+      `Your text may already be in ${title}, but Stube never confirmed it. It is still here, in the list of notes.`,
     gone: "You can no longer open this note.",
     viewOnly: "You can view this note but not change it.",
     full: "There isn't enough storage space.",
@@ -128,6 +131,10 @@ export const note = {
     title: "Your unsaved text",
     about: (title: string) =>
       `You can't open the note ${title} any more. This text is only on this device.`,
+    maybeLine: (title: string) =>
+      `Stube never confirmed your new note ${title}. Your text is still here.`,
+    maybeAbout: (title: string) =>
+      `Your text may already be in ${title}, but Stube never confirmed it. Look for that note before you save the text again.`,
     text: "Your text",
     notebook: "Notebook for the new note",
     later: "Later",
@@ -140,6 +147,8 @@ export const note = {
     noNotes: "You can't add notes to this notebook. Choose another one.",
     unsure: "Stube didn't confirm it. Your text is still here. Try again.",
     sure: "Delete this text from this device? Stube has no other copy of it.",
+    maybeSure:
+      "Delete this text from this device? Stube may have no other copy of it.",
     cancel: "Cancel",
     delete: "Delete",
   },

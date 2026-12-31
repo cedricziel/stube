@@ -59,6 +59,8 @@ export const note: NoteTexts = {
     changedCopied: (name, copy, updates) =>
       `Jemand anderes hat „${name}“ geändert, seit Sie die Notiz geöffnet haben. Deshalb wurde nichts überschrieben. Ihr Text ist als „${copy}“ gespeichert.${updates ? ` „Notiz speichern“ ändert ab jetzt „${copy}“.` : ""}`,
     unsure: `Stube hat das Speichern nicht bestätigt. ${HERE} Wählen Sie „Notiz speichern“, um es noch einmal zu versuchen.`,
+    maybe: (title) =>
+      `Ihr Text ist vielleicht schon in „${title}“, aber Stube hat das nie bestätigt. Er ist noch hier, in der Liste der Notizen.`,
     gone: "Sie können diese Notiz nicht mehr öffnen.",
     viewOnly: "Sie können diese Notiz ansehen, aber nicht ändern.",
   },
@@ -69,6 +71,10 @@ export const note: NoteTexts = {
     title: "Ihr nicht gespeicherter Text",
     about: (title) =>
       `Sie können die Notiz „${title}“ nicht mehr öffnen. Dieser Text ist nur auf diesem Gerät.`,
+    maybeLine: (title) =>
+      `Stube hat Ihre neue Notiz „${title}“ nie bestätigt. Ihr Text ist noch hier.`,
+    maybeAbout: (title) =>
+      `Ihr Text ist vielleicht schon in „${title}“, aber Stube hat das nie bestätigt. Suchen Sie diese Notiz, bevor Sie den Text noch einmal speichern.`,
     text: "Ihr Text",
     copied: "Ihr Text ist kopiert. Er bleibt auch auf diesem Gerät.",
     notCopied:

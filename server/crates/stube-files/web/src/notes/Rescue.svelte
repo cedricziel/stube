@@ -1,22 +1,23 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, Select } from "@stube/ui";
-  import { saveCopy } from "../note-save.ts";
   import type { Notebook } from "./api.ts";
-  import type { Draft } from "./desk.ts";
+  import type { Aside, Desk } from "./desk.ts";
   import { noteTexts } from "../texts/note.ts";
   import { titleOf } from "./tree.ts";
 
-  /** Gives a person their own text back whose note they cannot open any more. */
+  /** Gives a person their own text back whose note is gone, or may be there already. */
   let {
     ctx,
-    draft,
+    desk,
+    text: one,
     books,
     open = $bindable(),
     ondone,
   }: {
     ctx: ModuleContext;
-    draft: Draft;
+    desk: Desk;
+    text: Aside;
     /** The notebooks the person may write in. */
     books: readonly Notebook[];
     open: boolean;
@@ -28,7 +29,12 @@
   const t = n.rescue;
 
   let chosen = $state<string>();
-  const book = $derived(chosen ?? books.find((one) => one.own)?.id ?? books[0]?.id);
+  const draft = $derived(one.draft);
+  const known = (id: string | null | undefined): string | undefined => books.find((book) => book.id === id)?.id;
+  // Where it was sent before: there, the same request makes no second note.
+  const book = $derived(
+    chosen ?? known(one.into) ?? known(one.maybe && draft.book) ?? books.find((book) => book.own)?.id ?? books[0]?.id,
+  );
   let busy = $state(false);
   let failure = $state("");
   /** The person is asked whether the text may go. */
@@ -54,11 +60,7 @@
     if (parent === undefined || busy) return;
     busy = true;
     failure = "";
-    const { written, message, unsure, alone } = await saveCopy(
-      ctx.api,
-      { parent, name: draft.name, text: draft.text },
-      n,
-    );
+    const { written, message, unsure, alone } = await desk.saveApart(one.id, parent);
     busy = false;
     if (written?.copy) ondone({ book: parent, note: written.copy });
     else if (alone) failure = t.noNotes;
@@ -70,7 +72,7 @@
   bind:open
   onclose={() => (sure = false)}
   title={t.title}
-  description={t.about(titleOf(draft.name))}
+  description={(one.maybe ? t.maybeAbout : t.about)(titleOf(draft.name))}
 >
   <div class="rescue">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -84,7 +86,7 @@
       />
     {/if}
     {#if failure}<p class="failure" role="alert">{failure}</p>{/if}
-    {#if sure}<p role="alert">{t.sure}</p>{/if}
+    {#if sure}<p role="alert">{one.maybe ? t.maybeSure : t.sure}</p>{/if}
   </div>
   {#snippet actions()}
     {#if sure}

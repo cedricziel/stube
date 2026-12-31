@@ -982,17 +982,20 @@ it("says_in_german_that_nothing_was_found", () => {
 });
 
 it("gives_unsaved_text_back_in_german", async () => {
-  render(WithTexts, {
+  const draft = { base: undefined, book: BOOK, parent: BOOK, name: "Garten.md", text: "Bohnen" };
+  const view = (maybe?: true) => ({
     texts: FORMAL,
     shows: Rescue as never,
     given: {
       ctx: createTestContext({}),
-      draft: { book: BOOK, parent: BOOK, name: "Garten.md", text: "Bohnen" },
+      desk: undefined,
+      text: { id: "one", draft, maybe },
       books: [{ id: BOOK, name: "Notizen", own: true, can_edit: true }],
       open: true,
       ondone: () => undefined,
     },
   });
+  const first = render(WithTexts, view());
   const dialog = await screen.findByRole("dialog", {
     name: "Ihr nicht gespeicherter Text",
   });
@@ -1005,6 +1008,11 @@ it("gives_unsaved_text_back_in_german", async () => {
   );
   await within(dialog).findByText(
     "Diesen Text von diesem Gerät löschen? Stube hat keine andere Kopie davon.",
+  );
+  first.unmount();
+  render(WithTexts, view(true));
+  await screen.findByText(
+    "Ihr Text ist vielleicht schon in „Garten“, aber Stube hat das nie bestätigt. Suchen Sie diese Notiz, bevor Sie den Text noch einmal speichern.",
   );
 });
 
