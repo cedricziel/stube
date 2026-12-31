@@ -2658,6 +2658,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ownershipChanges: _previewOwnership,
         createClient: createClient,
         copies: widget.sendCopy,
+        onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
         onReauthenticationRequired: () {
           unawaited(
             _handleThumbnailReauthentication(_loader, session, _loadGeneration),
@@ -3125,6 +3126,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onReauthenticationRequired: () {
         unawaited(_handleThumbnailReauthentication(owner, session, generation));
       },
+      onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
     );
   }
 

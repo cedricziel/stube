@@ -81,6 +81,9 @@ abstract class ViewerWords {
   /// Plays the clip.
   String get playMotion;
 
+  /// Under an open photo or video that the server refused to read.
+  String get signInToGoOn;
+
   /// Where the shown photo stands; without [count] the total is unknown.
   String position(int number, int? count);
 
@@ -400,6 +403,9 @@ class EnglishViewerWords extends ViewerWords {
   String get motionPhoto => 'Motion photo';
   @override
   String get playMotion => 'Play motion';
+
+  @override
+  String get signInToGoOn => 'Sign in again to go on.';
   @override
   String position(int number, int? count) =>
       count == null ? 'Photo $number' : 'Photo $number of $count';

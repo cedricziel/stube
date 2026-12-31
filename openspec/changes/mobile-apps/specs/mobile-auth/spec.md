@@ -219,7 +219,7 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 #### Scenario: Photos is refused although the sign-in has not ended
 
 - **WHEN** the token endpoint gives Photos a fresh token and the server still answers 401 `urn:stube:problem:unauthenticated`
-- **THEN** the person stays signed in, the Library and albums say to sign in again, and a refused photo, video or add-photos page opens the sign-in; Cancel stays signed in and no sign-in opens again by itself
+- **THEN** the person stays signed in, the Library, albums, photos and videos say to sign in again, and a refused add-photos page opens the sign-in; Cancel stays signed in and no sign-in opens again by itself
 
 #### Scenario: Photos' sign-in was ended elsewhere
 
@@ -228,7 +228,7 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 
 ### Requirement: Photos keeps what a refused load was to replace
 
-While the sign-in has not ended, Photos' Library, album list and an open album SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.
+While the sign-in has not ended, Photos' Library, albums, and an open photo or video SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.
 
 #### Scenario: A refresh is refused
 
@@ -244,6 +244,11 @@ While the sign-in has not ended, Photos' Library, album list and an open album S
 
 - **WHEN** a pull, or coming back to the Library tab, is refused or fails
 - **THEN** its photos and pictures stay, with why and "Try again"
+
+#### Scenario: A photo or video is refused
+
+- **WHEN** an open photo or video gets a 401 although the sign-in has not ended
+- **THEN** it stays open with what it showed, "Try again" and "Sign in again", and no sign-in opens by itself
 
 #### Scenario: Access was taken
 

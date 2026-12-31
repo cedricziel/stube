@@ -1230,6 +1230,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       createClient: _viewerClient,
       onAssetDenied: () => _quarantineAsset(asset),
       onReauthenticationRequired: () => _refused(session),
+      onSignInAgain: _viewerSignIn(session),
       retryDeadline: () => widget.retryDeadline(session),
       onRetryAfter: (deadline) {
         widget.onRetryAfter(session, deadline);
@@ -1255,6 +1256,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       onMove: _moveViewer,
       now: () => _now,
     );
+  }
+
+  /// What an open photo or video offers instead of closing; null without the app's callback.
+  VoidCallback? _viewerSignIn(AccountSession session) {
+    final signIn = widget.onSignInAgain;
+    return signIn == null ? null : () => unawaited(signIn(session));
   }
 
   void _refused(AccountSession session) {
@@ -1300,6 +1307,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         isCurrent: current,
         createClient: _viewerClient,
         onReauthenticationRequired: () => _refused(session),
+        onSignInAgain: _viewerSignIn(session),
         onDenied: () => _quarantineAsset(asset),
         attribution: _attribution(asset.id),
         copies: widget.copies,
