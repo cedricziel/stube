@@ -19,7 +19,7 @@ struct ChoreRows: View {
             phone.refresh(list: list, completing: chore)
           } label: {
             Label {
-              details(chore, list: assigned ? page.lists.first { $0.id == source }?.name : nil)
+              details(chore, list: assigned ? page.lists.first { $0.id == source }?.title : nil)
             } icon: {
               Image(systemName: retry ? "arrow.clockwise" : "circle").foregroundStyle(.mint)
             }
@@ -35,11 +35,11 @@ struct ChoreRows: View {
     }
   }
 
-  private func details(_ chore: Shopping.Page.Chore, list: String?) -> some View {
+  private func details(_ chore: Shopping.Page.Chore, list: Text?) -> some View {
     let overdue = chore.dueOn < (page.today ?? "")
     return VStack(alignment: .leading) {
       Text(chore.title).font(.headline)
-      if let list { Text(list).font(.footnote).foregroundStyle(.secondary) }
+      if let list { list.font(.footnote).foregroundStyle(.secondary) }
       Label(overdue ? "Overdue · \(chore.dueDate)" : "Due \(chore.dueDate)", systemImage: "repeat")
         .font(.footnote)
         .foregroundStyle(.orange)
