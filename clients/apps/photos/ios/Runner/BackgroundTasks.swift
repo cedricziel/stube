@@ -1,6 +1,7 @@
 import BackgroundTasks
 import Flutter
 import Foundation
+import UIKit
 import os
 
 /// One log line per step of the background tasks, for the person who tests them on a simulator or a
@@ -425,6 +426,20 @@ final class BackgroundTaskCenter {
   }
 #endif
 
+/// What Dart is told about Background App Refresh when the system refused the schedule.
+enum BackgroundRefreshReport {
+  /// "denied" or "restricted" only where that setting is the known cause. Low Power Mode pauses
+  /// background refresh whatever the setting says, so nothing is named while it is on.
+  static func word(_ status: UIBackgroundRefreshStatus, lowPower: Bool) -> String {
+    if lowPower { return "unknown" }
+    switch status {
+    case .denied: return "denied"
+    case .restricted: return "restricted"
+    default: return "unknown"
+    }
+  }
+}
+
 /// The channel Dart reaches the center through, on any engine. Only the engine that [serves] tasks may
 /// say `ready`: the window's Dart schedules and cancels, and the headless engine runs what the system
 /// starts, so a window can never take the tasks away from it. The returned channel is the owner of
@@ -466,6 +481,10 @@ enum BackgroundTasksChannel {
       case "cancel":
         center.cancelScheduled()
         result(nil)
+      case "refreshStatus":
+        result(BackgroundRefreshReport.word(
+          UIApplication.shared.backgroundRefreshStatus,
+          lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled))
       case "yield":
         result(center.yieldRuns())
       default:

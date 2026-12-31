@@ -110,8 +110,13 @@ clients:
     results: [U, U, U, U, U, U, U]
   - app: rclone
     workflow: WebDAV files
-    results: [—, U, U, Fixture, U, U, U]
-    test: server/crates/stube-files/tests/locks.rs#rclone_transcript_round_trip
+    results: [—, Verified, Verified, Partial, U, U, Verified]
+    evidence:
+      build: 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13
+      version: rclone 1.60.1+dfsg-2+b5 (v1.60.1-DEV), generic WebDAV vendor other
+      os: Debian 12.15 amd64
+      date: "2026-12-31"
+      url: https://github.com/cedricziel/stube/issues/2635#rclone-webdav-on-debian-12
   - app: Cyberduck
     workflow: WebDAV files
     results: [U, U, U, U, U, U, U]

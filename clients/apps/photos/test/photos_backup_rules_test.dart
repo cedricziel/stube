@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAlbum;
 import 'package:photos/photos_backup_album_choice.dart';
@@ -37,6 +38,8 @@ void main() {
     newlyShared,
     Future<PhotosBackupChoices> Function()? read,
     Future<bool> Function(PhotosBackupChoices)? save,
+    ScheduleFailure? scheduleFailure,
+    Future<void> Function()? showSettings,
   }) async {
     tester.view.physicalSize = const Size(400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -54,6 +57,8 @@ void main() {
         cover: (_) async => null,
         shared: shared == null ? null : () async => shared,
       ),
+      scheduleFailure: () => scheduleFailure,
+      showSettings: showSettings,
       sharedWith: sharedWith,
       newlyShared: newlyShared,
       saveAlbums: (albums, sharedAlbums) => (save ?? keep)(
@@ -172,6 +177,47 @@ void main() {
     done.complete(true);
     await tester.pumpAndSettle();
     expect(toggle(tester, 'Include videos').onChanged, isNotNull);
+  });
+
+  testWidgets('a_change_the_phone_cannot_schedule_leads_to_its_settings', (
+    tester,
+  ) async {
+    var opened = 0;
+    await show(
+      tester,
+      scheduleFailure: ScheduleFailure.refreshDenied,
+      showSettings: () async => opened++,
+    );
+
+    await tester.tap(find.text('Only while charging'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Background App Refresh is off'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Open Settings'));
+    expect(opened, 1);
+  });
+
+  testWidgets('settings_that_do_not_open_leave_the_words_standing', (
+    tester,
+  ) async {
+    await show(
+      tester,
+      scheduleFailure: ScheduleFailure.refreshDenied,
+      showSettings: () async => throw StateError('no settings'),
+    );
+    await tester.tap(find.text('Only while charging'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open Settings'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Background App Refresh is off'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a_refused_change_goes_back_and_says_so', (tester) async {

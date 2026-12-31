@@ -207,15 +207,20 @@ class EnglishBackupRulesWords extends BackupRulesWords {
       : 'Still stopping: $n items are still being sent.';
 
   @override
-  String scheduleFailed(ScheduleFailure failure, String device) =>
-      switch (failure) {
-        ScheduleFailure.schedule =>
-          'Your $device couldn’t schedule automatic backup. Use “Back up now”. '
-              'Stube Photos will try again next time it starts.',
-        ScheduleFailure.cancel =>
-          'Your $device couldn’t cancel scheduled work. Stube Photos will try '
-              'again next time it starts.',
-      };
+  String scheduleFailed(
+    ScheduleFailure failure,
+    String device,
+  ) => switch (failure) {
+    ScheduleFailure.refreshDenied || ScheduleFailure.refreshRestricted =>
+      'Background App Refresh is off for Stube Photos, so your $device backs '
+          'up only while the app is open.',
+    ScheduleFailure.schedule =>
+      'Your $device couldn’t schedule automatic backup. Use “Back up now”. '
+          'Stube Photos will try again next time it starts.',
+    ScheduleFailure.cancel =>
+      'Your $device couldn’t cancel scheduled work. Stube Photos will try '
+          'again next time it starts.',
+  };
 
   @override
   String overdueSince(String day) =>
