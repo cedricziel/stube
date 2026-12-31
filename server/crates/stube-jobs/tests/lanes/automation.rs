@@ -7,16 +7,18 @@ use super::{Recorder, SERIAL, deliver_all, lane, register, route_all, sequence_a
 use crate::common::{Done, Fixture, FnHandler};
 use serde_json::json;
 use stube_db::{Db, ModuleTxSource};
-use stube_jobs::events::ModuleEvents;
+use stube_jobs::events::{DEAD_LETTERED, ModuleEvents, next_after};
 use stube_jobs::metrics::JobMetrics;
 use stube_jobs::queue::claim;
-use stube_jobs::runner::{Running, run_claimed};
+use stube_jobs::reaper::reap;
+use stube_jobs::runner::{Running, record, run_claimed};
 use stube_jobs::subscriptions::Subscriptions;
 use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventId, EventSubscriber, Events, NewEvent,
 };
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, Jobs};
+use stube_sdk::pattern::TypePattern;
 use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{BoxFuture, GlobalId, HouseholdId};
 use uuid::Uuid;
@@ -87,6 +89,38 @@ impl EventHandler for EnqueueOnRecord {
     }
 }
 
+struct ReopenOnRecord(ModuleJobs, &'static str, Db);
+
+impl EventHandler for ReopenOnRecord {
+    fn handle<'a>(
+        &'a self,
+        tx: &'a mut DeliveryTx,
+        _: &'a EventEnvelope,
+    ) -> BoxFuture<'a, Result<(), ErrorCode>> {
+        Box::pin(async move {
+            let scope = tx
+                .household_scope()
+                .cloned()
+                .ok_or(ErrorCode::PAYLOAD_INVALID)?;
+            let source = ModuleTxSource::new(self.2.clone(), "workflows")
+                .map_err(|_| ErrorCode::PAYLOAD_INVALID)?;
+            let mut reopened = source
+                .begin(&scope)
+                .await
+                .map_err(|_| ErrorCode::PAYLOAD_INVALID)?;
+            self.0
+                .enqueue(&mut reopened, EnqueueRequest::new(self.1, JOB_DATA))
+                .await
+                .map_err(|_| ErrorCode::PAYLOAD_INVALID)?;
+            reopened
+                .commit()
+                .await
+                .map_err(|_| ErrorCode::PAYLOAD_INVALID)?;
+            Ok(())
+        })
+    }
+}
+
 async fn run_once(fx: &Fixture, kind: &JobKind) -> (JobId, i32) {
     fx.promote().await;
     let mut registry = KindRegistry::default();
@@ -122,6 +156,31 @@ fn assert_public_envelopes(envelopes: &[serde_json::Value], derived: EventId, in
             .to_string()
             .contains(&initial.uuid().to_string())
     );
+}
+
+async fn dead_letter(fx: &Fixture, job: JobId) -> (Option<Uuid>, serde_json::Value) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let row: (Option<Uuid>, serde_json::Value) = sqlx::query_as(
+        "SELECT automation_parent, envelope FROM core.events WHERE type = $1 AND subject = $2",
+    )
+    .bind(DEAD_LETTERED)
+    .bind(job.to_string())
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    row
+}
+
+fn assert_dead_letter(parent: Uuid, event: &(Option<Uuid>, serde_json::Value)) {
+    assert_eq!(event.0, Some(parent));
+    let envelope = &event.1;
+    let parent = parent.to_string();
+    assert!(envelope.get("automation_parent").is_none(), "{envelope}");
+    assert!(envelope.get("parent_event_id").is_none(), "{envelope}");
+    assert_ne!(envelope["id"], parent);
+    assert_ne!(envelope["subject"], parent);
+    assert!(!envelope.to_string().contains(&parent), "{envelope}");
 }
 
 #[derive(Clone, Copy)]
@@ -302,7 +361,11 @@ async fn automation_parent_stops_chain() {
     let relay = EventSubscriber::new(
         "workflows.relay",
         [UPDATED],
-        Arc::new(EnqueueOnRecord(h.fx.jobs("workflows"), RELAY)),
+        Arc::new(ReopenOnRecord(
+            h.fx.jobs("workflows"),
+            RELAY,
+            h.fx.db().clone(),
+        )),
     );
     h.subs.register("workflows", relay).unwrap();
     register(&h.fx, &h.subs).await;
@@ -312,6 +375,34 @@ async fn automation_parent_stops_chain() {
 
     let before = lane(&h.fx, "workflows.records", h.household).await;
     sequence_all(&h.fx).await;
+    let stored = {
+        let pattern = [TypePattern::parse(UPDATED).unwrap()];
+        let mut tx = h.fx.db().instance_tx().await.unwrap();
+        let first = next_after(tx.conn(), h.household, 0, &pattern, i64::MAX)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first.id, initial);
+        let stored = next_after(tx.conn(), h.household, first.position, &pattern, i64::MAX)
+            .await
+            .unwrap()
+            .unwrap();
+        tx.commit().await.unwrap();
+        stored
+    };
+    assert_eq!(stored.id, derived);
+    assert_ne!(initial.uuid(), stored.id.uuid());
+    assert!(
+        !stored
+            .subject
+            .to_string()
+            .contains(&initial.uuid().to_string())
+    );
+    let stored_debug = format!("{stored:?}");
+    assert!(
+        !stored_debug.contains(&initial.uuid().to_string()),
+        "{stored_debug}"
+    );
     route_all(&h.fx, &h.subs).await;
     deliver_all(&h.fx, &h.subs).await;
     let after = lane(&h.fx, "workflows.records", h.household).await;
@@ -334,6 +425,62 @@ async fn automation_parent_stops_chain() {
     tx.commit().await.unwrap();
     assert_eq!(h.parent(Table::Jobs, unrelated.uuid()).await, None);
     assert_eq!(h.fx.jobs_in_db().await.len(), 3);
+}
+
+#[tokio::test]
+async fn terminal_failure_dead_letter_keeps_parent_redacted() {
+    let _guard = SERIAL.lock().await;
+    let h = harness_with(Publish::Direct).await;
+    let (initial, job) = h.start_job().await;
+    assert_ne!(initial.uuid(), job.uuid());
+    h.fx.promote().await;
+    let claimed = h.fx.claim(QUEUE, 1).await.remove(0);
+    assert_eq!(claimed.id, job);
+    assert_eq!(claimed.automation_parent, Some(initial.uuid()));
+    assert_ne!(claimed.automation_parent, Some(claimed.id.uuid()));
+    let claimed_debug = format!("{claimed:?}");
+    assert!(
+        !claimed_debug.contains(&initial.uuid().to_string()),
+        "{claimed_debug}"
+    );
+
+    let state = record(h.fx.db(), &claimed, &PERMANENT).await.unwrap();
+    assert_eq!(state.as_deref(), Some("dead"));
+    assert_dead_letter(initial.uuid(), &dead_letter(&h.fx, job).await);
+}
+
+#[tokio::test]
+async fn reaped_final_lease_dead_letter_keeps_parent_redacted() {
+    let _guard = SERIAL.lock().await;
+    let h = harness_with(Publish::Direct).await;
+    let (initial, job) = h.start_job().await;
+    let mut tx = h.fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET max_attempts = 1 WHERE id = $1")
+        .bind(job.uuid())
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    h.fx.promote().await;
+    let claimed = h.fx.claim(QUEUE, 1).await.remove(0);
+    assert_eq!(
+        (claimed.id, claimed.attempt, claimed.max_attempts),
+        (job, 1, 1)
+    );
+    assert_eq!(claimed.automation_parent, Some(initial.uuid()));
+    let mut tx = h.fx.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "UPDATE core.jobs SET lease_expires_at = now() - interval '10 seconds' WHERE id = $1",
+    )
+    .bind(job.uuid())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(reap(h.fx.db(), &JobMetrics::default()).await.unwrap(), 1);
+    assert_eq!(h.fx.job(job).await.0, "dead");
+    assert_dead_letter(initial.uuid(), &dead_letter(&h.fx, job).await);
 }
 
 #[tokio::test]
