@@ -10,10 +10,10 @@ use std::{
     sync::{Arc, OnceLock},
     time::Duration,
 };
-use stube_ical::{Point, Timestamp};
+use stube_ical::{Date, Point, Timestamp};
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx,
-    ObjectSummary, Problem, TxScope,
+    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, LinePlace, ModuleCtx,
+    ObjectSummary, Problem, SummaryLine, TxScope,
     db::sqlx::{self, AssertSqlSafe},
     jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome},
     scope::Actor,
@@ -404,21 +404,24 @@ impl SearchSummaries for Found {
 
 fn shown(hit: Hit, day: Option<&Point>, now: Timestamp) -> Result<ObjectSummary, Problem> {
     let calendar = match hit.place().kind() {
-        CalendarKind::Shared => "Household".to_owned(),
-        CalendarKind::Private => "Private".to_owned(),
-        CalendarKind::Added => hit.name.unwrap_or_default(),
+        CalendarKind::Shared => LinePlace::Household,
+        CalendarKind::Private => LinePlace::Private,
+        CalendarKind::Added => LinePlace::Named(hit.name.unwrap_or_default()),
     };
     let title = Words::of(&hit.payload).map(|words| words.title);
     let title = title.filter(|title| !title.is_empty());
-    let line = day.map_or_else(
-        || calendar.clone(),
-        |day| format!("{} · {calendar}", line(day, now)),
-    );
+    let mut parts = SummaryLine::new().with_untitled(title.is_none());
+    let mut subtitle = calendar.english().to_owned();
+    if let Some(day) = day {
+        let (date, time) = clock(day);
+        subtitle = format!("{} · {subtitle}", line(date, time.as_ref(), now));
+        parts = parts.on_day(date.to_string());
+        if let Some((time, zone)) = time {
+            parts = parts.at_time(time, zone);
+        }
+    }
     // The day by the clocks of the event. Calendar looks around it for the day of the reader.
-    let query = day.map_or_else(String::new, |day| match day {
-        Point::Day(date) => format!("?day={date}"),
-        Point::Time(clock, _) => format!("?day={}", clock.date()),
-    });
+    let query = day.map_or_else(String::new, |day| format!("?day={}", clock(day).0));
     Ok(ObjectSummary::new(
         global(hit.id)?,
         EVENT,
@@ -427,19 +430,30 @@ fn shown(hit: Hit, day: Option<&Point>, now: Timestamp) -> Result<ObjectSummary,
         changed(hit.etag),
         format!("/calendar/event/{}{query}", hit.id),
     )
-    .with_subtitle(line))
+    .with_subtitle(subtitle)
+    .with_line(parts.in_place(calendar)))
+}
+
+/// What a clock shows, as in `14:00`, and the time zone where a result names it.
+type Clock = (String, Option<String>);
+
+/// The day of a result, and its time unless it lasts all day.
+fn clock(day: &Point) -> (Date, Option<Clock>) {
+    match day {
+        Point::Day(date) => (*date, None),
+        Point::Time(clock, zone) => {
+            let time = clock.strftime("%H:%M").to_string();
+            (clock.date(), Some((time, zone.clone())))
+        }
+    }
 }
 
 /// The day of a result, as in `Tue 5 Jan, 14:00`. The year is left out while it is this one.
-fn line(day: &Point, now: Timestamp) -> String {
-    let (date, time) = match day {
-        Point::Day(date) => (*date, String::new()),
-        Point::Time(clock, zone) => {
-            let zone = zone.as_deref().map(|zone| format!(" {zone}"));
-            let time = format!(", {}{}", clock.strftime("%H:%M"), zone.unwrap_or_default());
-            (clock.date(), time)
-        }
-    };
+fn line(date: Date, time: Option<&Clock>, now: Timestamp) -> String {
+    let time = time.map_or_else(String::new, |(time, zone)| {
+        let zone = zone.as_deref().map(|zone| format!(" {zone}"));
+        format!(", {time}{}", zone.unwrap_or_default())
+    });
     // A date without a time names the same year in UTC, but for a few hours.
     let year = now.strftime("%Y").to_string();
     let shape = if date.strftime("%Y").to_string() == year {
