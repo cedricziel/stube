@@ -243,6 +243,8 @@ The faces come in migration 0022: `ml_persons`, `ml_faces`, `ml_face_rejections`
 
 Migration 0026 gives finding faces its own state, `ml_face_household_state` and `ml_face_asset_state`, with the columns of the search's two tables, and drops the columns for faces that 0022 added to those. Nothing had written them. The search deletes its rows when it is switched off (D14), a photo can fail for one of the two and not for the other, and each has its own switch and its own first pass through the library. In shared rows every one of these steps would have to spare the other's half. For the same code to work through both pairs, the columns have the same names: `clip_needed`, `clip_failures` and `semantic_on` became `needed`, `failures` and `is_on`. The model that found a face stands on the face (`model_key`).
 
+Migration 0027 adds `ml_faces.settled` and an index over the faces that are not (D13).
+
 `ml_asset_refresh` is in none of these migrations and comes with task 12.2: in the first release the vector and the search document are written in one transaction (D10).
 
 Rollback of 0021: its tables hold derived data only, so restoring the backup from before the update loses nothing that is not read again. After 0022, a restore also loses the names, manual assignments, rejections and suppressions made since the backup. All tables follow core-foundation D5: `household_id uuid NOT NULL`, `core.enable_tenant_isolation`, primary keys leading with `household_id`.
@@ -469,13 +471,13 @@ REST only, with reasons: `DELETE /faces` deletes a household's biometric data in
 
 Behaviour while face recognition is off: reads return empty lists and 404 for single persons; `GET /assets/{id}/faces` returns `[]`; mutations and `reprocess {target: faces}` / `recluster` answer 409 `faces-disabled`.
 
-Merge details: the target takes the first named source's name only if it has none; moved faces keep `auto`/`manual`; rejections pointing at sources are re-pointed to the target unless they would reject a face now in the target (then dropped). Split: faces must all belong to the path person (`validation` with pointer otherwise); they become `manual` in a new person. Assign `null`: face → pending, rejection inserted, `photos.faces-cluster` enqueued. `PATCH` uses JSON Merge Patch; unknown members → `validation`.
+Merge details: the target takes the first named source's name only if it has none; moved faces keep `auto`/`manual`; rejections pointing at sources are re-pointed to the target unless they would reject a face now in the target (then dropped). Split: faces must all belong to the path person (`validation` with pointer otherwise); they become `manual` in a new person. Assign `null`: face → pending and not settled, rejection inserted; the next `photos.ml-kick` starts `photos.faces-cluster`. `PATCH` uses JSON Merge Patch; unknown members → `validation`.
 
 ### D13. Clustering and re-clustering
 
 Incremental job `photos.faces-cluster` (queue `ml`, dedup `"cluster"`, one household at a time), per model, deterministic (all orderings by face ID):
 
-1. **Assign.** For each face that is new since the last run (batches of 500), and for each older pending face that has a face assigned since then within `assign_distance`, so that strangers who stay pending do not cost a pass for each upload, find its k = 10 nearest assigned faces of the same model (D8). Let P be the person with the most neighbours within `assign_distance`. Assign the face to P (`auto`) if P has ≥ 2 such neighbours, or P has fewer than 3 faces in total and the nearest neighbour is P's within `assign_distance`, and P is not in the face's rejections. Hidden persons participate (so their faces do not form new persons).
+1. **Assign.** Each face says whether it is `settled` (migration 0027). It is not when it is new, when a changed photo or a new model gave it another vector, and when it got a person since it was last looked at. The job takes the next 500 faces that are not settled. For one that is pending it finds the k = 10 nearest assigned faces of the same model (D8). Let P be the person with the most of these within `assign_distance`, and of several the one with the nearest. Assign the face to P (`auto`) if P has ≥ 2 such neighbours, or P has fewer than 3 faces of this model and one such neighbour, and P is not in the face's rejections. One that has a person makes the settled pending faces within `assign_distance` of it unsettled again, so that they are compared once more. So strangers who stay pending do not cost a pass for each upload. Hidden persons participate (so their faces do not form new persons). A face that changed while the job computed is left as it is and looked at again. Whatever gives a face a person, takes one away or adds a rejection sets `settled = false` and `updated_at`.
 2. **Seed.** Among faces still pending with `quality ≥ min_quality`, run DBSCAN with ε = `cluster_distance` and `min_pts = min_faces`, using the same neighbour query restricted to pending faces. Each cluster becomes a new unnamed person (`dev.stube.photos.person.created`); border points of a cluster join it; noise stays pending.
 3. **Counts and covers.** Both are computed at read time (D12).
 
@@ -496,19 +498,19 @@ Re-cluster run (`photos.faces-recluster`, queue `ml`): sets the run `running`; i
 
 ### D15. Events, jobs and subscribers
 
-Emits, for server-side subscribers only (`client_visible: false`, because the client stream authorizes on person `view` and cannot apply the visible-face rule): `dev.stube.photos.person.created`, `.updated`, `.merged`, `.deleted`; subject `stube:photos:person:<id>`; data `{revision, hidden}` for created and updated, `{into}` for merged (published for each merge source instead of `deleted`), `{}` for deleted; never the name. Consumes: none; new, changed and deleted assets arrive through the hook (`preview_ready()`, `asset_deleted()`).
+Emits, for server-side subscribers only (`client_visible: false`, because the client stream authorizes on person `view` and cannot apply the visible-face rule): `dev.stube.photos.person.created`, `.updated`, `.merged`, `.deleted`; subject `stube:photos:person:<id>`; data `{revision, hidden}` for created and updated, `{into}` for merged (published for each merge source instead of `deleted`), `{}` for deleted; never the name. A person who only got faces is `updated` with the same revision, because the revision guards the name and `hidden` (`If-Match`), and new photos should not make a rename fail. Consumes: none; new, changed and deleted assets arrive through the hook (`preview_ready()`, `asset_deleted()`).
 
 | job kind / subscriber | queue | lease / attempts | dedup | trigger |
 | --- | --- | --- | --- | --- |
 | `photos.ml-process` | `ml`, priority -1 | 5 min / 20 | `process` | `photos.ml-kick`, reprocess |
 | `photos.faces-detect` | `ml`, priority -1 | 5 min / 20 | `process` | `photos.ml-kick` |
 | `photos.ml-forget` | `default`, priority -1 | 5 min / 20 | `forget` | `photos.ml-kick` when `semantic_search` was switched off |
-| `photos.faces-cluster` | `ml` | 5 min / 10 | `cluster` | after detection, after `assign null` |
+| `photos.faces-cluster` | `ml`, priority -1 | 5 min / 10 | `cluster` | `photos.ml-kick`, while faces are not settled |
 | `photos.faces-recluster` | `ml` | 10 min / 5 | `recluster` | `POST …/recluster` |
 | `photos.faces-purge` | `default` | 5 min / 20 | `faces-purge` | `DELETE /faces` |
 | `photos.asset-refresh` | `default` | 2 min / 20 | `refresh` | any transaction inserting into `ml_asset_refresh` |
 | `photos.ml-reconcile` (recurring `*/5 * * * *`, per household), with model changes (group 11) | `default` | 2 min / 3 | – | schedule |
-| `photos.ml-kick` (recurring `* * * * *`, per household) | `default` | 1 min / 1 | – | schedule: act on `semantic_search` and `face_recognition`, add library photos, enqueue `photos.ml-process` and `photos.faces-detect` when due rows exist |
+| `photos.ml-kick` (recurring `* * * * *`, per household) | `default` | 1 min / 1 | – | schedule: act on `semantic_search` and `face_recognition`, add library photos, enqueue `photos.ml-process`, `photos.faces-detect` and `photos.faces-cluster` when there is work for them |
 
 Error codes used in job outcomes and `last_error`: `ml-unavailable`, `ml-overloaded`, `ml-model-mismatch`, `ml-model-unavailable`, `image-invalid`, `image-too-large`, `image-unsupported`, `preview-missing`, `preview-unreadable`, `worker-failed`.
 
