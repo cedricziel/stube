@@ -1849,6 +1849,26 @@ void main() {
     expect(find.text('Mlik'), findsNothing);
   });
 
+  testWidgets('search_names_an_untouched_first_list_in_german', (t) async {
+    // Only a first list that nobody renamed comes with its German name as its text.
+    server.hits = [
+      {
+        ..._hit('list', 'Shopping', '/tasks/shopping'),
+        'snippet': '<b>Einkaufen</b>',
+      },
+      _hit('list', 'Chores', _trip),
+    ];
+    await open(t, language: StubeLanguage.german);
+    await press(t, find.text('Einstellungen').last);
+    await tap(t, 'Im Haushalt suchen');
+    await t.enterText(find.byType(TextField).last, 'x');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(StubeValueTile, 'Einkaufen'), findsOneWidget);
+    expect(find.widgetWithText(StubeValueTile, 'Shopping'), findsNothing);
+    expect(find.widgetWithText(StubeValueTile, 'Chores'), findsOneWidget);
+  });
+
   testWidgets('a shown list is replaced by the searched one', (t) async {
     server.hits = [
       _hit('item', 'Mlik', '/tasks/shopping'),

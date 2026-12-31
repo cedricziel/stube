@@ -464,7 +464,15 @@
           <span class="all">{t.launcher.showAll(item.showAll.name)}</span>
         {:else if "deep_link" in item}
           {@const detail = detailOf(item)}
-          {@const found = item.snippet.replaceAll(/<\/?b>/g, "")}
+          {@const text = item.snippet.replaceAll(/<\/?b>/g, "")}
+          <!-- A list has no text of its own: the search sends the German name of a
+               first list that nobody renamed, and nothing for any other. -->
+          {@const list = item.type === "tasks/list"}
+          {@const title =
+            list && t.launcher.firstLists[item.title] === text
+              ? text
+              : item.title}
+          {@const found = list ? "" : text}
           {@const icon =
             ICON_NAMES.find((name) => name === item.icon) ?? "search"}
           {#if shape === "tile" || shape === "card"}
@@ -487,7 +495,7 @@
           {/if}
           <span class="hit">
             <span class:visually-hidden={shape === "tile"}>
-              {item.title}
+              {title}
               {#if isNote(item)}<span class="snippet">
                   {t.launcher.note}
                 </span>{/if}
