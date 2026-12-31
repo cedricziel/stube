@@ -62,7 +62,7 @@ impl fmt::Debug for TxScope {
         f.debug_struct("TxScope")
             .field("household", &self.household)
             .field("actor", &self.actor)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -179,8 +179,8 @@ struct TxState(std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any
 struct AutomationParent(Option<uuid::Uuid>);
 
 #[cfg(any(test, feature = "core-mint"))]
-impl std::fmt::Debug for TxState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for TxState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TxState")
             .field("entries", &self.0.len())
             .finish()
@@ -364,8 +364,50 @@ pub trait TxSource: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use crate::jobs::{JobControl, JobCtx, JobError, JobId};
     use crate::principal::{Jti, PrincipalKind, Scopes};
+
+    struct NoControl;
+
+    impl JobControl for NoControl {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn debug_omits_automation_parent() {
+        let parent = uuid::Uuid::now_v7();
+        let household = HouseholdId::new();
+
+        let mut scope = TxScope::for_job(household, "files.thumbnail");
+        scope.set_automation_parent(Some(parent));
+        assert_eq!(scope.automation_parent(), Some(parent));
+        let scope_debug = format!("{scope:?}");
+        assert!(!scope_debug.contains(&parent.to_string()), "{scope_debug}");
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            "files.thumbnail",
+            Some(household),
+            1,
+            Arc::new(NoControl),
+        )
+        .with_automation_parent(Some(parent));
+        assert_eq!(ctx.scope().unwrap().automation_parent(), Some(parent));
+        let ctx_debug = format!("{ctx:?}");
+        assert!(!ctx_debug.contains(&parent.to_string()), "{ctx_debug}");
+    }
 
     #[test]
     fn principal_without_household_is_household_required() {

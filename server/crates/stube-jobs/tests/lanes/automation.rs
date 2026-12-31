@@ -7,17 +7,17 @@ use super::{Recorder, SERIAL, deliver_all, lane, register, route_all, sequence_a
 use crate::common::{Done, Fixture, FnHandler};
 use serde_json::json;
 use stube_db::{Db, ModuleTxSource};
-use stube_jobs::KindRegistry;
 use stube_jobs::events::ModuleEvents;
 use stube_jobs::metrics::JobMetrics;
 use stube_jobs::queue::claim;
 use stube_jobs::runner::{Running, run_claimed};
 use stube_jobs::subscriptions::Subscriptions;
+use stube_jobs::{KindRegistry, ModuleJobs};
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventId, EventSubscriber, Events, NewEvent,
 };
 use stube_sdk::jobs::{EnqueueRequest, ErrorCode, JobCtx, JobId, JobKind, JobOutcome, Jobs};
-use stube_sdk::scope::{TxScope, TxSource};
+use stube_sdk::scope::{HouseholdTx, TxScope, TxSource};
 use stube_sdk::{BoxFuture, GlobalId, HouseholdId};
 use uuid::Uuid;
 
@@ -25,6 +25,11 @@ const UPDATED: &str = "dev.stube.records.record.updated";
 const KIND: &str = "workflows.followup";
 const RELAY: &str = "workflows.relay";
 const QUEUE: &str = "workflows";
+const EVENT_DATA: &str = r#"{"automation_parent":null,"parent_event_id":null,"revision":2}"#;
+const JOB_DATA: &str = r#"{"automation_parent":null,"parent_event_id":null}"#;
+const PERMANENT: JobOutcome = JobOutcome::Permanent {
+    code: ErrorCode::PAYLOAD_INVALID,
+};
 
 fn subject() -> GlobalId {
     format!("stube:tables:record:{}", Uuid::now_v7())
@@ -32,70 +37,37 @@ fn subject() -> GlobalId {
         .unwrap()
 }
 
+async fn publish_update(tx: &mut HouseholdTx) -> Option<EventId> {
+    let event = NewEvent::new(UPDATED, subject(), EVENT_DATA);
+    ModuleEvents::records().publish(tx, event).await.ok()
+}
+
 async fn update(db: Db, scope: Option<TxScope>) -> Option<EventId> {
     let scope = scope?;
     let source = ModuleTxSource::new(db, "records").ok()?;
     let mut tx = source.begin(&scope).await.ok()?;
-    let data = r#"{"automation_parent":null,"parent_event_id":null,"revision":2}"#;
-    let event = NewEvent::new(UPDATED, subject(), data);
-    let id = ModuleEvents::records().publish(&mut tx, event).await.ok()?;
+    let id = publish_update(&mut tx).await?;
     tx.commit().await.ok()?;
     Some(id)
 }
 
-async fn update_foreign(
-    db: Db,
-    scope: TxScope,
-    jobs: &stube_jobs::ModuleJobs,
-) -> Option<(EventId, JobId)> {
+async fn update_foreign(db: Db, scope: TxScope, jobs: &ModuleJobs) -> Option<(EventId, JobId)> {
     let source = ModuleTxSource::new(db, "records").ok()?;
     let mut tx = source.begin(&scope).await.ok()?;
-    let data = r#"{"automation_parent":null,"parent_event_id":null,"revision":2}"#;
-    let event = NewEvent::new(UPDATED, subject(), data);
-    let id = ModuleEvents::records().publish(&mut tx, event).await.ok()?;
+    let id = publish_update(&mut tx).await?;
     let request = EnqueueRequest::new(KIND, r#"{"scope":"foreign"}"#);
     let job = jobs.enqueue(&mut tx, request).await.ok()?;
     tx.commit().await.ok()?;
     Some((id, job))
 }
 
-enum ParentTable {
+#[derive(Clone, Copy)]
+enum Table {
     Events,
     Jobs,
 }
 
-async fn parent(fx: &Fixture, table: ParentTable, id: Uuid) -> Option<Uuid> {
-    let mut tx = fx.db().instance_tx().await.unwrap();
-    match table {
-        ParentTable::Events => {
-            sqlx::query_scalar("SELECT automation_parent FROM core.events WHERE id = $1")
-                .bind(id)
-                .fetch_one(tx.conn())
-                .await
-                .unwrap()
-        }
-        ParentTable::Jobs => {
-            sqlx::query_scalar("SELECT automation_parent FROM core.jobs WHERE id = $1")
-                .bind(id)
-                .fetch_one(tx.conn())
-                .await
-                .unwrap()
-        }
-    }
-}
-
-async fn job_kind(fx: &Fixture, id: Uuid) -> String {
-    let mut tx = fx.db().instance_tx().await.unwrap();
-    let kind = sqlx::query_scalar("SELECT kind FROM core.jobs WHERE id = $1")
-        .bind(id)
-        .fetch_one(tx.conn())
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    kind
-}
-
-struct EnqueueOnRecord(stube_jobs::ModuleJobs, &'static str);
+struct EnqueueOnRecord(ModuleJobs, &'static str);
 
 impl EventHandler for EnqueueOnRecord {
     fn handle<'a>(
@@ -105,8 +77,7 @@ impl EventHandler for EnqueueOnRecord {
     ) -> BoxFuture<'a, Result<(), ErrorCode>> {
         Box::pin(async move {
             let household = tx.household_tx().ok_or(ErrorCode::PAYLOAD_INVALID)?;
-            let data = r#"{"automation_parent":null,"parent_event_id":null}"#;
-            let request = EnqueueRequest::new(self.1, data);
+            let request = EnqueueRequest::new(self.1, JOB_DATA);
             self.0
                 .enqueue(household, request)
                 .await
@@ -120,17 +91,15 @@ async fn run_once(fx: &Fixture, kind: &JobKind) -> (JobId, i32) {
     fx.promote().await;
     let mut registry = KindRegistry::default();
     registry.register("workflows", kind.clone());
-    let registry = Arc::new(registry);
     let mut tx = fx.db().instance_tx().await.unwrap();
     let claimed = claim(&mut tx, QUEUE, &registry, 1).await.unwrap().remove(0);
     tx.commit().await.unwrap();
     let expected = (claimed.id, claimed.attempt);
     let running = Arc::new(Running::default());
     let cancelled = running.begin(claimed.claim_token);
-    let db = fx.db().clone();
     run_claimed(
-        db,
-        registry,
+        fx.db().clone(),
+        Arc::new(registry),
         JobMetrics::default(),
         claimed,
         cancelled,
@@ -162,6 +131,13 @@ enum Publish {
     Foreign,
 }
 
+#[derive(Default)]
+struct Seen {
+    derived: Option<EventId>,
+    foreign_event: Option<EventId>,
+    foreign_job: Option<JobId>,
+}
+
 struct Harness {
     fx: Fixture,
     kind: JobKind,
@@ -169,36 +145,23 @@ struct Harness {
     foreign_household: HouseholdId,
     audit: Recorder,
     subs: Subscriptions,
-    derived_slot: Arc<Mutex<Option<EventId>>>,
-    foreign_event: Arc<Mutex<Option<EventId>>>,
-    foreign_job: Arc<Mutex<Option<JobId>>>,
-}
-
-async fn harness() -> Harness {
-    harness_with(Publish::Direct).await
+    seen: Arc<Mutex<Seen>>,
 }
 
 async fn harness_with(mode: Publish) -> Harness {
-    let db_slot = Arc::new(OnceLock::<Db>::new());
-    let foreign_household_slot = Arc::new(OnceLock::<HouseholdId>::new());
-    let jobs_slot = Arc::new(OnceLock::<stube_jobs::ModuleJobs>::new());
-    let derived_slot = Arc::new(Mutex::new(None::<EventId>));
-    let foreign_event = Arc::new(Mutex::new(None::<EventId>));
-    let foreign_job = Arc::new(Mutex::new(None::<JobId>));
-    let handler_db = Arc::clone(&db_slot);
-    let handler_foreign_household = Arc::clone(&foreign_household_slot);
+    let mut fx = Fixture::new().await;
+    let household = fx.household("A").await;
+    let foreign_household = fx.household("B").await;
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let jobs_slot = Arc::new(OnceLock::<ModuleJobs>::new());
+    let db = fx.db().clone();
+    let handler_seen = Arc::clone(&seen);
     let handler_jobs = Arc::clone(&jobs_slot);
-    let handler_derived = Arc::clone(&derived_slot);
-    let handler_foreign_event = Arc::clone(&foreign_event);
-    let handler_foreign_job = Arc::clone(&foreign_job);
     let handler = FnHandler(
         move |ctx: JobCtx, _: String| -> BoxFuture<'static, JobOutcome> {
-            let db = handler_db.get().unwrap().clone();
-            let derived_slot = Arc::clone(&handler_derived);
-            let foreign_event = Arc::clone(&handler_foreign_event);
-            let foreign_job = Arc::clone(&handler_foreign_job);
+            let db = db.clone();
             let jobs = handler_jobs.get().unwrap().clone();
-            let foreign_household = *handler_foreign_household.get().unwrap();
+            let seen = Arc::clone(&handler_seen);
             Box::pin(async move {
                 if ctx.attempt() == 1 {
                     return JobOutcome::Retry {
@@ -216,27 +179,21 @@ async fn harness_with(mode: Publish) -> Harness {
                     }
                     Publish::Foreign => {
                         let Some(id) = update(db.clone(), ctx.scope()).await else {
-                            return JobOutcome::Permanent {
-                                code: ErrorCode::PAYLOAD_INVALID,
-                            };
+                            return PERMANENT;
                         };
                         let scope = TxScope::for_job(foreign_household, "workflows.foreign");
                         let Some((event, job)) = update_foreign(db, scope, &jobs).await else {
-                            return JobOutcome::Permanent {
-                                code: ErrorCode::PAYLOAD_INVALID,
-                            };
+                            return PERMANENT;
                         };
-                        *foreign_event.lock().unwrap() = Some(event);
-                        *foreign_job.lock().unwrap() = Some(job);
+                        let mut seen = seen.lock().unwrap();
+                        (seen.foreign_event, seen.foreign_job) = (Some(event), Some(job));
                         Some(id)
                     }
                 };
                 let Some(id) = id else {
-                    return JobOutcome::Permanent {
-                        code: ErrorCode::PAYLOAD_INVALID,
-                    };
+                    return PERMANENT;
                 };
-                *derived_slot.lock().unwrap() = Some(id);
+                seen.lock().unwrap().derived = Some(id);
                 JobOutcome::Done
             })
         },
@@ -248,18 +205,14 @@ async fn harness_with(mode: Publish) -> Harness {
         "workflows",
         JobKind::new(RELAY, Arc::new(Done)).queue(QUEUE),
     );
-    let jobs = stube_jobs::ModuleJobs::new("workflows", Arc::new(registry.clone()));
-    jobs_slot.set(jobs).unwrap();
-    let fx = Fixture::from_registry(5, registry).await;
-    db_slot.set(fx.db().clone()).unwrap();
-    let household = fx.household("A").await;
-    let foreign_household = fx.household("B").await;
-    foreign_household_slot.set(foreign_household).unwrap();
+    fx.registry = Arc::new(registry);
+    let jobs = fx.jobs("workflows");
+    jobs_slot.set(jobs.clone()).unwrap();
     let audit = Recorder::new();
     let opted = EventSubscriber::new(
         "workflows.records",
         [UPDATED],
-        Arc::new(EnqueueOnRecord(fx.jobs("workflows"), KIND)),
+        Arc::new(EnqueueOnRecord(jobs, KIND)),
     )
     .record_matches();
     let ordinary = EventSubscriber::new("workflows.audit", [UPDATED], Arc::new(audit.clone()));
@@ -274,196 +227,139 @@ async fn harness_with(mode: Publish) -> Harness {
         foreign_household,
         audit,
         subs,
-        derived_slot,
-        foreign_event,
-        foreign_job,
+        seen,
     }
 }
 
-async fn start_job(fx: &Fixture, subs: &Subscriptions, household: HouseholdId) -> (EventId, JobId) {
-    let initial = update(fx.db().clone(), Some(TxScope::for_job(household, "test")))
+impl Harness {
+    async fn parent(&self, table: Table, id: Uuid) -> Option<Uuid> {
+        let sql = match table {
+            Table::Events => "SELECT automation_parent FROM core.events WHERE id = $1",
+            Table::Jobs => "SELECT automation_parent FROM core.jobs WHERE id = $1",
+        };
+        let mut tx = self.fx.db().instance_tx().await.unwrap();
+        sqlx::query_scalar(sql)
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    async fn job_kind(&self, id: Uuid) -> String {
+        let mut tx = self.fx.db().instance_tx().await.unwrap();
+        let kind = sqlx::query_scalar("SELECT kind FROM core.jobs WHERE id = $1")
+            .bind(id)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        kind
+    }
+
+    async fn start_job(&self) -> (EventId, JobId) {
+        let initial = update(
+            self.fx.db().clone(),
+            Some(TxScope::for_job(self.household, "test")),
+        )
         .await
         .unwrap();
-    sequence_all(fx).await;
-    route_all(fx, subs).await;
-    deliver_all(fx, subs).await;
-    assert_eq!(parent(fx, ParentTable::Events, initial.uuid()).await, None);
-    let jobs = fx.jobs_in_db().await;
-    assert_eq!(jobs.len(), 1, "ordinary event did not start one job");
-    let job = JobId::from_uuid(jobs[0].0).unwrap();
-    (initial, job)
+        sequence_all(&self.fx).await;
+        route_all(&self.fx, &self.subs).await;
+        deliver_all(&self.fx, &self.subs).await;
+        assert_eq!(self.parent(Table::Events, initial.uuid()).await, None);
+        let jobs = self.fx.jobs_in_db().await;
+        assert_eq!(jobs.len(), 1, "ordinary event did not start one job");
+        let job = JobId::from_uuid(jobs[0].0).unwrap();
+        assert_eq!(self.job_kind(job.uuid()).await, KIND);
+        let parent = self.parent(Table::Jobs, job.uuid()).await;
+        assert_eq!(parent, Some(initial.uuid()));
+        (initial, job)
+    }
+
+    async fn retry_to_success(&self, job: JobId, initial: EventId) {
+        for (attempt, state) in [(1, "scheduled"), (2, "succeeded")] {
+            assert_eq!(run_once(&self.fx, &self.kind).await, (job, attempt));
+            let (actual_state, actual_attempt, _) = self.fx.job(job).await;
+            assert_eq!((actual_state.as_str(), actual_attempt), (state, attempt));
+            let parent = self.parent(Table::Jobs, job.uuid()).await;
+            assert_eq!(parent, Some(initial.uuid()));
+        }
+    }
+
+    async fn derived(&self, initial: EventId, message: &str) -> EventId {
+        let derived = self.seen.lock().unwrap().derived.unwrap();
+        let parent = self.parent(Table::Events, derived.uuid()).await;
+        assert_eq!(parent, Some(initial.uuid()), "{message}");
+        derived
+    }
 }
 
 #[tokio::test]
 async fn automation_parent_stops_chain() {
     let _guard = SERIAL.lock().await;
-    let Harness {
-        fx,
-        kind,
-        household,
-        audit,
-        mut subs,
-        derived_slot,
-        ..
-    } = harness().await;
-
-    let initial = update(fx.db().clone(), Some(TxScope::for_job(household, "test")))
-        .await
-        .unwrap();
-    sequence_all(&fx).await;
-    route_all(&fx, &subs).await;
-    deliver_all(&fx, &subs).await;
+    let mut h = harness_with(Publish::Direct).await;
+    let (initial, job) = h.start_job().await;
     let relay = EventSubscriber::new(
         "workflows.relay",
         [UPDATED],
-        Arc::new(EnqueueOnRecord(fx.jobs("workflows"), RELAY)),
+        Arc::new(EnqueueOnRecord(h.fx.jobs("workflows"), RELAY)),
     );
-    subs.register("workflows", relay).unwrap();
-    register(&fx, &subs).await;
-    assert_eq!(parent(&fx, ParentTable::Events, initial.uuid()).await, None);
-    let jobs = fx.jobs_in_db().await;
-    assert_eq!(jobs.len(), 1, "ordinary event did not start one job");
-    let job = JobId::from_uuid(jobs[0].0).unwrap();
-    assert_eq!(job_kind(&fx, job.uuid()).await, KIND);
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
+    h.subs.register("workflows", relay).unwrap();
+    register(&h.fx, &h.subs).await;
 
-    assert_eq!(run_once(&fx, &kind).await, (job, 1));
-    let (state, attempt, _) = fx.job(job).await;
-    assert_eq!((state.as_str(), attempt), ("scheduled", 1));
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
-    assert_eq!(run_once(&fx, &kind).await, (job, 2));
-    let (state, attempt, _) = fx.job(job).await;
-    assert_eq!((state.as_str(), attempt), ("succeeded", 2));
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
-    let derived = derived_slot.lock().unwrap().unwrap();
-    assert_eq!(
-        parent(&fx, ParentTable::Events, derived.uuid()).await,
-        Some(initial.uuid())
-    );
+    h.retry_to_success(job, initial).await;
+    let derived = h.derived(initial, "derived event lost parent").await;
 
-    let before = lane(&fx, "workflows.records", household).await;
-    sequence_all(&fx).await;
-    route_all(&fx, &subs).await;
-    deliver_all(&fx, &subs).await;
-    let after = lane(&fx, "workflows.records", household).await;
+    let before = lane(&h.fx, "workflows.records", h.household).await;
+    sequence_all(&h.fx).await;
+    route_all(&h.fx, &h.subs).await;
+    deliver_all(&h.fx, &h.subs).await;
+    let after = lane(&h.fx, "workflows.records", h.household).await;
     assert_eq!(after.0, after.1, "opted-in cursor did not advance");
     assert!(after.0 > before.0, "cursor did not pass derived event");
-    let jobs = fx.jobs_in_db().await;
+    let jobs = h.fx.jobs_in_db().await;
     assert_eq!(jobs.len(), 2, "second automation job");
     let relay = jobs.iter().find(|(id, _)| *id != job.uuid()).unwrap().0;
-    assert_eq!(job_kind(&fx, relay).await, RELAY);
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, relay).await,
-        Some(initial.uuid())
-    );
-    assert_eq!(audit.types_seen(), [UPDATED, UPDATED]);
-    let envelopes = audit.envelopes.lock().unwrap().clone();
+    assert_eq!(h.job_kind(relay).await, RELAY);
+    assert_eq!(h.parent(Table::Jobs, relay).await, Some(initial.uuid()));
+    assert_eq!(h.audit.types_seen(), [UPDATED, UPDATED]);
+    let envelopes = h.audit.envelopes.lock().unwrap().clone();
     assert_public_envelopes(&envelopes, derived, initial);
 
     let fake = Uuid::now_v7();
     let request = EnqueueRequest::new(KIND, json!({"automation_parent": fake}).to_string());
-    let mut tx = fx.tx("workflows", household).await;
-    let jobs = fx.jobs("workflows");
+    let mut tx = h.fx.tx("workflows", h.household).await;
+    let jobs = h.fx.jobs("workflows");
     let unrelated = jobs.enqueue(&mut tx, request).await.unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(parent(&fx, ParentTable::Jobs, unrelated.uuid()).await, None);
-    assert_eq!(fx.jobs_in_db().await.len(), 3);
+    assert_eq!(h.parent(Table::Jobs, unrelated.uuid()).await, None);
+    assert_eq!(h.fx.jobs_in_db().await.len(), 3);
 }
 
 #[tokio::test]
 async fn spawned_job_scope_keeps_parent() {
     let _guard = SERIAL.lock().await;
-    let Harness {
-        fx,
-        kind,
-        household,
-        subs,
-        derived_slot,
-        ..
-    } = harness_with(Publish::Spawned).await;
-    let (initial, job) = start_job(&fx, &subs, household).await;
-    assert_eq!(job_kind(&fx, job.uuid()).await, KIND);
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
-
-    assert_eq!(run_once(&fx, &kind).await, (job, 1));
-    let (state, attempt, _) = fx.job(job).await;
-    assert_eq!((state.as_str(), attempt), ("scheduled", 1));
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
-    assert_eq!(run_once(&fx, &kind).await, (job, 2));
-    let (state, attempt, _) = fx.job(job).await;
-    assert_eq!((state.as_str(), attempt), ("succeeded", 2));
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
-
-    let derived = derived_slot.lock().unwrap().unwrap();
-    assert_eq!(
-        parent(&fx, ParentTable::Events, derived.uuid()).await,
-        Some(initial.uuid()),
-        "spawned job scope lost the automation parent"
-    );
+    let h = harness_with(Publish::Spawned).await;
+    let (initial, job) = h.start_job().await;
+    h.retry_to_success(job, initial).await;
+    let _ = h.derived(initial, "spawned scope lost parent").await;
 }
 
 #[tokio::test]
 async fn foreign_transaction_never_inherits_parent() {
     let _guard = SERIAL.lock().await;
-    let Harness {
-        fx,
-        kind,
-        household,
-        foreign_household,
-        subs,
-        derived_slot,
-        foreign_event,
-        foreign_job,
-        ..
-    } = harness_with(Publish::Foreign).await;
-    assert_ne!(foreign_household, household);
-    let (initial, job) = start_job(&fx, &subs, household).await;
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, job.uuid()).await,
-        Some(initial.uuid())
-    );
-
-    assert_eq!(run_once(&fx, &kind).await, (job, 1));
-    let (state, attempt, _) = fx.job(job).await;
-    assert_eq!((state.as_str(), attempt), ("scheduled", 1));
-    assert_eq!(run_once(&fx, &kind).await, (job, 2));
-    let (state, attempt, _) = fx.job(job).await;
-    assert_eq!((state.as_str(), attempt), ("succeeded", 2));
-
-    let derived = derived_slot.lock().unwrap().unwrap();
-    assert_eq!(
-        parent(&fx, ParentTable::Events, derived.uuid()).await,
-        Some(initial.uuid())
-    );
-    let foreign_event = foreign_event.lock().unwrap().unwrap();
-    let foreign_job = foreign_job.lock().unwrap().unwrap();
-    assert_eq!(job_kind(&fx, foreign_job.uuid()).await, KIND);
-    assert_eq!(
-        parent(&fx, ParentTable::Events, foreign_event.uuid()).await,
-        None,
-        "foreign event inherited the marked household's parent"
-    );
-    assert_eq!(
-        parent(&fx, ParentTable::Jobs, foreign_job.uuid()).await,
-        None,
-        "foreign job inherited the marked household's parent"
-    );
+    let h = harness_with(Publish::Foreign).await;
+    assert_ne!(h.foreign_household, h.household);
+    let (initial, job) = h.start_job().await;
+    h.retry_to_success(job, initial).await;
+    let _ = h.derived(initial, "derived event lost parent").await;
+    let (foreign_event, foreign_job) = {
+        let seen = h.seen.lock().unwrap();
+        (seen.foreign_event.unwrap(), seen.foreign_job.unwrap())
+    };
+    assert_eq!(h.job_kind(foreign_job.uuid()).await, KIND);
+    let event_parent = h.parent(Table::Events, foreign_event.uuid()).await;
+    assert_eq!(event_parent, None, "foreign event inherited a parent");
+    let job_parent = h.parent(Table::Jobs, foreign_job.uuid()).await;
+    assert_eq!(job_parent, None, "foreign job inherited a parent");
 }
