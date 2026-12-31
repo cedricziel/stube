@@ -11,6 +11,7 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("content", include_str!("../wit/content.wit")),
     ("dates", include_str!("../wit/dates.wit")),
     ("events", include_str!("../wit/events.wit")),
+    ("http-outbound", include_str!("../wit/http-outbound.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
     ("module", include_str!("../wit/module.wit")),
@@ -115,6 +116,27 @@ mod tests {
         for interface in ["notify-types", "notify"] {
             assert!(interfaces.iter().any(|declared| declared == interface));
         }
+    }
+
+    #[test]
+    fn http_outbound_wit_declares_check_and_send() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "http-outbound")
+            .copied()
+            .expect("`http-outbound` WIT document");
+        let (resolve, package) = parse("http-outbound", source);
+        let interfaces = interfaces(&resolve, package);
+        for interface in ["http-outbound-types", "http-outbound"] {
+            assert!(
+                interfaces.iter().any(|declared| declared == interface),
+                "`http-outbound` lacks `{interface}`: {interfaces:?}"
+            );
+        }
+        assert!(source.contains("check: func(url: string) -> result<_, egress-error>;"));
+        assert!(source.contains(
+            "send: func(request: outbound-request) -> result<outbound-response, egress-error>;"
+        ));
     }
 
     #[test]

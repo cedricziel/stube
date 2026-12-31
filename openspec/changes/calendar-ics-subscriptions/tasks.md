@@ -17,7 +17,7 @@ notification is part of it.
 
 - [x] 1.1 Start with `http_outbound_without_capability_is_capability_error` and `outbound_types_show_no_url` in `stube-sdk`, which formats a request, an answer and every error with `{:?}` and `{}`. Add `OutboundRequest::get`, `OutboundResponse`, `EgressError`, the trait `HttpOutbound` with `check` and `send`, and `ctx.http_outbound()`.
 - [x] 1.2 Start with `host_list_that_nobody_enforces_stops_the_start` in the registry tests. Refuse `Hosts::Allow` until patterns are built.
-- [ ] 1.3 Start with the parse test of `http-outbound.wit`. Add the interface, raise the contract from 1.57 to 1.58, run `make semver`, and update the `stube-module` and `stube-core-extension` skills.
+- [x] 1.3 Start with the parse test of `http-outbound.wit`. Add the interface, raise the contract from 1.57 to 1.58, run `make semver`, and update the `stube-module` and `stube-core-extension` skills.
 
 ## 2. The guarded client
 
