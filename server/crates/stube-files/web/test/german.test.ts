@@ -4,11 +4,13 @@ import { fireEvent, screen, within } from "@testing-library/dom";
 import { render } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
+import { pathId } from "../src/api.ts";
 import App from "../src/App.svelte";
 import CopyLink from "../src/CopyLink.svelte";
 import Details from "../src/Details.svelte";
 import { Formats, sortItems } from "../src/format.ts";
 import Items from "../src/Items.svelte";
+import LinkView from "../src/LinkView.svelte";
 import MoveDialog from "../src/MoveDialog.svelte";
 import { cannotAdd, failureSentence, refOf } from "../src/moves.ts";
 import NameDialog from "../src/NameDialog.svelte";
@@ -19,18 +21,24 @@ import { files as duFiles } from "../src/texts/files-de.ts";
 import { files as formalFiles } from "../src/texts/files-de-formal.ts";
 import { frame as duFrame } from "../src/texts/frame-de.ts";
 import { frame as formalFrame } from "../src/texts/frame-de-formal.ts";
+import { handed as duHanded } from "../src/texts/handed-de.ts";
+import { handed as formalHanded } from "../src/texts/handed-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
 import { window as formalWindow } from "../src/texts/notes-de-formal.ts";
 import { loadTexts } from "../src/texts/index.ts";
+import { trash as duTrash } from "../src/texts/trash-de.ts";
+import { trash as formalTrash } from "../src/texts/trash-de-formal.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
 import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
 import SearchPane from "../src/SearchPane.svelte";
+import SaveToFiles from "../src/SaveToFiles.svelte";
 import SharedCell from "../src/SharedCell.svelte";
 import Sidebar from "../src/Sidebar.svelte";
 import { placeLink } from "../src/places.ts";
+import { restoreErrorMessage, restoredMessage } from "../src/trash-restore.ts";
 import ComingLine from "../src/write/ComingLine.svelte";
 import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
@@ -78,6 +86,8 @@ const FORMAL = {
   dialogs: formalDialogs,
   files: formalFiles,
   frame: formalFrame,
+  handed: formalHanded,
+  trash: formalTrash,
 };
 
 it("opens_notes_in_german", async () => {
@@ -457,6 +467,115 @@ it("says_in_german_who_else_sees_an_item", () => {
   );
 });
 
+it("restores_from_the_trash_in_german", async () => {
+  const gone = {
+    ...node(fileId(5), "Miete.pdf"),
+    parent: folderId(3),
+    original_path: "Verträge/",
+    trashed_at: "2027-01-02T09:00:00Z",
+    trashed_by: null,
+    purge_at: "2027-02-01T09:00:00Z",
+  };
+  const ctx = filesContext({
+    route: "/trash/sp_family",
+    api: {
+      ...SPACES,
+      "GET /api/files/v1/spaces/sp_family/trash?limit=200": {
+        items: [gone],
+        next_cursor: null,
+      },
+      "POST /api/v1/authz/check": { allowed: true },
+      [`POST /api/files/v1/trash/${pathId(gone.id)}/restore`]: gone,
+    },
+  });
+  show(App, { ctx });
+  fireEvent.click(await screen.findByText("Miete.pdf"));
+  const bar = within(
+    await screen.findByRole("toolbar", { name: "Auswahl im Papierkorb" }),
+  );
+  bar.getByText("1 ausgewählt");
+  fireEvent.click(bar.getByRole("button", { name: "Wiederherstellen" }));
+  await vi.waitFor(() => {
+    expect(ctx.calls.toast.map(({ message }) => message)).toEqual([
+      "„Miete.pdf“ ist im vorherigen Ordner wiederhergestellt.",
+    ]);
+  });
+});
+
+it("tells_in_german_what_was_not_restored", () => {
+  const entry = (name: string) =>
+    ({ id: name, name, parent: "a", detail: "" }) as never;
+  expect(
+    restoredMessage(
+      [{ entry: entry("Miete.pdf"), name: "Miete 2.pdf", parent: "root" }],
+      formalTrash,
+    ),
+  ).toBe(
+    "„Miete.pdf“ ist als „Miete 2.pdf“ im Hauptordner statt im vorherigen Ordner wiederhergestellt.",
+  );
+  expect(
+    restoreErrorMessage(
+      [{ entry: entry("Alt.pdf"), error: null }],
+      [{ entry: entry("Neu.pdf"), error: new TypeError() }],
+      [{ entry: entry("Bild.png") }],
+      formalTrash,
+    ),
+  ).toBe(
+    "„Alt.pdf“ ist nicht mehr im Papierkorb. „Neu.pdf“ konnte nicht wiederhergestellt werden. Prüfen Sie die Verbindung und versuchen Sie es noch einmal. „Bild.png“ ist nicht wiederhergestellt, weil der Ordner darüber nicht wiederhergestellt werden konnte.",
+  );
+
+  // A very long name is shortened, and the end of the sentence stays.
+  const long = restoredMessage(
+    [{ entry: entry("x".repeat(600)), name: "x".repeat(600), parent: "a" }],
+    formalTrash,
+  );
+  expect(long).toHaveLength(500);
+  expect(long).toMatch(/…“ ist im vorherigen Ordner wiederhergestellt\.$/);
+});
+
+it("saves_shared_files_in_german", async () => {
+  const home = node(HOME, "Home");
+  const ctx = filesContext({
+    route: "/save",
+    intent: {
+      kind: "share",
+      files: [new File(["x"], "Miete.pdf")],
+      uploads: [{ name: "" }],
+    } as never,
+    api: {
+      ...SPACES,
+      ...folder(home, []),
+      "POST /api/v1/authz/check": { allowed: false },
+    },
+  });
+  const { container } = show(SaveToFiles, { ctx });
+  screen.getByRole("heading", { name: "In „Dateien“ speichern" });
+  screen.getByText("1 Datei: Miete.pdf");
+  screen.getByText(
+    "1 geteilte Datei konnte nicht gelesen werden. Teilen Sie sie in der anderen App noch einmal mit der App „Dateien“.",
+  );
+  await screen.findByText(
+    "Sie dürfen in „Eigene Dateien“ keine Dateien hinzufügen.",
+  );
+  screen.getByRole("button", { name: "Hier speichern" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("opens_a_shared_link_in_german", async () => {
+  const trip = node(folderId(20), "Reise");
+  const disk = node(folderId(21), "Platte", { origin: "external" });
+  const ctx = filesContext({
+    session: { kind: "link" },
+    api: { ...folder(trip, [disk]) },
+  });
+  show(LinkView, { ctx, root: trip.id, id: trip.id });
+  await screen.findByText(
+    "Einige Dateien lassen sich über diesen Link nicht herunterladen und fehlen im ZIP.",
+  );
+  screen.getByRole("button", { name: "Herunterladen" });
+  screen.getByRole("button", { name: "Als Raster anzeigen" });
+});
+
 it("names_the_places_in_german", () => {
   show(Sidebar, {
     places: [
@@ -544,6 +663,12 @@ it("the_formal_texts_never_say_du", () => {
     ticks.back("x", 1),
     ticks.gone("x", 1),
   ];
+  const restoring = ({ denied, unchecked, why }: typeof duTrash) => [
+    denied(1, 1),
+    denied(2, 2),
+    unchecked(false),
+    why,
+  ];
   const askable = (texts: typeof duWindow) => ({
     ...texts,
     problem: undefined,
@@ -582,6 +707,10 @@ it("the_formal_texts_never_say_du", () => {
       lists(duFiles),
       duFrame,
       around(duFrame),
+      duHanded,
+      duHanded.save.again(2, "expired"),
+      duTrash,
+      restoring(duTrash),
       askable(duWindow),
       said(duWindow),
     ]),
@@ -596,6 +725,10 @@ it("the_formal_texts_never_say_du", () => {
       lists(formalFiles),
       formalFrame,
       around(formalFrame),
+      formalHanded,
+      formalHanded.save.again(2, "expired"),
+      formalTrash,
+      restoring(formalTrash),
       askable(formalWindow),
       said(formalWindow),
     ]),

@@ -26,7 +26,6 @@
   import type { Read, Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
-    NOT_FROM_LINK,
     isCsv,
     type Preview,
     memberPreviewOf,
@@ -37,6 +36,7 @@
   import { saveBlob, saveUrl } from "./save.ts";
   import SourceText from "./SourceText.svelte";
   import { windowTexts } from "./texts/context.ts";
+  import { frameTexts } from "./texts/frame.ts";
   import type { NoteTexts } from "./texts/note-en.ts";
 
   let {
@@ -53,6 +53,7 @@
     onclose?: (() => void) | undefined;
   } = $props();
   const noteTexts = windowTexts()?.note;
+  const frame = frameTexts();
   /** Loaded with the first note, so that no folder waits for them. */
   const loadNoteTexts = async (): Promise<NoteTexts> =>
     noteTexts ?? (await import("./texts/note-en.ts")).note;
@@ -598,7 +599,7 @@
           {:else}
           <p>
             {#if withheld(node)}
-              {NOT_FROM_LINK}.
+              {frame.download.notFromLink}.
             {:else}
               {!node.available
                 ? "This file is on a disk that is not available right now."

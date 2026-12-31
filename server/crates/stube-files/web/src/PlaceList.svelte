@@ -15,6 +15,9 @@
   import { allowed } from "./api.ts";
   import { eachInParallel } from "./moves.ts";
   import type { Entry, PlaceView } from "./places.ts";
+  import { filesTexts } from "./texts/files.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { trashTexts } from "./texts/trash.ts";
   import {
     RestoreKeys,
     deniedRestoreText,
@@ -33,6 +36,9 @@
     onopen: (entry: Entry) => void;
   } = $props();
 
+  const { open: openWord } = filesTexts().actions;
+  const w = frameTexts();
+  const t = trashTexts();
   const id = $props.id();
   const isTrash = $derived(place.key === "trash");
   const keys = new RestoreKeys();
@@ -83,15 +89,10 @@
       (allAllowed || failed.length > 0 || denied.length > 0),
   );
   const selectionText = $derived.by(() => {
-    if (allAllowed)
-      return chosen.length === 1
-        ? "1 selected"
-        : `${String(chosen.length)} selected`;
-    const deniedText = deniedRestoreText(selectedEntries.length, denied.length);
+    if (allAllowed) return w.summary.selected(chosen.length);
+    const deniedText = deniedRestoreText(selectedEntries.length, denied.length, t);
     if (deniedText) return deniedText;
-    return selectedEntries.length === 1
-      ? "Couldn't check whether you can restore this item."
-      : "Couldn't check whether you can restore these items.";
+    return t.unchecked(selectedEntries.length === 1);
   });
 
   $effect(() => {
@@ -146,7 +147,7 @@
       return [
         {
           id: "restore",
-          label: "Restore",
+          label: t.restore,
           icon: "restore",
           disabled: busy,
           onselect: () => {
@@ -158,7 +159,7 @@
       return [
         {
           id: "retry",
-          label: "Try again",
+          label: w.tryAgain,
           disabled: busy,
           onselect: () => {
             retryPermission(failedTargets);
@@ -174,7 +175,7 @@
       return [
         {
           id: "checking",
-          label: "Checking…",
+          label: t.checking,
           disabled: true,
           onselect: () => undefined,
         },
@@ -183,8 +184,7 @@
       (entry) => may[entry.id] === "no",
     ).length;
     const label =
-      deniedRestoreText(targets.length, deniedCount) ??
-      "You can’t restore these items.";
+      deniedRestoreText(targets.length, deniedCount, t) ?? t.denied(2, 2);
     return [
       {
         id: "denied",
@@ -202,7 +202,7 @@
             ? [
                 {
                   id: "open",
-                  label: "Open",
+                  label: openWord,
                   hint: "Enter",
                   onselect: () => {
                     onopen(entry);
@@ -214,10 +214,11 @@
   );
   const menuLabel = $derived(
     isTrash
-      ? askedEntries.length === 1 && askedTarget
-        ? `Actions for ${askedTarget.name}`
-        : `Actions for ${String(askedEntries.length)} items`
-      : `Actions for ${askedEntries[0]?.name ?? ""}`,
+      ? w.actionsFor(
+          askedEntries.length === 1 ? askedTarget?.name : undefined,
+          askedEntries.length,
+        )
+      : w.actionsFor(askedEntries[0]?.name ?? "", 1),
   );
 
   function activeNow(): Element | null {
@@ -250,12 +251,13 @@
         removed = new Set([...removed, ...goneIds]);
         selected = selected.filter((key) => !goneIds.has(key));
       }
-      const ok = restoredMessage(result.restored);
+      const ok = restoredMessage(result.restored, t);
       if (ok) ctx.toast(ok);
       const errors = restoreErrorMessage(
         result.gone,
         result.failed,
         result.skipped,
+        t,
       );
       if (errors) ctx.toast(errors, { kind: "error" });
       await tick();
@@ -336,7 +338,7 @@
   </div>
   {#if showSelection}
     <div class="selection">
-      <Toolbar label="Trash selection">
+      <Toolbar label={t.selection}>
         <span class="count">{selectionText}</span>
         {#if allAllowed}
           <Button
@@ -347,7 +349,7 @@
               void restore(chosen);
             }}
           >
-            Restore
+            {t.restore}
           </Button>
         {/if}
         {#if failed.length > 0}
@@ -358,7 +360,7 @@
               retryPermission(failed);
             }}
           >
-            Try again
+            {w.tryAgain}
           </Button>
         {/if}
       </Toolbar>
