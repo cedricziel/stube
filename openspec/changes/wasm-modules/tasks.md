@@ -34,4 +34,16 @@ Ends with the outcome in the proposal.
 
 - [x] 5.1 Add `examples/modules/inventory` as its own Cargo workspace without a path to any Stube crate. Fail a CI step that builds it, loads it into an unmodified server and repeats the inventory scenario.
 - [x] 5.2 Write the author and operator guide: build, install, turn on, limits, retries, and what is not offered yet. Move the first step of `docs/apps.md` from plan to fact.
-- [ ] 5.3 Run the focused checks and `verify`, and record the evidence, including another household and a failing component.
+- [x] 5.3 Run the focused checks and `verify`, and record the evidence, including another household and a failing component.
+
+### Evidence
+
+`verify` passes on the merged change with contract 1.64: it starts a server with a working and a broken package, serves the first and leaves out the second. These tests pass for the cases that 5.3 names:
+
+| Case | Test |
+| --- | --- |
+| Another household, and no grant | `ungranted_and_foreign_collections_are_not_found` |
+| A component that loops, uses too much memory or crashes | `endless_loop_ends_at_the_deadline_while_others_run`, `memory_limit_ends_only_the_call`, `trap_hides_its_text_and_next_call_works` |
+| A package that cannot be used | `faulty_package_is_left_out_and_the_rest_starts` |
+| A removal, declined and then accepted over MCP | `removal_waits_for_the_members_yes` |
+| The example module from build to use | `item_added_over_rest_is_found_over_mcp`, which CI builds with `wasm-tools` |
