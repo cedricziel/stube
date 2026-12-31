@@ -20,9 +20,11 @@ extension Entry {
     init(_ album: PhotosAlbumSummary) {
         self.init(id: album.id, title: album.title, cover: album.cover, count: album.count)
     }
+
     init(_ asset: PhotosTimelineBucketItem) {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
     }
+
     init(_ track: TrackSummary) {
         let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let album = track.album?.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -33,7 +35,8 @@ extension Entry {
             id: track.id, title: title.isEmpty ? nil : title,
             album: album?.isEmpty == false ? album : nil,
             artwork: track.album?.artwork,
-            fileName: fileName.isEmpty ? nil : fileName, artists: artists)
+            fileName: fileName.isEmpty ? nil : fileName, artists: artists
+        )
     }
 
     var displayTitle: String {
@@ -73,9 +76,9 @@ enum Route: Hashable {
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(
-        _ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
+        _: URLSession, task _: URLSessionTask,
+        willPerformHTTPRedirection _: HTTPURLResponse,
+        newRequest _: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(nil)
@@ -102,8 +105,9 @@ final class Media: Sendable {
     init(server: String, token: String, config: URLSessionConfiguration = .ephemeral) throws {
         let session = privateSession(config)
         do {
-            active = OSAllocatedUnfairLock(
-                initialState: try StubeClient(origin: server, token: token, session: session))
+            active = try OSAllocatedUnfairLock(
+                initialState: StubeClient(origin: server, token: token, session: session)
+            )
         } catch {
             session.invalidateAndCancel()
             throw MediaError.invalid
@@ -120,7 +124,9 @@ final class Media: Sendable {
         return suffix
     }
 
-    func page(_ listing: Listing, cursor: String? = nil) async throws -> Page {
+    func page(
+        _ listing: Listing, cursor: String? = nil, search: TrackTitleSearch = .all
+    ) async throws -> Page {
         do {
             switch listing {
             case .albums:
@@ -130,7 +136,7 @@ final class Media: Sendable {
                 let page = try await client.listAlbumAssets(id: local(id, "stube:photos:album:"), cursor: cursor)
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
             case .tracks:
-                let page = try await client.listTracks(cursor: cursor, sort: "title")
+                let page = try await client.listTracks(cursor: cursor, q: search.title, sort: "title")
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
             }
         } catch let refusal as StubeResponseError {

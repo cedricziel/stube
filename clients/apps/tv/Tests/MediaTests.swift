@@ -70,6 +70,14 @@ private let pages = [
     {"id":"unnamed","title":"\t ","file":"f","file_name":"   ","mime":"audio/mpeg","size":1,
     "artists":[]}]}
     """#,
+    "https://home.invalid/api/music/v1/tracks?q=blue%2050%25%20north&sort=title": #"""
+    {"items":[{"id":"match","title":"Blue 50% North","file":"f","file_name":"b.mp3","mime":"audio/mpeg",
+    "size":1,"artists":[]}],"next_cursor":"next"}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?cursor=next&q=blue%2050%25%20north&sort=title": #"""
+    {"items":[{"id":"match2","title":"Blue 50% North Live","file":"f","file_name":"b2.mp3","mime":"audio/mpeg",
+    "size":1,"artists":[]}],"next_cursor":null}
+    """#,
 ]
 
 private let artwork = Data([0xff, 0xd8, 0xff, 0xd9])
@@ -326,6 +334,32 @@ private func wait(_ condition: @MainActor () -> Bool) async -> Bool {
         _ = try await Media(
             server: "https://home.invalid", token: "stube_pat_wrong", config: config
         ).read(.artwork("stube:music:artwork:\(uuid)"))
+    }
+}
+
+@Test func trackTitleSearchSendsTrimmedQueryAndPages() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let search = TrackTitleSearch("  blue 50% north  ")
+    #expect(search.title == "blue 50% north")
+    #expect(TrackTitleSearch(" \n\t ").title == nil)
+    #expect(TrackTitleSearch(" \n\t ") == .all)
+    let all = try await api.page(.tracks)
+    #expect(all.items.first?.id == "d")
+    let cleared = try await api.page(.tracks, search: TrackTitleSearch("   "))
+    #expect(cleared.items.map(\.id) == all.items.map(\.id))
+    let first = try await api.page(.tracks, search: search)
+    #expect(first.items.first?.id == "match")
+    #expect(first.nextCursor == "next")
+    let second = try await api.page(.tracks, cursor: first.nextCursor, search: search)
+    #expect(second.items.first?.id == "match2")
+    #expect(second.nextCursor == nil)
+    let albums = try await api.page(.albums)
+    #expect(albums.items.first?.id == "stube:photos:album:\(uuid)")
+    await #expect(throws: MediaError.denied) {
+        _ = try await api.page(.tracks, search: TrackTitleSearch("denied"))
     }
 }
 
