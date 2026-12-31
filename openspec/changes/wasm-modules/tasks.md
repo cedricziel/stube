@@ -1,0 +1,37 @@
+# Tasks
+
+One group per PR, in order. Write each named failing test first. Take the next free module contract minor version when group 1 merges; Workflows has reserved 1.60.
+
+## 1. Publish a contract that authors can build against
+
+Unblocks the author, who cannot generate bindings from the files today.
+
+- [ ] 1.1 Fail `every_wit_document_resolves_as_one_package`, which today stops at the duplicate `call-confirmation`, before adding `types.wit` and correcting `mcp.wit`.
+- [ ] 1.2 Fail `wasm_module_world_offers_records_and_nothing_else` before adding `wasm-module.wit`. Update the `stube-core-extension` skill: a new WIT file must join the package test, and a published function keeps its type.
+
+## 2. Contain an untrusted component
+
+Removes the risk that one module takes the server down with it.
+
+- [ ] 2.1 Fail `endless_loop_ends_at_the_deadline_while_others_run`, `memory_limit_ends_only_the_call` and `trap_hides_its_text_and_next_call_works` before adding `stube-wasm` with the limits of D8.
+- [ ] 2.2 Fail `component_with_a_wasi_import_is_refused` and `component_from_the_first_contract_still_loads` before adding the loader. Build the test components in CI from source. Extend `deny.toml` for the licence of the Wasmtime crates only. Record binary size and build time before and after.
+
+## 3. Keep data as the calling member
+
+- [ ] 3.1 Fail `component_acts_as_the_caller`, `ungranted_and_foreign_collections_are_not_found` and `another_modules_collection_is_not_found` before binding Records.
+- [ ] 3.2 Fail `read_only_action_cannot_write` and `undeclared_deletion_is_refused` before enforcing D6.
+
+## 4. Call an installed module over REST and MCP
+
+Ends with a member adding an item through REST and finding it through MCP.
+
+- [ ] 4.1 Fail `action_parity_over_rest_and_mcp`, `missing_scope_hides_the_tool_and_forbids_the_route`, `module_that_is_off_is_unreachable`, `invalid_input_never_reaches_the_component` and `retried_change_runs_once` before adding the `Module` adapter and its routes.
+- [ ] 4.2 Fail `folder_unset_changes_nothing`, `faulty_package_is_left_out_and_the_rest_starts` and `removed_package_keeps_its_records` before reading `[wasm_modules]` in the server and the worker.
+
+## 5. Build one yourself
+
+Ends with the outcome in the proposal.
+
+- [ ] 5.1 Add `examples/modules/inventory` as its own Cargo workspace without a path to any Stube crate. Fail a CI step that builds it, loads it into an unmodified server and repeats the inventory scenario.
+- [ ] 5.2 Write the author and operator guide: build, install, turn on, limits, retries, and what is not offered yet. Move the first step of `docs/apps.md` from plan to fact.
+- [ ] 5.3 Run the focused checks and `verify`, and record the evidence, including another household and a failing component.
