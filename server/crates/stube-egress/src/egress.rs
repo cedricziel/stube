@@ -150,6 +150,7 @@ impl Egress {
         accept: Cow<'static, str>,
         max_bytes: u64,
     ) -> Result<Answer, EgressError> {
+        tracing::trace!("http_outbound");
         let mut current = parse_initial(&url)?;
         let mut redirects: u8 = 0;
         loop {
@@ -320,7 +321,7 @@ fn classify(error: &reqwest::Error) -> EgressError {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, PoisonError};
 
     use super::*;
     use crate::address::AddressPolicy;
@@ -989,6 +990,105 @@ mod tests {
         request.timeout = Some(Duration::from_millis(750));
         let error = egress.send(request).await.expect_err("timed out");
         assert_eq!(error, EgressError::UpstreamTimeout);
+    }
+
+    #[tokio::test]
+    async fn no_record_has_path_or_query() {
+        use tracing_subscriber::fmt::format::FmtSpan;
+
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Captured {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+            type Writer = Self;
+            fn make_writer(&'a self) -> Self::Writer {
+                self.clone()
+            }
+        }
+
+        let first = TestServer::start(loopback_ip(19), |request| match request.target.as_str() {
+            "/private/good?token=secret-good-9f3a" => Reply::ok("secret-body"),
+            "/redirect?token=secret-redirect-8e2b" => {
+                Reply::redirect("https://second.example/private/after?token=secret-after-7d1c")
+            }
+            _ => Reply::status(404, "no route"),
+        });
+        let second = TestServer::start(loopback_ip(20), |_| Reply::ok("redirect-body"));
+        let lookup = TestLookup::new()
+            .answer("good.example", [first.addr().to_string()])
+            .answer("second.example", [second.addr().to_string()])
+            .answer("wrong.example", [first.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let log = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new("stube_egress=trace"))
+            .with_ansi(false)
+            .with_writer(log.clone())
+            .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
+            .finish();
+        let guard = tracing::subscriber::set_default(subscriber);
+
+        let good = egress
+            .send(OutboundRequest::get(
+                "https://good.example/private/good?token=secret-good-9f3a",
+                "text/calendar",
+            ))
+            .await
+            .expect("good");
+        assert_eq!(good.host, "good.example");
+        let redirected = egress
+            .send(OutboundRequest::get(
+                "https://good.example/redirect?token=secret-redirect-8e2b",
+                "text/calendar",
+            ))
+            .await
+            .expect("redirected");
+        assert_eq!(redirected.host, "second.example");
+        let failed = egress
+            .send(OutboundRequest::get(
+                "https://wrong.example/private/fail?token=secret-fail-6c0d",
+                "text/calendar",
+            ))
+            .await;
+        assert!(failed.is_err());
+        drop(guard);
+
+        let text = String::from_utf8(log.0.lock().unwrap_or_else(PoisonError::into_inner).clone())
+            .expect("utf8 log");
+        assert!(
+            text.contains("http_outbound"),
+            "no records captured: {text}"
+        );
+        for value in [
+            "secret-good",
+            "secret-redirect",
+            "secret-after",
+            "secret-fail",
+            "secret-body",
+            "redirect-body",
+            "/private",
+            "good.example",
+            "second.example",
+            "wrong.example",
+            "token=",
+        ] {
+            assert!(!text.to_lowercase().contains(value), "{value}: {text}");
+        }
+        assert_eq!(first.requests().len(), 2);
+        assert_eq!(second.requests().len(), 1);
     }
 
     #[tokio::test]
