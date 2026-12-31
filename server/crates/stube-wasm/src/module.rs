@@ -1,6 +1,7 @@
 //! Makes a package from the operator's folder a module like any other (design D3 and D7).
 
 use std::fmt::Write as _;
+use std::io::Read as _;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -121,7 +122,43 @@ fn keep(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
+/// Bytes of `module.toml`.
+const MANIFEST: usize = 64 << 10;
+
+/// The bytes of one file. A device or a pipe could keep the server from starting, so only a
+/// regular file is opened, and never more than `limit` is read.
+fn bounded(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    if !std::fs::metadata(path)?.is_file() {
+        return Err(std::io::Error::other("it is not a file"));
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        let error = format!("it has more than {limit} bytes");
+        return Err(std::io::Error::other(error));
+    }
+    Ok(bytes)
+}
+
+async fn read(folder: &Path, file: &'static str, limit: usize) -> Result<Vec<u8>, PackageError> {
+    let path = folder.join(file);
+    tokio::task::spawn_blocking(move || bounded(&path, limit))
+        .await
+        .unwrap_or_else(|error| Err(error.into()))
+        .map_err(|error| PackageError::Read { file, error })
+}
+
 impl Package {
+    /// The ID that `module.toml` in `folder` gives, even where the package cannot run.
+    #[must_use]
+    pub fn claimed_id(folder: &Path) -> Option<String> {
+        let bytes = bounded(&folder.join("module.toml"), MANIFEST).ok()?;
+        let described: toml::Table = toml::from_slice(&bytes).ok()?;
+        Some(described.get("id")?.as_str()?.to_owned())
+    }
+
     /// Reads the package in `folder`. Whether the module fits beside the others is for the
     /// registry to say.
     ///
@@ -129,26 +166,7 @@ impl Package {
     ///
     /// See [`PackageError`].
     pub async fn read(host: &Host, folder: &Path) -> Result<Self, PackageError> {
-        let read = |file| async move {
-            tokio::fs::read(folder.join(file))
-                .await
-                .map_err(|error| PackageError::Read { file, error })
-        };
-        let size = tokio::fs::metadata(folder.join("module.wasm"))
-            .await
-            .map_err(|error| PackageError::Read {
-                file: "module.wasm",
-                error,
-            })?
-            .len();
-        let (size, limit) = (
-            usize::try_from(size).unwrap_or(usize::MAX),
-            host.limits.component,
-        );
-        if size > limit {
-            return Err(LoadError::TooLarge { size, limit }.into());
-        }
-        let described: Described = toml::from_slice(&read("module.toml").await?)?;
+        let described: Described = toml::from_slice(&read(folder, "module.toml", MANIFEST).await?)?;
         if folder.file_name() != Some(described.id.as_ref()) {
             return Err(PackageError::Folder(described.id));
         }
@@ -159,7 +177,7 @@ impl Package {
         {
             return Err(PackageError::Name);
         }
-        let bytes = read("module.wasm").await?;
+        let bytes = read(folder, "module.wasm", host.limits.component).await?;
         let component = host.load(&bytes)?;
         let actions = component.tools().await.map_err(PackageError::Tools)?;
         let actions = actions.into_iter().map(action).collect::<Result<_, _>>()?;
@@ -380,9 +398,24 @@ fn refused(module: &str, action: &str, error: &CallError) -> Problem {
         return Problem::core(CoreProblem::PayloadTooLarge);
     }
     if let CallError::Refused {
-        type_uri, detail, ..
+        type_uri,
+        detail,
+        changed,
+        ..
     } = error
     {
+        // A refusal says that nothing happened: MCP then lets the member's confirmation be
+        // used again.
+        if *changed {
+            tracing::warn!(
+                module,
+                action,
+                type_uri,
+                detail,
+                "a component refused a call after it had changed something"
+            );
+            return Problem::core(CoreProblem::Internal);
+        }
         let known = CoreProblem::ALL
             .into_iter()
             .find(|problem| problem.type_uri() == type_uri && problem.status().is_client_error());
@@ -527,6 +560,19 @@ impl Module for Package {
 mod tests {
     use super::*;
     use crate::bindings::stube::core::mcp_types as wit;
+
+    #[test]
+    fn refusal_after_a_change_is_a_failure() {
+        let refusal = |changed| CallError::Refused {
+            status: 409,
+            type_uri: CoreProblem::Conflict.type_uri().to_owned(),
+            detail: None,
+            changed,
+        };
+        let status = |changed| refused("shelf", "add", &refusal(changed)).status().as_u16();
+        assert_eq!(status(false), 409);
+        assert_eq!(status(true), 500);
+    }
 
     #[test]
     fn translated_title_reaches_the_consent_page() {

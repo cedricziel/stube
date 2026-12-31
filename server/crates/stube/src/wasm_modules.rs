@@ -123,9 +123,19 @@ pub(crate) fn tolerate(config: &mut Config) -> Result<(), ConfigError> {
     let Some(folder) = section.folder else {
         return Ok(());
     };
-    let readable = folder.read_dir().is_ok();
-    for id in config.named_modules() {
-        if !readable || folder.join(&id).symlink_metadata().is_ok() {
+    let named = config.named_modules();
+    let entries = folder.read_dir();
+    let readable = entries.is_ok();
+    // A renamed folder is left out too, and its section has the ID of the module.
+    let claimed: Vec<_> = entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|_| !named.is_empty())
+        .filter_map(|entry| Package::claimed_id(&entry.path()))
+        .collect();
+    for id in named {
+        if !readable || folder.join(&id).symlink_metadata().is_ok() || claimed.contains(&id) {
             config.tolerate_module(&id);
         }
     }

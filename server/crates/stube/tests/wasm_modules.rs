@@ -202,6 +202,11 @@ async fn action_parity_over_rest_and_mcp() {
     assert_eq!(mcp.structured(), &rest, "{}", mcp.text);
 
     let other = shelf.member().await;
+    let grant = json!({"id": list, "account": other, "role": "reader"});
+    let shared = shelf.mcp(shelf.f.account, "share_list", &grant);
+    assert_eq!(shared.structured(), &json!({}), "{}", shared.text);
+    assert_eq!(shelf.rest(other, "list_items", &input).body, rest);
+    shelf.done("unshare_list", &json!({"id": list, "account": other}));
     missing(&[
         shelf.rest(other, "list_items", &input),
         shelf.mcp(other, "list_items", &input),
@@ -382,9 +387,20 @@ async fn faulty_package_is_left_out_and_the_rest_starts() {
     package(&folder, "renamed", "^1.63", COMPONENT);
     std::fs::rename(folder.join("renamed"), folder.join("other")).unwrap();
 
-    // A left-out module can still have a section.
-    let section = ("STUBE_MODULES__BROKEN__ENABLED", "true".to_owned());
-    let sources = naming(&folder, &dir, &[section]);
+    // Reading either of these would never end.
+    package(&folder, "endless", "^1.63", COMPONENT);
+    std::fs::remove_file(folder.join("endless/module.wasm")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", folder.join("endless/module.wasm")).unwrap();
+    std::fs::create_dir(folder.join("silent")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", folder.join("silent/module.toml")).unwrap();
+
+    // A left-out module can still have a section, also after its folder got another name.
+    let sections = ["BROKEN", "RENAMED"]
+        .map(|id| (format!("STUBE_MODULES__{id}__ENABLED"), "true".to_owned()));
+    let sections = sections
+        .each_ref()
+        .map(|(key, on)| (key.as_str(), on.clone()));
+    let sources = naming(&folder, &dir, &sections);
     let found: Found = find(&sources, built_in).await.unwrap();
     assert_eq!(ids(&found.beside(built_in())), ["tables", "shelf"]);
     let left_out: Vec<_> = found
@@ -398,7 +414,7 @@ async fn faulty_package_is_left_out_and_the_rest_starts() {
     assert_eq!(
         left_out,
         [
-            "broken", "core", "dangling", "empty", "future", "other", "tables"
+            "broken", "core", "dangling", "empty", "endless", "future", "other", "silent", "tables"
         ]
     );
     server::load(&sources, found.beside(built_in())).unwrap();

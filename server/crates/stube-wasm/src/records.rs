@@ -113,6 +113,13 @@ impl State {
         Ok(self.table.get(collection)?.0)
     }
 
+    /// Remembers a change. Only a refusal says that nothing was saved.
+    fn noted<T>(&mut self, change: Result<T, Problem>) -> Result<T, Problem> {
+        let refused = matches!(&change, Err(problem) if problem.status().is_client_error());
+        self.changed |= !refused;
+        change
+    }
+
     fn described(
         &mut self,
         found: Result<sdk::Collection, Problem>,
@@ -142,6 +149,7 @@ impl wit::Host for State {
             Ok(()) => caller.records.create(&caller.actor, None, &title).await,
             Err(problem) => Err(problem),
         };
+        let made = self.noted(made);
         self.opened(made)
     }
 
@@ -238,13 +246,13 @@ impl wit::HostCollection for State {
         let id = self.id(&collection)?;
         let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let change = async {
             caller.need(Rights::Write)?;
             let cells = fields(cells, Into::into)?;
             Ok(records.insert(actor, None, id, cells).await?.into())
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.noted(change).map_err(Into::into))
     }
 
     async fn get(&mut self, collection: Resource<Collection>, row: String) -> Answer<wit::Row> {
@@ -268,14 +276,14 @@ impl wit::HostCollection for State {
         let id = self.id(&collection)?;
         let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let change = async {
             caller.need(Rights::Write)?;
             let (row, cells) = (object(&row)?, fields(cells, |cell| cell.map(Into::into))?);
             let changed = records.patch(actor, None, id, row, revision, cells);
             Ok(changed.await?.into())
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.noted(change).map_err(Into::into))
     }
 
     async fn delete(
@@ -287,7 +295,7 @@ impl wit::HostCollection for State {
         let id = self.id(&collection)?;
         let caller = self.caller()?;
         let (records, actor) = (&caller.records, &caller.actor);
-        Ok(async {
+        let change = async {
             caller.need(Rights::Delete)?;
             let deleted = records.delete(actor, None, id, object(&row)?, revision);
             let deleted = deleted.await?;
@@ -296,8 +304,8 @@ impl wit::HostCollection for State {
                 revision: deleted.revision,
             })
         }
-        .await
-        .map_err(|problem: Problem| problem.into()))
+        .await;
+        Ok(self.noted(change).map_err(Into::into))
     }
 
     async fn alter(
@@ -315,6 +323,7 @@ impl wit::HostCollection for State {
             records.alter(actor, None, id, revision, change).await
         }
         .await;
+        let changed = self.noted(changed);
         Ok(self.described(changed))
     }
 
@@ -351,6 +360,7 @@ impl wit::HostCollection for State {
                 .await
         }
         .await;
+        let changed = self.noted(changed);
         Ok(self.described(changed))
     }
 

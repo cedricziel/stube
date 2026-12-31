@@ -175,6 +175,11 @@ impl handler::Guest for Module {
                     .insert(&[(field, records::CellValue::Text("Rice".to_owned()))])?
                     .id)
             }
+            "insert_then_refuse" => {
+                let (table, field) = open(&arguments)?;
+                table.insert(&[(field, records::CellValue::Text("Rice".to_owned()))])?;
+                Ok(records::open("unknown")?.describe()?.id)
+            }
             "row" => {
                 let (id, row) = arguments.split_once(' ').unwrap();
                 Ok(records::open(id)?.get(row)?.cells.len().to_string())

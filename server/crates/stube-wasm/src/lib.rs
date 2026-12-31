@@ -60,6 +60,8 @@ pub enum CallError {
         type_uri: String,
         /// Its explanation.
         detail: Option<String>,
+        /// Whether the call may have changed something before.
+        changed: bool,
     },
     /// The arguments are longer than [`Limits::message`].
     #[error("the arguments are too long")]
@@ -218,14 +220,15 @@ impl Loaded {
                 .stube_core_mcp_handler()
                 .call_call_tool(&mut store, call, action, arguments)
                 .await?;
-            Ok::<_, wasmtime::Error>(answer.map(|result| Output {
-                result,
-                seen: store.into_data().seen,
-            }))
+            Ok::<_, wasmtime::Error>((answer, store.into_data()))
         };
         match tokio::time::timeout(self.limits.time, run).await {
-            Ok(Ok(Ok(output))) => Ok(output),
-            Ok(Ok(Err(problem))) => Err(CallError::Refused {
+            Ok(Ok((Ok(result), state))) => Ok(Output {
+                result,
+                seen: state.seen,
+            }),
+            Ok(Ok((Err(problem), state))) => Err(CallError::Refused {
+                changed: state.changed,
                 status: problem.status,
                 type_uri: problem.type_uri,
                 detail: problem.detail,

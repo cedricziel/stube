@@ -270,6 +270,22 @@ async fn read_only_action_cannot_write() {
 }
 
 #[tokio::test]
+async fn refusal_after_a_change_says_so() {
+    let home = Home::new().await;
+    let id = home.ok(&home.ada, Rights::Write, "create", "Pantry").await;
+    for (rights, was) in [(Rights::Read, false), (Rights::Write, true)] {
+        match home
+            .call(&home.ada, rights, "insert_then_refuse", &id)
+            .await
+        {
+            Err(CallError::Refused { changed, .. }) => assert_eq!(changed, was),
+            answer => panic!("it was not refused: {answer:?}"),
+        }
+    }
+    assert_eq!(home.ok(&home.ada, Rights::Read, "rows", &id).await, "1");
+}
+
+#[tokio::test]
 async fn undeclared_deletion_is_refused() {
     let home = Home::new().await;
     let id = home.ok(&home.ada, Rights::Write, "create", "Pantry").await;

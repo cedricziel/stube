@@ -24,6 +24,8 @@ pub(crate) struct State {
     /// `None` while the host asks for the tools, at startup.
     pub(crate) caller: Option<Caller>,
     pub(crate) seen: Seen,
+    /// Whether Records may have saved a change for this call.
+    pub(crate) changed: bool,
     pub(crate) exporting: bool,
     /// The turns for exports, of the whole server.
     pub(crate) exports: Arc<Semaphore>,
@@ -46,6 +48,7 @@ impl State {
             table,
             caller,
             seen: Seen::default(),
+            changed: false,
             exporting: false,
             exports,
             budget: Budget::new(memory),
