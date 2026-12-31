@@ -105,6 +105,7 @@ final class _Kit implements PhotoKit {
           ? _export('IMG_1.MOV', item.motion)
           : _export('FullSizeRender.mov', '${item.motion} ${item.edit}');
     }
+    if (item.edit == null) return _export(item.name, 'image manager');
     // What the plugin does when the rendered file cannot be written: it goes on to the
     // untouched one.
     if (unrendered || item.noRender) return _export(item.name, item.original);
@@ -287,6 +288,19 @@ void main() {
 
     expect(chunks.take(3), everyElement(isEmpty));
     expect(utf8.decode(chunks.expand((c) => c).toList()), 'original');
+    expect(exports.listSync(), isEmpty);
+  });
+
+  test('the_other_route_asks_the_image_manager', () async {
+    library = [_Item('A/L0/001', 'IMG_1.HEIC')];
+
+    final bytes = await PhotoKitContent(kit: _Kit(() => library, export))
+        .open('A/L0/001', '${otherRouteResource}photo')
+        .expand((chunk) => chunk)
+        .toList();
+
+    expect(utf8.decode(bytes), 'image manager');
+    expect(exportCalls, ['current']);
     expect(exports.listSync(), isEmpty);
   });
 
