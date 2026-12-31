@@ -121,6 +121,7 @@ export const en = {
     /** Before the day under a weekly task; without a person in a list that only one sees. */
     due_on: (who: string | undefined) =>
       `Weekly · ${who === undefined ? "" : `${who} · `}`,
+    onPhone: "Change its name and date on your phone.",
     saveFirst: "Save your changes before you move it.",
   },
   complete: {

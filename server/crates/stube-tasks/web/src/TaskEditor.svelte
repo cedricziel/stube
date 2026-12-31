@@ -11,6 +11,7 @@
   let {
     initial,
     weekly,
+    onPhone,
     options,
     lists,
     note,
@@ -23,6 +24,8 @@
   }: {
     initial: Draft;
     weekly: boolean;
+    /** Only the phone can change its name and date. */
+    onPhone: boolean;
     /** Who can do the task. Without them only the person whose list it is can. */
     options: { value: string; label: string }[] | undefined;
     /** The lists that the task can move to. */
@@ -53,7 +56,13 @@
       due !== initial.due ||
       assignee !== initial.assignee,
   );
-  onMount(() => form?.querySelector("input")?.focus());
+  onMount(() => {
+    form
+      ?.querySelector<HTMLElement>(
+        "input:enabled, [role=combobox], .move button:enabled, .actions > button:enabled",
+      )
+      ?.focus();
+  });
 </script>
 
 <form
@@ -66,7 +75,12 @@
 >
   {#if note}<p role="alert">{note}</p>{/if}
   <div class="fields">
-    <TextField label={t.task.name} maxlength={200} {disabled} bind:value={name} />
+    <TextField
+      label={t.task.name}
+      maxlength={200}
+      disabled={disabled || onPhone}
+      bind:value={name}
+    />
     {#if weekly}
       <TextField
         type="date"
@@ -74,9 +88,10 @@
         min="0001-01-01"
         max="9999-12-31"
         required
-        {disabled}
+        disabled={disabled || onPhone}
         bind:value={due}
       />
+      {#if onPhone}<small>{t.task.onPhone}</small>{/if}
       {#if options}
         <Select
           label={t.task.assigned}

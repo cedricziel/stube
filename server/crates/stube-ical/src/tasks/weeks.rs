@@ -1,7 +1,10 @@
 //! Single weeks of a weekly task. A program that keeps the task itself open says in a `VTODO`
 //! of its own that one week is done (RFC 5545, section 3.8.4.4), and in `EXDATE` that one is
 //! left out.
-use super::{Alarm, Date, Edits, File, Line, Open, Point, TimeZone, fold, is, is_done, known_zone};
+use super::{
+    Alarm, Date, Edits, File, Line, Open, Point, TaskRepeat, TimeZone, fold, is, is_done,
+    known_zone,
+};
 use crate::values::{listed, point};
 use jiff::{Span, civil::Time};
 use std::collections::BTreeSet;
@@ -17,10 +20,26 @@ pub enum Week {
     LeftOut,
 }
 
+/// The week of a weekly task's date, and what comes after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThisWeek {
+    /// How it stands.
+    pub state: Week,
+    /// The date in this week, which can be another one than that of the task.
+    pub due: Date,
+    /// The date of the task in the next week that is neither done nor left out.
+    pub next: Option<Date>,
+}
+
 /// Weeks from the one of the date on, in days after it.
+#[derive(Default)]
 struct Weeks {
     done: BTreeSet<i32>,
     left_out: BTreeSet<i32>,
+    /// A week is open and says something else than the task.
+    differs: bool,
+    /// The date in the first week, where that says another one.
+    moved: Option<Date>,
 }
 
 /// Lines in which a week can differ from its task without telling a person anything new.
@@ -40,16 +59,15 @@ const MARKS: [&str; 12] = [
     "DUE",
 ];
 
-/// How the week of a weekly task's date stands, and the date of the next one that is neither
-/// done nor left out. `None` when it is no weekly task.
+/// The week of a weekly task's date. `None` when it is no weekly task.
 #[must_use]
-pub fn this_week(source: &str) -> Option<(Week, Option<Date>)> {
+pub fn this_week(source: &str) -> Option<ThisWeek> {
     let file = File::read(source)?;
-    if file.repeat() != super::TaskRepeat::Weekly {
+    if !file.repeat().is_weekly() {
         return None;
     }
     let weeks = file.weeks()?;
-    let now = if weeks.done.contains(&0) {
+    let state = if weeks.done.contains(&0) {
         Week::Done
     } else if weeks.left_out.contains(&0) {
         Week::LeftOut
@@ -62,20 +80,25 @@ pub fn this_week(source: &str) -> Option<(Week, Option<Date>)> {
     let mut days = (1..=most).map(|week| week * 7);
     let next = days.find(|days| !over(days))?;
     let due = file.point("DUE")?.date();
-    Some((now, due.checked_add(Span::new().try_days(next).ok()?).ok()))
+    Some(ThisWeek {
+        state,
+        due: weeks.moved.unwrap_or(due),
+        next: due.checked_add(Span::new().try_days(next).ok()?).ok(),
+    })
 }
 
 impl File<'_> {
-    /// Whether all that is said about single weeks is that they are done or left out.
-    pub(super) fn has_plain_weeks(&self) -> bool {
-        self.weeks().is_some()
+    /// How a task with a weekly rule repeats, by what is said about single weeks.
+    pub(super) fn repeat_of_weeks(&self) -> TaskRepeat {
+        match self.weeks() {
+            Some(weeks) if weeks.differs => TaskRepeat::Differs,
+            Some(_) => TaskRepeat::Weekly,
+            None => TaskRepeat::Other,
+        }
     }
 
     fn weeks(&self) -> Option<Weeks> {
-        let mut weeks = Weeks {
-            done: BTreeSet::new(),
-            left_out: BTreeSet::new(),
-        };
+        let mut weeks = Weeks::default();
         for line in self.lines.iter().filter(|line| is(line, "EXDATE")) {
             for value in line.value()?.split(',') {
                 let (days, fits) = self.place(&listed(line, value)?)?;
@@ -99,11 +122,16 @@ impl File<'_> {
             if done && days < 0 {
                 continue;
             }
-            if !fits || days < 0 || !(done || self.repeats_in(part, days, &own)) {
+            if !fits {
                 return None;
             }
             if done {
                 weeks.done.insert(days);
+            } else if !self.repeats_in(part, days, &own) {
+                weeks.differs = true;
+                if days == 0 {
+                    weeks.moved = self.date_in(part);
+                }
             }
         }
         Some(weeks)
@@ -142,8 +170,19 @@ impl File<'_> {
             && alarm_lines(&part.alarms).eq(alarm_lines(&self.alarms))
     }
 
+    /// The date that a single week has, by the clocks of the task where that is known.
+    fn date_in(&self, part: &Open<'_>) -> Option<Date> {
+        let due = part.lines.iter().find(|line| is(line, "DUE"))?;
+        let due = point(due)?;
+        let Some((days, _)) = self.place(&due) else {
+            return Some(due.date());
+        };
+        Some(later(&self.start()?, days)?.date())
+    }
+
     /// Takes out what is over once the date is `moved` days later. A week that is still to
-    /// come stays, and one that says nothing new goes with every change.
+    /// come stays, as does the new one of the date if it differs. One that is open and says
+    /// nothing new goes with every change.
     pub(super) fn tidy(&self, edits: &mut Edits, moved: Option<i32>) {
         let stays = |at: Option<Point>| {
             let place = at.and_then(|at| self.place(&at));
@@ -152,9 +191,19 @@ impl File<'_> {
                 moved.is_none() || (ahead > 0 && ahead % 7 == 0)
             })
         };
+        let own = told(&self.lines);
         for part in &self.days {
             let id = part.lines.iter().find(|line| is(line, "RECURRENCE-ID"));
-            if !is_done(&part.lines) || !stays(id.and_then(point)) {
+            let id = id.and_then(point);
+            let days = id.as_ref().and_then(|id| Some(self.place(id)?.0));
+            let stays = if is_done(&part.lines) {
+                stays(id)
+            } else {
+                days.is_some_and(|days| {
+                    days >= moved.unwrap_or(days) && !self.repeats_in(part, days, &own)
+                })
+            };
+            if !stays {
                 edits.push((part.range.clone(), String::new()));
             }
         }

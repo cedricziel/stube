@@ -414,6 +414,8 @@ class _TasksState extends State<_Tasks> {
               dueOn: row.dueOn,
               assignee: null,
               revision: row.revision,
+              repeatsOnPhone: row.repeatsOnPhone,
+              hasPhoneNotes: row.hasPhoneNotes,
             ),
       ];
       // Removed elsewhere while being edited: no row is left to hold the form.
@@ -797,7 +799,7 @@ class _TasksState extends State<_Tasks> {
           // Its own app alone knows when it comes back.
           if (row.repeatsOnPhone != true)
             action(checkWord(row), () => check(row)),
-        ] else if (row is WeeklyChore)
+        ] else if (row is WeeklyChore && row.repeatsOnPhone != true)
           action(completeWord(row), () => complete(row)),
         if (corrections) ...[
           action(says.edit(), () => beginTask(row)),
@@ -1600,6 +1602,12 @@ class _TasksState extends State<_Tasks> {
 
   Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
 
+  /// Only the phone can change the name and date of a week that differs.
+  bool get heldByPhone => switch (task) {
+    WeeklyChore(:final repeatsOnPhone) => repeatsOnPhone == true,
+    _ => false,
+  };
+
   Widget taskForm(bool enabled) => Column(
     key: ValueKey('edit-${idOf(task!)}'),
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1607,17 +1615,18 @@ class _TasksState extends State<_Tasks> {
       if (changed != null) conflictNote(),
       TextField(
         controller: taskName,
-        enabled: enabled,
+        enabled: enabled && !heldByPhone,
         autofocus: true,
         decoration: InputDecoration(labelText: says.name),
       ),
       if (task is WeeklyChore) ...[
         dateButton(
           taskDue,
-          enabled
+          enabled && !heldByPhone
               ? () => unawaited(pickDue(taskDue, (day) => taskDue = day))
               : null,
         ),
+        if (heldByPhone) Text(says.editOnPhone),
         if (!mine)
           assigneePicker(
             taskAssignee,
@@ -1829,9 +1838,13 @@ class _TasksState extends State<_Tasks> {
                     ListTile(
                       title: Text(chore.title),
                       subtitle: Text(
-                        mine
-                            ? says.day(chore.dueOn)
-                            : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
+                        [
+                          mine
+                              ? says.day(chore.dueOn)
+                              : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
+                          if (chore.repeatsOnPhone == true && !looks)
+                            says.onPhone(done: false),
+                        ].join('\n'),
                       ),
                       trailing: corrections && !looks
                           ? more(chore, chore.title)
@@ -1839,7 +1852,9 @@ class _TasksState extends State<_Tasks> {
                     ),
                     if (!looks)
                       TextButton(
-                        onPressed: idle ? () => complete(chore) : null,
+                        onPressed: idle && chore.repeatsOnPhone != true
+                            ? () => complete(chore)
+                            : null,
                         child: Text(completeWord(chore)),
                       ),
                   ],

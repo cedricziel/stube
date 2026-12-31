@@ -1,5 +1,10 @@
 use super::super::*;
-use super::{Week, this_week};
+use super::{Week, this_week as whole};
+
+/// How the week of the date stands, and the next date.
+fn this_week(source: &str) -> Option<(Week, Option<Date>)> {
+    whole(source).map(|week| (week.state, week.next))
+}
 
 const PLANTS: &str = include_str!("../../../../../docs/tasks/samples/plants-weekly.ics");
 const BINS: &str = include_str!("../../../../../docs/tasks/samples/bins-weekly.ics");
@@ -86,25 +91,68 @@ fn single_weeks_that_are_done_or_left_out() {
 }
 
 #[test]
-fn a_week_that_stube_cannot_show_is_no_weekly_task() {
-    let id = "RECURRENCE-ID;VALUE=DATE:20270313";
-    let days = "DTSTART;VALUE=DATE:20270313\r\nDUE;VALUE=DATE:20270313";
+fn a_week_that_differs_leaves_the_task_weekly() {
+    let part = |day: &str, lines: &str| {
+        week(
+            PLANTS,
+            &format!("RECURRENCE-ID;VALUE=DATE:{day}\r\n{lines}"),
+        )
+    };
     let title = "SUMMARY:Water the plants";
+    let day = "DUE;VALUE=DATE:20270313";
+    for (source, due) in [
+        (
+            part("20270313", &format!("{day}\r\nSUMMARY:Water the roses")),
+            "2027-03-06",
+        ),
+        (
+            part("20270313", &format!("{day}\r\n{title}\r\nDESCRIPTION:Less")),
+            "2027-03-06",
+        ),
+        (
+            part("20270313", &format!("{title}\r\nDUE;VALUE=DATE:20270314")),
+            "2027-03-06",
+        ),
+        (part("20270306", title), "2027-03-06"),
+        // This week is on another day, also when that has a time.
+        (
+            part("20270306", &format!("{title}\r\nDUE;VALUE=DATE:20270308")),
+            "2027-03-08",
+        ),
+        (
+            part("20270306", &format!("{title}\r\nDUE:20270308T090000")),
+            "2027-03-08",
+        ),
+        // Half past midnight in Berlin is still the day before in UTC.
+        (
+            week(
+                BINS,
+                "RECURRENCE-ID:20270302T180000Z\r\nDUE:20270303T233000Z",
+            ),
+            "2027-03-04",
+        ),
+    ] {
+        let task = Task::parse(&source).unwrap();
+        assert_eq!(
+            (task.repeat, task.more),
+            (TaskRepeat::Differs, true),
+            "{source}"
+        );
+        assert_eq!(whole(&source).unwrap().due, day_of(due), "{source}");
+    }
+    // The week that differs is next, and goes when it is over.
+    let source = part("20270313", &format!("{day}\r\nSUMMARY:Water the roses"));
+    let moved = on(&source, "2027-03-13");
+    assert!(moved.contains("SUMMARY:Water the roses"), "{moved}");
+    assert_eq!(Task::parse(&moved).unwrap().repeat, TaskRepeat::Differs);
+    let over = on(&moved, "2027-03-20");
+    assert_eq!(Task::parse(&over).unwrap().repeat, TaskRepeat::Weekly);
+    assert!(!over.contains("RECURRENCE-ID"), "{over}");
+}
+
+#[test]
+fn a_week_that_does_not_fit_is_no_weekly_task() {
     for source in [
-        // Another name, another day, a note, and one without a date.
-        week(
-            PLANTS,
-            &format!("{id}\r\n{days}\r\nSUMMARY:Water the roses"),
-        ),
-        week(
-            PLANTS,
-            &format!("{id}\r\n{title}\r\nDUE;VALUE=DATE:20270314"),
-        ),
-        week(
-            PLANTS,
-            &format!("{id}\r\n{days}\r\n{title}\r\nDESCRIPTION:Less"),
-        ),
-        week(PLANTS, &format!("{id}\r\n{title}")),
         // All weeks from this one on, a day that the rule has not, and another kind of time.
         done(PLANTS, ";RANGE=THISANDFUTURE;VALUE=DATE:20270306"),
         done(PLANTS, ";VALUE=DATE:20270307"),
@@ -113,6 +161,10 @@ fn a_week_that_stube_cannot_show_is_no_weekly_task() {
         done(BINS, ";TZID=Europe/Berlin:20270302T200000"),
         with(PLANTS, "RDATE;VALUE=DATE:20270307"),
         with(PLANTS, "EXDATE:soon"),
+        week(
+            PLANTS,
+            "RECURRENCE-ID;VALUE=DATE:20270307\r\nSUMMARY:Sunday",
+        ),
     ] {
         assert_eq!(
             Task::parse(&source).unwrap().repeat,

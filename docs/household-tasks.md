@@ -108,7 +108,7 @@ To connect by hand:
    - **Android:** install **DAVx5** and **Tasks.org**, then add the account in DAVx5 and select your lists.
 4. Stop if the device asks to merge or upload its own reminders.
 
-**Weekly tasks.** Ticking one off in another app moves it on by a week, as **Complete** does, and the same person stays responsible. You can also tick off or delete a single later week there. Stube skips it when its turn comes. If you give a single week another name, date or note there, Stube can no longer show the task as a weekly one: it loses its date and person in Stube, and you tick it off in that app. To change what somebody does every week, change the whole task and not one week.
+**Weekly tasks.** Ticking one off in another app moves it on by a week, as **Complete** does, and the same person stays responsible. You can also tick off or delete a single later week there. Stube skips it when its turn comes. If you give a single week another name, date or note there, the task keeps its date and person in Stube, but until that week is over you tick it off in that app and change its name and date there. You can still give it to somebody else in Stube. If you change all weeks from one on, the task loses its date and person in Stube. To change what somebody does every week, change the whole task.
 
 You cannot add, rename or delete a list on the device. Do that in Stube. **Connected phones** on the same page lists the devices, and **Disconnect** ends the connection of one.
 

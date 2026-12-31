@@ -153,6 +153,9 @@ abstract class TasksTexts {
   /// Why a task cannot be ticked off here, or reopened when it is done.
   String onPhone({required bool done});
 
+  /// Why the name and date of a task cannot change here.
+  String get editOnPhone;
+
   /// The person has to do it then.
   String get becomesYours;
 
@@ -404,6 +407,8 @@ class EnglishTasksTexts extends TasksTexts {
   @override
   String get moveNotes =>
       'What you added on your phone, such as notes, goes with it.';
+  @override
+  String get editOnPhone => 'Change its name and date on your phone.';
   @override
   String onPhone({required bool done}) =>
       done ? 'Reopen it on your phone.' : 'Tick it off on your phone.';

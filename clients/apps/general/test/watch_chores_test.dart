@@ -14,6 +14,7 @@ void main() {
   String? who;
   var status = 200;
   var deniedPage = false;
+  bool? onPhone;
   Map<String, Object?> row(String id, String date, String? member) => {
     'id': id,
     'title': id,
@@ -61,7 +62,9 @@ void main() {
           }
           if (deniedPage) return http.Response('{}', 404);
           return json({
-            'items': [row('bins', due, who)],
+            'items': [
+              {...row('bins', due, who), 'repeats_on_phone': ?onPhone},
+            ],
           });
         case '/api/tasks/v1/chores/bins/complete':
           writes.add(request);
@@ -80,6 +83,7 @@ void main() {
     who = 'me';
     status = 200;
     deniedPage = false;
+    onPhone = null;
     watch = WatchShopping(
       api,
       'h',
@@ -125,6 +129,20 @@ void main() {
       expect(writes, hasLength(1));
     },
   );
+
+  test('leaves a week that only the phone knows to the phone', () async {
+    onPhone = true;
+    for (final list in ['assigned', 'b']) {
+      final rows = (await watch.read({...read, 'list': list}))['chores']!;
+      expect((rows as List).first, {
+        'id': 'bins',
+        'title': 'bins',
+        'due_on': due,
+      });
+    }
+    status = 409;
+    expect(await watch.read(complete()), {'status': 'conflict'});
+  });
 
   test('lostCompletionAdvancesOnce', () async {
     status = 0;
