@@ -3,6 +3,20 @@ import 'package:stube_ui/stube_ui.dart';
 
 import '../texts/hub_texts.dart';
 
+/// The background of an app's page inside Hub. A [Material] without a color would take the
+/// lighter one of cards and menus.
+class ModulePageSurface extends StatelessWidget {
+  /// Creates the background behind [child].
+  const ModulePageSurface({required this.child, super.key});
+
+  /// The page.
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      Material(color: Theme.of(context).colorScheme.surface, child: child);
+}
+
 /// A module page that says one thing and offers [actions], one under the other (mobile-apps
 /// design D10). Hosted and native modules draw their failure and denied states through it.
 class ModuleStatusPage extends StatelessWidget {

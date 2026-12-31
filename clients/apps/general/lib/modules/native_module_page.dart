@@ -98,7 +98,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
   );
 
   Widget _page(String title, String description, List<Widget> actions) =>
-      Material(
+      ModulePageSurface(
         child: ModuleStatusPage(
           title: title,
           description: description,
@@ -119,7 +119,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
           case NativeMountPhase.preparing:
             return StubeLoading(label: _says.openingApp(_name));
           case NativeMountPhase.ready:
-            return Material(
+            return ModulePageSurface(
               child: _inItsLanguage(
                 Builder(
                   builder: (context) =>
@@ -159,7 +159,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
                 ModuleTryAgain(onPressed: again),
               ]);
             }
-            return Material(
+            return ModulePageSurface(
               child: ModuleBrowserLanding(
                 module: widget.module,
                 serverName: widget.serverName,
