@@ -121,7 +121,7 @@ export const mounts = {
   /** Above the files of such a folder. */
   banner: {
     /** For a folder whose name is not known. */
-    folder: "The mount",
+    folder: "The folder",
     gone: "The disk of this folder is unavailable.",
     lastKnown: "You see its last known contents.",
   },
