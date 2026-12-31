@@ -12,21 +12,21 @@ function words(polite: boolean): PhonesTexts {
     upToDate: (count) =>
       `${String(count)} ${phones(count)} ${count === 1 ? "ist" : "sind"} auf dem neuesten Stand`,
     behind: (behind, count) =>
-      `${String(behind)} von ${String(count)} ${count === 1 ? "Handy" : "Handys"} ${behind === 1 ? "braucht" : "brauchen"} einen Blick`,
+      count === 1 ? "Bei 1 Handy bitte nachsehen" : `Bei ${String(behind)} von ${String(count)} Handys bitte nachsehen`,
     checking: "Handy-Sicherungen werden geprüft",
-    none: "Noch keine Meldung von einem Handy",
+    none: "Noch keine Berichte von Handys",
     noneMeaning: say(
-      "Öffne auf deinem Handy in Stube Photos die Sicherung und tippe auf „Jetzt sichern“.",
-      "Öffnen Sie auf Ihrem Handy in Stube Photos die Sicherung und tippen Sie auf „Jetzt sichern“.",
+      "Öffne in Stube Photos auf deinem Handy „Sicherung“ und tippe auf „Jetzt sichern“.",
+      "Öffnen Sie in Stube Photos auf Ihrem Handy „Sicherung“ und tippen Sie auf „Jetzt sichern“.",
     ),
     phone: (id, when) => `Handy ${id} · ${when}`,
-    interrupted: "Suche unterbrochen.",
-    never: "Noch keine Suche abgeschlossen.",
-    stale: (when) => `Seit 24 Stunden keine Suche abgeschlossen. Zuletzt abgeschlossen: ${when}.`,
-    completed: (when) => `Suche abgeschlossen: ${when}.`,
+    interrupted: "Die letzte Prüfung endete vorzeitig.",
+    never: "Noch nie vollständig geprüft.",
+    stale: (when) => `Seit 24 Stunden nicht vollständig geprüft. Zuletzt geprüft: ${when}.`,
+    completed: (when) => `Zuletzt geprüft: ${when}.`,
     counts: (done, failed, queued, skipped, unread) =>
-      `${String(done)} gesichert · ${String(failed)} fehlgeschlagen · ${String(queued)} ${queued === 1 ? "wartet" : "warten"} · ${String(skipped)} übersprungen · ${String(unread)} ungelesen in geteilten Alben`,
-    explain: `Es zählen nur ausgewählte, zugängliche Fotos und Videos. Um Fehlendes zu prüfen oder noch einmal zu versuchen, ${say("öffne", "öffnen Sie")} die Sicherung auf dem Handy.`,
+      `${String(done)} gesichert · ${String(failed)} fehlgeschlagen · ${String(queued)} ${queued === 1 ? "wartet" : "warten"} · ${String(skipped)} übersprungen · ${String(unread)} in geteilten Alben nicht lesbar`,
+    explain: `Gezählt wird nur, was die Sicherung umfasst und lesen darf. Um fehlende Objekte anzusehen oder es noch einmal zu versuchen, ${say("öffne", "öffnen Sie")} „Sicherung“ auf dem jeweiligen Handy.`,
     refresh: "Aktualisieren",
     close: "Schließen",
   };
