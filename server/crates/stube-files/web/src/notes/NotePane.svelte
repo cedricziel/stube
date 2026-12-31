@@ -184,7 +184,9 @@
   const changed = $derived(
     fresh
       ? text.trim() !== start.trim()
-      : own && base !== undefined && text !== (ticks?.text ?? base.text),
+      : own &&
+          base !== undefined &&
+          (text !== (ticks?.text ?? base.text) || desk.unsettled(noteId, text, base)),
   );
   /** What is on the page, as the desk takes it. */
   const drafted = (): Draft => ({
@@ -199,7 +201,7 @@
   $effect(() => {
     if (phase !== "ready" || !base) return;
     if (own) desk.typed(noteId, drafted());
-    if (saving || ticks?.waiting) return;
+    if (saving || ticks?.waiting || desk.unsettled(noteId, text, base)) return;
     if (text === (ticks?.text ?? base.text)) desk.release(noteId, base);
   });
   /** The note is a page to write in. Without its version nothing could be saved. */
@@ -443,11 +445,18 @@
 
   // Somebody else's change shows by itself, unless there is text of one's own to keep.
   let seen: string | undefined;
+  let ownEntry: string | undefined;
   $effect(() => {
     // A tick is saved over the version that was read, and finds such a change itself.
     if (ticks?.waiting) return;
     const now = entry?.modified_at;
-    if (seen !== undefined && seen !== now && !changed && !saving) void load();
+    if (seen !== undefined && seen !== now && !changed && !saving) {
+      if (ownEntry !== undefined && ownEntry === now) ownEntry = undefined;
+      else {
+        ownEntry = undefined;
+        void load();
+      }
+    }
     seen = now;
   });
 
@@ -627,6 +636,7 @@
 
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
+    const pageTitle = untrack(() => title);
     if (!changed) {
       // Until the page is ready, a draft that was refused may still be on its way into it.
       if (phase === "ready") desk.release(noteId, base);
@@ -665,8 +675,47 @@
     offline = report.unsure === true;
     later = report.later === true;
     const { written } = report;
+    if (written) ownEntry = written.modified_at;
     alone = report.alone === true;
     denied = report.denied === true;
+    if (report.undoRefused) {
+      offline = false;
+      later = false;
+      failure = "";
+      denied = false;
+      alone = false;
+      ctx.toast(gone ? `${pageTitle}: ${report.message}` : report.message, {
+        kind: "error",
+      });
+      if (gone) {
+        pace.stop();
+        return true;
+      }
+      const accepted = report.accepted;
+      if (accepted?.text !== undefined) {
+        if (text === sent) {
+          base = accepted;
+          text = accepted.text;
+          own = false;
+          said = "";
+          if (entry) follow(accepted.text);
+          pace.stop();
+          if (report.alone) {
+            await load();
+            return !changed;
+          }
+          return true;
+        }
+        base = accepted;
+        own = true;
+        pace.answered();
+        pace.typed();
+        return false;
+      }
+      pace.answered();
+      await load();
+      return !changed;
+    }
     if (offline && !gone) {
       loud = true;
       pace.again();
@@ -684,7 +733,7 @@
       if (gone)
         ctx.toast(
           from
-            ? `${title}: ${failure}`
+            ? `${pageTitle}: ${failure}`
             : away
               ? failure
               : t.save.reopen(failure),
@@ -706,7 +755,7 @@
       : undefined;
     if (from && other) {
       ctx.toast(
-        t.save.both(title, titleOf(written.name)),
+        t.save.both(pageTitle, titleOf(written.name)),
       );
     }
     if (from && other && !written.base && text !== sent) {
