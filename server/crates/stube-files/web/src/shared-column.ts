@@ -12,6 +12,7 @@ import {
   sharesOfObjects,
 } from "@stube/ui";
 import type { FileNode, Space } from "./api.ts";
+import type { FrameTexts } from "./texts/frame-en.ts";
 
 /** One person or the household a share names. */
 export interface Who {
@@ -45,16 +46,6 @@ export const NOTHING_SHARED: SharedColumnState = {
 };
 
 const CHUNK = 100;
-const SPACE_LINES: Record<Reach, string> = {
-  0: "",
-  1: "Household members can see what's in here",
-  2: "Everyone at home can see what's in here",
-};
-const HOUSEHOLD: Record<Reach, string> = {
-  0: "",
-  1: "Household members",
-  2: "Everyone at home",
-};
 
 /** What a shared space already gives the household; unsaid, take it for everyone. */
 const reachOf = (space: Space | undefined): Reach =>
@@ -68,6 +59,7 @@ interface Answer {
 
 export class SharedColumn {
   #ctx: ModuleContext;
+  #texts: FrameTexts["sharing"];
   #onChange: (state: SharedColumnState) => void;
   #leave = new AbortController();
   #folder = "";
@@ -88,9 +80,11 @@ export class SharedColumn {
 
   constructor(
     ctx: ModuleContext,
+    texts: FrameTexts["sharing"],
     onChange: (state: SharedColumnState) => void,
   ) {
     this.#ctx = ctx;
+    this.#texts = texts;
     this.#onChange = onChange;
   }
 
@@ -226,7 +220,7 @@ export class SharedColumn {
     this.#publish();
   }
 
-  /** Names for the shares' subjects; one that cannot be had stays "Someone". */
+  /** Names for the shares' subjects; one that cannot be had stays unnamed. */
   async #name(shares: readonly Share[], signal: AbortSignal): Promise<void> {
     if (shares.length === 0) return;
     // Read once for the window: leaving the folder that asked first must not end it.
@@ -272,9 +266,10 @@ export class SharedColumn {
         id: subject,
         household,
         reach,
-        name: household
-          ? HOUSEHOLD[reach]
-          : (this.#names.get(subject) ?? "Someone"),
+        name:
+          reach === 0
+            ? (this.#names.get(subject) ?? this.#texts.someone)
+            : this.#texts.household[reach],
       });
     }
     return [...found.values()].sort(
@@ -286,32 +281,18 @@ export class SharedColumn {
     // A line that leaves something out looks complete: none until the check said no or the
     // first read answered, and none after a failure.
     if (this.#failed || (!this.#mayNot && !this.#above)) return "";
+    const t = this.#texts;
     const space = reachOf(this.#space);
-    const said = space === 0 ? [] : [SPACE_LINES[space]];
+    const said = space === 0 ? [] : [t.space[space]];
     const above = this.#above;
     if (above) {
       // The space's line has said a household share that reaches no further than it does.
       const [first, ...rest] = this.#people(above.shares).filter(
         (who) => !who.household || who.reach > space,
       );
-      if (first) {
-        const name = first.household
-          ? first.name.charAt(0).toLowerCase() + first.name.slice(1)
-          : first.name;
-        const others =
-          rest.length === 0
-            ? ""
-            : ` and ${String(rest.length)} ${rest.length === 1 ? "other" : "others"}`;
-        said.push(
-          `${space === 0 ? "Everything in here is" : "Also"} shared with ${name}${others}`,
-        );
-      }
-      if (above.linked.size > 0)
-        said.push(
-          said.length > 0
-            ? "Anyone with the link can see it"
-            : "Anyone with the link can see what's in here",
-        );
+      if (first)
+        said.push(t.folder(first.reach || first.name, rest.length, space !== 0));
+      if (above.linked.size > 0) said.push(t.linked(said.length > 0));
     }
     return said.join(". ");
   }

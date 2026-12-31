@@ -5,6 +5,7 @@
   import { type FileNode, type Space, allowed } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
   import { MoveKeys, eachInParallel, moveItems, refusal } from "./moves.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     open = $bindable(false),
@@ -38,6 +39,7 @@
     onclose?: () => void;
   } = $props();
 
+  const w = frameTexts();
   /** The folders from a space's root down to the one shown; null shows the spaces. */
   let path = $state.raw<readonly FileNode[] | null>(null);
   /** What the picker found out about the folder shown. */
@@ -54,29 +56,25 @@
 
   const destination = $derived(path?.at(-1));
   const movingIds = $derived(new Set(items.map((item) => item.id)));
-  const what = $derived(
-    items.length === 1
-      ? (items[0]?.name ?? "1 item")
-      : `${String(items.length)} items`,
-  );
 
   /** Why "Move here" is unavailable, or undefined. */
   const reason = $derived.by((): string | undefined => {
-    if (!destination || !path) return "Choose a folder to move to.";
+    if (!destination || !path) return w.move.choose;
     if (listingFailed)
-      return `${labelOf(destination)} could not be opened.`;
+      return w.unopened(labelOf(destination));
     const refused = refusal(
       destination,
       path.slice(0, -1),
       items,
       from.id,
       labelOf,
+      w.refused,
     );
     if (refused) return refused;
     if (sourcesDenied)
-      return `You don't have permission to move ${sourcesDenied.name}.`;
+      return w.move.notItem(sourcesDenied.name);
     if (canAdd === false)
-      return `You don't have permission to add items to ${labelOf(destination)}.`;
+      return w.move.notInto(labelOf(destination));
     return undefined;
   });
 
@@ -126,6 +124,7 @@
         items,
         keys,
         signal,
+        w,
       );
       // What moved is reported even when the dialog was closed meanwhile.
       if (moved.length > 0) onmoved(moved, target);
@@ -140,8 +139,8 @@
 
 <Dialog
   bind:open
-  title="Move to…"
-  description="{what} from {labelOf(from)}"
+  title={w.move.title}
+  description={w.move.from(items[0]?.name, items.length, labelOf(from))}
   {onclose}
 >
   <div class="move">
@@ -169,7 +168,7 @@
         open = false;
       }}
     >
-      Cancel
+      {w.cancel}
     </Button>
     <Button
       variant="primary"
@@ -179,7 +178,7 @@
         void submit();
       }}
     >
-      {failure ? "Try again" : "Move here"}
+      {failure ? w.tryAgain : w.move.here}
     </Button>
   {/snippet}
 </Dialog>

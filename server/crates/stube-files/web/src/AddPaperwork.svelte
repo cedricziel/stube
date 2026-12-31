@@ -25,6 +25,7 @@
     valuesOf,
   } from "./paperwork.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
+  import { frameTexts } from "./texts/frame.ts";
   import { NOTHING_SHARED, SharedColumn, type SharedColumnState } from "./shared-column.ts";
   import { uploads } from "./upload.ts";
 
@@ -82,10 +83,11 @@
   let picking = $state(false);
   let listingFailed = $state(false);
   let canAdd = $state<boolean | undefined>();
+  const w = frameTexts();
   let sharing = $state.raw<SharedColumnState>(NOTHING_SHARED);
   const column = untrack(
     () =>
-      new SharedColumn(ctx, (state) => {
+      new SharedColumn(ctx, w.sharing, (state) => {
         sharing = state;
       }),
   );
@@ -228,7 +230,7 @@
   const reason = $derived.by((): string | undefined => {
     if (!target) return "Choose a folder.";
     if (picking && listingFailed) return `${label} could not be opened.`;
-    return cannotAdd(target, labelOf(target), picking ? canAdd : undefined);
+    return cannotAdd(target, labelOf(target), w.refused, picking ? canAdd : undefined);
   });
   const ready = $derived(
     (pdf !== undefined || pages.length > 0) &&
@@ -242,7 +244,7 @@
 
   /** The folder the letter goes to; undefined, with a notice, when the person has to look again. */
   async function folder(parent: FileNode): Promise<string | undefined> {
-    const refused = await refusedToAdd(ctx.api, parent, labelOf(parent), signal);
+    const refused = await refusedToAdd(ctx.api, parent, labelOf(parent), signal, w.refused);
     if (refused !== undefined) {
       notice = refused;
       return undefined;
