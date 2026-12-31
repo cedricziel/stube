@@ -461,11 +461,13 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       },
     );
     if (!mounted || generation != _generation) return;
+    // What the check found lost is waiting again. The status says so before the restore stops
+    // holding back "backed up", or one frame would claim it.
+    if (checked) await _controller?.refresh();
+    if (!mounted || generation != _generation) return;
     setState(() => _checkingRestore = false);
     await _readRestore();
     if (!checked || !mounted || generation != _generation) return;
-    // What the check found lost is waiting again.
-    await _controller?.refresh();
     unawaited(_count());
   }
 
