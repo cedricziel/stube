@@ -27,8 +27,18 @@ Before Photos signs out it SHALL say, in at most three short paragraphs and in t
 
 #### Scenario: The count cannot be read
 
-- **WHEN** the backup's record cannot be read
-- **THEN** the question says nothing is backed up while signed out and names no number
+- **WHEN** the backup's record cannot be read, or the phone cannot be looked through and the record holds nothing waiting or failed
+- **THEN** the question says it cannot tell whether everything is backed up, that nothing is backed up while signed out, and names no number
+
+#### Scenario: The phone cannot be counted and items wait
+
+- **WHEN** 300 items in the record wait or have failed and the phone cannot be looked through, as during a run or with backup off
+- **THEN** the question says at least 300 items are not backed up
+
+#### Scenario: An item no run has seen
+
+- **WHEN** backup is set up and a photo was added that no run has recorded
+- **THEN** the question counts it among the items that are not backed up
 
 ### Requirement: Photos has a Settings page
 

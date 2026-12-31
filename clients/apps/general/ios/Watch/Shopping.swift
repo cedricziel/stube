@@ -47,14 +47,35 @@ struct Shopping {
     var name: String? { lists.first { $0.id == selected }?.name }
   }
 
-  struct Request {
-    let id = UUID()
-    let context, list: String?
-    var arguments: [String: String] {
-      ["context": context, "list": list].compactMapValues { $0 }
+  struct Change {
+    let item: String
+    let revision: Int
+    let checked: Bool
+    let key = UUID().uuidString
+
+    func matches(_ row: Page.Item) -> Bool {
+      item == row.id && revision == row.revision && checked != row.checked
     }
   }
 
+  struct Request {
+    let id = UUID()
+    let context, list: String?
+    var change: Change?
+    var arguments: [String: String] {
+      var values = ["context": context, "list": list].compactMapValues { $0 }
+      if let change {
+        values["item"] = change.item
+        values["checked"] = String(change.checked)
+        values["revision"] = String(change.revision)
+        values["key"] = change.key
+      }
+      return values
+    }
+  }
+
+  private(set) var unconfirmed: Change?
+  private(set) var conflict = false
   private var context, selection: String?
   private var pending: (id: UUID, suspended: Bool)?
   private(set) var page: Page?
@@ -74,6 +95,19 @@ struct Shopping {
   mutating func begin(list: String? = nil) -> Request {
     let request = Request(context: context, list: list ?? selection)
     pending = (request.id, false)
+    return request
+  }
+
+  mutating func toggle(_ item: Page.Item, list: String) -> Request? {
+    guard !loading, message == nil, let page = pageForList(list),
+      page.items.contains(where: {
+        $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
+      }), unconfirmed?.matches(item) != false
+    else { return nil }
+    conflict = false
+    unconfirmed = unconfirmed ?? Change(item: item.id, revision: item.revision, checked: !item.checked)
+    var request = begin(list: list)
+    request.change = unconfirmed
     return request
   }
 
@@ -120,6 +154,10 @@ struct Shopping {
     case "reset":
       clear("Hub access changed. Refresh to reconnect.")
       return request.context != nil
+    case "conflict" where request.change != nil:
+      unconfirmed = nil
+      conflict = true
+      return true
     case "ok":
       guard !pendingRequest.suspended else { return false }
       guard let data = try? JSONSerialization.data(withJSONObject: result),
@@ -132,6 +170,10 @@ struct Shopping {
         clear("List unavailable.")
         return false
       }
+      if let change = unconfirmed, !incoming.items.contains(where: change.matches) {
+        unconfirmed = nil
+      }
+      if selection != incoming.selected { conflict = false }
       context = incoming.context
       selection = incoming.selected
       page = incoming
@@ -139,6 +181,8 @@ struct Shopping {
       message = nil
     default:
       close()
+      unconfirmed = nil
+      conflict = false
       selection = nil
       message = "List unavailable."
     }
@@ -156,7 +200,9 @@ struct ShoppingBridge {
     invoke: ([String: String], UUID) -> Void
   ) -> Bool {
     guard paired, let arguments = message as? [String: String],
-      arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }),
+      arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }) ||
+        (Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"]
+          && UUID(uuidString: arguments["key"] ?? "") != nil),
       arguments.isEmpty || arguments["context"]?.isEmpty == false
     else { return false }
     invoke(arguments, generation)

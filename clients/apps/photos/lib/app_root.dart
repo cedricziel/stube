@@ -4001,13 +4001,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
       running: _backupRunning(session),
-      countUnrecorded: (ledger, deviceId, {required record}) async {
-        if (!_isActiveSession(session)) return null;
-        return _backupFor(
-          session,
-          services.directories,
-        ).unrecorded(ledger, deviceId, record: record);
-      },
+      countUnrecorded: _unrecordedCounter(session, services.directories),
     );
   }
 
@@ -4023,8 +4017,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           widget.openBackupLedger ??
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
+      countUnrecorded: _unrecordedCounter(session, services.directories),
     );
   }
+
+  CountUnrecorded _unrecordedCounter(
+    AccountSession session,
+    AccountDirectories directories,
+  ) => (ledger, deviceId, {required record}) async {
+    if (!_isActiveSession(session)) return null;
+    return _backupFor(
+      session,
+      directories,
+    ).unrecorded(ledger, deviceId, record: record);
+  };
 
   Future<bool?> _readSharedStillAdding(AccountSession session) async {
     final services = _services;

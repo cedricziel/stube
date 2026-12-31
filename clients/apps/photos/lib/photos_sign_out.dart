@@ -43,8 +43,8 @@ Future<bool?> readSharedStillAdding({
   }
 }
 
-/// What a sign-out does, in at most three short paragraphs. Until the reads answer, and when
-/// they cannot, it says only what is true either way.
+/// What a sign-out does, in at most three short paragraphs. Until the reads answer it says
+/// only what is true either way.
 class PhotosSignOutWords extends StatelessWidget {
   /// Creates the words.
   const PhotosSignOutWords({
@@ -59,12 +59,21 @@ class PhotosSignOutWords extends StatelessWidget {
   /// Whether shared items are still being added.
   final Future<bool?>? sharing;
 
-  // Null is a read that has not answered or cannot: nothing is claimed about a count.
-  static String? _backup(PhotosTexts says, WaitingToBackUp? waiting) {
-    if (waiting == null) return says.signOutStopsBackup;
-    if (!waiting.setUp) return null;
-    return switch (waiting.items) {
-      null || 0 => says.signOutStopsBackup,
+  // Until the read answers, only what is true either way. A read that cannot say, or found no
+  // way to count, says so: silence would read as everything being backed up.
+  static String? _backup(
+    PhotosTexts says,
+    AsyncSnapshot<WaitingToBackUp?> read,
+  ) {
+    if (read.connectionState != ConnectionState.done) {
+      return says.signOutStopsBackup;
+    }
+    final waiting = read.data;
+    if (waiting != null && !waiting.setUp) return null;
+    return switch (waiting?.items) {
+      null => says.signOutUncounted,
+      0 => says.signOutStopsBackup,
+      final count when waiting!.atLeast => says.signOutAtLeast(count),
       final count => says.signOutWaiting(count),
     };
   }
@@ -79,7 +88,7 @@ class PhotosSignOutWords extends StatelessWidget {
         builder: (context, adding) {
           final says = PhotosTexts.of(context);
           final paragraphs = <String>[
-            ?_backup(says, count.data),
+            ?_backup(says, count),
             says.signOutKeeps,
             if (adding.data != false) says.signOutStopsShares,
           ];
