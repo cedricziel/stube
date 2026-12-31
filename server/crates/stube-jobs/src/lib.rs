@@ -57,6 +57,7 @@ mod enqueue;
 pub mod events;
 pub mod lanes;
 pub mod maintenance;
+mod matched;
 pub mod metrics;
 pub mod module_purge;
 pub mod prune;
