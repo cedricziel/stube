@@ -58,6 +58,18 @@ You can also choose **Later** and create the codes another time, in **Settings**
 
    ![Home on a phone with a greeting and a tile for each app, such as Contacts, Files and Photos](images/joining/apps-phone.png)
 
+## Choose your language
+
+Stube uses the language of your browser or phone: English or German. To choose yourself:
+
+1. On the web, open **Settings**, then **Language**.
+
+   ![The page Language with the choices Same as this device, English, Deutsch (du) and Deutsch (Sie)](images/joining/language.png)
+
+2. Choose a language, then **Save**.
+
+**Deutsch (du)** addresses you informally, **Deutsch (Sie)** formally. The choice belongs to your account, so it applies on all your devices. In the apps you find **Language** too: in Hub under **Account**, in Photos in the settings behind your picture.
+
 ## Set up the apps on your phone
 
 There are two apps: **Stube Hub** for your household's apps, and **Stube Photos** for photos and photo backup. Ask the person who invited you where to get them.

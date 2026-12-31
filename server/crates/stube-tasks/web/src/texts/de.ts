@@ -108,7 +108,7 @@ export const de: Texts = {
       `Aufgabe ${String(line)} hat mehr als 200 Zeichen: „${start}…“`,
     due_on: (who) =>
       `Jede Woche · ${who === undefined ? "" : `${who} · `}`,
-    onPhone: "Name und Datum auf dem Handy ändern.",
+    onPhone: "Name und Datum in der Erinnerungs- oder Kalender-App ändern.",
     saveFirst: "Speichere deine Änderungen, bevor du die Aufgabe verschiebst.",
   },
   complete: {
@@ -117,7 +117,7 @@ export const de: Texts = {
     undo: "Wieder öffnen",
     named: (action, name) => `${name}: ${action}`,
     onPhone: (done) =>
-      done ? "Auf dem Handy wieder öffnen." : "Auf dem Handy abhaken.",
+      done ? "In der Erinnerungs- oder Kalender-App wieder öffnen." : "In der Erinnerungs- oder Kalender-App abhaken.",
   },
   completed: {
     title: (count) => `Erledigt (${String(count)})`,

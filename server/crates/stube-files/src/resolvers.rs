@@ -13,6 +13,7 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::items::{NODE_COLUMNS, NodeRow};
+use crate::spaces::home_owner;
 use crate::tree::{Chain, Kind};
 
 /// The resolver for `files/file`.
@@ -189,7 +190,9 @@ async fn resolve_mounts(
             "/files/mounts",
         );
         if let Some(path) = paths.get(folder) {
-            summary = summary.with_subtitle(path.clone());
+            summary = summary
+                .with_subtitle(path.line.clone())
+                .with_in_own_space(path.own);
         }
         summaries.push(summary);
     }
@@ -204,7 +207,7 @@ fn summary(
     name: &str,
     media_type: Option<&str>,
     modified_at: OffsetDateTime,
-    path: Option<String>,
+    path: Option<Path>,
 ) -> Result<ObjectSummary, Problem> {
     let id = GlobalId::from_parts(crate::MODULE_ID, kind.segment(), id)
         .map_err(|_| Problem::core(CoreProblem::Internal))?;
@@ -218,12 +221,19 @@ fn summary(
         deep_link,
     );
     if let Some(path) = path {
-        summary = summary.with_subtitle(path);
+        summary = summary.with_subtitle(path.line).with_in_own_space(path.own);
     }
     if let Some(media_type) = media_type {
         summary = summary.with_mime(media_type);
     }
     Ok(summary)
+}
+
+/// Where a node lies, as far up as the caller may view.
+struct Path {
+    line: String,
+    /// Whether it starts in the caller's own space.
+    own: bool,
 }
 
 /// Where each node of `chains` lies, as far up as the caller may view: the space, then the
@@ -235,7 +245,7 @@ async fn paths(
     tx: &mut stube_sdk::HouseholdTx,
     scope: &TxScope,
     chains: &HashMap<Uuid, Chain>,
-) -> Result<HashMap<Uuid, String>, Problem> {
+) -> Result<HashMap<Uuid, Path>, Problem> {
     let Actor::Principal(principal) = scope.actor() else {
         return Ok(HashMap::new());
     };
@@ -259,17 +269,23 @@ async fn paths(
         );
     }
     // A space root's own name is not what the space is called.
-    let spaces: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT root_id, kind, name FROM m_files.spaces \
+    let spaces: Vec<(Uuid, String, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT root_id, kind, name, account_id FROM m_files.spaces \
          WHERE household_id = core.current_household() AND root_id = ANY($1)",
     )
     .bind(&ids)
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
+    let me = home_owner(principal);
+    let own: HashSet<Uuid> = spaces
+        .iter()
+        .filter(|(_, kind, _, account)| kind == "home" && me.is_some() && *account == me)
+        .map(|(root, ..)| *root)
+        .collect();
     let spaces: HashMap<Uuid, String> = spaces
         .into_iter()
-        .map(|(root, kind, name)| match kind.as_str() {
+        .map(|(root, kind, name, _)| match kind.as_str() {
             "home" => (root, "Home".to_owned()),
             _ => (root, name),
         })
@@ -277,13 +293,21 @@ async fn paths(
     Ok(chains
         .iter()
         .filter_map(|(node, chain)| {
-            let mut names: Vec<&str> = chain.nodes()[above(chain)..]
+            let shown: Vec<_> = chain.nodes()[above(chain)..]
                 .iter()
                 .take_while(|folder| visible.contains(&folder.id))
+                .collect();
+            let first = shown.last()?;
+            let names: Vec<&str> = shown
+                .iter()
+                .rev()
                 .map(|folder| spaces.get(&folder.id).unwrap_or(&folder.name).as_str())
                 .collect();
-            names.reverse();
-            (!names.is_empty()).then(|| (*node, names.join(" › ")))
+            let path = Path {
+                line: names.join(" › "),
+                own: own.contains(&first.id),
+            };
+            Some((*node, path))
         })
         .collect())
 }

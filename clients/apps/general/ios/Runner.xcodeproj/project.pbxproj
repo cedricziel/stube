@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D5E0000000000000000000B3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000B2 /* Localizable.strings */; };
 		D5E0000000000000000000A3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000A2 /* InfoPlist.strings */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		27A100052F00000100000001 /* PrivateLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100062F00000100000001 /* PrivateLinkTests.swift */; };
@@ -72,6 +73,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D5E0000000000000000000B1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		D5E0000000000000000000A1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -185,6 +187,7 @@
 				ABC261800000000000000021 /* HubWatch.swift */,
 				ABC261800000000000000061 /* Chores.swift */,
 				ABC261800000000000000022 /* Assets.xcassets */,
+				D5E0000000000000000000B2 /* Localizable.strings */,
 				ABC261800000000000000006 /* Watch.xcconfig */,
 			);
 			path = Watch;
@@ -318,6 +321,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABC261800000000000000043 /* Assets.xcassets in Resources */,
+				D5E0000000000000000000B3 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -426,6 +430,14 @@
 				D5E0000000000000000000A1 /* de */,
 			);
 			name = InfoPlist.strings;
+			sourceTree = "<group>";
+		};
+		D5E0000000000000000000B2 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D5E0000000000000000000B1 /* de */,
+			);
+			name = Localizable.strings;
 			sourceTree = "<group>";
 		};
 /* End PBXVariantGroup section */

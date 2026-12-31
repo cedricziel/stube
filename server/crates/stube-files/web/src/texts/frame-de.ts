@@ -233,7 +233,5 @@ export const frame: FrameTexts = {
   },
   note: {
     discardFirst: "Verwirf diesen Entwurf, bevor du eine neue Notiz anfängst.",
-    badName: "Ungültiger Name",
-    badNameAbout: "Ein Name darf weder / noch \\ enthalten.",
   },
 };

@@ -30,6 +30,7 @@ final class HostTheme {
     this.scheme = 'light',
     this.contrast = 'normal',
     this.reducedMotion = false,
+    this.textScale = 1,
   });
 
   /// `light` or `dark`.
@@ -41,11 +42,15 @@ final class HostTheme {
   /// Whether the person asked for less motion.
   final bool reducedMotion;
 
+  /// How large the person wants text, 1 being normal. The page holds back what does not fit it.
+  final double textScale;
+
   /// The JSON the page reads and the bridge pushes.
   Map<String, Object?> toJson() => {
     'scheme': scheme,
     'contrast': contrast,
     'reducedMotion': reducedMotion,
+    if (textScale != 1) 'textScale': textScale,
   };
 }
 

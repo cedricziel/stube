@@ -719,6 +719,18 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=3 python3 scripts/live-server.py ta
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.
 
+## The proof of the interface language
+
+Run it when joining, the start page, Settings → Language or Hub's account page change their words. CI skips both. The web test draws `joining/language.png` and `joining/de/language.png` with `GUIDE_SHOTS="$PWD/docs/images"`.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e interface-language-live
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && STUBE_LIVE_HOST=localhost python3 ../../../scripts/live-server.py "$server" -- flutter test test/interface_language_live_test.dart)
+```
+
 ## Language choice
 
 Chooses a language in web Settings on a live server and checks that the page loads again with it. Run `make web` and `cargo build -p stube` first. `LANGUAGE_SHOTS=<folder>` saves the screen.

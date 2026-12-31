@@ -352,6 +352,7 @@ export const en = {
     aboutYours:
       "Only you see it in this colour, on all your devices. Nobody else sees a change.",
     name: "Name",
+    nameMissing: "Give the calendar a name.",
     colour: "Colour",
     colours: {
       teal: "Teal",

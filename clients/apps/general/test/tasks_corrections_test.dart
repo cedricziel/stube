@@ -994,7 +994,10 @@ void main() {
     testWidgets('says why another repeat cannot be ticked off', (t) async {
       server.items.single['repeats_on_phone'] = true;
       await open(t);
-      expect(find.text('Tick it off on your phone.'), findsOneWidget);
+      expect(
+        find.text('Tick it off in your reminders or calendar app.'),
+        findsOneWidget,
+      );
       final done = find.widgetWithText(TextButton, 'Done');
       expect(t.widget<TextButton>(done).enabled, isFalse);
       await rightClick(t, find.text('Mlik'));
@@ -1004,18 +1007,18 @@ void main() {
     for (final (language, tick, change) in [
       (
         StubeLanguage.english,
-        'Tick it off on your phone.',
-        'Change its name and date on your phone.',
+        'Tick it off in your reminders or calendar app.',
+        'Change its name and date in your reminders or calendar app.',
       ),
       (
         StubeLanguage.german,
-        'Auf dem Handy abhaken.',
-        'Name und Datum auf dem Handy ändern.',
+        'In der Erinnerungs- oder Kalender-App abhaken.',
+        'Name und Datum in der Erinnerungs- oder Kalender-App ändern.',
       ),
       (
         StubeLanguage.germanFormal,
-        'Auf dem Handy abhaken.',
-        'Name und Datum auf dem Handy ändern.',
+        'In der Erinnerungs- oder Kalender-App abhaken.',
+        'Name und Datum in der Erinnerungs- oder Kalender-App ändern.',
       ),
     ]) {
       testWidgets('keeps a weekly task that the phone goes on with: $tick', (
@@ -1056,9 +1059,15 @@ void main() {
     }
 
     for (final (language, told) in [
-      (StubeLanguage.english, 'Reopen it on your phone.'),
-      (StubeLanguage.german, 'Auf dem Handy wieder öffnen.'),
-      (StubeLanguage.germanFormal, 'Auf dem Handy wieder öffnen.'),
+      (StubeLanguage.english, 'Reopen it in your reminders or calendar app.'),
+      (
+        StubeLanguage.german,
+        'In der Erinnerungs- oder Kalender-App wieder öffnen.',
+      ),
+      (
+        StubeLanguage.germanFormal,
+        'In der Erinnerungs- oder Kalender-App wieder öffnen.',
+      ),
     ]) {
       testWidgets('says where a done repeat is reopened: $told', (t) async {
         server.items.single['repeats_on_phone'] = true;

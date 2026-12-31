@@ -87,6 +87,7 @@ screen in German.
 - [x] 5.2e Start with `the_tasks_are_in_german`. Translate the tasks in Hub.
 - [x] 5.2f Start with `connecting_a_phone_is_in_german`, `the_setup_is_in_german` and `the_sign_ins_are_in_german`. Translate connecting a phone, setting up this device and the list of sign-ins in Hub, with the words of the web settings.
 - [x] 5.2g Start with `sending_as_a_guest_is_in_german`, `the_checked_copy_is_in_german` and `the_review_is_in_german`. Translate the guest page, the checked copy of a folder and files shared into Hub.
+- [x] 5.2h `only_the_own_space_of_the_caller_is_marked`, `a_shared_space_named_home_is_not_the_own_space`, `names_the_own_space_in_the_language_of_the_person`, `the_trash_names_the_own_space_in_german` and `recent_files_name_the_own_space_in_german`: the server says when a path starts in the own space of the person asking, and Home, the search and the trash on the web, and Home in Hub, call that space "Eigene Dateien".
 - [x] 5.3a Keep every text of the offline folder in Hub on the Mac, of sending an edit from it and of stopping it from another device, in one catalogue. The existing tests show that no word changed.
 - [x] 5.3b `the_offline_folder_is_in_german`, `sending_an_edit_is_in_german`, `stopping_from_another_device_is_in_german`, `the_german_offline_folder_fits_large_text` and `a_message_follows_a_new_language`: the offline folder in Hub on the Mac speaks the language of the person.
 - [x] 5.3c `the_checked_copy_is_in_german`, `the_note_beside_an_unreadable_edit_is_in_german` and `every_other_text_of_the_bar_and_the_zip_is_in_german`: what the save windows of the Mac say for Hub, and the note beside a change that Hub could not read, are in the language of the person.
@@ -159,4 +160,6 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 ## 9. Guides in German
 
 - [x] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
-- [ ] 9.2 Run the proof from the proposal with `verify` and record it here.
+- [x] 9.2 Run the proof from the proposal with `verify` and record it here.
+
+  Run on 2026-12-31 against a server built from `main` (5576d4824). `verify` passed, without its two checks of the photo model worker. `interface-language-live.test.ts`: a person with a German browser joins, finds Stube and Settings in German with "du", chooses **Deutsch (Sie)**, reads the same screens with "Sie", then chooses English and reads them in English. `interface_language_live_test.dart`: Hub on a German phone does the same on its account page. Hub ran as a Flutter test on Linux, not on a phone, and signed in as the household's owner, not as the person who joined. Photos was not part of the proof; its widget tests cover its language choice. The joining guides now show how to choose the language.

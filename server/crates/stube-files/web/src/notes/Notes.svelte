@@ -33,6 +33,7 @@
   import Move from "./Move.svelte";
   import type { MovedNote } from "./moved.ts";
   import MovedBack from "./MovedBack.svelte";
+  import OpenNote from "./OpenNote.svelte";
   import { Desk, type Draft } from "./desk.ts";
   import { noteTexts } from "../texts/note.ts";
   import { notesTexts } from "../texts/notes.ts";
@@ -84,7 +85,6 @@
   let etag: string | null = null;
   let lost = $state(false);
   let finding = $state(false);
-  let OpenNote = $state.raw<typeof import("./OpenNote.svelte").default>();
   /** The tag whose notes are listed in place of the folders. */
   let tag = $state<string>();
   let width = $state(0);
@@ -537,24 +537,8 @@
   /** Takes the pane away for a moment, which saves what is in it. */
   let entryGone = $state(false);
 
-  /** Loads the box behind the magnifying glass, which the start leaves out. */
-  async function ready(): Promise<void> {
-    OpenNote ??= (await import("./OpenNote.svelte")).default;
-  }
-  // Early, so that the first letters typed after the keys are not lost.
-  $effect(() => {
-    if (current) void ready().catch(() => undefined);
-  });
-
   function find(): void {
     finding = true;
-    ready().catch(() => {
-      finding = false;
-      if (!ctx.signal.aborted)
-        ctx.toast(t.noSearch, {
-          kind: "error",
-        });
-    });
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -821,7 +805,7 @@
   {/key}
 {/if}
 
-{#if OpenNote && finding && current && book}
+{#if finding && current && book}
   <OpenNote
     bind:open={finding}
     api={ctx.api}

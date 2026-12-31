@@ -476,9 +476,11 @@
     inset-block-end: 0;
   }
   .hours {
-    --hour: 3rem;
-    --line-height: 1.75rem;
-    --head: 3.25rem;
+    /* What holds words grows with them, and is never smaller than at the normal size. */
+    --grow: max(1, var(--text-scale, 1));
+    --hour: calc(3rem * var(--grow));
+    --line-height: calc(1.75rem * var(--grow));
+    --head: calc(3.25rem * var(--grow));
     display: flex;
     /* The columns are as high as a day, so that the row above the hours stays in view. */
     align-items: flex-start;
@@ -497,7 +499,7 @@
   }
   .clock {
     flex: none;
-    width: 3.5rem;
+    width: calc(3.5rem + 2.75rem * (var(--grow) - 1));
     color: var(--ink-muted);
   }
   .column {
@@ -622,7 +624,7 @@
     pointer-events: none;
   }
   .number {
-    min-width: var(--space-6);
+    min-width: max(var(--space-6), 1lh);
     border-radius: var(--radius-full);
     color: var(--ink);
     font: var(--type-label);
@@ -731,7 +733,7 @@
   @media (pointer: coarse) {
     .single {
       --hour: 5.5rem;
-      --line-height: 2.75rem;
+      --line-height: max(2.75rem, calc(1.75rem * var(--grow)));
     }
   }
 </style>

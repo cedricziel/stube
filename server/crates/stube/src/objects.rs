@@ -297,6 +297,10 @@ pub struct SummaryDto {
     /// A secondary line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
+    /// `true` when `subtitle` is a path that starts in the caller's own space, so its first
+    /// part can be shown in the caller's language. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_own_space: Option<bool>,
     /// An icon name from the shared set.
     pub icon: String,
     /// The media type, when the object has content.
@@ -318,6 +322,7 @@ impl From<ObjectSummary> for SummaryDto {
             type_name: summary.r#type,
             title: summary.title,
             subtitle: summary.subtitle,
+            in_own_space: summary.in_own_space.then_some(true),
             icon: summary.icon,
             mime: summary.mime,
             updated_at: summary.updated_at.format(&Rfc3339).unwrap_or_default(),

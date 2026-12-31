@@ -121,6 +121,25 @@ Files SHALL resolve `files/file`, `files/folder` and `files/mount` global IDs to
 - **WHEN** member B, to whom a single file or a mounted folder was shared, resolves it
 - **THEN** the summary has no subtitle, and for a mount not the name the host configured it under
 
+### Requirement: The caller's own home is marked
+
+Files SHALL set `in_own_space` in a summary when the path in its subtitle starts at the root of the caller's own home, and only then.
+
+#### Scenario: An own file
+
+- **WHEN** a member resolves their own file in a folder of their home
+- **THEN** the summary carries `in_own_space`
+
+#### Scenario: Somebody else's home
+
+- **WHEN** member A shares their whole home with member B, and B resolves a file in it
+- **THEN** the subtitle starts with `Home`, and the summary does not carry `in_own_space`
+
+#### Scenario: A shared space named Home
+
+- **WHEN** a member resolves a file in a shared space whose name is `Home`
+- **THEN** the summary does not carry `in_own_space`
+
 ### Requirement: Client surface and settings
 
 Files SHALL declare a `ClientSurface` with the nav entry "Files", the deep-link routes of the module, an `open_with` fallback for `*/*` and a share target for `*/*` at `/files/save`, and a `SettingsSchema` with the household setting `trash_retention_days` (integer 1–365, default 30) and the account settings `default_view` (`list` or `grid`), `show_hidden` (boolean) and `sort` (`name`, `modified`, `size`).

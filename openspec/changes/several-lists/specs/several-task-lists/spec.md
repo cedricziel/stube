@@ -245,9 +245,9 @@ tasks as `VTODO`. A change in Stube SHALL keep every line that Stube does not sh
 #### Scenario: One week that differs
 
 - **WHEN** a program gives one week from the date on another name, date or note and leaves it open
-- **THEN** the task stays weekly with its ID, name, date and person, says "Tick it off on your phone.", and **Complete** is refused with that answer over REST, MCP, on the web, in Hub and on the Watch
+- **THEN** the task stays weekly with its ID, name, date and person, says "Tick it off in your reminders or calendar app." on the web, in Hub and on the Watch, and **Complete** is refused with that answer over REST and MCP
 - **AND** if it is the week of the date and has another date, the task shows that date
-- **AND** the person can change in Stube, and another name or date is refused with "Change its name and date on your phone."
+- **AND** the person can change in Stube, and another name or date is refused with "Change its name and date in your reminders or calendar app."
 - **AND** when that week is done or says the same as the task again, the task goes on as before with the same person
 
 #### Scenario: Weeks that Stube cannot show
