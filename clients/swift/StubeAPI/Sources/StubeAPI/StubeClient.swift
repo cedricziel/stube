@@ -172,4 +172,6 @@ public struct StubeProblem: Decodable, Sendable {
     public let type: String
     public let title: String
     public let detail: String?
+    /// The global ID of the file or folder that has the name already.
+    public let existing: String?
 }

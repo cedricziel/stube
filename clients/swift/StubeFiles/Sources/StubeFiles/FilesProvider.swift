@@ -14,9 +14,12 @@
                 SignIn(store: KeychainStore(group: group, place: $0))
             }
             let home = NSLocalizedString("Home", bundle: .main, comment: "The member's own space")
+            let label = NSLocalizedString("edited on %@", bundle: .main, comment: "After a file's name: a device")
             self.init(
                 domain: domain,
-                place: FilesPlace(homeName: home, client: keeper.client(of: domain.identifier.rawValue)),
+                place: FilesPlace(
+                    homeName: home, draftLabel: String(format: label, Self.device),
+                    client: keeper.client(of: domain.identifier.rawValue)),
                 anchors: URL.applicationSupportDirectory.appending(path: "Anchors"))
         }
 
@@ -24,6 +27,18 @@
             self.domain = domain
             self.place = place
             shelf = AnchorShelf(directory: anchors.appending(path: domain.identifier.rawValue))
+        }
+
+        /// The Mac's name. iOS keeps the device's own name from apps.
+        private static var device: String {
+            #if os(macOS)
+                return Host.current().localizedName ?? "Mac"
+            #else
+                var system = utsname()
+                uname(&system)
+                let model = withUnsafeBytes(of: &system.machine) { String(decoding: $0.prefix(4), as: UTF8.self) }
+                return model == "iPad" ? "iPad" : "iPhone"
+            #endif
         }
 
         open func invalidate() {}

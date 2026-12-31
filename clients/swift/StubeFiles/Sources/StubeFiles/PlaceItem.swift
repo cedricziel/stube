@@ -23,6 +23,7 @@ public struct PlaceItem: Sendable, Equatable {
     public let contentVersion: Int64
     /// Changes with the name, the folder and everything else about the item.
     public let version: Int64
+    let blake3: String?
 
     /// Tells the system whether to show the item anew. Short, because the system takes at most
     /// 128 bytes, and the same after a restart.
@@ -46,6 +47,7 @@ public struct PlaceItem: Sendable, Equatable {
         modified = nil
         contentVersion = 0
         version = 0
+        blake3 = nil
     }
 
     init(_ node: FilesNode, parent: String, canEdit: Bool) {
@@ -61,6 +63,7 @@ public struct PlaceItem: Sendable, Equatable {
         modified = date(node.modifiedAt)
         contentVersion = node.contentVersion
         version = node.version
+        blake3 = node.blake3
     }
 }
 
