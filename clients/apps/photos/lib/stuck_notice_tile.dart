@@ -89,7 +89,6 @@ class _StuckNoticeTileState extends State<StuckNoticeTile>
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final words = PhotosTexts.of(context).backupWords.rules;
     final chosen = _chosen ?? false;
     final blocked = _refused || chosen && !_allowed;
@@ -106,14 +105,15 @@ class _StuckNoticeTileState extends State<StuckNoticeTile>
           onChanged: _chosen == null || _saving ? null : _change,
         ),
         if (blocked) ...<Widget>[
-          Padding(
-            padding: EdgeInsets.symmetric(horizontal: tokens.space4),
-            child: StubeMessageBlock.info(message: words.stuckNotAllowed),
-          ),
-          TextButton(
-            key: const ValueKey('photos-backup-stuck-notice-settings'),
-            onPressed: () => unawaited(widget.notice.phone.openSettings()),
-            child: Text(words.openNotificationSettings),
+          StubeMessageBlock.info(message: words.stuckNotAllowed),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              key: const ValueKey('photos-backup-stuck-notice-settings'),
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: () => unawaited(widget.notice.phone.showSettings()),
+              child: Text(words.openNotificationSettings),
+            ),
           ),
         ],
       ],

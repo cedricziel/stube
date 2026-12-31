@@ -242,8 +242,8 @@ class EnglishBackupRulesWords extends BackupRulesWords {
 
   @override
   String get stuckSwitchNote =>
-      'One notification if photos wait and nothing is saved for a day. It only '
-      'knows photos Stube Photos has noticed, with automatic backup on.';
+      'A notification if photos have waited for a day and nothing was saved. '
+      'Photos added since Stube Photos last ran are not counted yet.';
 
   @override
   String get stuckNotAllowed => 'Notifications are off for Stube Photos.';

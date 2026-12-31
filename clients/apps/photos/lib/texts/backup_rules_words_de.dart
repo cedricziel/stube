@@ -272,9 +272,9 @@ class GermanBackupRulesWords extends BackupRulesWords {
 
   @override
   String get stuckSwitchNote =>
-      'Eine Mitteilung, wenn Fotos warten und einen Tag lang nichts gesichert '
-      'wird. Sie kennt nur Fotos, die Stube Photos schon bemerkt hat, bei '
-      'eingeschalteter automatischer Sicherung.';
+      'Eine Mitteilung, wenn Fotos einen Tag lang warten und nichts gesichert '
+      'wurde. Fotos, die seit dem letzten Start von Stube Photos dazukamen, '
+      'zählen noch nicht mit.';
 
   @override
   String get stuckNotAllowed =>

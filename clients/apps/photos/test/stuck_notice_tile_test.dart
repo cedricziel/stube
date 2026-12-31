@@ -72,6 +72,13 @@ void main() {
     await show(tester);
     expect(value(tester), isFalse);
     expect(phone.asked, 0);
+    expect(
+      find.text(
+        'A notification if photos have waited for a day and nothing was saved. '
+        'Photos added since Stube Photos last ran are not counted yet.',
+      ),
+      findsOneWidget,
+    );
 
     await tester.tap(_switch);
     await settleOrFail(
@@ -101,6 +108,23 @@ void main() {
     );
     expect(await tester.runAsync(notice.isOn), isFalse);
     expect(turnedOn, 0);
+
+    // Both start where the words above them do.
+    final edge = tester
+        .getTopLeft(find.text('Tell me when backup is stuck'))
+        .dx;
+    expect(tester.getTopLeft(find.byType(StubeMessageBlock)).dx, edge);
+    expect(
+      tester
+          .getTopLeft(
+            find.descendant(
+              of: find.byKey(_settings),
+              matching: find.byType(Text),
+            ),
+          )
+          .dx,
+      edge,
+    );
 
     await tester.tap(find.byKey(_settings));
     expect(phone.settingsOpened, 1);
