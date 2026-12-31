@@ -1,5 +1,6 @@
 //! Trusted Records comparison matches on household lanes (G10).
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -73,9 +74,15 @@ async fn exec(fx: &Fixture, household: HouseholdId, sql: String) {
     tx.commit().await.unwrap();
 }
 
-async fn seed_records(fx: &Fixture, household: HouseholdId, module: &str, ids: Ids, row: Uuid) {
+async fn seed_records(
+    fx: &Fixture,
+    household: HouseholdId,
+    module: &str,
+    column_ids: Ids,
+    row: Uuid,
+) {
     let h = household.uuid();
-    let (collection, stock, minimum) = ids;
+    let (collection, stock, minimum) = column_ids;
     let cells = json!({ stock.to_string(): "19.75", minimum.to_string(): "25.00" });
     let sql = format!(
         "INSERT INTO core.record_collections (household_id, module, id, title, owner_id) VALUES ('{h}', '{module}', '{collection}', 'Pantry', gen_random_uuid()) ON CONFLICT DO NOTHING; INSERT INTO core.record_fields (household_id, module, collection_id, id, name, kind, ordinal) VALUES ('{h}', '{module}', '{collection}', '{stock}', 'Stock', 'decimal', 0), ('{h}', '{module}', '{collection}', '{minimum}', 'Minimum', 'decimal', 1) ON CONFLICT DO NOTHING; INSERT INTO core.record_rows (household_id, module, collection_id, id, revision, cells) VALUES ('{h}', '{module}', '{collection}', '{row}', 2, '{cells}'::jsonb) ON CONFLICT DO NOTHING"
@@ -83,16 +90,20 @@ async fn seed_records(fx: &Fixture, household: HouseholdId, module: &str, ids: I
     exec(fx, household, sql).await;
 }
 
-async fn seed_binding(fx: &Fixture, household: HouseholdId, ids: Ids, seed: &Seed) {
+async fn seed_binding(fx: &Fixture, household: HouseholdId, column_ids: Ids, seed: &Seed) {
     let h = household.uuid();
-    let (id, generation, consumer, module, row, crossings) = seed;
+    let (binding, generation, consumer, module, row, crossings) = seed;
     let consumer = (*consumer).map_or_else(|| "NULL".to_owned(), |name| format!("'{name}'"));
-    let (collection, stock, minimum) = ids;
+    let (collection, stock, minimum) = column_ids;
     let mut sql = format!(
-        "INSERT INTO core.record_comparisons (household_id, binding_id, generation, module, collection_id, row_id, stock_field_id, minimum_field_id, creator_id, consumer) VALUES ('{h}', '{id}', {generation}, '{module}', '{collection}', '{row}', '{stock}', '{minimum}', gen_random_uuid(), {consumer});"
+        "INSERT INTO core.record_comparisons (household_id, binding_id, generation, module, collection_id, row_id, stock_field_id, minimum_field_id, creator_id, consumer) VALUES ('{h}', '{binding}', {generation}, '{module}', '{collection}', '{row}', '{stock}', '{minimum}', gen_random_uuid(), {consumer});"
     );
-    for &(event, generation, revision) in crossings {
-        sql.push_str(&format!("INSERT INTO core.record_crossings (household_id, binding_id, generation, event_id, module, row_id, revision) VALUES ('{h}', '{id}', {generation}, '{event}', '{module}', '{row}', {revision});"));
+    for &(event, crossing_generation, revision) in crossings {
+        write!(
+            sql,
+            "INSERT INTO core.record_crossings (household_id, binding_id, generation, event_id, module, row_id, revision) VALUES ('{h}', '{binding}', {crossing_generation}, '{event}', '{module}', '{row}', {revision});"
+        )
+        .unwrap();
     }
     exec(fx, household, sql).await;
 }
@@ -119,33 +130,33 @@ async fn foreign_receipt_never_claimed() {
     let fx = Fixture::new().await;
     let a = fx.household("A").await;
     let b = fx.household("B").await;
-    let alter = "ALTER TABLE core.record_comparisons ADD COLUMN IF NOT EXISTS consumer text";
-    exec(&fx, a, alter.to_owned()).await;
+    let add_consumer = "ALTER TABLE core.record_comparisons ADD COLUMN IF NOT EXISTS consumer text";
+    exec(&fx, a, add_consumer.to_owned()).await;
 
-    let ids = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
-    let row_a = Uuid::now_v7();
-    let row_b = Uuid::now_v7();
-    seed_records(&fx, a, "tables", ids, row_a).await;
-    seed_records(&fx, a, "tables", ids, row_b).await;
-    seed_records(&fx, a, "other", ids, row_a).await;
-    seed_records(&fx, b, "tables", ids, row_a).await;
+    let column_ids = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let row_event = Uuid::now_v7();
+    let row_other = Uuid::now_v7();
+    seed_records(&fx, a, "tables", column_ids, row_event).await;
+    seed_records(&fx, a, "tables", column_ids, row_other).await;
+    seed_records(&fx, a, "other", column_ids, row_event).await;
+    seed_records(&fx, b, "tables", column_ids, row_event).await;
 
-    let pantry = Probe(Arc::default(), true);
-    let other = Probe(Arc::default(), false);
+    let pantry_probe = Probe(Arc::default(), true);
+    let other_probe = Probe(Arc::default(), false);
     let mut subs = Subscriptions::new();
-    for (name, probe) in [(PANTRY, pantry.clone()), (OTHER, other.clone())] {
-        let sub = EventSubscriber::new(name, [UPDATED], Arc::new(probe)).record_matches();
-        subs.register("workflows", sub).unwrap();
+    for (name, probe) in [(PANTRY, pantry_probe.clone()), (OTHER, other_probe.clone())] {
+        let subscriber = EventSubscriber::new(name, [UPDATED], Arc::new(probe)).record_matches();
+        subs.register("workflows", subscriber).unwrap();
     }
     register(&fx, &subs).await;
 
-    let collection = ids.0;
+    let collection = column_ids.0;
     let data = json!({
         "collection_id": format!("stube:tables:collection:{collection}"),
         "revision": 2,
-        "changed_field_ids": [ids.1],
+        "changed_field_ids": [column_ids.1],
     });
-    let subject = GlobalId::from_parts("tables", "record", row_a).unwrap();
+    let subject = GlobalId::from_parts("tables", "record", row_event).unwrap();
     let event = NewEvent::new(UPDATED, subject, data.to_string()).subject_version(2);
     let mut tx = fx.tx("core", a).await;
     let event = ModuleEvents::records()
@@ -155,41 +166,97 @@ async fn foreign_receipt_never_claimed() {
         .uuid();
     tx.commit().await.unwrap();
 
-    let next = Uuid::now_v7;
-    let (binding, ev_bad, stale, subj_bad, mod_bad, rev_bad, unowned) =
-        (next(), next(), next(), next(), next(), next(), next());
-    let p = Some(PANTRY);
-    let both = vec![(event, 1, 2), (ev_bad, 1, 2)];
-    let seeds: [Seed; 6] = [
-        (binding, 1, p, "tables", row_a, both),
-        (stale, 2, p, "tables", row_a, vec![(event, 1, 2)]),
-        (subj_bad, 1, p, "tables", row_b, vec![(event, 1, 2)]),
-        (mod_bad, 1, p, "other", row_a, vec![(event, 1, 2)]),
-        (rev_bad, 1, p, "tables", row_a, vec![(event, 1, 1)]),
-        (unowned, 1, None, "tables", row_a, vec![(event, 1, 2)]),
+    let next_id = Uuid::now_v7;
+    let (
+        binding,
+        bad_event,
+        stale_generation,
+        wrong_subject,
+        wrong_module,
+        wrong_revision,
+        unowned,
+    ) = (
+        next_id(),
+        next_id(),
+        next_id(),
+        next_id(),
+        next_id(),
+        next_id(),
+        next_id(),
+    );
+    let consumer = Some(PANTRY);
+    let both = vec![(event, 1, 2), (bad_event, 1, 2)];
+    let setups: [Seed; 6] = [
+        (binding, 1, consumer, "tables", row_event, both),
+        (
+            stale_generation,
+            2,
+            consumer,
+            "tables",
+            row_event,
+            vec![(event, 1, 2)],
+        ),
+        (
+            wrong_subject,
+            1,
+            consumer,
+            "tables",
+            row_other,
+            vec![(event, 1, 2)],
+        ),
+        (
+            wrong_module,
+            1,
+            consumer,
+            "other",
+            row_event,
+            vec![(event, 1, 2)],
+        ),
+        (
+            wrong_revision,
+            1,
+            consumer,
+            "tables",
+            row_event,
+            vec![(event, 1, 1)],
+        ),
+        (unowned, 1, None, "tables", row_event, vec![(event, 1, 2)]),
     ];
-    for seed in seeds {
-        seed_binding(&fx, a, ids, &seed).await;
+    for entry in setups {
+        seed_binding(&fx, a, column_ids, &entry).await;
     }
-    let foreign = (binding, 1, p, "tables", row_a, vec![(event, 1, 2)]);
-    seed_binding(&fx, b, ids, &foreign).await;
+    let foreign = (
+        binding,
+        1,
+        consumer,
+        "tables",
+        row_event,
+        vec![(event, 1, 2)],
+    );
+    seed_binding(&fx, b, column_ids, &foreign).await;
     sequence_all(&fx).await;
     route_all(&fx, &subs).await;
 
     let info = subs.get(OTHER).unwrap();
     assert_eq!(deliver(&fx, info, OTHER).await, Delivered::Advanced);
-    let seen = other.0.lock().unwrap().clone();
+    let seen = other_probe.0.lock().unwrap().clone();
     assert_eq!(seen.len(), 1);
     assert!(seen[0].3.is_empty(), "other subscriber saw a match");
-    let left = receipts(&fx, a).await;
-    assert!(left.contains(&(binding, event)), "other consumed receipt");
+    let remaining = receipts(&fx, a).await;
+    assert!(
+        remaining.contains(&(binding, event)),
+        "other consumed receipt"
+    );
 
     let info = subs.get(PANTRY).unwrap();
     let before = lane(&fx, PANTRY, a).await;
     assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Failed);
     assert_eq!(lane(&fx, PANTRY, a).await, before);
-    let left = receipts(&fx, a).await;
-    assert!(left.contains(&(binding, event)), "failed consumed receipt");
+    let remaining = receipts(&fx, a).await;
+    assert!(
+        remaining.contains(&(binding, event)),
+        "failed consumed receipt"
+    );
 
     let sql = format!(
         "UPDATE core.event_lanes SET next_attempt_at = now() WHERE subscriber = '{PANTRY}'"
@@ -200,9 +267,9 @@ async fn foreign_receipt_never_claimed() {
     assert_eq!(after.0, after.1, "cursor did not advance");
     assert!(after.0 > before.0);
 
-    let seen = pantry.0.lock().unwrap().clone();
+    let seen = pantry_probe.0.lock().unwrap().clone();
     assert_eq!(seen.len(), 2, "both attempts delivered");
-    let expected_subject = format!("stube:tables:record:{row_a}");
+    let expected_subject = format!("stube:tables:record:{row_event}");
     for (subject, version, observed, matches) in &seen {
         assert_eq!(subject, &expected_subject);
         assert_eq!(*version, Some(2));
@@ -216,20 +283,24 @@ async fn foreign_receipt_never_claimed() {
         assert_eq!(row, &expected_subject);
         assert_eq!(*revision, 2);
         assert!(!debug.contains(&binding.to_string()));
-        assert!(!debug.contains(&row_a.to_string()));
+        assert!(!debug.contains(&row_event.to_string()));
     }
-    let mut left = receipts(&fx, a).await;
-    left.sort_unstable();
+    let mut remaining = receipts(&fx, a).await;
+    remaining.sort_unstable();
     let mut wanted = vec![
-        (binding, ev_bad),
-        (stale, event),
-        (subj_bad, event),
-        (mod_bad, event),
-        (rev_bad, event),
+        (binding, bad_event),
+        (stale_generation, event),
+        (wrong_subject, event),
+        (wrong_module, event),
+        (wrong_revision, event),
         (unowned, event),
     ];
     wanted.sort_unstable();
-    assert_eq!(left, wanted, "invalid receipt was claimed");
-    let b_left = receipts(&fx, b).await;
-    assert_eq!(b_left, [(binding, event)], "foreign receipt claimed");
+    assert_eq!(remaining, wanted, "invalid receipt was claimed");
+    let foreign_remaining = receipts(&fx, b).await;
+    assert_eq!(
+        foreign_remaining,
+        [(binding, event)],
+        "foreign receipt claimed"
+    );
 }
