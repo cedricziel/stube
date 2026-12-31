@@ -18,7 +18,15 @@ private let uuid = "01903111-1111-7111-8111-111111111111"
     #expect(
         try api.request(.track("stube:music:track:\(uuid)")).url?.path
             == "/api/music/v1/tracks/stube:music:track:\(uuid)/stream")
+    let artwork = try api.request(.artwork("stube:music:artwork:\(uuid)"))
+    #expect(
+        artwork.url?.absoluteString == "https://home.example/api/music/v1/artwork/stube:music:artwork:\(uuid)?size=600"
+    )
+    #expect(artwork.value(forHTTPHeaderField: "Authorization") == "Bearer stube_pat_test")
     #expect(throws: MediaError.invalid) { try api.request(.preview("../original")) }
+    for id in [uuid, "stube:photos:asset:\(uuid)", "stube:music:artwork:not-a-uuid"] {
+        #expect(throws: MediaError.invalid) { try api.request(.artwork(id)) }
+    }
     for server in ["http://home.example", "https://user@home.example", "https://home.example/?token=x"] {
         #expect(throws: MediaError.invalid) { try Media(server: server, token: "stube_pat_test") }
     }
@@ -50,10 +58,21 @@ private let pages = [
     "thumb_v":"1","has_motion":false}]}
     """#,
     "https://home.invalid/api/music/v1/tracks?sort=title": #"""
-    {"items":[{"id":"d","title":"Track","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
-    "artists":[{"id":"e","name":"Artist"}]}]}
+    {"items":[{"id":"d","title":"  Track  ","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
+    "artists":[{"id":"e","name":"  Artist  "}],
+    "album":{"id":"a","title":"  Album  ","artwork":"stube:music:artwork:\#(uuid)"}}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?cursor=blank&sort=title": #"""
+    {"items":[
+    {"id":"blank","title":"   ","file":"f","file_name":"  Voice Memo.m4a  ","mime":"audio/mp4","size":1,
+    "artists":[{"id":"e","name":"   "},{"id":"f","name":" Ada Lovelace "}],
+    "album":{"id":"a","title":"   ","artwork":"stube:music:artwork:\#(uuid)"}},
+    {"id":"unnamed","title":"\t ","file":"f","file_name":"   ","mime":"audio/mpeg","size":1,
+    "artists":[]}]}
     """#,
 ]
+
+private let artwork = Data([0xff, 0xd8, 0xff, 0xd9])
 
 private final class Fixture: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -67,6 +86,12 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
         var status = 403
         if ok, let page = pages[url.absoluteString] {
             data = Data(page.utf8)
+            status = 200
+        } else if ok, url.path == "/api/music/v1/artwork/stube:music:artwork:\(uuid)",
+            url.query == "size=600"
+        {
+            data = artwork
+            headers = ["Content-Type": "image/jpeg"]
             status = 200
         } else if ok, let range = request.value(forHTTPHeaderField: "Range"), url.path.hasSuffix("/stream") {
             let parts = range.dropFirst(6).split(separator: "-").compactMap { Int($0) }
@@ -128,7 +153,37 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     #expect(contents.items.map(\.kind) == ["video"])
     #expect(contents.nextCursor == nil)
     let music = try await api.page(.tracks)
+    #expect(music.items.first?.displayTitle == "Track")
+    #expect(music.items.first?.displayArtists == ["Artist"])
+    #expect(music.items.first?.displayAlbum == "Album")
     #expect(music.items.first?.artists == ["Artist"])
+    #expect(music.items.first?.album == "Album")
+    #expect(music.items.first?.artwork == "stube:music:artwork:\(uuid)")
+    let (image, response) = try await api.read(.artwork("stube:music:artwork:\(uuid)"))
+    #expect(image == artwork)
+    #expect(response.statusCode == 200)
     await #expect(throws: MediaError.denied) { try await api.page(.tracks, cursor: "unknown") }
     await #expect(throws: MediaError.invalid) { try await api.page(.contents("stube:photos:asset:\(uuid)")) }
+    await #expect(throws: MediaError.denied) {
+        _ = try await Media(
+            server: "https://home.invalid", token: "stube_pat_wrong", config: config
+        ).read(.artwork("stube:music:artwork:\(uuid)"))
+    }
+}
+
+@Test func blankTrackDetailsUseFileNameAndDropEmptyLines() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let music = try await api.page(.tracks, cursor: "blank")
+    let named = try #require(music.items.first)
+    #expect(named.displayTitle == "Voice Memo.m4a")
+    #expect(named.displayArtists == ["Ada Lovelace"])
+    #expect(named.displayAlbum == nil)
+    #expect(named.displayTitle == named.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines))
+    let unnamed = try #require(music.items.dropFirst().first)
+    #expect(unnamed.displayTitle == "Untitled")
+    #expect(unnamed.displayArtists.isEmpty)
+    #expect(unnamed.displayAlbum == nil)
 }
