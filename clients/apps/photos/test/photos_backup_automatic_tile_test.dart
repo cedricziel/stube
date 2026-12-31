@@ -34,6 +34,8 @@ void main() {
   late AutomaticBackupSwitch file;
   late List<String> asked;
   Object? systemFailure;
+  String? refreshStatus;
+  late int settingsOpened;
 
   AutomaticBackupControl control() => AutomaticBackupControl(
     switchFile: file,
@@ -101,9 +103,12 @@ void main() {
     file = AutomaticBackupSwitch(Directory('${dir.path}/durable'), _scope);
     asked = [];
     systemFailure = null;
+    refreshStatus = null;
+    settingsOpened = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           asked.add(call.method);
+          if (call.method == 'refreshStatus') return refreshStatus;
           if (systemFailure != null) throw systemFailure!;
           return null;
         });
@@ -188,6 +193,106 @@ void main() {
     expect(shownOn(tester), isTrue);
     expect(_note, findsNothing);
   });
+
+  Future<void> showRefused(
+    WidgetTester tester, {
+    StubeLanguage language = StubeLanguage.english,
+  }) async {
+    final automatic = control();
+    systemFailure = PlatformException(code: 'schedule_refused');
+    await tester.runAsync(() => automatic.setAutomatic(on: true));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
+        home: Scaffold(
+          body: AutomaticBackupSwitchTile(
+            control: automatic,
+            phone: 'iPhone',
+            showSettings: () async => settingsOpened++,
+          ),
+        ),
+      ),
+    );
+    await realIo(tester);
+  }
+
+  const off =
+      'Background App Refresh is off for Stube Photos, so your iPhone backs up '
+      'only while the app is open.';
+  final iPhone = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+  testWidgets('background_refresh_turned_off_is_named_with_the_way_to_it', (
+    tester,
+  ) async {
+    refreshStatus = 'denied';
+    await showRefused(tester);
+
+    expect(find.text(off), findsOneWidget);
+    expect(find.textContaining('couldn’t schedule'), findsNothing);
+    await tester.tap(find.text('Open Settings'));
+    expect(settingsOpened, 1);
+  }, variant: iPhone);
+
+  testWidgets(
+    'background_refresh_that_cannot_be_turned_on_offers_no_settings',
+    (tester) async {
+      refreshStatus = 'restricted';
+      await showRefused(tester);
+
+      expect(find.text(off), findsOneWidget);
+      expect(find.text('Open Settings'), findsNothing);
+    },
+    variant: iPhone,
+  );
+
+  testWidgets('a_refusal_with_no_known_cause_keeps_the_general_words', (
+    tester,
+  ) async {
+    refreshStatus = 'other';
+    await showRefused(tester);
+
+    expect(
+      find.textContaining('couldn’t schedule automatic backup'),
+      findsOneWidget,
+    );
+    expect(find.text('Open Settings'), findsNothing);
+  }, variant: iPhone);
+
+  testWidgets('android_is_not_asked_about_background_app_refresh', (
+    tester,
+  ) async {
+    refreshStatus = 'denied';
+    await showRefused(tester);
+
+    expect(
+      find.textContaining('couldn’t schedule automatic backup'),
+      findsOneWidget,
+    );
+    expect(asked, isNot(contains('refreshStatus')));
+  });
+
+  for (final (language, words) in [
+    (StubeLanguage.german, 'nur, während die App geöffnet ist.'),
+    (StubeLanguage.germanFormal, 'deshalb sichert Ihr iPhone'),
+  ]) {
+    testWidgets(
+      'background_refresh_is_named_as_the_iphone_names_it_$language',
+      (tester) async {
+        refreshStatus = 'denied';
+        await showRefused(tester, language: language);
+
+        expect(
+          find.textContaining('Die Hintergrundaktualisierung'),
+          findsOneWidget,
+        );
+        expect(find.textContaining(words), findsOneWidget);
+        expect(find.text('Einstellungen öffnen'), findsOneWidget);
+      },
+      variant: iPhone,
+    );
+  }
 
   testWidgets('turning_it_off_stops_what_the_system_sends_now', (tester) async {
     await tester.runAsync(() async {

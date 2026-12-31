@@ -34,6 +34,19 @@ enum BackgroundTaskKind {
   }
 }
 
+/// Why the phone may be refusing background runs, as far as it says.
+enum BackgroundRefresh {
+  /// Background App Refresh is off, and the person can turn it on in the settings.
+  denied,
+
+  /// It is off and the person cannot turn it on.
+  restricted,
+
+  /// Nothing to name: it is on, Low Power Mode pauses it whatever the setting says, or the
+  /// phone has no such setting or did not answer.
+  unknown,
+}
+
 /// One start of a task by the system, handed to Dart. [expired] completes when the system wants the
 /// task back, or started the same task again: stop at once and [finish]. [finish] says how it went,
 /// once; a later call does nothing, and an answer for a run the system already replaced is ignored
@@ -112,6 +125,20 @@ final class BackgroundTasks {
   /// launch's [BackgroundLaunch.yielded]). True when there was any; false means nothing to wait for.
   Future<bool> yieldRuns() async =>
       await _channel.invokeMethod<bool>('yield') ?? false;
+
+  /// What the iPhone says about Background App Refresh. Only an iPhone is asked.
+  Future<BackgroundRefresh> refresh() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return BackgroundRefresh.unknown;
+    }
+    try {
+      final said = await _channel.invokeMethod<String>('refreshStatus');
+      return BackgroundRefresh.values.asNameMap()[said] ??
+          BackgroundRefresh.unknown;
+    } on Object {
+      return BackgroundRefresh.unknown;
+    }
+  }
 
   /// Takes the requests back.
   Future<void> cancel() => _channel.invokeMethod<void>('cancel');

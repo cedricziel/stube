@@ -31,6 +31,7 @@ void main() {
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
     ScheduleFailure? scheduleFailure,
+    Future<void> Function()? showSettings,
     Future<List<SharedPhoneAlbum>> Function()? sharedWith,
     bool off = false,
     Future<List<SharedPhoneAlbum>> Function()? wouldShare,
@@ -66,6 +67,7 @@ void main() {
                     return true;
                   },
               scheduleFailure: () => scheduleFailure,
+              showSettings: showSettings,
               sharedWith: sharedWith,
               sharedWithPhoneAlbums: wouldShare,
               saveRules: ({
@@ -196,6 +198,25 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('may still finish'), findsNothing);
+  });
+
+  testWidgets('settings_lead_to_background_app_refresh', (tester) async {
+    var opened = 0;
+    await show(
+      tester,
+      saved: {'camera'},
+      scheduleFailure: ScheduleFailure.refreshDenied,
+      showSettings: () async => opened++,
+    );
+    await tester.tap(phoneAlbumSwitch);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('Background App Refresh is off'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Open Settings'));
+    expect(opened, 1);
   });
 
   testWidgets('settings_name_a_refused_cancel_with_backup_still_on', (

@@ -7,17 +7,45 @@ import 'backup/automatic_backup.dart';
 import 'device_word.dart';
 import 'texts/photos_texts.dart';
 
-/// What to do about the phone's background schedule after saving a choice.
-extension ScheduleFailureMessage on ScheduleFailure {
-  /// Shown on both Backup and Backup settings.
-  String get message => switch (this) {
-    ScheduleFailure.schedule =>
-      'Your ${deviceWord()} couldn’t schedule automatic backup. Use “Back up now”. '
-          'Stube Photos will try again next time it starts.',
-    ScheduleFailure.cancel =>
-      'Your ${deviceWord()} couldn’t cancel scheduled work. Stube Photos will try again '
-          'next time it starts.',
-  };
+/// What is said when the phone did not take a change to its background schedule, with the way
+/// to the setting where the person can change that.
+class ScheduleNote extends StatelessWidget {
+  /// Shows [message]; for [failure] that the person can lift, [showSettings] is offered.
+  const ScheduleNote({
+    required this.message,
+    required this.failure,
+    this.showSettings,
+    super.key,
+  });
+
+  /// The words.
+  final String message;
+
+  /// What the phone refused, or null where the message is about something else.
+  final ScheduleFailure? failure;
+
+  /// Opens the app's page in the phone's settings.
+  final Future<void> Function()? showSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final block = StubeMessageBlock.info(message: message);
+    final open = showSettings;
+    if (failure != ScheduleFailure.refreshDenied || open == null) return block;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        block,
+        TextButton(
+          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+          // Where they do not open, the words above still say what is off.
+          onPressed: () => unawaited(open().catchError((Object _) {})),
+          child: Text(PhotosTexts.of(context).backupWords.page.settingsButton),
+        ),
+      ],
+    );
+  }
 }
 
 /// The switch "Keep backing up automatically" (mobile-apps 16.4, amendment A34), on the Backup
@@ -32,6 +60,7 @@ class AutomaticBackupSwitchTile extends StatefulWidget {
   const AutomaticBackupSwitchTile({
     required this.control,
     this.phone = 'phone',
+    this.showSettings,
     super.key,
   });
 
@@ -40,6 +69,9 @@ class AutomaticBackupSwitchTile extends StatefulWidget {
 
   /// How the words name the phone.
   final String phone;
+
+  /// Opens the app's page in the phone's settings.
+  final Future<void> Function()? showSettings;
 
   @override
   State<AutomaticBackupSwitchTile> createState() =>
@@ -149,9 +181,11 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
                     key: const ValueKey('photos-backup-automatic-note'),
                     message: note,
                   )
-                : StubeMessageBlock.info(
+                : ScheduleNote(
                     key: const ValueKey('photos-backup-automatic-note'),
                     message: note,
+                    failure: failure,
+                    showSettings: widget.showSettings,
                   ),
           ),
       ],
