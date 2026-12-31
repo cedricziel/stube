@@ -719,3 +719,4 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 70. Photos app: albums under an arch (scope `app-photos`)
 
 - [x] 70.1 On a phone, an open album shows its cover as a centred arch below the bar, with the name and dates under it, and says that only the owner sees an album shared with nobody. Failing tests in `clients/apps/photos/test/album_cover_header_test.dart` and `album_page_german_test.dart`.
+- [x] 70.2 The New album page on a phone previews the arch with the name as it is typed. Failing test `the_new_album_page_shows_an_arch_named_as_one_types` in `clients/apps/photos/test/albums_header_test.dart`.
