@@ -45,7 +45,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 10. Match trusted Records deliveries
 
-- [ ] 10.1 Fail `foreign_receipt_never_claimed` before binding private matches to the registered consumer and the host's actual household delivery. Reject mismatched events, stale generations, snapshots and automation parents. A rejected or rolled-back delivery preserves legitimate receipts. Consume only in the same transaction as successful subscriber work.
+- [x] 10.1 Fail `foreign_receipt_never_claimed` and `wrong_collection_keeps_receipt` before binding private matches to the registered consumer and the host's actual household delivery. Reject mismatched events, stale generations, snapshots and automation parents. A rejected or rolled-back delivery preserves legitimate receipts. Consume only in the same transaction as successful subscriber work.
 
 ## 10b. Protect the registered consumer
 
