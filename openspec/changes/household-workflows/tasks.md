@@ -29,7 +29,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 6. Store personal rules
 
-- [ ] 6.1 Fail `only_owner_can_manage_rule` and `workflow_export_and_purge_isolated` before registering Workflows, tenant storage, resolver, settings, export and purge. Update module guidance. Keep the launcher hidden until usable.
+- [x] 6.1 Fail `only_owner_can_manage_rule` and `workflow_export_and_purge_isolated` before registering Workflows, tenant storage, resolver, settings, export and purge. Update module guidance. Keep the launcher hidden until usable.
 
 ## 7. Deliver an authorized action
 

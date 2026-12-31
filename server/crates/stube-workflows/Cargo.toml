@@ -1,0 +1,20 @@
+[package]
+name = "stube-workflows"
+description = "Owner-only personal workflow rules for household actions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "module"
+
+[dependencies]
+serde_json.workspace = true
+stube-sdk.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true
