@@ -3,12 +3,14 @@
 //! Every language fills the same [`Texts`], so a missing translation does not compile. The
 //! language is the choice of the signed-in account, or else comes from `Accept-Language`.
 
+mod account;
 mod de;
 mod de_formal;
 mod en;
 
 use axum::http::{HeaderMap, header};
 
+pub(super) use account::{Linking, Security, Setup};
 pub(super) use en::EN;
 
 use crate::accounts::Language;
@@ -26,6 +28,9 @@ pub(super) struct Texts {
     pub(super) passkey: Passkey,
     pub(super) proceed: Proceed,
     pub(super) device: Device,
+    pub(super) security: Security,
+    pub(super) setup: Setup,
+    pub(super) linking: Linking,
 }
 
 /// The title and the explanation of a page that says one thing.
@@ -261,7 +266,25 @@ mod tests {
     /// The words of `texts`, without names of fields and marks.
     fn words(texts: &Texts) -> Vec<String> {
         let intro = (texts.invite.intro)("Zuhause", stube_sdk::Role::Member);
-        format!("{texts:?} {intro}")
+        let security = &texts.security;
+        let called = [
+            (security.new_account)(true),
+            (security.new_account)(false),
+            (security.recovering)(true),
+            (security.recovering)(false),
+            (texts.setup.what_it_does)(true),
+            (texts.setup.what_it_does)(false),
+        ];
+        let lines = [
+            (security.passkey_used)("1", Some("2")),
+            (security.passkey_used)("1", None),
+            (security.remove)("Key"),
+            (security.linked_on)("1"),
+            (security.unlink)("Kanidm"),
+            (security.link)("Kanidm"),
+        ];
+        let not_linked = (texts.linking.not_linked)("alice", "Kanidm");
+        format!("{texts:?} {intro} {called:?} {lines:?} {not_linked}")
             .split(|c: char| !c.is_alphabetic() && c != '_')
             .map(str::to_owned)
             .collect()

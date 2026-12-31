@@ -2,6 +2,7 @@
 
 use stube_sdk::Role;
 
+use super::account::{DE_LINKING, DE_SECURITY, DE_SETUP};
 use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) fn role(role: Role) -> &'static str {
@@ -203,4 +204,7 @@ pub(super) const DE: Texts = Texts {
             "Ein Gerät meldet sich in einem Haushalt an. Lass dich von jemandem aus deinem einladen.",
         ),
     },
+    security: DE_SECURITY,
+    setup: DE_SETUP,
+    linking: DE_LINKING,
 };

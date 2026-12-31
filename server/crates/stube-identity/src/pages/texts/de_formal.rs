@@ -1,5 +1,6 @@
 //! German with "Sie": only the texts that differ from the ones with "du".
 
+use super::account::{DE_FORMAL_LINKING, DE_FORMAL_SECURITY, DE_FORMAL_SETUP};
 use super::de::{DE, role};
 use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
@@ -124,5 +125,8 @@ pub(super) const DE_FORMAL: Texts = Texts {
         ),
         ..DE.device
     },
+    security: DE_FORMAL_SECURITY,
+    setup: DE_FORMAL_SETUP,
+    linking: DE_FORMAL_LINKING,
     ..DE
 };

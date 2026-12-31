@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Link {{ provider }}{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ (t.security.link)(provider) }}{% endblock %}
 {% block content %}
-<h1>Link {{ provider }}?</h1>
-<p class="intro"><strong>{{ label }}</strong>{% if let Some(email) = email %} ({{ email }}){% endif %} at {{ provider }} will be able to sign in to Stube as <strong>{{ display_name }}</strong> ({{ username }}).</p>
+<h1>{{ (t.security.link)(provider) }}?</h1>
+<p class="intro"><strong>{{ label }}</strong>{% if let Some(email) = email %} ({{ email }}){% endif %} {{ t.linking.at }} {{ provider }} {{ t.linking.may_sign_in_as }} <strong>{{ display_name }}</strong> ({{ username }}){{ t.linking.sentence_end }}</p>
 <form method="post" action="/account/link/{{ slug }}">
 <input type="hidden" data-form="link-identity" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="identity" value="{{ identity }}">
-<button type="submit" class="primary">Link {{ provider }}</button>
+<button type="submit" class="primary">{{ (t.security.link)(provider) }}</button>
 </form>
-<a class="button" href="/account/security">Cancel</a>
+<a class="button" href="/account/security">{{ t.proceed.cancel }}</a>
 {% endblock %}
