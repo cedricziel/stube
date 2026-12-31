@@ -277,8 +277,9 @@ abstract class TasksTexts {
   /// The button that deletes them.
   String get clearCompleted;
 
-  /// What a list is called: the [private] one has its name from the server.
-  String listName(String name, {required bool private});
+  /// What a list is called: the [private] one and the [first] lists, `shopping`
+  /// and `chores`, have their names from the server.
+  String listName(String name, {required bool private, String? first});
 
   /// A day given as `2026-12-31`.
   String day(String date);
@@ -506,7 +507,7 @@ class EnglishTasksTexts extends TasksTexts {
   @override
   String get clearCompleted => 'Clear completed';
   @override
-  String listName(String name, {required bool private}) => name;
+  String listName(String name, {required bool private, String? first}) => name;
   @override
   String day(String date) => date;
 }

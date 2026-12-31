@@ -13,3 +13,5 @@ Chromium with a fresh disposable server and synthetic household at each size pas
 ## 2. A list at a glance
 
 - [x] 2.1 Start with "says in words and colour which tasks are due", "shows untouched first lists in German and leaves renamed ones" and "keeps the list's actions in one menu and the bottom quiet". Update the household guide and its pictures.
+- [x] 2.2 Show the same German names on the Hub phone app's Tasks screen; prove with the app test `a_first_list_has_its_german_name_and_is_not_renamed_by_it`.
+- [ ] 2.3 Show these names in search results and on the Watch too, which still use the stored ones; prove with a search test that finds the list under its German name.
