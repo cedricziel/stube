@@ -3929,6 +3929,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
       running: _backupRunning(session),
+      countUnrecorded: (ledger, deviceId, {required record}) async {
+        if (!_isActiveSession(session)) return null;
+        return _backupFor(
+          session,
+          services.directories,
+        ).unrecorded(ledger, deviceId, record: record);
+      },
     );
   }
 

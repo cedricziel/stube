@@ -108,11 +108,15 @@ final class WorldLibrary implements LibraryAlbumSource, ChangeStampSource {
   Stream<LibraryListing> listing() => assets().map(LibraryListing.of);
 
   @override
-  Future<String?> changeStamp(Set<String> albums) async => [
-    for (final item in items)
-      '${item.localId}@${item.modifiedAt.millisecondsSinceEpoch}',
-    for (final id in albums) '$id:${members[id]?.length}',
-  ].join('|');
+  Future<String?> changeStamp(Set<String> albums) async =>
+      level != LibraryAccess.full && level != LibraryAccess.limited
+      ? null
+      : [
+          level.name,
+          for (final item in items)
+            '${item.localId}@${item.modifiedAt.millisecondsSinceEpoch}',
+          for (final id in albums) '$id:${members[id]?.length}',
+        ].join('|');
 
   @override
   Future<LibraryAsset?> named(String localId) async =>

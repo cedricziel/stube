@@ -722,3 +722,7 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 70. Photos app: albums under an arch (scope `app-photos`)
 
 - [x] 70.1 On a phone, an open album shows its cover as a centred arch below the bar, with the name and dates under it, and says that only the owner sees an album shared with nobody. Failing tests in `clients/apps/photos/test/album_cover_header_test.dart` and `album_page_german_test.dart`.
+
+## 71. Photos app: never "Backed up" with something left (scope `app-photos`)
+
+- [x] 71.1 The pill and the Settings row look through the phone before they say "Backed up", and count what no run has seen as waiting; the library is read again only once it or the record changed. Failing test `keeps the pill from saying backed up, also offline` in `clients/apps/photos/test/backup_pill_test.dart`.
