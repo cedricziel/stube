@@ -171,6 +171,15 @@ describe("Photos viewer info panel browser behavior", () => {
     expect(document.activeElement).toBe(listbox);
   });
 
+  it("show_in_files_stands_apart_from_the_facts", async () => {
+    await page.viewport(1280, 800);
+    const { toggle } = await openInfo();
+    await userEvent.click(toggle);
+    const files = await screen.findByRole("button", { name: "Show in Files" });
+    const facts = present(files.closest("aside")?.querySelector("dl"));
+    expect(files.getBoundingClientRect().top - facts.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(12);
+  });
+
   it("show_in_files_from_info_panel", async () => {
     await page.viewport(1280, 800);
     const before = location.href;

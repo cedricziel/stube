@@ -124,6 +124,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1f2c Start with `says_every_upload_note_in_german`. Adding photos by upload.
 - [x] 7.1f3 Start with `says_how_far_the_mounted_folders_are_read`. Mounted folders.
 - [x] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
+- [x] 7.1h Start with `the_albums_title_line_is_one_row_at_390px`. Narrow windows with the longer German words: tidy header rows, the viewer's album actions behind More, the import dialog's buttons.
 - [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
 - [x] 7.2 Start with "plays an album in German". Translate Music.
 - [x] 7.3 Start with `opens_in_english_after_ten_seconds_and_stays_english`. A translated window on the web whose German fails or takes more than ten seconds opens in English.

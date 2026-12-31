@@ -15,6 +15,17 @@ describe("the texts of the shared components", () => {
     ).toBeTruthy();
   });
 
+  it("writes_the_uploads_percentage_as_the_language_does", async () => {
+    render(TextsHarness, {
+      texts: await loadUiTexts("de"),
+      sending: true,
+    });
+
+    expect(
+      screen.getByText("44 %", { normalizer: (text) => text.trim() }),
+    ).toBeTruthy();
+  });
+
   it("stays_english_in_a_window_that_provides_nothing", () => {
     render(TextsHarness);
 

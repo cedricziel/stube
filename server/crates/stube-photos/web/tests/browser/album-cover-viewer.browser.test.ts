@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
@@ -27,6 +28,8 @@ const json = (body: unknown) =>
     headers: { "content-type": "application/json", etag: '"x"' },
   });
 
+const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 const mounted: (() => void)[] = [];
 afterEach(async () => {
   for (const cleanup of mounted.splice(0)) cleanup();
@@ -49,6 +52,8 @@ async function openAlbum(width: number) {
     module: { id: "photos", version: "0.1.0" },
     route: `/albums/${encodeURIComponent(ALBUM)}`,
   });
+  // A preview that loads, so that only a test decides when it fails.
+  ctx.api.mediaUrl = () => PIXEL;
   const state = { cover: id(1) as string | null, title: "Summer", revision: 1 };
   const patches: Patch[] = [];
   ctx.api.fetch = (target, init) => {
@@ -111,7 +116,8 @@ const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"]
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const button = (name: string) => {
   const found = [...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
+    // The narrow and the wide form of an action are both there; only one of them is shown.
+    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name && b.checkVisibility(),
   );
   if (!found) throw new Error(`no ${name} button`);
   return found;
@@ -153,7 +159,79 @@ async function openViewerOnSecond(width: number) {
 }
 
 const NAME = "Set as album cover";
+/** What keeps the focus after a choice: the button itself, or "More" where it is behind that. */
+const coverOpener = (width: number) => button(width < 496 ? "More" : NAME);
+
+/** Chooses the cover with the keyboard. */
+async function chooseCover(width: number) {
+  await waitFor(() => {
+    expect(coverOpener(width).getBoundingClientRect().height).toBeGreaterThan(0);
+  });
+  coverOpener(width).focus();
+  await userEvent.keyboard("{Enter}");
+  if (width >= 496) return;
+  await waitFor(() => {
+    expect(document.activeElement).toBe(button(NAME));
+  });
+  await userEvent.keyboard("{Enter}");
+}
 const CONFLICT = "The album was changed elsewhere. Choose the cover again.";
+
+describe("The album actions of the viewer on a phone", () => {
+  it.each([320, 390])("sit_behind_more_at_%i_and_the_buttons_keep_to_two_rows", async (width) => {
+    const server = await openViewerOnSecond(width);
+
+    await waitFor(() => {
+      expect(button("More").getBoundingClientRect().height).toBeGreaterThan(0);
+    });
+    const inTheRow = [...(viewer()?.querySelectorAll(".tools button:not([role='menuitem'])") ?? [])]
+      .filter((each) => each.checkVisibility())
+      .map((each) => each.textContent.trim());
+    expect(inTheRow).not.toContain(NAME);
+    expect(inTheRow).not.toContain("Remove from album");
+    const rows = new Set(
+      [...(viewer()?.querySelectorAll(".viewer-actions button:not([role='menuitem'])") ?? [])]
+        .map((each) => each.getBoundingClientRect())
+        .filter((box) => box.height > 0)
+        .map((box) => Math.round(box.top)),
+    );
+    expect(rows.size).toBeLessThanOrEqual(2);
+
+    await userEvent.click(button("More"));
+    await userEvent.click(page.getByRole("menuitem", { name: NAME }));
+    await waitFor(() => {
+      expect(server.state.cover).toBe(id(2));
+    });
+    expect(document.activeElement).toBe(button("More"));
+  });
+});
+
+describe("The menu of the viewer on a phone", () => {
+  it("keeps_the_focus_when_the_picture_behind_it_fails_so_enter_still_chooses", async () => {
+    const server = await openViewerOnSecond(320);
+    const preview = viewer()?.querySelector<HTMLImageElement>("img.preview");
+    if (!preview) throw new Error("no preview");
+    await waitFor(() => {
+      expect(button("More").getBoundingClientRect().height).toBeGreaterThan(0);
+    });
+    button("More").focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button(NAME));
+    });
+
+    // The viewer loses its zoom with the picture, and looks for a focus that was left without a control.
+    preview.dispatchEvent(new Event("error"));
+    await tick();
+    await tick();
+
+    expect(document.activeElement).toBe(button(NAME));
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(server.state.cover).toBe(id(2));
+    });
+  });
+});
 
 describe.each([
   ["phone 320", 320],
@@ -163,26 +241,27 @@ describe.each([
   it("the_action_is_visible_inside_the_screen_beside_remove_and_operable_from_the_keyboard", async () => {
     const server = await openViewerOnSecond(width);
 
-    const cover = button(NAME);
-    const remove = button("Remove from album");
-    const box = cover.getBoundingClientRect();
-    const other = remove.getBoundingClientRect();
-    expect(cover.textContent.trim()).toBe(NAME);
-    expect(box.width).toBeGreaterThan(0);
-    expect(box.left).toBeGreaterThanOrEqual(0);
-    expect(box.right).toBeLessThanOrEqual(window.innerWidth);
-    expect(box.top).toBeGreaterThanOrEqual(0);
-    expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
-    // Neither button covers the other, and nothing in the page or the dialog scrolls sideways.
-    const apart =
-      box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top;
-    expect(apart).toBe(true);
+    // On a phone both actions are in the menu; its layout there has a test of its own above.
+    if (width >= 496) {
+      const box = button(NAME).getBoundingClientRect();
+      const other = button("Remove from album").getBoundingClientRect();
+      expect(button(NAME).textContent.trim()).toBe(NAME);
+      expect(box.width).toBeGreaterThan(0);
+      expect(box.left).toBeGreaterThanOrEqual(0);
+      expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+      expect(box.top).toBeGreaterThanOrEqual(0);
+      expect(box.bottom).toBeLessThanOrEqual(window.innerHeight);
+      // Neither button covers the other.
+      const apart =
+        box.right <= other.left || other.right <= box.left || box.bottom <= other.top || other.bottom <= box.top;
+      expect(apart).toBe(true);
+    }
+    // Nothing in the page or the dialog scrolls sideways.
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
     expect(viewer()?.scrollWidth).toBeLessThanOrEqual(viewer()?.clientWidth ?? 0);
 
     const heard = listen(statusRegion());
-    cover.focus();
-    await userEvent.keyboard("{Enter}");
+    await chooseCover(width);
     await waitFor(() => {
       expect(heard.said).toEqual(["Album cover set."]);
     });
@@ -190,19 +269,17 @@ describe.each([
 
     expect(server.patches).toEqual([{ ifMatch: '"1"', body: JSON.stringify({ cover: id(2) }) }]);
     expect(server.state.cover).toBe(id(2));
-    expect(document.activeElement).toBe(cover);
-    expect(cover.getAttribute("aria-busy")).toBeNull();
+    expect(document.activeElement).toBe(coverOpener(width));
+    expect(coverOpener(width).getAttribute("aria-busy")).toBeNull();
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   });
 
   it("a_stale_choice_is_a_conflict_said_once_nothing_is_resent_and_the_action_stays", async () => {
     const server = await openViewerOnSecond(width);
     server.elsewhere({ cover: id(3) });
-    const cover = button(NAME);
     const heard = listen(statusRegion());
-    cover.focus();
 
-    await userEvent.keyboard("{Enter}");
+    await chooseCover(width);
     await waitFor(() => {
       expect(heard.said).toEqual([CONFLICT]);
     });
@@ -213,11 +290,11 @@ describe.each([
     expect(server.patches).toHaveLength(1);
     expect(server.state.cover).toBe(id(3));
     expect(heard.said).toEqual([CONFLICT]);
-    expect(document.activeElement).toBe(cover);
-    expect(cover.getAttribute("aria-busy")).toBeNull();
-    expect(cover.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
+    expect(document.activeElement).toBe(coverOpener(width));
+    expect(coverOpener(width).getAttribute("aria-busy")).toBeNull();
+    expect(coverOpener(width).getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth);
 
-    await userEvent.keyboard("{Enter}");
+    await chooseCover(width);
     await waitFor(() => {
       expect(server.state.cover).toBe(id(2));
     });

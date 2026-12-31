@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
+  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, MenuButton, Spinner, type MenuItem } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -323,7 +323,8 @@
         !active ||
         active === document.body ||
         !dialog?.contains(active) ||
-        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0);
+        // A menu's items are reached by the arrow keys, so they are out of the Tab order by design.
+        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0 && !active.closest("[role='menu']"));
       if (stranded) dialog?.focus();
     });
   });
@@ -653,6 +654,16 @@
     onsetcover(asset.id);
   }
 
+  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer so the tools keep to two rows. */
+  const albumItems = $derived.by((): MenuItem[] => {
+    const list: MenuItem[] = [];
+    if (canSetCover && onsetcover && asset)
+      list.push({ id: "cover", label: texts.viewer.setCover, disabled: coverPending, onselect: coverNow });
+    if (canRemove && onremove && asset)
+      list.push({ id: "remove", label: texts.viewer.removeFromAlbum, danger: true, disabled: removeBusy, onselect: removeNow });
+    return list;
+  });
+
   function cancelDownloads(): void {
     for (const controller of downloads.values()) controller.abort();
     downloads.clear();
@@ -949,14 +960,12 @@
         {#if shareable === asset?.id}
           <IconButton label={texts.viewer.shareLink} icon="link" onclick={openLink} />
         {/if}
-        {#if canSetCover && onsetcover && asset}
-          <Button variant="quiet" loading={coverPending} onclick={coverNow}>{texts.viewer.setCover}</Button
-          >
+        {#if albumItems.length > 0}
+          <span class="behind-more"><MenuButton label={texts.selection.more} icon="more" items={albumItems} /></span>
         {/if}
-        {#if canRemove && onremove && asset}
-          <Button variant="quiet" loading={removeBusy} onclick={removeNow}>{texts.viewer.removeFromAlbum}</Button
-          >
-        {/if}
+        {#each albumItems as item (item.id)}
+          <Button class="beside" variant="quiet" loading={item.disabled === true} onclick={item.onselect}>{item.label}</Button>
+        {/each}
         {#if canDownload && asset}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
           <IconButton
@@ -1030,6 +1039,9 @@
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
+  dl ~ :global(button) {
+    margin-block-start: var(--space-3);
+  }
   .problem {
     margin: 0;
     color: var(--ink-muted);
@@ -1099,7 +1111,19 @@
     padding: 0;
     background: none;
   }
+  .behind-more {
+    display: none;
+  }
+  @container (max-width: 31rem) {
+    .behind-more {
+      display: contents;
+    }
+    .tools :global(.beside) {
+      display: none;
+    }
+  }
   .viewer-actions {
+    container-type: inline-size;
     flex: 1 1 auto;
     min-width: 0;
     display: flex;

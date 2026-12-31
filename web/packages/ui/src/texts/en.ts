@@ -130,6 +130,7 @@ export const en = {
       `${String(done)} of ${String(all)} uploaded`,
     preparing: "Preparing upload",
     preparingRow: (percent: number) => `Preparing… ${String(percent)}%`,
+    percent: (percent: number) => `${String(percent)}%`,
     clear: "Clear list",
     pause: "Pause uploads",
     resume: "Resume uploads",

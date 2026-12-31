@@ -240,7 +240,7 @@
         <Button variant="primary" onclick={() => (open = false)}>{words.close}</Button>
       {/if}
     {:else if view.phase === "choose"}
-      <Button variant="quiet" onclick={() => (open = false)}>{words.close}</Button>
+      <Button variant="quiet" class="slight" onclick={() => (open = false)}>{words.close}</Button>
       <Button onclick={() => zips?.click()}>{words.chooseZips}</Button>
       <Button variant={view.again ? "secondary" : "primary"} onclick={() => folder?.click()}>{words.chooseFolder}</Button>
       {#if view.again}
@@ -298,6 +298,10 @@
   details ul {
     max-block-size: calc(var(--space-16) * 3);
     overflow-y: auto;
+  }
+  /* Close has no border: with less padding the three German buttons keep to one row. */
+  :global(button.button.slight) {
+    padding-inline: var(--space-2);
   }
   [role="alert"] {
     color: var(--danger);

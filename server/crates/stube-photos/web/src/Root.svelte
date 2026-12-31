@@ -29,7 +29,7 @@
   import { uploadTexts } from "./texts/upload-en.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
+  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, readProblem, type AlbumSummary } from "./albums.ts";
   import NewAlbum from "./NewAlbum.svelte";
   import AlbumMenu from "./AlbumMenu.svelte";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
@@ -39,7 +39,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
-  import { photosTexts } from "./texts/index.ts";
+  import { photosTexts, translated } from "./texts/index.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
     coverage,
@@ -667,8 +667,8 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
-  /** Below 390 px the word Upload does not fit beside the tabs; its icon stands for it. */
-  const slim = $derived(pageWidth > 0 && pageWidth < 390);
+  /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
+  const slim = $derived(pageWidth > 0 && pageWidth < (translated() ? 440 : 390));
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
@@ -986,13 +986,7 @@
         })
         .catch((error: unknown) => {
           if (ctx.signal.aborted || job.generation !== generation) return;
-          const failure =
-            error instanceof ProblemError
-              ? error
-              : new ProblemError(
-                  { title: texts.timeline.monthFailed, status: 500 },
-                  new Response(null, { status: 500 }),
-                );
+          const failure = readProblem(error, texts.timeline.monthFailed);
           const keep = keepsItems(error);
           contents = {
             ...contents,
@@ -1104,13 +1098,8 @@
       listFailed = true;
       // As for a month: what may pass takes nothing off the screen, nor a dialog open over it.
       if (buckets.length > 0 && keepsItems(error)) return true;
-      problem =
-        error instanceof ProblemError
-          ? error
-          : new ProblemError(
-              { title: texts.timeline.loadFailed, status: 500 },
-              new Response(null, { status: 500 }),
-            );
+      // Also one the server does not explain offers another try.
+      problem = readProblem(error, texts.timeline.loadFailed);
       return true;
     } finally {
       if (started === generation) loading = false;
@@ -1805,7 +1794,7 @@
     />
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar" class:narrow={compact} class:slim>
+  <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
     {#if compact && albumsAllowed && !onAlbums}
@@ -2164,6 +2153,10 @@
     min-block-size: 0;
     padding: var(--space-1) var(--space-3);
   }
+  /* The smallest phones give up some margin, so that a row fits with wider fonts too. */
+  .topbar.narrow.tight {
+    padding-inline: var(--space-2);
+  }
   /* Select and Upload move to a further line together. */
   .buttons {
     display: flex;
@@ -2186,6 +2179,10 @@
   }
   .spacer {
     flex: 1;
+  }
+  /* The buttons push themselves to the end; an empty box would cost its gap. */
+  .topbar.narrow .spacer {
+    display: none;
   }
   .pills :global(label) {
     box-sizing: border-box;
@@ -2212,6 +2209,9 @@
   /* So that all five stay on one line at 360 px, and the photos start higher. */
   .slim .filters :global(label) {
     padding-inline: var(--space-1);
+  }
+  .slim .filters :global(.group) {
+    gap: calc(var(--space-1) / 2);
   }
   h1 {
     margin: 0;

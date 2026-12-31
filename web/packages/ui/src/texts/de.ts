@@ -141,6 +141,7 @@ export const de: UiTexts = {
     done: (done, all) => `${String(done)} von ${String(all)} hochgeladen`,
     preparing: "Upload wird vorbereitet",
     preparingRow: (percent) => `Wird vorbereitet … ${String(percent)} %`,
+    percent: (percent) => `${String(percent)} %`,
     clear: "Liste leeren",
     pause: "Uploads anhalten",
     resume: "Uploads fortsetzen",

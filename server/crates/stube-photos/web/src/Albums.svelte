@@ -21,7 +21,7 @@
   } from "./albums.ts";
   import { ownCaption } from "./album-text.ts";
   import { albumsTexts } from "./texts/albums-en.ts";
-  import { photosTexts } from "./texts/index.ts";
+  import { photosTexts, translated } from "./texts/index.ts";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import NewCount from "./NewCount.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
@@ -76,6 +76,7 @@
   const windowTexts = photosTexts();
   const texts = albumsTexts();
   let section: HTMLElement | undefined = $state();
+  let switcher: HTMLElement | undefined = $state();
   let creating = $state(false);
   let detailPart = $state.raw<typeof import("./AlbumDetail.svelte")>();
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
@@ -259,6 +260,17 @@
     )?.focus();
   }
 
+  // The switch scrolls on a narrow window: the chosen list stays in view, also when a count widens it.
+  // The row is scrolled by hand, since scrollIntoView would also move where the next Tab starts.
+  $effect(() => {
+    // Reading the counts runs this again when a badge widens the row. The left-behind list has no switch.
+    if (newMineCount + newSharedCount < 0 || listing === "left") return;
+    const chosenList = switcher?.querySelector('[aria-pressed="true"]');
+    if (!switcher || !chosenList) return;
+    const box = chosenList.getBoundingClientRect();
+    const row = switcher.getBoundingClientRect();
+    switcher.scrollLeft += Math.max(0, box.right - row.right) + Math.min(0, box.left - row.left);
+  });
   $effect(() => {
     if (route.kind !== "list") {
       returnTo = route.kind === "detail" ? route.id : "";
@@ -686,7 +698,7 @@
       {/snippet}
     </Lazy>
   {:else}
-  <div class="head" class:tabbed={tabs}>
+  <div class="head" class:tabbed={tabs} class:long={translated()}>
     {@render tabs?.()}
     <h1 class="heading" class:unseen={tabs} tabindex="-1" data-albums-heading bind:this={heading}>{texts.title}</h1>
     <div class="actions">
@@ -700,7 +712,7 @@
       {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
     </div>
   </div>
-  <div class="switch" role="group" aria-label={texts.switch}>
+  <div class="switch" role="group" aria-label={texts.switch} bind:this={switcher}>
     <Button
       variant={listing === "mine" ? "secondary" : "quiet"}
       aria-pressed={listing === "mine"}
@@ -867,17 +879,36 @@
       white-space: nowrap;
     }
   }
+  /* A translation's words are longer: they give way on any phone. */
+  @container head (max-width: 31rem) {
+    .long.tabbed .plus {
+      display: grid;
+    }
+    .long.tabbed .word {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
   /* Flush with the album titles. */
   .phones :global(.line) {
     padding-inline: 0;
   }
-  /* A label and its number stay on one line; on a phone the buttons give up padding to fit. */
+  /* One row, which scrolls sideways where a phone cannot hold it; the padding leaves room for the
+     focus ring. On a phone the buttons give up padding to fit. */
   .switch {
     display: flex;
-    flex-wrap: wrap;
+    flex: none;
     gap: var(--space-2);
+    overflow-x: auto;
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
   }
   .switch :global(button) {
+    flex: none;
     white-space: nowrap;
   }
   @media (max-width: 480px) {
