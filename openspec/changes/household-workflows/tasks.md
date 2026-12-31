@@ -57,7 +57,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 11b. Verify committed crossings through the household lane
 
-- [ ] 11b.1 Fail `committed_stock_crossings_reach_jobs` before completing the handoff. Bind a real Records row at stock 3 and minimum 3 and commit stock 2, 1, 3, 2 through the authorized writer. Deliver the actual outbox through the registered subscriber. Force enqueue failure and verify the receipt survives with no run or job. Retry successfully and require exactly two runs and two Jobs for revisions 2 and 5, with no remaining receipts. Keep this proof separate from seeded replay.
+- [x] 11b.1 Fail `committed_stock_crossings_reach_jobs` before completing the handoff. Bind a real Records row at stock 3 and minimum 3 and commit stock 2, 1, 3, 2 through the authorized writer. Deliver the actual outbox through the registered subscriber. Force enqueue failure and verify the receipt survives with no run or job. Retry successfully and require exactly two runs and two Jobs for revisions 2 and 5, with no remaining receipts. Keep this proof separate from seeded replay.
 
 ## 12. Execute an authorized shopping action
 
