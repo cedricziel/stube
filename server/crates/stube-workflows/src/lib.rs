@@ -4,7 +4,7 @@ use stube_sdk::{
     Actor, BoxFuture, Capability, Contributions, ExportFormat, ExportSink, ExportTarget, Exporter,
     GlobalId, Manifest, Migration, Module, ModuleCtx, ModuleError, ObjectResolver, ObjectSummary,
     Problem, TxScope,
-    authz::{AuthzTypeDef, ObjectRef, SubjectType as S},
+    authz::{AuthzTypeDef, MAX_BATCH, ObjectRef, SubjectType as S},
     db::sqlx,
     settings::SettingsSchema,
     time::OffsetDateTime,
@@ -153,42 +153,53 @@ impl Exporter for Workflows {
                         .write_all(NOTE.as_bytes())?;
                 }
                 ExportTarget::Account(account) => {
-                    let mut tx = ctx.begin(scope).await?;
-                    let rows: Vec<(Uuid, String, String, bool, i64)> = sqlx::query_as(
-                        "SELECT id, label, list_id, enabled, revision FROM rules \
-                         WHERE owner_account_id = $1 ORDER BY id",
-                    )
-                    .bind(account.uuid())
-                    .fetch_all(tx.conn())
-                    .await
-                    .map_err(|error| Problem::internal(&error))?;
-                    let objects: Vec<ObjectRef> = rows
-                        .iter()
-                        .map(|(id, ..)| ObjectRef::new("workflows/rule", *id))
-                        .collect();
-                    let owned = if objects.is_empty() {
-                        Vec::new()
-                    } else {
-                        ctx.authz()?
+                    let limit =
+                        i64::try_from(MAX_BATCH).map_err(|error| Problem::internal(&error))?;
+                    let mut after: Option<Uuid> = None;
+                    loop {
+                        let mut tx = ctx.begin(scope).await?;
+                        let rows: Vec<(Uuid, String, String, bool, i64)> = sqlx::query_as(
+                            "SELECT id, label, list_id, enabled, revision FROM rules \
+                             WHERE owner_account_id = $1 \
+                             AND ($2::uuid IS NULL OR id > $2) \
+                             ORDER BY id LIMIT $3",
+                        )
+                        .bind(account.uuid())
+                        .bind(after)
+                        .bind(limit)
+                        .fetch_all(tx.conn())
+                        .await
+                        .map_err(|error| Problem::internal(&error))?;
+                        let Some(last_id) = rows.last().map(|(id, ..)| *id) else {
+                            tx.commit().await?;
+                            break;
+                        };
+                        let objects: Vec<ObjectRef> = rows
+                            .iter()
+                            .map(|(id, ..)| ObjectRef::new("workflows/rule", *id))
+                            .collect();
+                        let owned = ctx
+                            .authz()?
                             .check_batch_as(&mut tx, account, "manage", &objects)
-                            .await?
-                    };
-                    tx.commit().await?;
-                    for ((id, label, list_id, enabled, revision), _) in
-                        rows.into_iter().zip(owned).filter(|(_, owned)| *owned)
-                    {
-                        let rule = serde_json::json!({
-                            "id": id.to_string(),
-                            "label": label,
-                            "list_id": list_id,
-                            "enabled": enabled,
-                            "revision": revision,
-                        });
-                        let bytes = serde_json::to_vec_pretty(&rule)
-                            .map_err(|error| Problem::internal(&error))?;
-                        out.file(&format!("workflows/rules/{id}.json"))
-                            .await?
-                            .write_all(&bytes)?;
+                            .await?;
+                        tx.commit().await?;
+                        after = Some(last_id);
+                        for ((id, label, list_id, enabled, revision), _) in
+                            rows.into_iter().zip(owned).filter(|(_, owned)| *owned)
+                        {
+                            let rule = serde_json::json!({
+                                "id": id.to_string(),
+                                "label": label,
+                                "list_id": list_id,
+                                "enabled": enabled,
+                                "revision": revision,
+                            });
+                            let bytes = serde_json::to_vec_pretty(&rule)
+                                .map_err(|error| Problem::internal(&error))?;
+                            out.file(&format!("workflows/rules/{id}.json"))
+                                .await?
+                                .write_all(&bytes)?;
+                        }
                     }
                 }
                 _ => {}

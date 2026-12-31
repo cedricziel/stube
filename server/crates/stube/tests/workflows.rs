@@ -14,7 +14,7 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use parity::Fixture;
 use serde_json::{Value, json};
 use stube_db::ModuleTxSource;
-use stube_sdk::authz::{Access, Authz, ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::authz::{Access, Authz, MAX_BATCH, ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
 use stube_sdk::exports::{ExportSink, ExportTarget, Exporter, FileWriter};
@@ -242,7 +242,7 @@ async fn only_owner_can_manage_rule() {
     .with_household_id(h.f.home)
     .with_membership_role(Role::Member);
     let denied = api
-        .resolve(&no_read, &[owner.global.clone()])
+        .resolve(&no_read, std::slice::from_ref(&owner.global))
         .await
         .unwrap();
     assert_eq!(denied.items.len(), 0);
@@ -322,13 +322,15 @@ async fn workflow_export_pages_past_max_batch() {
         "approved_scopes, enabled, revision) ",
         "SELECT $1, ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid, $2, ",
         "gen_random_uuid(), 1, $3, 'stube:tasks:list:' || gen_random_uuid(), ARRAY[$4], true, 1 ",
-        "FROM generate_series(1, 1000) AS n"
+        "FROM generate_series(1, $5::bigint) AS n"
     );
+    let batch_limit = i64::try_from(MAX_BATCH).unwrap();
     sqlx::query(insert)
         .bind(h.f.home)
         .bind(h.principals[0].account_id().unwrap())
         .bind(filler)
         .bind(SCOPE)
+        .bind(batch_limit)
         .execute(tx.conn())
         .await
         .unwrap();
