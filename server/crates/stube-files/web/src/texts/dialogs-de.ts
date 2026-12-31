@@ -3,6 +3,8 @@ import type { DialogTexts } from "./dialogs-en.ts";
 /** The dialogs for a name and for a folder in German; `dialogs-de-formal.ts` has what differs. */
 export const dialogs: DialogTexts = {
   name: "Name",
+  badName: "Ein Name darf weder / noch \\ enthalten.",
+  taken: "Hier gibt es schon etwas mit diesem Namen.",
   enterName: "Gib einen Namen ein.",
   cancel: "Abbrechen",
   refused: (why) => `Der Server meldet: „${why}“`,

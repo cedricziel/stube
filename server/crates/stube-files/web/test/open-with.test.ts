@@ -1,6 +1,6 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mount } from "./mount.ts";
+import { mount } from "../src/index.ts";
 import { pathId } from "../src/api.ts";
 import {
   HOME,
@@ -37,7 +37,11 @@ function manifestModule(
   name: string,
   mime: string,
   route: string,
-  options: { bundle?: boolean; authorized?: boolean } = {},
+  options: {
+    bundle?: boolean;
+    authorized?: boolean;
+    names?: Record<string, string>;
+  } = {},
 ) {
   return {
     id,
@@ -45,7 +49,7 @@ function manifestModule(
     authorized: options.authorized ?? true,
     bundle: options.bundle === false ? null : {},
     surface: {
-      nav: { name, icon: id },
+      nav: { name, icon: id, ...(options.names && { names: options.names }) },
       routes: [route],
       open_with: [{ mime, route }],
       share_targets: [],
@@ -117,15 +121,17 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function open(route: string, api: Record<string, unknown>) {
+function open(route: string, api: Record<string, unknown>, locale = "en") {
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
     route,
+    session: { locale },
     api: { ...SPACES, ...MODULES, ...api },
   });
+  // German loads its texts first.
   const handle = mount(el, ctx);
-  cleanup.push(() => handle.unmount());
+  cleanup.push(async () => (await handle).unmount());
   return { el, ctx };
 }
 
@@ -137,6 +143,37 @@ const found = <T extends Element>(el: Element, selector: string): Promise<T> =>
   });
 
 describe("Open with", () => {
+  it("names_apps_and_keys_in_the_readers_language", async () => {
+    const { el } = open(
+      `/folder/${DOCS.id}`,
+      {
+        ...folder(DOCS, [TRACK], [node(HOME, "")]),
+        [UI_MANIFEST]: {
+          modules: [
+            manifestModule("music", "Music", "audio/*", "/music/track/{id}", {
+              names: { de: "Musik" },
+            }),
+          ],
+        },
+      },
+      "de-AT",
+    );
+    const row = await found<HTMLElement>(el, "[role=listbox] [data-node]");
+    // jsdom has no popovers, which the menu opens in.
+    HTMLElement.prototype.showPopover = () => undefined;
+    cleanup.push(() =>
+      Reflect.deleteProperty(HTMLElement.prototype, "showPopover"),
+    );
+
+    fireEvent.contextMenu(row);
+    await waitFor(() => {
+      expect(el.textContent).toContain("Mit Musik öffnen");
+    });
+    const remove = el.querySelector("[role=menuitem][aria-keyshortcuts=Delete]");
+    expect(remove?.textContent).toContain("Entf");
+    expect(remove?.textContent).not.toContain("Delete");
+  });
+
   it("opening_audio_delegates_to_music", async () => {
     const { el, ctx } = open(`/folder/${DOCS.id}`, {
       ...folder(DOCS, [TRACK], [node(HOME, "")]),

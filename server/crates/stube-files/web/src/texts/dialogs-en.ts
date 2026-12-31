@@ -2,6 +2,8 @@
 export const dialogs = {
   name: "Name",
   enterName: "Enter a name.",
+  badName: "A name can't contain / or \\.",
+  taken: "Something with this name is already here.",
   cancel: "Cancel",
   /** Why a name was refused, in the server's own words. */
   refused: (why: string) => why,

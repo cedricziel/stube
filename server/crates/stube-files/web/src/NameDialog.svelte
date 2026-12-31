@@ -55,6 +55,10 @@
       error = t.enterName;
       return;
     }
+    if (/[/\\]/.test(trimmed)) {
+      error = t.badName;
+      return;
+    }
     const mine = opening;
     busy = true;
     error = undefined;
@@ -64,10 +68,10 @@
     } catch (failure) {
       // Closed meanwhile: the outcome no longer has a field to show on.
       if (mine !== opening) return;
-      error =
-        failure instanceof ProblemError
-          ? t.refused(failure.detail ?? failure.title)
-          : t.noAnswer;
+      if (!(failure instanceof ProblemError)) error = t.noAnswer;
+      else if (failure.type === "urn:stube:problem:files:name-conflict")
+        error = t.taken;
+      else error = t.refused(failure.detail ?? failure.title);
     } finally {
       if (mine === opening) busy = false;
     }

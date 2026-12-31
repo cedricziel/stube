@@ -67,6 +67,7 @@
   /** A request that may have arrived. It is only sent again as it was. */
   let unconfirmed = $state.raw<ReturnType<typeof prepare>>();
   let form = $state<HTMLFormElement>();
+  let missing = $state<string>();
   const locked = $derived(busy || unconfirmed !== undefined);
   const title = $derived(
     !calendar
@@ -96,6 +97,8 @@
     if (busy) return;
     failed = undefined;
     refused = undefined;
+    missing = !own && !name.trim() ? t.naming.nameMissing : undefined;
+    if (missing) return showInvalid();
     if (unconfirmed && tooOldToRepeat(unconfirmed.started)) {
       unconfirmed = undefined;
       failed =
@@ -127,6 +130,10 @@
     } finally {
       busy = false;
     }
+    await showInvalid();
+  }
+
+  async function showInvalid() {
     await tick();
     form?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
   }
@@ -161,6 +168,7 @@
         bind:value={name}
         maxlength={60}
         autocomplete="off"
+        error={missing}
         pointer="/name"
         problem={refused}
       />{/if}

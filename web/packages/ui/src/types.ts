@@ -56,6 +56,8 @@ export interface MenuItem {
   readonly danger?: boolean;
   /** The key that does the same without the menu, such as `F`; shown beside the label. */
   readonly hint?: string;
+  /** What to show for `hint` where the keyboard prints another word, such as "Entf". */
+  readonly keyLabel?: string;
   readonly onselect: () => void;
 }
 
