@@ -40,6 +40,10 @@ pub struct IdentityConfig {
     /// discovery) must never reach, besides the non-global ranges and the
     /// instance's own interface networks: on a home network, the delegated
     /// IPv6 prefix and the router's public IPv4 address.
+    #[serde(
+        default,
+        deserialize_with = "stube_egress::config::deserialize_ip_nets"
+    )]
     pub egress_deny: Vec<ipnet::IpNet>,
 }
 
@@ -419,6 +423,23 @@ mod tests {
         let deny: IdentityConfig =
             serde_json::from_str(r#"{"egress_deny":["2a02:810d::/48","203.0.113.7/32"]}"#).unwrap();
         assert_eq!(deny.egress_deny.len(), 2);
+        for value in [
+            r#"{"egress_deny":""}"#,
+            r#"{"egress_deny":"[]"}"#,
+            r#"{"egress_deny":[]}"#,
+        ] {
+            let empty: IdentityConfig = serde_json::from_str(value).unwrap();
+            assert!(empty.egress_deny.is_empty(), "{value}");
+        }
+        for value in [
+            r#"{"egress_deny":"not-a-network"}"#,
+            r#"{"egress_deny":["not-a-network"]}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<IdentityConfig>(value).is_err(),
+                "{value}"
+            );
+        }
         let forwarded: IdentityConfig =
             serde_json::from_str(r#"{"forwarded_header":"forwarded"}"#).unwrap();
         assert_eq!(forwarded.forwarded_header, ForwardedHeader::Forwarded);
