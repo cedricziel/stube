@@ -114,6 +114,24 @@ abstract class BackupHeadlineWords {
   /// The run started at [time].
   String startedAt(String time);
 
+  /// The title over the pictures of what goes next.
+  String get upNext;
+
+  /// [n] items of the run are still to go.
+  String toGo(int n);
+
+  /// The title over the pictures of what was saved last.
+  String get justSaved;
+
+  /// What a screen reader hears for the picture of the item being sent.
+  String get pictureSending;
+
+  /// The same for one that waits.
+  String get pictureWaiting;
+
+  /// The same for one that is saved.
+  String get pictureSaved;
+
   /// A held run does not send again what is there.
   String get skippedWhenContinued;
 
@@ -318,6 +336,24 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String startedAt(String time) => 'started $time';
+
+  @override
+  String get upNext => 'Up next';
+
+  @override
+  String toGo(int n) => '$n to go';
+
+  @override
+  String get justSaved => 'Just saved';
+
+  @override
+  String get pictureSending => 'Being backed up';
+
+  @override
+  String get pictureWaiting => 'Waiting for backup';
+
+  @override
+  String get pictureSaved => 'Backed up';
 
   @override
   String get skippedWhenContinued =>

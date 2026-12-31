@@ -1144,7 +1144,7 @@ void main() {
 
       expect(find.text('Backing up'), findsOneWidget);
       expect(find.text('12 of 40 in this backup'), findsOneWidget);
-      expect(find.text('28 left'), findsOneWidget);
+      expect(find.text('28 to go'), findsOneWidget);
       expect(find.text('IMG_0412.MOV · 18.0 MB'), findsOneWidget);
       expect(
         tester
@@ -1174,8 +1174,8 @@ void main() {
       status.value = at(13);
       await tester.pump();
 
-      expect(find.text('27 left'), findsOneWidget);
-      expect(find.text('28 left'), findsNothing);
+      expect(find.text('27 to go'), findsOneWidget);
+      expect(find.text('28 to go'), findsNothing);
       // No bytes known: no byte line, and the ring stays.
       expect(find.textContaining(' of 18'), findsNothing);
     });
@@ -1235,6 +1235,34 @@ void main() {
       expect(find.byType(LinearProgressIndicator), findsNothing);
     });
 
+    testWidgets('up_next_and_just_saved_show_the_phones_pictures', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(
+            doneItems: 286,
+            totalItems: 1327,
+            currentId: 'now',
+            nextIds: ['b', 'c', 'd', 'e'],
+            savedIds: ['x', 'y'],
+          ),
+        ),
+      );
+
+      expect(find.text('Up next'), findsOneWidget);
+      expect(find.text('1041 to go'), findsOneWidget);
+      expect(find.text('Just saved'), findsOneWidget);
+      // The one being sent and three that wait; no pictures are given here, so plain tiles.
+      expect(find.bySemanticsLabel('Being backed up'), findsOneWidget);
+      expect(find.bySemanticsLabel('Waiting for backup'), findsNWidgets(3));
+      expect(find.bySemanticsLabel('Backed up'), findsNWidgets(2));
+      handle.dispose();
+    });
+
     testWidgets('the_start_time_follows_the_phones_clock_setting', (
       tester,
     ) async {
@@ -1271,7 +1299,7 @@ void main() {
 
       expect(find.text('Looking through your photos'), findsOneWidget);
       expect(ring(tester).value, isNull);
-      expect(find.textContaining('left'), findsNothing);
+      expect(find.textContaining('to go'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
     });
 
@@ -1290,7 +1318,7 @@ void main() {
 
       // Rounded down: never 100% while something is left.
       expect(find.text('92%'), findsOneWidget);
-      expect(find.text('1 left'), findsOneWidget);
+      expect(find.text('1 to go'), findsOneWidget);
     });
 
     group('the check mark is only for everything', () {
@@ -1490,7 +1518,7 @@ void main() {
       );
 
       expect(find.text('7 failed'), findsOneWidget);
-      expect(find.text('0 left'), findsNothing);
+      expect(find.text('0 to go'), findsNothing);
     });
 
     testWidgets('success is one quiet line', (tester) async {

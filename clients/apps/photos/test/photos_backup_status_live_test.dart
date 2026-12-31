@@ -1103,7 +1103,7 @@ void main() {
         running = start();
       });
       await until(tester, (s) => s.progress?.doneItems == 2);
-      expect(find.text('1 left'), findsOneWidget);
+      expect(find.text('1 to go'), findsOneWidget);
       expect(find.text('20 B of 30 B'), findsOneWidget);
       await tester.runAsync(() async {
         linker.holdFor['IMG_1.jpg']!.complete();
@@ -1212,7 +1212,7 @@ void main() {
         _p(found: 3, total: 3, done: 1, bytes: 10, bytesTotal: 30),
       );
       await tester.pump();
-      expect(find.text('2 left'), findsOneWidget);
+      expect(find.text('2 to go'), findsOneWidget);
       expect(find.text('10 B of 30 B'), findsOneWidget);
       await leave(tester);
     });
@@ -1281,7 +1281,7 @@ void main() {
 
       controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
       await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);
-      expect(find.text('1 left'), findsOneWidget);
+      expect(find.text('1 to go'), findsOneWidget);
       await leave(tester);
     });
 

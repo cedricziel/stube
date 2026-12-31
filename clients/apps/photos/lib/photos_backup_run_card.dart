@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -122,6 +123,10 @@ String backupRunRest(PhotosBackupProgress progress, BackupListWords words) =>
     ? words.failedCount(progress.failedItems)
     : words.left(progress.leftItems ?? 0);
 
+// Nothing is left and the ring is short of full.
+bool _onlyFailed(PhotosBackupProgress progress) =>
+    progress.leftItems == 0 && progress.failedItems > 0;
+
 /// The run's bytes, as far as they are known.
 String? _runBytes(PhotosBackupProgress progress, BackupListWords words) =>
     switch (progress.totalBytes) {
@@ -132,8 +137,8 @@ String? _runBytes(PhotosBackupProgress progress, BackupListWords words) =>
       null => null,
     };
 
-/// The item being sent with its size and its own bar, below a hairline, then the run's bytes
-/// and how many are left. What is not known is left out.
+/// The item being sent with its size and its own bar, below a hairline, then the run's bytes,
+/// and how many failed once nothing is left. What is not known is left out.
 class BackupRunItem extends StatefulWidget {
   /// The foot of the running card.
   const BackupRunItem({required this.progress, this.pictures, super.key});
@@ -202,27 +207,181 @@ class _BackupRunItemState extends State<BackupRunItem> {
           ),
           SizedBox(height: tokens.space2),
         ],
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: <Widget>[
-            Flexible(
-              child: Text(
-                _runBytes(progress, words) ?? '',
-                style: style.bodySmall,
-              ),
-            ),
-            if (progress.totalItems != null)
+        if (_runBytes(progress, words) != null || _onlyFailed(progress))
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
               Flexible(
-                child: ExcludeSemantics(
-                  child: Text(
-                    backupRunRest(progress, words),
-                    style: style.bodySmall,
+                child: Text(
+                  _runBytes(progress, words) ?? '',
+                  style: style.bodySmall,
+                ),
+              ),
+              if (_onlyFailed(progress))
+                Flexible(
+                  child: ExcludeSemantics(
+                    child: Text(
+                      backupRunRest(progress, words),
+                      style: style.bodySmall,
+                    ),
                   ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// Below the card: pictures of what goes next with how many are still to go, and of what was
+/// saved last.
+class BackupRunStrips extends StatelessWidget {
+  /// The pictures of the run.
+  const BackupRunStrips({required this.progress, this.pictures, super.key});
+
+  /// The run.
+  final PhotosBackupProgress progress;
+
+  /// Where the pictures come from.
+  final BackupItemPictures? pictures;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = PhotosTexts.of(context).backupWords.headline;
+    final left = progress.leftItems;
+    final next = [?progress.currentId, ...progress.nextIds].take(4).toList();
+    final saved = progress.savedIds;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (left != null && left > 0)
+          _strip(context, words.upNext, words.toGo(left), [
+            for (final id in next)
+              (
+                id,
+                id == progress.currentId
+                    ? words.pictureSending
+                    : words.pictureWaiting,
+                id != progress.currentId,
+              ),
+          ]),
+        if (saved.isNotEmpty)
+          _strip(context, words.justSaved, null, [
+            for (final id in saved) (id, words.pictureSaved, false),
+          ]),
+      ],
+    );
+  }
+
+  Widget _strip(
+    BuildContext context,
+    String title,
+    String? count,
+    List<(String, String, bool)> tiles,
+  ) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final style = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        SizedBox(height: tokens.space5),
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: tokens.space3,
+          children: <Widget>[
+            Semantics(
+              header: true,
+              child: Text(title, style: style.titleMedium),
+            ),
+            if (count != null)
+              Text(
+                count,
+                style: style.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
           ],
         ),
+        if (tiles.isNotEmpty) ...<Widget>[
+          SizedBox(height: tokens.space2),
+          Row(
+            spacing: tokens.space2,
+            children: <Widget>[
+              // Four to a row, so both rows have pictures of one size.
+              for (var i = 0; i < 4; i++)
+                Expanded(
+                  key: ValueKey(i < tiles.length ? tiles[i].$1 : i),
+                  child: i < tiles.length
+                      ? _Tile(
+                          pictures: pictures,
+                          id: tiles[i].$1,
+                          label: tiles[i].$2,
+                          faded: tiles[i].$3,
+                        )
+                      : const SizedBox.shrink(),
+                ),
+            ],
+          ),
+        ],
       ],
+    );
+  }
+}
+
+/// One item's picture, or a plain tile where the phone has none.
+class _Tile extends StatefulWidget {
+  const _Tile({
+    required this.pictures,
+    required this.id,
+    required this.label,
+    required this.faded,
+  });
+
+  final BackupItemPictures? pictures;
+  final String id;
+  final String label;
+  final bool faded;
+
+  @override
+  State<_Tile> createState() => _TileState();
+}
+
+class _TileState extends State<_Tile> {
+  late final Future<Uint8List?>? _picture = widget.pictures?.thumbnail(
+    widget.id,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final plain = ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    );
+    return Semantics(
+      image: true,
+      label: widget.label,
+      child: AspectRatio(
+        aspectRatio: 1,
+        child: Opacity(
+          opacity: widget.faded ? StubeOpacity.disabled : 1,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(tokens.radiusMd),
+            child: FutureBuilder<Uint8List?>(
+              future: _picture,
+              builder: (_, read) => switch (read.data) {
+                final bytes? => Image.memory(
+                  bytes,
+                  fit: BoxFit.cover,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => plain,
+                ),
+                null => plain,
+              },
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

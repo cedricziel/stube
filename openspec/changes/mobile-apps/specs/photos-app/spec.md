@@ -354,6 +354,15 @@ While a run made in the open app sends, the Backup screen SHALL show a ring with
 - **WHEN** the text is enlarged
 - **THEN** the ring stands above its words and no word is cut
 
+### Requirement: A run shows what is next and what is saved
+
+Below the running card the Backup screen SHALL show "Up next" with how many of the run are still to go and up to four small pictures, the item being sent first and the waiting ones faded, and "Just saved" with up to three. The pictures SHALL come from the phone's own library, SHALL NOT cause a download from iCloud, and where the phone holds none a plain tile stands. Each tile SHALL be named for a screen reader.
+
+#### Scenario: An item kept only in iCloud
+
+- **WHEN** the phone holds no small picture of an item and an original only in iCloud
+- **THEN** its tile is plain and nothing is downloaded
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

@@ -520,6 +520,8 @@ final class PhotosBackupProgress {
     this.totalBytes,
     this.currentName,
     this.currentId,
+    this.nextIds = const [],
+    this.savedIds = const [],
     this.startedAt,
     this.currentBytesSent,
     this.currentBytesTotal,
@@ -558,6 +560,12 @@ final class PhotosBackupProgress {
 
   /// The library id of the current item, to ask the phone for its name.
   final String? currentId;
+
+  /// The library ids of the items waiting next, newest first, at most four.
+  final List<String> nextIds;
+
+  /// The library ids of the items saved last, newest first, at most three.
+  final List<String> savedIds;
 
   /// When the run started.
   final DateTime? startedAt;
