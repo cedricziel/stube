@@ -1,0 +1,5 @@
+/* Without "du" or "Sie": the phone does not tell the Watch which one a person chose. */
+
+"Hub Tasks" = "Hub-Aufgaben";
+"Unchecked items: %lld" = "Offene Einträge: %lld";
+"Unchecked one-time items in the last shared list you opened." = "Offene einmalige Einträge der zuletzt geöffneten geteilten Liste.";

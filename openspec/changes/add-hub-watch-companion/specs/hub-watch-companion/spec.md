@@ -150,3 +150,18 @@ The Watch SHALL display its own marketing version and build number at the bottom
 - **WHEN** a shared list includes open items, weekly tasks and checked items
 - **THEN** open items appear first, followed by weekly tasks in due-date order and checked items last. Each weekly row shows its due date.
 - **AND** switching lists never shows another list's rows while waiting. Offline access is limited to the already open list.
+
+### Requirement: Watch face count
+
+Hub SHALL offer a privacy-sensitive circular complication opening Hub without exposing task, list or household details.
+
+#### Scenario: Glance after shopping
+
+- **WHEN** an authorized member opens a shared list and returns to the face
+- **THEN** show only its confirmed unchecked one-time count, including zero, and schedule an unavailable entry five minutes after the read.
+- **AND** tapping opens Hub for its usual authorization check.
+
+#### Scenario: Invalidated count
+
+- **WHEN** Hub reports sign-out, context change, unpairing, disconnection or a denied list read (HTTP 403 `urn:stube:problem:forbidden`)
+- **THEN** clear the aggregate and request a timeline reload. Late replies cannot restore it. Missing, invalid, expired or redacted data reveals no count.

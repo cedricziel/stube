@@ -14,7 +14,7 @@ Keep the phone in a pocket during a shopping trip. Use the same session for due 
 - Fetch shared lists by visibility and ID. Follow cursors before declaring a list empty. Scope results to the selected list or aggregate assigned chores across shared lists. Use the phone's local calendar date for due dates and Calendar's occurrence window through the next local midnight. Recompute on activation, refresh, midnight and zone changes.
 - Use one shared task row with action variants, system text styles, native controls and explicit VoiceOver labels. Keep dictation in system text entry. Send only confirmed text. Keep titles, transcripts and credentials out of logs.
 - Generate one key per user intent before sending it across the device link. Hub forwards it as Idempotency-Key with the item revision or chore due date where applicable. Set take_over false. Coalesce pending taps and ignore superseded reads. After losing retry state require reconciliation by refresh.
-- No new schemas, tables, files on disk, events, SDK contracts or migrations. Existing module exports remain authoritative. Removing the companion and bridge rolls back the client change without affecting saved edits.
+- No new schemas, tables, events, SDK contracts or migrations. Existing module exports remain authoritative. Removing the companion and bridge rolls back the client change without affecting saved edits.
 
 ## Returning to a shared list
 
@@ -24,11 +24,11 @@ Distinguish a brief inactive phase from leaving the app. Retain the current shop
 
 ## Risks / Trade-offs
 
-A disconnected Watch cannot learn about immediate revocation. Limit exposure to the foreground shopping view for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.
+A disconnected Watch cannot learn about immediate revocation. Limit list content to the foreground shopping view for five minutes in memory and clear it immediately on known invalidation. Revalidate on return. A paired phone may be unable to serve a request while locked. Prove a round trip with Hub backgrounded and the phone locked before expanding beyond Shopping. If it fails, revisit the bridge before shipping.
 
 ## Distribution and development builds
 
-Hub embeds `dev.stube.general.watchkitapp` in Debug and Release. Sign the nested app with its own App Store profile and the existing Hub distribution identity. Keep both profiles in encrypted Match storage. CI reads them without write access. Verify the exported Watch signature, identity, companion association and version against the phone before upload. Keep the existing single Hub listing. Revert the signing and embedding change together to restore phone-only archives without revoking signing assets.
+Hub embeds `dev.stube.general.watchkitapp` in Debug and Release. Sign the nested app with its own App Store profile and the existing Hub distribution identity. Keep all profiles in encrypted Match storage. CI reads them without write access. Verify the exported Watch signature, identity, companion association and version against the phone before upload. Keep the existing single Hub listing. Revert the signing and embedding change together to restore phone-only archives without revoking signing assets.
 
 Run `flutter pub get` in `clients/apps/general`, then `flutter build ios --config-only --no-codesign --debug` on a Mac with both SDKs installed. Open `ios/Runner.xcworkspace`, select a development team for Runner and HubWatch and run Runner on the paired iPhone. Install Hub on the Watch if automatic installation is off. For a compile check without devices, run the following from the app directory.
 
@@ -46,3 +46,7 @@ Use two synthetic members and record build, simulator and physical results separ
 3. Repeat with large text and VoiceOver. Check the household, list name, checked state and refresh action on a small watch face.
 4. Disconnect the server and refresh. Check the stale time. Close the view and reopen offline. Verify no list remains. Repeat without closing and verify expiry five minutes after the last successful read.
 5. Reconnect and refresh. Switch households during a read, then sign out. Verify that late replies cannot restore the first household. Repeat after access is revoked and check that refresh removes the list even if it was previously visible offline.
+
+## Watch face
+
+The Watch writes only an unchecked count and five-minute deadline as protected JSON in group.dev.stube.general.watch. Leave this aggregate available after closing the view. On known access loss or disconnect remove it and request a WidgetKit reload. Schedule a blank entry at expiry since reload timing and delivery of phone invalidations are system controlled. Use WidgetKit’s default tap to launch Hub and its privacy redaction. Sign dev.stube.general.watchkitapp.hubtasks separately and enable the group only for the two watchOS targets.
