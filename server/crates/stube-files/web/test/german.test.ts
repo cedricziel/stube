@@ -89,6 +89,20 @@ it("a_note_that_was_deleted_is_told_in_german", async () => {
   ui.getByRole("button", { name: "Rückgängig" });
 });
 
+it("the_own_space_has_a_german_name", async () => {
+  const { ui } = await open("de");
+  fireEvent.click(
+    await ui.findByRole("menuitem", {
+      name: "Ordner als Notizbuch verwenden …",
+      hidden: true,
+    }),
+  );
+  // The folder is open, and not only offered.
+  await ui.findByText("Hier sind keine Ordner.");
+  ui.getByText("Eigene Dateien");
+  expect(ui.queryByText("Home")).toBeNull();
+});
+
 it("a_lost_connection_is_told_in_german", async () => {
   const server = filled();
   server.api = {

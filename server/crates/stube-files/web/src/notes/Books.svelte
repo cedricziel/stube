@@ -150,8 +150,11 @@
   let path = $state.raw<readonly FileNode[] | null>(null);
   let canAdd = $state<boolean>();
   let listingFailed = $state(false);
-  const labelOf = (node: FileNode): string =>
-    node.name || (spaces.find((one) => one.root === node.id)?.name ?? t.books.home);
+  /** The server calls the root of the person's own space "Home", in every language. */
+  const labelOf = (node: FileNode): string => {
+    const space = spaces.find((one) => one.root === node.id);
+    return space ? (space.name ?? t.books.home) : node.name;
+  };
   const folder = $derived(path && path.length > 1 ? path.at(-1) : undefined);
   const reason = $derived(
     failure ||

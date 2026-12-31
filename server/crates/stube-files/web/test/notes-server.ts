@@ -151,7 +151,7 @@ export function notesServer() {
     if (method === "GET" && url.pathname === "/api/files/v1/spaces")
       return Response.json({
         items: [
-          { id: "stube:files:space:1", kind: "home", name: "Home", root: HOME },
+          { id: "stube:files:space:1", kind: "home", name: null, root: HOME },
         ],
       });
     if (method === "POST" && url.pathname === "/api/files/v1/folders") {
@@ -172,6 +172,9 @@ export function notesServer() {
       );
     if (node && method === "GET") {
       const id = folderId(0).replace(/[\w-]+$/, node[1] ?? "");
+      // The server names the root itself, and clients say what the space is called.
+      if (id === HOME && !node[2])
+        return Response.json({ id, kind: "folder", name: "Home", parent: null });
       const all = [...folders].map(([one, folder]) => ({
         id: one,
         kind: "folder",

@@ -115,7 +115,7 @@ export const window: NotesTexts = {
   },
   books: {
     label: "Notizbücher",
-    home: "Home",
+    home: "Eigene Dateien",
     new: "Neues Notizbuch",
     newMenu: "Neues Notizbuch …",
     create: "Erstellen",
