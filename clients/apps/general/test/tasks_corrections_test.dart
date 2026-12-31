@@ -123,6 +123,11 @@ class _Server extends NativeServer {
       lists.add(made);
       return made;
     }
+    if (path case ['lists', final id, 'take-over']) {
+      return lists.singleWhere((list) => list['id'] == id)
+        ..remove('can_take_over')
+        ..addAll({'owner': me, 'can_change': true});
+    }
     if (path case ['lists', final id, 'restore']) {
       final back = deleted.singleWhere((row) => row['id'] == id);
       deleted.remove(back);
@@ -1357,6 +1362,44 @@ void main() {
       expect(find.text('Mlik'), findsNothing);
     });
 
+    testWidgets('takes_over_a_list_whose_owner_has_left', (t) async {
+      house
+        ..remove('owner')
+        ..addAll({
+          'seen_by': 'people',
+          'can_change': false,
+          'can_take_over': true,
+        });
+      await go(t);
+      expect(
+        find.text(
+          'Its owner has left. You can only look at it, or take it over.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Edit list'), findsNothing);
+      await tap(t, 'Take over list');
+      await press(t, find.widgetWithText(FilledButton, 'Take over list'));
+      expect(server.writes, ['POST lists/house/take-over']);
+      expect(find.text('The list “Move house” is yours now.'), findsOneWidget);
+      expect(find.text('Take over list'), findsNothing);
+      expect(find.text('Share'), findsOneWidget);
+      expect(find.text('Edit list'), findsOneWidget);
+    });
+
+    testWidgets('says_that_a_list_has_an_owner_by_now', (t) async {
+      house
+        ..remove('owner')
+        ..addAll({'seen_by': 'people', 'can_take_over': true});
+      await go(t);
+      server
+        ..status = 409
+        ..problem = 'conflict';
+      await tap(t, 'Take over list');
+      await press(t, find.widgetWithText(FilledButton, 'Take over list'));
+      expect(find.text('This list has an owner now.'), findsOneWidget);
+    });
+
     testWidgets('goes_on_after_the_right_to_change_ended', (t) async {
       ofAlex(change: true);
       await go(t);
@@ -1467,6 +1510,14 @@ void main() {
         await tap(t, 'Neu laden');
         german();
         await tap(t, 'Liste verlassen');
+        german();
+        await tap(t, 'Abbrechen');
+        house
+          ..remove('owner')
+          ..['can_take_over'] = true;
+        await tap(t, 'Neu laden');
+        german();
+        await tap(t, 'Liste übernehmen');
         german();
       });
     }

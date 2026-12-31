@@ -112,7 +112,9 @@ You cannot add, rename or delete a list on the device. Do that in Stube. **Conne
 
 ## What happens when someone leaves
 
-Tasks in a shared list stay in the household. Nobody can read the lists that only the person who left could see, and they are kept for 30 days. Whoever joins the same household again in that time finds them as before. After that they are deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household leaves private lists out and says so.
+Tasks in a shared list stay in the household. A list that someone added and shared stays for the people who have it. Nobody can read the lists that only the person who left could see, and they are kept for 30 days. Whoever joins the same household again in that time finds them as before. After that they are deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household has only the lists that everyone in it can see, and says so.
+
+**Take over a list whose owner has left.** After 30 days, or when they deleted their account, a list that they shared has no owner any more. Open it, select **Take over list** and confirm, on the web or in Hub. You become its owner, so you can share, rename and delete it. Nobody else gets or loses access. You can do this if you can change the list. If nobody can change it, everyone who sees it can. The first person who confirms gets it, and an owner who joins again later does not get it back. What was deleted before stays hidden from you, unless you could see the list then.
 
 A guest keeps the list **Private** that they had as a member, and sees no other list.
 

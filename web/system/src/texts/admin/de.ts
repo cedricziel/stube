@@ -79,7 +79,7 @@ export const de: AdminTexts = {
     removeOne: (person) => `${person} entfernen`,
     removeQuestion: (person) => `${person} entfernen?`,
     removeEffect:
-      "Diese Person hat sofort keinen Zugriff mehr auf den Haushalt. Tritt sie nicht wieder bei, werden nach 30 Tagen ihr privater Kalender, alle Kalender, die nur sie sehen kann, ihre privaten Kontakte und ihre private Aufgabenliste gelöscht. Kalender, die sie teilt, bleiben für alle erhalten, die sie sehen können.",
+      "Diese Person hat sofort keinen Zugriff mehr auf den Haushalt. Tritt sie nicht wieder bei, werden nach 30 Tagen ihr privater Kalender, ihre privaten Kontakte, ihre private Aufgabenliste und alle weiteren, die nur sie sehen kann, gelöscht. Was sie davon teilt, bleibt für alle, die es sehen können.",
     removed: (person) => `${person} wurde entfernt.`,
   },
   invitations: {

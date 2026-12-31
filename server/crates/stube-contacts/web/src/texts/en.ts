@@ -84,6 +84,7 @@ export const en = {
     share: "Share address book",
     rename: "Rename",
     leave: "Leave address book",
+    takeOver: "Take over address book",
   },
   /** What was done. */
   did: {
@@ -95,6 +96,7 @@ export const en = {
     bookRestored: (name: string) => `${name} restored`,
     bookDeleted: (name: string) => `${name} deleted`,
     bookLeft: (name: string) => `${name} left`,
+    bookTaken: (name: string) => `${name} is yours now`,
   },
   /** Why something is not as they expect. */
   notices: {
@@ -115,6 +117,9 @@ export const en = {
     people: (who: string) => who,
     from: (owner: string | undefined, change: boolean) =>
       `${owner ? `From ${owner}` : "Shared with you"}${change ? "" : ", only to look at"}`,
+    /** Its owner has left. */
+    left: (change: boolean) =>
+      `Its owner has left${change ? "" : ", only to look at"}`,
     more: (name: string) => `More for ${name}`,
   },
   /** Who sees a contact, and what this person can do with it. */
@@ -136,6 +141,9 @@ export const en = {
     /** Added when its owner is someone else. */
     more: (owner: string | undefined) =>
       ` ${owner ?? "Its owner"} can share this address book with more people.`,
+    /** Added when its owner has left. */
+    left: (take: boolean) =>
+      ` Its owner has left.${take ? " You can take over this address book." : ""}`,
   },
   /** The labels that Stube knows. Any other one is the person's own words. */
   labels: {
@@ -331,7 +339,18 @@ export const en = {
       `This ends only the share with your name. You still see “${name}”, because the whole household has it${change ? ", but you may no longer be able to change it" : ""}.`,
     people: (name: string, owner: string | undefined) =>
       `You no longer see “${name}” and its contacts, also on your phones. Only ${owner ?? "its owner"} can share it with you again.`,
+    ownerless: (name: string) =>
+      `You no longer see “${name}” and its contacts, also on your phones. It has no owner now who could share it with you again.`,
     lost: lost("changed", "you left", "you leave"),
+  },
+  /** An address book whose owner has left gets a new one. */
+  takeOver: {
+    title: (name: string) => `Take over “${name}”?`,
+    description: (change: boolean) =>
+      `Its owner has left. You become its owner, so you can ${change ? "" : "change its contacts, and "}share, rename and delete it. Nobody else gets or loses access.`,
+    hasOwner: "This address book has an owner now.",
+    full: "You have 20 address books, which is the most that one person can have. A deleted one counts until it is gone for good.",
+    lost: lost("changed", "the address book is yours", "you take it over"),
   },
   /** An address book gets a name. */
   naming: {
