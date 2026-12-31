@@ -90,8 +90,6 @@
         switch error {
         case PlaceError.gone: code = .noSuchItem
         case PlaceError.expired: code = .syncAnchorExpired
-        // The system renames the new one, or asks the member.
-        case PlaceError.nameTaken(let other): return NSError.fileProviderErrorForCollision(with: ProviderItem(other))
         // It keeps the draft, marked as not sent, until the file changes again.
         case PlaceError.refused: code = .cannotSynchronize
         case PlaceError.full: code = .insufficientQuota

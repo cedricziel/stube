@@ -26,17 +26,44 @@ public struct PlaceItem: Sendable, Equatable {
     let blake3: String?
 
     /// Tells the system whether to show the item anew. Short, because the system takes at most
-    /// 128 bytes, and the same after a restart.
+    /// 128 bytes, and the same after a restart. Also holds what `init(id:…)` reads back.
     public var metadataVersion: String {
-        guard isSpace else { return "\(version)-\(canEdit)" }
+        guard isSpace else {
+            let times = [created, modified].map {
+                $0.map { String(Int64(($0.timeIntervalSince1970 * 1000).rounded())) } ?? ""
+            }
+            return "\(version)_\(canEdit)_\(times[0])_\(times[1])_\(size.map(String.init) ?? "")"
+        }
         // A space has no version, so its name stands for it (FNV-1a).
         let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
-        return "\(String(hash, radix: 16))-\(canEdit)"
+        return "\(String(hash, radix: 16))_\(canEdit)"
     }
 
     /// The version in a `metadataVersion`. A space has none, and gives a wrong one or nil.
     static func version(from metadataVersion: String) -> Int64? {
-        metadataVersion.split(separator: "-").first.flatMap { Int64($0) }
+        metadataVersion.split(separator: "_").first.flatMap { Int64($0) }
+    }
+
+    /// The item as the device knows it, without asking the server: all but its media type is in
+    /// the versions. Nil when they are not from here.
+    init?(id: String, parent: String?, name: String, contentVersion: String, metadataVersion: String) {
+        let parts = metadataVersion.split(separator: "_", omittingEmptySubsequences: false).map(String.init)
+        guard let content = Int64(contentVersion), [2, 5].contains(parts.count) else { return nil }
+        isSpace = parts.count == 2
+        guard let row = isSpace ? 0 : Int64(parts[0]) else { return nil }
+        func time(_ text: String) -> Date? { Int64(text).map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+        self.id = id
+        self.parent = parent
+        self.name = name
+        kind = id.contains(":folder:") ? .folder : .file
+        canEdit = parts[1] == "true"
+        size = isSpace ? nil : Int64(parts[4])
+        mediaType = nil
+        created = isSpace ? nil : time(parts[2])
+        modified = isSpace ? nil : time(parts[3])
+        self.contentVersion = content
+        version = row
+        blake3 = nil
     }
 
     init(_ space: FilesSpace, homeName: String) {

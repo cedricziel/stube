@@ -3,27 +3,39 @@ import StubeAPI
 
 /// Folders, names and the trash. Each function may be repeated after any error.
 extension FilesPlace {
-    /// Adds a folder. `id` names the request while its name stays the same. Throws
-    /// `PlaceError.nameTaken` when something has the name.
-    public func addFolder(named name: String, to folder: String, draft id: String) async throws -> PlaceItem {
-        try await saving {
-            let node = try await ask {
-                try await $0.createFolder(
-                    body: FilesNewFolder(name: name, parent: folder), key: Self.key("folder", id, folder, name))
+    /// Adds a folder. When something has the name, the answer has a number in its name, or with
+    /// `adopting` is the folder that has it. `id` names the request.
+    public func addFolder(
+        named name: String, to folder: String, draft id: String, adopting: Bool = false
+    ) async throws -> PlaceItem {
+        var number = 0
+        while true {
+            let some = number == 0 ? name : "\(name) (\(number))"
+            do {
+                return try await saving {
+                    let node = try await ask(under: Self.key("folder", id, folder, some)) { client, key in
+                        try await client.createFolder(body: FilesNewFolder(name: some, parent: folder), key: key)
+                    }
+                    return try await shown(node)
+                }
+            } catch PlaceError.nameTaken(let other) {
+                if adopting, other.kind == .folder { return other }
+                guard number < 100 else { throw PlaceError.refused(status: 409) }
+                number += 1
             }
-            return try await shown(node)
         }
     }
 
     /// Renames or moves the item that had the version `base`. When it changed since, it stays as
-    /// the server has it, because nothing but a name is lost.
+    /// the server has it, because nothing but a name is lost. A taken name gets a number.
     public func change(_ id: String, base: Int64, name: String?, folder: String?) async throws -> PlaceItem {
         try await saving {
             try await refuseSpace(id)
             do {
                 let node = try await ask {
                     try await $0.updateNode(
-                        id: Self.local(id), body: FilesPatchNode(name: name, parent: folder), key: UUID().uuidString,
+                        id: Self.local(id), body: FilesPatchNode(name: name, onConflict: "rename", parent: folder),
+                        key: UUID().uuidString,
                         ifMatch: "\"\(base)\"")
                 }
                 return try await shown(node)

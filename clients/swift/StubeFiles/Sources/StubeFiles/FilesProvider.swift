@@ -27,6 +27,12 @@
             self.domain = domain
             self.place = place
             shelf = AnchorShelf(directory: anchors.appending(path: domain.identifier.rawValue))
+            super.init()
+            // What the server refused, or had no room for, may pass by now. The system does not ask
+            // again by itself.
+            for code in [NSFileProviderError.Code.cannotSynchronize, .insufficientQuota] {
+                NSFileProviderManager(for: domain)?.signalErrorResolved(NSFileProviderError(code)) { _ in }
+            }
         }
 
         /// The Mac's name. iOS keeps the device's own name from apps.
@@ -108,11 +114,7 @@
                     if FilesPlace.staysLocal(name) {
                         throw NSFileProviderError(.excludedFromSync)
                     } else if isFolder {
-                        do {
-                            item = try await place.addFolder(named: name, to: folder, draft: draft)
-                        } catch PlaceError.nameTaken(let other) where isKnown && other.kind == .folder {
-                            item = other
-                        }
+                        item = try await place.addFolder(named: name, to: folder, draft: draft, adopting: isKnown)
                     } else if let url {
                         item = try await place.add(
                             url, named: name, to: folder, draft: draft, sent: Self.report(url, to: progress))
@@ -138,8 +140,10 @@
         ) -> Progress {
             // Opening a file changes when it was last used. Such a change must not wait for the
             // server: a waiting change counts as a draft, which keeps the place after its sign-in ended.
-            if changedFields.isDisjoint(with: [.contents, .filename, .parentItemIdentifier]) {
-                completionHandler(LocalItem(item, version: version), [], false, nil)
+            if changedFields.isDisjoint(with: [.contents, .filename, .parentItemIdentifier]),
+                let known = LocalItem(item, version: version)
+            {
+                completionHandler(known, [], false, nil)
                 return Progress()
             }
             let done = Unchecked(value: completionHandler)
@@ -150,7 +154,7 @@
             let contents = changedFields.contains(.contents) ? newContents : nil
             let base = Int64(String(decoding: version.contentVersion, as: UTF8.self))
             let row = PlaceItem.version(from: String(decoding: version.metadataVersion, as: UTF8.self))
-            return run { [place, domain] progress in
+            return run { [place, domain = Unchecked(value: domain)] progress in
                 do {
                     var current: PlaceItem?
                     if let contents {
@@ -160,12 +164,12 @@
                                 id, with: contents, base: base ?? 0, named: name, in: folder,
                                 sent: Self.report(contents, to: progress))
                             if saved.isStale {
-                                Self.showChanges(in: domain)
+                                Self.showChanges(in: domain.value)
                                 return done.value(ProviderItem(saved.item), [], true, nil)
                             }
                             current = saved.item
                         } catch PlaceError.gone {
-                            Self.showChanges(in: domain)
+                            Self.showChanges(in: domain.value)
                             throw PlaceError.gone
                         }
                     }
