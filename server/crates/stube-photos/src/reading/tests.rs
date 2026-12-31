@@ -1,5 +1,6 @@
 mod faces;
 mod grouping;
+mod listing;
 mod seeing;
 
 use std::sync::{Mutex, OnceLock};

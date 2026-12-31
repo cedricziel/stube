@@ -24,6 +24,17 @@ pub(super) fn contribute(contributions: &mut Contributions) {
     }
 }
 
+/// Whether `principal` may see people at all. Everybody of the household but guests may, each
+/// only those in photos they see. No single person has rights of its own, so any will do.
+pub(super) async fn may_see_people(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+) -> Result<bool, Problem> {
+    let anybody = ObjectRef::new("photos/person", Uuid::nil());
+    Ok(ctx.authz()?.check(tx, principal, "view", &anybody).await?)
+}
+
 /// The photos in which `principal` sees `person`, or the person is not found.
 /// The answer is the same for a person who does not exist, so nobody learns of someone who is
 /// only in photos that others keep to themselves.
@@ -34,9 +45,7 @@ pub(super) async fn photos_of(
     person: Uuid,
 ) -> Result<PersonPhotos, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    let object = ObjectRef::new("photos/person", person);
-    let authz = store.ctx()?.authz()?;
-    if !authz.check(tx, principal, "view", &object).await? {
+    if !may_see_people(store.ctx()?, tx, principal).await? {
         return Err(not_found());
     }
     let photos: Vec<Uuid> = sqlx::query_scalar(
