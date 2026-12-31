@@ -17,8 +17,8 @@ export const en = {
     answered: (status: number) => `The server answered ${String(status)}`,
     unreachable: "Stube could not be reached",
     unknown: "Something went wrong",
-    onlyOwner:
-      "You are the only owner. Make someone else an owner first, then try again.",
+    ownerNeeded:
+      "Every household needs an owner. Make someone else an owner first, then try again.",
   },
   settings: {
     label: "Settings",

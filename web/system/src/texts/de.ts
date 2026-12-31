@@ -14,8 +14,8 @@ export const de: Texts = {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,
     unreachable: "Stube ist nicht erreichbar",
     unknown: "Etwas ist schiefgegangen",
-    onlyOwner:
-      "Nur du hast die Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
+    ownerNeeded:
+      "Jeder Haushalt braucht eine Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
   },
   settings: {
     label: "Einstellungen",

@@ -18,13 +18,13 @@
   let saving = $state(false);
 
   const FIELDS = ["/username", "/display_name"];
-  /** The problem's title, unless a field shows one of its errors. */
   // Changing one's own profile conflicts only over the username.
   const taken = $derived(
     problem?.type === "urn:stube:problem:conflict"
       ? t.profile.usernameTaken
       : undefined,
   );
+  /** The problem's title, unless a field shows one of its errors. */
   const general = $derived(taken ? null : formMessage(problem, FIELDS));
 
   /** Shows the server's version; with `keepEdits`, only in fields the person has not edited. */

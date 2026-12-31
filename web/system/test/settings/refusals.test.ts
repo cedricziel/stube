@@ -61,22 +61,22 @@ describe("Settings: refusals in the reader's language", () => {
       "en",
       "Leave Lovelace",
       "Leave household",
-      "You are the only owner. Make someone else an owner first, then try again.",
+      "Every household needs an owner. Make someone else an owner first, then try again.",
     ],
     [
       "de",
       "Lovelace verlassen",
       "Haushalt verlassen",
-      "Nur du hast die Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
+      "Jeder Haushalt braucht eine Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
     ],
     [
       "de-x-formal",
       "Lovelace verlassen",
       "Haushalt verlassen",
-      "Nur Sie haben die Haushaltsleitung. Geben Sie sie zuerst auch jemand anderem und versuchen Sie es dann noch einmal.",
+      "Jeder Haushalt braucht eine Haushaltsleitung. Geben Sie sie zuerst auch jemand anderem und versuchen Sie es dann noch einmal.",
     ],
   ])(
-    "the_only_owner_is_told_what_to_do: %s",
+    "a_household_left_without_an_owner_says_what_to_do: %s",
     async (locale, leave, confirm, said) => {
       const user = userEvent.setup();
       handle = await openSettings({

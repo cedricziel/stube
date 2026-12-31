@@ -6,8 +6,8 @@ export const deFormal: Texts = {
   ...de,
   problems: {
     ...de.problems,
-    onlyOwner:
-      "Nur Sie haben die Haushaltsleitung. Geben Sie sie zuerst auch jemand anderem und versuchen Sie es dann noch einmal.",
+    ownerNeeded:
+      "Jeder Haushalt braucht eine Haushaltsleitung. Geben Sie sie zuerst auch jemand anderem und versuchen Sie es dann noch einmal.",
   },
   settings: {
     ...de.settings,

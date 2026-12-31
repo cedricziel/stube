@@ -59,14 +59,18 @@ export function asProblem(error: unknown): ProblemError {
 }
 
 /**
- * What to tell the person about a problem: its detail, else its title. The refusal to leave a
- * household without an owner is told in the reader's language.
+ * What to say, in the reader's language, about a change that would leave a household without
+ * an owner: the only refusal that names one. Undefined for any other problem.
  */
-export const describe = (problem: ProblemError): string =>
+export const ownerNeeded = (problem: ProblemError): string | undefined =>
   problem.type === "urn:stube:problem:conflict" &&
   "household_id" in problem.extensions
-    ? texts().problems.onlyOwner
-    : (problem.detail ?? problem.title);
+    ? texts().problems.ownerNeeded
+    : undefined;
+
+/** What to tell the person about a problem: its detail, else its title. */
+export const describe = (problem: ProblemError): string =>
+  ownerNeeded(problem) ?? problem.detail ?? problem.title;
 
 /**
  * What a form says about `problem` beside its fields: the errors none of `shown` (the JSON

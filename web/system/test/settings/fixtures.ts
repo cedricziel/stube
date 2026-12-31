@@ -57,4 +57,3 @@ export const club = {
   role: "owner",
   current: false,
 };
-/** The caller's own membership, as it appears in the path. */
