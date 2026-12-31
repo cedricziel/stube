@@ -95,6 +95,13 @@ enum ScheduleFailure {
   /// No background run was accepted.
   schedule,
 
+  /// No background run was accepted, and the person turned the iPhone's Background App Refresh
+  /// off, for the app or altogether.
+  refreshDenied,
+
+  /// The same, where Screen Time or a profile does not let the person turn it on.
+  refreshRestricted,
+
   /// Previously requested work could not be cancelled.
   cancel,
 }
@@ -145,7 +152,12 @@ Future<ScheduleFailure?> _updateSchedule({
     }
     return null;
   } on Object {
-    return operation;
+    if (operation == ScheduleFailure.cancel) return operation;
+    return switch (await tasks.refresh()) {
+      BackgroundRefresh.denied => ScheduleFailure.refreshDenied,
+      BackgroundRefresh.restricted => ScheduleFailure.refreshRestricted,
+      BackgroundRefresh.unknown => ScheduleFailure.schedule,
+    };
   }
 }
 

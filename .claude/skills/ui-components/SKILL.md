@@ -18,7 +18,7 @@ Both are token-driven. A screen composes them; it does not restyle them.
 
 ### Hub on Apple Watch
 
-The watchOS target uses SwiftUI. Keep the first use of a control local to the target and share it across Watch screens on the second use. Use system typography, colors and native list controls. Let text wrap at large sizes. Make VoiceOver announce each item and its checked state together. Keep the current household and list identifiable when refreshing. Show an empty list only after a successful read. Label stale content with the last successful refresh time. Use ChoreRows for both shared lists and My due tasks. Only due assignments have a completion button. Keep the date audible with the title.
+The watchOS target uses SwiftUI. Keep the first use of a control local to the target and share it across Watch screens on the second use. Use system typography, colors and native list controls. Let text wrap at large sizes. Make VoiceOver announce each item and its checked state together. Keep the current household and list identifiable when refreshing. Show an empty list only after a successful read. Label stale content with the last successful refresh time. Use ChoreRows for shared lists, My due tasks and Today. On Today each row links to its shared list. Only due assignments have a completion button. Keep the date audible with the title.
 
 Hub Tasks uses a circular WidgetKit accessory. Keep the checklist visible without a count for unavailable or redacted data. Reserve zero for a confirmed list with no unchecked one-time items.
 

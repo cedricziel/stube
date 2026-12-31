@@ -260,6 +260,22 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** a request the system took is not asked for again on every return
 - **AND** the Backup screen says of a refusal also after the app was started again
 
+#### Scenario: The person turned Background App Refresh off
+
+- **WHEN** an iPhone refuses the schedule, reports Background App Refresh as denied and is not in Low Power Mode
+- **THEN** the warning says "Background App Refresh is off for Stube Photos, so your iPhone backs up only while the app is open." and offers "Open Settings"
+- **AND** German names the setting "Hintergrundaktualisierung", as the iPhone does
+
+#### Scenario: Background App Refresh cannot be turned on
+
+- **WHEN** the iPhone reports it as restricted, by Screen Time or a profile, and is not in Low Power Mode
+- **THEN** the warning says the same sentence and offers no button
+
+#### Scenario: The cause is not known
+
+- **WHEN** the iPhone is in Low Power Mode or reports anything else, or the phone is not an iPhone
+- **THEN** the warning names no setting
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`

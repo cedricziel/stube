@@ -136,6 +136,18 @@ impl RecordStore {
             .collect())
     }
 
+    async fn lock_collection(&self, tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
+        sqlx::query(
+            "SELECT id FROM core.record_collections WHERE module = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(self.module)
+        .bind(id)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(())
+    }
+
     async fn authorized(
         &self,
         tx: &mut HouseholdTx,
@@ -144,14 +156,7 @@ impl RecordStore {
         write: bool,
     ) -> Result<Collection, Problem> {
         if write {
-            sqlx::query(
-                "SELECT id FROM core.record_collections WHERE module = $1 AND id = $2 FOR UPDATE",
-            )
-            .bind(self.module)
-            .bind(id)
-            .execute(tx.conn())
-            .await
-            .map_err(|e| Problem::internal(&e))?;
+            self.lock_collection(tx, id).await?;
         }
         self.visible(tx, actor, Some(id))
             .await?

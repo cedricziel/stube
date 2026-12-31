@@ -178,6 +178,12 @@ Sign in to Hub on your paired iPhone and select your household. Open Hub on the 
 
 Add **Hub Tasks** to a circular complication slot on your watch face. Open a shared list on the Watch to show its unchecked one-time item count for up to five minutes. Weekly tasks are excluded. The checklist alone means the count is hidden or unavailable. Tap it to open Hub and refresh. Changes on your phone can take time to reach the face.
 
+If Hub is missing on the Watch, open the Watch app on the paired iPhone and install Hub under **My Watch → Available Apps**. Open Hub on the iPhone again after signing in or switching households.
+
+Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time. Tap a chore to open its shared list. Go back to Today to see what’s still due.
+
+If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
+
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 
 Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.

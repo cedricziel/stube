@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use stube_sdk::authz::is_valid_type_name;
 use stube_sdk::events::EventId;
 use stube_sdk::records::{Collection, ComparisonSource, FieldKind, Value};
-use stube_sdk::{AccountId, CoreProblem, HouseholdTx, Principal, Problem};
+use stube_sdk::{AccountId, CoreProblem, GlobalId, HouseholdTx, Principal, Problem};
 use uuid::Uuid;
 
 const MAX_BINDINGS_PER_ROW: i64 = 16;
@@ -139,6 +139,81 @@ impl RecordStore {
         {
             return Err(invalid());
         }
+        Ok(())
+    }
+
+    /// Hold the collection lock and exact active comparison binding in the caller's
+    /// action transaction, rechecking live source access before returning.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, a mismatched or non-member actor, an unknown or
+    /// malformed consumer, a non-positive generation, a wrong record global ID, a hidden,
+    /// stale, disabled or changed binding, lost source grants, or a missing or changed
+    /// source row.
+    pub async fn lock_comparison_for_action(
+        &self,
+        tx: &mut HouseholdTx,
+        actor: &Principal,
+        binding: Uuid,
+        generation: i64,
+        consumer: &str,
+        row: &GlobalId,
+    ) -> Result<(), Problem> {
+        if !self.comparisons
+            || generation <= 0
+            || !qualified_consumer(consumer)
+            || row.module() != self.module
+            || row.type_name() != "record"
+        {
+            return Err(hidden());
+        }
+        let Ok((scope, account)) = Self::scope(actor) else {
+            return Err(hidden());
+        };
+        if scope.household() != tx.household() {
+            return Err(hidden());
+        }
+        let Some((Some(collection), _)) =
+            self.owner_binding(tx, binding, account, consumer).await?
+        else {
+            return Err(hidden());
+        };
+        self.lock_collection(tx, collection).await?;
+        if !Self::member(tx, account).await? {
+            return Err(hidden());
+        }
+        let table = self.authorized(tx, account, collection, false).await?;
+        let locked: Option<(Uuid, Uuid)> = sqlx::query_as(
+            "SELECT stock_field_id, minimum_field_id
+             FROM core.record_comparisons
+             WHERE household_id = $1 AND module = $2 AND binding_id = $3
+               AND creator_id = $4 AND consumer = $5 AND generation = $6
+               AND collection_id = $7 AND row_id = $8
+               AND stock_field_id IS NOT NULL AND minimum_field_id IS NOT NULL
+             FOR SHARE",
+        )
+        .bind(tx.household())
+        .bind(self.module)
+        .bind(binding)
+        .bind(account)
+        .bind(consumer)
+        .bind(generation)
+        .bind(collection)
+        .bind(row.uuid())
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let Some((stock, minimum)) = locked else {
+            return Err(hidden());
+        };
+        let source = ComparisonSource {
+            collection: GlobalId::from_parts(self.module, "collection", table.id)
+                .map_err(|_| hidden())?,
+            row: row.clone(),
+            stock: GlobalId::from_parts(self.module, "field", stock).map_err(|_| hidden())?,
+            minimum: GlobalId::from_parts(self.module, "field", minimum).map_err(|_| hidden())?,
+        };
+        self.verify_comparison(tx, &table, &source).await?;
         Ok(())
     }
 

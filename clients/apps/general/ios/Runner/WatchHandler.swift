@@ -1,4 +1,5 @@
 import Flutter
+import UIKit
 import WatchConnectivity
 
 final class WatchHandler: NSObject, WCSessionDelegate {
@@ -17,8 +18,15 @@ final class WatchHandler: NSObject, WCSessionDelegate {
       self?.invalidate()
       result(nil)
     }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(clockChanged(_:)), name: UIApplication.significantTimeChangeNotification,
+      object: nil)
     session.delegate = self
     session.activate()
+  }
+
+  @objc private func clockChanged(_ notification: Notification) {
+    if paired && session.isReachable { session.sendMessage(["clockChanged": true], replyHandler: nil) }
   }
 
   private var paired: Bool {
