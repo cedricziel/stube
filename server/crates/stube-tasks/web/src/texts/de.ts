@@ -15,7 +15,7 @@ export const de: Texts = {
   delete: "Löschen",
   edit: "Bearbeiten",
   editNamed: (name) => `${name} bearbeiten`,
-  refresh: "Aktualisieren",
+  refresh: "Neu laden",
   more: "Weitere Aktionen",
   due: { overdue: "Überfällig", today: "Heute", tomorrow: "Morgen" },
   day: (stored) => stored.split("-").reverse().join("."),
@@ -162,12 +162,12 @@ export const de: Texts = {
     unconfirmed: "Die Änderung wurde nicht bestätigt.",
     retry: "Noch einmal versuchen",
     saving: "Wird gespeichert …",
-    refreshing: "Wird aktualisiert …",
+    refreshing: "Wird neu geladen …",
     invalid: "Prüfe die Angaben und versuche es noch einmal.",
     conflict:
       "Die Liste hat sich geändert. Sieh sie dir an, bevor du es noch einmal versuchst.",
     stale:
-      "Das Aktualisieren hat nicht geklappt. Die Liste ist vielleicht veraltet.",
+      "Das Neuladen hat nicht geklappt. Die Liste ist vielleicht veraltet.",
   },
   problems: {
     taskGone: "Diese Aufgabe wurde schon entfernt.",
