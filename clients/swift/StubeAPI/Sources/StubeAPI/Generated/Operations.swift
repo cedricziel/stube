@@ -48,6 +48,17 @@ extension StubeClient {
             query: [("size", size.map { String($0) })])
     }
 
+    /// The request `getTimelineBucket` sends.
+    public func getTimelineBucketRequest(key: String, view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets", key],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketContents {
+        try await read(getTimelineBucketRequest(key: key, view: view, kind: kind))
+    }
+
     /// The request `listAlbumAssets` sends.
     public func listAlbumAssetsRequest(id: String, cursor: String? = nil, limit: Int? = nil, newSince: String? = nil) throws -> URLRequest {
         try request(
@@ -92,6 +103,17 @@ extension StubeClient {
 
     public func listMusicAlbums(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) async throws -> AlbumPage {
         try await read(listMusicAlbumsRequest(cursor: cursor, limit: limit, sort: sort))
+    }
+
+    /// The request `listTimelineBuckets` sends.
+    public func listTimelineBucketsRequest(view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets"],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func listTimelineBuckets(view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketList {
+        try await read(listTimelineBucketsRequest(view: view, kind: kind))
     }
 
     /// The request `listTracks` sends.

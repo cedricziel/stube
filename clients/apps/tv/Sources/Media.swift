@@ -55,6 +55,17 @@ extension Entry {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
     }
 
+    init(_ month: PhotosTimelineBucket) {
+        self.init(id: month.key, title: Self.monthName(month.key), count: month.count)
+    }
+
+    /// "2026-12" in the viewer's language, or the key itself when it is no month.
+    static func monthName(_ key: String, locale: Locale = .current) -> String {
+        guard let date = try? Date("\(key)-01T00:00:00Z", strategy: .iso8601) else { return key }
+        return date.formatted(
+            Date.FormatStyle(locale: locale, timeZone: .gmt).month(.wide).year())
+    }
+
     init(_ track: TrackSummary) {
         let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let album = track.album?.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,6 +104,8 @@ extension Entry {
 enum Listing: Hashable {
     case albums
     case contents(String)
+    case months
+    case month(String)
     case tracks
     case musicAlbums
     case artists
@@ -167,6 +180,11 @@ final class Media: Sendable {
             case .contents(let id):
                 let page = try await client.listAlbumAssets(id: local(id, "stube:photos:album:"), cursor: cursor)
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            case .months:
+                return Page(items: try await client.listTimelineBuckets().buckets.map(Entry.init), nextCursor: nil)
+            case .month(let key):
+                return Page(
+                    items: try await client.getTimelineBucket(key: key).items.map(Entry.init), nextCursor: nil)
             case .tracks:
                 let page = try await client.listTracks(cursor: cursor, q: search.title, sort: "title")
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)

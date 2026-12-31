@@ -23,6 +23,8 @@
                 .padding(.top, 24)
                 paging
             }
+            // Down from the switch must also reach a lone item at the far left.
+            .focusSection()
             .task(id: browser.request) { await load() }
         }
 

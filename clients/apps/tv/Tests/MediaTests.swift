@@ -79,6 +79,14 @@ private let pages = [
     {"items":[{"id":"match2","title":"Blue 50% North Live","file":"f","file_name":"b2.mp3","mime":"audio/mpeg",
     "size":1,"artists":[]}],"next_cursor":null}
     """#,
+    "https://home.invalid/api/photos/v1/timeline/buckets": #"""
+    {"buckets":[{"key":"2026-12","count":2,"etag":"a"},{"key":"2025-01","count":1,"etag":"b"}]}
+    """#,
+    "https://home.invalid/api/photos/v1/timeline/buckets/2026-12": #"""
+    {"items":[{"id":"p","kind":"photo","taken_local":"2026-12-24T18:00:00","favourite":false,"archived":false,
+    "thumb_v":"1","has_motion":false},{"id":"v","kind":"video","taken_local":"2026-12-24T17:00:00",
+    "favourite":false,"archived":false,"thumb_v":"1","has_motion":false}]}
+    """#,
     "https://home.invalid/api/music/v1/artists": #"""
     {"items":[{"id":"stube:music:artist:\#(uuid)","name":" Ada ","album_count":2,"track_count":9},
     {"id":"guest","name":"Low Lanterns","album_count":0,"track_count":1}]}
@@ -441,6 +449,24 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     await #expect(throws: MediaError.denied) {
         try await api.album("stube:music:album:01903111-1111-7111-8111-111111111119")
     }
+}
+
+@Test func monthsOpenTheirPhotos() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let months = try await api.page(.months)
+    #expect(months.items.map(\.id) == ["2026-12", "2025-01"] && months.nextCursor == nil)
+    #expect(months.items.map(\.count) == [2, 1])
+    let english = Locale(identifier: "en_GB")
+    #expect(Entry.monthName("2026-12", locale: english) == "December 2026")
+    #expect(Entry.monthName("2025-01", locale: english) == "January 2025")
+    #expect(Entry.monthName("undated", locale: english) == "undated")
+
+    let month = try await api.page(.month("2026-12"))
+    #expect(month.items.map(\.kind) == ["photo", "video"] && month.nextCursor == nil)
+    await #expect(throws: MediaError.denied) { try await api.page(.month("2025-01")) }
 }
 
 @Test func artistListsAlbumsAndAppearances() async throws {

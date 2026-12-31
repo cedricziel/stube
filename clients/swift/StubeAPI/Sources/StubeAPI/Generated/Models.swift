@@ -319,6 +319,26 @@ public struct PhotosAlbumTotals: Decodable, Sendable {
     }
 }
 
+public struct PhotosTimelineBucket: Decodable, Sendable {
+    public let count: Int64
+    public let etag: String
+    public let key: String
+
+    enum CodingKeys: String, CodingKey {
+        case count = "count"
+        case etag = "etag"
+        case key = "key"
+    }
+}
+
+public struct PhotosTimelineBucketContents: Decodable, Sendable {
+    public let items: [PhotosTimelineBucketItem]
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+    }
+}
+
 public struct PhotosTimelineBucketItem: Decodable, Sendable {
     /// In an album, who added it: `stube:core:account:<uuid>`.
     public let addedBy: String?
@@ -352,6 +372,14 @@ public struct PhotosTimelineBucketItem: Decodable, Sendable {
         case thumbV = "thumb_v"
         case thumbhash = "thumbhash"
         case w = "w"
+    }
+}
+
+public struct PhotosTimelineBucketList: Decodable, Sendable {
+    public let buckets: [PhotosTimelineBucket]
+
+    enum CodingKeys: String, CodingKey {
+        case buckets = "buckets"
     }
 }
 
