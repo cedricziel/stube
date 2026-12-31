@@ -247,6 +247,9 @@ abstract class MacTexts {
 
   /// How sending ended.
   String outcome(EditOutcome outcome);
+
+  /// The file beside an unsent edit that could not be read while the folder [name] was stopped.
+  String unreadableNote(String name);
 }
 
 /// English.
@@ -471,4 +474,10 @@ class EnglishMacTexts extends MacTexts {
     EditOutcome.review => 'Review both copies before sending again. Your local edit is still on this Mac.',
     EditOutcome.retained => 'Your edit stays on this Mac. Hub could not confirm whether Files received it. Check both copies before sending again.',
   };
+  @override
+  String unreadableNote(String name) =>
+      'While stopping the folder “$name”, Hub could not read one of its unsent edits.\n\n'
+      'What Hub had stored is in “Unreadable edit.data”, unchanged. An empty file means that nothing was left of it. '
+      'Stopping does not change the documents in “$name”, so look there for your edit first.\n\n'
+      'Delete this folder when you no longer need it.\n';
 }

@@ -32,6 +32,9 @@ abstract class ArchiveWords {
   /// The file [name] is ready for the person to place.
   String chooseWhere(String name);
 
+  /// Asks for the name of the ZIP in the save window of the Mac.
+  String get newName;
+
   /// It was saved.
   String get saved;
 
@@ -81,6 +84,8 @@ class EnglishArchiveWords extends ArchiveWords {
       'Downloading ${AlbumPage.count(items)} (about $megabytes MB)…';
   @override
   String chooseWhere(String name) => 'Choose where to save $name.';
+  @override
+  String get newName => 'Choose a new ZIP filename. Hub keeps existing files.';
   @override
   String get saved =>
       'ZIP saved. Look for _stube-skipped.txt inside to see if Photos skipped any items.';

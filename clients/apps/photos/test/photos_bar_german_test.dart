@@ -180,6 +180,7 @@ void main() {
         zip.downloading(1, 3),
         zip.downloading(4, 12),
         zip.chooseWhere('Juli.zip'),
+        zip.newName,
         zip.saved,
         zip.cancelled,
         zip.nothing,

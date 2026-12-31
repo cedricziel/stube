@@ -11,19 +11,49 @@ struct Page {
 
 struct Entry: Identifiable {
     let id: String
-    var title, cover, kind, takenLocal: String?
+    var title, cover, kind, takenLocal, album, artwork, fileName: String?
     var artists: [String] = []
+    var count: Int64?
 }
 
 extension Entry {
     init(_ album: PhotosAlbumSummary) {
-        self.init(id: album.id, title: album.title, cover: album.cover)
+        self.init(id: album.id, title: album.title, cover: album.cover, count: album.count)
     }
     init(_ asset: PhotosTimelineBucketItem) {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
     }
     init(_ track: TrackSummary) {
-        self.init(id: track.id, title: track.title, artists: track.artists.map(\.name))
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = track.album?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileName = track.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artists = track.artists.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        self.init(
+            id: track.id, title: title.isEmpty ? nil : title,
+            album: album?.isEmpty == false ? album : nil,
+            artwork: track.album?.artwork,
+            fileName: fileName.isEmpty ? nil : fileName, artists: artists)
+    }
+
+    var displayTitle: String {
+        for candidate in [title, fileName] {
+            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return String(localized: "Untitled")
+    }
+
+    var displayArtists: [String] {
+        artists.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    var displayAlbum: String? {
+        guard let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else {
+            return nil
+        }
+        return album
     }
 }
 
@@ -38,6 +68,7 @@ enum Route: Hashable {
     case thumb(String)
     case video(String)
     case track(String)
+    case artwork(String)
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -117,6 +148,9 @@ final class Media: Sendable {
         case .track(let id):
             _ = try local(id, "stube:music:track:")
             return try client.streamTrackRequest(id: id)
+        case .artwork(let id):
+            _ = try local(id, "stube:music:artwork:")
+            return try client.getMusicArtworkRequest(id: id, size: 600)
         }
     }
 

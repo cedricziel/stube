@@ -728,4 +728,5 @@ async fn concurrent_bind_and_patch_serialize_under_collection_lock() {
     assert_eq!(revisions, [2, 4], "rearmed binding stays active");
 }
 
+mod approvals;
 mod dispatch;

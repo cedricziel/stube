@@ -35,7 +35,7 @@ final class CheckedCopy {
       panel.canChooseDirectories = true
       panel.canChooseFiles = false
       panel.canCreateDirectories = true
-      panel.prompt = "Save new copy here"
+      panel.prompt = call.arguments as? String
       guard panel.runModal() == .OK, let url = panel.url else { return nil }
       let parent = Darwin.open(url.path, flags)
       guard parent >= 0 else { throw Failure.unavailable }

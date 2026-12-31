@@ -1,14 +1,13 @@
 //! What a phone writes. Its text is kept byte for byte, except when it ticks off a weekly
-//! task: that moves on by a week, as **Complete** does on the web.
-
-use std::time::Duration;
+//! task: that moves on by a week, as **Complete** does on the web. Some programs keep the task
+//! open and add that this one week is done, which means the same.
 
 use axum::response::{IntoResponse, Response};
 use http::{
     HeaderMap, StatusCode as Status,
     header::{CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
 };
-use stube_ical::{Date, Task as Text, TaskChange, TaskRepeat, Timestamp};
+use stube_ical::{Date, Task as Text, TaskChange, TaskRepeat, Timestamp, Week, this_week};
 use stube_sdk::{CoreProblem, ETag, ModuleCtx, Problem, db::sqlx};
 use uuid::Uuid;
 
@@ -19,8 +18,6 @@ use crate::{
     search::{self, Indexed},
     store::{Store, failed},
 };
-
-const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -61,8 +58,9 @@ impl Entry {
             more: task.more || long,
             repeats: task.repeat == TaskRepeat::Other,
         };
-        if let Some(day) = due.filter(|_| task.done) {
-            let next = day.checked_add(WEEK).ok()?;
+        let week = due.and_then(|_| this_week(source));
+        if let Some((week, next)) = week.filter(|(week, _)| task.done || *week != Week::Open) {
+            let next = next?;
             let change = TaskChange {
                 done: Some(false),
                 due: Some(next),
@@ -70,7 +68,13 @@ impl Entry {
             };
             entry.text = stube_ical::change_task(source, now, &change).ok()?;
             entry.due = Some(next);
-            entry.state = State::MovedOn;
+            entry.more = long || Text::parse(&entry.text)?.more;
+            // Leaving a week out is not doing it.
+            entry.state = if task.done || week == Week::Done {
+                State::MovedOn
+            } else {
+                State::Open
+            };
         }
         entry.due.is_none_or(|day| day.year() > 0).then_some(entry)
     }

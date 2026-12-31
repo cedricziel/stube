@@ -170,6 +170,8 @@ class GermanTransfersTexts extends TransfersTexts {
   String get copyInterrupted =>
       'Das Kopieren wurde unterbrochen. ${_say('Sieh', 'Sehen Sie')} am Ziel nach, ob dort unvollständige Dateien liegen.';
   @override
+  String get copyHere => 'Neue Kopie hier speichern';
+  @override
   String get copyNone => 'Es wurde nichts kopiert.';
   @override
   String copyVerified(String folder, int files) =>
