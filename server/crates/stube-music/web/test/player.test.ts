@@ -388,3 +388,74 @@ test("music_space_does_only_what_the_focused_control_does", async () => {
   await userEvent.keyboard(" ");
   await playing(2);
 });
+
+test.each(["row", "player"])(
+  "music_loads_a_failed_track_again_from_the_%s_button",
+  async (place) => {
+    const broken = [1];
+    const { ui, player, audio, press, playing } = open({
+      broken,
+      status: () => 500,
+      route: "/tracks",
+    });
+    await press("Play Moss");
+    await ui.findByRole("alert");
+    // It is stopped, and both places say so.
+    const again = () =>
+      place === "row"
+        ? ui.getByRole("button", { name: "Play Moss" })
+        : player().getByRole("button", { name: "Play" });
+    await vi.waitFor(() => {
+      expect(player().getByRole("button", { name: "Play" })).toBeDefined();
+      expect(ui.getByRole("button", { name: "Play Moss" })).toBeDefined();
+    });
+    expect(audio().error).not.toBeNull();
+    broken.length = 0;
+    await userEvent.click(again());
+    await playing(1);
+    expect(audio().error).toBeNull();
+  },
+);
+
+test.each(["row", "player"])(
+  "music_shows_a_track_that_broke_as_stopped_and_loads_it_from_the_%s_button",
+  async (place) => {
+    const { ui, player, audio, press, playing } = open({
+      status: () => 500,
+      route: "/tracks",
+    });
+    await press("Play Moss");
+    await playing(1);
+    await vi.waitFor(() => {
+      expect(audio().currentTime).toBeGreaterThan(0);
+    });
+    // It breaks while it plays: the element holds an error and says it plays.
+    Object.defineProperty(audio(), "error", {
+      configurable: true,
+      value: { code: MediaError.MEDIA_ERR_NETWORK },
+    });
+    audio().dispatchEvent(new Event("error"));
+    await ui.findByRole("alert");
+    await vi.waitFor(() => {
+      expect(player().getByRole("button", { name: "Play" })).toBeDefined();
+      expect(ui.getByRole("button", { name: "Play Moss" })).toBeDefined();
+    });
+    let loads = 0;
+    audio().addEventListener("loadstart", () => {
+      loads += 1;
+      Reflect.deleteProperty(audio(), "error");
+    });
+    await userEvent.click(
+      place === "row"
+        ? ui.getByRole("button", { name: "Play Moss" })
+        : player().getByRole("button", { name: "Play" }),
+    );
+    await vi.waitFor(() => {
+      expect(loads).toBe(1);
+    });
+    await playing(1);
+    await vi.waitFor(() => {
+      expect(player().queryByRole("alert")).toBeNull();
+    });
+  },
+);

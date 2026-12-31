@@ -150,6 +150,11 @@ Until the background surface exists, the Music window SHALL open as wide as the 
 - **WHEN** the player waits for a track's sound
 - **THEN** it says that the track is loading until sound is there
 
+#### Scenario: A track that failed
+
+- **WHEN** a track does not load or breaks while it plays, and the member uses the player's or the row's play button
+- **THEN** the player showed it as stopped, and loads it again
+
 #### Scenario: Mute
 
 - **WHEN** the member uses the speaker button, and uses it again

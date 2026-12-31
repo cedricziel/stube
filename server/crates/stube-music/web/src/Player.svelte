@@ -63,7 +63,9 @@
   }
 
   export function toggle() {
-    if (audio.paused) resume();
+    // A track that failed stays failed until it is loaded again.
+    if (audio.error) go(index);
+    else if (audio.paused) resume();
     else audio.pause();
   }
 
@@ -287,6 +289,8 @@
       }}
       onerror={() => {
         settled();
+        // The element may still say that it plays.
+        paused = true;
         void failed();
       }}
     ></audio>
