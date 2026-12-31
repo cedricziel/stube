@@ -461,6 +461,7 @@ void main() {
             destinations: destinations(2),
             onSelected: (_) {},
             aboveNavigation: StubeProgressTray(
+              label: 'Tasks in progress',
               rows: [
                 for (var i = 1; i <= 16; i++)
                   StubeProgressRow(label: 'Upload $i', done: i, total: 20),

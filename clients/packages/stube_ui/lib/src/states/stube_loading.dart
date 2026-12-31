@@ -4,8 +4,8 @@ import '../theme/tokens.dart';
 
 /// A short wait: a spinner with a label that screen readers announce (mobile-apps design D6).
 class StubeLoading extends StatelessWidget {
-  /// Creates the state; [label] says what is loading.
-  const StubeLoading({this.label = 'Loading', super.key});
+  /// Creates the state; [label] says what is loading, in the language of the screen.
+  const StubeLoading({required this.label, super.key});
 
   /// What the person is waiting for.
   final String label;

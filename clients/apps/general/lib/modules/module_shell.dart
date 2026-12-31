@@ -2355,7 +2355,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       );
     }
     final items = _modules.value;
-    if (items == null) return const Scaffold(body: StubeLoading());
+    if (items == null) {
+      return Scaffold(body: StubeLoading(label: HubTexts.of(context).loading));
+    }
     final modules = moduleDestinations(
       items,
       language: StubeLanguageScope.of(context).tag,
