@@ -1,0 +1,314 @@
+import 'dart:async';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/files_place.dart';
+import 'package:general/files_place_page.dart';
+import 'package:general/modules/module_shell.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart';
+
+import '../../../packages/stube_ui/test/support/large_text.dart';
+import 'support/bundled_font.dart';
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/german_screen.dart';
+import 'support/home.dart';
+import 'support/household_server.dart';
+
+final _iphone = TargetPlatformVariant.only(TargetPlatform.iOS);
+
+/// The native side: it keeps one place and who it belongs to.
+class _Phone {
+  Map<String, Object?>? place;
+  final calls = <MethodCall>[];
+  Completer<void>? holdTurnOn;
+  bool refuses = false;
+  bool ended = false;
+
+  Future<Object?> answer(MethodCall call) async {
+    calls.add(call);
+    switch (call.method) {
+      case 'turnOn':
+        await holdTurnOn?.future;
+        if (refuses) throw PlatformException(code: 'failed', message: 'secret');
+        place = (call.arguments as Map).cast<String, Object?>();
+        ended = false;
+      case 'turnOff':
+        place = null;
+        ended = false;
+      case 'state':
+        return {
+          'status': ended ? 'ended' : (place == null ? 'off' : 'on'),
+          'household': place?['household'],
+          'account': place?['account'],
+        };
+    }
+    return null;
+  }
+
+  List<String> get changes => [
+    for (final call in calls)
+      if (call.method != 'state') call.method,
+  ];
+}
+
+/// The setting that shows Stube in the Files app, from the settings row through the real shell
+/// with a synthetic server and native side.
+void main() {
+  late Phone phone;
+  late HouseholdServer server;
+  late AccountSession session;
+  late AccountSessions sessions;
+  late _Phone native;
+
+  setUpAll(loadBundledFont);
+
+  setUp(() async {
+    phone = await Phone.create();
+    server = HouseholdServer();
+    final signedIn = await signInTo(phone, server.client);
+    session = signedIn.session;
+    sessions = signedIn.sessions;
+    native = _Phone();
+  });
+
+  tearDown(() => phone.dispose());
+
+  Map<String, Object?> placeOf(String household) => {
+    'household': household,
+    'account': session.record.accountKey,
+  };
+
+  Future<void> openSettings(
+    WidgetTester tester, {
+    StubeLanguage language = StubeLanguage.english,
+    bool bridged = true,
+  }) async {
+    if (bridged) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        filesPlaceChannel,
+        native.answer,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          filesPlaceChannel,
+          null,
+        ),
+      );
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        builder: (context, child) =>
+            StubeLanguageScope(language: language, child: child!),
+        home: ModuleShell(
+          session: session,
+          sessions: sessions,
+          httpClient: server.client,
+          webSession: WebSessionCleanup(FakeCookieStore()),
+          onSignInAgain: () {},
+          onSignedOut: (_, _) {},
+        ),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () => find.byType(StubeScaffold).evaluate().isNotEmpty,
+      what: 'the signed-in shell',
+    );
+    await chooseSettings(tester);
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.ensureVisible(find.text(label));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('shows_the_place_with_a_code_and_no_token', (tester) async {
+    await openSettings(tester);
+    expect(find.text('Off'), findsOneWidget);
+    await tap(tester, 'Show in Files');
+    expect(find.textContaining('mail'), findsOneWidget);
+    await tap(tester, 'Turn on');
+
+    expect(find.textContaining('Stube is in the Files app'), findsOneWidget);
+    expect(server.filesPlaceCodes, [homeId]);
+    final sent = native.calls.singleWhere((c) => c.method == 'turnOn');
+    expect(sent.arguments, {
+      'code': 'place-code-1',
+      'server': home,
+      'name': 'Flat',
+      ...placeOf(homeId),
+    });
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('On'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('turns_it_off', (tester) async {
+    native.place = placeOf(homeId);
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tap(tester, 'Turn off');
+    expect(native.changes, ['turnOff']);
+    expect(find.text('Turn on'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('says_while_it_connects_and_asks_once', (tester) async {
+    server.holdFilesPlace = Completer();
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tester.tap(find.text('Turn on'));
+    await tester.pump();
+    expect(find.text('Connecting'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
+    server.holdFilesPlace!.complete();
+    await tester.pumpAndSettle();
+    expect(server.filesPlaceCodes, hasLength(1));
+    expect(find.text('Turn off'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('an_older_server_needs_an_update', (tester) async {
+    server.filesPlaceStatus = 404;
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tap(tester, 'Turn on');
+    expect(find.textContaining('server needs an update'), findsOneWidget);
+    expect(native.changes, isEmpty);
+  }, variant: _iphone);
+
+  testWidgets('a_refusal_of_the_phone_can_be_tried_again', (tester) async {
+    native.refuses = true;
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tap(tester, 'Turn on');
+    expect(find.textContaining('Could not change this'), findsOneWidget);
+    expect(find.textContaining('secret'), findsNothing);
+    native.refuses = false;
+    await tap(tester, 'Turn on');
+    expect(find.textContaining('Stube is in the Files app'), findsOneWidget);
+    expect(server.filesPlaceCodes, hasLength(2));
+  }, variant: _iphone);
+
+  testWidgets('an_ended_sign_in_can_be_renewed', (tester) async {
+    native
+      ..place = placeOf(homeId)
+      ..ended = true;
+    await openSettings(tester);
+    expect(find.text('Signed out'), findsOneWidget);
+    await tap(tester, 'Show in Files');
+    expect(find.textContaining('sign-in for the Files app'), findsOneWidget);
+    await tap(tester, 'Sign in again');
+    expect(find.textContaining('Stube is in the Files app'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('switching_the_household_ends_it', (tester) async {
+    native.place = placeOf(homeId);
+    server.modules[cabinId] = [navModule('files', 'Files', icon: 'folder')];
+    await openSettings(tester);
+    await tap(tester, 'Household');
+    await tester.tap(find.text('Cabin'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Switched to Cabin').evaluate().isNotEmpty,
+      what: 'the other household',
+    );
+    expect(native.changes, ['turnOff']);
+    await chooseSettings(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('Off'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('a_place_of_another_account_goes', (tester) async {
+    native.place = {'household': homeId, 'account': 'somebody'};
+    await openSettings(tester);
+    expect(native.changes, ['turnOff']);
+    expect(find.text('Off'), findsOneWidget);
+  }, variant: _iphone);
+
+  testWidgets('a_place_added_while_hub_leaves_goes_again', (tester) async {
+    native.holdTurnOn = Completer();
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tester.tap(find.text('Turn on'));
+    await settle(tester, done: () => native.changes.isNotEmpty);
+    await tester.pumpWidget(const SizedBox());
+    native.holdTurnOn!.complete();
+    await settle(tester, done: () => native.changes.length > 1);
+    expect(native.changes, ['turnOn', 'turnOff']);
+    expect(native.place, isNull);
+  }, variant: _iphone);
+
+  testWidgets('a_code_that_comes_too_late_is_not_used', (tester) async {
+    server.holdFilesPlace = Completer();
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tester.tap(find.text('Turn on'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    server.holdFilesPlace!.complete();
+    await settle(tester, done: () => server.filesPlaceCodes.isNotEmpty);
+    expect(native.changes, isEmpty);
+  }, variant: _iphone);
+
+  testWidgets('stays_hidden_without_a_native_side', (tester) async {
+    await openSettings(tester, bridged: false);
+    expect(find.text('Show in Files'), findsNothing);
+  }, variant: _iphone);
+
+  testWidgets('stays_hidden_in_a_household_without_files', (tester) async {
+    server.modules[homeId] = [navModule('music', 'Music', icon: 'music')];
+    await openSettings(tester);
+    expect(find.text('Show in Files'), findsNothing);
+  }, variant: _iphone);
+
+  for (final language in StubeLanguage.values) {
+    testWidgets('reads_well_large_in_${language.name}', (tester) async {
+      useLargeTextPhone(tester);
+      native.place = placeOf(homeId);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        filesPlaceChannel,
+        native.answer,
+      );
+      final place = FilesPlace(
+        household: homeId,
+        account: session.record.accountKey,
+        server: session.server.origin,
+        api: () => throw StateError('no request is due'),
+        isCurrent: () => true,
+      );
+      addTearDown(place.dispose);
+      await place.read();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: StubeLanguageScope(
+            language: language,
+            child: FilesPlacePage(place: place),
+          ),
+        ),
+      );
+      for (final status in ['on', 'off', 'ended']) {
+        if (status == 'off') native.place = null;
+        native.ended = status == 'ended';
+        if (native.ended) native.place = placeOf(homeId);
+        await place.read();
+        await tester.pumpAndSettle();
+        expectReadable(tester);
+        if (language.locale.languageCode == 'de') {
+          expectGerman(tester, formal: language == StubeLanguage.germanFormal);
+        }
+      }
+    }, variant: _iphone);
+  }
+}

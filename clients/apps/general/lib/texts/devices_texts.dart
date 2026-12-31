@@ -1,5 +1,6 @@
 import 'package:stube_core/stube_core.dart' show StepUpProblem;
 
+import '../files_place.dart' show FilesPlaceFailure, FilesPlaceStatus;
 import 'members_texts.dart';
 
 /// The device whose steps are shown.
@@ -187,6 +188,33 @@ abstract class DevicesTexts {
 
   /// Goes on, and [replaces] a connection.
   String goOn({required bool replaces});
+
+  /// Shows Stube in the system's Files app.
+  String get filesPlace;
+
+  /// How that stands, in a word.
+  String filesPlaceState(FilesPlaceStatus status);
+
+  /// What it gives, or what became of it.
+  String filesPlaceMeaning(FilesPlaceStatus status);
+
+  /// What ends it.
+  String get filesPlaceEnds;
+
+  /// Why it did not work.
+  String filesPlaceFailed(FilesPlaceFailure failure);
+
+  /// Adds it.
+  String get turnOn;
+
+  /// Removes it.
+  String get turnOff;
+
+  /// Gives it a new sign-in.
+  String get signInAgain;
+
+  /// While it is added or removed.
+  String get connecting;
 
   /// The page of the sign-ins.
   String get sessions;
@@ -414,6 +442,42 @@ class EnglishDevicesTexts extends DevicesTexts {
   @override
   String goOn({required bool replaces}) =>
       replaces ? 'Replace and continue' : 'Continue';
+  @override
+  String get filesPlace => 'Show in Files';
+  @override
+  String filesPlaceState(FilesPlaceStatus status) => switch (status) {
+    FilesPlaceStatus.on => 'On',
+    FilesPlaceStatus.ended => 'Signed out',
+    FilesPlaceStatus.busy => connecting,
+    FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Off',
+  };
+  @override
+  String filesPlaceMeaning(FilesPlaceStatus status) => switch (status) {
+    FilesPlaceStatus.on => 'Stube is in the Files app. Other apps find your files there too, for example to attach one to a mail.',
+    FilesPlaceStatus.ended =>
+      'The sign-in for the Files app ended, so it no longer shows your files.',
+    _ => "See your files and shared folders in this device's Files app, and attach them to a mail or a message without opening Hub.",
+  };
+  @override
+  String get filesPlaceEnds =>
+      'Signing out of Hub or switching the household turns it off.';
+  @override
+  String filesPlaceFailed(FilesPlaceFailure failure) => switch (failure) {
+    FilesPlaceFailure.outdated =>
+      'Your server needs an update before it can do this.',
+    FilesPlaceFailure.server =>
+      'The server did not allow it or did not answer. Try again.',
+    FilesPlaceFailure.device =>
+      'Could not change this in the Files app. Try again.',
+  };
+  @override
+  String get turnOn => 'Turn on';
+  @override
+  String get turnOff => 'Turn off';
+  @override
+  String get signInAgain => 'Sign in again';
+  @override
+  String get connecting => 'Connecting';
   @override
   String get sessions => 'Sessions and devices';
   @override
