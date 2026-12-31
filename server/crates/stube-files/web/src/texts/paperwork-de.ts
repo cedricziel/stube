@@ -65,7 +65,7 @@ export const paperwork: PaperworkTexts = {
     name: "Name",
     noName: "Gib einen Namen ein.",
     badName: "Ein Name darf weder / noch \\ enthalten.",
-    optional: "Freiwillig. Die Suche findet den Brief auch damit.",
+    optional: "Optional. Die Suche findet den Brief auch damit.",
     findingFolder: "Ordner wird gesucht",
     folder: "Ordner",
     noFolder: "Wähle einen Ordner.",
@@ -74,7 +74,7 @@ export const paperwork: PaperworkTexts = {
     onlyYou: "Nur du kannst sehen, was hier liegt",
     whoUnknown: "Noch nicht bekannt, wer sehen kann, was hier liegt",
     notMade: (folder, why) =>
-      `Der Ordner „${folder}“ konnte nicht erstellt werden. Der Server meldet: „${why}“`,
+      `Der Ordner „${folder}“ konnte nicht erstellt werden. ${why === null ? "Die Verbindung ist abgebrochen." : `Der Server meldet: „${why}“`}`,
     folderThere: (folder) =>
       `Den Ordner „${folder}“ gibt es schon. Prüfe, wer ihn sehen kann, und füge den Brief dann noch einmal hinzu.`,
     add: "Brief hinzufügen",

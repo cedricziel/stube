@@ -4,7 +4,7 @@
   interface Row {
     id: string;
     name: string;
-    count: number;
+    count: number | null;
   }
 
   type Sort = { column: string; direction: "ascending" | "descending" } | null;
@@ -42,7 +42,7 @@
       header: "Count",
       sortable: false,
       align: "end",
-      render: (row) => String(row.count),
+      render: (row) => (row.count === null ? "" : String(row.count)),
     },
   ];
 

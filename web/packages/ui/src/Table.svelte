@@ -357,8 +357,12 @@
     margin: 0;
   }
   @media (max-width: 720px) {
-    .detail {
+    /* A label without a value says nothing. */
+    .detail:has(dd:not(:empty)) {
       display: table-row;
+    }
+    .detail div:has(> dd:empty) {
+      display: none;
     }
     th[data-priority]:not([data-priority="1"]),
     td[data-priority]:not([data-priority="1"]) {

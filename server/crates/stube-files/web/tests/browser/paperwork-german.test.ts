@@ -69,6 +69,15 @@ it("the_list_of_paperwork_fits_a_small_phone_in_german", async () => {
   // A table that is too wide widens the list, and with it the search field.
   const list = ui.getByRole("group", { name: "Unterlagen" });
   expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(320);
+  // A name on two lines starts where a short one does, and nothing says what is not known.
+  const name = ui.getByRole("button", { name: letter.name });
+  const written = document.createRange();
+  written.selectNodeContents(name);
+  const lines = [...written.getClientRects()].map(({ left }) => left);
+  expect(lines.length).toBeGreaterThan(1);
+  expect(Math.max(...lines) - Math.min(...lines)).toBeLessThan(1);
+  for (const label of ui.queryAllByText("Absender"))
+    expect(label.checkVisibility()).toBe(false);
   document.body.style.letterSpacing = "";
   ui.unmount();
 });

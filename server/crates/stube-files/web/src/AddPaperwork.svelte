@@ -257,7 +257,7 @@
     } catch (error) {
       const there = existingFolder(error);
       if (!there) {
-        notice = t.notMade(PAPERWORK, toProblem(error, w.unread).title);
+        notice = t.notMade(PAPERWORK, error instanceof ProblemError ? error.title : null);
         return undefined;
       }
       // Made meanwhile, and perhaps shared: who can see it has to be on the page first.
