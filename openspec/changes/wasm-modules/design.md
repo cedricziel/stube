@@ -89,7 +89,13 @@ These are constants. A setting can follow when a module needs one. Epoch interru
 
 ### D9. Retries
 
-Actions use the gateway's `Replay` mode: a completed response is stored and returned for the same key. The response is stored after the component's Records changes, so a crash between the two can repeat a change. Tables avoids this by storing the response in the same transaction. A component can make several changes in one call, each in its own transaction, so that path does not fit yet. The author guide says so.
+A stored response must not outlive the access it was made with. If the gateway replayed it by itself, a member whose grant was removed could repeat an old request for 24 hours and still read the record.
+
+- Read-only actions store nothing. A repeated request runs again, against current grants.
+- Other actions use `ReplayAuthorized` on REST and `transactional_replay` on MCP. The host, not the component, wraps their result as `{"result": …, "collections": [{"id": …, "role": …}]}`. The list names every collection the call opened, with the caller's role at that time.
+- On a replay the host opens each collection again as the caller. If one is gone, or the role is now lower, the answer is the problem for an unknown ID, without the stored response. The component does not run.
+
+The host stores the response in its own transaction after the component returns. A crash between the component's changes and that transaction can repeat a change. Tables avoids this by storing the response together with its one change. A component can make several changes in one call, each in its own transaction, so that path does not fit yet. The author guide says so.
 
 ## Data
 

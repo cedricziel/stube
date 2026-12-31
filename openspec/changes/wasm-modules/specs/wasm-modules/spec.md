@@ -74,6 +74,14 @@ A component SHALL reach only its own collections, as the member who made the cal
 - **WHEN** a client repeats a completed change with the same `Idempotency-Key`
 - **THEN** it receives the first response and the component does not run again
 
+#### Scenario: Retried change after access ended
+- **WHEN** a member repeats a completed change with the same `Idempotency-Key` after losing the grant, or after their role was lowered
+- **THEN** both transports return 404 `urn:stube:problem:not-found` without the first response, and the component does not run
+
+#### Scenario: Repeated read after access ended
+- **WHEN** a member repeats a read-only action with the same `Idempotency-Key` after losing the grant
+- **THEN** the action runs against current grants and returns 404 `urn:stube:problem:not-found`
+
 ### Requirement: Hold a component to its declaration
 
 The host SHALL enforce what an action declares about itself.

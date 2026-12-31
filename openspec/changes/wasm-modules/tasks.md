@@ -25,7 +25,7 @@ Removes the risk that one module takes the server down with it.
 
 Ends with a member adding an item through REST and finding it through MCP.
 
-- [ ] 4.1 Fail `action_parity_over_rest_and_mcp`, `missing_scope_hides_the_tool_and_forbids_the_route`, `module_that_is_off_is_unreachable`, `invalid_input_never_reaches_the_component` and `retried_change_runs_once` before adding the `Module` adapter and its routes.
+- [ ] 4.1 Fail `action_parity_over_rest_and_mcp`, `missing_scope_hides_the_tool_and_forbids_the_route`, `module_that_is_off_is_unreachable`, `invalid_input_never_reaches_the_component`, `retried_change_runs_once` and `replay_after_revocation_reveals_nothing` on both transports before adding the `Module` adapter and its routes.
 - [ ] 4.2 Fail `folder_unset_changes_nothing`, `faulty_package_is_left_out_and_the_rest_starts` and `removed_package_keeps_its_records` before reading `[wasm_modules]` in the server and the worker.
 
 ## 5. Build one yourself
