@@ -23,7 +23,7 @@ use calendars::{ADDED, COLLECTIONS, CalendarKind, Place};
 use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
-    Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
+    Capability, CoreProblem, Hosts, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
     PrincipalKind, Problem, TxScope,
     collections::{added::Row, hold_access},
     db::sqlx,
@@ -52,6 +52,7 @@ impl Module for Calendar {
                 Capability::Events,
                 Capability::Search,
                 Capability::Dates,
+                Capability::HttpOutbound(Hosts::Any),
             ])
     }
     fn contribute(&self, c: &mut stube_sdk::Contributions) -> Result<(), stube_sdk::ModuleError> {
@@ -73,6 +74,7 @@ impl Module for Calendar {
         for r in api::routes() {
             c.add(r);
         }
+        c.add(subscriptions::route());
         c.add(import::route(&self.1));
         c.add(save::route());
         for resolver in save::Resolver::ALL {

@@ -1,14 +1,27 @@
-//! Subscribed calendars: the sealed feed address and the view of a subscription in the
-//! calendar lists.
-use crate::{Place, Store, calendars::CalendarKind, database_error};
-use serde::Serialize;
+//! Subscribed calendars: the sealed feed address, the route that stores one and the
+//! view of a subscription in the calendar lists.
+use crate::{
+    Place, Store,
+    api::{components, json_body, operation, respond},
+    calendars::{ADDED, CalendarInfo, CalendarKind},
+    database_error,
+    edit::input,
+    fields::invalid,
+    manage::{self, answer, colour, open, still_theirs},
+};
+use axum::{Extension, body::Bytes, extract::State, response::Response, routing::post};
+use http::Method;
+use serde::{Deserialize, Serialize};
 use stube_sdk::{
-    CoreProblem, ModuleCtx, Problem,
+    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta,
+    RouteSpec, StoredResponse,
     db::sqlx,
+    http::HouseholdPrincipal,
     openapi::{
         PartialSchema as _,
         openapi::{RefOr, schema::Schema},
     },
+    route::IdempotencyMode,
     sealer::SealError,
     time::{OffsetDateTime, format_description::well_known::Rfc3339},
 };
@@ -20,6 +33,9 @@ use uuid::Uuid;
 pub(crate) const ADDRESS_PURPOSE: &str = "stube/calendar/feed-address/v1";
 /// Sealing purpose of the server that answered last.
 pub(crate) const SERVER_PURPOSE: &str = "stube/calendar/feed-server/v1";
+const PATH: &str = "/subscriptions";
+const ADDRESS_DETAIL: &str = "Give the HTTPS address of a public calendar. It must not need a user name or password, and it must not be in the home network.";
+const BODY_DETAIL: &str = "Send a JSON object with an address, a name and an optional colour.";
 
 /// The household and calendar that an address belongs to. A copy in another calendar
 /// or another household does not open.
@@ -34,13 +50,6 @@ fn context(household: Uuid, calendar: Uuid) -> [u8; 32] {
 ///
 /// # Errors
 /// [`Problem`] internal when the instance cannot seal.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used by the subscription route in the next commit"
-    )
-)]
 pub(crate) fn seal_address(
     ctx: &ModuleCtx,
     household: Uuid,
@@ -93,6 +102,45 @@ fn host_of(address: &str) -> Option<String> {
     url.host_str().map(str::to_owned)
 }
 
+/// Checks an address and returns it as `https:`. The answer never repeats the address.
+fn readable_address(ctx: &ModuleCtx, raw: &str) -> Result<String, Problem> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.chars().count() > 2048 {
+        return Err(invalid("address", ADDRESS_DETAIL));
+    }
+    let normalized = if raw
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("webcal:"))
+    {
+        format!("https:{}", &raw[7..])
+    } else {
+        raw.to_owned()
+    };
+    let outbound = ctx
+        .http_outbound()
+        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+    outbound
+        .check(&normalized)
+        .map_err(|_| invalid("address", ADDRESS_DETAIL))?;
+    if host_of(&normalized).is_none() {
+        return Err(invalid("address", ADDRESS_DETAIL));
+    }
+    Ok(normalized)
+}
+
+/// A calendar to subscribe to. Only its owner sees it.
+#[derive(Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionDraft {
+    /// The HTTPS address of a public calendar, at most 2048 characters.
+    address: String,
+    /// 1 to 60 characters. Not Private or Household.
+    name: String,
+    /// One of the eight colours. The first that the person does not see yet when left out.
+    #[serde(default)]
+    colour: Option<String>,
+}
+
 /// How a subscription is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -127,6 +175,8 @@ pub(crate) enum SubscriptionProblem {
     Private,
     /// The calendar is empty.
     Empty,
+    /// The calendar cannot be read fully.
+    Damaged,
     /// The address cannot be opened.
     Sealed,
 }
@@ -142,6 +192,7 @@ impl SubscriptionProblem {
             "no_uid" => Self::NoUid,
             "private" => Self::Private,
             "empty" => Self::Empty,
+            "damaged" => Self::Damaged,
             "sealed" => Self::Sealed,
             _ => return None,
         })
@@ -170,6 +221,15 @@ pub(crate) struct SubscriptionInfo {
     /// Private events that are not stored, for the owner only.
     #[serde(rename = "private", skip_serializing_if = "Option::is_none")]
     withheld: Option<i64>,
+}
+
+impl SubscriptionInfo {
+    /// A change answer names no server; only the lists do.
+    pub(crate) fn without_hosts(mut self) -> Self {
+        self.server = None;
+        self.answered_by = None;
+        self
+    }
 }
 
 #[derive(sqlx::FromRow)]
@@ -261,4 +321,104 @@ pub(crate) fn schemas() -> Vec<(&'static str, RefOr<Schema>)> {
         ("SubscriptionState", SubscriptionState::schema()),
         ("SubscriptionProblem", SubscriptionProblem::schema()),
     ]
+}
+
+/// Reads a subscription body with one fixed answer that repeats no field or value.
+fn read_draft(body: &[u8]) -> Result<SubscriptionDraft, Problem> {
+    serde_json::from_slice(body)
+        .map_err(|_| Problem::validation([FieldError::new("", BODY_DETAIL)]))
+}
+
+async fn create(
+    ctx: &ModuleCtx,
+    principal: &Principal,
+    store: &mut Store,
+    draft: &SubscriptionDraft,
+) -> Result<CalendarInfo, Problem> {
+    let name = manage::name(&draft.name)?;
+    let colour = match &draft.colour {
+        Some(name) => colour(name)?,
+        None => store.free_colour().await?,
+    };
+    let address = readable_address(ctx, &draft.address)?;
+    let colour = [("colour", colour.name())];
+    let made = ADDED
+        .create(ctx, &mut store.tx, principal, &name, &colour)
+        .await;
+    let row = made.map_err(|problem| {
+        if problem.status() != http::StatusCode::INSUFFICIENT_STORAGE {
+            return problem;
+        }
+        problem.with_detail(format!(
+            "You can add {}. A deleted one counts until it is gone for good.",
+            stube_sdk::collections::added::LIMIT
+        ))
+    })?;
+    let household = store.tx.household().uuid();
+    let sealed = seal_address(ctx, household, row.id, &address)?;
+    sqlx::query("INSERT INTO subscriptions(household_id,calendar_id,address) VALUES ($1,$2,$3)")
+        .bind(household)
+        .bind(row.id)
+        .bind(sealed)
+        .execute(store.tx.conn())
+        .await
+        .map_err(database_error)?;
+    let place = Place::new(row.id, CalendarKind::Added, row.edits);
+    store.added.push(row);
+    manage::describe(ctx, store, place).await
+}
+
+async fn add(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    replay: Option<Extension<StoredResponse>>,
+    body: Bytes,
+) -> Result<Response, Problem> {
+    let mut store = open(&ctx, &p).await?;
+    store.shared()?;
+    let stored = if let Some(Extension(stored)) = replay {
+        if (200..300).contains(&stored.status) {
+            still_theirs(&store, &input(serde_json::from_slice(&stored.body))?)?;
+        }
+        stored
+    } else {
+        let draft: SubscriptionDraft = read_draft(&body)?;
+        let response = answer(201, &create(&ctx, &p, &mut store, &draft).await?)?;
+        if let Some(Extension(ticket)) = completion {
+            ticket.complete(store.tx.conn(), &response).await?;
+        }
+        response
+    };
+    store.commit().await?;
+    respond(stored)
+}
+
+pub(crate) fn route() -> RouteSpec {
+    let mut created = operation(
+        "createSubscription",
+        "CalendarInfo",
+        "The new subscribed calendar, which only the caller sees",
+        false,
+    )
+    .description(Some("Subscribes to a calendar at an HTTPS address. The address is sealed and never returned. Each person can add 20 calendars"))
+    .request_body(Some(json_body("SubscriptionDraft")))
+    .build();
+    if let Some(answer) = created.responses.responses.remove("200") {
+        created.responses.responses.insert("201".into(), answer);
+    }
+    let with = |name, schema| {
+        components(
+            [(name, schema)]
+                .into_iter()
+                .chain(crate::calendars::schemas()),
+        )
+    };
+    RouteSpec::new(1, Method::POST, PATH, post(add), created)
+        .with_components(with("SubscriptionDraft", SubscriptionDraft::schema()))
+        .with_meta(
+            RouteMeta::rest(&Method::POST)
+                .with_idempotency(IdempotencyMode::ReplayAuthorized)
+                .with_extra_scope("calendar:read"),
+        )
 }

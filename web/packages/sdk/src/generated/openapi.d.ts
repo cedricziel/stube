@@ -210,6 +210,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/calendar/v1/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Subscribes to a calendar at an HTTPS address. The address is sealed and never returned. Each person can add 20 calendars */
+        post: operations["createSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/contacts/v1/books": {
         parameters: {
             query?: never;
@@ -7689,6 +7706,15 @@ export interface components {
             account: components["schemas"]["StorageLevel"];
             household?: components["schemas"]["StorageLevel"] | null;
         };
+        /** @description A calendar to subscribe to. Only its owner sees it. */
+        SubscriptionDraft: {
+            /** @description The HTTPS address of a public calendar, at most 2048 characters. */
+            address: string;
+            /** @description One of the eight colours. The first that the person does not see yet when left out. */
+            colour?: string | null;
+            /** @description 1 to 60 characters. Not Private or Household. */
+            name: string;
+        };
         /** @description What the calendar lists say about a subscription. */
         SubscriptionInfo: {
             /** @description The host that answered last when it is another one, for the owner only. */
@@ -7714,7 +7740,7 @@ export interface components {
          * @description Why the last read failed, for the owner only.
          * @enum {string}
          */
-        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "sealed";
+        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "damaged" | "sealed";
         /**
          * @description How a subscription is doing.
          * @enum {string}
@@ -9214,6 +9240,69 @@ export interface operations {
             };
             /** @description Missing scope or permission */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SubscriptionDraft"];
+            };
+        };
+        responses: {
+            /** @description The new subscribed calendar, which only the caller sees */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

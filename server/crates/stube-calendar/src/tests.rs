@@ -18,6 +18,22 @@ use stube_sdk::{
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSearch};
 
+/// No test here sends an address through the guarded client.
+struct NoOutbound;
+
+impl stube_sdk::HttpOutbound for NoOutbound {
+    fn check(&self, _: &str) -> Result<(), stube_sdk::EgressError> {
+        Ok(())
+    }
+
+    fn send(
+        &self,
+        _: stube_sdk::OutboundRequest,
+    ) -> BoxFuture<'_, Result<stube_sdk::OutboundResponse, stube_sdk::EgressError>> {
+        Box::pin(async { Err(stube_sdk::EgressError::UpstreamFailed) })
+    }
+}
+
 /// As when Contacts is off.
 struct NoDates;
 
@@ -112,6 +128,10 @@ fn context(db: &TestDb) -> ModuleCtx {
             Arc::new(stube_authz::engine::Engine::new(Arc::new(schema))),
             "calendar",
         )),
+    )
+    .service::<dyn stube_sdk::HttpOutbound>(
+        Capability::HttpOutbound(stube_sdk::Hosts::Any),
+        Arc::new(NoOutbound),
     )
     .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<dyn Jobs>(Capability::Jobs, Arc::new(NoJobs))

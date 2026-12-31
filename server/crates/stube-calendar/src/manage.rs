@@ -57,7 +57,7 @@ struct CalendarChange {
 }
 
 /// A name that says nothing false in a list or a question.
-fn name(name: &str) -> Result<String, Problem> {
+pub(crate) fn name(name: &str) -> Result<String, Problem> {
     valid_name(name, LONGEST).map_err(|refused| {
         let detail = match refused {
             NameRefused::Hidden => {
@@ -85,7 +85,7 @@ pub(crate) async fn describe(
     store: &mut Store,
     place: Place,
 ) -> Result<CalendarInfo, Problem> {
-    let described = store.described(ctx, &[place]).await?.pop();
+    let described = store.changed(ctx, &[place]).await?.pop();
     described.ok_or_else(|| Problem::core(CoreProblem::Internal))
 }
 
@@ -191,7 +191,9 @@ async fn add(
     // A guest has no part in the household's calendar, and adds none.
     store.shared()?;
     let stored = if let Some(Extension(stored)) = replay {
-        still_theirs(&store, &input(serde_json::from_slice(&stored.body))?)?;
+        if (200..300).contains(&stored.status) {
+            still_theirs(&store, &input(serde_json::from_slice(&stored.body))?)?;
+        }
         stored
     } else {
         let draft = input(serde_json::from_slice(&body))?;

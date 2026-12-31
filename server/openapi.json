@@ -10888,6 +10888,32 @@
         ],
         "type": "object"
       },
+      "SubscriptionDraft": {
+        "additionalProperties": false,
+        "description": "A calendar to subscribe to. Only its owner sees it.",
+        "properties": {
+          "address": {
+            "description": "The HTTPS address of a public calendar, at most 2048 characters.",
+            "type": "string"
+          },
+          "colour": {
+            "description": "One of the eight colours. The first that the person does not see yet when left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "1 to 60 characters. Not Private or Household.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "name"
+        ],
+        "type": "object"
+      },
       "SubscriptionInfo": {
         "description": "What the calendar lists say about a subscription.",
         "properties": {
@@ -10960,6 +10986,7 @@
           "no_uid",
           "private",
           "empty",
+          "damaged",
           "sealed"
         ],
         "type": "string"
@@ -13962,6 +13989,96 @@
         "security": [
           {
             "oidc": [
+              "calendar:read"
+            ]
+          }
+        ],
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/api/calendar/v1/subscriptions": {
+      "post": {
+        "description": "Subscribes to a calendar at an HTTPS address. The address is sealed and never returned. Each person can add 20 calendars",
+        "operationId": "createSubscription",
+        "parameters": [
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubscriptionDraft"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarInfo"
+                }
+              }
+            },
+            "description": "The new subscribed calendar, which only the caller sees"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "calendar:write",
               "calendar:read"
             ]
           }

@@ -10842,6 +10842,31 @@ class StorageUsage {
   };
 }
 
+/// A calendar to subscribe to. Only its owner sees it.
+class SubscriptionDraft {
+  const SubscriptionDraft({
+    required this.address,
+    this.colour,
+    required this.name,
+  });
+
+  factory SubscriptionDraft.fromJson(Map<String, dynamic> json) =>
+      SubscriptionDraft(
+        address: json['address'] as String,
+        colour: json['colour'] == null ? null : json['colour'] as String,
+        name: json['name'] as String,
+      );
+
+  final String address;
+  final String? colour;
+  final String name;
+  Map<String, dynamic> toJson() => {
+    'address': address,
+    if (colour != null) 'colour': colour!,
+    'name': name,
+  };
+}
+
 /// What the calendar lists say about a subscription.
 class SubscriptionInfo {
   const SubscriptionInfo({
@@ -10899,6 +10924,7 @@ enum SubscriptionProblem {
   noUid('no_uid'),
   private('private'),
   empty('empty'),
+  damaged('damaged'),
   sealed_('sealed');
 
   const SubscriptionProblem(this.wire);

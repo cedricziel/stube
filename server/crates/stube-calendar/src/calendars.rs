@@ -347,7 +347,7 @@ impl Store {
         (ids, self.shared.is_some())
     }
 
-    fn row(&self, place: Place) -> Option<&Row> {
+    pub(crate) fn row(&self, place: Place) -> Option<&Row> {
         self.added.iter().find(|row| row.id == place.id)
     }
 
@@ -407,11 +407,29 @@ impl Store {
         })
     }
 
-    /// The calendars as the list shows them.
+    /// The calendars as the list shows them, with the owner's server names.
     pub(crate) async fn described(
         &mut self,
         ctx: &ModuleCtx,
         places: &[Place],
+    ) -> Result<Vec<CalendarInfo>, Problem> {
+        self.describe(ctx, places, true).await
+    }
+
+    /// The calendars as a change answers with them, without server names.
+    pub(crate) async fn changed(
+        &mut self,
+        ctx: &ModuleCtx,
+        places: &[Place],
+    ) -> Result<Vec<CalendarInfo>, Problem> {
+        self.describe(ctx, places, false).await
+    }
+
+    async fn describe(
+        &mut self,
+        ctx: &ModuleCtx,
+        places: &[Place],
+        hosts: bool,
     ) -> Result<Vec<CalendarInfo>, Problem> {
         let (ids, shared) = self.columns();
         let counts: Vec<(Option<Uuid>, i64)> = sqlx::query_as(
@@ -434,7 +452,9 @@ impl Store {
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
-            let subscription = subscriptions::info(ctx, self, place).await?;
+            let subscription = subscriptions::info(ctx, self, place)
+                .await?
+                .map(|info| if hosts { info } else { info.without_hosts() });
             let abandoned = self.row(place).is_some_and(|row| row.owner.is_none());
             let takes = abandoned && {
                 let refusal = ADDED.take_over_refusal(ctx, &mut self.tx, place.id, self.caller);
