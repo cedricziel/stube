@@ -43,6 +43,11 @@ struct ChoreRows: View {
       Label(overdue ? "Overdue · \(chore.dueDate)" : "Due \(chore.dueDate)", systemImage: "repeat")
         .font(.footnote)
         .foregroundStyle(.orange)
+      if chore.repeatsOnPhone == true {
+        Text("Tick it off in your reminders or calendar app.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+      }
     }
     .accessibilityElement(children: .combine)
   }

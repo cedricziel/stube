@@ -138,6 +138,7 @@ void main() {
         'id': 'bins',
         'title': 'bins',
         'due_on': due,
+        'repeats_on_phone': true,
       });
     }
     status = 409;

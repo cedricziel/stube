@@ -193,6 +193,21 @@ extension ShoppingTests {
     #expect(reader.showsEmpty)
   }
 
+  @Test func weekOfAnotherApp() throws {
+    var value = response
+    value["chores"] = [
+      ["id": "c", "title": "Bins", "due_on": "2026-12-31", "repeats_on_phone": true],
+      ["id": "d", "title": "Wash", "due_on": "2027-01-03"],
+    ]
+    let bridge = ShoppingBridge()
+    let reply = bridge.reply(value, generation: bridge.generation, paired: true)
+    var reader = Shopping()
+    let request = reader.begin()
+    reader.receive(reply, for: request, at: now)
+    let weekly = try #require(reader.page?.weekly)
+    #expect(weekly.map(\.repeatsOnPhone) == [true, nil])
+  }
+
   @Test func wristResume() {
     var reader = Shopping()
     let first = reader.begin()
