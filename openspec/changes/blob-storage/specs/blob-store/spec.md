@@ -337,7 +337,7 @@ The system SHALL stream blob reads and upload bodies, holding at most 1 MiB of b
 
 #### Scenario: Check without the write scope
 
-- **WHEN** a token without scope `core:write` calls check
+- **WHEN** a token without scope `core:upload` calls check
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
 #### Scenario: Batch too large

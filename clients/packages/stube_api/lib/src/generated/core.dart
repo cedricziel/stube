@@ -208,6 +208,14 @@ class CoreApi {
   /// createUpload
   Future<void> createUpload() => _client.post<void>('/api/v1/uploads');
 
+  /// createWatchSignIn
+  Future<CreatedWatchSignIn> createWatchSignIn() =>
+      _client.post<CreatedWatchSignIn>(
+        '/api/v1/me/watch-sign-ins',
+        decode: (json) =>
+            CreatedWatchSignIn.fromJson(json as Map<String, dynamic>),
+      );
+
   /// deleteAccountQuota
   Future<void> deleteAccountQuota({required String accountId}) =>
       _client.delete<void>('/api/v1/storage/quotas/accounts/${accountId}');

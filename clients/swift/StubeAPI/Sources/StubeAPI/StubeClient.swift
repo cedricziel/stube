@@ -4,10 +4,13 @@ import Foundation
     import FoundationNetworking
 #endif
 
-/// Reads a Stube server with a bearer token.
+/// Calls a Stube server with a bearer token.
 ///
 /// Every operation has a `…Request` function, for downloads the app runs itself. Operations that
 /// answer JSON also have a function that sends it. The caller owns the session.
+///
+/// A change needs a `key`: sending it again with the same key does not repeat it. Nothing is sent
+/// again by itself.
 public struct StubeClient: Sendable {
     private let origin: String
     private let token: String
@@ -55,35 +58,55 @@ public struct StubeClient: Sendable {
         return request
     }
 
-    func request(_ path: [String], query: [(String, String?)], posting body: some Encodable) throws -> URLRequest {
-        var request = try request(path, query: query)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(body)
-        return request
-    }
-
     /// Escapes all but unreserved characters: a server reads a bare `+` in a query as a space.
     private static func encode(_ text: String, keeping kept: String = "") throws -> String {
-        let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-        let allowed = CharacterSet(charactersIn: letters + "-._~" + kept)
+        let allowed = unreserved.union(CharacterSet(charactersIn: kept))
         guard let encoded = text.addingPercentEncoding(withAllowedCharacters: allowed) else {
             throw StubeClientError.path
         }
         return encoded
     }
 
-    func read<Answer: Decodable>(_ request: URLRequest) async throws -> Answer {
+    func send<Answer: Decodable>(_ request: URLRequest) async throws -> Answer {
         let (data, response) = try await session.data(for: request, delegate: NoRedirects())
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard http.statusCode == 200 else {
+        guard [200, 201].contains(http.statusCode) else {
             throw StubeResponseError(
                 status: http.statusCode, problem: try? JSONDecoder().decode(StubeProblem.self, from: data))
         }
         return try JSONDecoder().decode(Answer.self, from: data)
     }
 }
+
+extension URLRequest {
+    /// This request as a change that sends `body` as JSON. `key` is made of letters, digits, `-`,
+    /// `.`, `_` and `~`, as a UUID is, so it needs no escapes in the header.
+    func write(_ method: String, body: some Encodable, key: String) throws -> URLRequest {
+        guard !key.isEmpty, key.utf8.count <= 255, key.unicodeScalars.allSatisfy(unreserved.contains) else {
+            throw StubeClientError.key
+        }
+        var request = try write(method, body: body)
+        request.setValue("\"\(key)\"", forHTTPHeaderField: "Idempotency-Key")
+        return request
+    }
+
+    /// This request as a question that sends `body` as JSON.
+    func write(_ method: String, body: some Encodable) throws -> URLRequest {
+        var request = self
+        request.httpMethod = method
+        let encoder = JSONEncoder()
+        // Otherwise the order changes, and the server refuses a repeat with the same key.
+        encoder.outputFormatting = .sortedKeys
+        request.httpBody = try encoder.encode(body)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+}
+
+/// The characters that need no escape in an address (RFC 3986).
+private let unreserved = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
 /// A redirect could carry the token to another server. Foundation on Linux (Swift 6.0) ignores this
 /// delegate, so there the session has to refuse redirects itself.
@@ -97,7 +120,7 @@ public final class NoRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
-public enum StubeClientError: Error { case origin, path }
+public enum StubeClientError: Error { case origin, path, key }
 
 /// The server answered with something other than success.
 public struct StubeResponseError: Error {

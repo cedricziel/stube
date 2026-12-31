@@ -9,6 +9,8 @@ Runs a disposable server and worker on free local ports, against a throwaway Pos
 
 The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's. The admin connection installs pgvector in the new database first, the superuser step `core/search` needs, before the non-superuser role starts.
 
+On a host without `vips` or the photo sandbox the server does not start. The checks decode no media, so export the four `STUBE_MODULES__PHOTOS__*` placeholders from `scripts/postgres-compatibility/restore.sh` first.
+
 ```bash
 set -euo pipefail
 cargo build -q -p stube
@@ -293,18 +295,26 @@ assert doc["client_id"] and "client_secret" not in doc, doc
 curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
   -d '{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}' \
   "http://127.0.0.1:$port/oauth/register" | grep -q '^400$'
-# A TV asks for a code and waits. Only `stube-tv` may, only for reading photos and music, and
+# A TV asks for a code and waits. Only `stube-tv` may, only for reading photos, music and the
+# names of the person and household, never the names alone, and
 # the page where a person answers needs a session. A link alone answers nothing.
 curl -sf "http://127.0.0.1:$port/.well-known/openid-configuration" | grep -q '"device_authorization_endpoint"'
-curl -sf -d 'client_id=stube-tv&scope=photos:read music:read' "http://127.0.0.1:$port/oauth/device_authorization" >"$work/tv"
+curl -sf -d 'client_id=stube-tv&scope=photos:read music:read openid profile' "http://127.0.0.1:$port/oauth/device_authorization" >"$work/tv"
 tv_link=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["verification_uri_complete"])' "$work/tv")
 curl -s -D "$work/h" -o /dev/null "$tv_link"
 grep -qi '^location: /login?next=%2Fdevice%3Fuser_code%3D' "$work/h"
 curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=stube-tv \
   -d "device_code=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["device_code"])' "$work/tv")" \
   "http://127.0.0.1:$port/oauth/token" | grep -q '"authorization_pending"'
+curl -s -d 'client_id=stube-tv&scope=openid profile' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
 curl -s -d 'client_id=stube-tv&scope=photos:write' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
 curl -s -d 'client_id=stube-app&scope=photos:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
+# The Watch gets its code from Hub: it cannot start a request, a made-up code opens nothing,
+# and asking for a code needs Hub's token.
+curl -s -d 'client_id=stube-watch&scope=tasks:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
+curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=stube-watch \
+  -d device_code=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA "http://127.0.0.1:$port/oauth/token" | grep -q '"invalid_grant"'
+curl -s -o /dev/null -w '%{http_code}' -X POST "http://127.0.0.1:$port/api/v1/me/watch-sign-ins" | grep -q '^401$'
 # App-link association files are absent without [identity.app_links].
 for file in assetlinks.json apple-app-site-association; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/.well-known/$file" | grep -q '^404$'
@@ -683,7 +693,7 @@ On Music, check searching by part of a title keeps typing local until submission
 
 Play an album whose third track is not audio. Each track must follow the one before, the broken one must offer Next track, and focus must then be on Play/Pause. Check Previous before and after three seconds, Replay after the last track, an album with two discs and one without a cover. Open an artist with own albums and appearances, play one of each and return with Back. Show lyrics on a track with timed ones, skip, let a track with plain ones and one without any follow, and scroll the plain ones. Leave Now Playing and wait on Photos for a track change, then return through the track name on Music. Play a video, which must pause the music, and go to the Home screen, which must end it.
 
-In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. With a single album, Down from the switch must reach it, in Photos and in Music. Under All photos, open an older month and repeat this there. Check that an archived photo is missing. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
+In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. Shuffle an album with more than one page while music plays: the slides must start by themselves, pass the end and never meet the screen saver. With a single album, Down from the switch must reach it, in Photos and in Music. Under All photos, open an older month and repeat this there. Check that an archived photo is missing. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
 
 On Account, check the server address, both libraries and the app version. Sign out must ask first with focus on Cancel. Back keeps the TV signed in. A confirmed sign-out returns to the sign-in screen and stays signed out after a relaunch.
 

@@ -446,6 +446,35 @@ describe("launcher results", () => {
       .toBe("/app" + event.deep_link);
   });
 
+  it.each([
+    ["de", "Ohne Titel", "Haushalt"],
+    ["en", "Untitled", "Household"],
+  ])("the_line_of_a_result_is_in_%s", async (language, title, place) => {
+    await loadTexts(language);
+    onTestFinished(async () => {
+      await loadTexts("en");
+    });
+    const event = {
+      ...trip[0],
+      id: "stube:calendar:event:0190aa00-0000-7000-8000-000000000006",
+      type: "calendar/event",
+      title: "Untitled",
+      icon: "calendar",
+      snippet: "",
+      subtitle: "Household",
+      line: { place: "household", untitled: true },
+    };
+    showLauncher(() => Promise.resolve(Response.json({ items: [event] })));
+    typeQuery("dentist");
+    await expect
+      .poll(() =>
+        document
+          .querySelector<HTMLElement>("[role=option]")
+          ?.innerText.split(/\s*\n\s*/),
+      )
+      .toEqual([title, place]);
+  });
+
   it("reopening_drops_revoked_results", async () => {
     const fetch = vi
       .fn(() => Promise.resolve(Response.json({ items: trip.slice(1) })))

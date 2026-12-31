@@ -29,7 +29,7 @@ use stube_db::migrate::MigrationSource;
 use stube_sdk::Migration;
 
 /// The migrations of `core/identity`, applied after `core/db`.
-const MIGRATIONS: [Migration; 20] = [
+const MIGRATIONS: [Migration; 21] = [
     Migration {
         version: 1,
         name: "accounts",
@@ -129,6 +129,11 @@ const MIGRATIONS: [Migration; 20] = [
         version: 20,
         name: "account_language",
         sql: include_str!("../migrations/0020_account_language.sql"),
+    },
+    Migration {
+        version: 21,
+        name: "watch_sign_ins",
+        sql: include_str!("../migrations/0021_watch_sign_ins.sql"),
     },
 ];
 
@@ -528,7 +533,7 @@ impl Identity {
             clients,
             verifiers.clone(),
             device_setups,
-            devices,
+            devices.clone(),
             clock,
         );
         Ok(Self {
@@ -538,7 +543,7 @@ impl Identity {
             web_tokens,
             verifiers,
             app_passwords,
-            api,
+            api: api.with_devices(devices),
             _background: std::sync::Arc::new(background),
         })
     }

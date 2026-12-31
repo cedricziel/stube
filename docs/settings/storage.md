@@ -25,7 +25,7 @@ Stube TV for Apple TV is in internal testing. You cannot get it from the App Sto
 
 ![The question on the phone, with the code to compare above the buttons Allow and Refuse](../sign-in/tv-phone.png)
 
-Allow only a TV that is in front of you. If somebody sends you such a link or code, choose **Refuse**: their device would see your photos and play your music. A TV can only look and listen. It cannot change or delete anything.
+Allow only a TV that is in front of you. If somebody sends you such a link or code, choose **Refuse**: their device would see your photos and play your music, and could learn your name and your household's name. A TV can only look and listen. It cannot change or delete anything.
 
 A code works once and for 10 minutes. If it expires, choose **Sign in with your phone** on the TV again. After 10 wrong codes, wait up to 15 minutes.
 

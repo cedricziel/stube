@@ -11,24 +11,19 @@
 //!   belong in `identity.egress_deny`.
 
 use std::error::Error as StdError;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-
-use ipnet::{IpNet, Ipv4Net, Ipv6Net};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Semaphore;
 
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use ipnet::IpNet;
 use reqwest::redirect::Policy;
+use stube_egress::{AddressPolicy, CheckedResolver, LookupTimeout, NoAllowedAddress, PolicyError};
 use url::Url;
 
 /// Longest a fetch may take, connection included.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// Largest accepted response body of [`Egress::get`], in bytes.
 pub const MAX_BODY: usize = 5 * 1024;
-/// Most DNS lookups in flight; the system resolver cannot be cancelled, so a
-/// slow name server must not tie up the blocking pool.
-const MAX_LOOKUPS: usize = 8;
 
 /// A fetch was refused or failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -98,35 +93,6 @@ pub struct Egress {
     policy: Arc<AddressPolicy>,
 }
 
-/// Which addresses may be connected to.
-#[derive(Debug)]
-struct AddressPolicy {
-    /// `identity.egress_deny`.
-    deny: Vec<IpNet>,
-}
-
-impl AddressPolicy {
-    /// Whether `ip` may be connected to; fails closed when the interfaces
-    /// cannot be listed.
-    fn allows(&self, ip: IpAddr) -> Result<bool, EgressError> {
-        if !is_global(ip) || self.deny.iter().any(|net| net.contains(&ip)) {
-            return Ok(false);
-        }
-        let local = if_addrs::get_if_addrs()
-            .map_err(|e| EgressError::Failed(format!("cannot list network interfaces: {e}")))?;
-        Ok(!own_networks(local.iter().map(if_addrs::Interface::ip)).any(|net| net.contains(&ip)))
-    }
-}
-
-/// The networks of the instance's own addresses: each address itself and,
-/// for IPv6, its /64 (the LAN a global IPv6 address sits on).
-fn own_networks(addresses: impl Iterator<Item = IpAddr>) -> impl Iterator<Item = IpNet> {
-    addresses.map(|ip| match ip {
-        IpAddr::V4(v4) => IpNet::V4(Ipv4Net::from(v4)),
-        IpAddr::V6(v6) => IpNet::V6(Ipv6Net::new_assert(v6, 64).trunc()),
-    })
-}
-
 impl Egress {
     /// A client that trusts the system's root certificates and refuses the
     /// networks in `deny` (`identity.egress_deny`) besides the built-in
@@ -154,7 +120,7 @@ impl Egress {
     }
 
     fn with_roots(roots: rustls::RootCertStore, deny: Vec<IpNet>) -> Result<Self, EgressError> {
-        let policy = Arc::new(AddressPolicy { deny });
+        let policy = Arc::new(AddressPolicy::new(deny));
         #[expect(
             deprecated,
             reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain"
@@ -170,10 +136,7 @@ impl Egress {
             .no_proxy()
             .redirect(Policy::none())
             .timeout(TIMEOUT)
-            .dns_resolver(Arc::new(GlobalOnly {
-                policy: policy.clone(),
-                lookups: Arc::new(Semaphore::new(MAX_LOOKUPS)),
-            }))
+            .dns_resolver(Arc::new(CheckedResolver::new(Arc::clone(&policy))))
             .user_agent(concat!("Stube/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|e| EgressError::Failed(e.to_string()))?;
@@ -256,7 +219,10 @@ impl Egress {
             None => return Err(EgressError::NotGlobal),
         };
         if let Some(ip) = literal
-            && !self.policy.allows(ip)?
+            && !self
+                .policy
+                .allows(ip)
+                .map_err(|error| EgressError::Failed(error.to_string()))?
         {
             return Err(EgressError::NotGlobal);
         }
@@ -292,106 +258,22 @@ fn classify(error: &reqwest::Error) -> EgressError {
     }
     let mut source: Option<&(dyn StdError + 'static)> = error.source();
     while let Some(cause) = source {
-        if cause.is::<NonGlobal>() {
+        if cause.is::<NoAllowedAddress>() {
             return EgressError::NotGlobal;
         }
-        if let Some(refusal) = cause.downcast_ref::<EgressError>() {
-            return refusal.clone();
+        if cause.is::<LookupTimeout>() {
+            return EgressError::Timeout;
+        }
+        if let Some(policy) = cause.downcast_ref::<PolicyError>() {
+            return EgressError::Failed(policy.to_string());
         }
         source = cause.source();
     }
     EgressError::Failed(error.to_string())
 }
 
-/// The resolver error for a name with no global address.
-#[derive(Debug, thiserror::Error)]
-#[error("the name resolves to no public address")]
-struct NonGlobal;
-
-/// Resolves with the system resolver and keeps only the addresses the
-/// policy allows; a name with none fails, so the client never connects
-/// inward.
-#[derive(Debug)]
-struct GlobalOnly {
-    policy: Arc<AddressPolicy>,
-    lookups: Arc<Semaphore>,
-}
-
-impl Resolve for GlobalOnly {
-    fn resolve(&self, name: Name) -> Resolving {
-        let policy = self.policy.clone();
-        let lookups = self.lookups.clone();
-        Box::pin(async move {
-            let _permit = tokio::time::timeout(TIMEOUT, lookups.acquire_owned())
-                .await
-                .map_err(|_| EgressError::Timeout)?
-                .map_err(|e| EgressError::Failed(e.to_string()))?;
-            let found = tokio::net::lookup_host((name.as_str(), 443)).await?;
-            let mut global: Vec<SocketAddr> = Vec::new();
-            for addr in found {
-                if policy.allows(addr.ip())? {
-                    global.push(addr);
-                }
-            }
-            if global.is_empty() {
-                let error: Box<dyn StdError + Send + Sync> = Box::new(NonGlobal);
-                return Err(error);
-            }
-            let addrs: Addrs = Box::new(global.into_iter());
-            Ok(addrs)
-        })
-    }
-}
-
-/// Whether `ip` is a globally routable unicast address. IPv6 must be in
-/// `2000::/3` outside `2001::/23`, the documentation prefixes and 6to4, which
-/// rules out every form that embeds an IPv4 address (mapped, compatible,
-/// NAT64, 6to4, Teredo). IPv4 excludes the private, shared, loopback,
-/// link-local, documentation, benchmarking, multicast and reserved ranges
-/// and 192.0.0.0/24; a few small special-purpose blocks that are routed
-/// globally (AS112, AMT) are allowed.
-#[must_use]
-pub(crate) fn is_global(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_global_v4(v4),
-        IpAddr::V6(v6) => is_global_v6(v6),
-    }
-}
-
-fn is_global_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, c, _] = ip.octets();
-    !(a == 0                                   // "this network" 0/8
-        || a == 10                             // private
-        || a == 127                            // loopback
-        || (a == 100 && (64..128).contains(&b)) // CGNAT 100.64/10
-        || (a == 169 && b == 254)              // link-local
-        || (a == 172 && (16..32).contains(&b)) // private
-        || (a == 192 && b == 0 && c == 0)      // IETF protocol assignments
-        || (a == 192 && b == 0 && c == 2)      // TEST-NET-1
-        || (a == 192 && b == 88 && c == 99)    // 6to4 relay anycast
-        || (a == 192 && b == 168)              // private
-        || (a == 198 && (18..20).contains(&b)) // benchmarking
-        || (a == 198 && b == 51 && c == 100)   // TEST-NET-2
-        || (a == 203 && b == 0 && c == 113)    // TEST-NET-3
-        || a >= 224) // multicast, reserved, broadcast
-}
-
-fn is_global_v6(ip: Ipv6Addr) -> bool {
-    let s = ip.segments();
-    // Only global unicast (2000::/3) can be public.
-    if s[0] & 0xe000 != 0x2000 {
-        return false;
-    }
-    // 2001::/23 holds IETF assignments (Teredo, ORCHID, benchmarking);
-    // 2001:db8::/32 and 3fff::/20 are documentation; 2002::/16 is 6to4.
-    !((s[0] == 0x2001 && (s[1] < 0x0200 || s[1] == 0x0db8))
-        || (s[0] == 0x3fff && s[1] < 0x1000)
-        || s[0] == 0x2002)
-}
-
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     use super::*;
 
@@ -423,6 +305,46 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn interface_list_error_keeps_its_message() {
+        struct Broken;
+
+        impl reqwest::dns::Resolve for Broken {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(async {
+                    let error = PolicyError::Interfaces(std::io::Error::other("boom"));
+                    let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(error);
+                    Err(boxed)
+                })
+            }
+        }
+
+        #[expect(
+            deprecated,
+            reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
+            .dns_resolver(Arc::new(Broken))
+            .build()
+            .unwrap();
+        let error = client
+            .get("https://example.test/")
+            .send()
+            .await
+            .expect_err("interface list failure");
+        assert_eq!(
+            classify(&error),
+            EgressError::Failed("cannot list network interfaces: boom".into())
+        );
+    }
+
     #[test]
     fn max_age_forms() {
         let parse = |values: &[&str]| {
@@ -439,36 +361,6 @@ mod tests {
         assert_eq!(parse(&["max-age"]), None);
         assert_eq!(parse(&["no-store"]), None);
         assert_eq!(parse(&[]), None);
-    }
-
-    #[test]
-    fn own_networks_cover_the_lan() {
-        let nets: Vec<IpNet> = own_networks(
-            [
-                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
-                IpAddr::V6("2a02:810d:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap()),
-            ]
-            .into_iter(),
-        )
-        .collect();
-        assert_eq!(nets[0], "203.0.113.7/32".parse::<IpNet>().unwrap());
-        assert_eq!(nets[1], "2a02:810d:1:2::/64".parse::<IpNet>().unwrap());
-        // The NAS next to the server on the same /64.
-        assert!(nets[1].contains(&"2a02:810d:1:2::5".parse::<IpAddr>().unwrap()));
-    }
-
-    #[test]
-    fn configured_networks_are_refused() {
-        let policy = AddressPolicy {
-            deny: vec![
-                "8.8.8.0/24".parse().unwrap(),
-                "2a02:810d::/32".parse().unwrap(),
-            ],
-        };
-        assert!(!policy.allows("8.8.8.8".parse().unwrap()).unwrap());
-        assert!(!policy.allows("2a02:810d:9::1".parse().unwrap()).unwrap());
-        assert!(!policy.allows("10.0.0.1".parse().unwrap()).unwrap());
-        assert!(policy.allows("9.9.9.9".parse().unwrap()).unwrap());
     }
 
     #[tokio::test]
@@ -501,46 +393,5 @@ mod tests {
                 .map(|f| f.body.len()),
             Ok(MAX_BODY)
         );
-    }
-
-    #[test]
-    fn ipv4_mapped_and_cgnat_refused() {
-        for ip in [
-            IpAddr::V4(Ipv4Addr::new(0, 1, 2, 3)),
-            IpAddr::V4(Ipv4Addr::new(100, 64, 0, 1)),
-            IpAddr::V4(Ipv4Addr::new(100, 127, 255, 254)),
-            IpAddr::V4(Ipv4Addr::new(169, 254, 169, 254)),
-            IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1)),
-            IpAddr::V4(Ipv4Addr::new(192, 0, 0, 8)),
-            IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)),
-            IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)),
-            IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)),
-            IpAddr::V4(Ipv4Addr::BROADCAST),
-            // IPv4-mapped, IPv4-compatible, NAT64 (well-known and local-use),
-            // 6to4 and Teredo forms embed an IPv4 address.
-            IpAddr::V6("::ffff:127.0.0.1".parse().unwrap()),
-            IpAddr::V6("::ffff:8.8.8.8".parse().unwrap()),
-            IpAddr::V6("::127.0.0.1".parse().unwrap()),
-            IpAddr::V6("64:ff9b::a00:1".parse().unwrap()),
-            IpAddr::V6("64:ff9b:1::a00:1".parse().unwrap()),
-            IpAddr::V6("2002:a00:1::1".parse().unwrap()),
-            IpAddr::V6("2001:0:a00:1::1".parse().unwrap()),
-            IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-            IpAddr::V6("fe80::1".parse().unwrap()),
-            IpAddr::V6("fec0::1".parse().unwrap()),
-            IpAddr::V6("ff02::1".parse().unwrap()),
-            IpAddr::V6("2001:db8::1".parse().unwrap()),
-            IpAddr::V6("100::1".parse().unwrap()),
-        ] {
-            assert!(!is_global(ip), "{ip}");
-        }
-        for ip in [
-            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
-            IpAddr::V4(Ipv4Addr::new(100, 63, 255, 255)),
-            IpAddr::V4(Ipv4Addr::new(100, 128, 0, 0)),
-            IpAddr::V6("2606:4700:4700::1111".parse().unwrap()),
-        ] {
-            assert!(is_global(ip), "{ip}");
-        }
     }
 }

@@ -35,7 +35,7 @@ The system SHALL add one unchecked item through the authorized Tasks action for 
 - **AND** creation below minimum, activation while low, missing operands, unrelated edits while low and rolled-back changes yield none
 
 #### Scenario: Stop unauthorized or recursive effects
-- **WHEN** source access, membership or destination authority is revoked before execution, the rule changes or is disabled, or delivery crosses households or exceeds one automation hop
+- **WHEN** source access, membership or destination authority is revoked before execution, the rule changes or is disabled, an attempt falls in a suspension of the household, or delivery crosses households or exceeds one automation hop
 - **THEN** no item is written and no retry can bypass the stop
 - **AND** public events, job payloads, logs and errors reveal no private cell or shopping label
 

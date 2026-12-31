@@ -331,7 +331,7 @@ The bridge SHALL implement `ctx.objects.open` for an object the module itself sh
 
 ### Requirement: A module saves a file through the platform save dialog
 
-The bridge SHALL implement `ctx.objects.save` for a `files/file` object or a `files/folder` archive, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. The app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
+The bridge SHALL implement `ctx.objects.save` for a `files/file` object or a `files/folder` archive, so the hosted Files viewer's existing Download control saves where the person chooses in the platform's own save dialog. The page SHALL supply only the global id. For `ctx.objects.save`, the app SHALL read the content with its own session into a temporary cache file, never through the page, and delete that file after every outcome.
 
 #### Scenario: Same-named files stay separate
 
@@ -372,6 +372,50 @@ The bridge SHALL implement `ctx.objects.save` for a `files/file` object or a `fi
 
 - **WHEN** the owner of the host passes no save service
 - **THEN** the bridge answers `unavailable` and counts the call, no dialog opens, and Files toasts "<name> could not be downloaded." instead of pretending it saved
+
+### Requirement: A module saves a table the page made through the platform save dialog
+
+`ctx.objects.saveText` SHALL save a page-made `text/csv` table through the dialog, taking only `name`, `type` and `text`. The bridge SHALL refuse before mount (`out-of-order`), answer `unavailable` without a handler, and share one save at a time with `ctx.objects.save` (`busy`). Only `text/csv` up to 1 MiB UTF-8 is accepted, checked in page and Dart; only this method may send an encoded message up to 2 MiB. The app SHALL write the bytes to `.csv` in scratch and delete it after every outcome.
+
+#### Scenario: Save a table byte for byte
+
+- **WHEN** a page calls `ctx.objects.saveText` with `Paperwork.csv`, `text/csv` and a table with a BOM
+- **THEN** the saved file has those exact UTF-8 bytes, no temporary file remains, and the page gets `{ saved: true }`
+
+#### Scenario: A name cannot leave the directory or choose its type
+
+- **WHEN** the page names `../Reports/notes.txt`, `.hidden`, a Windows device name such as `CON` or `nul.csv`, or a name with text-direction, C1, zero-width or control characters
+- **THEN** the dialog offers a `.csv` name inside the app's scratch directory with the path, leading dots and those characters removed, a prefix on a Windows device name, and no more than 255 bytes
+
+#### Scenario: Too large
+
+- **WHEN** the table is over 1 MiB of UTF-8, or its encoded message including the envelope would be over 2 MiB of UTF-16 code units
+- **THEN** the page rejects `too-large` before posting when the encoded message is too large, the bridge refuses `too-large` for a table over 1 MiB and drops a longer message that did not come through the page's own check, no dialog opens, and the page shows its message instead of spinning
+
+#### Scenario: One save at a time with a file
+
+- **WHEN** a table save is open and a file save is asked, or the reverse
+- **THEN** the second call refuses `busy` and the first is unaffected
+
+#### Scenario: Cancel and household switch
+
+- **WHEN** the person cancels, or the household changes before the dialog opens
+- **THEN** cancel answers `{ saved: false }` quietly, the household change opens no dialog and tells the page nothing, and no scratch copy remains
+
+#### Scenario: Dialog fails and the next save works
+
+- **WHEN** the platform dialog throws
+- **THEN** no scratch copy remains and the next table save opens the dialog and succeeds
+
+#### Scenario: Sign-out or page close while the dialog is open
+
+- **WHEN** the session ends or the page closes while the table save's dialog or message is open
+- **THEN** the page receives no result and no scratch copy remains
+
+#### Scenario: Hub on a Mac
+
+- **WHEN** Hub on a Mac hosts Files with a save dialog
+- **THEN** the page configuration has no `saveText`, the bridge refuses `objects.saveText` as `unavailable`, and Files keeps its browser hint
 
 ### Requirement: Contract versions are checked before mounting
 

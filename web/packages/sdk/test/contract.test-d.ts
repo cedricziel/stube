@@ -41,7 +41,7 @@ describe("web contract", () => {
   });
 
   it("contract_version_is_string", () => {
-    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.5.0">();
+    expectTypeOf<typeof CONTRACT_VERSION>().toEqualTypeOf<"1.6.0">();
     expectTypeOf<typeof CONTRACT_VERSION>().toExtend<string>();
     expectTypeOf<ModuleContext["contractVersion"]>().toEqualTypeOf<string>();
   });
@@ -59,6 +59,20 @@ describe("web contract", () => {
       open: ModuleContext["objects"]["open"];
       resolve: ModuleContext["objects"]["resolve"];
     }>().toExtend<ModuleContext["objects"]>();
+  });
+
+  it("save_text_is_an_optional_csv_member", () => {
+    expectTypeOf<ModuleContext["objects"]>().toHaveProperty("saveText");
+    expectTypeOf<NonNullable<ModuleContext["objects"]["saveText"]>>()
+      .parameter(0)
+      .toEqualTypeOf<{
+        readonly name: string;
+        readonly type: "text/csv";
+        text(): Promise<string>;
+      }>();
+    expectTypeOf<
+      NonNullable<ModuleContext["objects"]["saveText"]>
+    >().returns.resolves.toEqualTypeOf<{ readonly saved: boolean }>();
   });
 
   it("progress_accepts_null_to_end", () => {

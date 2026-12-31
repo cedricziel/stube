@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'album_page.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_archive_save.dart';
@@ -1773,19 +1774,23 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   );
 
   Widget _reauthenticationMessage() => _scrollableStatus(
-    Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Semantics(
-          liveRegion: true,
-          child: StubeMessageBlock.info(message: _says.signInToView),
-        ),
-        if (widget.onReauthenticate != null)
-          FilledButton(
-            onPressed: _isDestinationVisible ? widget.onReauthenticate : null,
-            child: Text(_says.signInAgain),
+    Padding(
+      padding: AlbumPage.inset(context),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: StubeMessageBlock.info(message: _says.signInToView),
           ),
-      ],
+          if (widget.onReauthenticate != null)
+            FilledButton(
+              onPressed: _isDestinationVisible ? widget.onReauthenticate : null,
+              child: Text(_says.signInAgain),
+            ),
+        ],
+      ),
     ),
   );
 

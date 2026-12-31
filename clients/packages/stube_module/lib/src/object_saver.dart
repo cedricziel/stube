@@ -17,6 +17,47 @@ abstract interface class SaveDialog {
   Future<bool> save({required String sourcePath});
 }
 
+/// The most UTF-8 bytes a page-made table may have.
+const int maxSaveTextBytes = 1024 * 1024;
+
+/// A table a page made is larger than [maxSaveTextBytes].
+final class SaveTextTooLarge implements Exception {
+  /// Creates the refusal.
+  const SaveTextTooLarge();
+
+  @override
+  String toString() => 'The table is too large to save';
+}
+
+bool _hasUnpairedSurrogate(String text) {
+  for (var i = 0; i < text.length; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+      if (i + 1 >= text.length) return true;
+      final next = text.codeUnitAt(i + 1);
+      if (next < 0xDC00 || next > 0xDFFF) return true;
+      i++;
+    } else if (unit >= 0xDC00 && unit <= 0xDFFF) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/// The UTF-8 bytes of a page-made table, or a refusal for another type,
+/// unpaired surrogates or more than [maxSaveTextBytes] bytes. The BOM stays.
+List<int> encodeSaveText(String type, String text) {
+  if (type != 'text/csv') {
+    throw ArgumentError.value(type, 'type', 'Only text/csv is saved');
+  }
+  if (_hasUnpairedSurrogate(text)) {
+    throw ArgumentError('The text has an unpaired surrogate');
+  }
+  final bytes = utf8.encode(text);
+  if (bytes.length > maxSaveTextBytes) throw const SaveTextTooLarge();
+  return bytes;
+}
+
 /// Saves one Files object, address book or calendar where the person chooses (`ctx.objects.save`).
 ///
 /// The page names an object by global id and nothing else. The saver looks it
@@ -24,6 +65,10 @@ abstract interface class SaveDialog {
 /// file in a scratch directory the app owns, shows the platform's dialog on
 /// that file and deletes the directory whatever happened. No URL, path, name,
 /// token or byte comes from the page, and none goes to it.
+///
+/// [saveText] saves a table that the page made, by name, `text/csv` type and
+/// text: at most [maxSaveTextBytes] bytes of UTF-8, written to a scratch file
+/// and offered through the same dialog. The page never names a path.
 final class ObjectSaver {
   /// Creates a saver that looks objects up with [resolve], reads a file's
   /// content with [openContent] (the module-local UUID of the file) and hands
@@ -114,11 +159,36 @@ final class ObjectSaver {
           : object.title,
     );
     final name = ending.isEmpty ? stem : _nameWith(stem, ending);
+    return _writeAndOffer(name, (target) => _download(id, target, open));
+  }
+
+  /// Saves already validated [bytes] of a page-made table under [name] in the
+  /// platform's save dialog; false when the person cancelled. The bridge
+  /// encodes and validates once before calling this.
+  ///
+  /// Throws a [StateError] when the session or household changed.
+  Future<bool> saveTextBytes({
+    required String name,
+    required List<int> bytes,
+  }) async {
+    _stillCurrent();
+    final filename = _csvName(name);
+    return _writeAndOffer(
+      filename,
+      (target) => target.writeAsBytes(bytes, flush: true),
+    );
+  }
+
+  Future<bool> _writeAndOffer(
+    String name,
+    Future<void> Function(File target) write,
+  ) async {
+    _stillCurrent();
     final scratch = await dialog.createScratchDirectory();
     try {
       _stillCurrent();
       final target = File('${scratch.path}${Platform.pathSeparator}$name');
-      await _download(id, target, open);
+      await write(target);
       _stillCurrent();
       return await dialog.save(sourcePath: target.path);
     } finally {
@@ -172,6 +242,33 @@ String _nameWith(String stem, String ending) {
     }
   }
   return '${utf8.decode(bytes.sublist(0, end))}$ending';
+}
+
+/// A page-made table's file name: the last path segment of [title] without
+/// controls, text-direction controls, C1 controls or zero-width characters,
+/// no leading dots or doubled `.csv`, a prefix for Windows device names, and
+/// always ending in `.csv` within 255 bytes.
+String _csvName(String? title) {
+  var stem = _safeName(title)
+      .replaceAll(
+        RegExp(
+          r'[\u0080-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]',
+        ),
+        '',
+      )
+      .trim();
+  if (stem.toLowerCase().endsWith('.csv')) {
+    stem = stem.substring(0, stem.length - 4).trim();
+  }
+  stem = stem.replaceFirst(RegExp(r'^[.\s]+'), '').trim();
+  if (stem.isEmpty || stem == '.' || stem == '..') stem = 'file';
+  if (RegExp(
+    r'^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$',
+    caseSensitive: false,
+  ).hasMatch(stem.split('.').first.trim())) {
+    stem = '_$stem';
+  }
+  return _nameWith(stem, '.csv');
 }
 
 /// The last path segment of [title] without control characters, or `file`

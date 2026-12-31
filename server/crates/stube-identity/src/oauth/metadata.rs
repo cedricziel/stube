@@ -11,11 +11,13 @@ use axum::routing::get;
 use serde_json::{Value, json};
 use webauthn_rs::prelude::Url;
 
+use stube_sdk::principal::UPLOAD_SCOPE;
+
 use crate::tokens::keys::SigningKeys;
 
 /// Scopes the core API understands; modules add their own in a later
 /// change.
-const CORE_SCOPES: &[&str] = &["core:read", "core:write", "core:admin"];
+const CORE_SCOPES: &[&str] = &["core:read", "core:write", UPLOAD_SCOPE, "core:admin"];
 
 /// The issuer: `public_url` without a trailing slash.
 #[must_use]
@@ -98,6 +100,7 @@ pub fn openid_configuration(public_url: &Url) -> Value {
                 "preferred_username",
                 "email",
                 "email_verified",
+                "household_name",
             ]),
         );
         map.insert("request_parameter_supported".into(), false.into());

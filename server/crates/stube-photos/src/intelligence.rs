@@ -77,6 +77,25 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         asset: Uuid,
     ) -> BoxFuture<'a, Result<(), Problem>>;
 
+    /// The people whose faces are in `asset`, asked before it is deleted.
+    fn people_in<'a>(
+        &'a self,
+        _tx: &'a mut HouseholdTx,
+        _asset: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    /// `people` lost faces with a deleted photo; who has no name and no face any more goes too.
+    /// The last step that locks anything: people are locked after photos and faces.
+    fn people_left<'a>(
+        &'a self,
+        _tx: &'a mut HouseholdTx,
+        _people: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// How the reading of the household in `scope` goes, for a person who `manages` it or not.
     /// Only the first may learn how the worker is.
     fn status<'a>(
@@ -200,6 +219,7 @@ mod tests {
     enum Call {
         Ready(AssetRef, Wants),
         Deleted(Uuid),
+        Left(Vec<Uuid>),
     }
 
     /// An implementation that notes what it is told, or fails.
@@ -256,6 +276,22 @@ mod tests {
             asset: Uuid,
         ) -> BoxFuture<'a, Result<(), Problem>> {
             self.note(Call::Deleted(asset))
+        }
+
+        fn people_in<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            asset: Uuid,
+        ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+            async move { Ok(vec![asset]) }.boxed()
+        }
+
+        fn people_left<'a>(
+            &'a self,
+            _: &'a mut HouseholdTx,
+            people: &'a [Uuid],
+        ) -> BoxFuture<'a, Result<(), Problem>> {
+            self.note(Call::Left(people.to_vec()))
         }
 
         fn status<'a>(
@@ -499,7 +535,10 @@ mod tests {
         let hook: Arc<dyn PhotoIntelligence> = fake.clone();
         let asset = crate::lifecycle::tests::delete_with_hook(test_db.db(), home, Some(hook)).await;
 
-        assert_eq!(*fake.calls.lock().unwrap(), [Call::Deleted(asset)]);
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            [Call::Deleted(asset), Call::Left(vec![asset])]
+        );
     }
 
     #[test]

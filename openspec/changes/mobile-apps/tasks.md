@@ -759,3 +759,9 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 - [x] 77.1 Items for which the phone hands out another's file are one message with their number, not a row each. Failing tests `items_the_phone_mixed_up_are_counted_and_not_listed` in `clients/apps/photos/test/photos_backup_status_controller_test.dart` and `what_the_phone_mixed_up_is_one_message` in `clients/apps/photos/test/photos_backup_status_screen_test.dart`.
 - [x] 77.2 The file of a shared item gets the date it was taken. Failing tests `of_a_shared_item_is_the_day_it_was_taken` and `is_never_1970_where_the_day_is_known` in `clients/apps/photos/test/backup/upload_pipeline_test.dart`.
 - [ ] 77.3 Give the files that were sent with 1970, or the day of sharing, the date their item was taken.
+
+## 78. Photos app: only an ended sign-in signs people out (scope `app-photos`)
+
+- [x] 78.1 A refusal of a fresh token keeps the person signed in; refused photos, videos, the add-photos page and albums lead to the sign-in; an ended sign-in still signs out. Failing tests `a refused photo asks to sign in, and cancel stays on the album`, `a refused album says so and offers the sign-in` and `a refusal after a fresh sign-in is said again, without a loop` in `clients/apps/photos/test/app_root_refused_sign_in_test.dart`. The Library message and its button keep the inset of the title, the album button stands clear of the grid, and opening a photo or video clears the earlier message: `the refused library keeps the inset of its title` and `opening a photo clears the earlier sign-in message` there.
+- [ ] 78.2 The Library, albums and viewers show their load error with "Try again" and keep what they already show.
+- [ ] 78.3 Hub keeps the person signed in the same way. Its app pages already offer "Sign in again" for a sign-in that ended or is older than an app (#3412).
