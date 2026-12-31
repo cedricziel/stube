@@ -155,6 +155,36 @@ fn bob_corrects(f: &Fixture, as_bob: &str, anna: &str, face: &str) -> [Correctio
 
 type Correction = (&'static str, String, String);
 
+/// The same with an assistant. Gives both calls, to repeat them later.
+fn bob_corrects_with_tools(
+    f: &Fixture,
+    bob: AccountId,
+    anna: &str,
+    face: &str,
+) -> [(&'static str, Value); 2] {
+    let face_id = format!("stube:photos:face:{face}");
+    let calls = [
+        (
+            "assign_face",
+            json!({"face": face_id, "person": anna, "idempotency_key": "bob assigns"}),
+        ),
+        (
+            "split_person",
+            json!({"person": anna, "faces": [face_id], "name": "Mia", "idempotency_key": "bob splits"}),
+        ),
+    ];
+    for (tool, args) in &calls {
+        let [first, again] =
+            [(); 2].map(|()| told(f, bob, tool, args, &json!({"action": "accept"})));
+        assert_eq!(first.structured(), again.structured(), "{}", first.text);
+    }
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let path = format!("/api/photos/v1/faces/{face}/person");
+    let back = f.rest(&owner, "PUT", &path, Some(json!({"person": anna})));
+    assert_eq!(back.status, 200, "{}", back.text);
+    calls
+}
+
 fn repeat(f: &Fixture, token: &str, (method, path, body): &Correction) -> Reply {
     let key = [("Idempotency-Key", format!("\"bob {method}\""))];
     f.rest_with_headers(token, method, path, &key, Some(body))
@@ -243,6 +273,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
 
     corrections_happen_once(&f, &anna, &all[2]);
     let corrections = bob_corrects(&f, &as_bob, &anna, found);
+    let by_tool = bob_corrects_with_tools(&f, bob, &anna, found);
     // The face in the third one went with the person whom it was given to.
     assert_eq!(photos(&f, f.account, &anna), all[..2]);
 
@@ -257,6 +288,10 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     for request in &corrections {
         let again = repeat(&f, &as_bob, request);
         assert_eq!((again.status, again.problem()), (404, not_found));
+    }
+    for (tool, args) in &by_tool {
+        let again = told(&f, bob, tool, args, &json!({"action": "accept"}));
+        assert_eq!(again.tool_problem()["type"], not_found, "{}", again.text);
     }
 
     switch(false);
@@ -508,6 +543,27 @@ async fn assistants_correct_people_as_their_member_may() {
     assert_eq!(ben["name"], "Ben");
     assert_eq!(ben, get(&ben["id"], "").body);
     assert_eq!(people(&f, f.account).len(), 2);
+
+    // The question says who it is, and nothing about somebody the caller does not see.
+    let question = |account: AccountId, tool: &str, mut args: Value| {
+        args["idempotency_key"] = json!("asked");
+        let assistant = f.token_for(account, "agent", SCOPES, "/mcp");
+        let able = json!({"elicitation": {}});
+        let asked = f.mcp_call_as(&assistant, &format!("photos_{tool}"), &args, &able);
+        let message = &asked.body["result"]["inputRequests"]["confirm"]["params"]["message"];
+        let message = message.as_str().unwrap_or(&asked.text);
+        message.replace(args["person"].as_str().unwrap(), "<id>")
+    };
+    let delete = |person: &Value| json!({"person": person});
+    let bens = question(f.account, "delete_person", delete(&ben["id"]));
+    assert!(bens.contains("Ben"), "{bens}");
+    let merge = json!({"person": anna, "sources": [ben["id"]]});
+    let both = question(f.account, "merge_persons", merge);
+    assert!(both.contains("Ben into Somebody without a name"), "{both}");
+    let unseen = question(bob, "delete_person", delete(&ben["id"]));
+    assert!(unseen.contains("Unknown person"), "{unseen}");
+    let nobody = json!("stube:photos:person:0190aa00-0000-7000-8000-000000000001");
+    assert_eq!(question(bob, "delete_person", delete(&nobody)), unseen);
 
     // Nothing is lost until the person says yes.
     let merge = json!({"person": anna, "sources": [ben["id"]]});

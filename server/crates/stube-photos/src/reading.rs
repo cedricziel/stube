@@ -379,6 +379,15 @@ impl PhotoIntelligence for Reading {
         })
     }
 
+    fn call_target<'a>(
+        &'a self,
+        tool: &'a dyn ToolCallCtx,
+        action: &'a str,
+        args: &'a serde_json::Value,
+    ) -> BoxFuture<'a, Option<String>> {
+        Box::pin(people_correct_mcp::target(&self.store, tool, action, args))
+    }
+
     fn preview_ready<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

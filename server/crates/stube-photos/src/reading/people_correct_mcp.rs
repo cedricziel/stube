@@ -1,22 +1,30 @@
 //! The tools that merge, correct and delete people: the same functions, and so the same access,
 //! as the routes (photo-intelligence design D12).
 
+use std::collections::{BTreeSet, HashMap};
+
 use axum::http::StatusCode;
 use serde_json::{Value, json};
+use stube_sdk::db::sqlx;
 use stube_sdk::mcp::{
     Exposure, IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec,
     ToolSpecBuilder,
 };
-use stube_sdk::{IdempotencyCompletion, Problem, StoredResponse};
+use stube_sdk::scope::TxScope;
+use stube_sdk::{IdempotencyCompletion, Principal, Problem, StoredResponse};
 use uuid::Uuid;
 
-use super::people_api::uuid_of;
+use super::people;
+use super::people_api::{faces_are_on, gate, uuid_of};
 use super::people_correct::{self, PhotosAssignFace, PhotosSplitPerson};
 use super::people_delete;
-use super::people_edit::{as_json, still_theirs};
+use super::people_edit::{as_json, faces_disabled, still_theirs};
 use super::people_mcp::{object, output, take_id};
-use super::people_merge::{self, PhotosMergePersons};
+use super::people_merge::{self, MAX_SOURCES, PhotosMergePersons};
 use crate::intelligence::PhotosStore;
+
+/// How much of a name a question shows.
+const MOST_SHOWN: usize = 40;
 
 pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     let person = json!({"type": "string", "description": "The global person id, `stube:photos:person:<uuid>`."});
@@ -25,6 +33,9 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
     // The functions behind the routes judge the values.
     let some =
         |item: &Value, what: &str| json!({"type": "array", "items": item, "description": what});
+    let cannot_be_undone = ToolAnnotations::new(false, true, false, false);
+    let changes = ToolAnnotations::new(false, false, false, false);
+    let repeatable = ToolAnnotations::new(false, false, true, false);
     Ok([
         write(
             ToolSpec::builder(
@@ -45,7 +56,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             ))
             .output_schema(output("PhotosPerson"))
             .rest_counterpart("POST", "/persons/{id}/merge"),
-            true,
+            cannot_be_undone,
         )?,
         write(
             ToolSpec::builder(
@@ -60,13 +71,13 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
                 &json!({
                     "person": person,
                     "faces": some(&face, "1 to 500 faces of `person`."),
-                    "name": {"type": "string", "description": "The new person's name: 1 to 100 characters, trimmed."},
+                    "name": {"type": ["string", "null"], "description": "The new person's name: 1 to 100 characters, trimmed."},
                 }),
                 &["person", "faces"],
             ))
             .output_schema(output("PhotosPerson"))
             .rest_counterpart("POST", "/persons/{id}/split"),
-            false,
+            changes,
         )?,
         write(
             ToolSpec::builder(
@@ -86,7 +97,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             ))
             .output_schema(output("PhotosAssetFace"))
             .rest_counterpart("PUT", "/faces/{id}/person"),
-            false,
+            repeatable,
         )?,
         write(
             ToolSpec::builder(
@@ -100,19 +111,19 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             .input_schema(object(&json!({"person": person}), &["person"]))
             .output_schema(object(&json!({"deleted": {"type": "boolean"}}), &["deleted"]))
             .rest_counterpart("DELETE", "/persons/{id}"),
-            true,
+            cannot_be_undone,
         )?,
     ])
 }
 
 /// A tool that changes people. One that cannot be undone asks each time, also when the person
 /// lets the assistant write without being asked.
-fn write(tool: ToolSpecBuilder, is_final: bool) -> Result<ToolSpec, IncompleteTool> {
+fn write(tool: ToolSpecBuilder, hints: ToolAnnotations) -> Result<ToolSpec, IncompleteTool> {
     let tool = tool
-        .annotations(ToolAnnotations::new(false, is_final, false, false))
+        .annotations(hints)
         .output_trust(OutputTrust::UserControlled)
         .transactional_replay();
-    if is_final {
+    if hints.destructive {
         tool.exposure(Exposure::DeletesData).always_confirm()
     } else {
         tool
@@ -213,6 +224,91 @@ async fn again(
         _ => return Ok(None),
     }
     Ok(Some(answer))
+}
+
+/// Whom `action` deletes or merges, by their names, for the question before it. Whom the caller
+/// does not see and who does not exist are the same.
+pub(super) async fn target(
+    store: &PhotosStore,
+    tool: &dyn ToolCallCtx,
+    action: &str,
+    args: &Value,
+) -> Option<String> {
+    let sources = match action {
+        "delete_person" => &[],
+        "merge_persons" => args["sources"].as_array().map_or(&[][..], Vec::as_slice),
+        _ => return None,
+    };
+    let people = [&args["person"]].into_iter().chain(sources);
+    let people: Option<Vec<Uuid>> = people.map(|id| uuid_of(id.as_str()?, "person")).collect();
+    let names = match people {
+        Some(people) if people.len() <= MAX_SOURCES + 1 => {
+            names_of(store, tool.scope(), tool.principal(), &people)
+                .await
+                .ok()
+        }
+        _ => None,
+    };
+    let Some((person, sources)) = names.as_deref().and_then(<[String]>::split_first) else {
+        return Some("Unknown person".to_owned());
+    };
+    Some(if action == "delete_person" {
+        person.clone()
+    } else {
+        format!("{} into {person}", listed(sources))
+    })
+}
+
+/// The first few of `names` and how many more there are.
+fn listed(names: &[String]) -> String {
+    let (shown, more) = names.split_at(names.len().min(3));
+    let shown = shown.join(", ");
+    match more.len() {
+        0 => shown,
+        more => format!("{shown} and {more} more"),
+    }
+}
+
+/// What to call each of `people`, all of whom the caller must see.
+async fn names_of(
+    store: &PhotosStore,
+    scope: &TxScope,
+    principal: &Principal,
+    people: &[Uuid],
+) -> Result<Vec<String>, Problem> {
+    let ctx = store.ctx()?;
+    let is_on = faces_are_on(ctx, scope).await?;
+    let mut tx = ctx.begin(scope).await?;
+    gate(ctx, &mut tx, principal, "view").await?;
+    if !is_on {
+        return Err(faces_disabled());
+    }
+    let photos = store.seen(&mut tx, principal).await?.1.seen().0;
+    let each: BTreeSet<Uuid> = people.iter().copied().collect();
+    people::all_seen(&mut tx, &photos, &Vec::from_iter(each)).await?;
+    let names: Vec<(Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT id, name FROM m_photos.ml_persons WHERE household_id = $1 AND id = ANY($2)",
+    )
+    .bind(tx.household())
+    .bind(people)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    tx.commit().await?;
+    let names: HashMap<Uuid, Option<String>> = names.into_iter().collect();
+    let called = people.iter().map(|person| {
+        let name = names.get(person).cloned().flatten();
+        name.map_or_else(|| "Somebody without a name".to_owned(), |name| short(&name))
+    });
+    Ok(called.collect())
+}
+
+fn short(name: &str) -> String {
+    let mut shown: String = name.chars().take(MOST_SHOWN).collect();
+    if shown.len() < name.len() {
+        shown.push('…');
+    }
+    shown
 }
 
 fn named(answer: &Value, pointer: &str) -> Option<Uuid> {

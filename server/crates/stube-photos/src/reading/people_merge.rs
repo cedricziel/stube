@@ -31,7 +31,7 @@ use crate::albums_rest::with_etag;
 use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
 
-const MAX_SOURCES: usize = 50;
+pub(super) const MAX_SOURCES: usize = 50;
 /// How often a change of all faces of somebody starts because faces joined while it waited.
 const ATTEMPTS: u32 = 5;
 
