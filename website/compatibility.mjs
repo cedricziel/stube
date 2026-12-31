@@ -59,6 +59,8 @@ Check your app or explore the [roadmap](roadmap.md).
 
 > **rclone warning:** With rclone 1.60.1 in generic WebDAV mode, plain \`rclone copy\` can report success and skip edits if file size stays the same. \`--ignore-times\` transfers every file again, including unchanged files. Do not rely on this command for backups.
 
+> **Thunderbird warning:** Discovery used the full \`/dav/tasks/\` address. Ticking a weekly chore in this Thunderbird version can make its due date and assignee disappear from Stube ([issue #3344](https://github.com/cedricziel/stube/issues/3344)). Workaround: complete weekly chores in Stube.
+
 ${table(["App", "Workflow", "Discover", "Sign in", "Read", "Write", "Delta sync", "Conflicts", "Revoke", "Evidence"], clients.map(client))}
 
 ## Standards and integrations

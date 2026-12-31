@@ -74,7 +74,13 @@ clients:
     results: [U, U, U, U, U, U, U]
   - app: Thunderbird
     workflow: CalDAV VTODO
-    results: [U, U, U, U, U, U, U]
+    results: [Verified, Verified, Verified, Partial, U, U, Verified]
+    evidence:
+      build: 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13
+      version: Thunderbird 153.9.0esr build 20261207181813
+      os: Debian 12.15 amd64
+      date: "2026-12-31"
+      url: https://github.com/cedricziel/stube/issues/2635#thunderbird-tasks-on-debian-12
   - app: DAVx⁵ on Android
     workflow: CalDAV events
     results: [U, U, U, U, U, U, U]
