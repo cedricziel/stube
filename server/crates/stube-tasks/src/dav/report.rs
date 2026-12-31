@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use http::StatusCode as Status;
 use quick_xml::{
     NsReader,
@@ -11,7 +11,7 @@ use quick_xml::{
 };
 use stube_dav::{DAV, Multistatus, PropFindMode, PropName, Property, Response as Entry};
 
-use super::{CAL, Folder, entry, properties, task_error, xml};
+use super::{CAL, Folder, ICAL, task_error};
 use crate::store::Store;
 
 const MAX_PATHS: usize = 200;
@@ -146,7 +146,7 @@ pub(super) async fn report(
         listed.into_iter().map(|(href, _)| href).collect()
     };
     let data = PropName::new(CAL, "calendar-data");
-    let include = matches!(&asked.mode, PropFindMode::Prop(names) if names.contains(&data));
+    let include = asked.mode.asks(&data);
     let room = if include { MAX_ANSWER } else { 0 };
     let files = store.files(folder, &wanted, room).await?;
     let files: HashMap<_, _> = files
@@ -160,7 +160,7 @@ pub(super) async fn report(
             result.push(Entry::status(path, Status::NOT_FOUND));
             continue;
         };
-        let mut props = properties(&file.tag());
+        let mut props = stube_dav::file(&file.tag(), ICAL);
         if include {
             let Some(text) = &file.text else {
                 // A phone asks again for the names that did not fit. A query names none, so
@@ -176,7 +176,7 @@ pub(super) async fn report(
             field.value = field.value.map(|text| text.replace('\r', "&#13;"));
             props.push(field);
         }
-        result.push(entry(&path, props, &asked.mode));
+        result.push(Entry::selected(&path, props, &asked.mode));
     }
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }

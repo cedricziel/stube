@@ -1,16 +1,19 @@
-//! `WebDAV` XML helpers (files design D1 and D13, RFC 4918): the request documents
-//! `PROPFIND`, `PROPPATCH` and `LOCK` carry, and the `207 Multistatus` and `DAV:error`
-//! responses Files writes.
+//! `WebDAV` helpers for every module that serves it (files design D1 and D13, RFC 4918): the
+//! request documents that `PROPFIND`, `PROPPATCH` and `LOCK` carry, and the `207 Multistatus`
+//! and `DAV:error` responses. [`collections`] holds what the modules share that show
+//! their data to phones. Who may see or change what stays with the module.
 //!
 //! Every parser is bounded: at most [`MAX_XML_BYTES`] of input and [`MAX_XML_DEPTH`]
 //! nested elements, and a document type declaration is refused, so a request can
 //! neither expand entities nor exhaust the stack.
 
+pub mod collections;
 pub mod headers;
 pub mod parse;
 pub mod privileges;
 pub mod write;
 
+pub use collections::{Asked, asked, ctag_name, file, refusal};
 pub use headers::{
     Depth, Destination, HeaderError, IfCondition, IfHeader, IfList, IfTerm, Overwrite,
     TaggedIfList, Timeout, parse_depth, parse_destination, parse_if, parse_overwrite,

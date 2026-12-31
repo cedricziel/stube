@@ -1,6 +1,6 @@
 [package]
 name = "stube-dav"
-description = "WebDAV XML and header helpers for the Stube Files module."
+description = "WebDAV and CalDAV helpers for the Stube modules that serve them."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
