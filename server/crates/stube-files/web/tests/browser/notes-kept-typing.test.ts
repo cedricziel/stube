@@ -3,6 +3,7 @@ import { fireEvent } from "@testing-library/dom";
 import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { forget, unsaved } from "@stube/kept";
+import { INSUFFICIENT_STORAGE } from "@stube/upload";
 import { hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "../../test/notes-server.ts";
@@ -382,6 +383,53 @@ it("an_unanswered_attempt_is_settled_first", async () => {
   expect(server.writes.map((one) => one.text)).toEqual(["Beans in June", "Beans in June and July"]);
   await isKept(0);
 });
+
+it.each(["no space", "no upload"])(
+  "an_undo_that_fails_after_its_lost_save_landed_stays: %s",
+  async (why) => {
+    const server = filled();
+    elsewhere(server, "Beans in June");
+    await leftBehind({ text: "Beans in May", attempt: await attempt("Beans in June") });
+    const { api } = server;
+    const fetch = api.fetch.bind(api);
+    let blocked = false;
+    let refused = 0;
+    let settled = false;
+    api.fetch = async (path, init) => {
+      if (blocked) {
+        if (why === "no space" && init?.method === "PUT") {
+          refused += 1;
+          return problem(507, INSUFFICIENT_STORAGE, "No space");
+        }
+        if (why === "no upload" && path.startsWith("/api/v1/uploads")) {
+          refused += 1;
+          throw new TypeError("no connection");
+        }
+      }
+      // The lost save is settled first. Everything after it is refused.
+      if (init?.method === "PUT" && !settled) blocked = settled = true;
+      return fetch(path, init);
+    };
+    const { area, navigate, ui } = open(server, "/");
+    await ui.findByRole("tree", undefined, WAIT);
+    await vi.waitFor(() => {
+      expect(refused).toBeGreaterThan(0);
+    }, WAIT);
+    await new Promise((done) => setTimeout(done, 300));
+    // Opened after the undo was refused.
+    navigate(PATH);
+    expect(textOf(await area())).toBe("Beans in May");
+    await new Promise((done) => setTimeout(done, 600));
+    expect(garden(server)?.text).toBe("Beans in June");
+    expect(await count()).toBe(1);
+    blocked = false;
+    window.dispatchEvent(new Event("online"));
+    await vi.waitFor(() => {
+      expect(garden(server)?.text).toBe("Beans in May");
+    }, WAIT);
+    await isKept(0);
+  },
+);
 
 it("a_text_whose_note_is_gone_stays_on_the_device", async () => {
   const server = filled();

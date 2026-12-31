@@ -220,6 +220,8 @@ export class Desk {
   release(id: string): void {
     const state = this.#states.get(id);
     if (this.#running.has(id) || state?.lost || state?.confirmed) return;
+    // A save of before landed after all, so the text the page went back to is not on the server.
+    if (state?.pane && state.base && !same(state.pane, state.base)) return;
     this.#drafts.delete(id);
     if (this.#words.delete(id)) void this.#shelf?.write(id);
   }
