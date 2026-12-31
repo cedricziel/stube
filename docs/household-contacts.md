@@ -51,7 +51,7 @@ it. Tap a number to call it and an email address to write to it. A website opens
 the browser. **Saved by another app** means that the contact holds a value that Stube
 keeps but cannot read.
 
-![The list with Private and Household selected and two contacts marked Private, beside the page of Ada Example with a line about who can see the contact and the buttons Move to Private, Delete and Edit](contacts/contact.png)
+![The list with Private and Household selected and two contacts marked Private, beside the page of Ada Example with a line about who can see the contact and the buttons Move to Private, Edit and ⋯](contacts/contact.png)
 
 Right-click a contact in the list to edit, move or delete it without opening it first. On a
 touch screen, press and hold it. With a keyboard, move to it and press Shift+F10 or the menu
@@ -104,7 +104,7 @@ keep or remove, but not change here.
 | Someone else changed this contact | You see the newer version and what you had entered. Enter it again where you still want it, then save. A new photo stays chosen. |
 | You are signed out | Your text stays on the page. Copy what you need, reload the page and sign in again. |
 
-To remove a contact, open it and choose **Delete**, then **Delete contact**. A
+To remove a contact, open it, choose the **⋯** button, then **Delete** and **Delete contact**. A
 **Household** contact disappears for everyone, and from their phones after their next
 refresh.
 

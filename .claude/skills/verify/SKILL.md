@@ -671,7 +671,7 @@ Run `python3 scripts/tests/test_fastlane_config.py` with Ruby on PATH. From `cli
 
 For signing changes, run `python3 scripts/tests/test_fastlane_config.py`. With Xcode 27, XcodeGen and signing access, run `bundle exec fastlane ios tv_archive version:1.0.0 build_number:1` from `clients`. Inspect the exported IPA for the tvOS platform, version, signed identifier and Top Shelf images. Only the separate tv_beta lane uploads.
 
-From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebuild -scheme StubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO build`. With a disposable household, approve the matching code on a phone and check remote selection of an album, a still, a video and a track. Check Back, background re-entry, Sign out and revoked access after restart. Never capture live codes or credentials.
+From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebuild -scheme StubeTV -configuration Debug -destination "generic/platform=tvOS Simulator" DEVELOPMENT_TEAM=WPW3QSLZ2F build`. Keep simulator signing enabled so the Keychain has an application identifier. With a disposable household, approve the matching code on a phone and check remote selection of an album, a still, a video and a track. Check changing album covers, Left/Right between stills, Play/Pause, Back to the last photo, background re-entry, Sign out and revoked access after restart. Never capture live codes or credentials.
 
 ## Verify notes on every surface
 

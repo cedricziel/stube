@@ -13,3 +13,7 @@ A shared TV stays signed in until revocation or expiry. Keep only the rotating r
 ## Signing
 
 Fastlane uses the existing distribution certificate and the registered tvOS App Store profile for dev.getstube.tv. Require a deliberate versioned upload on main. Keep the existing deployment targets and check the Xcode major before signing. An internal beta does not submit an app for public review.
+
+## Album browsing
+
+Use the album summary count and cover for the focused album. Keep focus local to each shelf. Manual paging and slideshows use loaded stills only, preserving server order and explicit Load more. Open videos separately through AVKit. No extra library access or persistent viewing history.

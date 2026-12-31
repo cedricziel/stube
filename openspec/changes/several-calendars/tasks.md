@@ -164,3 +164,4 @@ About 150 lines of guide and results.
 ## 17. A calendar that fits a phone
 
 - [x] 17.1 Start with "Week on a phone is a strip of seven days and the list of one", "a phone shows a kept work week as the week and keeps it for a wide window", "Day on a phone lists the day below the hours", "Import and Refresh are in the menu" and "a month of six weeks fits its window".
+- [x] 17.2 Keep the choice of view in one place in all views; start with "the view chips stay where they are in every view".

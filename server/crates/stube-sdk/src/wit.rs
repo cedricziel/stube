@@ -20,6 +20,10 @@ const DOCUMENTS: &[(&str, &str)] = &[
     ("search", include_str!("../wit/search.wit")),
     ("server-folders", include_str!("../wit/server-folders.wit")),
     ("thumbnails", include_str!("../wit/thumbnails.wit")),
+    (
+        "workflow-authority",
+        include_str!("../wit/workflow-authority.wit"),
+    ),
 ];
 
 /// Parses one document. The documents use each other's interfaces across files, so only

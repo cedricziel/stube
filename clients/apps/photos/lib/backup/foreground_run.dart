@@ -368,7 +368,11 @@ final class ForegroundRun {
 /// (no run row), and an [after] runs only for a run that ended, never for one that threw.
 final class RunLockSteps {
   /// Steps for one run; either may be absent.
-  const RunLockSteps({this.before, this.after});
+  const RunLockSteps({this.before, this.after, this.readAgain});
+
+  /// Told which backed-up items the run found to hold another item's file, before it has them
+  /// read again.
+  final Future<void> Function(Set<String> localIds)? readAgain;
 
   /// Asked once the lock is held and before the run starts.
   final Future<void> Function()? before;
@@ -1009,6 +1013,7 @@ final class _Session {
         // "Back up now" does not sit out a shared item's wait.
         retrySharedNow: origin == RunOrigin.explicit,
         clock: run.clock,
+        onReadAgain: run.lockSteps?.readAgain,
         onStaged: (item) async {
           await _room();
           await run.copies.accept(item);

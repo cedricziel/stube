@@ -90,7 +90,7 @@ test("plays an album in German", async () => {
   });
   expect(player.getByRole("button", { name: "Vorheriger Titel" })).toBeTruthy();
   expect(ui.getByText("CD 2")).toBeTruthy();
-  expect(ui.getByRole("button", { name: "„Fern“ abspielen" })).toBeTruthy();
+  expect(ui.getByRole("button", { name: "„Fern“ anhalten" })).toBeTruthy();
   expect(await axeViolations(el)).toEqual([]);
 });
 

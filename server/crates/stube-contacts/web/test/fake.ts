@@ -380,6 +380,18 @@ export function show(fake: Fake, width = 360) {
       );
       await fireEvent.click(await view.findByRole("menuitem", { name }));
     },
+    /** Deletes the open contact, which its page keeps under its actions. */
+    remove: async () => {
+      const actions = await view.findByRole("button", {
+        name: /^(Actions for|Aktionen für)/,
+      });
+      // A real press puts the focus there, which the question gives back.
+      actions.focus();
+      await fireEvent.click(actions);
+      await fireEvent.click(
+        await view.findByRole("menuitem", { name: /^(Delete|Löschen)$/ }),
+      );
+    },
     choose: async (name: string | RegExp) =>
       fireEvent.click(await view.findByRole("option", { name })),
     type: async (label: string | RegExp, value: string) =>

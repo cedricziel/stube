@@ -172,7 +172,7 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 <!-- /contributors -->
 
-## Read a shared list on Apple Watch
+## Shop with a shared list on Apple Watch
 
 Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch. On **Lists**, tap **Shopping** or **Chores** and turn the Digital Crown to scroll. **Weekly** shows recurring tasks with the earliest due dates first. Use the back button to switch lists. Private lists stay off the Watch.
 
@@ -183,6 +183,10 @@ Choose **Lists → Today** to see the next timed event starting today on a calen
 If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
 
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
+
+To add a one-time item, tap **Add item**, then **Item name**. Dictate using the Watch microphone or enter text. Check the name shown below the field. Tap the field to correct it, **Cancel** to discard it or **Confirm add** to send it to the open list.
+
+If you see **Add unconfirmed**, reconnect and refresh. Tap **Retry add** to repeat the same request safely, even if the item already appeared. If you closed the app, refresh and check the list before entering the item again.
 
 Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.
 

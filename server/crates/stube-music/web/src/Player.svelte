@@ -3,10 +3,11 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Cover, IconButton } from "@stube/ui";
   import { artworkUrl } from "./artwork.ts";
-  import type { Playable } from "./player.ts";
+  import { clock, type Now, type Playable } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, onnow }: { ctx: ModuleContext; onnow: (now?: Now) => void } =
+    $props();
   const t = texts().player;
   let audio: HTMLAudioElement;
   let channel: BroadcastChannel;
@@ -14,7 +15,26 @@
   let index = $state(0);
   let problem = $state("");
   let retry = $state(false);
+  let paused = $state(true);
+  let time = $state(0);
+  /** Zero while the browser does not know how long the track is. */
+  let length = $state(0);
+  /** Where the slider is held, before they let go of it. */
+  let held = $state<number>();
+  let volume = $state(1);
+  let muted = $state(false);
+  /** The browser is waiting for sound it was asked for. */
+  let waiting = $state(false);
+  const buffering = () => (waiting = true);
+  const settled = () => (waiting = false);
+  const at = $derived(held ?? Math.min(time, length || time));
+  const percent = $derived(
+    new Intl.NumberFormat(ctx.session.locale, { style: "percent" }),
+  );
   const current = $derived(queue[index]);
+  $effect(() => {
+    onnow(current ? { id: current.id, paused } : undefined);
+  });
 
   const path = (track: Playable) =>
     // eslint-disable-next-line stube/generated-client -- the media element's address, and its HEAD check
@@ -40,6 +60,35 @@
   function resume() {
     // A refusal shows as the paused control, a failed load as the `error` event.
     void audio.play().catch(() => undefined);
+  }
+
+  export function toggle() {
+    // A track that failed stays failed until it is loaded again.
+    if (audio.error) go(index);
+    else if (audio.paused) resume();
+    else audio.pause();
+  }
+
+  function seek(to: number) {
+    audio.currentTime = Math.min(Math.max(to, 0), length);
+    time = audio.currentTime;
+    held = undefined;
+  }
+
+  const STEPS: Partial<Record<string, number>> = {
+    ArrowLeft: -5,
+    ArrowDown: -5,
+    ArrowRight: 5,
+    ArrowUp: 5,
+  };
+
+  /** A slider's own arrows step by one second, which is too little to get anywhere. */
+  function keys(event: KeyboardEvent) {
+    const step = STEPS[event.key];
+    if (event.key === " ") toggle();
+    else if (step !== undefined) seek(audio.currentTime + step);
+    else return;
+    event.preventDefault();
   }
 
   function go(next: number) {
@@ -112,19 +161,6 @@
 </script>
 
 <section aria-label={t.label} hidden={!current && !problem}>
-  <div class="now">
-    {#if current}
-      <div class="cover">
-        <Cover src={artworkUrl(ctx.api, current.artwork, 128)} icon="music" />
-      </div>
-    {/if}
-    <p role="status">
-      {#if current}
-        <span class="title">{current.title}</span>
-        <span>{current.artists}</span>
-      {/if}
-    </p>
-  </div>
   {#if problem}
     <p role="alert">{problem}</p>
     {#if retry}
@@ -139,33 +175,131 @@
       </div>
     {/if}
   {/if}
-  <div class="controls" hidden={!current}>
-    <IconButton label={t.previous} icon="previous" onclick={previous} />
+  <div class="controls" role="group" aria-label={t.playback} hidden={!current}>
+    <div class="now">
+      {#if current}
+        <div class="cover">
+          <Cover src={artworkUrl(ctx.api, current.artwork, 128)} icon="music" />
+        </div>
+      {/if}
+      <p role="status">
+        {#if current}
+          <span class="title">{current.title}</span>
+          <span>{current.artists}</span>
+          {#if waiting}<span>{t.loading}</span>{/if}
+        {/if}
+      </p>
+    </div>
+    <div class="transport">
+      <IconButton
+        label={t.previous}
+        icon="previous"
+        size="lg"
+        onclick={previous}
+      />
+      <IconButton
+        label={paused ? t.play : t.pause}
+        icon={paused ? "play" : "pause"}
+        size="lg"
+        onclick={toggle}
+      />
+      <IconButton
+        label={t.next}
+        icon="next"
+        size="lg"
+        disabled={index + 1 >= queue.length}
+        onclick={() => {
+          go(index + 1);
+        }}
+      />
+    </div>
+    <div class="seek">
+      <span aria-hidden="true">{clock(at)}</span>
+      <input
+        type="range"
+        aria-label={t.position}
+        aria-valuetext={t.of(clock(at), clock(length))}
+        min="0"
+        max={length}
+        step="any"
+        value={at}
+        disabled={!length}
+        onkeydown={keys}
+        oninput={(event) => {
+          held = event.currentTarget.valueAsNumber;
+        }}
+        onchange={(event) => {
+          seek(event.currentTarget.valueAsNumber);
+        }}
+      />
+      <span aria-hidden="true">{length ? clock(length) : ""}</span>
+    </div>
+    <div class="volume">
+      <IconButton
+        label={muted ? t.unmute : t.mute}
+        icon={muted ? "volume-off" : "volume"}
+        onclick={() => {
+          muted = !muted;
+        }}
+      />
+      <input
+        type="range"
+        aria-label={t.volume}
+        aria-valuetext={muted ? t.muted : percent.format(volume)}
+        min="0"
+        max="1"
+        step="0.05"
+        bind:value={volume}
+        oninput={() => {
+          muted = false;
+        }}
+      />
+    </div>
     <audio
       bind:this={audio}
-      controls
-      aria-label={t.playback}
       onplay={() => {
+        paused = false;
         channel.postMessage("play");
       }}
+      onpause={() => {
+        settled();
+        paused = true;
+      }}
+      onemptied={() => {
+        settled();
+        paused = true;
+        time = 0;
+        length = 0;
+        held = undefined;
+      }}
+      ondurationchange={() => {
+        length = Number.isFinite(audio.duration) ? audio.duration : 0;
+      }}
+      ontimeupdate={() => {
+        time = audio.currentTime;
+      }}
+      bind:volume
+      bind:muted
+      onloadstart={buffering}
+      onwaiting={buffering}
+      oncanplay={settled}
+      onplaying={settled}
       onended={() => {
         go(index + 1);
       }}
-      onerror={() => void failed()}
-    ></audio>
-    <IconButton
-      label={t.next}
-      icon="next"
-      disabled={index + 1 >= queue.length}
-      onclick={() => {
-        go(index + 1);
+      onerror={() => {
+        settled();
+        // The element may still say that it plays.
+        paused = true;
+        void failed();
       }}
-    />
+    ></audio>
   </div>
 </section>
 
 <style>
   section {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
@@ -178,9 +312,12 @@
     overflow-wrap: anywhere;
   }
   .now {
+    grid-area: now;
+    justify-self: stretch;
     display: flex;
     align-items: center;
     gap: var(--space-3);
+    min-width: 0;
   }
   .cover {
     flex: none;
@@ -200,13 +337,60 @@
     font: var(--type-body-strong);
   }
   .controls {
-    display: flex;
-    align-items: center;
+    display: grid;
+    grid-template-areas: "now" "seek" "transport";
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
     gap: var(--space-1);
   }
-  audio {
-    flex: 1;
+  .transport {
+    grid-area: transport;
+    display: flex;
+    gap: var(--space-4);
+  }
+  .seek {
+    grid-area: seek;
+    justify-self: stretch;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .seek span {
+    font: var(--type-meta);
+    font-variant-numeric: tabular-nums;
+  }
+  input {
     min-width: 0;
+    margin: 0;
+    min-block-size: var(--control-lg);
+    accent-color: var(--accent);
+    border-radius: var(--radius-sm);
+  }
+  input:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  .seek input {
+    flex: 1;
+  }
+  .volume {
+    grid-area: volume;
+    display: none;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  @container (min-width: 40rem) {
+    .controls {
+      grid-template-areas:
+        "now transport volume"
+        "now seek volume";
+      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr);
+      column-gap: var(--space-4);
+    }
+    .volume {
+      display: flex;
+      justify-self: end;
+    }
   }
   [hidden] {
     display: none;

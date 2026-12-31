@@ -13,11 +13,12 @@ struct Entry: Identifiable {
     let id: String
     var title, cover, kind, takenLocal, album, artwork, fileName: String?
     var artists: [String] = []
+    var count: Int64?
 }
 
 extension Entry {
     init(_ album: PhotosAlbumSummary) {
-        self.init(id: album.id, title: album.title, cover: album.cover)
+        self.init(id: album.id, title: album.title, cover: album.cover, count: album.count)
     }
     init(_ asset: PhotosTimelineBucketItem) {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)

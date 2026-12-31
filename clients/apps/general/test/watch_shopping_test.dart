@@ -15,6 +15,7 @@ void main() {
   var checked = false;
   var writeStatus = 200;
   final writes = <http.Request>[];
+  final added = <String, Map<String, Object>>{};
   var weeklyStatus = 200;
   var weeklyOnly = false;
   Completer<void>? gate;
@@ -85,6 +86,23 @@ void main() {
             'checked': checked,
           });
         case '/api/tasks/v1/shopping':
+          if (request.method == 'POST') {
+            writes.add(request);
+            if (writeStatus >= 400) return http.Response('{}', writeStatus);
+            final key = request.headers['idempotency-key']!;
+            final row = added.putIfAbsent(
+              key,
+              () => {
+                'id': key,
+                'label': 'Milk',
+                'revision': 1,
+                'checked': false,
+              },
+            );
+            if (writeStatus == 0) throw http.ClientException('lost reply');
+            return json(row);
+          }
+          if (added.isNotEmpty) return json({'items': added.values.toList()});
           if (weeklyOnly) return json({'items': <Object>[]});
           itemReads++;
           expect(query['list_id'], 'shared');
@@ -117,6 +135,7 @@ void main() {
     checked = false;
     writeStatus = 200;
     writes.clear();
+    added.clear();
     weeklyOnly = false;
     weeklyStatus = 200;
     status = 200;
@@ -225,6 +244,63 @@ void main() {
       });
     }
   });
+
+  test('confirmedMilkAppearsOnce', () async {
+    weeklyOnly = true;
+    final command = {
+      'context': (await watch.read({}))['context'],
+      'list': 'shared',
+      'label': 'Milk',
+      'key': 'ab167732-3cc3-421d-ba73-7d82d901346e',
+    };
+    writeStatus = 0;
+    expect(await watch.read(command), {'status': 'offline'});
+    name = 'Market';
+    writeStatus = 200;
+    final result = await watch.read(command);
+    expect(
+      (result['items'] as List<Map<String, dynamic>>).single['label'],
+      'Milk',
+    );
+    expect(writes.length, greaterThanOrEqualTo(2));
+    for (final request in writes) {
+      expect(request.headers['idempotency-key'], jsonEncode(command['key']));
+      expect(jsonDecode(request.body), {'list_id': 'shared', 'label': 'Milk'});
+    }
+  });
+
+  test(
+    'denied adds never fall back to another list or return its data',
+    () async {
+      final command = {
+        'context': (await watch.read({}))['context'],
+        'list': 'shared',
+        'label': 'Milk',
+        'key': 'ab167732-3cc3-421d-ba73-7d82d901346e',
+      };
+      for (final fields in [
+        {'list': 'secret'},
+        {'list': null},
+        {'context': 'old'},
+        {'label': ' '},
+        {'label': 'x' * 201},
+        {'label': 'a\u0000b'},
+        {'item': 'item'},
+        {'key': null},
+      ]) {
+        expect(
+          (await watch.read({...command, ...fields}))['status'],
+          isNot('ok'),
+        );
+      }
+      expect(writes, isEmpty);
+      for (final code in [403, 404]) {
+        writeStatus = code;
+        expect(await watch.read(command), {'status': 'denied'});
+      }
+      expect(added, isEmpty);
+    },
+  );
 
   test('checkAndUndoRespectRevision', () async {
     final first = await watch.read({});
