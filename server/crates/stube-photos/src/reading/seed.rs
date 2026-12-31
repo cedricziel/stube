@@ -74,20 +74,35 @@ pub(super) async fn seed(
         .into_iter()
         .filter(|face| face.quality >= limits.min_quality)
         .collect();
-    let Some(around) = Around::explore(ctx, job, scope, model, limits, clear, most).await? else {
+    let Some(mut around) = Around::explore(ctx, job, scope, model, limits, clear, most).await?
+    else {
         return Ok(false);
     };
+    let mut groups = around.groups(min_faces(limits));
+    // Two of them can be one person, joined by a face that was not looked at. So only the first
+    // is made, with all its faces, and the others are looked for again.
+    let is_cut = around.is_cut && !groups.is_empty();
+    if is_cut {
+        let start = groups.swap_remove(0).swap_remove(0);
+        let Some(grown) = around.grow(ctx, job, scope, model, limits, start).await? else {
+            return Ok(false);
+        };
+        (around, groups) = (grown.0, vec![grown.1]);
+    }
+    let groups: Vec<Vec<&Face>> = groups
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .filter_map(|place| around.face(*place))
+                .collect()
+        })
+        .collect();
     if !is_wanted(ctx, scope, Work::Faces).await? {
         return Ok(false);
     }
     let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
-    let mut groups = around.groups(usize::try_from(limits.min_faces).unwrap_or(usize::MAX));
-    if around.is_cut {
-        // Two of the others can be one person, joined by a face that was not looked at. There
-        // is a first one: so many faces are only near ones that are cores.
-        groups.truncate(1);
-    }
-    let created = store(&mut tx, &tried, &groups, around.is_cut)
+    let created = store(&mut tx, &tried, &groups, is_cut)
         .await
         .map_err(|error| {
             tracing::warn!(%error, "new people could not be stored");
@@ -109,6 +124,10 @@ pub(super) async fn seed(
     }
     tx.commit().await.map_err(|_| database())?;
     Ok(true)
+}
+
+fn min_faces(limits: FaceThresholds) -> usize {
+    usize::try_from(limits.min_faces).unwrap_or(usize::MAX)
 }
 
 /// The faces that were looked at and those near them, each named by its place in `faces`.
@@ -134,7 +153,6 @@ impl Around {
         first: Vec<Face>,
         most: usize,
     ) -> Result<Option<Self>, JobOutcome> {
-        let min_faces = usize::try_from(limits.min_faces).unwrap_or(usize::MAX);
         let mut around = Self::default();
         let mut next: VecDeque<u32> = first.into_iter().map(|face| around.place(face)).collect();
         let is_first: BTreeSet<u32> = next.iter().copied().collect();
@@ -152,12 +170,41 @@ impl Around {
             around = around.look(ctx, scope, model, limits, &asked).await?;
             for face in asked {
                 let near = around.near.get(&face).map_or(&[][..], Vec::as_slice);
-                if near.len() >= min_faces || is_first.contains(&face) {
+                if near.len() >= min_faces(limits) || is_first.contains(&face) {
                     next.extend(near.iter().filter(|near| queued.insert(**near)));
                 }
             }
         }
         Ok(Some(around))
+    }
+
+    /// Finds all faces of the person that the core `start` belongs to, however many there are.
+    /// It does not keep which are near which. `None` when the job is cancelled.
+    async fn grow(
+        mut self,
+        ctx: &ModuleCtx,
+        job: &JobCtx,
+        scope: &TxScope,
+        model: &str,
+        limits: FaceThresholds,
+        start: u32,
+    ) -> Result<Option<(Self, Vec<u32>)>, JobOutcome> {
+        let mut next = VecDeque::from([start]);
+        let mut group = BTreeSet::from([start]);
+        while !next.is_empty() {
+            if cancellation_requested(job) {
+                return Ok(None);
+            }
+            self.near.clear();
+            let asked: Vec<u32> = next.drain(..next.len().min(ASKED)).collect();
+            self = self.look(ctx, scope, model, limits, &asked).await?;
+            let cores = self
+                .near
+                .values()
+                .filter(|near| near.len() >= min_faces(limits));
+            next.extend(cores.flatten().filter(|near| group.insert(**near)));
+        }
+        Ok(Some((self, group.into_iter().collect())))
     }
 
     fn face(&self, place: u32) -> Option<&Face> {
@@ -236,9 +283,9 @@ impl Around {
         }
     }
 
-    /// The faces of each new person. A face near the cores of two goes to the one whose first
+    /// The faces of each new person, a core first. A face near the cores of two goes to the one whose first
     /// core comes first, so that the same faces always make the same people.
-    fn groups(&self, min_faces: usize) -> Vec<Vec<&Face>> {
+    fn groups(&self, min_faces: usize) -> Vec<Vec<u32>> {
         let core = |place: &u32| self.near.get(place).filter(|near| near.len() >= min_faces);
         let mut cores: Vec<u32> = self.near.keys().copied().collect();
         cores.retain(|place| core(place).is_some());
@@ -257,7 +304,7 @@ impl Around {
                 open.extend(near.filter(|near| taken.insert(**near)));
             }
             if group.len() >= min_faces {
-                groups.push(group.iter().filter_map(|place| self.face(*place)).collect());
+                groups.push(group);
             } else {
                 // Others took the faces between them and this one. Its own are free for the next.
                 for place in &group {

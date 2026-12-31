@@ -382,8 +382,7 @@ impl PhotoIntelligence for Reading {
         })
     }
 
-    /// The faces go here, and with them people without a name who have no other. The vector and
-    /// the rows go with the photo by their foreign keys, its search
+    /// The vector, the faces and the rows go with the photo by their foreign keys, its search
     /// document, which holds the vector too, by this. No later submission can bring that back.
     fn asset_deleted<'a>(
         &'a self,
@@ -393,14 +392,33 @@ impl PhotoIntelligence for Reading {
         Box::pin(async move {
             let id = GlobalId::from_parts(crate::MODULE_ID, "asset", asset)
                 .map_err(|error| Problem::internal(&error))?;
-            let ctx = self.store.ctx()?;
-            faces::forget(ctx, tx, asset).await?;
-            ctx.search()
+            self.store
+                .ctx()?
+                .search()
                 .map_err(|error| Problem::internal(&error))?
                 .remove(tx, &id, i64::MAX)
                 .await
                 .map_err(|error| Problem::internal(&error))
         })
+    }
+
+    fn people_in<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        asset: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+        Box::pin(async move {
+            let people = faces::people_in(tx, asset).await;
+            people.map_err(|error| Problem::internal(&error))
+        })
+    }
+
+    fn people_left<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        people: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move { people::delete_emptied(self.store.ctx()?, tx, people).await })
     }
 
     fn status<'a>(

@@ -794,20 +794,16 @@ async fn a_search_that_is_cut_short_does_not_make_two_of_one_person() {
         faces.push(world.face(turned(degrees), None).await);
     }
 
-    assert!(seed(&world, 3, 1).await);
-    assert_eq!(world.persons().await, 1, "only the first is certain");
-    assert_eq!(world.people_of(&faces).await, [vec![0, 1, 2, 3]]);
-    assert!(world.kick_to_group().await, "the others wait");
-
-    let world = World::with_faces_on().await;
-    let bridge = world.face(turned(50.0), None).await;
-    world.run(tried, bridge).await;
-    for degrees in [0.0, 1.0, 2.0, 98.0, 99.0, 100.0] {
-        world.face(turned(degrees), None).await;
+    for degrees in [200.0, 201.0, 202.0] {
+        faces.push(world.face(turned(degrees), None).await);
     }
-    assert!(seed(&world, 3, seed::MOST).await);
-    assert_eq!(world.persons().await, 1, "all looked at, all one person");
-    assert_eq!(world.unsettled().await.len(), 7);
+
+    assert!(seed(&world, 3, 1).await);
+
+    let first = vec![0, 1, 2, 3, 4, 5, 6];
+    assert_eq!(world.people_of(&faces).await, vec![first.clone()]);
+    world.group().await;
+    assert_eq!(world.people_of(&faces).await, [first, vec![7, 8, 9]]);
 }
 
 #[tokio::test]
@@ -897,6 +893,7 @@ async fn deleting_a_photo_and_grouping_do_not_block_each_other() {
         .execute(deletion.conn())
         .await
         .unwrap();
+    let people = world.reading.people_in(&mut deletion, photo).await.unwrap();
     world
         .reading
         .asset_deleted(&mut deletion, photo)
@@ -909,6 +906,11 @@ async fn deleting_a_photo_and_grouping_do_not_block_each_other() {
         sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
             .bind(photo)
             .execute(deletion.conn())
+            .await
+            .unwrap();
+        world
+            .reading
+            .people_left(&mut deletion, &people)
             .await
             .unwrap();
         deletion.commit().await.unwrap();

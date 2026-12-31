@@ -4,10 +4,7 @@ use stube_ml_proto::catalog::CatalogEntry;
 use stube_ml_proto::wire::Face;
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{ModuleCtx, Problem};
 use uuid::Uuid;
-
-use super::people;
 
 /// From this overlap on, two boxes hold the same face.
 const SAME: f32 = 0.5;
@@ -89,30 +86,16 @@ pub(super) async fn store(
     Ok(lost.into_iter().flatten().collect())
 }
 
-/// Deletes the faces of `asset`, and people without a name who have no other.
-pub(super) async fn forget(
-    ctx: &ModuleCtx,
-    tx: &mut HouseholdTx,
-    asset: Uuid,
-) -> Result<(), Problem> {
-    // The rows in order first, as everything that changes several faces locks them.
-    let people: Vec<Option<Uuid>> = sqlx::query_scalar(
-        "SELECT person_id FROM m_photos.ml_faces \
-         WHERE household_id = $1 AND asset_id = $2 ORDER BY id FOR UPDATE",
+/// The people whose faces are in `asset`.
+pub(super) async fn people_in(tx: &mut HouseholdTx, asset: Uuid) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT DISTINCT person_id FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND asset_id = $2 AND person_id IS NOT NULL",
     )
     .bind(tx.household())
     .bind(asset)
     .fetch_all(tx.conn())
     .await
-    .map_err(|error| Problem::internal(&error))?;
-    sqlx::query("DELETE FROM m_photos.ml_faces WHERE household_id = $1 AND asset_id = $2")
-        .bind(tx.household())
-        .bind(asset)
-        .execute(tx.conn())
-        .await
-        .map_err(|error| Problem::internal(&error))?;
-    let people: Vec<Uuid> = people.into_iter().flatten().collect();
-    people::delete_emptied(ctx, tx, &people).await
 }
 
 /// The faces found in `asset` before, then the places of removed ones, how many of them are
