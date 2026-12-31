@@ -186,6 +186,7 @@ pub(super) const DE: Texts = Texts {
         it_may: "Die Anwendung darf dann:",
         photos: "Deine Fotos und Videos ansehen",
         music: "Deine Musik hören",
+        names: "Deinen Namen und den Namen deines Haushalts sehen",
         allow: "Erlauben",
         refuse: "Ablehnen",
         allowed: (

@@ -1,9 +1,9 @@
 //! The device authorization grant (RFC 8628): a TV asks for a code, a person
 //! answers on their phone, and the TV's next poll gets the tokens.
 //!
-//! Only first-party clients may use it, for [`DEVICE_SCOPES`]: anybody can
-//! start a request and send the link to somebody else, so the scopes bound
-//! what a wrong answer gives away.
+//! Only first-party clients may use it, for [`DEVICE_SCOPES`] and the names in
+//! [`NAME_SCOPES`]: anybody can start a request and send the link to somebody
+//! else, so the scopes bound what a wrong answer gives away.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -38,8 +38,10 @@ use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE, 
 use crate::oauth::no_store;
 use crate::tokens::jwt::AMR_DEVICE;
 
-/// All a device may ever get.
+/// The libraries a device may open.
 pub const DEVICE_SCOPES: [&str; 2] = ["photos:read", "music:read"];
+/// What a device may have beside a library, to say whose it shows.
+pub const NAME_SCOPES: [&str; 2] = ["openid", "profile"];
 /// How long a person has to answer a request.
 pub const LIFETIME: Duration = Duration::minutes(10);
 /// The seconds between two polls, and what each poll that comes too early adds.
@@ -261,10 +263,11 @@ impl DeviceGrants {
     /// The scopes in `requested`, without those of modules this instance lacks.
     fn scopes(&self, requested: &str) -> Result<Vec<String>, Failure> {
         let requested: BTreeSet<&str> = requested.split(' ').filter(|s| !s.is_empty()).collect();
-        if !requested.iter().all(|s| DEVICE_SCOPES.contains(s)) {
+        let known = |s: &&str| DEVICE_SCOPES.contains(s) || NAME_SCOPES.contains(s);
+        if !requested.iter().all(known) {
             return Err(oauth("invalid_scope", "a device may not have this scope"));
         }
-        let scopes: Vec<String> = DEVICE_SCOPES
+        let mut scopes: Vec<String> = DEVICE_SCOPES
             .into_iter()
             .filter(|s| requested.contains(s))
             .filter(|s| self.has_module_of(s))
@@ -273,6 +276,8 @@ impl DeviceGrants {
         if scopes.is_empty() {
             return Err(oauth("invalid_scope", "the request names no usable scope"));
         }
+        let names = NAME_SCOPES.into_iter().filter(|s| requested.contains(s));
+        scopes.extend(names.map(str::to_owned));
         Ok(scopes)
     }
 
