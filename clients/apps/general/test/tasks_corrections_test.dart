@@ -730,6 +730,20 @@ void main() {
     expect(offered(t), ['Done']);
   });
 
+  testWidgets('a_first_list_has_its_german_name_and_is_not_renamed_by_it', (
+    t,
+  ) async {
+    await open(t, language: StubeLanguage.german);
+    expect(find.text('Shopping'), findsNothing);
+    expect(find.text('Einkaufen'), findsWidgets);
+    await tap(t, 'Liste bearbeiten');
+    final field = find.widgetWithText(TextField, 'Einkaufen');
+    expect(field, findsOneWidget);
+    await tap(t, 'Speichern');
+    expect(find.text('Speichern'), findsNothing);
+    expect(server.writes, isEmpty);
+  });
+
   testWidgets('the_weekly_choice_is_whole_with_large_text', (t) async {
     await open(t, language: StubeLanguage.german, textScale: 2);
     t.view.physicalSize = const Size(320, 844);
@@ -778,7 +792,7 @@ void main() {
       await t.pumpAndSettle();
       german();
 
-      await select(t, 'Shopping');
+      await select(t, 'Einkaufen');
       german();
       expect(find.text('Sam · 29.12.2026'), findsOneWidget);
       expect(

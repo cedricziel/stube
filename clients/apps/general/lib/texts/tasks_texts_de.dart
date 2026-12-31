@@ -237,8 +237,13 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String get clearCompleted => 'Erledigte löschen';
   @override
-  String listName(String name, {required bool private}) =>
-      private && name == 'Private' ? 'Privat' : name;
+  String listName(String name, {required bool private, String? first}) {
+    if (private && name == 'Private') return 'Privat';
+    if (first == 'shopping' && name == 'Shopping') return 'Einkaufen';
+    if (first == 'chores' && name == 'Chores') return 'Hausarbeit';
+    return name;
+  }
+
   @override
   String day(String date) => date.split('-').reversed.join('.');
 }

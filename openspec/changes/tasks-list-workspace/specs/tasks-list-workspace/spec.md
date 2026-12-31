@@ -45,8 +45,8 @@ beside the list's name.
 
 ### Requirement: German names for the first lists
 
-With German texts the web SHALL show German names for the first lists while nobody has renamed
-them, and SHALL leave the stored names as they are.
+With German texts the web and the Tasks screen of the Hub phone app SHALL show German names for
+the first lists while nobody has renamed them, and SHALL leave the stored names as they are.
 
 #### Scenario: German names
 
