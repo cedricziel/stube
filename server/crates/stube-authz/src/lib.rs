@@ -3,6 +3,8 @@
 //! store, the check engine, sharing and share links.
 
 mod access;
+#[cfg(test)]
+mod approval_lifecycle;
 mod batch;
 pub mod builtins;
 pub mod config;
@@ -36,7 +38,7 @@ use stube_sdk::Migration;
 /// The migrations of `core/authz`, applied after `core/db` (its tables reference
 /// `core.households`); later migrations add triggers on identity's
 /// `core.memberships`, so the server applies them after `core/identity`.
-const MIGRATIONS: [Migration; 7] = [
+const MIGRATIONS: [Migration; 8] = [
     Migration {
         version: 1,
         name: "tuples",
@@ -71,6 +73,11 @@ const MIGRATIONS: [Migration; 7] = [
         version: 7,
         name: "share_declines",
         sql: include_str!("../migrations/0007_share_declines.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "record_approvals",
+        sql: include_str!("../migrations/0008_record_approvals.sql"),
     },
 ];
 

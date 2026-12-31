@@ -75,9 +75,17 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 12c2a.1 After #3310 and 12c.1, fail `matched_enqueue_requires_host_receipt`, `default_matched_enqueue_never_falls_back` and `comparison_approval_defaults_closed` before extending the SDK and WIT to 1.57. The cross-cutting concern is preserving the consenting member's authority across Records delivery, Jobs and a target module's write. Keep authority private to the host. Modules may submit confirmed inputs under the current authenticated request and pass a host-issued match back to Jobs. They cannot select an execution key, caller, parent, scope ceiling or approval. Keep existing 1.56 and earlier consumers working and deny unsupported approval paths. Check WIT shape, registry limits, redaction and the owning skill.
 
+## 12c2b-schema. Keep approvals separate across membership changes
+
+- [x] 12c2b-schema.1 After 12c2a, fail `execution_dedup_uses_rule_identity` and `expired_grant_renewal_never_revives_approval` before adding core/db 0015 and core/authz 0008. Check clean installation. In `approval_tables_enforce_forced_household_isolation`, verify forced isolation on both tables, including denied reads and writes. In `natural_expiry_then_in_place_renewal_denies_old_consent`, reject an approval update after wall-clock expiry in the original transaction, then renew the same tuple in a later transaction without restoring prior approval. Link each approval to current membership and any required direct reader or editor grant. Enforce a single execution per household, rule, generation, row, revision and action across distinct bindings. Stamp the approval identity at crossing commit so later consent cannot authorize an older receipt.
+
+## 12c2b-upgrade. Verify existing household access across migration and rollback
+
+- [ ] 12c2b-upgrade.1 After 12c2b-schema, retain `approval_upgrade_keeps_members_and_groups` and `record_approvals_rollback_and_reapply` as upgrade tests. Seed existing memberships and group grants on core/db 0014 and core/authz 0007. Verify access after upgrade, execute the documented rollback of schema and tracking rows in one transaction, accept the previous versions and reapply both migrations.
+
 ## 12c2b. Store a generation's approval
 
-- [ ] 12c2b.1 After 12c2a, fail `approval_cannot_move_to_another_generation` before adding core migration 0015 with forced household isolation and rollback instructions. Bind approval to the confirmed rule, exact version, source binding, consumer, authenticated principal, household, approved scope ceiling, action, target and confirmed input. Reject another household and absent access. Serialize edit and disable against dispatch. Invalidate approval on source or access loss and membership termination. Never revive pending authority on rejoin.
+- [ ] 12c2b.1 After 12c2b-upgrade, fail `approval_cannot_move_to_another_generation` and `fresh_approval_does_not_revive_earlier_receipts` before accepting a confirmation in the caller’s household transaction. Bind approval to the confirmed rule, exact version, source binding, consumer, authenticated principal, household, approved scope ceiling, action, target and confirmed input. Reject another household and absent access. Serialize edit and disable against dispatch. Invalidate approval on source or access loss and membership termination. Never revive pending authority on rejoin. Exercise owner and reader rejoin, grant revocation and reconfirmation. Verify membership removal in both commit orders with the delivery tests in 12c2c.
 
 ## 12c2c. Bind one execution to one Job
 
