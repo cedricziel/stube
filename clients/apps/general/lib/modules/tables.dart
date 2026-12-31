@@ -392,10 +392,28 @@ class _TablesState extends State<_Tables> {
     StubePageBarNotification(covers: covers).dispatch(context);
   }
 
+  /// Tells Hub which table or app is open.
+  void _tellPage() {
+    if (_ended || !mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _tellPage());
+      return;
+    }
+    final path = switch (_routeKind) {
+      _ when _problem != null => '/',
+      _RouteKind.app when _routeAppId != null => '/app/$_routeAppId',
+      _RouteKind.table when _routeTableId != null => '/table/$_routeTableId',
+      _ => '/',
+    };
+    if (path != widget.ctx.route.path) widget.ctx.navigate(path);
+  }
+
   @override
   void setState(VoidCallback fn) {
     super.setState(fn);
     _tellBar();
+    _tellPage();
   }
 
   @override

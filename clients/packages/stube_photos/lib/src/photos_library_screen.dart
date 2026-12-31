@@ -29,6 +29,7 @@ import 'photos_library_tile_return.dart';
 import 'photos_library_timeline_grid.dart';
 import 'photos_library_timeline_thumbnails.dart';
 import 'photos_library_visibility.dart';
+import 'photos_open_page.dart';
 import 'photos_selection_action.dart';
 import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
@@ -219,8 +220,12 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onOpenBackup,
     this.onPick,
     this.filter,
+    this.pages,
     super.key,
   });
+
+  /// Hears which album or photo is open; none when null.
+  final PhotosOpenPages? pages;
 
   /// The account that owns all of the loader's requests and visible items.
   final AccountSession session;
@@ -2651,21 +2656,29 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     late final Route<void> route;
     route = MaterialPageRoute<void>(
-      builder: (_) => PhotosVideoPage(
-        assetId: item.id,
-        session: session,
-        isCurrent: current,
-        ownershipChanges: _previewOwnership,
-        createClient: createClient,
-        copies: widget.sendCopy,
-        onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
-        onReauthenticationRequired: () {
-          unawaited(
-            _handleThumbnailReauthentication(_loader, session, _loadGeneration),
-          );
-          // The Library offers to sign in.
-          if (route.isActive) route.navigator?.removeRoute(route);
-        },
+      builder: (_) => PhotosOpenPage(
+        pages: widget.pages,
+        path: '/asset/${item.id}',
+        child: PhotosVideoPage(
+          assetId: item.id,
+          session: session,
+          isCurrent: current,
+          ownershipChanges: _previewOwnership,
+          createClient: createClient,
+          copies: widget.sendCopy,
+          onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
+          onReauthenticationRequired: () {
+            unawaited(
+              _handleThumbnailReauthentication(
+                _loader,
+                session,
+                _loadGeneration,
+              ),
+            );
+            // The Library offers to sign in.
+            if (route.isActive) route.navigator?.removeRoute(route);
+          },
+        ),
       ),
     );
     unawaited(
@@ -3067,66 +3080,72 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     final item = still.current.value;
     final accepted = still.accepted;
     final hold = still.hold;
-    return PhotosLibraryStillPreview(
-      key: still.viewer,
-      onClose: onClose,
-      beside: still.route == null,
-      // A page of its own covers the Library, which then counts as hidden.
-      visible: still.route != null || _onScreen,
-      session: session,
-      item: item,
-      onAutomaticRetire: onRetire,
-      order: order,
-      month: month,
-      notice: still.notice,
-      onMove: onMove,
-      isSessionActive: widget.isSessionActive,
-      ownershipChanges: _previewOwnership,
-      isCurrent: () =>
-          mounted &&
-          !_disposedForPreview &&
-          identical(owner, _loader) &&
-          identical(session, widget.session) &&
-          generation == _loadGeneration &&
-          owner.containsAcceptedItem(accepted, item),
-      createClient: createClient,
-      openSourceFile: widget.openSourceFile,
-      sendCopy: widget.sendCopy,
-      now: widget.now ?? DateTime.now,
-      retryDeadline: () {
-        final own = _previewRetryDeadline(session, item);
-        final viewer = hold.value;
-        final now = (widget.now ?? DateTime.now)();
-        if (viewer == null || !viewer.isAfter(now)) return own;
-        return own != null && own.isAfter(viewer) ? own : viewer;
-      },
-      onViewerHold: (deadline) {
-        final held = hold.value;
-        if (held == null || deadline.isAfter(held)) hold.value = deadline;
-      },
-      onRetryAfter: (deadline) {
-        final key = _previewRetryKey(session, item);
-        final previous = _previewRetryDeadlines[key];
-        if (previous == null || deadline.isAfter(previous)) {
-          _previewRetryDeadlines[key] = deadline;
-        }
-      },
-      onAssetDenied: () {
-        if (!mounted ||
-            !identical(owner, _loader) ||
-            !identical(session, widget.session) ||
-            generation != _loadGeneration ||
-            !owner.containsAcceptedItem(accepted, item)) {
-          return;
-        }
-        if (owner.removeAcceptedItem(accepted, item)) {
-          _thumbnailLoader.evict(item.id);
-        }
-      },
-      onReauthenticationRequired: () {
-        unawaited(_handleThumbnailReauthentication(owner, session, generation));
-      },
-      onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
+    return PhotosOpenPage(
+      pages: widget.pages,
+      path: '/asset/${item.id}',
+      child: PhotosLibraryStillPreview(
+        key: still.viewer,
+        onClose: onClose,
+        beside: still.route == null,
+        // A page of its own covers the Library, which then counts as hidden.
+        visible: still.route != null || _onScreen,
+        session: session,
+        item: item,
+        onAutomaticRetire: onRetire,
+        order: order,
+        month: month,
+        notice: still.notice,
+        onMove: onMove,
+        isSessionActive: widget.isSessionActive,
+        ownershipChanges: _previewOwnership,
+        isCurrent: () =>
+            mounted &&
+            !_disposedForPreview &&
+            identical(owner, _loader) &&
+            identical(session, widget.session) &&
+            generation == _loadGeneration &&
+            owner.containsAcceptedItem(accepted, item),
+        createClient: createClient,
+        openSourceFile: widget.openSourceFile,
+        sendCopy: widget.sendCopy,
+        now: widget.now ?? DateTime.now,
+        retryDeadline: () {
+          final own = _previewRetryDeadline(session, item);
+          final viewer = hold.value;
+          final now = (widget.now ?? DateTime.now)();
+          if (viewer == null || !viewer.isAfter(now)) return own;
+          return own != null && own.isAfter(viewer) ? own : viewer;
+        },
+        onViewerHold: (deadline) {
+          final held = hold.value;
+          if (held == null || deadline.isAfter(held)) hold.value = deadline;
+        },
+        onRetryAfter: (deadline) {
+          final key = _previewRetryKey(session, item);
+          final previous = _previewRetryDeadlines[key];
+          if (previous == null || deadline.isAfter(previous)) {
+            _previewRetryDeadlines[key] = deadline;
+          }
+        },
+        onAssetDenied: () {
+          if (!mounted ||
+              !identical(owner, _loader) ||
+              !identical(session, widget.session) ||
+              generation != _loadGeneration ||
+              !owner.containsAcceptedItem(accepted, item)) {
+            return;
+          }
+          if (owner.removeAcceptedItem(accepted, item)) {
+            _thumbnailLoader.evict(item.id);
+          }
+        },
+        onReauthenticationRequired: () {
+          unawaited(
+            _handleThumbnailReauthentication(owner, session, generation),
+          );
+        },
+        onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
+      ),
     );
   }
 

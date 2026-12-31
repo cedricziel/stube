@@ -22,6 +22,7 @@ import 'photos_library_thumbnail_loader.dart';
 import 'photos_link_problem.dart';
 import 'photos_new_album_action.dart';
 import 'photos_new_albums.dart';
+import 'photos_open_page.dart';
 import 'photos_search_albums_controller.dart';
 import 'photos_search_screen.dart' show photoFindShortcuts;
 import 'photos_send_copy.dart';
@@ -60,8 +61,12 @@ class OwnerAlbumsSection extends StatefulWidget {
     this.newAlbum,
     this.onBack,
     this.now,
+    this.pages,
     super.key,
   });
+
+  /// Hears which album or photo is open; none when null.
+  final PhotosOpenPages? pages;
 
   /// The account whose token and server scope every request.
   final AccountSession session;
@@ -2060,35 +2065,40 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
       // Handed over once: the page keeps it, and any later page reads again.
       final opened = _opened?.id == openAlbum.id ? _opened : null;
       _opened = null;
-      return OwnerAlbumContentsView(
-        key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
-        album: openAlbum,
-        session: widget.session,
-        httpClient: widget.httpClient,
-        isSessionActive: widget.isSessionActive,
-        onAuthenticationFailure: widget.onAuthenticationFailure,
-        onSignInAgain: widget.onSignInAgain,
-        retryDeadline: widget.retryDeadline,
-        onRetryAfter: widget.onRetryAfter,
-        now: widget.now,
-        onMembershipChanged: () => _needsRefresh = true,
-        ownerName: _names[openAlbum.owner],
-        onLeft: _leftAlbum,
-        step: _step,
-        copies: widget.copies,
-        filledByBackup: widget.filledByBackup,
-        fillsPage: widget.fillsPage,
-        innerBack: _innerBack,
-        focusBackOnOpen:
-            _sectionFocus.hasFocus &&
-            FocusManager.instance.highlightMode ==
-                FocusHighlightMode.traditional,
-        onBack: _returnToAlbums,
-        onSeen: () => _sawAlbum(openAlbum.id),
-        onCoverChanged: (cover) => _coverChanged(openAlbum.id, cover),
-        opened: opened,
-        contributions: widget.contributions,
-        onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
+      return PhotosOpenPage(
+        pages: widget.pages,
+        path: '/album/${openAlbum.id}',
+        child: OwnerAlbumContentsView(
+          pages: widget.pages,
+          key: ValueKey((ObjectKey(widget.session), openAlbum.id)),
+          album: openAlbum,
+          session: widget.session,
+          httpClient: widget.httpClient,
+          isSessionActive: widget.isSessionActive,
+          onAuthenticationFailure: widget.onAuthenticationFailure,
+          onSignInAgain: widget.onSignInAgain,
+          retryDeadline: widget.retryDeadline,
+          onRetryAfter: widget.onRetryAfter,
+          now: widget.now,
+          onMembershipChanged: () => _needsRefresh = true,
+          ownerName: _names[openAlbum.owner],
+          onLeft: _leftAlbum,
+          step: _step,
+          copies: widget.copies,
+          filledByBackup: widget.filledByBackup,
+          fillsPage: widget.fillsPage,
+          innerBack: _innerBack,
+          focusBackOnOpen:
+              _sectionFocus.hasFocus &&
+              FocusManager.instance.highlightMode ==
+                  FocusHighlightMode.traditional,
+          onBack: _returnToAlbums,
+          onSeen: () => _sawAlbum(openAlbum.id),
+          onCoverChanged: (cover) => _coverChanged(openAlbum.id, cover),
+          opened: opened,
+          contributions: widget.contributions,
+          onEdit: _loading || _loadingMore ? null : () => _edit(openAlbum.id),
+        ),
       );
     }
     if (_linkedId != null) return _linkedAlbum();

@@ -302,6 +302,17 @@ class _TasksState extends State<_Tasks> {
     }
   }
 
+  /// Tells Hub which list is open, once this frame is done.
+  void reportPage() {
+    final path = denied || selected == null
+        ? '/'
+        : '/lists/stube:tasks:list:$selected';
+    if (path == widget.ctx.route.path) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && wanted == null) widget.ctx.navigate(path);
+    });
+  }
+
   /// Selects the list a route names, dropping what was typed for another one.
   void openWanted(List<_ListInfo> available) {
     final path = wanted;
@@ -1678,6 +1689,7 @@ class _TasksState extends State<_Tasks> {
 
   @override
   Widget build(BuildContext context) {
+    reportPage();
     if (denied) {
       return ModuleStatusPage(
         title: says.unavailable,
