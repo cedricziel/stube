@@ -619,3 +619,33 @@ async fn store_failure(
     .map_err(database_error)?;
     Ok(())
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_loop_runs_out_of_time() {
+        let source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a@example\r\n\
+                      DTSTAMP:20270101T000000Z\r\nDTSTART:20270323T090000Z\r\n\
+                      DTEND:20270323T100000Z\r\nSUMMARY:A\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+        let mut budget = Budget::new(Duration::from_secs(20), MAX_STORED);
+        let file = CalendarFile::read(source.as_bytes().to_vec(), &mut budget).unwrap();
+        let mut late = Budget::new(Duration::ZERO, usize::MAX);
+        let private = HashSet::new();
+        assert!(matches!(
+            collect_entries(&file, &private, &mut late),
+            Err(SubscriptionProblem::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn compare_too_large_is_not_retried() {
+        let too_large = Problem::core(CoreProblem::PayloadTooLarge);
+        assert_eq!(
+            compare_error(too_large).unwrap(),
+            SubscriptionProblem::TooLarge
+        );
+        let internal = Problem::core(CoreProblem::Internal);
+        assert!(compare_error(internal).is_err());
+    }
+}

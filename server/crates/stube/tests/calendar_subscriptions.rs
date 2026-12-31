@@ -2087,7 +2087,6 @@ async fn only_the_owner_learns_the_server() {
     f.stop().await;
 }
 
-// ---------------------------------------------------------------------------
 // Feed reads: one scripted outbound client, real jobs, real surfaces.
 // ---------------------------------------------------------------------------
 
@@ -2398,6 +2397,128 @@ async fn assert_nowhere(f: &Fixture, needles: &[&str]) {
         }
     }
     pool.close().await;
+}
+
+#[derive(Debug, PartialEq)]
+struct SubSnapshot {
+    address: Option<Vec<u8>>,
+    attempt: Option<Uuid>,
+    attempted_at: Option<OffsetDateTime>,
+    refreshed_at: Option<OffsetDateTime>,
+    problem: Option<String>,
+    answered_by: Option<Vec<u8>>,
+    skipped: i32,
+    withheld: i32,
+}
+
+#[derive(Debug, PartialEq)]
+struct FeedSnapshot {
+    events: Vec<(Uuid, String, Uuid, i64, String)>,
+    sub: SubSnapshot,
+    listed: Value,
+}
+
+async fn snapshot(
+    f: &Fixture,
+    household: stube_sdk::HouseholdId,
+    who: &Person,
+    id: &str,
+    calendar: Uuid,
+) -> FeedSnapshot {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let events: Vec<(Uuid, String, Uuid, i64, String)> = sqlx::query_as(
+        "SELECT id,uid,etag,revision,payload FROM m_calendar.events
+         WHERE household_id=$1 AND calendar_id=$2 ORDER BY id",
+    )
+    .bind(household)
+    .bind(calendar)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let sub = sqlx::query_as::<
+        _,
+        (
+            Option<Vec<u8>>,
+            Option<Uuid>,
+            Option<OffsetDateTime>,
+            Option<OffsetDateTime>,
+            Option<String>,
+            Option<Vec<u8>>,
+            i32,
+            i32,
+        ),
+    >(
+        "SELECT address,attempt,attempted_at,refreshed_at,problem,answered_by,
+                skipped,withheld
+         FROM m_calendar.subscriptions WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .fetch_one(&pool)
+    .await
+    .map(
+        |(
+            address,
+            attempt,
+            attempted_at,
+            refreshed_at,
+            problem,
+            answered_by,
+            skipped,
+            withheld,
+        )| SubSnapshot {
+            address,
+            attempt,
+            attempted_at,
+            refreshed_at,
+            problem,
+            answered_by,
+            skipped,
+            withheld,
+        },
+    )
+    .unwrap();
+    pool.close().await;
+    let listed = who
+        .listed(f)
+        .into_iter()
+        .find(|item| item["id"] == id)
+        .map_or(Value::Null, |item| item["subscription"].clone());
+    FeedSnapshot {
+        events,
+        sub,
+        listed,
+    }
+}
+
+fn start_subscription_job(f: &Fixture, who: &Person) -> (String, Uuid) {
+    let token = web(f, who.account);
+    let made = subscribe_with(
+        f,
+        &token,
+        &json!({"address": FEED_URL, "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    (id, calendar)
+}
+
+async fn block_feed_queue(f: &Fixture, who: &Person, outbound: &Outbound) -> Vec<Arc<Held>> {
+    let mut holds = Vec::new();
+    let mut calendars = Vec::new();
+    for _ in 0..4 {
+        holds.push(outbound.hold_ok(sports_feed(SPORTS, SPORTS_END, "")));
+        let (_, calendar) = start_subscription_job(f, who);
+        calendars.push(calendar);
+    }
+    for hold in &holds {
+        hold.entered().await;
+    }
+    let _ = calendars;
+    holds
 }
 
 
@@ -3109,3 +3230,115 @@ async fn guest_owner_feed_rests_until_member_again() {
     f.stop().await;
 }
 
+async fn wait_advisory_waiters(f: &Fixture, wanted: i64) {
+    use stube_sdk::db::sqlx;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let pool = f.admin_pool().await;
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        if waiting >= wanted {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "waited for {wanted} advisory lock waiters, got {waiting}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn wait_requests(outbound: &Outbound, wanted: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    while outbound.requests() < wanted {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "waited for {wanted} requests, got {}",
+            outbound.requests()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_feed_is_parsed_at_a_time() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (_, first) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (_, second) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 2).await;
+
+    let mut held = f.db().instance_tx().await.unwrap();
+    let key = format!("calendar:events:{}:{first}", f.home.uuid());
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(&key)
+        .execute(held.conn())
+        .await
+        .unwrap();
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, first).await;
+    wait_advisory_waiters(&f, 1).await;
+
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, second).await;
+    wait_requests(&outbound, 4).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let (succeeded, dead) = feed_jobs(&f).await;
+    assert_eq!(dead, 0);
+    assert_eq!(
+        succeeded, 2,
+        "a second feed was parsed while the first still held the slot"
+    );
+
+    held.rollback().await.unwrap();
+    wait_feed_jobs(&f, 4).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn feed_write_waits_for_event_lock() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+
+    let mut held = f.db().instance_tx().await.unwrap();
+    let key = format!("calendar:events:{}:{calendar}", f.home.uuid());
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(&key)
+        .execute(held.conn())
+        .await
+        .unwrap();
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Moved",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_advisory_waiters(&f, 1).await;
+    let (succeeded, _) = feed_jobs(&f).await;
+    assert_eq!(
+        succeeded, 1,
+        "the feed stored while another writer held the lock"
+    );
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Sports day");
+
+    held.rollback().await.unwrap();
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Moved");
+    f.stop().await;
+}
