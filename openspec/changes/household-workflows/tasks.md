@@ -69,15 +69,23 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c. Hold source access through the target commit
 
-- [ ] 12c.1 After groups 10b and 12b, fail `source_grant_serializes_with_action_commit` and `inactive_binding_denies_action` before adding the host Records check inside the supplied household transaction. Lock the collection before checking the live source, creator, registered consumer, row and active generation. Exercise both grant removal orders with database barriers. Reject a foreign household, stale or disabled binding and changed source. Keep these locks until the caller commits or rolls back.
+- [ ] 12c.1 After groups 10b and 12b, fail `source_grant_serializes_with_action_commit` and `inactive_binding_denies_action` before adding the host Records check inside the supplied household transaction. Lock the collection before checking the live source, creator, registered consumer, row and active generation. Exercise both grant removal orders with database barriers. In `membership_removal_and_rejoin_without_regrant_denies_action` and `revoked_reader_while_blocked_on_membership_denies_action`, require fresh visibility after locking membership, including concurrent removal and rejoin without a new reader grant. Reject a foreign household, stale or disabled binding and changed source. Keep these locks until the caller commits or rolls back.
 
-## 12c2. Bind approval to the crossing
+## 12c2a. Carry approved inputs and the exact match through the SDK
 
-- [ ] 12c2.1 After 12c, fail `approval_cannot_move_to_another_crossing` before recording the host-approved rule generation, principal, scope ceiling, action and target with a single execution identity for each committed crossing. Protect the exact row, revision, consumer, household and Job. Require household isolation and atomic rollback of the handoff. Retain the same key on redelivery and lost acknowledgement. Invalidate approval on edit, disable, source loss, access loss or membership termination.
+- [ ] 12c2a.1 After #3310 and 12c.1, fail `matched_enqueue_requires_host_receipt` and `comparison_approval_defaults_closed` before extending the SDK and WIT to 1.57. The cross-cutting concern is preserving the consenting member's authority across Records delivery, Jobs and a target module's write. Keep authority private to the host. Modules may submit confirmed inputs under the current authenticated request and pass a host-issued match back to Jobs. They cannot select an execution key, caller, parent, scope ceiling or approval. Keep existing 1.56 and earlier consumers working and deny unsupported approval paths. Check WIT shape, registry limits, redaction and the owning skill.
+
+## 12c2b. Store a generation's approval
+
+- [ ] 12c2b.1 After 12c2a, fail `approval_cannot_move_to_another_generation` before adding core migration 0015 with forced household isolation and rollback instructions. Bind approval to the confirmed rule, exact version, source binding, consumer, authenticated principal, household, approved scope ceiling, action, target and confirmed input. Reject another household and absent access. Serialize edit and disable against dispatch. Invalidate approval on source or access loss and membership termination. Never revive pending authority on rejoin.
+
+## 12c2c. Bind one execution to one Job
+
+- [ ] 12c2c.1 After 12c2b, fail `approval_cannot_move_to_another_crossing` before attaching the exact event, binding, generation, row, revision and Job to a single host-issued execution in the same delivery transaction. Verify the match belongs to the current host delivery, household and subscriber. Two rules matching one event with distinct inputs cannot exchange approvals. Retry each independently. Reject a foreign household, stale or disabled generation and reused match. Prove atomic rollback, one effect on redelivery and a stable key on lost acknowledgement. Keep the Job payload limited to the run ID.
 
 ## 12c3. Authorize the claimed Job
 
-- [ ] 12c3.1 After 12c2, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys.
+- [ ] 12c3.1 After 12c2c, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys.
 
 ## 12d. Execute an authorized shopping action
 
