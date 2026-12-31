@@ -7,6 +7,7 @@ use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt as _;
 use stube_sdk::blobs::{BlobError, BlobHash, ByteRange};
 use stube_sdk::db::sqlx;
+use stube_sdk::mcp::ToolCallCtx;
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
     BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Principal, Problem,
@@ -91,6 +92,16 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         tx: &'a mut HouseholdTx,
         asset: Uuid,
     ) -> BoxFuture<'a, Result<(), Problem>>;
+
+    /// Serves the tool `action`, or gives `None` when it is none that `contribute` added.
+    fn call_tool<'a>(
+        &'a self,
+        _tool: &'a dyn ToolCallCtx,
+        _action: &'a str,
+        _args: serde_json::Value,
+    ) -> BoxFuture<'a, Option<Result<serde_json::Value, Problem>>> {
+        Box::pin(async { None })
+    }
 
     /// The people whose faces are in `asset`, asked before it is deleted.
     fn people_in<'a>(
