@@ -104,7 +104,8 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1d4 Start with `names_the_dialog_for_adding_photos`. Adding to an album, who will see the photos, and the album an assistant suggests.
 - [ ] 7.1e The link window and Shared links.
 - [x] 7.1f Start with `says_how_the_phones_are_and_what_each_one_reported`. Phone backups: the line and its list.
-- [ ] 7.1f2 Adding photos, import and export.
+- [x] 7.1f2 Start with `asks_for_the_export_and_says_what_it_will_do`. The dialog that imports an exported library.
+- [ ] 7.1f2b What the import finds about single files, its stops, its receipt, and adding photos by upload.
 - [ ] 7.1f3 Mounted folders.
 - [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
 - [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
