@@ -82,7 +82,7 @@ use a scripted `HttpOutbound` that counts requests.
   - Start with `event_that_becomes_private_leaves_every_surface`, which finds it over REST, MCP, CalDAV with its tag, search and an export before, and nowhere right after the read and before any other job runs, `private_and_damaged_event_is_removed`, `only_private_events_left_is_a_success` and `public_again_is_there_once`.
 - [x] 5.3 Start with `repeated_job_stores_once`, `older_read_never_wins`, `read_during_deletion_stores_nothing` and `replaced_read_changes_nothing`, which lets the older read end well and fail, before and after the newer one, and compares events, state, reason, times, counts and server. The scripted client holds an answer until the test lets it go. Add `attempt` and the checks before and after the request.
 - [x] 5.4 Start with `hourly_and_immediate_jobs_do_not_swallow_each_other`, `reads_are_spread_over_the_hour`, `pages_and_phones_cause_no_request` and `feed_job_of_one_household_leaves_the_other`. Add `calendar.feeds` and the queue.
-- [ ] 5.5 Start with `subscription_has_no_alarm_anywhere`, for the owner and a person with whom it is shared, on REST, MCP and CalDAV.
+- [x] 5.5 Start with `subscription_has_no_alarm_anywhere`, for the owner and a person with whom it is shared, on REST, MCP and CalDAV.
 
 ## 6. When the source fails
 

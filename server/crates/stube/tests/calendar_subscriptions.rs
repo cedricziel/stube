@@ -2087,6 +2087,7 @@ async fn only_the_owner_learns_the_server() {
     f.stop().await;
 }
 
+// ---------------------------------------------------------------------------
 // Feed reads: one scripted outbound client, real jobs, real surfaces.
 // ---------------------------------------------------------------------------
 
@@ -2399,7 +2400,6 @@ async fn assert_nowhere(f: &Fixture, needles: &[&str]) {
     pool.close().await;
 }
 
-
 #[derive(Debug, PartialEq)]
 struct SubSnapshot {
     address: Option<Vec<u8>>,
@@ -2521,7 +2521,6 @@ async fn block_feed_queue(f: &Fixture, who: &Person, outbound: &Outbound) -> Vec
     let _ = calendars;
     holds
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn repeated_job_stores_once() {
@@ -2729,7 +2728,6 @@ async fn replaced_read_changes_nothing() {
     }
 }
 
-
 async fn wait_kind_jobs(f: &Fixture, kind: &str, wanted: i64) {
     use stube_sdk::db::sqlx;
     let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
@@ -2779,7 +2777,6 @@ async fn run_hourly(f: &Fixture) {
         .unwrap();
     tx.commit().await.unwrap();
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hourly_and_immediate_jobs_do_not_swallow_each_other() {
@@ -2916,7 +2913,6 @@ async fn reads_are_spread_over_the_hour() {
     }
     f.stop().await;
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pages_and_phones_cause_no_request() {
@@ -3071,7 +3067,6 @@ async fn feed_job_of_one_household_leaves_the_other() {
     f.stop().await;
 }
 
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn school_event_appears_moves_and_is_cancelled() {
     let outbound = Outbound::default();
@@ -3221,7 +3216,6 @@ async fn moved_day_of_a_series_moves_again() {
     );
     f.stop().await;
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_event_leaves_every_surface() {
@@ -3378,7 +3372,6 @@ async fn same_uid_elsewhere_stays() {
     assert_eq!(feed_days[0]["title"], "Sports day");
     f.stop().await;
 }
-
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn private_events_are_never_stored() {
@@ -3750,7 +3743,80 @@ async fn public_again_is_there_once() {
     assert_eq!(sub_item(&f, &anna, &id)["subscription"]["private"], 0);
     f.stop().await;
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn subscription_has_no_alarm_anywhere() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let with_alarm = feed(&vevent(
+        "alarm@example",
+        "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\nSUMMARY:Ringing\r\n\
+         X-KEEP:kept\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Alarm\r\n\
+         TRIGGER:-PT10M\r\nEND:VALARM\r\n",
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &with_alarm).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1, "{days:?}");
+    let event = event_uuid(&days[0]);
+    let global = format!("stube:calendar:event:{event}");
 
+    for (who, label) in [(&anna, "owner"), (&ben, "viewer")] {
+        let read = who.text(&f, &event);
+        assert_eq!(read.status, 200, "{label}: {}", read.text);
+        let ical = read.body["ical"].as_str().unwrap();
+        assert!(!ical.to_uppercase().contains("VALARM"), "{label}: {ical}");
+        assert!(ical.contains("SUMMARY:Ringing"), "{label}: {ical}");
+        assert!(ical.contains("X-KEEP:kept"), "{label}: {ical}");
+        assert_eq!(read.body["has_reminder"], false, "{label}: {}", read.text);
+        let tool = who.tool(&f, "get_event", &json!({"id": global}));
+        assert_eq!(tool.status, 200, "{label}: {}", tool.text);
+        assert_eq!(tool.structured()["ical"], ical, "{label}");
+        assert_eq!(tool.structured()["has_reminder"], false, "{label}");
+        assert!(!tool.text.to_uppercase().contains("VALARM"), "{label}");
+
+        let dav = caldav_get(who, calendar, &event);
+        assert_eq!(dav.status, 200, "{label}: {}", dav.text);
+        assert!(
+            !dav.text.to_uppercase().contains("VALARM"),
+            "{label}: {}",
+            dav.text
+        );
+        assert!(
+            dav.text.contains("SUMMARY:Ringing"),
+            "{label}: {}",
+            dav.text
+        );
+        assert!(dav.text.contains("X-KEEP:kept"), "{label}: {}", dav.text);
+
+        let export = who.rest(
+            &f,
+            "GET",
+            &format!("/calendars/{calendar}/export"),
+            "",
+            &Value::Null,
+        );
+        assert_eq!(export.status, 200, "{label}: {}", export.text);
+        assert!(
+            !export.text.to_uppercase().contains("VALARM"),
+            "{label}: {}",
+            export.text
+        );
+    }
+    assert_eq!(outbound.requests(), 1);
+    f.stop().await;
+}
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hourly_schedule_queues_recent_attempts_once() {
     use stube_sdk::db::sqlx;
@@ -3811,7 +3877,6 @@ async fn hourly_schedule_queues_recent_attempts_once() {
     f.stop().await;
 }
 
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guest_owner_feed_rests_until_member_again() {
     let outbound = Outbound::default();
@@ -3841,7 +3906,6 @@ async fn guest_owner_feed_rests_until_member_again() {
     assert_eq!(shown(&f, &anna, &id)[0]["title"], "Moved");
     f.stop().await;
 }
-
 
 async fn wait_advisory_waiters(f: &Fixture, wanted: i64) {
     use stube_sdk::db::sqlx;
