@@ -6,5 +6,7 @@
 pub mod address;
 #[cfg(test)]
 mod egress;
+mod resolver;
 
 pub use address::{AddressPolicy, PolicyError, is_global, own_networks};
+pub use resolver::{CheckedResolver, LookupTimeout, NoAllowedAddress};
