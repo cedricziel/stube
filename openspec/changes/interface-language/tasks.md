@@ -166,4 +166,4 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 ## 10. Notices in German
 
 - [x] 10.1 Start with `notices_and_switches_are_read_in_the_readers_language`. Translate the titles and categories of notifications when they are read.
-- [ ] 10.2 Hub sends the language it is shown in, and loads the list again when it changes.
+- [x] 10.2 Start with `the_notices_are_asked_for_in_the_language_of_the_phone`. Hub sends the language it is shown in, and loads the list again when it changes.

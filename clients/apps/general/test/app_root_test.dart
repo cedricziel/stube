@@ -182,6 +182,29 @@ void main() {
     );
   });
 
+  testWidgets('the_notices_are_asked_for_in_the_language_of_the_phone', (
+    tester,
+  ) async {
+    platform(TargetPlatform.android);
+    tester.platformDispatcher.localesTestValue = const [Locale('de', 'AT')];
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    await real(tester, phone.seed);
+
+    final server = await launch(
+      tester,
+      notifications: const [],
+      waitFor: find.byTooltip('Mitteilungen'),
+      what: 'the bell',
+    );
+
+    await settleOrFail(
+      tester,
+      done: () => server.noticeLanguages.isNotEmpty,
+      what: 'the read of the count',
+    );
+    expect(server.noticeLanguages.toSet(), {'de'});
+  });
+
   testWidgets('a_refused_folder_creates_no_account_and_offers_retry', (
     tester,
   ) async {

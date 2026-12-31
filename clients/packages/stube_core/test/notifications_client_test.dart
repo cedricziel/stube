@@ -70,16 +70,41 @@ void main() {
     current = true;
   });
 
-  NotificationsClient client(http.Response Function(http.Request) answer) =>
-      NotificationsClient(
-        session: session,
-        httpClient: MockClient((request) async {
-          requests.add(request);
-          return answer(request);
-        }),
-        isCurrent: () => current,
-        onAuthenticationFailure: (_) async {},
-      );
+  NotificationsClient client(
+    http.Response Function(http.Request) answer, {
+    String Function()? language,
+  }) => NotificationsClient(
+    session: session,
+    language: language,
+    httpClient: MockClient((request) async {
+      requests.add(request);
+      return answer(request);
+    }),
+    isCurrent: () => current,
+    onAuthenticationFailure: (_) async {},
+  );
+
+  test('asks_in_the_language_the_app_is_shown_in', () async {
+    var shown = 'de';
+    final notices = client(
+      (_) => _json({
+        'items': <Object>[],
+        'unread_count': 0,
+        'categories': <Object>[],
+      }),
+      language: () => shown,
+    );
+
+    await notices.list();
+    shown = 'en';
+    await notices.categories();
+    await client((_) => _json({'items': <Object>[], 'unread_count': 0})).list();
+
+    expect(
+      [for (final request in requests) request.headers['accept-language']],
+      ['de', 'en', null],
+    );
+  });
 
   test('a_page_is_read_from_the_list', () async {
     final page = await client(

@@ -249,6 +249,9 @@ class FakeServer {
   /// The notices `GET /api/v1/notifications` lists. Null is a server without the list.
   List<Map<String, Object?>>? notifications;
 
+  /// The `Accept-Language` of each request for the notices.
+  final noticeLanguages = <String?>[];
+
   /// The language of the account; null is a server that cannot be asked.
   String? language;
 
@@ -340,6 +343,7 @@ class FakeServer {
           ],
         });
       case '/api/v1/notifications':
+        noticeLanguages.add(request.headers['accept-language']);
         return _json({
           'items': notifications,
           'unread_count': notifications!.length,

@@ -14,6 +14,7 @@ class NotificationsClient implements NotificationsSource {
     required this.httpClient,
     required this.isCurrent,
     required this.onAuthenticationFailure,
+    this.language,
   });
 
   /// The account and server whose notices are read.
@@ -27,6 +28,10 @@ class NotificationsClient implements NotificationsSource {
 
   /// Account-scoped session end after a refresh and replay both fail.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
+
+  /// The tag of the language the app is shown in, asked for each request. The server says
+  /// titles in it, unless the account chose a language.
+  final String Function()? language;
 
   @override
   Future<NoticePage> list({String? cursor, int? limit}) async {
@@ -93,7 +98,7 @@ class NotificationsClient implements NotificationsSource {
   CoreApi get _api => CoreApi(
     StubeClient(
       baseUrl: session.server.origin,
-      httpClient: GuardedTransport(httpClient, () {
+      httpClient: GuardedTransport(_InLanguage(httpClient, language), () {
         if (!isCurrent()) throw StateError('Session changed');
       }),
       auth: AccountSessionAuthHandler(
@@ -103,4 +108,20 @@ class NotificationsClient implements NotificationsSource {
       ),
     ),
   );
+}
+
+/// Adds `Accept-Language` to what goes through [_inner].
+final class _InLanguage extends http.BaseClient {
+  _InLanguage(this._inner, this._language);
+
+  final http.Client _inner;
+  final String Function()? _language;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    if (_language?.call() case final tag?) {
+      request.headers['accept-language'] = tag;
+    }
+    return _inner.send(request);
+  }
 }
