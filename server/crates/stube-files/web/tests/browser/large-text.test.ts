@@ -13,6 +13,9 @@ import {
   node,
 } from "../../test/fixtures.ts";
 import { mount } from "../../test/mount.ts";
+// The app loads this when a place is first shown, which on a busy machine can outlast the
+// wait for its rows.
+import "../../src/PlaceList.svelte";
 import { largeText } from "../../../../../../web/packages/ui/test/large-text.ts";
 
 const cleanup: (() => unknown)[] = [];

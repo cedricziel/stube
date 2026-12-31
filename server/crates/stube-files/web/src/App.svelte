@@ -242,6 +242,12 @@
     | FolderView
     | PlaceView;
   let view = $state.raw<View>({ kind: "loading" });
+  /** The last place shown. Its list still updates while the view already loads something else. */
+  let lastPlace: PlaceView | undefined;
+  const place = $derived.by(() => {
+    if (view.kind === "place") lastPlace = view;
+    return lastPlace;
+  });
   let PlaceList = $state.raw<(typeof import("./PlaceList.svelte"))["default"]>();
   let selected = $state.raw<readonly string[]>([]);
   let details = $state(false);
@@ -2087,8 +2093,8 @@
           {/await}
         {:else}
           {#key route.path}
-            {#if PlaceList}
-              <PlaceList {ctx} place={view} onopen={openEntry} />
+            {#if PlaceList && place}
+              <PlaceList {ctx} {place} onopen={openEntry} />
             {/if}
           {/key}
         {/if}
