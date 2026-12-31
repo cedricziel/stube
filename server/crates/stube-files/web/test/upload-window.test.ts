@@ -446,6 +446,7 @@ describe("New notes", () => {
   it("offers_no_new_note_on_an_external_disk", async () => {
     const win = open(DISK);
     await win.loaded();
-    expect(button(win.el, "New note").hasAttribute("disabled")).toBe(true);
+    expect(win.el.textContent).toContain("This folder is empty");
+    expect(() => button(win.el, "New note")).toThrow("no New note button");
   });
 });

@@ -857,6 +857,10 @@
   const viewOnly = $derived(
     view.kind === "folder" && editable[view.folder.id] === false,
   );
+  /** Nothing can be added: the person may only view the folder, or it is on a disk of the server. */
+  const closed = $derived(
+    viewOnly || (view.kind === "folder" && view.folder.origin === "external"),
+  );
 
   const uploadTarget: UploadTarget = $derived(
     view.kind !== "folder"
@@ -1028,6 +1032,12 @@
   /** Details leave no room for the sidebar here, so its places move to More. */
   const alone = $derived(
     compact || (details && focus !== null && filesWidth > 0 && filesWidth < 720),
+  );
+  /** The path of the folder. A page has none, so it says its name where no sidebar does. */
+  const heading: BreadcrumbItem[] = $derived(
+    alone && view.kind === "place"
+      ? places.filter(({ key }) => key === currentPlace).map(({ label }) => ({ label }))
+      : crumbs,
   );
   /** No room for named buttons beside the path: "+" and More. */
   const menus = $derived(compact || (paneWidth > 0 && paneWidth < 600));
@@ -1904,9 +1914,9 @@
           </span>
         {/if}
         <div class="trail">
-          {#if crumbs.length > 0}
+          {#if heading.length > 0}
             <Breadcrumbs
-              items={crumbs}
+              items={heading}
               attach={(el: HTMLElement, item: BreadcrumbItem) => {
                 const node = trail[crumbs.indexOf(item)];
                 return node && canReceive(node)
@@ -1922,7 +1932,7 @@
         </div>
       </div>
       {#if menus}
-        {#if view.kind === "folder" && !viewOnly}
+        {#if view.kind === "folder" && !closed}
           <MenuButton
             label={w.tools.add}
             icon="plus"
@@ -1931,7 +1941,7 @@
         {/if}
         <MenuButton label={w.tools.more} icon="more" items={moreItems} />
       {:else}
-        {#if viewOnly}
+        {#if closed}
           <MenuButton label={w.tools.more} items={toolItems} />
         {:else if view.kind === "folder"}
           <Button disabled={!canCreate} onclick={startNaming}>
@@ -2095,7 +2105,7 @@
       {:else}
         {@const folder = view.folder.id}
         <Items
-          {...viewOnly ? { emptyHint: "" } : {}}
+          {...closed ? { emptyHint: "" } : {}}
           {previews}
           sharing={shared.column ? shared.rows : undefined}
           onvisible={(visible: readonly string[], order: readonly string[]) => {

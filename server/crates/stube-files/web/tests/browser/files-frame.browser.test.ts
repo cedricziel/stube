@@ -59,6 +59,50 @@ describe("The Files frame on a phone", () => {
     }
   });
 
+  async function open(width: number, fields: Parameters<typeof filesContext>[0]): Promise<HTMLElement> {
+    await page.viewport(width, 844);
+    const el = document.createElement("div");
+    el.style.height = "600px";
+    document.body.append(el);
+    const handle = mount(el, filesContext(fields));
+    cleanup.push(() => handle.unmount());
+    return el;
+  }
+
+  it.each([
+    ["/mounts", "Mounts", { "GET /api/files/v1/mounts": { items: [] }, "GET /api/files/v1/mounts/available": { items: [] } }],
+    ["/shared", "Shared with me", { "GET /api/v1/shares?subject=me&limit=200": { items: [], next_cursor: null } }],
+  ])("names_the_page_%s_where_the_sidebar_is_hidden", async (route, title, api) => {
+    const el = await open(320, { route, session: { role: "admin" }, api: { ...SPACES, ...api } });
+    const name = await waitFor(() => {
+      const found = el.querySelector<HTMLElement>(".trail [aria-current=page]");
+      if (!found) throw new Error("no title");
+      return found;
+    });
+    expect(name.textContent.trim()).toBe(title);
+    expect(name.getBoundingClientRect().right).toBeLessThan(320);
+
+    await page.viewport(1280, 844);
+    await waitFor(() => {
+      expect(el.querySelector(".trail [aria-current=page]")).toBeNull();
+    });
+  });
+
+  it.each([320, 1280])("offers_nothing_to_add_in_a_folder_of_the_server_at_%i_px", async (width) => {
+    const disk = node(folderId(7), "Disk", { origin: "external" });
+    const el = await open(width, {
+      route: `/folder/${disk.id}`,
+      api: { ...SPACES, ...folder(disk, [], [ROOT]), "POST /api/v1/authz/check": { allowed: true } },
+    });
+    await waitFor(() => {
+      expect(el.textContent).toContain("This folder is empty");
+    });
+    expect(el.textContent).not.toContain("Files you add here");
+    for (const name of ["Add", "Upload", "New folder", "New note"])
+      expect(page.getByRole("button", { name, exact: true }).elements(), name).toEqual([]);
+    await expect.element(page.getByRole("button", { name: "More" })).toBeVisible();
+  });
+
   it("keeps_every_sort_of_a_link_in_its_menu", async () => {
     await page.viewport(390, 844);
     const el = document.createElement("div");
