@@ -209,8 +209,7 @@ final class StageStopped extends StagePassOutcome {
 /// item is settled.
 ///
 /// A shared item whose bytes another shared item taken at another time has is only taken when
-/// the time in the content is nearer to its own (mobile-apps A43). Otherwise a photo is read once
-/// more by the phone's other route, and then it waits like one that cannot be read. When it is
+/// the time in the content is nearer to its own (mobile-apps A43). Otherwise it waits. When it is
 /// the backed-up one that is wrong, that one is read again by the next pass; [onReadAgain] is
 /// told before.
 Future<StagePassOutcome> stageBackup({
@@ -274,8 +273,8 @@ Future<StagePassOutcome> stageBackup({
     waitingForOriginal: counts.waitingForOriginal + 1,
     waitingForShared: counts.waitingForShared + 1,
   );
-  Future<void> hold(AssetKey key) async {
-    await ledger.holdShared(key, now: clock());
+  Future<void> hold(AssetKey key, {bool mixedUp = false}) async {
+    await ledger.holdShared(key, now: clock(), mixedUp: mixedUp);
     counts = waitingShared(counts);
   }
 
@@ -329,7 +328,7 @@ Future<StagePassOutcome> stageBackup({
         }
         if (asset.shared &&
             !retrySharedNow &&
-            row.lastProblem == BackupLedger.sharedUnreadable &&
+            BackupLedger.isSharedWait(row.lastProblem) &&
             notBefore != null &&
             notBefore > clock().millisecondsSinceEpoch) {
           counts = waitingShared(counts);
@@ -421,13 +420,6 @@ Future<StagePassOutcome> stageBackup({
               originalOnly = true;
               result = await read('$uneditedResource${resource.resource}');
             }
-            if (result case Staged(resource: final staged)
-                when asset.shared &&
-                    kind == 'photo' &&
-                    !(await _whose(ledger, key, row, staged)).own) {
-              await staged.discard();
-              result = await read('$otherRouteResource${resource.resource}');
-            }
           }
         } on LibraryOpenUnsupported {
           return stopped(StageStopReason.cannotOpen);
@@ -479,7 +471,7 @@ Future<StagePassOutcome> stageBackup({
                 if (row.fileBlake3 == staged.blake3) {
                   await ledger.dropWrongLink(key);
                 }
-                await hold(key);
+                await hold(key, mixedUp: true);
                 continue;
               }
               if (verdict.wrong.isNotEmpty) {

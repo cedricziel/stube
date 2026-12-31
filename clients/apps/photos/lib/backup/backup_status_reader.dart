@@ -26,6 +26,7 @@ final class LedgerStatusSnapshot {
     required this.lastRunCompleted,
     required this.storagePause,
     this.unreadShared = 0,
+    this.mixedUpShared = 0,
     this.tooLarge = 0,
     this.tooLargeRows = const [],
     this.withoutEdit = 0,
@@ -41,6 +42,10 @@ final class LedgerStatusSnapshot {
 
   /// Items of shared albums that wait because they could not be read.
   final int unreadShared;
+
+  /// Those of [unreadShared] for which the phone hands out another item's file. They are not in
+  /// [openRows].
+  final int mixedUpShared;
 
   /// Every part of the listed items, by library id.
   final Map<String, List<AssetRow>> parts;
@@ -167,6 +172,7 @@ extension BackupLedgerStatus on BackupLedger {
       // One row for each item, however many of its parts were left out.
       final left = {for (final row in chosen) row.localId: row}.values.toList();
       final unread = await unreadSharedIds(deviceId);
+      final mixedUp = await mixedUpSharedIds(deviceId);
       final parts = await db.itemParts(deviceId, {
         for (final ids in listed.values) ...ids,
         ...unread,
@@ -217,7 +223,9 @@ extension BackupLedgerStatus on BackupLedger {
         failedRows: failedRows,
         openRows: [
           for (final row in openRows)
-            if (!left.any((l) => l.localId == row.localId)) row,
+            if (!mixedUp.contains(row.localId) &&
+                !left.any((l) => l.localId == row.localId))
+              row,
         ],
         parts: {
           ...parts,
@@ -236,6 +244,7 @@ extension BackupLedgerStatus on BackupLedger {
             latest.stopReason == null,
         storagePause: await storagePause(deviceId),
         unreadShared: unreadWaiting.length,
+        mixedUpShared: unreadWaiting.where(mixedUp.contains).length,
         tooLarge: of(PartState.tooLarge),
         withoutEdit: originals.length,
         withoutEditRows: originals.take(limit).toList(),

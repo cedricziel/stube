@@ -15265,7 +15265,7 @@
           {
             "oidc": [
               "files:write",
-              "core:write"
+              "core:upload"
             ]
           }
         ],
@@ -15811,7 +15811,7 @@
           {
             "oidc": [
               "files:write",
-              "core:write"
+              "core:upload"
             ]
           }
         ],
@@ -30835,7 +30835,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks the `core:write` scope; only the caller's own references and live claims count, so another account's blobs read as absent"
+            "description": "`forbidden`: the token lacks the `core:upload` scope; only the caller's own references and live claims count, so another account's blobs read as absent"
           },
           "422": {
             "content": {
@@ -30861,8 +30861,7 @@
         "security": [
           {
             "oidc": [
-              "core:write",
-              "core:write"
+              "core:upload"
             ]
           }
         ],
@@ -38190,7 +38189,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks `core:write` or the principal has no account"
+            "description": "`forbidden`: the token lacks `core:upload` or the principal has no account"
           },
           "404": {
             "content": {
@@ -38297,7 +38296,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks `core:write`"
+            "description": "`forbidden`: the token lacks `core:upload`"
           },
           "404": {
             "content": {
@@ -38621,7 +38620,7 @@
                 }
               }
             },
-            "description": "`forbidden`: the token lacks `core:write`"
+            "description": "`forbidden`: the token lacks `core:upload`"
           },
           "404": {
             "content": {

@@ -368,6 +368,12 @@ For `resource=<public_url>/mcp` the consent step SHALL call `needs_consent(accou
 
 Requested scopes SHALL be limited to `openid`, `profile`, `email`, `offline_access`, `core:read`, `core:write`, `core:admin`, `instance:admin` and `<module>:read` / `<module>:write` for enabled modules. `core:admin` (household administration) is granted only to owners and admins of the bound household. `instance:admin` is granted only to instance admins, only for first-party clients and `/api`, only on the instance's origin, never with household scopes. Unknown scopes fail with `invalid_scope`.
 
+#### Scenario: Only uploads
+
+- **WHEN** a client asks for `core:upload` instead of `core:write`
+- **THEN** the grant carries it, and the token may upload content and attach it but not change the household, shares, tokens or sign-ins
+- **AND** the consent page says that the client may upload content to the household
+
 #### Scenario: Member asks for core:admin
 
 - **WHEN** a `member` authorizes with scope `core:admin`

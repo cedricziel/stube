@@ -154,6 +154,21 @@ void main() {
       expect(status.waiting.single.hold, PhotosBackupHold.unreadableShared);
     });
 
+    test('items_the_phone_mixed_up_are_counted_and_not_listed', () async {
+      await scan(['A', 'B', 'C']);
+      final now = DateTime.now().toUtc();
+      await ledger.holdShared(_key('A'), now: now, mixedUp: true);
+      await ledger.holdShared(_key('B'), now: now, mixedUp: true);
+      await ledger.holdShared(_key('C'), now: now);
+
+      final status = await read();
+
+      expect(status.mixedUpCount, 2);
+      expect(status.unreadSharedCount, 3);
+      expect(status.waiting.single.id, startsWith('C'));
+      expect(status.isAllConfirmed, isFalse);
+    });
+
     test('a ledger that never scanned is unknown, not up to date', () async {
       final status = await read();
 
