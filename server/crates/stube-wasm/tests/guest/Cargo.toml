@@ -1,0 +1,19 @@
+# The source of `../components/contract-1.63.wasm`; see `../components/README.md`.
+[package]
+name = "stube-wasm-test-guest"
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.64.1"
+
+[profile.release]
+opt-level = "s"
+strip = true
+
+[workspace]

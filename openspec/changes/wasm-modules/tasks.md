@@ -1,6 +1,6 @@
 # Tasks
 
-One group per PR, in order. Write each named failing test first. Group 1 takes module contract 1.62.
+One group per PR, in order. Write each named failing test first. Group 1 took module contract 1.62. Contract 1.63 then added two fields to `tool-spec`, before any server could load a component, so 1.63 is the first version that a component can be built for.
 
 ## 1. Publish a contract that authors can build against
 
@@ -13,8 +13,8 @@ Unblocks the author, who cannot generate bindings from the files today.
 
 Removes the risk that one module takes the server down with it.
 
-- [ ] 2.1 Fail `endless_loop_ends_at_the_deadline_while_others_run`, `memory_limit_ends_only_the_call` and `trap_hides_its_text_and_next_call_works` before adding `stube-wasm` with the limits of D8.
-- [ ] 2.2 Fail `component_with_a_wasi_import_is_refused` and `component_from_the_first_contract_still_loads` before adding the loader. Build the test components in CI from source. Extend `deny.toml` for the licence of the Wasmtime crates only. Record binary size and build time before and after.
+- [x] 2.1 Fail `endless_loop_ends_at_the_deadline_while_others_run`, `memory_limit_ends_only_the_call` and `trap_hides_its_text_and_next_call_works` before adding `stube-wasm` with the limits of D8.
+- [x] 2.2 Fail `component_with_a_wasi_import_is_refused` and `component_from_the_first_contract_still_loads` before adding the loader. Commit the component of contract 1.62 with its source beside it: every later version loads that same file. Extend `deny.toml` for the licence of the Wasmtime crates only.
 
 ## 3. Keep data as the calling member
 
@@ -26,7 +26,7 @@ Removes the risk that one module takes the server down with it.
 Ends with a member adding an item through REST and finding it through MCP.
 
 - [ ] 4.1 Fail `action_parity_over_rest_and_mcp`, `missing_scope_hides_the_tool_and_forbids_the_route`, `module_that_is_off_is_unreachable`, `invalid_input_never_reaches_the_component`, `retried_change_runs_once` and `replay_after_revocation_reveals_nothing` on both transports before adding the `Module` adapter and its routes.
-- [ ] 4.2 Fail `folder_unset_changes_nothing`, `faulty_package_is_left_out_and_the_rest_starts` and `removed_package_keeps_its_records` before reading `[wasm_modules]` in the server and the worker.
+- [ ] 4.2 Fail `folder_unset_changes_nothing`, `faulty_package_is_left_out_and_the_rest_starts` and `removed_package_keeps_its_records` before reading `[wasm_modules]` in the server and the worker. This first links `stube-wasm` into the server: record binary size and build time before and after.
 
 ## 5. Build one yourself
 
