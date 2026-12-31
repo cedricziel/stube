@@ -6,6 +6,7 @@ import type { FilesTexts } from "./files-en.ts";
 import type { FrameTexts } from "./frame-en.ts";
 import type { HandedTexts } from "./handed-en.ts";
 import type { LettersTexts } from "./letters-en.ts";
+import type { MountsTexts } from "./mounts-en.ts";
 import type { NoteTexts } from "./note-en.ts";
 import type { NotesTexts } from "./notes-en.ts";
 import type { PaperTexts } from "./paper-en.ts";
@@ -27,6 +28,7 @@ export interface WindowTexts {
   readonly frame: FrameTexts;
   readonly handed: HandedTexts;
   readonly letters: LettersTexts;
+  readonly mounts: MountsTexts;
   readonly paper: PaperTexts;
   readonly paperwork: PaperworkTexts;
   readonly requests: RequestsTexts;

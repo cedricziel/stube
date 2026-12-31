@@ -101,6 +101,7 @@ screen in German.
 - [x] 6.1j "adds a letter in german", "notes sender, date and amount in german": adding a letter from photos or as a PDF, and its sender, date and amount in the details, have German texts.
 - [x] 6.1k "lists paperwork in german", "adds details one letter after the other in german", "turns reading scans off in german": the list of paperwork, its download, adding details one letter after the other, and the switch for reading scans have German texts.
 - [x] 6.1l "asks for files in german", "finds and imports a private bill in german": links with which other people send files, and private bills with their key and the import of a scan, have German texts.
+- [x] 6.1m "manages the folders of the server in german", "says in german what to do about a folder": folders on the server's disks, attaching and detaching them, and the banner above their files have German texts.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German

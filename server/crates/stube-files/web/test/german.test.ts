@@ -30,6 +30,8 @@ import { handed as duHanded } from "../src/texts/handed-de.ts";
 import { handed as formalHanded } from "../src/texts/handed-de-formal.ts";
 import { letters as duLetters } from "../src/texts/letters-de.ts";
 import { letters as formalLetters } from "../src/texts/letters-de-formal.ts";
+import { mounts as duMounts } from "../src/texts/mounts-de.ts";
+import { mounts as formalMounts } from "../src/texts/mounts-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
@@ -110,6 +112,7 @@ const FORMAL = {
   frame: formalFrame,
   handed: formalHanded,
   letters: formalLetters,
+  mounts: formalMounts,
   paper: formalPaper,
   paperwork: formalPaperwork,
   requests: formalRequests,
@@ -920,6 +923,12 @@ it("the_formal_texts_never_say_du", () => {
     books.readOnly(),
     books.removeAbout(true),
   ];
+  const disks = ({ advice, detach, readingKept }: typeof duMounts) => [
+    advice.held(1, "1"),
+    advice.held(2, "2"),
+    detach.failed("x", null),
+    readingKept("x", null),
+  ];
   const lists = ({ search }: typeof duFiles) => [
     search.about(null),
     search.count(0, false),
@@ -949,6 +958,8 @@ it("the_formal_texts_never_say_du", () => {
       duFrame,
       around(duFrame),
       duHanded,
+      duMounts,
+      disks(duMounts),
       duHanded.save.again(2, "expired"),
       duEditor,
       dialog(duEditor),
@@ -979,6 +990,8 @@ it("the_formal_texts_never_say_du", () => {
       formalFrame,
       around(formalFrame),
       formalHanded,
+      formalMounts,
+      disks(formalMounts),
       formalHanded.save.again(2, "expired"),
       formalEditor,
       dialog(formalEditor),
