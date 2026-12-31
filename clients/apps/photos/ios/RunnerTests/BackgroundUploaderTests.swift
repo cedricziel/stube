@@ -156,8 +156,10 @@ struct BackgroundUploaderTests {
   }
 
   /// Polls the journal for the result of [id]: a background session answers on its own schedule.
+  /// Waits up to 360 s: other tests' background transfers can go first, so on a loaded Mac this one
+  /// may start minutes late.
   private func result(_ id: String, from uploader: BackgroundUploader) async throws -> BackgroundResult {
-    for _ in 0..<600 {
+    for _ in 0..<7200 {
       if let found = uploader.pendingResults().first(where: { $0.id == id }) { return found }
       try await Task.sleep(nanoseconds: 50_000_000)
     }

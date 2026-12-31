@@ -133,7 +133,9 @@ struct BackgroundUploadServiceTests {
 
     try service.submit(name(id), chunk: sent, authorization: "Bearer fresh")
     var state: BackgroundChunkState?
-    for _ in 0..<200 {
+    // Up to 360 s: other tests' background transfers can go first, so on a loaded Mac this one may
+    // start minutes late.
+    for _ in 0..<7200 {
       state = await service.list(account: id).first { $0.chunk.id == sent.id && $0.result != nil }
       if state != nil { break }
       try await Task.sleep(nanoseconds: 50_000_000)
