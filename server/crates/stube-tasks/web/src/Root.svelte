@@ -11,6 +11,8 @@
     IconButton,
     Checkbox,
     Dialog,
+    EmptyState,
+    MenuButton,
     formAboveKeyboard,
     RadioGroup,
     RestoreDialog,
@@ -31,6 +33,7 @@
   import ItemMenus from "./ItemMenus.svelte";
   import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
+  import { due as dueWords } from "./due.ts";
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
 
@@ -85,6 +88,7 @@
   type List = Schemas["TaskList"];
   const client = untrack(() => createApiClient<paths>(ctx.api));
   const gone = t.problems.taskGone;
+  const MORE = "[data-more] button";
   let route = $state(untrack(() => ctx.route.path));
   let lists = $state<List[]>([]);
   function resolveList(path: string) {
@@ -692,6 +696,7 @@
     editing = list;
     title = list.name;
     changed = "";
+    focusNext = "[data-editor] input";
   }
   let menus = $state<Menus>();
   function clearCompleted() {
@@ -766,7 +771,7 @@
     recent = false;
     if (restored === undefined) return;
     notice = { text: t.did.restored(restored), list: selected?.id };
-    focusNext = "[data-recent]";
+    focusNext = MORE;
     void refresh();
   }
   function lostRecent({ status }: ProblemError) {
@@ -871,6 +876,7 @@
           list: true,
           gone: t.problems.listAlreadyGone,
           keep: true,
+          focus: MORE,
           done: () => {
             editing = undefined;
             return false;
@@ -979,7 +985,7 @@
         if (write.keep) {
           editing = selected;
           changed =
-            t.problems.listChanged(selected.name);
+            t.problems.listChanged(listName(selected));
           focusNext = "[data-editor] input";
         } else {
           editing = undefined;
@@ -1172,16 +1178,6 @@
           <h2 data-item={selected?.kind === "private" ? undefined : selected?.id}>
             {selected ? listName(selected) : t.title}
           </h2>
-          {#if selected && !fixed}<Button
-              variant="quiet"
-              size="sm"
-              disabled={blocked || !!editing || !!edited}
-              onclick={() => {
-                editList(selected);
-              }}
-            >
-              {t.lists.edit}
-            </Button>{/if}
           {#if owns(selected)}<Button
               variant="quiet"
               size="sm"
@@ -1206,14 +1202,45 @@
             >
               {t.lists.leave}
             </Button>{/if}
-          <Button
-            variant="quiet"
-            size="sm"
-            disabled={saving}
-            onclick={() => void refresh()}
-          >
-            {t.refresh}
-          </Button>
+          <div data-more>
+            <MenuButton
+              label={t.more}
+              icon="more"
+              variant="quiet"
+              size="sm"
+              items={[
+                ...(selected && !fixed
+                  ? [
+                      {
+                        id: "edit",
+                        label: t.lists.edit,
+                        disabled: blocked || !!editing || !!edited,
+                        onselect: () => {
+                          editList(selected);
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  id: "refresh",
+                  label: t.refresh,
+                  disabled: saving,
+                  onselect: () => void refresh(),
+                },
+                ...(selected && rows && !looks
+                  ? [
+                      {
+                        id: "recent",
+                        label: t.recent.title,
+                        disabled: blocked || !!editing || !!edited,
+                        onselect: () => (recent = true),
+                      },
+                    ]
+                  : []),
+                { id: "connect", label: t.lists.connect, onselect: connectPhone },
+              ]}
+            />
+          </div>
         </header>
         <p>
           {#if editing === "new"}
@@ -1288,7 +1315,13 @@
                 {t.lists.delete}
               </Button>
             {/if}
-            <Button disabled={locked} onclick={() => (editing = undefined)}>
+            <Button
+              disabled={locked}
+              onclick={() => {
+                if (editing !== "new") focusNext = MORE;
+                editing = undefined;
+              }}
+            >
               {t.cancel}
             </Button>
             <Button type="submit" variant="primary" disabled={nameBlocked}>
@@ -1406,7 +1439,10 @@
           {:else if invalid}{t.state.invalid}
           {:else if message}{message}
           {:else if conflict}{t.state.conflict}
-          {:else if rows?.length === 0 && !editing}{t.lists.empty}{/if}
+          {:else if rows?.length === 0 && !editing}<EmptyState
+              icon="check"
+              title={t.lists.empty}
+            />{/if}
         </div>
         {#if stale}<p role="alert">
             {t.state.stale}
@@ -1475,12 +1511,17 @@
                     />
                   {:else}
                     <span class:done>
-                      {title}
-                      {#if "title" in item}<small>
-                          {t.task.due_on(
-                            mine ? undefined : name(item.assignee),
-                            t.day(item.due_on),
-                          )}
+                      <b>{title}</b>
+                      {#if "title" in item}
+                        {@const when = dueWords(
+                          item.due_on,
+                          new Date(),
+                          ctx.session.timeZone,
+                          ctx.session.locale,
+                          t.due,
+                        )}
+                        <small>
+                          {t.task.due_on(mine ? undefined : name(item.assignee))}<em class={when.tone}>{when.text}</em>
                         </small>{:else if item.repeats_on_phone && !looks}<small
                           id="{uid}-phone-{item.id}"
                         >
@@ -1522,22 +1563,6 @@
             </ul>
           {/if}
         {/each}
-        {#if selected && rows && !editing && !edited}
-          {#if !looks}
-            <Button
-              variant="quiet"
-              size="sm"
-              data-recent
-              disabled={blocked}
-              onclick={() => (recent = true)}
-            >
-              {t.recent.title}
-            </Button>
-          {/if}
-          <Button variant="quiet" size="sm" onclick={connectPhone}>
-            {t.lists.connect}
-          </Button>
-        {/if}
       </article>
     </div>
     {#if moving}
@@ -1848,13 +1873,27 @@
   small {
     display: block;
   }
+  b {
+    font-weight: inherit;
+  }
   .completed {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
   }
-  .done {
+  em {
+    font-style: normal;
+  }
+  .overdue {
+    color: var(--danger);
+  }
+  .today {
+    color: var(--warning);
+  }
+  .done,
+  .done > b,
+  .done > small {
     text-decoration: line-through;
     color: var(--ink-muted);
   }
@@ -1885,6 +1924,21 @@
     }
     li {
       flex-wrap: wrap;
+    }
+    /* The line under a weekly task has the whole width, below the buttons too. */
+    li:has(> .actions) > span {
+      display: contents;
+    }
+    li:has(> .actions) > span > b {
+      flex: 1 1 7rem;
+      min-width: 0;
+    }
+    li > .actions {
+      order: 1;
+    }
+    li > span > small {
+      order: 2;
+      flex-basis: 100%;
     }
   }
 </style>

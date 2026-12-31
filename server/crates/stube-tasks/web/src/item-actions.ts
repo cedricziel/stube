@@ -21,12 +21,14 @@ export interface List {
   /** False for a list that somebody else only lets this person see. */
   can_change?: boolean;
   owner?: string;
+  /** Which of the household's first two lists it is. */
+  legacy?: string | null;
   /** It has no owner, and this person can become it. */
   can_take_over?: boolean;
 }
 /** What a list is called here. */
-export const listName = ({ name, kind }: List): string =>
-  texts().listName(name, kind === "private");
+export const listName = ({ name, kind, legacy }: List): string =>
+  texts().listName(name, kind === "private", legacy);
 /** Whether the person can change what is in it. */
 export const changes = (list?: List): boolean => list?.can_change !== false;
 

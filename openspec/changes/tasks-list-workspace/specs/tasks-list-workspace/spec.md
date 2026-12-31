@@ -18,3 +18,38 @@ The Tasks web client SHALL show list navigation alongside tasks in a new desktop
 
 - **WHEN** access is denied with HTTP 403 `urn:stube:problem:forbidden` or the matching tool denial
 - **THEN** the client clears list names, tasks, member names and pending changes and late responses cannot restore them
+
+### Requirement: Read a list at a glance
+
+On the web, a weekly task SHALL say when it is due: **Overdue** with the date for a past day,
+**Today** and **Tomorrow** in words, and otherwise the date, with its year only when that is
+neither this year nor within six weeks. Overdue and Today SHALL also differ in colour. The
+actions that are about the whole list and are used now and then SHALL be in **More actions**
+beside the list's name.
+
+#### Scenario: What is due
+
+- **WHEN** a list has weekly tasks due last week, today, tomorrow and next year
+- **THEN** they say Overdue with its date, Today, Tomorrow, and a date with its year
+
+#### Scenario: Actions of the list
+
+- **WHEN** a member opens **More actions** with the keyboard
+- **THEN** it offers Edit list where the list can be renamed, Refresh, Recently deleted where they can change the list, and Connect a phone
+- **AND** nothing else stands below the tasks
+
+#### Scenario: A list with nothing in it
+
+- **WHEN** a member opens a list without tasks
+- **THEN** the page says in its middle that the list is empty, and a screen reader is told
+
+### Requirement: German names for the first lists
+
+With German texts the web SHALL show German names for the first lists while nobody has renamed
+them, and SHALL leave the stored names as they are.
+
+#### Scenario: German names
+
+- **WHEN** a member with German texts opens Tasks and nobody renamed the first lists
+- **THEN** they are called Einkaufen and Hausarbeit, and Private is called Privat
+- **AND** a renamed list keeps its name, and other clients and tools still read the stored one

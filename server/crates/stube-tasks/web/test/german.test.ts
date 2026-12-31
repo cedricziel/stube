@@ -2,7 +2,7 @@ import "../../../../../web/packages/tokens/dist/tokens.css";
 import type { MountHandle } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { axeViolations } from "../../../../../web/packages/ui/test/axe.ts";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
@@ -11,6 +11,15 @@ import { de } from "../src/texts/de.ts";
 import { deFormal } from "../src/texts/de-formal.ts";
 import { en } from "../src/texts/en.ts";
 import { loadTexts, type Texts } from "../src/texts/index.ts";
+import { meta } from "./more.ts";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T10:00:00"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const account = (end: string) =>
   `stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b${end}`;
@@ -126,7 +135,7 @@ test("opens a task list in German", async () => {
   screen.getByRole("heading", { name: "Einkaufen" });
   // The private list has its name from the server.
   screen.getByRole("button", { name: "Privat" });
-  screen.getByText("Jede Woche · Anna · 05.01.2027");
+  screen.getByText(meta("Jede Woche · Anna · 5. Jan."));
   screen.getByRole("heading", { name: "Erledigt (1)" });
   screen.getByRole("button", { name: "Milch: Erledigen" });
   screen.getByRole("button", { name: "Brot: Wieder öffnen" });

@@ -4,6 +4,7 @@ import axe from "axe-core";
 import { afterEach, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import Root from "../src/Root.svelte";
+import { press as press_, offered } from "./more.ts";
 
 afterEach(async () => {
   cleanup();
@@ -78,8 +79,7 @@ function open(lists: List[], route = "/shopping", answer?: () => Response) {
     ctx: { ...ctx, api: { ...ctx.api, fetch } },
   });
   const view = within(document.body);
-  const click = async (name: string) =>
-    fireEvent.click(await view.findByRole("button", { name }));
+  const click = (name: string | RegExp) => press_(view, name);
   return { view, container, sent, click };
 }
 const sound = async (container: Element) => {
@@ -108,7 +108,7 @@ test("a new list starts with only you", async () => {
   );
   await view.findByText("Your list is empty.");
   // Its owner can rename and delete it, unlike Private.
-  expect(view.getByRole("button", { name: "Edit list" })).toBeTruthy();
+  expect(await offered(view)).toContain("Edit list");
   await click("New list");
   await fireEvent.click(
     view.getByRole("radio", { name: "Everyone in your household" }),

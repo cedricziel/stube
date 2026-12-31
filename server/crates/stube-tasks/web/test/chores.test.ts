@@ -7,8 +7,17 @@ import {
   cleanup,
   waitFor,
 } from "@testing-library/svelte";
-import { afterEach, test, expect } from "vitest";
+import { afterEach, test, expect, beforeEach, vi } from "vitest";
 import Root from "../src/Root.svelte";
+import { press, meta } from "./more.ts";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T10:00:00"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 afterEach(cleanup);
 const sam = "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10";
@@ -85,14 +94,14 @@ test("weekly_chore_on_two_phones", async () => {
   expect(alex.queryByText("Guest")).toBeNull();
   await fireEvent.click(alex.getByRole("option", { name: "Sam" }));
   await fireEvent.click(alex.getByText("Add"));
-  await alex.findByText("Weekly · Sam · 2026-12-29");
+  await alex.findByText(meta("Weekly · Sam · Dec 29"));
   const second = phone(sam);
   await fireEvent.click(
     await second.findByRole("button", { name: "Complete Bins" }),
   );
-  await second.findByText("Weekly · Sam · 2027-01-05");
-  await fireEvent.click(alex.getByText("Refresh"));
-  await alex.findByText("Weekly · Sam · 2027-01-05");
+  await second.findByText(meta("Weekly · Sam · Jan 5"));
+  await press(alex, "Refresh");
+  await alex.findByText(meta("Weekly · Sam · Jan 5"));
 });
 
 test("denied_chore_clears_names", async () => {
@@ -103,7 +112,7 @@ test("denied_chore_clears_names", async () => {
   await fireEvent.click(view.getByRole("combobox", { name: "Assigned to" }));
   await view.findByRole("option", { name: "Sam" });
   home.revoke();
-  await fireEvent.click(view.getByText("Refresh"));
+  await press(view, "Refresh");
   await view.findByText(/access/i);
   expect(view.queryByText("Sam")).toBeNull();
 });
@@ -151,7 +160,7 @@ test("a departed member requires explicit takeover", async () => {
     );
   }
   const view = render(Root, { ctx: { ...ctx, api: { ...ctx.api, fetch } } });
-  await view.findByText("Weekly · Unassigned · 2026-12-29");
+  await view.findByText(meta("Weekly · Unassigned · Dec 29"));
   await fireEvent.click(
     view.getByRole("button", { name: "Complete and take over Bins" }),
   );
