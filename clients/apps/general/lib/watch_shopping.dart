@@ -77,7 +77,8 @@ final class WatchShopping {
         'context': _context,
         'household': home['name'] as String,
         'lists': [
-          for (final row in lists) {'id': row.id, 'name': row.name},
+          for (final row in lists)
+            {'id': row.id, 'name': row.name, 'legacy': ?row.legacy},
         ],
         'selected': ?selected,
         'items': [for (final item in items) item.toJson()],

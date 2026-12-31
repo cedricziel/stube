@@ -110,7 +110,7 @@ void main() {
     final result = await watch.read({});
     expect(result['household'], 'Home');
     expect(result['lists'], [
-      {'id': 'shared', 'name': 'Groceries'},
+      {'id': 'shared', 'name': 'Groceries', 'legacy': 'shopping'},
     ]);
     expect(result['items'], [
       {'id': 'item', 'label': 'Milk', 'revision': 2, 'checked': false},
@@ -122,7 +122,7 @@ void main() {
       'list': 'shared',
     });
     expect(refresh['lists'], [
-      {'id': 'shared', 'name': 'Market'},
+      {'id': 'shared', 'name': 'Market', 'legacy': 'shopping'},
     ]);
     expect(refresh['context'], result['context']);
   });

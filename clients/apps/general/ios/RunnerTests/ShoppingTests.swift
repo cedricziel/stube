@@ -118,6 +118,51 @@ struct ShoppingTests {
 }
 
 extension ShoppingTests {
+  @Test func installedWatchBuild() {
+    let info = ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45"]
+    #expect(Shopping.buildLabel(info) == "1.2.3 (45)")
+    #expect(Shopping.buildLabel([:]) == nil)
+  }
+
+  @Test func switchToChores() {
+    var reader = Shopping()
+    var value = response
+    value["lists"] = [["id": "l", "name": "Market"], ["id": "c", "name": "Chores"]]
+    let first = reader.begin()
+    reader.receive(value, for: first, at: now)
+    #expect(reader.pageForList("c") == nil)
+    let next = reader.begin(list: "c")
+    #expect(next.arguments == ["context": "session", "list": "c"])
+    value["selected"] = "c"
+    value["items"] = []
+    value["chores"] = [["id": "bins", "title": "Bins", "due_on": "2026-12-31"]]
+    reader.receive(value, for: next, at: now)
+    #expect(reader.page?.name == "Chores")
+    #expect(reader.page?.chores?.first?.title == "Bins")
+    #expect(reader.pageForList("l") == nil)
+    #expect(reader.pageForList("c")?.name == "Chores")
+    #expect(reader.begin().list == "c")
+  }
+
+  @Test func mixedList() throws {
+    var value = response
+    value["items"] = [
+      ["id": "a", "label": "Milk", "checked": true, "revision": 1],
+      ["id": "b", "label": "Tea", "checked": false, "revision": 1],
+    ]
+    value["chores"] = [
+      ["id": "a", "title": "Wash", "due_on": "2027-01-03"],
+      ["id": "b", "title": "Bins", "due_on": "2026-12-31"],
+    ]
+    var reader = Shopping()
+    let request = reader.begin()
+    reader.receive(value, for: request, at: now)
+    let page = try #require(reader.pageForList("l"))
+    #expect(page.remaining.map(\.label) == ["Tea"])
+    #expect(page.weekly.map(\.title) == ["Bins", "Wash"])
+    #expect(page.completed.map(\.label) == ["Milk"])
+  }
+
   @Test func weeklyRows() throws {
     var value = response
     value["items"] = []
@@ -139,7 +184,13 @@ extension ShoppingTests {
     value["chores"] = nil
     let refresh = reader.begin()
     reader.receive(value, for: refresh, at: now)
-    #expect(reader.showsEmpty == true)
+    #expect(!reader.showsEmpty)
+    #expect(reader.weeklyUnavailable)
+    value["chores"] = []
+    let complete = reader.begin()
+    reader.receive(value, for: complete, at: now)
+    #expect(!reader.weeklyUnavailable)
+    #expect(reader.showsEmpty)
   }
 
   @Test func wristResume() {
