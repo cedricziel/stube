@@ -1,5 +1,9 @@
 //! Subscribed calendars: the sealed feed address, the route that stores one and the
 //! view of a subscription in the calendar lists.
+//!
+//! `ParityExemption` for POST subscriptions. No tool takes an address: it is a secret,
+//! and an assistant that chooses one makes Stube send requests there. The person
+//! enters it in the form of Calendar on the web or in Hub.
 use crate::{
     Place, Store,
     api::{components, json_body, operation, respond},
@@ -13,8 +17,8 @@ use axum::{Extension, body::Bytes, extract::State, response::Response, routing::
 use http::Method;
 use serde::{Deserialize, Serialize};
 use stube_sdk::{
-    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, Problem, RouteMeta,
-    RouteSpec, StoredResponse,
+    CoreProblem, FieldError, IdempotencyCompletion, ModuleCtx, Principal, PrincipalKind, Problem,
+    RouteMeta, RouteSpec, StoredResponse,
     db::sqlx,
     http::HouseholdPrincipal,
     openapi::{
@@ -368,6 +372,19 @@ async fn create(
     manage::describe(ctx, store, place).await
 }
 
+/// Only the signed-in web session of a person, on the web or in Hub, enters an address.
+pub(crate) fn only_web_session(principal: &Principal) -> Result<(), Problem> {
+    let web = principal.kind() == PrincipalKind::User
+        && principal
+            .client_id()
+            .is_some_and(|client| client.as_str() == "stube-web");
+    if web {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::Forbidden).not_replayable())
+    }
+}
+
 async fn add(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -375,6 +392,7 @@ async fn add(
     replay: Option<Extension<StoredResponse>>,
     body: Bytes,
 ) -> Result<Response, Problem> {
+    only_web_session(&p)?;
     let mut store = open(&ctx, &p).await?;
     store.shared()?;
     let stored = if let Some(Extension(stored)) = replay {

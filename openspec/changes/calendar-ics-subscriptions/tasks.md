@@ -62,7 +62,7 @@ About 480 lines. Unblocks group 5.
 
 - [x] 4.1 Start with `other_household_reads_no_subscription` in the tests of the migration and `address_opens_only_for_its_calendar`. Add `0011_subscriptions.sql` with both tables, and the sealed address.
 - [x] 4.2 Start with `subscription_is_the_same_in_both_lists`, over REST and MCP, `retried_subscription_makes_one_calendar`, `retry_after_losing_the_calendar_is_not_found`, `guest_and_missing_scope_subscribe_to_nothing`, `twenty_first_calendar_is_refused` and `wrong_address_is_refused_without_repeating_it`. Add `POST /subscriptions` and the field `subscription`.
-- [ ] 4.3 Let only a person enter an address, as design decision 3 says. Write the exemption from parity at the top of the file, as `save.rs` does, and register none.
+- [x] 4.3 Let only a person enter an address, as design decision 3 says. Write the exemption from parity at the top of the file, as `save.rs` does, and register none.
   - Start with `web_and_hub_sessions_subscribe`, which signs in on the web and goes through the real handoff of the app.
   - Start with `no_delegated_client_enters_an_address`, a table of an API grant of a registered client and of one with a metadata document, both after a token exchange, a personal access token, a service account, a share link, `stube-app`, `stube-tv`, and a token that is not `User` but names `stube-web`. Each gets 403, also with a malformed body and with headers that claim the web, and leaves no row, job or request.
   - Start with `gateway_refuses_other_credentials_as_before`, with 401 for a token for `/mcp`, an expired one and an app password.
