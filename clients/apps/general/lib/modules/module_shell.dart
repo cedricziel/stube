@@ -405,6 +405,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _copyLifetime?.stop();
       _stopChecks();
       _ended = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _dropSignInOffer());
       _paired = null;
       _modulesFresh = false;
       _dropDynamicApps(notify: false);
@@ -486,7 +487,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         mounted &&
         identical(_notices, made) &&
         identical(session, widget.session) &&
-        (household == null || session.tokens.household == household);
+        (household == null || _keeps(session, household));
     final notices = made = NotificationsController(
       make(session, isCurrent: current, onAuthenticationFailure: _endSession),
       now: widget.now,
@@ -600,6 +601,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   void dispose() {
     _copyLifetime?.stop();
     _stopChecks();
+    if (_withdrawSignInOffer case final withdraw?) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => withdraw());
+    }
     if (_ios) {
       watchSignedOut();
     }
@@ -2047,7 +2051,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       mounted &&
       !_signingOut &&
       _switching == null &&
-      widget.session.tokens.household == household;
+      _keeps(widget.session, household);
+
+  /// Whether [session] is still [household]'s. An ended sign-in forgets its household; its
+  /// pages still count as current, so their refused request reports the end.
+  bool _keeps(AccountSession session, String household) =>
+      session.tokens.household == household ||
+      session.tokens.serverConfirmedRevocation;
 
   /// Opens the hosted module's route for [handoff] and gives its page the claims. False, with
   /// nothing shown, when the module is no longer a destination, the account is changing, or its
@@ -2115,14 +2125,25 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// Set once the server confirms this account left its household, so whichever request
   /// notices the ended sign-in first, the person reads why.
   String? _leftNotice;
+  VoidCallback? _withdrawSignInOffer;
 
   Future<void> _leftHousehold(AccountSession session, String household) {
     _leftNotice = HubTexts.signedOutOf(context).leftHousehold(household);
     return _endSession(session);
   }
 
+  /// Ends the account if its sign-in really ended. A server that refuses even a fresh token has
+  /// not ended it: Hub offers to sign in again and the person stays. Leaving a household ([_leftNotice])
+  /// ends it too, before any request has learned of it.
   Future<void> _endSession(AccountSession session) async {
+    if (_leftNotice == null &&
+        !session.tokens.serverConfirmedRevocation &&
+        await session.tokens.presence() != TokenPresence.absent) {
+      return _offerSignIn(session);
+    }
+    if (!mounted) return;
     _ended = true;
+    _dropSignInOffer();
     _stopChecks();
     _dropAccountWork();
     _retireMounts();
@@ -2135,6 +2156,47 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         _leftNotice ?? HubTexts.of(context).signInAgain,
       );
     }
+  }
+
+  /// One banner over whichever page is showing, so none needs its own way to sign in again.
+  void _offerSignIn(AccountSession session) {
+    if (!mounted || !identical(session, widget.session)) return;
+    if (_withdrawSignInOffer != null) return;
+    final says = HubTexts.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final offer = messenger.showMaterialBanner(
+      MaterialBanner(
+        content: Text(says.signInAgain),
+        actions: [
+          TextButton(
+            onPressed: () {
+              messenger.hideCurrentMaterialBanner();
+              widget.onSignInAgain();
+            },
+            child: Text(says.signInOnceMore),
+          ),
+          TextButton(
+            onPressed: messenger.hideCurrentMaterialBanner,
+            child: Text(MaterialLocalizations.of(context).closeButtonLabel),
+          ),
+        ],
+      ),
+    );
+    void withdraw() {
+      if (messenger.mounted) offer.close();
+    }
+
+    _withdrawSignInOffer = withdraw;
+    unawaited(
+      offer.closed.whenComplete(() {
+        if (_withdrawSignInOffer == withdraw) _withdrawSignInOffer = null;
+      }),
+    );
+  }
+
+  void _dropSignInOffer() {
+    _withdrawSignInOffer?.call();
+    _withdrawSignInOffer = null;
   }
 
   Future<void> _turnOn(ModuleItem module, String household) async {

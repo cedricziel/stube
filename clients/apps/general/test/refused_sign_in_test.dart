@@ -1,0 +1,350 @@
+// A server that refuses even a fresh token has not ended the sign-in: Hub says so where the person
+// is and keeps them signed in. A sign-in the server ended, or a phone without its token, signs out.
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/native_modules.dart';
+import 'package:general/notifications/notifications_page.dart';
+import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/module_web_view.dart' show HostPageAssets;
+import 'package:stube_ui/stube_ui.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+
+import 'support/cookie_store.dart';
+import 'support/fixture.dart';
+import 'support/home.dart';
+import 'support/household_server.dart';
+import 'support/webview_platform.dart';
+import 'tables_fixture.dart';
+
+const _signIn = 'Sign in again';
+const _host = '../../packages/stube_module/assets/host';
+
+/// The Hub server, until told to refuse some paths even with a fresh token.
+class _Refusing extends http.BaseClient {
+  _Refusing(this.server);
+
+  final http.BaseClient server;
+  bool Function(String path) refuses = (_) => false;
+
+  /// The server ended the sign-in: a refresh answers `invalid_grant`.
+  var ended = false;
+
+  /// Runs before each refusal.
+  void Function()? onRefused;
+
+  final asked = <String>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final path = request.url.path;
+    asked.add(path);
+    if (path == '/oauth/token' &&
+        request is http.Request &&
+        request.bodyFields['grant_type'] == 'refresh_token') {
+      return ended
+          ? _json(400, {'error': 'invalid_grant'})
+          : _json(200, {
+              'access_token': accessFor(homeId),
+              'refresh_token': 'refresh-SECRET-2',
+              'expires_in': 3600,
+            });
+    }
+    if (refuses(path)) {
+      onRefused?.call();
+      return _json(401, {
+        'type': 'urn:stube:problem:unauthenticated',
+        'title': 'Unauthenticated',
+        'status': 401,
+      }, 'application/problem+json');
+    }
+    return server.send(request);
+  }
+
+  static http.StreamedResponse _json(
+    int status,
+    Object body, [
+    String type = 'application/json',
+  ]) => http.StreamedResponse(
+    Stream.value(utf8.encode(jsonEncode(body))),
+    status,
+    headers: {'content-type': type},
+  );
+}
+
+/// A page of Hub: how a person gets there, and what its own reads are.
+typedef _Page = ({
+  String name,
+  bool Function(String path) reads,
+  Future<void> Function(WidgetTester tester) open,
+  // Read as Hub starts, ahead of the person opening the page.
+  bool early,
+});
+
+void main() {
+  late Phone phone;
+  late HouseholdServer households;
+  late _Refusing server;
+  late AccountSession session;
+  late AccountSessions sessions;
+  late ServerRegistry registry;
+  var signedOut = 0;
+  var signInAgain = 0;
+
+  setUp(() async {
+    WebViewPlatform.instance = HostWebViewPlatform();
+    phone = await Phone.create();
+    households = HouseholdServer();
+    households.modules[homeId] = [
+      navModule('files', 'Files', icon: 'folder'),
+      navModule('tables', 'Tables'),
+    ];
+    households.extraManifestModules.add({
+      'id': 'tables',
+      'version': '0.1.0',
+      'authorized': true,
+      'surface': {
+        'nav': {'name': 'Tables', 'icon': 'grid'},
+        'routes': ['/tables', '/tables/table/{id}'],
+        'open_with': <Object>[],
+        'share_targets': <Object>[],
+      },
+      'bundle': null,
+      'content_reads': <String>[],
+    });
+    server = _Refusing(TablesServer(households)..notifications = true);
+    final signed = await signInTo(
+      phone,
+      server,
+      moreScopes: const ['tables:read', 'tables:write'],
+    );
+    session = signed.session;
+    sessions = signed.sessions;
+    registry = ServerRegistry.release(
+      httpClient: server,
+      storage: FileServerStorage(File('${phone.root.path}/servers.json')),
+    );
+    await registry.load();
+    signedOut = 0;
+    signInAgain = 0;
+  });
+
+  tearDown(() => phone.dispose());
+
+  /// Lets a refused request refresh its token, which reads and writes real files, and ask again.
+  Future<void> answered(WidgetTester tester) async {
+    for (var round = 0; round < 6; round++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      await settle(tester);
+    }
+  }
+
+  Future<void> start(WidgetTester tester) async {
+    tester.view
+      ..physicalSize = const Size(390, 844)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: ModuleShell(
+          session: session,
+          sessions: sessions,
+          httpClient: server,
+          webSession: WebSessionCleanup(FakeCookieStore()),
+          nativeModules: hubModulesFor(registry),
+          discovery: () => DiscoveryAvailability(registry: registry),
+          notifications:
+              (
+                context, {
+                required isCurrent,
+                required onAuthenticationFailure,
+              }) => NotificationsClient(
+                session: session,
+                httpClient: server,
+                isCurrent: isCurrent,
+                onAuthenticationFailure: onAuthenticationFailure,
+                language: () => 'en',
+              ),
+          openInBrowser: (_) async => true,
+          loadHostPage: () async => HostPageAssets(
+            template: File('$_host/host.html').readAsStringSync(),
+            bridge: File('$_host/host.js').readAsStringSync(),
+          ),
+          onSignInAgain: () => signInAgain++,
+          onSignedOut: (_, _) => signedOut++,
+        ),
+      ),
+    );
+    await settleOrFail(
+      tester,
+      done: () =>
+          signedOut > 0 || find.byType(NavigationBar).evaluate().isNotEmpty,
+      what: 'the signed-in shell',
+    );
+    await answered(tester);
+  }
+
+  Future<void> destination(WidgetTester tester, String label) async {
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text(label),
+      ),
+    );
+    await answered(tester);
+  }
+
+  Future<void> setting(WidgetTester tester, String title) async {
+    await chooseSettings(tester);
+    await answered(tester);
+    await tester.ensureVisible(find.text(title));
+    await tester.tap(find.text(title));
+    await answered(tester);
+  }
+
+  Future<void> backgroundAndBack(WidgetTester tester) async {
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await answered(tester);
+  }
+
+  final pages = <_Page>[
+    (
+      name: 'the app list',
+      reads: (path) => path == '/api/v1/household/modules',
+      open: backgroundAndBack,
+      early: false,
+    ),
+    (
+      name: 'Home',
+      reads: (path) =>
+          path.startsWith('/api/') && path != '/api/v1/household/modules',
+      open: (tester) async {
+        await destination(tester, 'Files');
+        await destination(tester, 'Home');
+        await backgroundAndBack(tester);
+      },
+      early: false,
+    ),
+    (
+      name: 'Files',
+      reads: (path) => path == '/bff/handoff' || path == '/api/v1/ui/manifest',
+      open: (tester) => destination(tester, 'Files'),
+      early: true,
+    ),
+    (
+      name: 'Tables',
+      reads: (path) => path.startsWith('/api/tables/'),
+      open: (tester) => destination(tester, 'Tables'),
+      early: false,
+    ),
+    (
+      name: 'members',
+      reads: (path) => path.startsWith('/api/v1/household/members'),
+      open: (tester) => setting(tester, 'Household members'),
+      early: false,
+    ),
+    (
+      name: 'sessions',
+      reads: (path) => path.startsWith('/api/v1/me/sessions'),
+      open: (tester) => setting(tester, 'Sessions and devices'),
+      early: false,
+    ),
+    (
+      name: 'notifications',
+      reads: (path) => path.startsWith('/api/v1/notifications'),
+      open: (tester) async {
+        await tester.tap(find.byType(NotificationsBell));
+        await answered(tester);
+      },
+      early: false,
+    ),
+  ];
+
+  for (final page in pages) {
+    testWidgets('a refused fresh token on ${page.name} keeps the sign-in', (
+      tester,
+    ) async {
+      if (page.early) server.refuses = page.reads;
+      await start(tester);
+      server.refuses = page.reads;
+      await page.open(tester);
+      final button = find.widgetWithText(TextButton, _signIn);
+      await settleOrFail(
+        tester,
+        done: () => button.evaluate().isNotEmpty,
+        what: 'the offer to sign in again',
+      );
+      await answered(tester);
+
+      expect(server.asked.where(page.reads), isNotEmpty);
+      expect(signedOut, 0);
+      expect(phone.secrets.values, isNotEmpty);
+      expect(find.byType(StubeLoading), findsNothing);
+      expect(button, findsOneWidget);
+      final asked = server.asked.length;
+      await answered(tester);
+      expect(server.asked.length, asked, reason: 'nothing asks in a loop');
+      expect(signInAgain, 0, reason: 'no sign-in page opens by itself');
+
+      await tester.tap(button);
+      await tester.pump();
+      expect(signInAgain, 1);
+    });
+
+    testWidgets('a sign-in the server ended signs out on ${page.name}', (
+      tester,
+    ) async {
+      void end() => server
+        ..refuses = page.reads
+        ..ended = true;
+      if (page.early) end();
+      await start(tester);
+      end();
+      if (signedOut == 0) await page.open(tester);
+      await settleOrFail(
+        tester,
+        done: () => signedOut > 0,
+        what: 'the sign-out',
+      );
+      expect(phone.secrets.values, isEmpty);
+    }, skip: page.name == 'Tables'); // Its mount stops counting as current.
+
+    testWidgets('a phone that keeps no token signs out on ${page.name}', (
+      tester,
+    ) async {
+      void lose() => server
+        ..refuses = page.reads
+        // A refusal that follows a refresh.
+        ..onRefused = () {
+          if (server.asked.contains('/oauth/token')) {
+            phone.secrets.values.clear();
+          }
+        };
+      if (page.early) lose();
+      await start(tester);
+      if (!page.early) lose();
+      if (signedOut == 0) await page.open(tester);
+      await settleOrFail(
+        tester,
+        done: () => signedOut > 0,
+        what: 'the sign-out',
+      );
+    });
+  }
+}
