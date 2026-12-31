@@ -49,11 +49,8 @@ struct OldItem {
 
 fn create_inventory(input: NewInventory) -> Result<Value, Problem> {
     let made = records::create(&input.title)?;
-    let mut now = made.describe()?;
-    for name in [NAME, PLACE] {
-        let field = SchemaChange::Add((name.to_owned(), FieldKind::Text));
-        now = made.alter(now.revision, &field)?;
-    }
+    Fields::add_missing(&made)?;
+    let now = made.describe()?;
     Ok(json!({"id": now.id, "title": now.title}))
 }
 
@@ -67,7 +64,7 @@ fn list_inventories() -> Result<Value, Problem> {
 
 fn add_item(input: NewItem) -> Result<Value, Problem> {
     let inventory = records::open(&input.inventory)?;
-    let fields = Fields::of(&inventory)?;
+    let fields = Fields::add_missing(&inventory)?;
     let row = inventory.insert(&[
         (fields.name.clone(), CellValue::Text(input.name)),
         (fields.place.clone(), CellValue::Text(input.place)),
@@ -77,7 +74,9 @@ fn add_item(input: NewItem) -> Result<Value, Problem> {
 
 fn find_items(input: Search) -> Result<Value, Problem> {
     let inventory = records::open(&input.inventory)?;
-    let fields = Fields::of(&inventory)?;
+    let Some(fields) = Fields::of(&inventory)? else {
+        return Ok(json!({"items": [], "next_cursor": null}));
+    };
     let page = inventory.query(&QueryOptions {
         filter: input
             .name
@@ -96,23 +95,36 @@ fn remove_item(input: OldItem) -> Result<Value, Problem> {
     Ok(json!({"id": gone.id}))
 }
 
-/// The IDs of the two fields. They stay the same when a field is renamed.
+/// The IDs of the two fields. No action renames a field, so their names identify them.
 struct Fields {
     name: String,
     place: String,
 }
 
 impl Fields {
-    fn of(inventory: &records::Collection) -> Result<Self, Problem> {
+    /// `None` while a field is missing.
+    fn of(inventory: &records::Collection) -> Result<Option<Self>, Problem> {
         let fields = inventory.describe()?.fields;
         let id = |name| {
             let field = fields.iter().find(|field| field.name == name);
-            field.map(|field| field.id.clone()).ok_or_else(not_found)
+            field.map(|field| field.id.clone())
         };
-        Ok(Self {
-            name: id(NAME)?,
-            place: id(PLACE)?,
-        })
+        Ok(id(NAME)
+            .zip(id(PLACE))
+            .map(|(name, place)| Self { name, place }))
+    }
+
+    /// Each change to Records is saved at once, so a call that fails halfway leaves the first
+    /// ones behind. Whoever adds the next item completes the inventory.
+    fn add_missing(inventory: &records::Collection) -> Result<Self, Problem> {
+        let mut now = inventory.describe()?;
+        for name in [NAME, PLACE] {
+            if now.fields.iter().all(|field| field.name != name) {
+                let field = SchemaChange::Add((name.to_owned(), FieldKind::Text));
+                now = inventory.alter(now.revision, &field)?;
+            }
+        }
+        Self::of(inventory)?.ok_or_else(not_found)
     }
 
     fn item(&self, row: &Row) -> Value {
@@ -189,6 +201,8 @@ fn tool(
 impl Guest for Inventory {
     fn tools() -> Vec<ToolSpec> {
         let text = json!({"type": "string", "minLength": 1, "maxLength": 200});
+        // Records takes titles of up to 256 bytes, and a character has at most four.
+        let title = json!({"type": "string", "minLength": 1, "maxLength": 64});
         let id = json!({"type": "string"});
         vec![
             tool(
@@ -196,7 +210,7 @@ impl Guest for Inventory {
                 "Create an inventory",
                 "Creates an empty inventory that only you can see.",
                 Effect::Changes,
-                json!({"title": text}),
+                json!({"title": title}),
                 &[],
             ),
             tool(

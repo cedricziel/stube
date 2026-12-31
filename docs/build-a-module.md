@@ -47,7 +47,7 @@ contract = "^1.62"
 
 An action is one thing the module can do, such as `add_item`. Its name may hold `a-z`, `0-9` and `_`.
 
-The server asks for the list of actions once, at startup. No member is calling then, so every Records function refuses. Each later call runs in a new instance. Keep data in Records, because statics are empty again on the next call.
+The server asks for the list of actions once, at startup. No member is calling then, so every Records function refuses. Each later call runs in a new instance. Keep data in Records, because statics are empty again on the next call. Each change to Records is saved at once, even if the call fails later. The example shows how to finish a half-made inventory.
 
 Each action declares what it does. The server holds it to that:
 
@@ -112,7 +112,7 @@ If assistants should use the module, connect them again afterwards. An approval 
 
 ## Call it
 
-For REST, create a token under **Settings → App passwords and tokens**. Choose the module and allow changes. Read-only actions need the scope `inventory:read`, all others `inventory:write`.
+For REST, create a token under **Settings → App passwords and tokens**. Choose the module, which is listed there by its ID, and allow changes. Read-only actions need the scope `inventory:read`, all others `inventory:write`.
 
 Every action is a `POST`, also one that only reads:
 
@@ -149,9 +149,9 @@ A call that crashes, runs out of time or asks for too much memory ends with an e
 
 Send an `Idempotency-Key` header with a change. It is a quoted string of 1 to 255 characters. Over MCP, pass `idempotency_key`; destructive tools require it.
 
-A repeat with the same key returns the first answer without running your code again. If the member has since lost access to a collection the call used, or has a lower role, the repeat answers 404. Read-only actions run again each time.
+For 24 hours, a repeat with the same key returns the first answer without running your code again. After that, it counts as a new call. If the member has since lost access to a collection the call used, or has a lower role, the repeat answers 404. Read-only actions run again each time.
 
-A repeat can make a change twice in one case: your action changed something, and then the call failed, ran out of time or the server crashed. Make the last step of an action the one that must not happen twice.
+Within those 24 hours, a repeat can make a change twice in one case: your action changed something, and then the call failed, ran out of time or the server crashed. Make the last step of an action the one that must not happen twice.
 
 ## Update or remove it
 
