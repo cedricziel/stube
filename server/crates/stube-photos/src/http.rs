@@ -11,7 +11,7 @@ use axum::routing::{get, post};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use stube_sdk::authz::ObjectRef;
-use stube_sdk::blobs::ByteRange;
+use stube_sdk::blobs::{BlobError, ByteRange};
 use stube_sdk::conditional::{ETag, IfNoneMatch, IfNoneMatchFailed};
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
@@ -598,7 +598,10 @@ async fn thumbnail_route(
     let blob = blobs
         .read(&scope, &owner, &selected.hash, ByteRange::Full)
         .await
-        .map_err(|_| derivative_unavailable())?;
+        .map_err(|error| match error {
+            BlobError::Unavailable(_) => Problem::from(error),
+            _ => derivative_unavailable(),
+        })?;
     let media_type = media_type(&selected.format);
     let link = principal.kind() == PrincipalKind::Link;
     let mut response = Response::new(axum::body::Body::from_stream(blob.body));
@@ -1709,6 +1712,9 @@ pub(crate) mod tests {
         .unwrap()
     }
 
+    /// The hash of a blob that [`TestBlobs`] cannot read now.
+    const AWAY: [u8; 32] = [0; 32];
+
     pub(crate) struct TestBlobs;
 
     impl Blobs for TestBlobs {
@@ -1730,6 +1736,9 @@ pub(crate) mod tests {
             _: ByteRange,
         ) -> BoxFuture<'a, Result<BlobRead, BlobError>> {
             Box::pin(async move {
+                if *hash == BlobHash::from_bytes(AWAY) {
+                    return Err(BlobError::Unavailable("no disk".to_owned()));
+                }
                 let bytes = Bytes::from_static(b"usable preview bytes");
                 let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                 let body: ByteStream = Box::pin(futures_util::stream::iter([Ok(bytes)]));
@@ -2261,6 +2270,28 @@ pub(crate) mod tests {
         tx.commit().await.unwrap();
         let app = gateway_app(db.db(), owner);
         (db, app, id, hash)
+    }
+
+    #[tokio::test]
+    async fn a_photo_is_not_called_missing_while_storage_is_away() {
+        let (db, app, id, _) = stored_thumbnail().await;
+        sqlx::query("UPDATE m_photos.derivatives SET blob_hash = $1")
+            .bind(BlobHash::from_bytes(AWAY).to_string())
+            .execute(&sqlx::PgPool::connect(db.admin_url()).await.unwrap())
+            .await
+            .unwrap();
+
+        let answer = get_with_auth(
+            &app,
+            &format!("/api/photos/v1/assets/{id}/thumbnail/thumb"),
+            None,
+            Some("timeline-test"),
+        )
+        .await;
+
+        let away = stube_sdk::blobs::STORAGE_UNAVAILABLE;
+        assert_problem(&answer, http::StatusCode::SERVICE_UNAVAILABLE, away);
+        assert_eq!(answer.1[http::header::RETRY_AFTER], "60");
     }
 
     #[tokio::test]
