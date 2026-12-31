@@ -4,7 +4,7 @@ use super::{Fixture, OTHER, PANTRY, released, wait_until_blocked};
 use crate::testing::{household, household_tx};
 use serde_json::{Value, json};
 use sqlx::Connection as _;
-use stube_sdk::records::{ComparisonApproval, Records, Role};
+use stube_sdk::records::{ComparisonApproval, Grant, Records, Role};
 use stube_sdk::{CoreProblem, GlobalId, Principal, Problem, Scopes};
 use uuid::Uuid;
 
@@ -76,12 +76,12 @@ async fn confirm_with(
     result
 }
 
-async fn admin_exec(fixture: &Fixture, statements: &[&str]) {
+async fn admin_exec(fixture: &Fixture, statements: &[&'static str]) {
     let mut admin = sqlx::PgConnection::connect(fixture.house.db.admin_url())
         .await
         .unwrap();
     for statement in statements {
-        sqlx::query(statement).execute(&mut admin).await.unwrap();
+        sqlx::query(*statement).execute(&mut admin).await.unwrap();
     }
 }
 
@@ -387,6 +387,17 @@ async fn approval_grant_trigger_denial_is_hidden() {
 
     assert_hidden(confirm_with(&fixture, &actor, &approval(&fixture, 1), REQUIRED).await);
     assert!(approval_row(&fixture).await.is_none());
+    assert_eq!(
+        fixture
+            .store
+            .grants(&fixture.house.admin, fixture.table)
+            .await
+            .unwrap(),
+        vec![Grant {
+            account_id: fixture.house.bob.account_id().unwrap(),
+            role: Role::Reader,
+        }]
+    );
 }
 
 #[tokio::test]
@@ -413,7 +424,10 @@ async fn other_approval_trigger_denials_stay_internal() {
         .unwrap_err();
     assert_eq!(
         (error.type_uri(), error.status()),
-        (CoreProblem::Internal.type_uri(), 500)
+        (
+            CoreProblem::Internal.type_uri(),
+            http::StatusCode::INTERNAL_SERVER_ERROR
+        )
     );
     assert!(approval_row(&fixture).await.is_none());
 }
