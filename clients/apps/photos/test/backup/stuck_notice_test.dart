@@ -1,7 +1,6 @@
 // The phone's notice that backup is stuck: one for each stuck period, a day ahead, and taken back
 // as soon as that stops being true.
 
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -11,7 +10,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
-import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup/stuck_notice.dart';
 
@@ -192,25 +190,7 @@ void main() {
         );
       }
       await ledger.close();
-      File('${durable.path}/$backupSetupFileName').writeAsStringSync(
-        jsonEncode({
-          'version': 1,
-          'server': _scope.server,
-          'account': _scope.account,
-          'state': 'complete',
-          'deviceId': _device,
-          'deviceName': 'Phone',
-          'household': 'h1',
-          'since': null,
-          'confirmedAt': _start.millisecondsSinceEpoch,
-          'policy': {
-            'cellular': 'never',
-            'pauseOnBatterySaver': true,
-            'onlyWhileCharging': false,
-            'includeVideos': true,
-          },
-        }),
-      );
+      writeStuckSetup(durable, _scope);
     }
 
     Future<StuckReading?> read({LibrarySource? source}) => readStuck(

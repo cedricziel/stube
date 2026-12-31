@@ -1,17 +1,19 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kDebugMode, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:stube_core/flutter.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_ui/stube_ui.dart' show StubeLanguage;
 
 import 'account_selection.dart';
 import 'app_storage.dart';
 import 'backup/automatic_backup.dart';
 import 'backup/background_tasks.dart';
-import 'backup/backup_enrollment.dart' show OpenBackupLedger;
+import 'backup/backup_enrollment.dart' show OpenBackupLedger, backupScopeFor;
 import 'backup/backup_policy.dart' show DeviceConditions, RunOrigin;
 import 'backup/backup_run_start.dart';
 import 'backup/current_household.dart';
@@ -22,6 +24,9 @@ import 'backup/ledger_file.dart' show openExistingBackupLedger;
 import 'backup/library_source.dart';
 import 'backup/native_uploads.dart';
 import 'backup/staging_space.dart';
+import 'backup/stuck_notice.dart';
+import 'stuck_notice_tile.dart' show stuckNoticeWords;
+import 'texts/photos_texts.dart';
 
 /// The parts of the phone and the app that the headless run reaches for. Every one is the real
 /// one unless a test gives its own; nothing is opened until the run needs it.
@@ -41,6 +46,7 @@ final class HeadlessBackupParts {
     this.currentHousehold,
     this.clock,
     this.sleep,
+    this.stuckNotice = const MethodChannelStuckNotice(),
   });
 
   /// Opens the app's private folder; [openPhotosStorage] when null.
@@ -83,6 +89,9 @@ final class HeadlessBackupParts {
 
   /// A sleep for the run, for tests.
   final Future<void> Function(Duration)? sleep;
+
+  /// The phone's side of the notice for a stuck backup.
+  final StuckNoticePlatform stuckNotice;
 }
 
 /// What the headless engine does for a task the system started (mobile-apps 16.1, A34): the same
@@ -147,6 +156,14 @@ Future<bool> _runScheduledBackup(
         await keepScheduledFor(session, base, tasks);
       } else if (!chosen.tryAgain) {
         await _cancelSchedule(tasks);
+      }
+    }
+    // Signed out or switched since the app was last open.
+    if (session == null && !chosen.tryAgain) {
+      try {
+        await parts.stuckNotice.cancel();
+      } on Object {
+        // The app's next start takes it back.
       }
     }
     if (session == null) return !chosen.tryAgain;
@@ -253,9 +270,42 @@ Future<bool> runScheduledBackupFor(
     clock: parts.clock,
     sleep: parts.sleep,
   );
+  final durable = AccountDirectories(base)
+      .durableFor(session.record.server, session.record.accountId);
+  final scope = backupScopeFor(session.record.server, session.record.accountId);
+  final notice = StuckNotice(durable, scope, parts.stuckNotice);
+  final now = parts.clock ?? DateTime.now;
+  // The language chosen for the account, or the phone's.
+  StuckNoticeWords words() => stuckNoticeWords(
+    PhotosTexts.inLanguage(
+      StubeLanguage.ofTag(
+            AccountLanguage(
+              session,
+              directories: AccountDirectories(base),
+              httpClient: client,
+            ).saved(),
+          ) ??
+          StubeLanguage.ofDevice(PlatformDispatcher.instance.locales),
+    ).backupWords.rules,
+  );
+  var saved = false;
+  Future<void> noticeSaved() async {
+    try {
+      await notice.saved(words(), now: now());
+    } on Object {
+      // The look after the run sets it.
+    }
+  }
+
+  var noted = Future<void>.value();
   try {
     final result = await start.run(
       origin: RunOrigin.scheduled,
+      observer: (progress) {
+        if (saved || progress.itemsDone == 0) return;
+        saved = true;
+        noted = noticeSaved();
+      },
       cancel: cancel,
       // Android's task lives as long as this does. An iPhone's background time is too short
       // to wait in.
@@ -267,6 +317,26 @@ Future<bool> runScheduledBackupFor(
     // household the server could not be asked for or that changed, no device in the ledger), nothing
     // more can be done without the person or the network, so the task is done and not retried.
     return true;
+  } finally {
+    await noted;
+    try {
+      if (await notice.isOn()) {
+        await notice.look(
+          await readStuck(
+            durable: durable,
+            scope: scope,
+            openLedger: parts.openLedger,
+            source: parts.source ?? deviceLibrarySource(withoutScreen: true),
+            // Listing the library takes the longest, and the time may be over.
+            cancelled: () => over,
+          ),
+          words(),
+          now: now(),
+        );
+      }
+    } on Object {
+      // The notice never fails a run.
+    }
   }
 }
 

@@ -28,6 +28,7 @@ import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'backup/stuck_notice.dart';
 import 'backup_pill.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -64,6 +65,7 @@ import 'photos_sign_out.dart';
 import 'sign_out_import_hook.dart';
 import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
+import 'stuck_notice_tile.dart';
 import 'texts/en.dart';
 import 'texts/import_words.dart';
 import 'texts/photos_texts.dart';
@@ -359,6 +361,7 @@ class AppRoot extends StatefulWidget {
     this.offerBackupAfterSignIn = false,
     this.nativeUploads,
     this.backgroundTasks,
+    this.stuckNotice,
     this.offerAutomaticBackup = true,
     super.key,
   });
@@ -367,6 +370,9 @@ class AppRoot extends StatefulWidget {
   /// to back up automatically when an account signs in or the account list changes. None means the
   /// platform's own where it has one (iPhone and Android) and nothing elsewhere; a test passes a fake.
   final BackgroundTasks? backgroundTasks;
+
+  /// The phone's side of the notice for a stuck backup; the platform's own when null.
+  final StuckNoticePlatform? stuckNotice;
 
   /// Whether the Backup screen and the setup offer "Keep backing up automatically". Only where
   /// there is a system schedule to ask ([backgroundTasks], the phone's own): without one the
@@ -1423,6 +1429,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _inBackground = true;
       _bindingRetry?.cancel();
     }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.resumed) {
+      if (_page case _SignedIn(:final session)) _lookForStuck(session);
+    }
     if (state == AppLifecycleState.resumed) {
       _inBackground = false;
       _bindingAwaited = null;
@@ -1659,6 +1669,80 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
     }
+  }
+
+  StuckNoticePlatform? get _stuckPhone =>
+      widget.stuckNotice ??
+      switch (defaultTargetPlatform) {
+        TargetPlatform.iOS ||
+        TargetPlatform.android => const MethodChannelStuckNotice(),
+        _ => null,
+      };
+
+  StuckNotice? _stuckNoticeOf(
+    AccountDirectories directories,
+    AccountRecord account,
+  ) {
+    final phone = _stuckPhone;
+    return phone == null
+        ? null
+        : StuckNotice(
+            directories.durableFor(account.server, account.accountId),
+            backupScopeFor(account.server, account.accountId),
+            phone,
+          );
+  }
+
+  StuckNoticeWords get _stuckWords =>
+      stuckNoticeWords(PhotosTexts.inLanguage(_language).backupWords.rules);
+
+  // One look at a time: they write the same file.
+  Future<void> _stuckWork = Future.value();
+
+  void _onStuckNotice(Future<void> Function() work) {
+    _stuckWork = _stuckWork.then((_) => work()).catchError((Object _) {
+      // The next look tries again; nothing on screen depends on it.
+    });
+  }
+
+  /// Brings the notice for a stuck backup in line with what the phone knows now.
+  void _lookForStuck(AccountSession session) => _onStuckNotice(() async {
+    final services = _services;
+    if (services == null || !_backupAllowed || !_isActiveSession(session)) {
+      return;
+    }
+    final notice = _stuckNoticeOf(services.directories, session.record);
+    if (notice == null || !await notice.isOn()) return;
+    if (!_isActiveSession(session)) return;
+    final reading = await _backupFor(
+      session,
+      services.directories,
+    ).stuckReading();
+    if (!_isActiveSession(session)) return;
+    await notice.look(
+      reading,
+      _stuckWords,
+      now: (widget.now ?? DateTime.now)(),
+    );
+  });
+
+  AccountSession? _stuckFor;
+
+  /// The notice belongs to the account shown: another one's is taken back.
+  void _keepStuckNotice(_Page page) {
+    final services = _services;
+    if (services == null || page is! _SignedIn) return;
+    final session = page.session;
+    final old = _stuckFor;
+    if (identical(old, session)) return;
+    _stuckFor = session;
+    if (old != null && old.record.accountKey != session.record.accountKey) {
+      final notice = _stuckNoticeOf(services.directories, old.record);
+      if (notice != null) {
+        _onStuckNotice(() => notice.pause(now: (widget.now ?? DateTime.now)()));
+      }
+    }
+    _lookForStuck(session);
   }
 
   // The account whose opening was already backed up for.
@@ -3527,6 +3611,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           words: () => PhotosTexts.inLanguage(_language).backupWords,
         );
     made.openRunning.addListener(_openRunChanged);
+    made.runEnds.listen((_) => _lookForStuck(session));
+    made.automatic?.on.addListener(() => _lookForStuck(session));
+    made.onSaved = () => _onStuckNotice(() async {
+      final notice = _stuckNoticeOf(directories, session.record);
+      if (notice == null || !_isActiveSession(session)) return;
+      await notice.saved(_stuckWords, now: (widget.now ?? DateTime.now)());
+    });
     _backup = made;
     _backupSession = session;
     return made;
@@ -3763,6 +3854,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               mismatch: PhotosTexts.of(context)
                   .otherAccountForBackup('${record.name}'),
             ),
+            stuckNotice: switch (_stuckNoticeOf(
+              services.directories,
+              session.record,
+            )) {
+              final notice? => StuckNoticeTile(
+                key: ObjectKey((session, 'stuck')),
+                notice: notice,
+                onTurnedOn: () => _lookForStuck(session),
+              ),
+              null => null,
+            },
             overdueNotice: OverdueBackupNotice(
               key: ObjectKey(session),
               read: () => _readOverdueBackup(session),
@@ -3782,6 +3884,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _backupRoute = null;
         _backupRouteSession = null;
         _backupNavigator = null;
+        _lookForStuck(session);
         onLeft?.call();
       }),
     );
@@ -4236,6 +4339,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _unbindDiscovery(session);
       _forgetShareSnapshot(session);
       _endNativeUploadsOf(session);
+      // Signing out takes the notice back, and the switch is off again.
+      final notice = _stuckNoticeOf(_services!.directories, session.record);
+      if (notice != null) _onStuckNotice(notice.turnOff);
     }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
@@ -4461,6 +4567,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       if (_backupStepOwed.contains(account)) _askBackupStep(page.session);
     }
     _keepSchedule(page);
+    _keepStuckNotice(page);
     _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => Scaffold(body: StubeLoading(label: _says.opening)),
