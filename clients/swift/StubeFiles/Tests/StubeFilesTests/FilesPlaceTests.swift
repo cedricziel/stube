@@ -192,3 +192,53 @@ private func follow(_ place: FilesPlace, from anchor: PlaceAnchor) async throws 
     #expect(PlaceAnchor(Data("{\"format\":2,\"spaces\":{}}".utf8)) == nil)
     #expect(PlaceAnchor(Data("other".utf8)) == nil)
 }
+
+private func version(in file: URL) throws -> Int? {
+    defer { try? FileManager.default.removeItem(at: file) }
+    return try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: file))["bytes of version"]
+}
+
+/// The second kind goes through a session, as in the extension.
+private func downloading(_ server: FakeServer) -> [FilesPlace] {
+    var places = [
+        FilesPlace(
+            homeName: "Home", client: { _ in try server.client() },
+            fetch: { _, request, _ in try server.download(request) })
+    ]
+    #if canImport(ObjectiveC)
+        places.append(place(server))
+    #endif
+    return places
+}
+
+@Test func aDownloadCarriesItsVersion() async throws {
+    for place in downloading(FakeServer(spaces: [home], nodes: [node(file("a"), in: home)])) {
+        let (bytes, item) = try await place.download(file("a"))
+        #expect(try version(in: bytes) == 7)
+        #expect(item.contentVersion == 7)
+        await #expect(throws: PlaceError.gone) { try await place.download(file("other")) }
+    }
+}
+
+/// Somebody saves between asking for the item and its bytes.
+@Test func aDownloadNeverMixesVersions() async throws {
+    let server = FakeServer(spaces: [home], nodes: [node(file("a"), in: home)])
+    for (place, next) in zip(downloading(server), 8...) {
+        server.raceNextDownload { $0[0].content = next }
+        let (bytes, item) = try await place.download(file("a"))
+        #expect(try version(in: bytes) == next)
+        #expect(item.contentVersion == Int64(next))
+    }
+}
+
+@Test func theSystemNoticesANewNameOrRight() async throws {
+    let server = FakeServer(spaces: [shared])
+    let place = place(server)
+    var seen: Set<String> = [try await place.topLevel()[0].metadataVersion]
+    server.change { spaces, _ in spaces[0].name = String(repeating: "Archive", count: 60) }
+    seen.insert(try await place.topLevel()[0].metadataVersion)
+    server.change { spaces, _ in spaces[0].canEdit = true }
+    seen.insert(try await place.topLevel()[0].metadataVersion)
+    #expect(seen.count == 3)
+    #expect(seen.allSatisfy { $0.utf8.count <= 128 })
+}
