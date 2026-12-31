@@ -31,32 +31,39 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 6.1 Fail `only_owner_can_manage_rule` and `workflow_export_and_purge_isolated` before registering Workflows, tenant storage, resolver, settings, export and purge. Update module guidance. Keep the launcher hidden until usable.
 
-## 7. Deliver an authorized action
+## 7. Match trusted Records deliveries
 
-- [ ] 7.1 Fail `reordered_duplicate_delivery_one_run` and `automation_parent_stops_chain` before routing matching events through Jobs with durable run identity and bounded retries.
-- [ ] 7.2 Fail `revoked_before_write_blocks_dispatch` and `disable_or_edit_cancels_pending` before binding execution to live grants and generation. Verify across households and worker restarts.
+- [ ] 7.1 Fail `foreign_receipt_never_claimed` and `automation_parent_stops_chain` before binding private matches to the registered consumer and the host's actual household delivery. Reject mismatched events and snapshots. Preserve host-stamped causation across Jobs and the outbox. Check SDK and WIT parity, capability validation and absence of private data from public payloads.
 
-## 8. Configure through REST and MCP
+## 8. Hand crossings to Jobs
 
-- [ ] 8.1 Fail `rule_parity_approval_denial_and_replay` and `stale_edit_conflicts` before exposing rule operations through shared services and generated clients.
+- [ ] 8.1 Fail `reordered_duplicate_delivery_one_run`, `enqueue_rollback_preserves_receipt` and `old_generation_cannot_select_new_input` before atomically consuming a receipt, storing one run per crossing and enqueueing an opaque Job. Start at stock 3 and minimum 3, commit 2, 1, 3, 2 and deliver revisions 5, 2, 5, 2. Require two runs through concurrent retries, restart and expiry of queue deduplication.
 
-## 9. Inspect and retry
+## 9. Execute an authorized shopping action
 
-- [ ] 9.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP.
+- [ ] 9.1 Fail `revoked_before_write_blocks_dispatch`, `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before dispatching the declared action with live grants, approved scopes and the original generation. Test both commit orders, household isolation and bounded transient retries using the same execution key. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions.
 
-## 10. Configure on web
+## 10. Configure through REST and MCP
 
-- [ ] 10.1 Fail `web_launcher_to_confirmed_pantry_rule` and `web_revoked_picker_clears` before adding the accessible guided editor and launcher entry. Update UI inventories and verify keyboard navigation.
+- [ ] 10.1 Fail `rule_parity_approval_denial_and_replay` and `stale_edit_conflicts` before exposing rule operations through shared services and generated clients.
 
-## 11. Recover on web
+## 11. Inspect and retry
 
-- [ ] 11.1 Fail `web_run_detail_retry_and_denial` before showing safe run reasons, progress and retry controls.
+- [ ] 11.1 Fail `history_parity_redacts_after_revocation` and `concurrent_retry_parity_one_effect` before exposing paged history, detail and guarded retry through REST and MCP.
 
-## 12. Configure in Hub
+## 12. Configure on web
 
-- [ ] 12.1 Fail `hub_launcher_to_pantry_rule_compact_and_wide` and `hub_household_switch_clears_rule` before adding the in-app editor and launcher. Update UI inventories and check large text.
+- [ ] 12.1 Fail `web_launcher_to_confirmed_pantry_rule` and `web_revoked_picker_clears` before adding the accessible guided editor and launcher entry. Update UI inventories and verify keyboard navigation.
 
-## 13. Recover in Hub and demonstrate
+## 13. Recover on web
 
-- [ ] 13.1 Fail `hub_retry_reflects_web_run_and_revocation` before adding run inspection and safe retry. Document the guide and record authorized, denied and retry evidence across all four surfaces in #2849.
-- [ ] 13.2 Run `pantry_crossing_end_to_end`, focused checks, make check, verify and every applicable required CI check. Propose scheduled triggers separately only after this demonstration passes.
+- [ ] 13.1 Fail `web_run_detail_retry_and_denial` before showing safe run reasons, progress and retry controls.
+
+## 14. Configure in Hub
+
+- [ ] 14.1 Fail `hub_launcher_to_pantry_rule_compact_and_wide` and `hub_household_switch_clears_rule` before adding the in-app editor and launcher. Update UI inventories and check large text.
+
+## 15. Recover in Hub and demonstrate
+
+- [ ] 15.1 Fail `hub_retry_reflects_web_run_and_revocation` before adding run inspection and safe retry. Document the guide and record authorized, denied and retry evidence across all four surfaces in #2849.
+- [ ] 15.2 Run `pantry_crossing_end_to_end`, focused checks, make check, verify and every applicable required CI check. Propose scheduled triggers separately only after this demonstration passes.
