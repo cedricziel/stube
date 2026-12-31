@@ -1,5 +1,7 @@
 <script lang="ts">
   import { Button, UploadPanel, type UploadRow } from "@stube/ui";
+  import { uploadTexts } from "./texts/upload-en.ts";
+  import { sayUpload } from "./upload-notes.ts";
   import type { UploadItem } from "./upload-queue.ts";
   import { uploads } from "./uploads.ts";
 
@@ -21,10 +23,12 @@
     };
   });
 
+  const words = uploadTexts();
   const WAITING: Partial<Record<UploadItem["state"], string>> = {
-    held: "Waiting for your answer",
-    adding: "Adding to the album",
+    held: words.held,
+    adding: words.adding,
   };
+  const say = (note: string | null): string | null => note && sayUpload(note, words);
   const rows = $derived(
     items.map(
       (item): UploadRow => ({
@@ -37,8 +41,8 @@
           item.state === "cancelled"
             ? item.state
             : "active",
-        error: item.note,
-        note: WAITING[item.state] ?? item.note,
+        error: say(item.note),
+        note: WAITING[item.state] ?? say(item.note),
         retryable: item.retryable,
         preparing: item.state === "uploading" ? item.preparing : null,
       }),
@@ -49,17 +53,17 @@
 
 {#if held}
   <div class="held" role="alert">
-    <p>Other people can see your home space, so they will see these uploads.</p>
+    <p>{words.sharedHome}</p>
     <Button
       variant="primary"
       onclick={() => {
         uploads.uploadAnyway();
-      }}>Upload anyway</Button
+      }}>{words.anyway}</Button
     >
     <Button
       onclick={() => {
         uploads.cancelHeld();
-      }}>Cancel uploads</Button
+      }}>{words.cancel}</Button
     >
   </div>
 {/if}

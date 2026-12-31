@@ -51,7 +51,7 @@ abstract interface class StuckNoticePlatform {
   Future<void> cancel();
 
   /// Opens the phone's notification settings of this app.
-  Future<void> openSettings();
+  Future<void> showSettings();
 }
 
 /// `dev.stube.photos/stuck_notice` (`StuckNotice.kt`, `StuckNotice.swift`). Where it is missing
@@ -94,7 +94,7 @@ final class MethodChannelStuckNotice implements StuckNoticePlatform {
   Future<void> cancel() => _asked('cancel');
 
   @override
-  Future<void> openSettings() => _asked('openSettings');
+  Future<void> showSettings() => _asked('showSettings');
 }
 
 /// What the phone knows now about whether backup gets anywhere.
@@ -289,13 +289,18 @@ final class StuckNotice {
     if (await isOn()) await _write(saved: saved, since: since);
   }
 
-  /// A run just saved something: the day starts again, also should the run never end.
-  Future<void> saved(StuckNoticeWords words, {required DateTime now}) async {
+  /// A run just saved something: the day starts again while [waiting] says something else
+  /// does, and otherwise there is nothing to tell. Also should the run never end.
+  Future<void> saved(
+    StuckNoticeWords words, {
+    required DateTime now,
+    required bool waiting,
+  }) async {
     final state = await _read();
     if (state == null) return;
     await phone.cancel();
-    await phone.schedule(stuckNoticeAfter, words);
-    await _write(saved: state.saved, since: now);
+    if (waiting) await phone.schedule(stuckNoticeAfter, words);
+    await _write(saved: state.saved, since: waiting ? now : null);
   }
 
   /// Takes it back while another account is shown; the switch stays.

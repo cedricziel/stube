@@ -101,7 +101,7 @@ pub use ctx::{
 pub use dates::{DateSource, DatedObject, DatedObjects, Dates};
 pub use events::{
     DeliveryTx, EventEnvelope, EventError, EventHandler, EventId, EventSubscriber, EventType,
-    Events, NewEvent, SubscriberScope,
+    Events, NewEvent, RecordMatch, SubscriberScope,
 };
 pub use exports::{
     ExportFormat, ExportSink, ExportTarget, Exporter, FileReader, FileWriter, ImportSource,

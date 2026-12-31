@@ -26,6 +26,7 @@
   import SelectionBar from "./SelectionBar.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
+  import { uploadTexts } from "./texts/upload-en.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
   import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
@@ -104,6 +105,7 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
+      words: uploadTexts(),
     });
   });
   /** A link, and a person without a home space, have nowhere to upload to. */
