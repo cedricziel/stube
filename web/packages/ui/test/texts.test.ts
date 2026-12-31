@@ -11,7 +11,7 @@ describe("the texts of the shared components", () => {
     expect(screen.getByRole("button", { name: "Neu laden" })).toBeTruthy();
     expect(screen.getByText("Upload fehlgeschlagen")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "brief.pdf erneut versuchen" }),
+      screen.getByRole("button", { name: "brief.pdf noch einmal versuchen" }),
     ).toBeTruthy();
   });
 

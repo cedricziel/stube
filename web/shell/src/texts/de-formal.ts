@@ -32,6 +32,10 @@ export const deFormal: Texts = {
     ...de.account,
     otherTabs:
       "Andere Tabs mit Stube in diesem Browser starten neu. Sichern Sie dort vorher, was noch nicht gespeichert ist.",
+    unsavedElsewhere: (count) =>
+      `${count === 1 ? "1 Notiz ist" : `${String(count)} Notizen sind`} in einem anderen Haushalt. Wechseln Sie zuerst dorthin, um den Text zu speichern.`,
+    notDeleted:
+      "Sie sind abgemeldet, aber der ungespeicherte Text ließ sich nicht löschen. Löschen Sie in diesem Browser die Daten für diese Adresse.",
   },
   notifications: {
     ...de.notifications,

@@ -1,6 +1,7 @@
-import type { ModuleContext } from "@stube/sdk";
+import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient, type ApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
+import { inPageLanguage } from "@stube/ui";
 
 /** The answers and requests of the API document. */
 export type Schemas = components["schemas"];
@@ -15,6 +16,12 @@ export function limited(ctx: ModuleContext, path: string, init?: RequestInit, wa
   return ctx.api.fetch(path, { ...init, signal: AbortSignal.any(signals) });
 }
 
+/** Why the server refused, in the language of the page. */
+export const refusal = async (response: Response) =>
+  inPageLanguage(
+    (await ProblemError.fromResponse(response)) ?? new ProblemError({}, response),
+  );
+
 /**
  * The typed operations of the server. `answered` hears of each answer before it is read, so
  * that a change counts as made also when nobody can read what it answers.
@@ -27,6 +34,7 @@ export const clientOf = (
     fetch: async (path, init) => {
       const response = await limited(ctx, path, init);
       answered?.(response);
+      if (!response.ok) throw await refusal(response);
       return response;
     },
   });

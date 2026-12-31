@@ -197,9 +197,14 @@
   }
   /** Kept here, as the tabs move from one title line to the other. */
   let albumNews = $state(0);
+  /** The tab whose focus waits for a title line that is not there yet. */
+  let heldFocus: "albums" | null = null;
   function selectSection(section: "timeline" | "albums"): void {
+    heldFocus = null;
     // The tabs of the other title line take over, and the chosen one keeps the focus.
     if (focusedElement()?.closest("nav[data-photos-sections]")) {
+      // The albums line comes with its screen, which may still be on its way.
+      if (section === "albums") heldFocus = section;
       void tick().then(() => {
         focusSection(section);
       });
@@ -209,8 +214,16 @@
   }
 
   const focusSection = (section: string): void => {
-    page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+    page?.querySelector<HTMLElement>(`nav[data-photos-sections] [data-section='${section}']`)?.focus();
   };
+
+  /** Somebody who has moved on meanwhile keeps their place. */
+  function tabsShown(): void {
+    const held = heldFocus;
+    heldFocus = null;
+    const at = focusedElement();
+    if (held && (!at || at === document.body)) focusSection(held);
+  }
 
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
@@ -715,7 +728,7 @@
   const viewControl = (): HTMLElement | null =>
     (compact
       ? views?.querySelector<HTMLElement>("input:checked")
-      : page?.querySelector<HTMLElement>("nav[aria-label='Photos sections'] [aria-current='page']")) ??
+      : page?.querySelector<HTMLElement>("nav[data-photos-sections] [aria-current='page']")) ??
     null;
 
   let hadBuckets = false;
@@ -1643,7 +1656,7 @@
 {/snippet}
 
 {#snippet sections(current: "timeline" | "albums")}
-  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} />
+  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} onshown={tabsShown} />
 {/snippet}
 
 {#snippet timelineTabs()}

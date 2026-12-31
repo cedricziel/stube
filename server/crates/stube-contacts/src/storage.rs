@@ -8,7 +8,7 @@ use crate::{
 };
 use stube_sdk::{
     AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem,
-    collections::added::Row,
+    collections::{added::Row, hold_access},
     db::sqlx,
     scope::{HouseholdTx, TxScope},
 };
@@ -57,6 +57,21 @@ impl Books {
         principal: &Principal,
         write: bool,
     ) -> Result<Self, Problem> {
+        Self::holding(ctx, principal, write, false).await
+    }
+
+    /// [`Self::open`] for a write that changes who has access. One of these runs at a time in a
+    /// household.
+    pub(crate) async fn alone(ctx: &ModuleCtx, principal: &Principal) -> Result<Self, Problem> {
+        Self::holding(ctx, principal, true, true).await
+    }
+
+    async fn holding(
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        write: bool,
+        alone: bool,
+    ) -> Result<Self, Problem> {
         let caller = principal.account_id().map(|account| account.uuid());
         let caller = caller.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
         if !matches!(principal.kind(), PrincipalKind::User | PrincipalKind::Agent)
@@ -76,6 +91,12 @@ impl Books {
             .await?;
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        if alone {
+            ctx.authz()?.write(&mut tx, principal, &[], &[]).await?;
+        }
+        if write {
+            hold_access(ctx, &mut tx, principal).await?;
         }
         let read = principal.scopes().has("contacts:read");
         let edits = principal.scopes().has("contacts:write");

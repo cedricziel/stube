@@ -9,14 +9,16 @@ use stube_sdk::content::{Content, ContentMeta, ContentRead};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{JobCtx, JobId, JobOutcome};
 use stube_sdk::scope::TxScope;
-use stube_sdk::{BoxFuture, CoreProblem, GlobalId, HouseholdId, ModuleCtx, Problem};
+use stube_sdk::scratch::Scratch;
+use stube_sdk::{BoxFuture, Capability, CoreProblem, GlobalId, HouseholdId, ModuleCtx, Problem};
 use uuid::Uuid;
 
 use super::{
     ATTEMPTS, MOUNTED_JOB, MountedPayload, ROOM, Run, SHARE, Share, progress, waits_for_room,
 };
 use crate::extract::tests::{
-    JobControl, JobsRecorder, MemoryBlobs, context_builder, exif_jpeg, insert_asset, test_png_bytes,
+    JobControl, JobsRecorder, MemoryBlobs, TestScratch, context_builder, exif_jpeg, insert_asset,
+    test_film_bytes, test_png_bytes,
 };
 use crate::test_support::{begin, household, migrated, pairing_off};
 
@@ -70,6 +72,7 @@ struct Home {
     disk: Arc<Disk>,
     jobs: Arc<JobsRecorder>,
     blobs: Arc<MemoryBlobs>,
+    scratch: Arc<TestScratch>,
     ctx: ModuleCtx,
 }
 
@@ -102,6 +105,8 @@ impl Home {
         let id = household(db.db(), "Mounted photos").await;
         let (disk, jobs) = (Arc::new(Disk::default()), Arc::new(JobsRecorder::default()));
         let blobs = Arc::new(MemoryBlobs::default());
+        let scratch = Arc::new(TestScratch::new());
+        let service: Arc<dyn Scratch> = scratch.clone();
         let ctx = context_builder(
             config,
             db.db(),
@@ -111,6 +116,7 @@ impl Home {
             Arc::default(),
             blobs.clone(),
         )
+        .service(Capability::Scratch, service)
         .build()
         .unwrap();
         Self {
@@ -119,6 +125,7 @@ impl Home {
             disk,
             jobs,
             blobs,
+            scratch,
             ctx,
         }
     }
@@ -346,14 +353,46 @@ async fn a_mounted_photo_wakes_the_run_and_gets_no_job_of_its_own() {
 }
 
 #[tokio::test]
-async fn a_film_waits() {
+async fn a_film_waits_for_scratch_space() {
+    let home = Home::with_decoders().await;
+    let (film, on_disk) = home
+        .add_of(1 << 20, "video/mp4", "a.mp4", "2025", 2025)
+        .await;
+    home.comes_back(on_disk);
+    let photo = home.photo("2019", 2019).await;
+    // Room for the copy of the photo, but not for the film.
+    *home.scratch.1.lock().unwrap() = (1 << 30) - (1 << 19);
+
+    for _ in 0..=ATTEMPTS {
+        home.run(SHARE).await;
+    }
+    assert_eq!(home.state(photo).await.0, "ready");
+    assert_eq!(home.state(film).await, waiting());
+    assert!(home.queued().is_empty(), "the schedule asks again");
+    assert_eq!(home.progress().await, (2, 1));
+
+    *home.scratch.1.lock().unwrap() = 0;
+    home.run(SHARE).await;
+    assert!(home.was_read(film).await);
+}
+
+#[tokio::test]
+async fn films_are_read_after_the_photos() {
     let home = Home::new().await;
     let (film, on_disk) = home.add("video/mp4", "a.mp4", "2025", 2025).await;
     home.comes_back(on_disk);
+    let photo = home.photo("2019", 2019).await;
+    let one = Share {
+        files: 1,
+        time: Duration::from_secs(60),
+    };
 
-    home.run(SHARE).await;
-
+    home.run(one).await;
+    assert!(home.was_read(photo).await);
     assert_eq!(home.state(film).await, waiting());
+
+    home.run(one).await;
+    assert!(home.was_read(film).await);
 }
 
 /// The whole run with the real decoders; `extract::tests` says how to run it.
@@ -381,4 +420,30 @@ async fn derive_worker_makes_the_previews_of_a_mounted_photo() {
     .unwrap();
     assert!(previews > 0);
     assert_eq!(content, blake3::hash(&png).as_bytes());
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable Linux media toolchain; run with --include-ignored"]
+async fn derive_worker_makes_the_previews_of_a_mounted_film() {
+    let home = Home::new().await;
+    let bytes = test_film_bytes().await;
+    let (film, on_disk) = home
+        .add_of(bytes.len(), "video/mp4", "a.mp4", "2025", 2025)
+        .await;
+    home.disk.0.lock().unwrap().insert(on_disk, bytes);
+
+    home.run(SHARE).await;
+
+    assert_eq!(home.state(film).await, ("ready".to_owned(), None, 0));
+    let mut tx = begin(home.db.db(), home.id).await;
+    let (previews, length): (i64, Option<i32>) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM m_photos.derivatives WHERE asset_id = $1), duration_ms \
+         FROM m_photos.assets WHERE id = $1",
+    )
+    .bind(film)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    assert!(previews > 0);
+    assert_eq!(length, Some(1000));
 }

@@ -1200,7 +1200,10 @@ pub(crate) async fn lock_household(
     .bind(household)
     .execute(conn)
     .await
-    .map_err(internal)?;
+    .map_err(|error| {
+        tracing::error!(%error, "could not hold the access of a household");
+        AuthzError::of_wait(&error)
+    })?;
     Ok(())
 }
 

@@ -1,4 +1,5 @@
 import { local } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 /** The authenticated route that streams the whole table as a ZIP. */
 export function exportPath(id: string): string {
@@ -16,6 +17,7 @@ export function archiveName(title: string): string {
     .trim()
     .slice(0, 120)
     .trim();
-  const stem = clean === "" || /^\.+$/.test(clean) ? "table" : clean;
+  const stem =
+    clean === "" || /^\.+$/.test(clean) ? texts().export.file : clean;
   return `${stem}.zip`;
 }

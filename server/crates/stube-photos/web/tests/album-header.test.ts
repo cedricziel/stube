@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { albumPath, contentsLine } from "../src/albums.ts";
+import { contentsLine } from "../src/album-page-text.ts";
+import { albumPath } from "../src/albums.ts";
 import { album, detailOf, json, open, photo } from "./albums-helpers.ts";
 import { hasMore } from "./near-end.ts";
 

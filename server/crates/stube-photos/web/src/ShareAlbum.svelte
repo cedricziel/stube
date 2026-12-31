@@ -2,10 +2,13 @@
   import type { ModuleContext } from "@stube/sdk";
   import type { AccessKept } from "@stube/ui";
   import { Button, Dialog, SharePanel } from "@stube/ui";
-  import { albumLabels } from "./album-actions.ts";
-  import { LOOKING, LOOKING_AND_ADDING, notShownLabel } from "./albums.ts";
+  import { photosTexts } from "./texts/index.ts";
+  import { notShownLabel, shareRoles } from "./album-page-text.ts";
+  import { albumPageTexts } from "./texts/album-en.ts";
 
   /** "Share" for an album of the member's own: who may look at it, and what they will not see. */
+  const labels = photosTexts().albumActions;
+  const texts = albumPageTexts();
   let {
     ctx,
     id,
@@ -40,7 +43,7 @@
   }
   /** Not a prop read when the share finishes: by then `id` can be another album's. */
   let openedFor = "";
-  const count = $derived(notShownLabel(notShown));
+  const count = $derived(notShownLabel(notShown, texts));
   const formats = {
     date: (iso: string): string =>
       new Intl.DateTimeFormat(ctx.session.locale, {
@@ -51,26 +54,20 @@
 
   /** What stopping one share asks: it says who keeps the album, so it claims no more than happens. */
   function question(who: string, kept: AccessKept): string {
-    if (kept.throughEveryone) {
-      const adding = kept.losesAdding ? " They can no longer add to it." : "";
-      return `Stop sharing with ${who}? They can still see the album through “Everyone in the household”.${adding}`;
-    }
-    if (kept.household && kept.named)
-      return "Stop sharing with everyone in the household? People you chose by name keep the album. The others lose it, and what they added is no longer shown.";
-    return `Stop sharing with ${who}? They lose the album, and the others no longer see what they added.`;
+    if (kept.throughEveryone) return texts.share.stopThroughEveryone(who, kept.losesAdding);
+    if (kept.household && kept.named) return texts.share.stopEveryone;
+    return texts.share.stop(who);
   }
 </script>
 
-<Button onclick={show}>{albumLabels.share}</Button>
+<Button onclick={show}>{labels.share}</Button>
 
-<Dialog bind:open title={`Share “${title}”`} description={adding
-    ? "People you share with can look at the photos and videos. With “Can view and add” they can also add their own and take those out again."
-    : "People you share with can look at the photos and videos. They cannot add, change or remove any."}>
+<Dialog bind:open title={texts.share.title(title)} description={texts.share.intro(adding)}>
   {#if open}
     {#key id}
-      <SharePanel {ctx} object={id} {formats} roles={adding ? LOOKING_AND_ADDING : LOOKING} links={false} everyone changeRoles heading={false} confirmRemove={question} onchange={() => onchange?.(openedFor)} />
+      <SharePanel {ctx} object={id} {formats} roles={shareRoles(adding, texts)} links={false} everyone changeRoles heading={false} confirmRemove={question} onchange={() => onchange?.(openedFor)} />
     {/key}
-    <p class="backup">If a phone’s backup fills this album, new photos are added and shared too, with their location.</p>
+    <p class="backup">{texts.share.backup}</p>
     <div aria-live="polite">
       {#if count}<p class="count">{count}</p>{/if}
     </div>
@@ -80,7 +77,7 @@
       variant="primary"
       onclick={() => {
         open = false;
-      }}>Done</Button
+      }}>{texts.share.done}</Button
     >
   {/snippet}
 </Dialog>

@@ -1,17 +1,13 @@
 import type { Cell, Field, FieldKind, Row, Table } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
-export const kindLabel = (kind: FieldKind): string =>
-  kind === "text"
-    ? "Text"
-    : kind === "decimal"
-      ? "Decimal"
-      : kind === "date"
-        ? "Date"
-        : "Boolean";
+export const kindLabel = (kind: FieldKind): string => texts().kinds[kind];
 
 export function displayCell(cell: Cell | undefined): string {
   if (cell === undefined) return "";
-  if (cell.kind === "boolean") return cell.value ? "Yes" : "No";
+  if (cell.kind === "boolean") return cell.value ? texts().yes : texts().no;
+  if (cell.kind === "decimal") return texts().values.decimal(cell.value);
+  if (cell.kind === "date") return texts().values.date(cell.value);
   return cell.value;
 }
 
@@ -20,11 +16,11 @@ export function rowSummary(row: Row, fields: readonly Field[]): string {
     const text = displayCell(row.cells[field.id]);
     if (text !== "") return text;
   }
-  return "blank row";
+  return texts().blankRow;
 }
 
 export function roleLabel(role: Table["role"]): string {
-  return role === "owner" ? "Owner" : role === "editor" ? "Editor" : "Reader";
+  return texts().roles[role];
 }
 
 /** The screen named by a module-relative route, or `undefined` for an unknown path. */

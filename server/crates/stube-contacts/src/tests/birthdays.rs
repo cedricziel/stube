@@ -92,6 +92,7 @@ async fn older_cards_get_their_birthday_without_a_new_etag() {
     let h = homes.create("Home").await.unwrap().id;
     for n in 0..20 {
         put(
+            &db,
             &ctx,
             h,
             &format!("{n}.vcf"),
@@ -99,9 +100,10 @@ async fn older_cards_get_their_birthday_without_a_new_etag() {
         )
         .await;
     }
-    put(&ctx, h, "none.vcf", &card("none")).await;
-    put(&ctx, h, "odd.vcf", &card("odd")).await;
+    put(&db, &ctx, h, "none.vcf", &card("none")).await;
+    put(&db, &ctx, h, "odd.vcf", &card("odd")).await;
     sql(
+        &db,
         &ctx,
         h,
         "UPDATE cards SET payload='no card' WHERE uid='odd'",
@@ -109,6 +111,7 @@ async fn older_cards_get_their_birthday_without_a_new_etag() {
     .await;
     // As a card is that was stored before each of these columns.
     sql(
+        &db,
         &ctx,
         h,
         "UPDATE cards SET birthday=NULL,summary=NULL,id=NULL",

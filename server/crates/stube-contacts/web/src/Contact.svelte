@@ -20,11 +20,12 @@
     type Ref,
   } from "./api.ts";
   import Avatar from "./Avatar.svelte";
+  import { texts } from "./texts/index.ts";
   import {
     addressLines,
     callOf,
-    capital,
     dayInWords,
+    kindWord,
     labelWord,
     mailOf,
   } from "./words.ts";
@@ -58,6 +59,7 @@
     /** The contact is here. A link by its ID did not say its book and its name. */
     opened?: (card: Card) => void;
   } = $props();
+  const t = texts().contact;
   let card = $state.raw<Card>();
   let problem = $state.raw<ProblemError>();
   let heading = $state<HTMLElement>();
@@ -95,7 +97,7 @@
       card = undefined;
       const status = error instanceof ProblemError ? error.status : 0;
       if (denied(error) || status === 404) refused(error as ProblemError);
-      else problem = problemOf(error, "Could not load this contact");
+      else problem = problemOf(error, t.loadFailed);
     }
   }
   let seen: number | undefined;
@@ -117,7 +119,7 @@
 <article bind:this={place} aria-labelledby="contact-name">
   <div class="bar">
     <span class="back">
-      <IconButton icon="chevron-left" label="Back to contacts" onclick={back} />
+      <IconButton icon="chevron-left" label={t.back} onclick={back} />
     </span>
     {#if card}{@render actions?.(card)}{/if}
   </div>
@@ -127,7 +129,7 @@
       <Avatar {name} photo={photoOf(ctx, { ...card, has_photo })} large />
     {/if}
     <h2 id="contact-name" bind:this={heading} tabindex="-1">
-      <bdi>{contact?.name ?? "Contact"}</bdi>
+      <bdi>{contact?.name ?? t.unnamed}</bdi>
     </h2>
     {#if work}<p class="work"><bdi>{work}</bdi></p>{/if}
   </header>
@@ -143,7 +145,7 @@
   {#if problem}
     <ProblemView {problem} onretry={() => void load()} />
   {:else if !contact}
-    <Spinner label="Loading contact" />
+    <Spinner label={t.loading} />
   {:else}
     {#snippet entry(label: string, value: string, link?: string)}
       <div>
@@ -165,15 +167,15 @@
         </dd>
       </div>
     {/snippet}
-    {@const kept = "Saved by another app"}
+    {@const kept = t.otherApp}
     <div class="groups">
       {#if contact.phones.length}
-        <section aria-label="Phone numbers">
-          <h3>Phone</h3>
+        <section aria-label={t.phones}>
+          <h3>{t.phone}</h3>
           <dl>
             {#each contact.phones as { id, value, label, readable } (id)}
               {@render entry(
-                labelWord(label, "Phone"),
+                labelWord(label, t.phone),
                 readable ? value : kept,
                 readable ? callOf(value) : undefined,
               )}
@@ -182,12 +184,12 @@
         </section>
       {/if}
       {#if contact.emails.length}
-        <section aria-label="Email addresses">
-          <h3>Email</h3>
+        <section aria-label={t.emails}>
+          <h3>{t.email}</h3>
           <dl>
             {#each contact.emails as { id, value, label, readable } (id)}
               {@render entry(
-                labelWord(label, "Email"),
+                labelWord(label, t.email),
                 readable ? value : kept,
                 readable ? mailOf(value) : undefined,
               )}
@@ -196,12 +198,12 @@
         </section>
       {/if}
       {#if contact.addresses.length}
-        <section aria-label="Addresses">
-          <h3>Address</h3>
+        <section aria-label={t.addresses}>
+          <h3>{t.address}</h3>
           <dl>
             {#each contact.addresses as address (address.id)}
               {@render entry(
-                labelWord(address.label, "Address"),
+                labelWord(address.label, t.address),
                 address.readable
                   ? addressLines(address, locale).join("\n")
                   : kept,
@@ -211,26 +213,32 @@
         </section>
       {/if}
       {#if about}
-        <section aria-label="About">
-          <h3>About</h3>
+        <section aria-label={t.about}>
+          <h3>{t.about}</h3>
           <dl>
             {#if contact.birthday}
-              {@render entry("Birthday", dayInWords(contact.birthday, locale))}
+              {@render entry(
+                kindWord("birthday"),
+                dayInWords(contact.birthday, locale),
+              )}
             {/if}
-            {#if contact.notes}{@render entry("Notes", contact.notes)}{/if}
+            {#if contact.notes}{@render entry(
+                kindWord("notes"),
+                contact.notes,
+              )}{/if}
             {#each contact.unreadable as field (field)}
-              {@render entry(capital(field.replace("_", " ")), kept)}
+              {@render entry(kindWord(field), kept)}
             {/each}
           </dl>
         </section>
       {/if}
       {#if contact.extras.length}
-        <section aria-label="More">
-          <h3>More</h3>
+        <section aria-label={t.more}>
+          <h3>{t.more}</h3>
           <dl>
             {#each contact.extras as { kind, label, value }, at (at)}
               {@render entry(
-                labelWord(label, capital(kind)),
+                labelWord(label, kindWord(kind)),
                 value,
                 /^https?:\/\/\S+$/i.test(value) ? value : undefined,
               )}
@@ -239,7 +247,7 @@
         </section>
       {/if}
       {#if empty}
-        <p class="work">Nothing else is saved for this contact yet.</p>
+        <p class="work">{t.empty}</p>
       {/if}
     </div>
   {/if}
