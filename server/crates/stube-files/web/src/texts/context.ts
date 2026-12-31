@@ -7,6 +7,7 @@ import type { HandedTexts } from "./handed-en.ts";
 import type { NoteTexts } from "./note-en.ts";
 import type { NotesTexts } from "./notes-en.ts";
 import type { PaperTexts } from "./paper-en.ts";
+import type { PaperworkTexts } from "./paperwork-en.ts";
 import type { TrashTexts } from "./trash-en.ts";
 import type { VersionsTexts } from "./versions-en.ts";
 import type { ViewerTexts } from "./viewer-en.ts";
@@ -22,6 +23,7 @@ export interface WindowTexts {
   readonly frame: FrameTexts;
   readonly handed: HandedTexts;
   readonly paper: PaperTexts;
+  readonly paperwork: PaperworkTexts;
   readonly trash: TrashTexts;
   readonly viewer: ViewerTexts;
 }
