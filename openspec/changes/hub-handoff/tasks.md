@@ -1,7 +1,7 @@
 ## 1. Open any page an app declares from a Hub link
 
-- [ ] 1.1 Keep a further app's routes in `withApps` and read a page address against the declared routes. Prove with `further_apps_keep_their_routes` in `stube_core` and `declared_pages_are_read` and `other_addresses_are_not_pages` in `files_link_test.dart`.
-- [ ] 1.2 Open the page from `ModuleShell`. Prove with `shortcut_opens_a_hosted_page`, `shortcut_opens_a_native_page` and `shortcut_refuses_undeclared_pages` in `scheme_link_test.dart`. Amend the private-use link requirement in `mobile-apps` and update `docs/general-links.md`. Run the focused checks.
+- [x] 1.1 Keep a further app's routes in `withApps` and read a page address against the declared routes. Prove with `an_app_of_a_module_is_a_destination_of_its_own` in `stube_core` and `declared_pages_are_read` and `other_addresses_are_not_pages` in `files_link_test.dart`.
+- [x] 1.2 Open the page from `ModuleShell`. Prove with `shortcut_opens_a_hosted_page`, `shortcut_opens_a_native_page` and `shortcut_refuses_undeclared_pages` in `scheme_link_test.dart`. Amend the private-use link requirement in `mobile-apps` and update `docs/general-links.md`. Run the focused checks.
 
 ## 2. Handoff on iPhone and iPad
 
