@@ -12,9 +12,9 @@ it("says_how_far_the_mounted_folders_are_read", async () => {
 
   render(Mounted, { props: { api, signal: base.signal }, context: new Map([[PHOTOS_TEXTS, de]]) });
 
-  const line = await screen.findByText(/eingebundenen Ordnern/);
+  const line = await screen.findByText(/Festplatten des Servers/);
   expect(line.textContent.replace(/\s+/g, " ").trim()).toBe(
-    "Bisher sind 120 von 1.204 Fotos und Videos aus eingebundenen Ordnern eingelesen. " +
+    "Bisher sind 120 von 1.204 Fotos und Videos aus Ordnern auf den Festplatten des Servers eingelesen. " +
       "Der Server ist fast voll. Es geht weiter, wenn wieder mehr Platz ist.",
   );
 });
