@@ -1481,7 +1481,7 @@
                             mine ? undefined : name(item.assignee),
                             t.day(item.due_on),
                           )}
-                        </small>{:else if item.repeats_on_phone}<small
+                        </small>{:else if item.repeats_on_phone && !looks}<small
                           id="{uid}-phone-{item.id}"
                         >
                           {onPhone(item)}
@@ -1503,7 +1503,7 @@
                         submit(item);
                       }}
                     >
-                      <Icon name={done ? "restore" : "check"} size="sm" />{action}
+                      <Icon name={done ? "undo" : "check"} size="sm" />{action}
                     </Button>
                     <IconButton
                       icon="more"

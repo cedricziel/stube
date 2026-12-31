@@ -53,6 +53,7 @@ pub const NAMES: &[&str] = &[
     "settings",
     "share",
     "trash",
+    "undo",
     "upload",
     "user",
     "video",
