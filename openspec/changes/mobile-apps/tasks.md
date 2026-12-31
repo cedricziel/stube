@@ -746,3 +746,9 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 - [x] 75.1 A shared item given another item's file is read by the other route, else waits, and the time in the content says whose a file is. Failing tests `is_read_by_the_other_route_and_the_right_one_is_sent`, `is_never_backed_up_and_the_item_waits`, `of_a_video_waits_too` and `taken_first_is_found_out_by_the_item_it_belongs_to` in `clients/apps/photos/test/backup/shared_mixup_test.dart`, and `the_other_route_asks_the_image_manager` in `clients/apps/photos/test/backup/device_library_source_test.dart`.
 - [x] 75.2 What an earlier version mixed up is read again once and sent under its own name and into its album. Failing tests `is_sent_right_and_the_right_one_is_not_sent_again` in `clients/apps/photos/test/backup/shared_mixup_test.dart` and `shared_files_an_older_app_mixed_up_are_sent_right_once` in `clients/apps/photos/test/backup/foreground_backup_test.dart`.
 - [ ] 75.3 On a real iPhone, update over a backup with mixed-up items, press "Back up now" and compare the album in Stube with the phone's.
+
+## 76. Hub: web pages follow the phone's text size (scopes `ui`, `app-files`)
+
+- [x] 76.1 The text styles of the web multiply by one text scale, and the page that hosts a module sets it from what Hub reports, within limits. Failing tests `text_follows_the_text_size_of_the_phone` in `clients/packages/stube_module/web/test/host.test.ts` and `text_and_fields_grow_with_the_text_scale` in `web/packages/ui/test/browser/text-scale.test.ts`.
+- [ ] 76.2 Hub on an iPhone reports its text size when a web page opens and when it changes. Every web page in Hub is looked at once at the largest setting.
+- [ ] 76.3 Android: find out what its web view does with the phone's text size, then let the pages follow it there too. Until then nothing changes on Android.

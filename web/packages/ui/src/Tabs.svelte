@@ -100,7 +100,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    height: var(--control-md);
+    min-height: var(--control-md);
     padding: 0 var(--space-3);
     margin-bottom: -1px;
     border: none;

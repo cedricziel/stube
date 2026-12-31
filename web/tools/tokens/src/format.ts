@@ -1,9 +1,13 @@
 import { aliasTarget, isObject } from "./model.ts";
 
-/** Formats a token value as CSS, rendering each alias with `alias(path)`. */
+/**
+ * Formats a token value as CSS, rendering each alias with `alias(path)` and the size of a text style
+ * with `textSize`.
+ */
 export function formatValue(
   value: unknown,
   alias: (path: string) => string,
+  textSize: (size: string) => string = String,
 ): string {
   const target = aliasTarget(value);
   if (target !== undefined) return alias(target);
@@ -32,7 +36,7 @@ export function formatValue(
         "lineHeight",
         "fontFamily",
       ].map((k) => formatValue(value[k], alias));
-      return `${String(weight)} ${String(size)}/${String(lineHeight)} ${String(family)}`;
+      return `${String(weight)} ${textSize(String(size))}/${String(lineHeight)} ${String(family)}`;
     }
     if ("offsetX" in value) {
       const parts = ["offsetX", "offsetY", "blur", "spread", "color"].map((k) =>

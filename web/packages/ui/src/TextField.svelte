@@ -111,7 +111,7 @@
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
-    height: var(--control-md);
+    min-height: var(--control-md);
     padding: 0 var(--space-3);
     border: 1px solid var(--line-strong);
     border-radius: var(--radius-sm);
@@ -121,7 +121,6 @@
     letter-spacing: var(--type-body-tracking);
   }
   .lines {
-    height: auto;
     padding-block: var(--space-2);
     resize: vertical;
   }
