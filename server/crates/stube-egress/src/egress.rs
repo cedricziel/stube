@@ -1,5 +1,6 @@
 //! The guarded GET client.
 
+use std::borrow::Cow;
 use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,8 @@ use crate::resolver::{CheckedResolver, Lookup, LookupTimeout, NoAllowedAddress, 
 
 /// Longest a call may take.
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+/// Largest accepted response body, in bytes.
+pub const MAX_RESPONSE_BYTES: u64 = 5 * 1024 * 1024;
 /// Most bytes a module-supplied `Accept` value may have.
 pub const MAX_ACCEPT_BYTES: usize = 1024;
 
@@ -37,6 +40,8 @@ pub enum BuildError {
 pub struct Egress {
     client: reqwest::Client,
     policy: Arc<AddressPolicy>,
+    timeout: Duration,
+    max_response_bytes: u64,
 }
 
 /// One complete bounded answer, with the server that sent it.
@@ -67,13 +72,21 @@ impl Egress {
             return Err(BuildError::NoRoots(causes.join("; ")));
         }
         let policy = Arc::new(AddressPolicy::new(deny));
-        Self::with_policy(roots, policy, Arc::new(SystemLookup))
+        Self::with_policy(
+            roots,
+            policy,
+            Arc::new(SystemLookup),
+            TIMEOUT,
+            MAX_RESPONSE_BYTES,
+        )
     }
 
     pub(crate) fn with_policy(
         roots: rustls::RootCertStore,
         policy: Arc<AddressPolicy>,
         lookup: Arc<dyn Lookup>,
+        timeout: Duration,
+        max_response_bytes: u64,
     ) -> Result<Self, BuildError> {
         #[expect(
             deprecated,
@@ -95,30 +108,55 @@ impl Egress {
             .no_proxy()
             .redirect(RedirectPolicy::none())
             .pool_max_idle_per_host(0)
-            .timeout(TIMEOUT)
+            .timeout(timeout)
             .dns_resolver(Arc::new(resolver))
             .user_agent(concat!("Stube/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(|error| BuildError::Client(error.to_string()))?;
-        Ok(Self { client, policy })
+        Ok(Self {
+            client,
+            policy,
+            timeout,
+            max_response_bytes,
+        })
     }
 
     /// Fetches one document, returning the complete answer's host.
     pub(crate) async fn fetch(&self, req: OutboundRequest) -> Result<Answer, EgressError> {
         validate_accept(&req.accept)?;
-        let current = parse_initial(&req.url)?;
+        let timeout = req
+            .timeout
+            .map_or(self.timeout, |asked| asked.min(self.timeout));
+        let max_bytes = req
+            .max_response_bytes
+            .map_or(self.max_response_bytes, |asked| {
+                asked.min(self.max_response_bytes)
+            });
+        let accept = req.accept;
+        tokio::time::timeout(timeout, self.fetch_once(req.url, accept, max_bytes))
+            .await
+            .map_err(|_| EgressError::UpstreamTimeout)?
+    }
+
+    async fn fetch_once(
+        &self,
+        url: String,
+        accept: Cow<'static, str>,
+        max_bytes: u64,
+    ) -> Result<Answer, EgressError> {
+        let current = parse_initial(&url)?;
         check_url(&self.policy, &current, false)?;
         let response = self
             .client
             .get(current.clone())
-            .header(reqwest::header::ACCEPT, req.accept.as_ref())
+            .header(reqwest::header::ACCEPT, accept.as_ref())
             .header(reqwest::header::ACCEPT_ENCODING, "identity")
             .send()
             .await
             .map_err(|error| classify(&error))?;
         let status = response.status().as_u16();
         let host = host_of(&current);
-        let body = response.bytes().await.map_err(|error| classify(&error))?;
+        let body = read_body(response, max_bytes).await?;
         Ok(Answer { status, body, host })
     }
 }
@@ -211,6 +249,24 @@ fn policy_failure(_: PolicyError) -> EgressError {
     EgressError::UpstreamFailed
 }
 
+async fn read_body(mut response: reqwest::Response, max_bytes: u64) -> Result<Bytes, EgressError> {
+    if response.content_length().is_some_and(|len| len > max_bytes) {
+        return Err(EgressError::ResponseTooLarge);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| classify(&error))? {
+        if u64::try_from(body.len())
+            .ok()
+            .and_then(|len| len.checked_add(u64::try_from(chunk.len()).ok()?))
+            .is_none_or(|total| total > max_bytes)
+        {
+            return Err(EgressError::ResponseTooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(body))
+}
+
 fn classify(error: &reqwest::Error) -> EgressError {
     if error.is_timeout() {
         return EgressError::UpstreamTimeout;
@@ -234,14 +290,24 @@ mod tests {
 
     use super::*;
     use crate::address::AddressPolicy;
-    use crate::test_server::{Reply, TestLookup, TestServer, loopback_ip, roots};
+    use crate::test_server::{Body, Reply, TestLookup, TestServer, loopback_ip, roots};
 
     fn policy(allow_loopback: bool, deny: Vec<ipnet::IpNet>) -> Arc<AddressPolicy> {
         Arc::new(AddressPolicy::for_test(deny, &[], allow_loopback))
     }
 
     fn make_egress(lookup: Arc<TestLookup>, policy: Arc<AddressPolicy>) -> Egress {
-        Egress::with_policy(roots(), policy, lookup).expect("test egress")
+        make_egress_with(lookup, policy, TIMEOUT, MAX_RESPONSE_BYTES)
+    }
+
+    fn make_egress_with(
+        lookup: Arc<TestLookup>,
+        policy: Arc<AddressPolicy>,
+        timeout: Duration,
+        max_response_bytes: u64,
+    ) -> Egress {
+        Egress::with_policy(roots(), policy, lookup, timeout, max_response_bytes)
+            .expect("test egress")
     }
 
     #[test]
@@ -482,6 +548,93 @@ mod tests {
             .expect("direct request");
         assert_eq!(answer.body, Bytes::from_static(b"direct"));
         assert_eq!(server.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn announced_and_unannounced_size_end_at_the_limit() {
+        let server = TestServer::start(loopback_ip(12), |request| match request.target.as_str() {
+            "/declared-exact" => Reply::ok(vec![b'a'; 32]),
+            "/declared-over" => Reply::status(200, Vec::new()).body(Body::Declared(33)),
+            "/chunked-exact" => Reply::status(200, Vec::new())
+                .body(Body::Chunked(vec![vec![b'b'; 16], vec![b'c'; 16]])),
+            "/chunked-over" => Reply::status(200, Vec::new())
+                .body(Body::Chunked(vec![vec![b'd'; 16], vec![b'e'; 17]])),
+            _ => Reply::status(404, "no route"),
+        });
+        let lookup = TestLookup::new().answer("first.example", [server.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let request = |path: &str| {
+            let mut request =
+                OutboundRequest::get(format!("https://first.example{path}"), "text/calendar");
+            request.max_response_bytes = Some(32);
+            request
+        };
+        for path in ["/declared-exact", "/chunked-exact"] {
+            let answer = egress.send(request(path)).await.expect("at the limit");
+            assert_eq!(answer.body.len(), 32, "{path}");
+        }
+        for path in ["/declared-over", "/chunked-over"] {
+            let error = egress
+                .send(request(path))
+                .await
+                .expect_err("over the limit");
+            assert_eq!(error, EgressError::ResponseTooLarge, "{path}");
+        }
+        assert_eq!(server.requests().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn slow_answer_ends_in_time() {
+        let server = TestServer::start(loopback_ip(13), |_| {
+            Reply::ok("late").delay(Duration::from_millis(400))
+        });
+        let lookup = TestLookup::new().answer("slow.example", [server.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let mut request = OutboundRequest::get("https://slow.example/", "text/calendar");
+        request.timeout = Some(Duration::from_millis(100));
+        let error = egress.send(request).await.expect_err("timed out");
+        assert_eq!(error, EgressError::UpstreamTimeout);
+    }
+
+    #[tokio::test]
+    async fn a_request_only_lowers_limits() {
+        let server = TestServer::start(loopback_ip(15), |_| {
+            Reply::ok("late").delay(Duration::from_millis(400))
+        });
+        let lookup = TestLookup::new().answer("slow.example", [server.addr().to_string()]);
+        let short = make_egress_with(
+            lookup.clone(),
+            policy(true, Vec::new()),
+            Duration::from_millis(100),
+            MAX_RESPONSE_BYTES,
+        );
+        let mut request = OutboundRequest::get("https://slow.example/", "text/calendar");
+        request.timeout = Some(Duration::from_secs(120));
+        let error = short.send(request).await.expect_err("instance timeout");
+        assert_eq!(error, EgressError::UpstreamTimeout);
+
+        let long = make_egress(lookup, policy(true, Vec::new()));
+        let mut request = OutboundRequest::get("https://slow.example/", "text/calendar");
+        request.timeout = Some(Duration::from_millis(100));
+        let error = long.send(request).await.expect_err("lowered timeout");
+        assert_eq!(error, EgressError::UpstreamTimeout);
+    }
+
+    #[tokio::test]
+    async fn a_request_only_lowers_size_limit() {
+        let server = TestServer::start(loopback_ip(16), |_| Reply::ok(vec![b'x'; 17]));
+        let lookup = TestLookup::new().answer("big.example", [server.addr().to_string()]);
+        let small = make_egress_with(lookup.clone(), policy(true, Vec::new()), TIMEOUT, 16);
+        let mut request = OutboundRequest::get("https://big.example/", "text/calendar");
+        request.max_response_bytes = Some(10 * 1024 * 1024);
+        let error = small.send(request).await.expect_err("instance size");
+        assert_eq!(error, EgressError::ResponseTooLarge);
+
+        let large = make_egress_with(lookup, policy(true, Vec::new()), TIMEOUT, 1024);
+        let mut request = OutboundRequest::get("https://big.example/", "text/calendar");
+        request.max_response_bytes = Some(8);
+        let error = large.send(request).await.expect_err("lowered size");
+        assert_eq!(error, EgressError::ResponseTooLarge);
     }
 
     #[tokio::test]
