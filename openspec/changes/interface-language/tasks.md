@@ -105,9 +105,9 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [ ] 7.1f Adding photos, import and export, phone backups and mounted folders.
 - [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
 - [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
-- [ ] 7.2 Start with "plays an album in German". Translate Music.
+- [x] 7.2 Start with "plays an album in German". Translate Music.
 
-## 8. Calendar, Contacts and Tasks in German
+## 8. Calendar, Contacts, Tasks and Tables in German
 
 - [x] 8.1a Keep the texts of the Calendar page, its day, week and month views, its list of calendars and its menus in one catalogue. The existing tests show that no word changed. German comes with 8.1c, because a window never mixes two languages.
 - [x] 8.1b The same for the questions and dialogs about an event or a calendar: deleting, moving, sharing, naming, leaving, taking over and restoring.
@@ -119,6 +119,10 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.1d Start with "opens a person in German". Show Contacts in German, on the web and in Hub, with the names of the household's and the own address book. A refusal that only Contacts gives is quoted in the server's English.
 
 - [x] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
+
+- [x] 8.3a Keep every text of Tables in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.3, because a window never mixes two languages.
+- [x] 8.3 Start with "opens a table in German". Show Tables in German on the web.
+- [x] 8.3b Start with "shows numbers and dates the German way and keeps every digit". Tables in German shows and reads numbers with a decimal comma and shows dates as "02.11.2026". A number with a point for thousands is refused at the field. What is stored and exported stays the same.
 
 ## 9. Guides in German
 
