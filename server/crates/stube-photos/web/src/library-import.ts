@@ -32,6 +32,7 @@ import {
 import { readSelection, TooManyEntries } from "./library-source.ts";
 import { type Copy, findCopies, isSeen, type NoCopy } from "./library-stored.ts";
 import { granted, homeRoot, inSessionHousehold, NAME_CONFLICT } from "./upload-destination.ts";
+import { NOTES } from "./library-notes.ts";
 
 export type Phase = "choose" | "reading" | "checking" | "ready" | "running" | "stopped" | "finished";
 type Outcome = "waiting" | "imported" | "known" | "detailed" | "copy" | "files" | "failed";
@@ -165,22 +166,22 @@ const TRIES = 6;
 const NAME_TRIES = 6;
 /** How long nothing new may appear in Photos before the albums are filled without the rest. */
 const QUIET = 3 * 60_000;
-const SWITCHED = "You switched to another account or household. Reload this page, then choose the export again.";
+const SWITCHED = NOTES.switched;
 const SHARED =
-  "Other people can see your home space or the import folder, so nothing more was imported. Stop sharing it in Files, then try again.";
-const SIGNED_OUT = "Your session ended. Reload this page, sign in, then choose the same export again.";
-const LATE = "Imported, but not in Photos yet";
-const OTHER_XMP = "Another XMP file is beside it in Stube, so the details from the export are not added";
+  NOTES.shared;
+const SIGNED_OUT = NOTES.signedOut;
+const LATE = NOTES.late;
+const OTHER_XMP = NOTES.otherXmp;
 const NO_DETAILS: Readonly<Record<NoCopy, string>> = {
-  gone: "Its file was not found in Stube, so the details from the export are not added",
-  clip: "Photos shows this video as part of a Live Photo, so its details from the export are not added",
-  changed: "Its file in Stube has changed since, so the details are not added. Choose the export again.",
-  seen: "Other people can see it in Stube, so the details from the export are not added",
-  unanswered: "Stube could not say where it is, so the details from the export are not added",
+  gone: NOTES.gone,
+  clip: NOTES.clip,
+  changed: NOTES.changed,
+  seen: NOTES.seen,
+  unanswered: NOTES.unanswered,
 };
 const OWN_DATE =
-  "Photos keeps the date it has for this picture, which is not the one in the export. The export’s date is kept beside it.";
-const VIDEO_DATE = "Photos shows another date for this video than the export. The export’s details are kept beside it.";
+  NOTES.ownDate;
+const VIDEO_DATE = NOTES.videoDate;
 const DAY = 86_400_000;
 
 /** Ends the run: going on would fail the same way or do harm. */
@@ -205,26 +206,26 @@ const isFull = (error: unknown): boolean => error instanceof ProblemError && err
 function why(error: unknown): string {
   if (error instanceof Halt || error instanceof Unreadable) return error.message;
   if (error instanceof NotPrivate) return SHARED;
-  if (error instanceof TooManyEntries) return "This selection has too many files. Choose fewer parts at a time.";
-  if (!(error instanceof ProblemError)) return "The connection was lost";
+  if (error instanceof TooManyEntries) return NOTES.tooMany;
+  if (!(error instanceof ProblemError)) return NOTES.lost;
   if (isSignedOut(error)) return SIGNED_OUT;
-  if (isFull(error)) return "Your Stube storage is full. Free up space, then continue.";
-  return error.status === 413 ? "Too large for this Stube server" : error.title;
+  if (isFull(error)) return NOTES.full;
+  return error.status === 413 ? NOTES.tooLarge : error.title;
 }
 
 /** In the order the receipt counts them. */
 export const RESULT: Readonly<Record<Outcome | Line["outcome"], string>> = {
-  imported: "Imported",
-  known: "Already in Stube",
-  detailed: "Details added",
-  copy: "Same as another item",
-  files: "Kept in Files",
-  waiting: "Not imported yet",
-  failed: "Not imported",
-  details: "Details",
-  trash: "Left out",
-  other: "Left out",
-  refused: "Refused",
+  imported: NOTES.imported,
+  known: NOTES.known,
+  detailed: NOTES.detailed,
+  copy: NOTES.copy,
+  files: NOTES.files,
+  waiting: NOTES.waiting,
+  failed: NOTES.failed,
+  details: NOTES.details,
+  trash: NOTES.leftOut,
+  other: NOTES.leftOut,
+  refused: NOTES.refused,
 };
 
 export class LibraryImport {
@@ -427,7 +428,7 @@ export class LibraryImport {
         throw new Halt(
           this.#unreadable.length > 0
             ? `${this.#unreadable.join(", ")} could not be read. Download it again as a ZIP file, then choose all parts together.`
-            : "There are no photos or videos in this selection.",
+            : NOTES.nothing,
         );
       await this.#look(api, signal);
     } catch (error) {
@@ -490,7 +491,7 @@ export class LibraryImport {
   }
 
   async #hash(row: Row, signal: AbortSignal): Promise<void> {
-    if (row.item.source.size === 0) throw new Unreadable("This file is empty");
+    if (row.item.source.size === 0) throw new Unreadable(NOTES.empty);
     const file = await this.#read(row.item, signal);
     row.hash = (await this.#options.hash(file, signal)) ?? (await blake3Hex(file));
   }
@@ -500,7 +501,7 @@ export class LibraryImport {
       return new File([await item.source.open(signal)], item.name);
     } catch {
       signal.throwIfAborted();
-      throw new Unreadable("This file could not be read");
+      throw new Unreadable(NOTES.unread);
     }
   }
 
@@ -845,7 +846,7 @@ export class LibraryImport {
     });
     if (blob !== to.hash) {
       renew();
-      throw new Unreadable("This file changed while it was read. Choose the export again.");
+      throw new Unreadable(NOTES.changedWhileRead);
     }
     return blob;
   }
@@ -1062,7 +1063,7 @@ export class LibraryImport {
       TASK,
       this.#phase === "running"
         ? {
-            label: "Importing a library",
+            label: NOTES.progress,
             done: this.#count.done,
             total: this.#count.total,
           }
