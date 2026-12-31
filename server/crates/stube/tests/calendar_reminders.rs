@@ -297,8 +297,8 @@ async fn guest_and_outsider_cannot_set_a_reminder() {
     let event = create(&f, &anna, &shared, json!([before(10)]));
     let stored = alarms(&f, &anna, &event.0);
     demote(&f, guest.account).await;
-    enable(&f, f.other).await;
     f.join_other().await;
+    enable(&f, f.other).await;
     let away = f.token(
         "user",
         "core:read calendar:read calendar:write",
