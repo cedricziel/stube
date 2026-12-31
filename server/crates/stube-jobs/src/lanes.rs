@@ -155,6 +155,9 @@ pub async fn deliver_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
+    if lane.subscriber != sub.subscriber.name {
+        return Err(DeliverError::Mismatch);
+    }
     match sub.subscriber.scope {
         SubscriberScope::Household => deliver_household_lane(db, sub, default_off, lane).await,
         SubscriberScope::Instance => deliver_instance_lane(db, sub, lane).await,
@@ -169,9 +172,6 @@ async fn deliver_household_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
-    if lane.subscriber != sub.subscriber.name {
-        return Err(DeliverError::Mismatch);
-    }
     let source = ModuleTxSource::new(db.clone(), &sub.module)?;
     let mut position = lane.position;
     while position < lane.target {
