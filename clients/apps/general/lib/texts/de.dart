@@ -4,6 +4,8 @@ import 'devices_texts_de.dart';
 import 'hub_texts.dart';
 import 'list_share_texts.dart';
 import 'list_share_texts_de.dart';
+import 'mac_texts.dart';
+import 'mac_texts_de.dart';
 import 'members_texts.dart';
 import 'members_texts_de.dart';
 import 'tasks_texts.dart';
@@ -20,6 +22,8 @@ class GermanHubTexts extends HubTexts {
   MembersTexts get members => const GermanMembersTexts();
   @override
   DevicesTexts get devices => const GermanDevicesTexts();
+  @override
+  MacTexts get mac => const GermanMacTexts();
   @override
   TransfersTexts get transfers => const GermanTransfersTexts();
   @override
@@ -501,7 +505,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String endedFolderValue(String name) =>
       'Der Abgleich wurde auf diesem Mac oder von einem anderen Gerät beendet. '
-      'Vorheriger Ordner: Hub Documents / $name. '
+      'Vorheriger Ordner: Hub-Dokumente / $name. '
       'Änderungen dort bleiben auf diesem Mac. '
       'Für einen neuen Abgleich eine neue private Kopie erstellen.';
 
@@ -598,6 +602,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
   MembersTexts get members => const GermanMembersTexts(formal: true);
   @override
   DevicesTexts get devices => const GermanDevicesTexts(formal: true);
+  @override
+  MacTexts get mac => const GermanMacTexts(formal: true);
   @override
   TransfersTexts get transfers => const GermanTransfersTexts(formal: true);
   @override

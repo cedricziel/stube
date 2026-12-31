@@ -264,6 +264,28 @@ test("delete and undo", async () => {
   expect(view.queryByText(/no longer have access/)).toBeNull();
 });
 
+test("a task that is back is not said to be removed", async () => {
+  const removed = "That task was already removed.";
+  const server = household();
+  const view = open(server);
+  for (const edits of [true, false]) {
+    if (edits) await view.click("Edit Mlik");
+    else await view.findByRole("button", { name: "Complete Mlik" });
+    const milk = server.items.splice(0);
+    if (edits) await view.reread();
+    else await view.click("Complete Mlik");
+    await view.findByText(removed);
+    await view.click("Refresh");
+    await view.findByText(removed);
+    server.items.push(...milk);
+    await view.click("Refresh");
+    await view.findByRole("button", { name: "Complete Mlik" });
+    await waitFor(() => {
+      expect(view.queryByText(removed)).toBeNull();
+    });
+  }
+});
+
 test("clear completed", async () => {
   const server = household();
   server.items.push({ id: "eggs", label: "Eggs", checked: true, revision: 1 });

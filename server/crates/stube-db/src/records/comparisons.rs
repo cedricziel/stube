@@ -1,6 +1,7 @@
 //! Host-only comparison bindings, crossings and checks under the collection lock.
 use super::RecordStore;
 use std::collections::BTreeMap;
+use stube_sdk::authz::is_valid_type_name;
 use stube_sdk::events::EventId;
 use stube_sdk::records::{Collection, ComparisonSource, FieldKind, Value};
 use stube_sdk::{AccountId, CoreProblem, HouseholdTx, Principal, Problem};
@@ -32,6 +33,20 @@ fn bound_decimal(table: &Collection, field: Uuid) -> bool {
         .fields
         .iter()
         .any(|candidate| candidate.id == field && candidate.kind == FieldKind::Decimal)
+}
+
+fn qualified_consumer(consumer: &str) -> bool {
+    let Some((module, rest)) = consumer.split_once('.') else {
+        return false;
+    };
+    is_valid_type_name(module)
+        && rest.split('.').all(|segment| {
+            let mut bytes = segment.bytes();
+            bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+                && bytes.all(|b| {
+                    b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-')
+                })
+        })
 }
 
 impl RecordStore {
@@ -129,21 +144,27 @@ impl RecordStore {
 
     /// Bind one host-owned comparison to a row under the collection lock.
     ///
+    /// `consumer` is the fully qualified registered subscriber selected by the host
+    /// from the contribution registry, never inferred from the source module or public
+    /// input. It is stored when the binding is created and must match exactly forever.
+    ///
     /// # Errors
-    /// Returns not-found for an opt-out, hidden, foreign or another creator's binding,
-    /// and validation for a non-positive generation, a stale or changed same-generation
-    /// binding or a full row.
+    /// Returns not-found for an opt-out, hidden, foreign, another creator's or another
+    /// consumer's binding (including a legacy binding without a consumer), and validation
+    /// for an empty or malformed consumer name, a non-positive generation, a stale or
+    /// changed same-generation binding or a full row.
     pub async fn bind_comparison(
         &self,
         actor: &Principal,
         source: &ComparisonSource,
         binding: Uuid,
         generation: i64,
+        consumer: &str,
     ) -> Result<(), Problem> {
         if !self.comparisons {
             return Err(hidden());
         }
-        if generation <= 0 {
+        if !qualified_consumer(consumer) || generation <= 0 {
             return Err(invalid());
         }
         let (mut tx, account) = self.begin(actor).await?;
@@ -154,12 +175,14 @@ impl RecordStore {
         let peers: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM core.record_comparisons
              WHERE module = $1 AND row_id = $2
-               AND NOT (binding_id = $3 AND creator_id = $4)",
+               AND NOT (binding_id = $3 AND creator_id = $4
+                 AND consumer IS NOT DISTINCT FROM $5)",
         )
         .bind(self.module)
         .bind(source.row.uuid())
         .bind(binding)
         .bind(account)
+        .bind(consumer)
         .fetch_one(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
@@ -170,8 +193,8 @@ impl RecordStore {
         let saved = sqlx::query(
             "INSERT INTO core.record_comparisons
                (household_id, binding_id, generation, module, collection_id, row_id,
-                stock_field_id, minimum_field_id, creator_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                stock_field_id, minimum_field_id, creator_id, consumer)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
              ON CONFLICT (household_id, binding_id) DO UPDATE SET
                generation = EXCLUDED.generation,
                collection_id = EXCLUDED.collection_id,
@@ -180,6 +203,7 @@ impl RecordStore {
                minimum_field_id = EXCLUDED.minimum_field_id
              WHERE record_comparisons.creator_id = EXCLUDED.creator_id
                AND record_comparisons.module = EXCLUDED.module
+               AND record_comparisons.consumer = EXCLUDED.consumer
                AND (
                  EXCLUDED.generation > record_comparisons.generation
                  OR (
@@ -200,12 +224,13 @@ impl RecordStore {
         .bind(stock)
         .bind(minimum)
         .bind(account)
+        .bind(consumer)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         if saved.rows_affected() == 0 {
-            let owner: Option<(AccountId, String)> = sqlx::query_as(
-                "SELECT creator_id, module FROM core.record_comparisons
+            let owner: Option<(AccountId, String, Option<String>)> = sqlx::query_as(
+                "SELECT creator_id, module, consumer FROM core.record_comparisons
                  WHERE binding_id = $1",
             )
             .bind(binding)
@@ -213,7 +238,11 @@ impl RecordStore {
             .await
             .map_err(|e| Problem::internal(&e))?;
             return match owner {
-                Some((creator, module)) if creator == account && module == self.module => {
+                Some((creator, module, stored))
+                    if creator == account
+                        && module == self.module
+                        && stored.as_deref() == Some(consumer) =>
+                {
                     Err(invalid())
                 }
                 _ => Err(hidden()),
@@ -228,14 +257,16 @@ impl RecordStore {
         tx: &mut HouseholdTx,
         binding: Uuid,
         account: AccountId,
+        consumer: &str,
     ) -> Result<Option<(Option<Uuid>, i64)>, Problem> {
         sqlx::query_as(
             "SELECT collection_id, generation FROM core.record_comparisons
-             WHERE module = $1 AND binding_id = $2 AND creator_id = $3",
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3 AND consumer = $4",
         )
         .bind(self.module)
         .bind(binding)
         .bind(account)
+        .bind(consumer)
         .fetch_optional(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))
@@ -244,26 +275,34 @@ impl RecordStore {
     /// Disable the creator's binding generation under the collection lock, even after
     /// the creator lost source grants.
     ///
+    /// `consumer` must be the same host-selected fully qualified registered subscriber
+    /// that created the binding; the host must select it from the contribution registry.
+    ///
     /// # Errors
-    /// Returns not-found for an opt-out, hidden, foreign or other creator's binding,
-    /// and conflict when the owner's generation is stale.
+    /// Returns not-found for an opt-out, hidden, foreign, another creator's or another
+    /// consumer's binding (including a legacy binding without a consumer), validation
+    /// for an empty or malformed consumer name or non-positive generation, and conflict
+    /// when the owner's generation is stale.
     pub async fn disable_comparison(
         &self,
         actor: &Principal,
         binding: Uuid,
         generation: i64,
+        consumer: &str,
     ) -> Result<(), Problem> {
         if !self.comparisons {
             return Err(hidden());
         }
-        if generation <= 0 {
+        if !qualified_consumer(consumer) || generation <= 0 {
             return Err(invalid());
         }
         let (mut tx, account) = self.begin(actor).await?;
         if !Self::member(&mut tx, account).await? {
             return Err(hidden());
         }
-        let Some((collection, current)) = self.owner_binding(&mut tx, binding, account).await?
+        let Some((collection, current)) = self
+            .owner_binding(&mut tx, binding, account, consumer)
+            .await?
         else {
             return Err(hidden());
         };
@@ -291,18 +330,22 @@ impl RecordStore {
              SET collection_id = NULL, row_id = NULL,
                  stock_field_id = NULL, minimum_field_id = NULL
              WHERE module = $1 AND binding_id = $2 AND creator_id = $3
-               AND generation = $4 AND collection_id = $5",
+               AND generation = $4 AND collection_id = $5 AND consumer = $6",
         )
         .bind(self.module)
         .bind(binding)
         .bind(account)
         .bind(generation)
         .bind(collection)
+        .bind(consumer)
         .execute(tx.conn())
         .await
         .map_err(|e| Problem::internal(&e))?;
         if cleared.rows_affected() == 0 {
-            return match self.owner_binding(&mut tx, binding, account).await? {
+            return match self
+                .owner_binding(&mut tx, binding, account, consumer)
+                .await?
+            {
                 Some((None, current)) if current == generation => {
                     tx.commit().await?;
                     Ok(())
