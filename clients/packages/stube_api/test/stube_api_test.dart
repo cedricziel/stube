@@ -36,6 +36,32 @@ http.Response _problem(int status, Map<String, Object?> body) => http.Response(
 );
 
 void main() {
+  test(
+    'generated mutation keeps its own key across transport retries',
+    () async {
+      final keys = <String?>[];
+      final api = _client((request) async {
+        keys.add(request.headers['idempotency-key']);
+        if (keys.length == 1) throw http.ClientException('lost reply');
+        return http.Response(
+          '{"id":"i","label":"Milk","revision":2,"checked":true}',
+          200,
+        );
+      });
+      final edit = TasksApi(api.forMutation('watch-key'));
+      const body = SetShoppingChecked(checked: true, revision: 1);
+      await edit.setShoppingChecked(id: 'i', body: body);
+      expect(keys, ['"watch-key"', '"watch-key"']);
+      await expectLater(
+        edit.setShoppingChecked(id: 'j', body: body),
+        throwsStateError,
+      );
+      await TasksApi(api).setShoppingChecked(id: 'k', body: body);
+      expect(keys, hasLength(3));
+      expect(keys.last, isNot('"watch-key"'));
+    },
+  );
+
   test('problem_json_becomes_stube_problem', () async {
     final client = _client(
       (_) async => _problem(404, {

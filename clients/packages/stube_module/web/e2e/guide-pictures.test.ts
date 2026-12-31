@@ -698,7 +698,8 @@ describe("the screens the guides show", () => {
     const { page, close } = await openModule(tasksApp.page, tasks, { ...WIDE, height: 480 });
     try {
       await page.getByRole("button", { name: "Summer trip" }).click();
-      await page.getByRole("button", { name: "Recently deleted" }).click();
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Recently deleted" }).click();
       await page.getByRole("button", { name: "Restore 4 completed tasks" }).waitFor();
       await save(page, "tasks/recently-deleted.png");
     } finally {

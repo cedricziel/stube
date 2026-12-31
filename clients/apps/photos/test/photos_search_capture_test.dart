@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
+import 'package:photos/backup/stuck_notice.dart' show MethodChannelStuckNotice;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -117,7 +118,14 @@ void main() {
       }
     }
     // Told at the start: the schedule, as the saved choice says, and the language of notices.
-    final told = {BackgroundTasks.channelName, noticeLanguageChannel.name};
+    // Asked at the start: whether a tap on the stuck notice opened the app (mobile-apps A42),
+    // and nothing else of that channel.
+    final told = {
+      BackgroundTasks.channelName,
+      noticeLanguageChannel.name,
+      MethodChannelStuckNotice.channelName,
+    };
+    expect(scene.stuckAsked, everyElement('takeTap'));
     expect(
       scene.channels.where(
         (name) => !name.startsWith('flutter/') && !told.contains(name),

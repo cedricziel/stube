@@ -8,6 +8,7 @@ import 'backup/automatic_backup.dart';
 import 'backup/backup_policy.dart';
 import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
+import 'photos_backup_automatic_tile.dart';
 import 'texts/backup_rules_words.dart';
 import 'texts/backup_rules_words_en.dart';
 import 'texts/photos_texts.dart';
@@ -109,6 +110,7 @@ final class PhotosBackupSettings {
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
+    this.showSettings,
     this.sharedWith,
     this.newlyShared,
     this.sharedWithPhoneAlbums,
@@ -157,6 +159,9 @@ final class PhotosBackupSettings {
 
   /// The last scheduling error, independent of uploads in progress.
   final ScheduleFailure? Function()? scheduleFailure;
+
+  /// Opens the app's page in the phone's settings.
+  final Future<void> Function()? showSettings;
 
   /// Turns backup on again.
   final Future<void> Function() turnOn;
@@ -345,7 +350,9 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
       child: switch (_outcome) {
         _Outcome.none || _Outcome.busy => const SizedBox.shrink(),
         _Outcome.saved when failure == null => const SizedBox.shrink(),
-        _Outcome.saved || _Outcome.late => StubeMessageBlock.info(
+        _Outcome.saved || _Outcome.late => ScheduleNote(
+          failure: failure,
+          showSettings: widget.settings.showSettings,
           message: [
             says.saved,
             if (_outcome == _Outcome.late) _rules.mayStillFinish,

@@ -1,5 +1,5 @@
 import { waitFor } from "@testing-library/dom";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
@@ -274,6 +274,13 @@ describe("The menu of an item in a folder", () => {
 
 describe("The menu of an item in a place", () => {
   it("opens_a_shared_folder", async () => {
+    // The list still updates once while the folder already loads.
+    const broken: string[] = [];
+    const note = (event: ErrorEvent): void => void broken.push(event.message);
+    window.addEventListener("error", note);
+    onTestFinished(() => {
+      window.removeEventListener("error", note);
+    });
     const { ctx } = await open({
       route: "/shared",
       api: {
@@ -296,6 +303,8 @@ describe("The menu of an item in a place", () => {
     expect(ctx.calls.navigate).toEqual([
       { path: `/folder/${TRIPS.id}`, replace: false },
     ]);
+    await new Promise((done) => setTimeout(done, 100));
+    expect(broken).toEqual([]);
   });
 
   const trashItem = (item: typeof LETTER) => ({

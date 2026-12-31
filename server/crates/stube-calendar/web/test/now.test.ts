@@ -9,7 +9,8 @@ const clock = (time: string) => {
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   clock("13:20");
-  await page.viewport(360, 740);
+  // Wide enough that a day has no list below the hours, which would name each event again.
+  await page.viewport(700, 740);
 });
 afterEach(() => {
   cleanup();
@@ -46,7 +47,8 @@ test("today opens an hour before now, another day in the morning", async () => {
   expect(top(view)).toBeCloseTo(12.33, 1);
   await press(view, "Next day");
   await view.findByRole("button", { name: /^Early/ });
-  expect(top(view)).toBeCloseTo(6.75, 1);
+  // An hour before the first event of that day.
+  expect(top(view)).toBeCloseTo(7, 1);
   await press(view, "Today");
   await view.findByRole("button", { name: /^Clinic/ });
   await waitFor(() => {

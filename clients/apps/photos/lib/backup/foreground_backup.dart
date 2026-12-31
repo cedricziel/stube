@@ -26,6 +26,7 @@ import 'media_store_platform.dart';
 import 'native_chunk_handoff.dart';
 import 'native_reconcile.dart';
 import 'native_uploads.dart';
+import 'phone_albums.dart';
 import 'phone_albums_run.dart';
 import 'photo_kit_content.dart';
 import 'photo_manager_library_source.dart';
@@ -561,10 +562,12 @@ final class ForegroundBackup {
     }
 
     return RunLockSteps(
+      readAgain: _outOfAlbums,
       before: () async {
         await lockSteps?.before?.call();
         // Before the run reads the ledger: what a restore lost is waiting again when it does.
         await checkRestore();
+        if (continuing == null) await _readMixupsAgain(ledger, deviceId);
         try {
           final uploaded = await ledger.uploadedHashes(deviceId);
           earlier = uploaded.keys.toSet();
@@ -642,6 +645,29 @@ final class ForegroundBackup {
         }
       },
     );
+  }
+
+  // Builds before this one took whatever file iOS gave for a shared item. Once per account, the
+  // items that show it are read again; from then on every read is checked. The file is written
+  // last, so an interrupted look is made again.
+  Future<void> _readMixupsAgain(BackupLedger ledger, String deviceId) async {
+    final looked = File('${durable.path}/shared-files-checked');
+    if (looked.existsSync()) return;
+    final mixed = await ledger.sharedMixups(deviceId);
+    if (mixed.isNotEmpty) {
+      await _outOfAlbums(mixed);
+      await ledger.readSharedAgain(deviceId, mixed);
+    }
+    await looked.writeAsString('1', flush: true);
+  }
+
+  // So that the right file goes into the phone album once it is sent.
+  Future<void> _outOfAlbums(Set<String> localIds) async {
+    try {
+      await PhoneAlbumRecord.of(durable).unsent(localIds);
+    } on PhoneAlbumsUnreadable {
+      // No album is filled from a record that cannot be read either.
+    }
   }
 
   // Whether the person's rules let a run of [origin] use the network now.

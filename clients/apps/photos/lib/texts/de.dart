@@ -330,6 +330,10 @@ class GermanPhotosTexts extends PhotosTexts {
       'Solange du abgemeldet bist, wird nichts gesichert.';
 
   @override
+  String get signOutUncounted =>
+      'Stube Photos kann gerade nicht feststellen, ob alles gesichert ist. Beim Abmelden wird hier nichts gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
+
+  @override
   String get signOutKeeps =>
       'Fotos, die schon in Stube sind, bleiben dort. Wenn du dich wieder anmeldest, werden sie nicht noch einmal gesendet.';
 
@@ -341,6 +345,9 @@ class GermanPhotosTexts extends PhotosTexts {
   String signOutWaiting(int count) => count == 1
       ? '1 Objekt ist noch nicht gesichert. Beim Abmelden wird es nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.'
       : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
+
+  @override
+  String signOutAtLeast(int count) => 'Mindestens ${signOutWaiting(count)}';
 
   @override
   String get shareNewPhotosQuestion => 'Auch neue Fotos teilen?';
@@ -537,6 +544,10 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
   @override
   String get signOutStopsBackup =>
       'Solange Sie abgemeldet sind, wird nichts gesichert.';
+
+  @override
+  String get signOutUncounted =>
+      'Stube Photos kann gerade nicht feststellen, ob alles gesichert ist. Beim Abmelden wird hier nichts gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.';
 
   @override
   String get signOutKeeps =>

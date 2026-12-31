@@ -58,6 +58,12 @@ abstract interface class StuckNoticePlatform {
 
   /// Opens the phone's notification settings of this app.
   Future<void> showSettings();
+
+  /// Whether the person tapped the notice since this was last asked.
+  Future<bool> takeTap();
+
+  /// Calls [tapped] when the notice is tapped while the app runs; null stops.
+  void listen(void Function()? tapped);
 }
 
 /// `dev.stube.photos/stuck_notice` (`StuckNotice.kt`, `StuckNotice.swift`). Where it is missing
@@ -101,6 +107,18 @@ final class MethodChannelStuckNotice implements StuckNoticePlatform {
 
   @override
   Future<void> showSettings() => _asked('showSettings');
+
+  @override
+  Future<bool> takeTap() => _asked('takeTap');
+
+  @override
+  void listen(void Function()? tapped) => _channel.setMethodCallHandler(
+    tapped == null
+        ? null
+        : (call) async {
+            if (call.method == 'tapped') tapped();
+          },
+  );
 }
 
 /// What the phone knows now about whether backup gets anywhere.
@@ -279,7 +297,9 @@ final class StuckNotice {
       since = null;
     }
     if (reading.waiting && !_told(since, now)) {
-      if (reading.phoneWait) {
+      // While notifications are off Android takes a plan and shows nothing, so none is made
+      // that would count as told.
+      if (reading.phoneWait || !await phone.allowed()) {
         await phone.cancel();
         since = null;
       } else {
@@ -305,8 +325,11 @@ final class StuckNotice {
     final state = await _read();
     if (state == null) return;
     await phone.cancel();
-    if (waiting) await phone.schedule(stuckNoticeAfter, words);
-    await _write(saved: state.saved, since: waiting ? now : null);
+    // Nothing is planned until the phone has taken the new plan.
+    await _write(saved: state.saved);
+    if (!waiting || !await phone.allowed()) return;
+    await phone.schedule(stuckNoticeAfter, words);
+    if (await isOn()) await _write(saved: state.saved, since: now);
   }
 
   /// Takes it back while another account is shown; the switch stays.

@@ -25,6 +25,15 @@ object StuckNotice {
     private const val WORK = "dev.stube.photos.stuck"
     private const val ID = 7506
 
+    // A tap on the notice that Dart has not asked about yet, and the channel of the app's screen.
+    private var tapped = false
+    private var window: MethodChannel? = null
+
+    fun tap() {
+        tapped = true
+        window?.invokeMethod("tapped", null)
+    }
+
     // [ask] asks the person for the permission; an engine without a screen has none.
     fun listen(
         context: Context,
@@ -32,39 +41,42 @@ object StuckNotice {
         ask: ((MethodChannel.Result) -> Unit)? = null,
     ) {
         val app = context.applicationContext
-        MethodChannel(messenger, "dev.stube.photos/stuck_notice")
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "allowed" -> result.success(allowed(app))
-                    "ask" -> if (ask == null) result.success(allowed(app)) else ask(result)
-                    "schedule" -> {
-                        schedule(
-                            app,
-                            seconds = call.argument<Number>("delaySeconds")?.toLong() ?: 0,
-                            Data.Builder()
-                                .putString("channel", call.argument<String>("channel"))
-                                .putString("title", call.argument<String>("title"))
-                                .putString("body", call.argument<String>("body"))
-                                .build(),
-                        )
-                        result.success(null)
-                    }
-                    "cancel" -> {
-                        WorkManager.getInstance(app).cancelUniqueWork(WORK)
-                        manager(app).cancel(ID)
-                        result.success(true)
-                    }
-                    "showSettings" -> {
-                        app.startActivity(
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                        result.success(true)
-                    }
-                    else -> result.notImplemented()
+        val channel = MethodChannel(messenger, "dev.stube.photos/stuck_notice")
+        channel.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "allowed" -> result.success(allowed(app))
+                "ask" -> if (ask == null) result.success(allowed(app)) else ask(result)
+                "schedule" -> {
+                    schedule(
+                        app,
+                        seconds = call.argument<Number>("delaySeconds")?.toLong() ?: 0,
+                        Data.Builder()
+                            .putString("channel", call.argument<String>("channel"))
+                            .putString("title", call.argument<String>("title"))
+                            .putString("body", call.argument<String>("body"))
+                            .build(),
+                    )
+                    result.success(null)
                 }
+                "cancel" -> {
+                    WorkManager.getInstance(app).cancelUniqueWork(WORK)
+                    manager(app).cancel(ID)
+                    result.success(true)
+                }
+                "takeTap" -> result.success(tapped.also { tapped = false })
+                "showSettings" -> {
+                    app.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                    result.success(true)
+                }
+                else -> result.notImplemented()
             }
+        }
+        // Only the screen's engine can ask the person, and only it is told of a tap.
+        if (ask != null) window = channel
     }
 
     // Whether the phone would show the notice: the app's notifications, and its channel.
@@ -97,7 +109,7 @@ object StuckNotice {
                 NotificationManager.IMPORTANCE_DEFAULT,
             ),
         )
-        val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
+        val open = Intent(context, StuckNoticeTapActivity::class.java)
         val body = words.getString("body")
         manager.notify(
             ID,

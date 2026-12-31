@@ -80,7 +80,7 @@ void main() {
     final answer = Completer<void>();
     await _pump(
       tester,
-      modules: [_module('calendar', enabled: false)],
+      modules: [_module('calendar', name: 'Calendar', enabled: false)],
       turnOn: (module) {
         asked.add(module.id);
         return answer.future;
@@ -174,11 +174,34 @@ void main() {
     expect(find.text('Music'), findsNothing);
   });
 
+  testWidgets('an_off_module_without_anything_to_use_is_not_offered', (
+    tester,
+  ) async {
+    ModuleItem nameless(String id, {List<String> protocols = const []}) =>
+        ModuleItem(
+          enabled: false,
+          id: id,
+          protocols: protocols,
+          version: '1.0',
+        );
+    await _pump(
+      tester,
+      modules: [
+        nameless('unfinished'),
+        nameless('sync', protocols: ['webdav']),
+      ],
+      turnOn: (module) async {},
+    );
+
+    expect(find.text('Unfinished'), findsNothing);
+    expect(_turnOn('Sync'), findsOneWidget);
+  });
+
   testWidgets('a_refused_turn_on_is_explained', (tester) async {
     var status = 403;
     await _pump(
       tester,
-      modules: [_module('calendar', enabled: false)],
+      modules: [_module('calendar', name: 'Calendar', enabled: false)],
       turnOn: (_) async => throw StubeProblem(
         type: status == 403
             ? 'urn:stube:problem:forbidden'

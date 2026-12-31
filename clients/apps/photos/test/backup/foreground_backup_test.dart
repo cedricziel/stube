@@ -97,6 +97,34 @@ final class _AlbumLibrary extends _Library implements LibraryAlbumSource {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+/// A library whose photos are all in the iCloud Shared Album "Trip". [mixedUp] names photos the
+/// phone gives another one's file for.
+final class _SharedLibrary extends _AlbumLibrary implements SharedAlbumSource {
+  final mixedUp = <String, int>{};
+
+  @override
+  Stream<LibraryListing> listing() => const Stream.empty();
+
+  @override
+  Future<List<LibraryAlbum>> sharedAlbums() async => [
+    LibraryAlbum(id: 'trip', name: 'Trip', count: assetList.length),
+  ];
+
+  @override
+  Stream<LibraryListing> sharedListing(Set<String> albumIds) =>
+      assets().map(LibraryListing.of);
+
+  @override
+  Future<LibraryAsset?> named(String localId) async =>
+      assetList.where((a) => a.localId == localId).firstOrNull;
+
+  @override
+  Stream<List<int>> open(String localId, String resource) {
+    final other = mixedUp[localId];
+    return super.open(other == null ? localId : 'p$other', resource);
+  }
+}
+
 /// Holds the next read of the device table while [hold] is set.
 final class _DevicesGate extends QueryInterceptor {
   Completer<void>? hold;
@@ -199,6 +227,7 @@ void main() {
     NativeUploads? nativeUploads,
     Future<void> Function(Directory)? makeDirectory,
     DateTime? Function()? since,
+    Set<String>? sharedAlbums,
   }) => ForegroundBackup(
     session: as ?? session,
     enrolled: BackupEnrolled(
@@ -212,6 +241,7 @@ void main() {
     policy: () => policy,
     savedPolicy: savedPolicy,
     since: since ?? () => null,
+    sharedAlbums: () => sharedAlbums,
     isCurrent: () => current,
     sessionEnded: sessionEnd.future,
     onAuthenticationFailure: (_) async {},
@@ -1119,6 +1149,32 @@ void main() {
 
       expect(asked.where((path) => path.endsWith('/lookup')), isEmpty);
       expect(inAlbum, hasLength(3));
+    });
+
+    test('shared_files_an_older_app_mixed_up_are_sent_right_once', () async {
+      final cloud = _SharedLibrary()
+        ..assetList = [photo(3), photo(2), photo(1)]
+        ..mixedUp['p1'] = 3;
+      library = cloud;
+      await assemble(sharedAlbums: everySharedAlbum).run();
+      expect(inAlbum, isNot(contains(assetOf(_hashOf(_bytes(1))))));
+      // An older app never looked.
+      final looked = File('${durable.path}/shared-files-checked')..deleteSync();
+      cloud.mixedUp.clear();
+
+      final ended =
+          await assemble(sharedAlbums: everySharedAlbum).run() as RunEnded;
+
+      expect(ended.stopReason, isNull);
+      final hashes = await ledger.uploadedHashes('dev-1');
+      expect(hashes['p1'], _hashOf(_bytes(1)));
+      expect(filed().where((name) => name.contains('edited')), isEmpty);
+      expect(inAlbum, contains(assetOf(_hashOf(_bytes(1)))));
+      expect(looked.existsSync(), isTrue);
+
+      final opened = cloud.opened;
+      await assemble(sharedAlbums: everySharedAlbum).run();
+      expect(cloud.opened, opened, reason: 'looked at once');
     });
   });
 

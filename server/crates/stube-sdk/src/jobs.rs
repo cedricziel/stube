@@ -14,10 +14,12 @@ use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 
 use crate::BoxFuture;
+use crate::actions::{ActionDispatcher, ActionError};
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 use crate::ctx::CapabilityError;
+use crate::events::{DeliveryTx, RecordMatch};
 use crate::ids::HouseholdId;
 use crate::module::Capability;
 use crate::problem::{CoreProblem, Problem};
@@ -130,6 +132,9 @@ pub enum JobError {
     /// The job's claim is no longer current; the handler's transaction must roll back.
     #[error("lease-lost")]
     LeaseLost,
+    /// The caller lacks the host-issued authority this request requires.
+    #[error("forbidden")]
+    Forbidden,
     /// A request field is invalid, e.g. a payload that is not JSON or a bad cron line.
     #[error("invalid {field}: {reason}")]
     Invalid {
@@ -154,6 +159,7 @@ impl JobError {
     pub fn into_problem(self) -> Problem {
         match self {
             Self::ModuleDisabled => Problem::core(CoreProblem::NotFound).not_replayable(),
+            Self::Forbidden => Problem::core(CoreProblem::Forbidden),
             other => Problem::internal(&other),
         }
     }
@@ -297,6 +303,18 @@ pub trait Jobs: Send + Sync {
         tx: &'a mut HouseholdTx,
         name: &'a str,
     ) -> BoxFuture<'a, Result<(), JobError>>;
+
+    /// Enqueues a job for `matched`, a host-issued match from the current `delivery`.
+    /// The default refuses so a legacy implementation never falls back to an ordinary
+    /// enqueue.
+    fn enqueue_matched<'a>(
+        &'a self,
+        _delivery: &'a mut DeliveryTx,
+        _matched: &'a RecordMatch,
+        _req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        Box::pin(async { Err(JobError::Forbidden) })
+    }
 }
 
 /// Runs claimed jobs of one kind. Handlers get no open transaction: they open short
@@ -326,6 +344,8 @@ pub struct JobCtx {
     control: Arc<dyn JobControl>,
     /// The host-stamped automation parent of this attempt, if any.
     automation_parent: Option<uuid::Uuid>,
+    /// The host dispatcher for this attempt's bound action run, if any.
+    action_dispatcher: Option<Arc<dyn ActionDispatcher>>,
 }
 
 impl JobCtx {
@@ -348,6 +368,7 @@ impl JobCtx {
             attempt,
             control,
             automation_parent: None,
+            action_dispatcher: None,
         }
     }
 
@@ -359,6 +380,31 @@ impl JobCtx {
     pub const fn with_automation_parent(mut self, parent: Option<uuid::Uuid>) -> Self {
         self.automation_parent = parent;
         self
+    }
+
+    /// Binds the host dispatcher for this attempt's bound action run; host code only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_action_dispatcher(mut self, dispatcher: Arc<dyn ActionDispatcher>) -> Self {
+        self.action_dispatcher = Some(dispatcher);
+        self
+    }
+
+    /// Asks the host to run the action bound to this job's run.
+    ///
+    /// # Errors
+    ///
+    /// [`ActionError::Forbidden`] unless the host bound a dispatcher, a household and a
+    /// host-stamped automation parent to this job.
+    pub fn dispatch_action(&self) -> BoxFuture<'_, Result<(), ActionError>> {
+        if self.household.is_none() || self.automation_parent.is_none() {
+            return Box::pin(async { Err(ActionError::Forbidden) });
+        }
+        let Some(dispatcher) = self.action_dispatcher.clone() else {
+            return Box::pin(async { Err(ActionError::Forbidden) });
+        };
+        Box::pin(async move { dispatcher.dispatch().await })
     }
 
     /// The job id.

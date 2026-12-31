@@ -3,11 +3,15 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/stuck_notice.dart';
 
 final class FakeStuckNotice implements StuckNoticePlatform {
+  /// Scheduling fails, as iOS does when it does not authorize the app.
+  var fails = false;
+
   /// The delay of the pending notice, or null.
   Duration? pending;
 
@@ -21,6 +25,26 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   /// How often the phone was asked for the permission, and sent to its settings.
   var asked = 0;
   var settingsOpened = 0;
+
+  /// A tap on the notice that nobody has asked about yet.
+  var tapped = false;
+  void Function()? _listener;
+
+  /// The person taps the notice.
+  void tap() {
+    tapped = true;
+    _listener?.call();
+  }
+
+  @override
+  Future<bool> takeTap() async {
+    final was = tapped;
+    tapped = false;
+    return was;
+  }
+
+  @override
+  void listen(void Function()? tapped) => _listener = tapped;
 
   /// The pending notice's time has come.
   void fire() {
@@ -39,6 +63,7 @@ final class FakeStuckNotice implements StuckNoticePlatform {
 
   @override
   Future<void> schedule(Duration delay, StuckNoticeWords words) async {
+    if (fails) throw PlatformException(code: 'schedule_failed');
     pending = delay;
   }
 

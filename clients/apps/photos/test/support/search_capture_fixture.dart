@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/stuck_notice.dart' show MethodChannelStuckNotice;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -118,6 +119,9 @@ class SearchCaptureScene {
   /// The platform channels the app used.
   final channels = <String>[];
 
+  /// What the channel of the stuck notice was asked: it can also prompt for notifications.
+  final stuckAsked = <String>[];
+
   SearchNet get net => app.net;
 
   Completer<void>? _hold;
@@ -146,6 +150,11 @@ class SearchCaptureScene {
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.allMessagesHandler = (channel, handler, message) async {
       channels.add(channel);
+      if (channel == MethodChannelStuckNotice.channelName) {
+        stuckAsked.add(
+          const StandardMethodCodec().decodeMethodCall(message).method,
+        );
+      }
       return handler?.call(message);
     };
     addTearDown(() => messenger.allMessagesHandler = null);

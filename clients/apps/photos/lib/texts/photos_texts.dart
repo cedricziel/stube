@@ -347,6 +347,9 @@ abstract class PhotosTexts {
   /// Sign-out: backup stops.
   String get signOutStopsBackup;
 
+  /// Sign-out: whether everything is backed up cannot be told.
+  String get signOutUncounted;
+
   /// Sign-out: what is in Stube stays.
   String get signOutKeeps;
 
@@ -355,6 +358,9 @@ abstract class PhotosTexts {
 
   /// Sign-out: how many items are not backed up.
   String signOutWaiting(int count);
+
+  /// Sign-out: how many items are not backed up at least, where the phone cannot be counted.
+  String signOutAtLeast(int count);
 
   // Backup settings.
 

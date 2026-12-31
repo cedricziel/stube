@@ -44,7 +44,7 @@ To follow a link, click it and select **Open** beside it, or hold Ctrl, or Cmd o
 
 What you type in a note stays in your browser, encrypted, until the server has it. If the page reloads or closes too early, open Notes again in the same browser on the same device, with the same account and household. Notes saves the text by itself once there is a connection, even if you don't open the note. Then the text is deleted from the device.
 
-This works for new notes too. So far it is checked in Chromium, which Chrome and Edge are built on, and in Firefox for notes that were saved before. In any other browser, in Hub, and for a new note in Firefox, leave Notes open until your text is saved.
+This works for new notes too. So far it is checked in Chromium, which Chrome and Edge are built on, and in Firefox. In any other browser and in Hub, leave Notes open until your text is saved.
 
 If a note says "This browser does not keep unsaved text", leave its page open until the note is saved. This happens when the browser refuses to store anything, for example because the address of your server does not start with `https://`.
 

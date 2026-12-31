@@ -253,6 +253,29 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** if saving a rule fails only at scheduling, settings name the refused operation (scheduling or cancellation) without suggesting an upload is still running
 - **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice, and a separate failure to stop uploads stays visible alongside the scheduling problem
 
+#### Scenario: A refused schedule is asked for again without a restart
+
+- **WHEN** the phone refused the schedule, as an iPhone does while "Background App Refresh" is off, and the person returns to the app
+- **THEN** the app asks the system again, and once it takes the request the warning is gone
+- **AND** a request the system took is not asked for again on every return
+- **AND** the Backup screen says of a refusal also after the app was started again
+
+#### Scenario: The person turned Background App Refresh off
+
+- **WHEN** an iPhone refuses the schedule, reports Background App Refresh as denied and is not in Low Power Mode
+- **THEN** the warning says "Background App Refresh is off for Stube Photos, so your iPhone backs up only while the app is open." and offers "Open Settings"
+- **AND** German names the setting "Hintergrundaktualisierung", as the iPhone does
+
+#### Scenario: Background App Refresh cannot be turned on
+
+- **WHEN** the iPhone reports it as restricted, by Screen Time or a profile, and is not in Low Power Mode
+- **THEN** the warning says the same sentence and offers no button
+
+#### Scenario: The cause is not known
+
+- **WHEN** the iPhone is in Low Power Mode or reports anything else, or the phone is not an iPhone
+- **THEN** the warning names no setting
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`
@@ -320,6 +343,18 @@ With automatic backup on, the app on an iPhone SHALL start the run an automatic 
 ### Requirement: Progress and errors are visible
 
 The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a retry action that names how many it retries. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.
+
+#### Scenario: A new photo while the server is away
+
+- **WHEN** a photo is added after a completed backup and the server cannot be reached, so that no run records it
+- **THEN** the pill says "1 to back up" ("1 noch zu sichern"), never "Backed up"
+- **AND** with photo access taken away it says only "Backup"
+
+#### Scenario: Backed up only after the phone was looked through
+
+- **WHEN** the Library's backup pill or the Settings row would say "Backed up"
+- **THEN** it says so only if the phone itself was looked through and holds nothing left to send, offline as online, and an item no run has seen counts as waiting
+- **AND** while the phone cannot be looked through (no access to the library, or a shared album that cannot be listed with nothing else waiting) it claims nothing
 
 #### Scenario: Status while uploading
 
@@ -685,6 +720,34 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 
 - **WHEN** the phone offers no file for the items of a ticked shared album
 - **THEN** that album says so on the Backup screen
+
+### Requirement: A shared item is backed up with its own content
+
+A shared item whose bytes are also recorded for a shared item taken at another time SHALL be backed up with them only if the time in the content is nearer to its own. Otherwise the app SHALL read a photo once more by the phone's other route, and then SHALL treat the item as one that cannot be read. When the item recorded earlier is the wrong one, that item SHALL be read again.
+
+#### Scenario: Another item's file
+
+- **WHEN** the phone gives a shared photo the file of another one, by both routes
+- **THEN** nothing is sent for it, it counts as "couldn't be read from iCloud", and a later run that gets its own file sends that
+
+#### Scenario: The wrong one was first
+
+- **WHEN** an item was backed up with another item's file and that other item is read afterwards
+- **THEN** the other item is backed up, and the first one is read again by the next run
+
+#### Scenario: The same picture twice
+
+- **WHEN** two shared items have the same bytes and the same date, or bytes that name no time
+- **THEN** both are backed up
+
+### Requirement: Shared items an earlier version mixed up are put right
+
+The first run after the update SHALL read the backed-up shared items again that have the same bytes and different dates, once per account. What belongs to them SHALL be sent under their own name. Nothing SHALL be deleted in Stube.
+
+#### Scenario: Backed up wrongly by an earlier version
+
+- **WHEN** the first run after the update finds backed-up shared items with the same bytes and different dates
+- **THEN** it reads them again, sends the right file of each wrong one under its own name and into its album, and does not send the right ones again
 
 ### Requirement: A shared item that is gone stops waiting
 

@@ -28,6 +28,7 @@ use crate::notify::ModuleNotify;
 use crate::notify::Notify;
 use crate::page::Cursors;
 use crate::problem::{CoreProblem, Problem};
+use crate::records::ComparisonApprovals;
 use crate::scope::{HouseholdTx, TxScope, TxSource};
 use crate::scratch::Scratch;
 use crate::sealer::Sealer;
@@ -472,6 +473,16 @@ impl ModuleCtx {
     /// Returns [`CapabilityError::NotDeclared`] unless the manifest declares `records`.
     pub fn records(&self) -> Result<&dyn crate::records::Records, CapabilityError> {
         self.service(Capability::Records)
+    }
+
+    /// Host-owned comparison approvals.
+    ///
+    /// # Errors
+    /// Returns [`CapabilityError::NotDeclared`] unless the manifest declares
+    /// `record-comparisons`, and [`CapabilityError::WrongType`] when the host provided
+    /// no approval service.
+    pub fn comparison_approvals(&self) -> Result<&dyn ComparisonApprovals, CapabilityError> {
+        self.service::<dyn ComparisonApprovals>(Capability::RecordComparisons)
     }
 
     /// The module's scratch directory (music design D16).

@@ -115,8 +115,23 @@ impl Store {
         hold: Hold,
     ) -> Result<Self, Problem> {
         let scope = TxScope::from_principal(principal)?;
+        let tx = ctx.begin(&scope).await?;
+        Self::holding_in(ctx, principal, hold, tx).await
+    }
+
+    /// Checks live access in a transaction the host already opened for this principal's
+    /// household.
+    pub(crate) async fn holding_in(
+        ctx: &ModuleCtx,
+        principal: &Principal,
+        hold: Hold,
+        mut tx: HouseholdTx,
+    ) -> Result<Self, Problem> {
+        let scope = TxScope::from_principal(principal)?;
+        if tx.household() != scope.household() {
+            return Err(Problem::core(CoreProblem::Forbidden));
+        }
         let household = ObjectRef::new("core/household", scope.household().uuid());
-        let mut tx = ctx.begin(&scope).await?;
         let caller = principal
             .account_id()
             .ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;

@@ -27,8 +27,18 @@ Before Photos signs out it SHALL say, in at most three short paragraphs and in t
 
 #### Scenario: The count cannot be read
 
-- **WHEN** the backup's record cannot be read
-- **THEN** the question says nothing is backed up while signed out and names no number
+- **WHEN** the backup's record cannot be read, or the phone cannot be looked through and the record holds nothing waiting or failed
+- **THEN** the question says it cannot tell whether everything is backed up, that nothing is backed up while signed out, and names no number
+
+#### Scenario: The phone cannot be counted and items wait
+
+- **WHEN** 300 items in the record wait or have failed and the phone cannot be looked through, as during a run or with backup off
+- **THEN** the question says at least 300 items are not backed up
+
+#### Scenario: An item no run has seen
+
+- **WHEN** backup is set up and a photo was added that no run has recorded
+- **THEN** the question counts it among the items that are not backed up
 
 ### Requirement: Photos has a Settings page
 
@@ -261,9 +271,17 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** photos or videos wait and nothing has been saved for 24 hours, counted from when Stube Photos last saw something saved or, when that is later, first saw something waiting
 - **THEN** the phone shows one notice, also while Stube Photos is not running, with no file name, album, account, server or count
 - **AND** no further notice comes until something is saved or nothing waits any more
+- **AND** a notice that the phone did not take, or would not show because notifications are off, is not counted: the next time Stube Photos looks, it plans it again
 - **AND** a run that saves the last waiting item takes the notice back at once, also when the run is ended right after
 - **AND** nothing is shown when the last try stopped only for the phone itself (Wi-Fi, charger, battery saver, no network or roaming); items that failed, are too large or were left out do not count as waiting
 - **AND** signing out turns the switch off and takes back a pending or shown notice; switching to another account takes it back
+
+#### Scenario: A tap on the notice opens Backup
+
+- **GIVEN** the notice is shown
+- **WHEN** the person taps it, with Stube Photos closed, in the background or open
+- **THEN** the Backup screen opens, once
+- **AND** when a sign-in or the backup setup step comes first, that page shows instead and the tap is forgotten
 
 #### Scenario: What the phone cannot know
 

@@ -63,7 +63,18 @@ SHALL name who sees the chosen one before saving.
 
 Calendar SHALL offer Day, Work week, Week and Month with Today, previous and next, and SHALL
 open with the last view that was used in that browser. Without one it SHALL open with Day
-below 560 pixels and Week from there on.
+below 560 pixels and Week from there on. Below 560 pixels it SHALL NOT offer Work week: a kept
+Work week shows as Week there, and stays kept for a wide window.
+
+#### Scenario: A kept work week on a phone
+
+- **WHEN** a member who uses Work week opens Calendar at 390 pixels, and later in a wide window
+- **THEN** the phone shows Week without a choice for Work week, and the wide window shows Work week
+
+#### Scenario: The choice keeps its place
+
+- **WHEN** a member switches between the views in a window of a given width of 560 pixels or more
+- **THEN** the choice of view stays where it is, however long the title is
 
 #### Scenario: Move through time
 
@@ -108,19 +119,47 @@ events beside each other and SHALL show all-day events in a row above the hours.
 ### Requirement: Begin at the present time
 
 Day, Work week and Week SHALL open an hour before the present time when today is one of their
-days, and in the morning otherwise. A person who has the page open SHALL be left where they
+days. Otherwise they SHALL open an hour before the first event that starts on one of them, and
+shortly before 07:00 when none does. A person who has the page open SHALL be left where they
 are, until they choose **Today**.
 
 #### Scenario: Afternoon
 
 - **WHEN** a member opens Day at 14:20
-- **THEN** the hours start at 13:20, and the next day starts in the morning
+- **THEN** the hours start at 13:20
 - **AND** a line marks the present time without crossing the words of an event
+
+#### Scenario: Another day
+
+- **WHEN** a member moves to a day whose first event starts at 15:00, and on to a day without events
+- **THEN** the first opens at 14:00 and the second shortly before 07:00
 
 #### Scenario: Back after hours
 
 - **WHEN** a member comes back at 20:00 to a page that is open since the morning
 - **THEN** the hours do not move by themselves, and **Today** brings the present time into view, also when today is chosen already
+
+### Requirement: Say what lies above and below
+
+While timed events are wholly above or below the hours in view, Day, Work week and Week SHALL
+say at that edge how many there are, with a button that brings the nearest one into view and
+moves the focus to it.
+
+#### Scenario: An evening event in the morning
+
+- **WHEN** a member opens today's Day at 10:00, and an event is at 20:00
+- **THEN** a button at the lower edge says that one more event is later
+- **AND** choosing it shows the event with the focus on it, and the button is gone
+
+#### Scenario: Scrolled past the morning
+
+- **WHEN** two events lie above the hours in view
+- **THEN** a button at the upper edge says so, and it goes when they are scrolled into view
+
+#### Scenario: Events that the member cannot see
+
+- **WHEN** an event of a calendar that was not shared with the member lies outside the hours in view
+- **THEN** it is not counted, as it is not among the member's events
 
 ### Requirement: Add an event at an empty hour
 
@@ -187,9 +226,29 @@ without sideways scrolling of the page.
 
 #### Scenario: Week on a phone
 
-- **WHEN** a member taps an event in Week or Work week at 360 pixels
-- **THEN** its day is chosen, the list of that day is below the hours with the event marked and in view, and choosing it there opens it
-- **AND** an event over several days shows its title in the grid
+- **WHEN** a member opens Week at 360 pixels
+- **THEN** there is no hour grid: the seven days are in one row, each with the number of its events and a dot in the colour of up to three calendars, and the list of the chosen day is below
+- **AND** choosing a day lists it, and choosing an event in the list opens it
+
+#### Scenario: Keyboard in the week of a phone
+
+- **WHEN** a member uses the keyboard in that row
+- **THEN** one Tab reaches it, Left and Right move by a day and into the next week, Page Up and Page Down move by a week, and Up and Down are left to the page
+
+#### Scenario: Day on a phone
+
+- **WHEN** a member opens Day at 390 pixels
+- **THEN** the list of that day is below the hours, as below the week and the month, and choosing an event in the hours marks it in the list
+
+#### Scenario: Import and Refresh
+
+- **WHEN** a member opens Calendar at any width
+- **THEN** Import and Refresh are the first actions of **More actions**, and Import is unavailable when the member can change no calendar
+
+#### Scenario: A month in the window
+
+- **WHEN** a month of six weeks is shown in a window of 960 by 720 pixels
+- **THEN** no row is cut off, and beside the list of the day the month takes the height of the window; where the window is too low for the rows, the page scrolls
 
 #### Scenario: Whose events in Month
 

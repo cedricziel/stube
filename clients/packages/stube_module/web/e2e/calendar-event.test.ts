@@ -68,7 +68,8 @@ test.skipIf(!existsSync(manifest) || !existsSync(join(SHELL_DIST, "importmap.jso
     const browser = await chromium.launch();
     try {
       const { page, errors } = await openFilesHost(browser, backend, { width: 390, height: 820, timezoneId: "Etc/UTC" });
-      const chosen = page.locator('[data-event][aria-current="true"]');
+      // Day has it in the hours and, on a phone, again in the list below them.
+      const chosen = page.locator('[data-event][aria-current="true"]').first();
       // A phone that was not used for Calendar before starts with one day.
       await page.getByRole("heading", { name: /23 Mar|Mar 23/ }).first().waitFor();
       await chosen.waitFor();

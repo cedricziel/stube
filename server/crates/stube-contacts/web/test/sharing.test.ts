@@ -246,13 +246,61 @@ test("says that a deleted one leaves the others too", async () => {
 });
 
 test("says when a contact can no longer be changed", async () => {
-  const { fake, view, press, choose } = await start({ ...others, can_change: true });
+  const { fake, view, press, choose, remove } = await start({ ...others, can_change: true });
   await choose(/Ada/);
-  await press("Delete");
+  await remove();
   fake.next.push(() => problem(403, "Forbidden"));
   await press("Delete contact");
   await view.findByText("You cannot do this any more, so nothing was changed.");
   // The rest of Contacts goes on.
   await view.findByRole("option", { name: /Zoe/ });
   expect(view.queryByText("Forbidden")).toBeNull();
+});
+
+const GONE = "This contact is not in the address book any more.";
+
+test.each([360, 900])("a contact that is shared again is not said to be gone (%i px)", async (width) => {
+  const { fake, view, choose, menu } = await start({ ...others }, width);
+  const club = fake.books.at(-1);
+  await choose(/Ada/);
+  await view.findByText("Ski hut");
+  // Its owner takes the sharing back.
+  fake.books.pop();
+  fake.cards.delete("ada.vcf");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await view.findByText(GONE);
+  const before = fake.requests.length;
+  await menu("Refresh");
+  // Still gone, so it still says so.
+  await waitFor(() => {
+    expect(fake.requests.length).toBeGreaterThan(before);
+  });
+  await view.findByText(GONE);
+  if (club) fake.books.push(club);
+  fake.put("ada.vcf", ada, added);
+  await menu("Refresh");
+  await view.findByRole("option", { name: /Ada/ });
+  await waitFor(() => {
+    expect(view.queryByText(GONE)).toBeNull();
+  });
+  // The list stays, so nothing that the person does now is interrupted.
+  expect(fake.ctx.route.path).toBe("/");
+  await choose(/Ada/);
+  await view.findByText("Ski hut");
+});
+
+test("a contact that is back leaves alone what somebody types", async () => {
+  const { fake, view, choose, press, menu, type, value } = await start({}, 900);
+  await choose(/Ada/);
+  await view.findByText("Ski hut");
+  fake.cards.delete("ada.vcf");
+  document.dispatchEvent(new Event("visibilitychange"));
+  await view.findByText(GONE);
+  await press("New contact");
+  await type("First name", "Berta");
+  fake.put("ada.vcf", ada, added);
+  await menu("Refresh");
+  await view.findByRole("option", { name: /Ada/ });
+  expect(value("First name")).toBe("Berta");
+  expect(view.queryByText(GONE)).toBeNull();
 });

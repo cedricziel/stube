@@ -172,7 +172,9 @@ Requires: photos group 16 ("Search source, facade and status")
 - [x] 18.2b The rule of the notice: when it is scheduled, taken back and not repeated, and what counts as waiting. Failing tests in `clients/apps/photos/test/backup/stuck_notice_test.dart`: `a_day_of_waiting_schedules_one_notice`, `a_saved_item_starts_the_day_again`, `nothing_waiting_takes_the_notice_back`, `no_notification_for_wifi_wait`, `a_told_period_is_not_told_twice`, `a_run_that_saves_the_last_item_leaves_no_notice`.
 - [ ] 18.2c The reading and the phone's side. What waits and why is read from the ledger and the library (`a_ledger_that_holds_unsent_items_is_waiting`, `items_the_ledger_never_saw_count_as_waiting`, `a_wait_for_the_phone_is_said_apart` in the same file); `StuckNotice.kt` (delayed WorkManager work) and `StuckNotice.swift` (a time-triggered local notification). Failing test `the_channel_carries_the_delay_and_the_words` in `backup/stuck_notice_test.dart`; the native code is proved only by an Android build and a build on a Mac (CI builds neither, both still open), and delivery by the check on real phones in `clients/TESTING.md`.
 - [x] 18.2d The switch on the Backup screen, off by default, and what keeps the notice in step: a run, the app coming and going, sign-out and account switch, and the headless run. Failing tests `off_by_default_and_asks_only_when_turned_on`, `a_refused_permission_leaves_the_switch_off` in `stuck_notice_tile_test.dart`, `is offered only while automatic backup is on` in `photos_backup_page_run_test.dart`, `sign_out_takes_the_notice_back`, `switching_account_takes_the_notice_back` in `app_root_backup_test.dart`, `a_headless_run_schedules_the_notice`, `a_headless_run_that_saves_everything_leaves_no_notice`, `the_app_is_told_when_nothing_is_left_waiting` in `background_backup_test.dart`.
+- [ ] 18.2e A tap on the notice opens the Backup screen; a sign-in or setup page wins. Failing tests in the group `a tap on the stuck notice` of `app_root_backup_test.dart`: `opens_backup_when_the_app_was_closed`, `opens_backup_over_what_the_app_shows`, `opens_backup_on_return_from_the_background`, `gives_way_to_the_setup_step`, `gives_way_to_the_first_sign_in`, and `the_channel_carries_the_delay_and_the_words` in `backup/stuck_notice_test.dart`. Open until the Android and iOS code is built and the tap is seen on both (`clients/TESTING.md`).
 - [x] 18.2a Keep the in-app overdue warning accurate across partial handoffs and switch changes (#1599). Failing tests in `backup/overdue_backup_test.dart` are `partial_handoffs_do_not_reset_the_day_since_completion` and `an_old_wifi_wait_cannot_hide_a_new_overdue_backup`. Check the 24-hour boundary and recovery on physical phones separately.
+- [x] 18.2f A notice the phone did not take, or would not show, is neither planned nor told. Failing tests in `clients/apps/photos/test/backup/stuck_notice_test.dart`: `a_run_that_cannot_plan_anew_leaves_nothing_planned`, `nothing_is_planned_or_told_while_notifications_are_off`; `a_schedule_that_fails_is_tried_again_by_the_next_look` keeps what already held.
 
 ## 19. stube_photos: timeline and search (scope `app-photos`)
 
@@ -722,3 +724,25 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 70. Photos app: albums under an arch (scope `app-photos`)
 
 - [x] 70.1 On a phone, an open album shows its cover as a centred arch below the bar, with the name and dates under it, and says that only the owner sees an album shared with nobody. Failing tests in `clients/apps/photos/test/album_cover_header_test.dart` and `album_page_german_test.dart`.
+
+## 71. Photos app: never "Backed up" with something left (scope `app-photos`)
+
+- [x] 71.1 The pill and the Settings row look through the phone before they say "Backed up", and count what no run has seen as waiting; the library is read again only once it or the record changed. Failing test `keeps the pill from saying backed up, also offline` in `clients/apps/photos/test/backup_pill_test.dart`.
+
+## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
+
+- [x] 72.1 A schedule the phone refused is asked for again on the return to the app and when the Backup screen opens, which also says so after a restart. Failing tests `a_refused_schedule_is_asked_again_on_the_return` in `clients/apps/photos/test/app_root_backup_test.dart` and `a phone that refuses the schedule says so at a later opening` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.
+
+## 73. Photos app: the sign-out question counts the phone (scope `app-photos`)
+
+- [x] 73.1 The sign-out question counts what no run has seen, as the Library's pill does, and says it cannot tell when the phone cannot be looked through. Failing tests `a_photo_no_run_has_seen_is_counted`, `it_claims_no_count_it_does_not_have`, `it_says_in_both_germans_that_it_does_not_know`, `a_number_the_record_knows_is_said_as_the_least_there_is`, `during_a_run_what_the_record_knows_is_still_said` and `a_second_read_that_fails_is_not_taken_for_nothing_waiting` in `clients/apps/photos/test/photos_sign_out_test.dart`.
+
+## 74. Photos app: the scheduling warning says what to do (scope `app-photos`)
+
+- [x] 74.1 Where Background App Refresh is why an iPhone refused the schedule, the warning says so and, where the person can change it, opens the settings; Low Power Mode and unknown causes keep the general words. Failing tests `background_refresh_turned_off_is_named_with_the_way_to_it`, `background_refresh_that_cannot_be_turned_on_offers_no_settings` and `background_refresh_is_named_as_the_iphone_names_it` in `clients/apps/photos/test/photos_backup_automatic_tile_test.dart`, and `with Background App Refresh off, Backup leads to the settings` in `clients/apps/photos/test/photos_backup_page_run_test.dart`. A Mac build and unit test of 8bf9a5cb are running and not yet reported; they include `backgroundRefreshIsNamedOnlyWhereItIsTheKnownCause` in `clients/apps/photos/ios/RunnerTests/BackgroundTasksTests.swift`.
+
+## 75. Photos app: a shared item gets its own file (scope `app-photos`)
+
+- [x] 75.1 A shared item given another item's file is read by the other route, else waits, and the time in the content says whose a file is. Failing tests `is_read_by_the_other_route_and_the_right_one_is_sent`, `is_never_backed_up_and_the_item_waits`, `of_a_video_waits_too` and `taken_first_is_found_out_by_the_item_it_belongs_to` in `clients/apps/photos/test/backup/shared_mixup_test.dart`, and `the_other_route_asks_the_image_manager` in `clients/apps/photos/test/backup/device_library_source_test.dart`.
+- [x] 75.2 What an earlier version mixed up is read again once and sent under its own name and into its album. Failing tests `is_sent_right_and_the_right_one_is_not_sent_again` in `clients/apps/photos/test/backup/shared_mixup_test.dart` and `shared_files_an_older_app_mixed_up_are_sent_right_once` in `clients/apps/photos/test/backup/foreground_backup_test.dart`.
+- [ ] 75.3 On a real iPhone, update over a backup with mixed-up items, press "Back up now" and compare the album in Stube with the phone's.

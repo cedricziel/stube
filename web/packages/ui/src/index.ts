@@ -11,6 +11,7 @@ export { default as GridView } from "./GridView.svelte";
 export { default as Icon } from "./Icon.svelte";
 export { default as IconButton } from "./IconButton.svelte";
 export { default as Initial } from "./Initial.svelte";
+export { default as LineHeights } from "./LineHeights.svelte";
 export { default as ListView } from "./ListView.svelte";
 export { default as Menu } from "./Menu.svelte";
 export { default as MenuButton } from "./MenuButton.svelte";

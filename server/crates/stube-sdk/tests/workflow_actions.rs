@@ -283,7 +283,11 @@ fn action_contract_round_trips_wit() {
         .values()
         .filter(|f| f.kind.resource() == Some(call))
     {
-        names.insert(method.name.rsplit('.').next().unwrap());
+        let name = method.name.rsplit('.').next().unwrap();
+        if name == "take-transaction" {
+            continue;
+        }
+        names.insert(name);
         assert!(matches!(&method.kind, FunctionKind::Method(id) if *id == call));
         assert_eq!(
             (method.params.len(), method.result),

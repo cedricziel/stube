@@ -123,13 +123,18 @@ Search SHALL find a file by its supplier, date and amount, beside its name and t
 
 ### Requirement: All paperwork in one place
 
-Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and in a browser SHALL let them download the list as a table. In Hub it SHALL say where the table can be downloaded.
+Files SHALL list the files with these values that the person can view, on the web and in Hub, with a filter by year, and in a browser SHALL let them download the list as a table, whose amounts are numbers in a spreadsheet of the page's language. In Hub it SHALL say where the table can be downloaded.
 
 #### Scenario: Bills of a year
 
 - **WHEN** a member opens **Paperwork** and picks 2026
 - **THEN** they see supplier, date and amount of the paperwork of 2026 that they can view, from every folder
 - **AND** `core_search` with the same facets returns the same files
+
+#### Scenario: Add up the amounts in a German spreadsheet
+
+- **WHEN** a member with a German page downloads the list and opens it in a spreadsheet with German settings
+- **THEN** every amount is a number and every date a date, without a change in the import window
 
 #### Scenario: Another member's letters
 

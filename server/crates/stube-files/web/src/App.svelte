@@ -242,6 +242,12 @@
     | FolderView
     | PlaceView;
   let view = $state.raw<View>({ kind: "loading" });
+  /** The last place shown. Its list still updates while the view already loads something else. */
+  let lastPlace: PlaceView | undefined;
+  const place = $derived.by(() => {
+    if (view.kind === "place") lastPlace = view;
+    return lastPlace;
+  });
   let PlaceList = $state.raw<(typeof import("./PlaceList.svelte"))["default"]>();
   let selected = $state.raw<readonly string[]>([]);
   let details = $state(false);
@@ -1737,16 +1743,21 @@
         NextcloudPreview = await lazily(w.pages.preview, import("./NextcloudPreview.svelte"));
       },
     },
-    {
-      id: "note",
-      label: note ? w.tools.resumeNote : w.tools.offlineNote,
-      icon: "file-text",
-      disabled: !note && !canCreate,
-      onselect: () => {
-        if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
-        editing = true;
-      },
-    },
+    // Where nothing can be added, only a note that is already open can go on.
+    ...(closed && !note
+      ? []
+      : [
+          {
+            id: "note",
+            label: note ? w.tools.resumeNote : w.tools.offlineNote,
+            icon: "file-text" as const,
+            disabled: !note && !canCreate,
+            onselect: () => {
+              if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+              editing = true;
+            },
+          },
+        ]),
     {
       id: "bills",
       label: w.tools.bills,
@@ -2097,8 +2108,8 @@
           {/await}
         {:else}
           {#key route.path}
-            {#if PlaceList}
-              <PlaceList {ctx} place={view} onopen={openEntry} />
+            {#if PlaceList && place}
+              <PlaceList {ctx} {place} onopen={openEntry} />
             {/if}
           {/key}
         {/if}

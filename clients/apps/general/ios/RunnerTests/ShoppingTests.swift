@@ -118,6 +118,51 @@ struct ShoppingTests {
 }
 
 extension ShoppingTests {
+  @Test func installedWatchBuild() {
+    let info = ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "45"]
+    #expect(Shopping.buildLabel(info) == "1.2.3 (45)")
+    #expect(Shopping.buildLabel([:]) == nil)
+  }
+
+  @Test func switchToChores() {
+    var reader = Shopping()
+    var value = response
+    value["lists"] = [["id": "l", "name": "Market"], ["id": "c", "name": "Chores"]]
+    let first = reader.begin()
+    reader.receive(value, for: first, at: now)
+    #expect(reader.pageForList("c") == nil)
+    let next = reader.begin(list: "c")
+    #expect(next.arguments == ["context": "session", "list": "c"])
+    value["selected"] = "c"
+    value["items"] = []
+    value["chores"] = [["id": "bins", "title": "Bins", "due_on": "2026-12-31"]]
+    reader.receive(value, for: next, at: now)
+    #expect(reader.page?.name == "Chores")
+    #expect(reader.page?.chores?.first?.title == "Bins")
+    #expect(reader.pageForList("l") == nil)
+    #expect(reader.pageForList("c")?.name == "Chores")
+    #expect(reader.begin().list == "c")
+  }
+
+  @Test func mixedList() throws {
+    var value = response
+    value["items"] = [
+      ["id": "a", "label": "Milk", "checked": true, "revision": 1],
+      ["id": "b", "label": "Tea", "checked": false, "revision": 1],
+    ]
+    value["chores"] = [
+      ["id": "a", "title": "Wash", "due_on": "2027-01-03"],
+      ["id": "b", "title": "Bins", "due_on": "2026-12-31"],
+    ]
+    var reader = Shopping()
+    let request = reader.begin()
+    reader.receive(value, for: request, at: now)
+    let page = try #require(reader.pageForList("l"))
+    #expect(page.remaining.map(\.label) == ["Tea"])
+    #expect(page.weekly.map(\.title) == ["Bins", "Wash"])
+    #expect(page.completed.map(\.label) == ["Milk"])
+  }
+
   @Test func weeklyRows() throws {
     var value = response
     value["items"] = []
@@ -139,7 +184,13 @@ extension ShoppingTests {
     value["chores"] = nil
     let refresh = reader.begin()
     reader.receive(value, for: refresh, at: now)
-    #expect(reader.showsEmpty == true)
+    #expect(!reader.showsEmpty)
+    #expect(reader.weeklyUnavailable)
+    value["chores"] = []
+    let complete = reader.begin()
+    reader.receive(value, for: complete, at: now)
+    #expect(!reader.weeklyUnavailable)
+    #expect(reader.showsEmpty)
   }
 
   @Test func wristResume() {
@@ -184,5 +235,142 @@ extension ShoppingTests {
     fresh["selected"] = "b"
     reader.receive(fresh, for: discovery, at: now)
     #expect(reader.page?.name == "Bakery")
+  }
+}
+
+extension ShoppingTests {
+  @Test func checkAndUndoRespectRevision() throws {
+    var reader = Shopping()
+    let first = reader.begin()
+    reader.receive(response, for: first, at: now)
+    let item = try #require(reader.page?.items.first)
+    let checkRequest = reader.toggle(item, list: "l")
+    let check = try #require(checkRequest)
+    #expect(check.arguments["revision"] == "2")
+    #expect(check.arguments["checked"] == "true")
+    #expect(reader.page?.remaining.count == 1)
+    let duplicate = reader.toggle(item, list: "l")
+    #expect(duplicate == nil)
+    let bridge = ShoppingBridge()
+    #expect(bridge.forward(check.arguments, paired: true) { _, _ in })
+    reader.disconnect(at: now)
+    let offline = reader.toggle(item, list: "l")
+    #expect(offline == nil)
+    let refresh = reader.begin()
+    reader.receive(response, for: refresh, at: now)
+    let retryRequest = reader.toggle(item, list: "l")
+    let retry = try #require(retryRequest)
+    #expect(retry.arguments == check.arguments)
+    var saved = response
+    saved["items"] = [["id": "i", "label": "Milk", "checked": true, "revision": 3]]
+    reader.receive(saved, for: retry, at: now)
+    let done = try #require(reader.page?.completed.first)
+    let undoRequest = reader.toggle(done, list: "l")
+    let undo = try #require(undoRequest)
+    #expect(undo.arguments["key"] != check.arguments["key"])
+    #expect(undo.arguments["revision"] == "3")
+    #expect(undo.arguments["checked"] == "false")
+    let reload = reader.receive(["status": "conflict"], for: undo, at: now)
+    #expect(reload)
+    #expect(reader.unconfirmed == nil)
+    let fetch = reader.begin()
+    #expect(fetch.arguments["item"] == nil)
+    reader.receive(["status": "denied"], for: fetch, at: now)
+    #expect(reader.page == nil)
+  }
+
+  @Test func lostCompletionAdvancesOnce() throws {
+    var reader = Shopping()
+    var assigned = response
+    assigned["selected"] = "assigned"
+    assigned["today"] = "2027-01-03"
+    assigned["items"] = []
+    assigned["chores"] = [["id": "c", "title": "Bins", "due_on": "2026-12-25", "list": "l"]]
+    let bridge = ShoppingBridge()
+    let reply = bridge.reply(assigned, generation: bridge.generation, paired: true)
+    let first = reader.begin()
+    reader.receive(response, for: first, at: now)
+    let fetch = reader.begin(list: "assigned")
+    reader.receive(reply, for: fetch, at: now)
+    let row = try #require(reader.page?.weekly.first)
+    let intent = reader.complete(row, list: "assigned")
+    let edit = try #require(intent)
+    #expect(edit.arguments["due"] == "2026-12-25")
+    #expect(edit.arguments["source"] == "l")
+    #expect(bridge.forward(edit.arguments, paired: true) { _, _ in })
+    let duplicate = reader.complete(row, list: "assigned")
+    #expect(duplicate == nil)
+    reader.disconnect(at: now)
+    #expect(reader.page?.chores == nil)
+    let refresh = reader.begin()
+    reader.receive(reply, for: refresh, at: now)
+    let retry = reader.complete(row, list: "assigned")
+    #expect(retry?.arguments == edit.arguments)
+    let conflict = reader.receive(["status": "conflict"], for: try #require(retry), at: now)
+    #expect(conflict)
+    let reconcile = reader.begin()
+    #expect(reconcile.arguments["chore"] == nil)
+    assigned["chores"] = [["id": "c", "title": "Bins", "due_on": "2027-01-01", "list": "l"]]
+    reader.receive(assigned, for: reconcile, at: now)
+    let stale = reader.complete(row, list: "assigned")
+    #expect(stale == nil)
+    #expect(reader.completion == nil)
+    let current = try #require(reader.page?.weekly.first)
+    let newIntent = reader.complete(current, list: "assigned")
+    let next = try #require(newIntent)
+    #expect(next.arguments["key"] != edit.arguments["key"])
+    assigned["next"] = "2027-01-08"
+    assigned["chores"] = []
+    let saved = bridge.reply(assigned, generation: bridge.generation, paired: true)
+    reader.receive(saved, for: next, at: now)
+    #expect(reader.page?.next == "2027-01-08")
+    #expect(reader.showsEmpty)
+    reader.disconnect(at: now)
+    #expect(reader.page?.next == nil)
+  }
+}
+
+extension ShoppingTests {
+  @Test func nextVisibleOccurrenceToday() throws {
+    let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+    let instant = try Date("2027-03-27T23:30:00Z", strategy: .iso8601)
+    let request = ShoppingBridge.todayWindow(at: instant, zone: berlin)
+    #expect(request["from"] == "2027-03-28")
+    #expect(request["to"] == "2027-03-29")
+    #expect(request["zone"] == berlin.identifier)
+    let bridge = ShoppingBridge()
+    #expect(!bridge.forward(["list": "today", "zone": "UTC"], paired: true) { _, _ in })
+    let sent = bridge.forward(["list": "today"], paired: true) { args, _ in
+      #expect(args["zone"] == TimeZone.current.identifier)
+    }
+    #expect(sent)
+  }
+
+  @Test func deniedSectionClearsIndependently() throws {
+    let bridge = ShoppingBridge()
+    var reader = Shopping()
+    let first = reader.begin(list: "today")
+    var day: [String: Any] = [
+      "context": "session", "household": "Home", "status": "ok",
+      "selected": "today", "items": [], "lists": [], "zone": "Europe/Berlin",
+      "calendarAvailable": true, "event": ["title": "Lunch", "start": "2027-03-28T13:00:00+02:00"],
+      "chores": [["id": "w", "list": "l", "title": "Bins", "due_on": "2027-03-27"]],
+    ]
+    let nearMidnight = try Date("2027-03-28T21:59:30Z", strategy: .iso8601)
+    let reply = bridge.reply(day, generation: bridge.generation, paired: true)
+    reader.receive(reply, for: first, at: nearMidnight)
+    #expect(reader.deadline == nearMidnight.addingTimeInterval(30))
+    #expect(reader.page?.weekly.first?.list == "l")
+    let stale = reader.begin(list: "today")
+    let list = reader.begin(list: "l")
+    reader.receive(response, for: list, at: now)
+    let back = reader.begin(list: "today")
+    day["chores"] = nil
+    reader.receive(day, for: back, at: now)
+    reader.receive(response, for: stale, at: now)
+    #expect(reader.page?.chores == nil)
+    #expect(reader.page?.event?.title == "Lunch")
+    reader.disconnect(at: now)
+    #expect(reader.page == nil)
   }
 }

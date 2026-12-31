@@ -4,6 +4,8 @@ import type { Texts } from "./index.ts";
 
 const events = (count: number, shown = String(count)) =>
   `${shown} ${count === 1 ? "Termin" : "Termine"}`;
+const moreEvents = (count: number) =>
+  events(count, `${String(count)} ${count === 1 ? "weiterer" : "weitere"}`);
 
 type SeenBy = keyof Texts["audience"]["alsoFor"];
 /** Where an event goes away, by who sees its calendar. */
@@ -157,6 +159,8 @@ export const de: Texts = {
     changed: "geändert",
     repeats: "wiederholt sich",
     more: (count, day) => `${String(count)} weitere am ${day}`,
+    earlier: (count) => `${moreEvents(count)} früher`,
+    later: (count) => `${moreEvents(count)} später`,
   },
   which: {
     description: "Dieser Termin wiederholt sich. Was möchtest du öffnen?",

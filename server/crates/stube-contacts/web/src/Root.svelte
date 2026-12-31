@@ -114,6 +114,8 @@
   let shown = $state("");
   let problem = $state.raw<ProblemError>();
   let notice = $state("");
+  /** The contact that `notice` says is gone. */
+  let missing: Ref | undefined;
   /** The contact that the route names. */
   let selected = $state.raw<Ref>();
   /** The contact that a link by its ID led to. */
@@ -210,9 +212,22 @@
     return data;
   }
 
+  /** The notice goes when its contact is back. The list may not show that one, so it is read. */
+  async function lookAgain() {
+    const contact = missing;
+    if (!contact || notice !== t.notices.gone) return;
+    try {
+      await read(ctx, contact);
+    } catch {
+      return;
+    }
+    if (contact === missing && notice === t.notices.gone) notice = "";
+  }
+
   /** Reads the list as far as it was read. What is shown stays until the answer. */
   async function refresh() {
     if (ctx.signal.aborted) return;
+    void lookAgain();
     clearTimeout(timer);
     const current = ++generation;
     const q = query.trim();
@@ -359,9 +374,17 @@
       lose(refusal);
       return;
     }
-    notice = t.notices.gone;
+    const contact = selected;
     void back();
+    lack(contact);
+  }
+
+  /** Says that the contact is gone. It was just asked for, so only the next refresh asks again. */
+  function lack(contact?: Ref) {
+    missing = undefined;
     void refresh();
+    missing = contact;
+    notice = t.notices.gone;
   }
 
   async function openForm(card?: Card, empty = NEW) {
@@ -388,10 +411,8 @@
       const refusal = problemOf(error, t.contact.loadFailed);
       if (denied(error) || (refusal.status === 404 && isShown(contact)))
         refuse(refusal);
-      else if (refusal.status === 404) {
-        notice = t.notices.gone;
-        void refresh();
-      } else ctx.toast(refusal.title, { kind: "error" });
+      else if (refusal.status === 404) lack(contact);
+      else ctx.toast(refusal.title, { kind: "error" });
     }
   }
 
@@ -967,16 +988,20 @@
               opened={({ book, href }: Card) => (linked = { book, href })}
             >
               {#snippet actions(card: Card)}
-                {#each actionsOf(card, card).reverse() as action (action.id)}
-                  {#if action.id !== "move"}
-                    <Button
-                      variant={action.danger ? "quiet" : "secondary"}
-                      onclick={action.onselect}
-                    >
-                      {action.label}
-                    </Button>
+                {@const items = actionsOf(card, card)}
+                {@const rare = items.filter(({ danger }) => danger)}
+                {#each items as action (action.id)}
+                  {#if action.id === "edit"}
+                    <Button onclick={action.onselect}>{action.label}</Button>
                   {/if}
                 {/each}
+                {#if rare.length}
+                  <MenuButton
+                    label={t.menu.of(card.contact.name || t.contact.unnamed)}
+                    icon="more"
+                    items={rare}
+                  />
+                {/if}
               {/snippet}
             </Contact>
           {/key}

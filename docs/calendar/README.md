@@ -97,7 +97,8 @@ The server image includes the web page. If you build the server yourself, run
 Choose how much to see:
 
 - **Day** shows one day by the hour.
-- **Work week** shows the week without the weekend.
+- **Work week** shows the week without the weekend. A narrow window or a phone has no room for it
+  and shows the whole week.
 - **Week** shows all seven days.
 - **Month** shows titles on the days, and the events of the chosen day as a list.
 
@@ -111,8 +112,10 @@ Events that overlap are beside each other, and events of a whole day or longer a
 the hours. **+3** means that three more events are at that time: choose it to list the whole
 day. The red line is the present time. Today opens an hour before it, and other days in the
 morning. **Today** also brings you back to the present time. Choose the date above a column to see that day alone.
-In a narrow window a week shows where events are, and below the hours the list of the chosen
-day. Choose an event in the hours to find it in the list, and choose it there to open it.
+In a narrow window or on a phone, **Week** shows its seven days in one row, with the number of
+events on each day, and below it the list of the chosen day. **Day** shows the hours and the same
+list below them: choose an event in the hours to find it in the list, and choose it there to
+open it.
 
 ### The month
 
@@ -152,7 +155,7 @@ week views. In a week, Enter opens the day.
 
 Times use the device's time zone. The first day of the week and the names follow your
 language. **Refresh** and **Import** are in **More actions**, the button with three
-dots, when the window is narrow. **Refresh** loads the events again with current access. A note above them
+dots. **Refresh** loads the events again with current access. A note above them
 says when events are missing because they need too much work. An event that repeats too
 often to work out appears once, marked **Repeats too often to show**. Personal calendars
 on your device stay separate.
@@ -300,7 +303,7 @@ deletes a calendar, also when you allowed it to change things unattended.
 
 ### Bring in another calendar
 
-Choose **Import** to add all events of another calendar from one file.
+Choose **More actions**, then **Import**, to add all events of another calendar from one file.
 [Move a calendar in](../calendar-import.md) shows how.
 
 ### Add an event

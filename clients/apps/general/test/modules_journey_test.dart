@@ -36,7 +36,7 @@ void main() {
         module('files', name: 'Files'),
         module('music', name: 'Music', icon: 'music'),
         module('backups', nav: false),
-        module('notes', enabled: false),
+        module('notes', name: 'Notes', enabled: false),
       ];
     launched = [];
     cookies = FakeCookieStore();
@@ -271,7 +271,7 @@ void main() {
     expect(find.text("Photos couldn't be opened in the browser."), findsOne);
 
     server.modules = [
-      module('photos', enabled: false),
+      module('photos', name: 'Photos', enabled: false),
       module('files', name: 'Files'),
       module('music', name: 'Music', icon: 'music'),
       module('backups', nav: false),

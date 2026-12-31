@@ -1,9 +1,18 @@
 import { createTestContext } from "@stube/sdk/testing";
 import { cleanup, fireEvent, render, within } from "@testing-library/svelte";
 import axe from "axe-core";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, beforeEach, vi } from "vitest";
 import { page } from "vitest/browser";
 import Root from "../src/Root.svelte";
+import { offered, meta } from "./more.ts";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T10:00:00"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 afterEach(async () => {
   cleanup();
@@ -93,7 +102,7 @@ test("says who sees a new task", async () => {
   await fireEvent.click(await view.findByRole("button", { name: "Private" }));
   await view.findByText("Only you can see and edit the tasks in this list.");
   expect(view.queryByText(/except guests/)).toBeNull();
-  expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
+  expect(await offered(view)).not.toContain("Edit list");
   // The form for a new list asks who sees it, whatever list is open.
   await view.findByText("Your list is empty.");
   await fireEvent.click(view.getByRole("button", { name: "New list" }));
@@ -115,7 +124,7 @@ test("leaves out the person for a weekly task in Private", async () => {
   });
   expect((await axe.run(container)).violations.map((v) => v.id)).toEqual([]);
   await fireEvent.click(view.getByText("Add"));
-  await view.findByText("Weekly · 2026-12-29");
+  await view.findByText(meta("Weekly · Dec 29"));
   await fireEvent.click(view.getByRole("button", { name: "Edit Practice" }));
   expect(view.queryByRole("combobox", { name: "Assigned to" })).toBeNull();
   await fireEvent.input(view.getByLabelText("Name"), {

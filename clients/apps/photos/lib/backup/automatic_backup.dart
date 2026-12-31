@@ -95,6 +95,13 @@ enum ScheduleFailure {
   /// No background run was accepted.
   schedule,
 
+  /// No background run was accepted, and the person turned the iPhone's Background App Refresh
+  /// off, for the app or altogether.
+  refreshDenied,
+
+  /// The same, where Screen Time or a profile does not let the person turn it on.
+  refreshRestricted,
+
   /// Previously requested work could not be cancelled.
   cancel,
 }
@@ -145,7 +152,12 @@ Future<ScheduleFailure?> _updateSchedule({
     }
     return null;
   } on Object {
-    return operation;
+    if (operation == ScheduleFailure.cancel) return operation;
+    return switch (await tasks.refresh()) {
+      BackgroundRefresh.denied => ScheduleFailure.refreshDenied,
+      BackgroundRefresh.restricted => ScheduleFailure.refreshRestricted,
+      BackgroundRefresh.unknown => ScheduleFailure.schedule,
+    };
   }
 }
 
@@ -288,6 +300,24 @@ final class AutomaticBackupControl {
     return apply(wanted: wanted);
   }
 
+  /// Asks the system again for what the saved choice and policy say, and notes in
+  /// [scheduleFailure] whether it took it. Unlike [apply] it leaves the uploads alone.
+  Future<void> reschedule() async {
+    final schedule = tasks;
+    if (schedule == null) return;
+    _scheduleFailure.value = await _updateSchedule(
+      switchFile: switchFile,
+      policy: () async {
+        try {
+          return await policy();
+        } on Object {
+          return null;
+        }
+      },
+      tasks: schedule,
+    );
+  }
+
   /// Applies what is saved now: the switch and the policy. The setting is saved before this lists
   /// the system's chunks, so a chunk handed over by a run that read the setting earlier is either in
   /// that list or is found by the handoff's own look after its submit (`NativeChunkHandoff`).
@@ -296,20 +326,7 @@ final class AutomaticBackupControl {
   Future<SettingApplied> apply({
     Future<bool> Function(String itemKey)? wanted,
   }) async {
-    final schedule = tasks;
-    if (schedule != null) {
-      _scheduleFailure.value = await _updateSchedule(
-        switchFile: switchFile,
-        policy: () async {
-          try {
-            return await policy();
-          } on Object {
-            return null;
-          }
-        },
-        tasks: schedule,
-      );
-    }
+    await reschedule();
     final native = uploads;
     if (native == null) {
       return SettingApplied(scheduleFailure: _scheduleFailure.value);

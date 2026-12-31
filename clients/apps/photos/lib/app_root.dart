@@ -1335,6 +1335,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _stuckPhone?.listen(() => unawaited(_takeStuckTap()));
+    unawaited(_takeStuckTap());
     WidgetsBinding.instance.addObserver(this);
     _backupNews = BackupNews((accountKey) {
       _newPhotosFor.add(accountKey);
@@ -1404,6 +1406,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_imports?.dispose());
     _imports = null;
     _retireBackup();
+    _stuckPhone?.listen(null);
     _openRunChanges.dispose();
     _importsOffer.dispose();
     _recoveryOffer.dispose();
@@ -1442,8 +1445,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateShareImport(poll: true);
       _publishShareSnapshot();
       _lookAgainAtOwedImport();
+      unawaited(_takeStuckTap());
       if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
+      unawaited(_retrySchedule());
     }
   }
 
@@ -1656,15 +1661,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final base = _services?.directories.base;
       if (identical(_scheduledFor, session) || base == null) return;
       _scheduledFor = session;
-      // Another session may show before the reads end; then this one says nothing.
-      unawaited(
-        keepScheduledFor(
-          session,
-          base,
-          tasks,
-          isCurrent: () => mounted && identical(_scheduledFor, session),
-        ),
-      );
+      _scheduleRefused = false;
+      unawaited(_scheduleFor(session, base, tasks));
     } else if ((page is _SignIn || page is _Connect) && _scheduledFor != null) {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
@@ -1726,6 +1724,42 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   });
 
+  // A tap on the notice that no page has answered yet.
+  var _stuckTapped = false;
+
+  Future<void> _takeStuckTap() async {
+    final phone = _stuckPhone;
+    if (phone == null || !await phone.takeTap() || !mounted) return;
+    _stuckTapped = true;
+    _openTappedBackup();
+  }
+
+  /// Opens the Backup page the tap asked for. A sign-in or setup page that comes first wins.
+  void _openTappedBackup() {
+    if (!_stuckTapped || !mounted) return;
+    switch (_page) {
+      case _Connect() || _SignIn():
+        _stuckTapped = false;
+      case _SignedIn(:final session):
+        final step = _backupStep;
+        if (step != null && step.account == session.record.accountKey) {
+          // Not yet known whether setup is offered: the next build says.
+          if (step.offered) _stuckTapped = false;
+          return;
+        }
+        _stuckTapped = false;
+        final route = _backupRoute;
+        if (route == null) {
+          _openBackup(session);
+        } else {
+          _backupNavigator?.popUntil((shown) => identical(shown, route));
+        }
+      case _Opening() || _NotPrivate() || _TryAgain():
+        // No account to show yet: the next page decides.
+        break;
+    }
+  }
+
   AccountSession? _stuckFor;
 
   /// The notice belongs to the account shown: another one's is taken back.
@@ -1743,6 +1777,44 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
     }
     _lookForStuck(session);
+  }
+
+  // Whether the system did not take what was last asked of it for the account shown.
+  var _scheduleRefused = false;
+
+  Future<void> _scheduleFor(
+    AccountSession session,
+    Directory base,
+    BackgroundTasks tasks,
+  ) async {
+    // Another session may show before the reads end; then this one says nothing.
+    bool isCurrent() => mounted && identical(_scheduledFor, session);
+    final taken = await keepScheduledFor(
+      session,
+      base,
+      tasks,
+      isCurrent: isCurrent,
+    );
+    if (isCurrent()) _scheduleRefused = !taken;
+  }
+
+  /// Asks the system once more after it refused: the person may have allowed it since, such as
+  /// with "Background App Refresh" in the iPhone's settings. A request it took is left alone, as
+  /// asking again would put its earliest start off.
+  Future<void> _retrySchedule() async {
+    final session = _scheduledFor;
+    final tasks = _tasks;
+    final base = _services?.directories.base;
+    if (session == null || tasks == null || base == null) return;
+    final control = identical(_backupSession, session)
+        ? _backup?.automatic
+        : null;
+    if (!_scheduleRefused && control?.scheduleFailure.value == null) return;
+    if (control == null) return _scheduleFor(session, base, tasks);
+    await control.reschedule();
+    if (identical(_scheduledFor, session)) {
+      _scheduleRefused = control.scheduleFailure.value != null;
+    }
   }
 
   // The account whose opening was already backed up for.
@@ -3929,6 +4001,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
       running: _backupRunning(session),
+      countUnrecorded: _unrecordedCounter(session, services.directories),
     );
   }
 
@@ -3944,8 +4017,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           widget.openBackupLedger ??
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
+      countUnrecorded: _unrecordedCounter(session, services.directories),
     );
   }
+
+  CountUnrecorded _unrecordedCounter(
+    AccountSession session,
+    AccountDirectories directories,
+  ) => (ledger, deviceId, {required record}) async {
+    if (!_isActiveSession(session)) return null;
+    return _backupFor(
+      session,
+      directories,
+    ).unrecorded(ledger, deviceId, record: record);
+  };
 
   Future<bool?> _readSharedStillAdding(AccountSession session) async {
     final services = _services;
@@ -4572,6 +4657,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     _keepSchedule(page);
     _keepStuckNotice(page);
+    if (_stuckTapped) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedBackup());
+    }
     _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => Scaffold(body: StubeLoading(label: _says.opening)),

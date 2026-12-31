@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'backup_ledger.dart';
+import 'content_time.dart';
 import 'continue_reconciliation.dart' show ContinueRefusal, ContinueRefused;
 import 'continued_folder.dart';
 import 'library_scan.dart';
@@ -206,6 +207,12 @@ final class StageStopped extends StagePassOutcome {
 /// is forgotten at the end of a whole pass with full access, where [covers] says that the
 /// listing would have had it. A continued backup forgets nothing: it finishes only when every
 /// item is settled.
+///
+/// A shared item whose bytes another shared item taken at another time has is only taken when
+/// the time in the content is nearer to its own (mobile-apps A43). Otherwise a photo is read once
+/// more by the phone's other route, and then it waits like one that cannot be read. When it is
+/// the backed-up one that is wrong, that one is read again by the next pass; [onReadAgain] is
+/// told before.
 Future<StagePassOutcome> stageBackup({
   required LibrarySource source,
   required BackupLedger ledger,
@@ -225,6 +232,7 @@ Future<StagePassOutcome> stageBackup({
   Duration readTimeout = const Duration(minutes: 2),
   Duration videoReadTimeout = const Duration(minutes: 15),
   bool Function(AssetRow row)? covers,
+  Future<void> Function(Set<String> localIds)? onReadAgain,
 }) async {
   final signal = _CancelSignal(cancel);
   var counts = const StageCounts();
@@ -413,6 +421,13 @@ Future<StagePassOutcome> stageBackup({
               originalOnly = true;
               result = await read('$uneditedResource${resource.resource}');
             }
+            if (result case Staged(resource: final staged)
+                when asset.shared &&
+                    kind == 'photo' &&
+                    !(await _whose(ledger, key, row, staged)).own) {
+              await staged.discard();
+              result = await read('$otherRouteResource${resource.resource}');
+            }
           }
         } on LibraryOpenUnsupported {
           return stopped(StageStopReason.cannotOpen);
@@ -457,6 +472,27 @@ Future<StagePassOutcome> stageBackup({
           case StageCancelled():
             return stopped(StageStopReason.cancelled);
           case Staged(resource: final staged):
+            if (asset.shared) {
+              final verdict = await _whose(ledger, key, row, staged);
+              if (!verdict.own) {
+                await staged.discard();
+                if (row.fileBlake3 == staged.blake3) {
+                  await ledger.dropWrongLink(key);
+                }
+                await hold(key);
+                continue;
+              }
+              if (verdict.wrong.isNotEmpty) {
+                await onReadAgain?.call(verdict.wrong);
+                await ledger.readSharedAgain(deviceId, verdict.wrong);
+              }
+              final linked = row.fileBlake3;
+              if (linked != null &&
+                  linked != staged.blake3 &&
+                  (await ledger.sharedWithSameBytes(key, linked)).isNotEmpty) {
+                await ledger.dropWrongLink(key);
+              }
+            }
             final AssetRow fresh;
             final UploadPlan plan;
             // An original that is not what is linked would go up as a newer edit.
@@ -604,6 +640,35 @@ Future<StagePassOutcome> stageBackup({
       stack,
     );
   }
+}
+
+// Whether [staged] is the content of the shared item of [row], and which backed-up shared items
+// have it wrongly. Without a time in the content, or a second item that has it, there is no
+// sign against it.
+Future<({bool own, Set<String> wrong})> _whose(
+  BackupLedger ledger,
+  AssetKey key,
+  AssetRow row,
+  StagedResource staged,
+) async {
+  final others = await ledger.sharedWithSameBytes(key, staged.blake3);
+  final takenAt = row.takenAt;
+  if (others.isEmpty || takenAt == null) {
+    return (own: true, wrong: const <String>{});
+  }
+  final made = await contentTimeOf(staged.file);
+  if (made == null) return (own: true, wrong: const <String>{});
+  int away(int time) => (made.millisecondsSinceEpoch - time).abs();
+  if (others.any((other) => away(other.takenAt!) <= away(takenAt))) {
+    return (own: false, wrong: const <String>{});
+  }
+  return (
+    own: true,
+    wrong: {
+      for (final other in others)
+        if (other.status == 'done') other.localId,
+    },
+  );
 }
 
 Future<void> _requireContinuedFolder(

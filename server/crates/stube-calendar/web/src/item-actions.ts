@@ -7,6 +7,10 @@ import { texts } from "./texts/index.ts";
 export const keyOf = ({ id, recurrence_id }: Occurrence) =>
   `${id} ${recurrence_id ?? ""}`;
 
+/** The events that a block or a "+N" button of the hours stands for. */
+export const keysOf = ({ dataset }: HTMLElement) =>
+  (dataset["event"] ?? dataset["held"] ?? "").split("\n");
+
 /** What has a menu in a view. */
 export const ITEMS =
   "[data-event], [data-day], [data-empty], [data-hours], [data-calendar]";

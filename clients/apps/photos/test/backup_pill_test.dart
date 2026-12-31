@@ -2,13 +2,19 @@
 
 import 'dart:io';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/ledger_file.dart';
+import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup_pill.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/backup_world.dart';
 import 'support/bundled_font.dart';
 
 void main() {
@@ -32,35 +38,52 @@ void main() {
   group('what it claims', () {
     final cases = <String, (BackupSummary, BackupSummary)>{
       'a clean record says when': (
-        summarizeBackup(status(lastRun: ran)),
+        summarizeBackup(unrecorded: 0, status(lastRun: ran)),
         BackupSummary(BackupPillKind.backedUp, at: ran),
       ),
       'no finished run claims nothing': (
-        summarizeBackup(status(phase: PhotosBackupPhase.unknown)),
+        summarizeBackup(
+          unrecorded: 0,
+          status(phase: PhotosBackupPhase.unknown),
+        ),
         const BackupSummary(BackupPillKind.unknown),
       ),
       'a run that goes counts what is left': (
-        summarizeBackup(status(waiting: 7, lastRun: ran), running: true),
+        summarizeBackup(
+          unrecorded: 0,
+          status(waiting: 7, lastRun: ran),
+          running: true,
+        ),
         const BackupSummary(BackupPillKind.backingUp, count: 7),
       ),
       'only items left out on purpose leave the backup calm': (
-        summarizeBackup(status(waiting: 1, leftOut: 1, lastRun: ran)),
+        summarizeBackup(
+          unrecorded: 0,
+          status(waiting: 1, leftOut: 1, lastRun: ran),
+        ),
         BackupSummary(BackupPillKind.backedUp, at: ran),
       ),
       'items left out are not counted as waiting': (
-        summarizeBackup(status(waiting: 3, leftOut: 1, lastRun: ran)),
+        summarizeBackup(
+          unrecorded: 0,
+          status(waiting: 3, leftOut: 1, lastRun: ran),
+        ),
         const BackupSummary(BackupPillKind.waiting, count: 2),
       ),
       'items that wait are not backed up': (
-        summarizeBackup(status(waiting: 3, lastRun: ran)),
+        summarizeBackup(unrecorded: 0, status(waiting: 3, lastRun: ran)),
         const BackupSummary(BackupPillKind.waiting, count: 3),
       ),
       'failed items need the person': (
-        summarizeBackup(status(waiting: 3, failed: 2, lastRun: ran)),
+        summarizeBackup(
+          unrecorded: 0,
+          status(waiting: 3, failed: 2, lastRun: ran),
+        ),
         const BackupSummary(BackupPillKind.failed, count: 2),
       ),
       'a stop only the person can end needs them': (
         summarizeBackup(
+          unrecorded: 0,
           status(lastRun: ran),
           stopReason: PhotosBackupHold.signInRequired.code,
         ),
@@ -68,6 +91,7 @@ void main() {
       ),
       'a full server needs the person': (
         summarizeBackup(
+          unrecorded: 0,
           status(
             phase: PhotosBackupPhase.paused,
             hold: PhotosBackupHold.storageFull,
@@ -78,21 +102,44 @@ void main() {
       ),
       'a wait for Wi-Fi does not': (
         summarizeBackup(
+          unrecorded: 0,
           status(waiting: 4, lastRun: ran),
           stopReason: PhotosBackupHold.waitingForWifi.code,
         ),
         const BackupSummary(BackupPillKind.waiting, count: 4),
       ),
       'an overdue automatic backup is never called done': (
-        summarizeBackup(status(lastRun: ran), overdue: true),
+        summarizeBackup(unrecorded: 0, status(lastRun: ran), overdue: true),
         const BackupSummary(BackupPillKind.overdue),
       ),
       'nor one whose restored server is unchecked': (
-        summarizeBackup(status(lastRun: ran), restorePending: true),
+        summarizeBackup(
+          unrecorded: 0,
+          status(lastRun: ran),
+          restorePending: true,
+        ),
         const BackupSummary(BackupPillKind.check),
       ),
+      'a phone that was not looked through is never called done': (
+        summarizeBackup(status(lastRun: ran)),
+        const BackupSummary(BackupPillKind.unknown),
+      ),
+      'what no run has seen waits like the rest': (
+        summarizeBackup(unrecorded: 1, status(waiting: 2, lastRun: ran)),
+        const BackupSummary(BackupPillKind.waiting, count: 3),
+      ),
+      'also before the record is whole': (
+        summarizeBackup(
+          unrecorded: 1,
+          status(phase: PhotosBackupPhase.unknown),
+        ),
+        const BackupSummary(BackupPillKind.waiting, count: 1),
+      ),
       'an unreadable record says so': (
-        summarizeBackup(status(phase: PhotosBackupPhase.unreadable)),
+        summarizeBackup(
+          unrecorded: 0,
+          status(phase: PhotosBackupPhase.unreadable),
+        ),
         const BackupSummary(BackupPillKind.unreadable),
       ),
     };
@@ -116,6 +163,51 @@ void main() {
       );
 
       expect(summary, const BackupSummary(BackupPillKind.notSetUp));
+    });
+  });
+
+  group('a photo no run has seen', () {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+    test('keeps the pill from saying backed up, also offline', () async {
+      final w = await BackupWorld.create(claimed: false);
+      addTearDown(w.close);
+      final backup = w.makeBackup(
+        offerAutomatic: true,
+        tasks: BackgroundTasks(),
+      );
+      await w.register(backup);
+      final durable = w.directories.durableFor(
+        w.session.record.server,
+        w.session.record.accountId,
+      );
+      await AutomaticBackupSwitch(durable, w.scope).write(on: true);
+      await backup.backUpOnOpen();
+      expect(w.uploads.uploadCount, 2);
+      Future<BackupSummary> read() => readBackupSummary(
+        durable: durable,
+        scope: w.scope,
+        openLedger: openExistingBackupLedger,
+        now: DateTime.now(),
+        running: false,
+        countUnrecorded: backup.unrecorded,
+      );
+      expect((await read()).kind, BackupPillKind.backedUp);
+      final counted = w.source.enumerations;
+      expect((await read()).kind, BackupPillKind.backedUp);
+      expect(w.source.enumerations, counted, reason: 'nothing changed');
+
+      w.askHousehold = () async => throw const SocketException('away');
+      w.source.items = [...w.source.items, backupWorldPhoto('c')];
+
+      expect(
+        await read(),
+        const BackupSummary(BackupPillKind.waiting, count: 1),
+      );
+
+      // A phone whose library cannot be read vouches for nothing.
+      w.source.level = LibraryAccess.denied;
+      expect((await read()).kind, BackupPillKind.unknown);
     });
   });
 

@@ -721,6 +721,7 @@ base class PhotosBackup {
 
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
+      showSettings: _library.showSettings,
       sharedWith: () => _sharedPhoneAlbums(durable),
       newlyShared: (chosen, shared) =>
           _newlySharedAlbums(durable, chosen, shared),
@@ -976,6 +977,7 @@ base class PhotosBackup {
     BackupLedger ledger,
     String deviceId, {
     bool Function()? cancelled,
+    void Function()? onSharedUnlisted,
   }) async {
     if (_closed || busy) return null;
     try {
@@ -997,7 +999,10 @@ base class PhotosBackup {
           since: setup.since,
           albums: setup.albums,
           sharedAlbums: setup.coveredShared,
-          onSharedUnlisted: () => sharedUnlisted = true,
+          onSharedUnlisted: () {
+            sharedUnlisted = true;
+            onSharedUnlisted?.call();
+          },
         ),
         ledger,
         deviceId,
@@ -1126,6 +1131,58 @@ base class PhotosBackup {
     return [
       for (final id in ids) albums.where((a) => a.id == id).firstOrNull?.name,
     ];
+  }
+
+  ({Object key, DateTime at, int count})? _counted;
+
+  /// [notRecorded] for a place that asks every few seconds: the library is read again only
+  /// once it, the choice of what to back up or [record] changed, and after
+  /// [OpenCheck.trustedFor]. Null also when a shared album could not be listed and nothing
+  /// else waits, as that album may hold something.
+  Future<int?> unrecorded(
+    BackupLedger ledger,
+    String deviceId, {
+    required Object record,
+  }) async {
+    Object? key;
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      final stamp = await _libraryStamp(setup);
+      if (stamp != null) key = (stamp, record);
+    } on Object {
+      return null;
+    }
+    final now = _clock();
+    final counted = _counted;
+    if (counted != null &&
+        counted.key == key &&
+        now.difference(counted.at) < OpenCheck.trustedFor) {
+      return counted.count;
+    }
+    var partial = false;
+    final count = await notRecorded(
+      ledger,
+      deviceId,
+      onSharedUnlisted: () => partial = true,
+    );
+    if (count == null || (partial && count == 0)) return null;
+    _counted = key == null ? null : (key: key, at: now, count: count);
+    return count;
+  }
+
+  // The library as [setup] backs it up, or null where the phone cannot say cheaply.
+  Future<String?> _libraryStamp(BackupSetup setup) async {
+    final source = _source;
+    if (source is! ChangeStampSource) return null;
+    final library = await source.changeStamp({
+      ...?setup.albums,
+      ...?setup.coveredShared,
+    });
+    return library == null ? null : OpenCheck.stampOf(setup, library);
   }
 
   /// Where this phone's backup starts; unknown when its setup cannot be read.
@@ -1368,11 +1425,7 @@ base class PhotosBackup {
     final setup = await readBackupSetup(_durable, scope);
     if (setup == null) return;
     final started = _openedAt = _clock();
-    final source = _source;
-    final library = source is ChangeStampSource
-        ? await source.changeStamp({...?setup.albums, ...?setup.coveredShared})
-        : null;
-    final stamp = library == null ? null : OpenCheck.stampOf(setup, library);
+    final stamp = await _libraryStamp(setup);
     final check = OpenCheck(_durable);
     if (stamp != null &&
         await check.covers(stamp, started) &&

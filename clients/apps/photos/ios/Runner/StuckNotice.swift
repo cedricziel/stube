@@ -7,7 +7,8 @@ import UserNotifications
 enum StuckNoticeChannel {
   static let identifier = "dev.stube.photos.stuck"
 
-  static func register(messenger: FlutterBinaryMessenger) {
+  @discardableResult
+  static func register(messenger: FlutterBinaryMessenger) -> FlutterMethodChannel {
     let channel = FlutterMethodChannel(
       name: "dev.stube.photos/stuck_notice", binaryMessenger: messenger)
     channel.setMethodCallHandler { call, result in
@@ -48,6 +49,8 @@ enum StuckNoticeChannel {
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
         result(true)
+      case "takeTap":
+        result(StuckNoticeTap.shared.take())
       case "showSettings":
         if let url = URL(string: UIApplication.openSettingsURLString) {
           UIApplication.shared.open(url)
@@ -56,6 +59,38 @@ enum StuckNoticeChannel {
       default:
         result(FlutterMethodNotImplemented)
       }
+    }
+    return channel
+  }
+}
+
+/// A tap on the notice, kept until Dart asks: the tap may be what launches the app. It has no
+/// `willPresent`, so iOS shows nothing while the app is in front.
+final class StuckNoticeTap: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = StuckNoticeTap()
+
+  /// The channel of the window's engine, told of a tap while Dart runs.
+  var window: FlutterMethodChannel?
+  private var tapped = false
+
+  func take() -> Bool {
+    defer { tapped = false }
+    return tapped
+  }
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    DispatchQueue.main.async {
+      if response.notification.request.identifier == StuckNoticeChannel.identifier,
+        response.actionIdentifier == UNNotificationDefaultActionIdentifier
+      {
+        self.tapped = true
+        self.window?.invokeMethod("tapped", arguments: nil)
+      }
+      completionHandler()
     }
   }
 }
