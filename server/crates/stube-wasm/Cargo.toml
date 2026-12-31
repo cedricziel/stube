@@ -11,13 +11,24 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+# `core-mint`: without it, parts of the SDK that only a host uses are dead code.
+stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
+uuid.workspace = true
 wasmtime = { workspace = true, default-features = false, features = ["async", "component-model", "cranelift", "pooling-allocator", "runtime", "std"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros"] }
+sqlx = { workspace = true, features = ["postgres", "uuid"] }
+stube-authz.workspace = true
+stube-db = { workspace = true, features = ["testing"] }
+stube-gateway.workspace = true
+stube-identity.workspace = true
+stube-jobs.workspace = true
+stube-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+uuid = { workspace = true, features = ["v7"] }
 wat.workspace = true
 
 [lints]

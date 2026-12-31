@@ -5,6 +5,7 @@
 
 mod bindings;
 mod limits;
+mod records;
 mod state;
 
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use wasmtime::{Config, Engine, Store, UpdateDeadline};
 
 use bindings::{WasmModule, WasmModulePre};
 pub use limits::Limits;
+pub use records::{Caller, Rights, Seen};
 use state::State;
 
 /// How often a running component yields to the other work of the server.
@@ -66,11 +68,21 @@ pub enum CallError {
     Failed,
 }
 
+/// What a finished call returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Output {
+    /// The result of the action, as the component wrote it.
+    pub result: String,
+    /// The collections it may contain data of.
+    pub seen: Seen,
+}
+
 /// Compiles components and lets the running ones yield.
 #[derive(Debug, Clone)]
 pub struct Host {
     engine: Engine,
     limits: Limits,
+    exports: Arc<Semaphore>,
 }
 
 impl Host {
@@ -95,7 +107,11 @@ impl Host {
                     std::thread::sleep(TICK);
                 }
             })?;
-        Ok(Self { engine, limits })
+        Ok(Self {
+            engine,
+            exports: Arc::new(Semaphore::new(limits.exports)),
+            limits,
+        })
     }
 
     /// Compiles `bytes`. This takes processor time in proportion to the file, so call it at
@@ -149,6 +165,7 @@ pub struct Loaded {
     engine: Engine,
     limits: Limits,
     running: Arc<Semaphore>,
+    exports: Arc<Semaphore>,
 }
 
 impl std::fmt::Debug for Loaded {
@@ -163,16 +180,23 @@ impl Loaded {
             module: WasmModulePre::new(instance).map_err(LoadError::Invalid)?,
             engine: host.engine.clone(),
             running: Arc::new(Semaphore::new(host.limits.calls)),
+            exports: Arc::clone(&host.exports),
             limits: host.limits.clone(),
         })
     }
 
-    /// Runs `action` in a fresh instance, so nothing stays from one call to the next.
+    /// Runs `action` in a fresh instance, so nothing stays from one call to the next. The
+    /// component reaches Records only as `caller`.
     ///
     /// # Errors
     ///
     /// See [`CallError`].
-    pub async fn call(&self, action: &str, arguments: &str) -> Result<String, CallError> {
+    pub async fn call(
+        &self,
+        caller: Caller,
+        action: &str,
+        arguments: &str,
+    ) -> Result<Output, CallError> {
         if arguments.len() > self.limits.message {
             return Err(CallError::TooLarge);
         }
@@ -183,13 +207,17 @@ impl Loaded {
                 .acquire()
                 .await
                 .map_err(wasmtime::Error::from)?;
-            let mut store = self.store();
+            let mut store = self.store(caller);
             let module = self.module.instantiate_async(&mut store).await?;
             let call = store.data_mut().begin()?;
-            module
+            let answer = module
                 .stube_core_mcp_handler()
                 .call_call_tool(&mut store, call, action, arguments)
-                .await
+                .await?;
+            Ok::<_, wasmtime::Error>(answer.map(|result| Output {
+                result,
+                seen: store.into_data().seen,
+            }))
         };
         match tokio::time::timeout(self.limits.time, run).await {
             Ok(Ok(Ok(output))) => Ok(output),
@@ -206,8 +234,11 @@ impl Loaded {
         }
     }
 
-    fn store(&self) -> Store<State> {
-        let mut store = Store::new(&self.engine, State::new(self.limits.memory));
+    fn store(&self, caller: Caller) -> Store<State> {
+        let mut store = Store::new(
+            &self.engine,
+            State::new(caller, Arc::clone(&self.exports), self.limits.memory),
+        );
         store.limiter(State::budget);
         store.set_hostcall_fuel(self.limits.message);
         // Wasmtime's own yield asks to run again at once, and tokio then looks at timers and

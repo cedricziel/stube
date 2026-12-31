@@ -32,6 +32,8 @@ pub struct Limits {
     pub time: Duration,
     /// Calls of one module at once.
     pub calls: usize,
+    /// Exports at once in the whole server. Each keeps one of its database connections.
+    pub exports: usize,
 }
 
 impl Default for Limits {
@@ -42,6 +44,7 @@ impl Default for Limits {
             message: 1 << 20,
             time: Duration::from_secs(10),
             calls: 4,
+            exports: 2,
         }
     }
 }
