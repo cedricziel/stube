@@ -58,6 +58,12 @@ abstract interface class StuckNoticePlatform {
 
   /// Opens the phone's notification settings of this app.
   Future<void> showSettings();
+
+  /// Whether the person tapped the notice since this was last asked.
+  Future<bool> takeTap();
+
+  /// Calls [tapped] when the notice is tapped while the app runs; null stops.
+  void listen(void Function()? tapped);
 }
 
 /// `dev.stube.photos/stuck_notice` (`StuckNotice.kt`, `StuckNotice.swift`). Where it is missing
@@ -101,6 +107,18 @@ final class MethodChannelStuckNotice implements StuckNoticePlatform {
 
   @override
   Future<void> showSettings() => _asked('showSettings');
+
+  @override
+  Future<bool> takeTap() => _asked('takeTap');
+
+  @override
+  void listen(void Function()? tapped) => _channel.setMethodCallHandler(
+    tapped == null
+        ? null
+        : (call) async {
+            if (call.method == 'tapped') tapped();
+          },
+  );
 }
 
 /// What the phone knows now about whether backup gets anywhere.
