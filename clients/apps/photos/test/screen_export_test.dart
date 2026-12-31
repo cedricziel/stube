@@ -14,7 +14,8 @@ import 'package:photos/app_root.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_start.dart';
 import 'package:photos/backup/item_picture.dart';
-import 'package:photos/backup/library_source.dart' show LibraryAccess;
+import 'package:photos/backup/library_source.dart'
+    show LibraryAccess, LibraryAlbum;
 import 'package:photos/backup/restore_check.dart';
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_status.dart';
@@ -63,6 +64,7 @@ final _screens = {
   'albums-tab-left-behind-delete',
   'photo-access',
   'photo-access-off',
+  'backup-setup',
   'backup-restored',
   'backup-idle',
   'backup-running',
@@ -80,7 +82,7 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
 
-/// The German screen, for the invitation and photo access.
+/// The German screen, for the invitation, photo access, setup and a backup at rest.
 const _german = bool.fromEnvironment('PHOTOS_SCREEN_GERMAN');
 const _language = _german ? StubeLanguage.german : StubeLanguage.english;
 const _drawTiles = bool.fromEnvironment('PHOTOS_SCREEN_TILES');
@@ -149,9 +151,15 @@ void main() {
       await _export(tester, screen, _size, output!);
       return;
     }
-    if (screen.startsWith('photo-access')) {
+    if (screen.startsWith('photo-access') || screen == 'backup-setup') {
       final off = screen == 'photo-access-off';
       final ports = FakePorts();
+      if (screen == 'backup-setup') {
+        ports.automaticPhone = 'phone';
+        ports.albums = const [
+          LibraryAlbum(id: 'camera', name: 'Camera', count: 1284),
+        ];
+      }
       tester.view.physicalSize = _size * _pixelRatio;
       tester.view.devicePixelRatio = _pixelRatio;
       addTearDown(tester.view.reset);
@@ -190,7 +198,16 @@ void main() {
         ports.requests.single.complete(access(LibraryAccess.denied));
         await tester.pumpAndSettle();
       }
-      expect(find.text(off ? settings : allow), findsOneWidget);
+      if (screen == 'backup-setup') {
+        await tester.tap(find.text(allow));
+        await tester.pump();
+        ports.requests.single.complete(access(LibraryAccess.full));
+        await tester.pump();
+        ports.countReplies.single.complete(1284);
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text(off ? settings : allow), findsOneWidget);
+      }
       await _export(tester, screen, _size, output!);
       return;
     }
@@ -894,6 +911,8 @@ final class _DrawnPictures extends BackupItemPictures {
 Widget _atRest() => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+  builder: (context, child) =>
+      StubeLanguageScope(language: _language, child: child!),
   home: PhotosBackupStatusScreen(
     status: ValueNotifier(
       PhotosBackupStatus(

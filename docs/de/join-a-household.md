@@ -83,7 +83,7 @@ Dein Handy fragt vielleicht nach Berechtigungen. [Wonach die Apps fragen und war
 
 ## Die ersten Schritte
 
-- [Sichere die Fotos auf deinem Handy](../photos-getting-started.md#set-up-backup) (auf Englisch).
+- [Sichere die Fotos auf deinem Handy](first-backup.md).
 - [Füge Kalender und Kontakte auf deinem Gerät hinzu](../calendar/README.md#connect-a-phone) (auf Englisch).
 - Dateien, die andere mit dir teilen, findest du in **Dateien** unter **Mit mir geteilt**. Siehe [Dateien in Hub](../general-modules.md#use-files-in-hub) (auf Englisch).
 

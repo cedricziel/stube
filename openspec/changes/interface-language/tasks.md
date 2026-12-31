@@ -154,5 +154,5 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 ## 9. Guides in German
 
-- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
+- [x] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
 - [ ] 9.2 Run the proof from the proposal with `verify` and record it here.
