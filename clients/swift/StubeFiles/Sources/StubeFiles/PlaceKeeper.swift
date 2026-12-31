@@ -78,8 +78,8 @@ public actor PlaceKeeper {
                 return try await signIn.client(fresh: fresh)
             } catch SignInError.ended {
                 Task {
-                    try await Task.sleep(for: self.pause)
-                    try await self.tidy()
+                    try? await Task.sleep(for: self.pause)
+                    try? await self.tidy()
                 }
                 throw SignInError.ended
             }
@@ -124,6 +124,14 @@ public actor PlaceKeeper {
 
     private func end(_ identifier: String) async throws {
         try await signIn(identifier).end()
-        if try await !places.hasDrafts(identifier) { try await places.remove(identifier) }
+        guard try await !places.hasDrafts(identifier) else { return }
+        // Hub may have signed in again while the system looked for drafts.
+        guard try await !signIn(identifier).isSignedIn() else { return }
+        do {
+            try await places.remove(identifier)
+        } catch {
+            // Hub and the extension may both take it out.
+            if try await places.identifiers().contains(identifier) { throw error }
+        }
     }
 }

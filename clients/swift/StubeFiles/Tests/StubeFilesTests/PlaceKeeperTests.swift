@@ -6,15 +6,29 @@ import Testing
 private actor System: SystemPlaces {
     private(set) var names: [String: String] = [:]
     private var drafts = false
+    private var stuck = false
     private var refuses = false
+    private var overtaken = false
+    private var whileAsked: (@Sendable () async throws -> Void)?
 
     func identifiers() -> [String] { names.keys.sorted() }
     func add(_ identifier: String, name: String) throws {
         if refuses { throw CocoaError(.featureUnsupported) }
         names[identifier] = name
     }
-    func remove(_ identifier: String) { names[identifier] = nil }
-    func hasDrafts(_ identifier: String) -> Bool { drafts }
+    func remove(_ identifier: String) throws {
+        if stuck { throw CocoaError(.featureUnsupported) }
+        names[identifier] = nil
+        if overtaken { throw CocoaError(.fileNoSuchFile) }
+    }
+    func hasDrafts(_ identifier: String) async throws -> Bool {
+        try await whileAsked?()
+        return drafts
+    }
+    /// The other process took the place out a moment earlier.
+    func overtake() { overtaken = true }
+    func jam() { stuck = true }
+    func whileAskedForDrafts(_ work: @escaping @Sendable () async throws -> Void) { whileAsked = work }
     func holdDraft(_ value: Bool) { drafts = value }
     func refuse() { refuses = true }
 }
@@ -30,6 +44,9 @@ private struct Rig {
     }
 
     func token(_ owner: PlaceOwner) -> String? { stores.at(owner.identifier).token }
+    func signIn(_ owner: PlaceOwner) throws {
+        try stores.at(owner.identifier).save(StoredSignIn(server: "https://home.example", refreshToken: "new"))
+    }
     func lose(_ owner: PlaceOwner) throws { try stores.at(owner.identifier).save(nil) }
 }
 
@@ -97,6 +114,30 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     #expect(try await rig.keeper.state() == .off)
     #expect(rig.token(flat) == nil)
     #expect(rig.tokens.revoked == ["r1"])
+}
+
+@Test func aPlaceThatIsAlreadyGoneIsNoFailure() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    await rig.system.overtake()
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .off)
+}
+
+@Test func aPlaceThatStaysIsAFailure() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    await rig.system.jam()
+    await #expect(throws: CocoaError.self) { try await rig.keeper.turnOff() }
+}
+
+@Test func aNewSignInDuringTheCleanupKeepsThePlace() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    try rig.lose(flat)
+    await rig.system.whileAskedForDrafts { try rig.signIn(flat) }
+    try await rig.keeper.tidy()
+    #expect(try await rig.keeper.state() == .on(flat))
 }
 
 @Test func keepsThePlaceWhileADraftWaits() async throws {
