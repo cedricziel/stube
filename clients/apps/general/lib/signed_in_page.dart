@@ -153,6 +153,7 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
     return StubeTranslated(
       child: Scaffold(
         body: StubeActionPage(
+          divided: StubeScaffold.isWide(context),
           body: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
