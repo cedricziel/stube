@@ -150,7 +150,7 @@ pub(crate) async fn forget_address(
     let household = tx.household().uuid();
     sqlx::query(
         "UPDATE subscriptions
-         SET address=NULL,attempt=NULL,answered_by=NULL,problem=NULL
+         SET address=NULL,attempt=NULL,answered_by=NULL,problem=NULL,skipped=0,withheld=0
          WHERE household_id=$1 AND calendar_id=$2",
     )
     .bind(household)
@@ -390,12 +390,29 @@ pub(crate) async fn info(
         return Ok(None);
     };
     let owner = store.owns(place);
-    let mut problem = row.problem.as_deref().and_then(SubscriptionProblem::parse);
+    let owner_may_read = match row
+        .account_id
+        .and_then(|id| stube_sdk::AccountId::from_uuid(id).ok())
+    {
+        Some(account) => {
+            let held = ctx
+                .authz()?
+                .check_batch_as(&mut store.tx, account, "view", &[place.object()])
+                .await?;
+            held == [true]
+        }
+        None => false,
+    };
     let address_open = row
         .address
         .as_deref()
         .map(|sealed| open_address(ctx, household, place.id(), sealed));
-    if address_open.as_ref().is_some_and(Result::is_err) {
+    let mut problem = if owner_may_read {
+        row.problem.as_deref().and_then(SubscriptionProblem::parse)
+    } else {
+        None
+    };
+    if owner_may_read && address_open.as_ref().is_some_and(Result::is_err) {
         problem = Some(SubscriptionProblem::Sealed);
     }
     // A read that keeps failing inside Stube stores no problem. Derive it while reading,
@@ -403,7 +420,8 @@ pub(crate) async fn info(
     let latest = row
         .refreshed_at
         .map_or(row.asked_at, |refreshed| refreshed.max(row.asked_at));
-    if row.address.is_some()
+    if owner_may_read
+        && row.address.is_some()
         && problem.is_none()
         && latest < OffsetDateTime::now_utc() - stube_sdk::time::Duration::hours(3)
     {
@@ -425,25 +443,10 @@ pub(crate) async fn info(
     } else {
         None
     };
-    let owner_may_read = match row
-        .account_id
-        .and_then(|id| stube_sdk::AccountId::from_uuid(id).ok())
-    {
-        Some(account) => {
-            let held = ctx
-                .authz()?
-                .check_batch_as(&mut store.tx, account, "view", &[place.object()])
-                .await?;
-            held == [true]
-        }
-        None => false,
-    };
-    let state = if row.address.is_none() {
+    let state = if row.address.is_none() || !owner_may_read {
         SubscriptionState::Stopped
     } else if problem.is_some() {
         SubscriptionState::Failing
-    } else if !owner_may_read {
-        SubscriptionState::Stopped
     } else if row.refreshed_at.is_none() {
         SubscriptionState::Waiting
     } else {

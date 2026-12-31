@@ -194,7 +194,9 @@ state is `failing` for everyone and the owner sees `delayed`, meaning "Stube cou
 calendar for some time. It tries again every hour." A stored problem comes first, and a good
 read ends it. It is derived while reading, never stored, so a full disk that turns a read into
 a dead job cannot hide behind `current` or `waiting`. The same holds for a first read that never
-ended and while the owner is a guest.
+ended. While the owner may not read, because they are a guest, have left or have no owner, the
+state is `stopped` and the owner sees no stored reason and no `delayed`, even when either would
+otherwise apply; becoming a member again brings the usual state back.
 
 **Read-only.** `Place` gets `subscribed`. `edits()` and `editable()` are then false for
 everyone, and every write asks one of them. A caller who may write and not read finds no
@@ -313,9 +315,9 @@ The hourly job also deletes the address of a calendar without an owner, and taki
 deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
 own database is. If that failure repeats until the job is dead, nothing is written: the reason
 `delayed` is derived when the list is read from `greatest(refreshed_at, asked_at)` older than
-three hours, for a first read that never ended too, and also while the owner is a guest. The
-owner sees "Stube could not read this calendar for some time. It tries again every hour."; the
-next good read ends it.
+three hours, for a first read that never ended too. While the owner may not read, the state is
+`stopped` and neither a stored reason nor `delayed` is shown. The owner sees "Stube could not
+read this calendar for some time. It tries again every hour."; the next good read ends it.
 
 **Ten requests in an hour.** Subscribing, a new address, a restore and **Refresh now** each make
 the server send a request to a place that a person chose. One rule covers the four, in one

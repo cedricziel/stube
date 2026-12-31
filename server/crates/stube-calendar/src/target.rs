@@ -73,6 +73,7 @@ async fn gained(ctx: &ModuleCtx, principal: &Principal, args: &Value) -> String 
     let role = args["new_role"].as_str().or(args["role"].as_str());
     let can = match role {
         Some("viewer") => "seen",
+        _ if subscribed => "seen",
         _ => "seen and changed",
     };
     let household = args["subject"]

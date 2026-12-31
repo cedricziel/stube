@@ -6164,12 +6164,20 @@ async fn share_question_tells_of_later_events_and_not_of_private_ones() {
         "{to_person}"
     );
     assert!(!to_person.contains("private"), "{to_person}");
+    let to_person_edit = ask(&person, "editor");
+    assert!(
+        to_person_edit.starts_with("Its 1 event can be seen,"),
+        "{to_person_edit}"
+    );
+    assert!(!to_person_edit.contains("changed"), "{to_person_edit}");
     let to_home = ask(&home, "editor");
+    assert!(to_home.starts_with("Its 1 event can be seen,"), "{to_home}");
     assert!(
         to_home.contains("events which the feed adds later are included"),
         "{to_home}"
     );
     assert!(to_home.contains("by people who join later"), "{to_home}");
+    assert!(!to_home.contains("changed"), "{to_home}");
     assert!(!to_home.contains("private"), "{to_home}");
     f.stop().await;
 }
@@ -6647,14 +6655,34 @@ async fn taking_over_deletes_the_address() {
     let f = feeding(&outbound).await;
     let anna = Person::new(&f, f.new_member().await).await;
     let ben = Person::new(&f, f.new_member().await).await;
-    let (id, calendar) =
-        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let initial = feed(&format!(
+        "{}{}{}",
+        school("school-1@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        vevent(
+            "broken@example",
+            "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\u{feff}SUMMARY:Broken\r\n"
+        ),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
     let subject = format!("stube:core:account:{}", ben.account.uuid());
     share_calendar(&f, &anna, &id, &subject, "editor");
     set_answered_by(&f, calendar, "files.example.net").await;
+    outbound.fail(EgressError::UpstreamFailed);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
     let before = snapshot(&f, f.home, &anna, &id, calendar).await;
     assert!(before.sub.address.is_some());
     assert!(before.sub.answered_by.is_some());
+    assert_eq!(before.sub.problem.as_deref(), Some("unreachable"));
+    assert_eq!(before.sub.skipped, 1);
+    assert_eq!(before.sub.withheld, 1);
     f.leave_home(anna.account).await;
     publish(&f, "account.deleted", anna.account).await;
     reaches(
@@ -6687,8 +6715,12 @@ async fn taking_over_deletes_the_address() {
     assert_eq!(after.sub.answered_by, None);
     assert_eq!(after.sub.attempt, None);
     assert_eq!(after.sub.problem, None);
+    assert_eq!(after.sub.skipped, 0, "the old feed's skipped count stayed");
+    assert_eq!(after.sub.withheld, 0, "the old feed's private count stayed");
     let listed = sub_item(&f, &ben, &id);
     assert_eq!(listed["subscription"]["state"], "stopped", "{listed}");
+    assert_eq!(listed["subscription"]["skipped"], 0, "{listed}");
+    assert_eq!(listed["subscription"]["private"], 0, "{listed}");
     for hidden in ["server", "answered_by", "problem"] {
         assert!(
             listed["subscription"].get(hidden).is_none(),
@@ -6696,7 +6728,7 @@ async fn taking_over_deletes_the_address() {
         );
     }
     assert_eq!(tool_sub_item(&f, &ben, &id), listed["subscription"]);
-    assert_eq!(outbound.requests(), 1);
+    assert_eq!(outbound.requests(), 2);
     assert_eq!(shown(&f, &ben, &id)[0]["title"], "Sports day");
     f.stop().await;
 }
@@ -6707,12 +6739,32 @@ async fn calendar_without_owner_keeps_no_address() {
     let f = feeding(&outbound).await;
     let anna = Person::new(&f, f.new_member().await).await;
     let ben = Person::new(&f, f.new_member().await).await;
-    let (id, calendar) =
-        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let initial = feed(&format!(
+        "{}{}{}",
+        school("school-1@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        vevent(
+            "broken@example",
+            "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\u{feff}SUMMARY:Broken\r\n"
+        ),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
     let subject = format!("stube:core:account:{}", ben.account.uuid());
     share_calendar(&f, &anna, &id, &subject, "viewer");
     set_answered_by(&f, calendar, "files.example.net").await;
+    outbound.fail(EgressError::UpstreamFailed);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
     let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert!(before.sub.problem.is_some());
+    assert_eq!(before.sub.skipped, 1);
+    assert_eq!(before.sub.withheld, 1);
     f.leave_home(anna.account).await;
     publish(&f, "account.deleted", anna.account).await;
     reaches(
@@ -6734,8 +6786,10 @@ async fn calendar_without_owner_keeps_no_address() {
     assert_eq!(after.sub.answered_by, None);
     assert_eq!(after.sub.attempt, None);
     assert_eq!(after.sub.problem, None);
+    assert_eq!(after.sub.skipped, 0);
+    assert_eq!(after.sub.withheld, 0);
     assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
-    assert_eq!(outbound.requests(), 1);
+    assert_eq!(outbound.requests(), 2);
     assert_eq!(feed_job_count(&f).await, jobs);
     let listed = sub_item(&f, &ben, &id);
     assert_eq!(listed["subscription"]["state"], "stopped", "{listed}");
@@ -7141,10 +7195,21 @@ async fn feed_rests_while_the_owner_is_a_guest() {
     admin_run(&f, stale).await;
 
     let old = sub_item(&f, &ben, &id);
-    assert_eq!(old["subscription"]["state"], "failing", "{old}");
+    assert_eq!(old["subscription"]["state"], "stopped", "{old}");
     assert!(old["subscription"].get("problem").is_none(), "{old}");
     let stored = snapshot(&f, f.home, &ben, &id, calendar).await;
     assert_eq!(stored.sub.problem, None);
+    let written = format!(
+        "UPDATE m_calendar.subscriptions
+         SET problem='unreachable'
+         WHERE calendar_id='{calendar}'"
+    );
+    admin_run(&f, written).await;
+    let viewer = sub_item(&f, &ben, &id);
+    assert_eq!(viewer["subscription"]["state"], "stopped", "{viewer}");
+    assert!(viewer["subscription"].get("problem").is_none(), "{viewer}");
+    let stored = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(stored.sub.problem.as_deref(), Some("unreachable"));
     f.stop().await;
 }
 
@@ -7200,6 +7265,16 @@ async fn feed_rests_after_the_owner_left() {
     wait_feed_jobs(&f, 3).await;
     assert_eq!(outbound.requests(), 2, "a leaver's feed was requested");
     assert_eq!(snapshot(&f, f.home, &ben, &id, calendar).await, after);
+    let stale = format!(
+        "UPDATE m_calendar.subscriptions
+         SET refreshed_at=now()-interval '4 hours', asked_at=now()-interval '4 hours',
+             problem='unreachable'
+         WHERE calendar_id='{calendar}'"
+    );
+    admin_run(&f, stale).await;
+    let left = sub_item(&f, &ben, &id);
+    assert_eq!(left["subscription"]["state"], "stopped", "{left}");
+    assert!(left["subscription"].get("problem").is_none(), "{left}");
     f.stop().await;
 }
 
