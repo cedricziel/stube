@@ -217,6 +217,10 @@ pub fn register_sections(sections: &mut ConfigSections) {
         stube_gateway::CorsConfig::SECTION,
         stube_gateway::CorsConfig::SECRET_KEYS,
     );
+    sections.register::<stube_egress::HttpOutboundConfig>(
+        stube_egress::HttpOutboundConfig::SECTION,
+        stube_egress::HttpOutboundConfig::SECRET_KEYS,
+    );
     sections.register::<stube_gateway::RateLimitConfig>(
         stube_gateway::RateLimitConfig::SECTION,
         stube_gateway::RateLimitConfig::SECRET_KEYS,

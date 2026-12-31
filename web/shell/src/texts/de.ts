@@ -142,8 +142,9 @@ export const de: Texts = {
     album: "Album",
     note: "Notiz",
     firstLists: { Shopping: "Einkaufen", Chores: "Hausarbeit" },
-    items: (count) =>
-      `${String(count)} ${count === 1 ? "Element" : "Elemente"}`,
+    untitled: "Ohne Titel",
+    places: { private: "Privat", household: "Haushalt" },
+    items: (count) => `${String(count)} ${count === 1 ? "Objekt" : "Objekte"}`,
     sharedBy: (person) => `Geteilt von ${person}`,
     showAll: (app) => `Alle in ${app} anzeigen`,
     more: "Mehr Ergebnisse",

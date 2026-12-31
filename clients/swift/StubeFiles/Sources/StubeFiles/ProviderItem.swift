@@ -3,7 +3,7 @@
     import UniformTypeIdentifiers
 
     /// What the system stores about an item.
-    final class ProviderItem: NSObject, NSFileProviderItem {
+    class ProviderItem: NSObject, NSFileProviderItem {
         private let item: PlaceItem
 
         init(_ item: PlaceItem) { self.item = item }
@@ -41,33 +41,23 @@
         var contentModificationDate: Date? { item.modified }
     }
 
-    /// An item as the system has it, for changes that stay on the device, such as tags.
-    final class LocalItem: NSObject, NSFileProviderItem {
-        let itemIdentifier: NSFileProviderItemIdentifier
-        let parentItemIdentifier: NSFileProviderItemIdentifier
-        let filename: String
-        let contentType: UTType
-        let capabilities: NSFileProviderItemCapabilities
-        let itemVersion: NSFileProviderItemVersion
-        let documentSize: NSNumber?
-        let creationDate: Date?
-        let contentModificationDate: Date?
+    /// The answer to a change that stays on the device, such as a tag. `changed` holds only what
+    /// changed, so the rest comes from the version.
+    final class LocalItem: ProviderItem {
         let lastUsedDate: Date?
         let tagData: Data?
 
-        /// `version` is the one the server gave, because nothing changes there.
-        init(_ item: any NSFileProviderItem, version: NSFileProviderItemVersion) {
-            itemIdentifier = item.itemIdentifier
-            parentItemIdentifier = item.parentItemIdentifier
-            filename = item.filename
-            contentType = item.contentType ?? .data
-            capabilities = item.capabilities ?? .allowsReading
-            itemVersion = version
-            documentSize = item.documentSize ?? nil
-            creationDate = item.creationDate ?? nil
-            contentModificationDate = item.contentModificationDate ?? nil
-            lastUsedDate = item.lastUsedDate ?? nil
-            tagData = item.tagData ?? nil
+        init?(_ changed: any NSFileProviderItem, version: NSFileProviderItemVersion) {
+            let parent = changed.parentItemIdentifier
+            guard
+                let item = PlaceItem(
+                    id: changed.itemIdentifier.rawValue, parent: parent == .rootContainer ? nil : parent.rawValue,
+                    name: changed.filename, contentVersion: String(decoding: version.contentVersion, as: UTF8.self),
+                    metadataVersion: String(decoding: version.metadataVersion, as: UTF8.self))
+            else { return nil }
+            lastUsedDate = changed.lastUsedDate ?? nil
+            tagData = changed.tagData ?? nil
+            super.init(item)
         }
     }
 

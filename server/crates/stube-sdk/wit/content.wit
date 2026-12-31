@@ -1,10 +1,10 @@
+package stube:core@1.62.0;
+
 // Object content (files design D15): a module reads the bytes of another module's object
 // by global ID through the core. The calling module and the transaction scope are
 // implicit in the host call context, so a WASM module cannot read on behalf of anyone
 // else. Every read is authorized by the host before the owning module's
 // `open-content` export runs, so that export never checks permissions.
-package stube:core@1.61.0;
-
 interface content-types {
   use wasi:io/streams@0.2.0.{input-stream};
   use authz-types.{timestamp};

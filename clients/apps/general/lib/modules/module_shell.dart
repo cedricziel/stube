@@ -48,6 +48,7 @@ import '../notifications/notifications_controller.dart';
 import '../notifications/notifications_page.dart';
 import '../open_link_page.dart';
 import '../private_link.dart';
+import '../search_line.dart';
 import '../sessions_page.dart';
 import '../shared_link.dart';
 import '../sharing/hosted_uploads_host.dart';
@@ -1478,8 +1479,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         '$origin/app/${item.type_}/${Uri.encodeComponent(item.id)}';
     ({String title, String label, String icon})? source(
       SearchItem item,
-      HubTexts says,
+      BuildContext context,
     ) {
+      final says = HubTexts.of(context);
       ({String title, String label, String icon}) row(
         String icon,
         String app, [
@@ -1531,14 +1533,23 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (item.type_ == 'contacts/card' &&
           _hostsContacts &&
           contactPath(item.id) != null) {
-        // The server's words end with the address book, Private or Household.
-        return row('user', says.contacts, item.subtitle);
+        // Ends with the address book, Private or Household.
+        return row(
+          'user',
+          says.contacts,
+          searchLine(context, item, DateTime.now()),
+        );
       }
       if (item.type_ == 'calendar/event' &&
           _hostsCalendar &&
           eventPath(item.id, item.deepLink) != null) {
         // The next day of the event, and its calendar.
-        return row('calendar', says.calendar, item.subtitle);
+        return row(
+          'calendar',
+          says.calendar,
+          searchLine(context, item, DateTime.now()),
+          item.line?.untitled ?? false ? says.untitled : null,
+        );
       }
       return null;
     }
@@ -1561,7 +1572,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         open: (item, fresh) async {
           bool active() => current() && fresh();
           if (!active()) return false;
-          if (source(item, HubTexts.of(context)) == null) return false;
+          if (source(item, context) == null) return false;
           switch (item.type_.split('/').first) {
             case 'tasks':
               navigator.pop();

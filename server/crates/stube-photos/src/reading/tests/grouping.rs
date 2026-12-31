@@ -212,7 +212,7 @@ async fn new_face_joins_known_person() {
             )
         })
         .collect();
-    let updated = cluster::PERSON_UPDATED;
+    let updated = people::UPDATED;
     assert_eq!(
         events,
         [
@@ -489,7 +489,7 @@ async fn a_face_in_a_locked_photo_is_woken_later() {
     let mut deletion = begin(world.test_db.db(), world.home).await;
     sqlx::query(
         "SELECT FROM m_photos.assets \
-         WHERE id = (SELECT asset_id FROM m_photos.ml_faces WHERE id = $1) FOR UPDATE",
+         WHERE id = (SELECT asset_id FROM m_photos.ml_faces WHERE id = $1) FOR NO KEY UPDATE",
     )
     .bind(waiting)
     .execute(deletion.conn())
@@ -502,4 +502,422 @@ async fn a_face_in_a_locked_photo_is_woken_later() {
     world.group().await;
 
     assert_eq!(world.person_of(waiting).await, Some(auto(anna)));
+}
+
+impl World {
+    /// Each person's faces, by their place in `faces`.
+    async fn people_of(&self, faces: &[Uuid]) -> Vec<Vec<usize>> {
+        let mut people: Vec<(Uuid, Vec<usize>)> = Vec::new();
+        for (place, face) in faces.iter().enumerate() {
+            let Some((person, _)) = self.person_of(*face).await else {
+                continue;
+            };
+            match people.iter_mut().find(|(other, _)| *other == person) {
+                Some((_, places)) => places.push(place),
+                None => people.push((person, vec![place])),
+            }
+        }
+        people.into_iter().map(|(_, places)| places).collect()
+    }
+
+    /// The events about people since the last call: which, about whom, and what they say.
+    fn person_events(&self) -> Vec<(String, Uuid, String)> {
+        let events: Vec<_> = self.events.0.lock().unwrap().drain(..).collect();
+        events
+            .into_iter()
+            .map(|event| (event.type_, event.subject.uuid(), event.data))
+            .collect()
+    }
+
+    async fn photo_of_face(&self, face: Uuid) -> Uuid {
+        let mut tx = begin(self.test_db.db(), self.home).await;
+        sqlx::query_scalar("SELECT asset_id FROM m_photos.ml_faces WHERE id = $1")
+            .bind(face)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap()
+    }
+
+    async fn persons(&self) -> i64 {
+        self.count("SELECT count(*) FROM m_photos.ml_persons").await
+    }
+}
+
+#[tokio::test]
+async fn five_faces_form_new_person() {
+    let world = World::with_faces_on().await;
+    let mut faces = Vec::new();
+    for side in 1..=5 {
+        faces.push(world.face(like_anna(0.9, side), None).await);
+    }
+    faces.push(world.face(stranger(50), None).await);
+    assert!(world.kick_to_group().await);
+
+    world.group().await;
+
+    assert_eq!(world.people_of(&faces).await, [vec![0, 1, 2, 3, 4]]);
+    let (person, how) = world.person_of(faces[0]).await.unwrap();
+    assert_eq!(how, "auto");
+    let created = r#"{"hidden":false,"revision":1}"#.to_owned();
+    assert_eq!(
+        world.person_events(),
+        [(people::CREATED.to_owned(), person, created)]
+    );
+    assert!(!world.kick_to_group().await, "nothing is left to do");
+}
+
+#[tokio::test]
+async fn single_face_stays_pending() {
+    let world = World::with_faces_on().await;
+    let pair = [
+        world.face(like_anna(0.9, 1), None).await,
+        world.face(like_anna(0.9, 2), None).await,
+        world.face(stranger(50), None).await,
+    ];
+
+    world.group().await;
+
+    assert_eq!(world.people_of(&pair).await, Vec::<Vec<usize>>::new());
+    assert_eq!(world.persons().await, 0);
+    assert!(!world.kick_to_group().await);
+}
+
+#[tokio::test]
+async fn low_quality_faces_do_not_seed() {
+    let world = World::with_faces_on().await;
+    let mut faces = Vec::new();
+    for side in 1..=4 {
+        faces.push(world.face(like_anna(0.9, side), None).await);
+    }
+    let blurred = "UPDATE m_photos.ml_faces SET quality = 0.1 WHERE id = $1";
+    world.run(blurred, faces[0]).await;
+    world.run(blurred, faces[1]).await;
+
+    world.group().await;
+
+    assert_eq!(world.persons().await, 0, "two clear faces are too few");
+    assert!(!world.kick_to_group().await);
+
+    faces.push(world.face(like_anna(0.9, 5), None).await);
+    world.group().await;
+    let all = [vec![0, 1, 2, 3, 4]];
+    assert_eq!(world.people_of(&faces).await, all, "the blurred ones join");
+}
+
+#[tokio::test]
+async fn clustering_is_deterministic() {
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let world = World::with_faces_on().await;
+        let mut faces = Vec::new();
+        for side in 1..=4 {
+            faces.push(world.face(like_anna(0.8, side), None).await);
+        }
+        for side in 1..=4 {
+            let mut other = vec![0.0; 128];
+            (other[100], other[20 + side]) = (0.8, 0.6);
+            faces.push(world.face(other, None).await);
+        }
+        // Like only the first, so it joins without being the core of anything.
+        faces.push(world.face(like_anna(0.3, 1), None).await);
+        world.group().await;
+        runs.push(world.people_of(&faces).await);
+    }
+
+    let people = vec![vec![0, 1, 2, 3, 8], vec![4, 5, 6, 7]];
+    assert_eq!(runs, [people.clone(), people]);
+}
+
+#[tokio::test]
+async fn a_new_face_makes_older_ones_a_person() {
+    let world = World::with_faces_on().await;
+    // The middle one is like both others, which are not like each other.
+    let mut faces = vec![
+        world.face(like_anna(1.0, 1), None).await,
+        world.face(like_anna(0.6, 2), None).await,
+    ];
+    world.group().await;
+    assert_eq!(world.persons().await, 0);
+
+    faces.push(world.face(like_anna(0.6, 3), None).await);
+    world.group().await;
+
+    assert_eq!(world.people_of(&faces).await, [vec![0, 1, 2]]);
+}
+
+#[tokio::test]
+async fn a_known_person_is_not_made_twice() {
+    let world = World::with_faces_on().await;
+    let anna = world.person(Some("Anna"), false).await;
+    for side in 1..=3 {
+        world.face(like_anna(0.9, side), Some(anna)).await;
+    }
+    for side in 4..=8 {
+        world.face(like_anna(0.9, side), None).await;
+    }
+
+    world.group().await;
+
+    assert_eq!(world.persons().await, 1);
+}
+
+#[tokio::test]
+async fn unnamed_person_emptied_by_a_changed_photo_is_deleted() {
+    let world = World::with_faces_on().await;
+    let at = [0.1, 0.2, 0.2, 0.3];
+    let (photo, other) = (
+        world.photo_with(&[("Anna", at)]).await,
+        world.photo_with(&[("Ben", at)]).await,
+    );
+    world.kick().await;
+    world.detect().await;
+    let (nobody, ben) = (
+        world.person(None, false).await,
+        world.person(Some("Ben"), false).await,
+    );
+    let mut tx = begin(world.test_db.db(), world.home).await;
+    for (photo, person) in [(photo, nobody), (other, ben)] {
+        sqlx::query(
+            "UPDATE m_photos.ml_faces SET person_id = $2, assignment = 'auto' WHERE asset_id = $1",
+        )
+        .bind(photo)
+        .bind(person)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    world.change(photo, &[]).await;
+    world.change(other, &[]).await;
+
+    assert_eq!(world.persons().await, 1, "a name stays");
+    let deleted = (people::DELETED.to_owned(), nobody, "{}".to_owned());
+    assert_eq!(world.person_events(), [deleted]);
+}
+
+#[tokio::test]
+async fn unnamed_person_goes_with_the_last_photo() {
+    let world = World::with_faces_on().await;
+    let (nobody, ben) = (
+        world.person(None, false).await,
+        world.person(Some("Ben"), false).await,
+    );
+    let mut photos = Vec::new();
+    for person in [nobody, nobody, ben] {
+        photos.push(
+            world
+                .photo_of_face(world.face(stranger(1), Some(person)).await)
+                .await,
+        );
+    }
+    let remove = async |photo: Uuid, keep: bool| {
+        let mut tx = begin(world.test_db.db(), world.home).await;
+        delete(&world, &mut tx, photo).await;
+        if !keep {
+            tx.commit().await.unwrap();
+        }
+    };
+
+    remove(photos[0], false).await;
+    assert_eq!(world.persons().await, 2, "one photo is left");
+    remove(photos[1], true).await;
+    assert_eq!(world.persons().await, 2, "the deletion was taken back");
+    world.person_events();
+    remove(photos[1], false).await;
+    remove(photos[2], false).await;
+
+    assert_eq!(world.persons().await, 1, "a name stays");
+    let deleted = (people::DELETED.to_owned(), nobody, "{}".to_owned());
+    assert_eq!(world.person_events(), [deleted]);
+}
+
+#[tokio::test]
+async fn no_person_is_made_while_somebody_holds_one_of_the_faces() {
+    let world = World::with_faces_on().await;
+    let mut faces = Vec::new();
+    for side in 1..=3 {
+        faces.push(world.face(like_anna(0.9, side), None).await);
+    }
+    let photo = world.photo_of_face(faces[1]).await;
+    let mut deletion = begin(world.test_db.db(), world.home).await;
+    sqlx::query("SELECT FROM m_photos.assets WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(photo)
+        .execute(deletion.conn())
+        .await
+        .unwrap();
+    // The first step needs the photo too, so it was done before.
+    for face in &faces {
+        world
+            .run(
+                "UPDATE m_photos.ml_faces SET settled = true WHERE id = $1",
+                *face,
+            )
+            .await;
+    }
+
+    world.group().await;
+    assert_eq!(world.persons().await, 0);
+    drop(deletion);
+    assert!(world.kick_to_group().await);
+    world.group().await;
+
+    assert_eq!(world.people_of(&faces).await, [vec![0, 1, 2]]);
+}
+
+/// Runs one step that looks for new people, which looks at `most` faces.
+async fn seed(world: &World, min_faces: u32, most: usize) -> bool {
+    let ctx = world.reading.store.ctx().unwrap();
+    let worker = world.reading.worker(Work::Faces).unwrap().unwrap();
+    let mut limits = worker.model().thresholds.unwrap();
+    limits.min_faces = min_faces;
+    seed::seed(ctx, &world.job(CLUSTER), MODEL, limits, most)
+        .await
+        .unwrap()
+}
+
+/// A face at `degrees` on a circle. Two are like each other when they are up to 60 apart.
+fn turned(degrees: f32) -> Vec<f32> {
+    let mut vector = vec![0.0; 128];
+    (vector[1], vector[0]) = degrees.to_radians().sin_cos();
+    vector
+}
+
+#[tokio::test]
+async fn a_search_that_is_cut_short_does_not_make_two_of_one_person() {
+    let world = World::with_faces_on().await;
+    let bridge = world.face(turned(50.0), None).await;
+    let tried = "UPDATE m_photos.ml_faces SET seed_tried = true WHERE id = $1";
+    world.run(tried, bridge).await;
+    let mut faces = vec![bridge];
+    for degrees in [0.0, 1.0, 2.0, 98.0, 99.0, 100.0] {
+        faces.push(world.face(turned(degrees), None).await);
+    }
+
+    for degrees in [200.0, 201.0, 202.0] {
+        faces.push(world.face(turned(degrees), None).await);
+    }
+
+    assert!(seed(&world, 3, 1).await);
+
+    let first = vec![0, 1, 2, 3, 4, 5, 6];
+    assert_eq!(world.people_of(&faces).await, vec![first.clone()]);
+    world.group().await;
+    assert_eq!(world.people_of(&faces).await, [first, vec![7, 8, 9]]);
+}
+
+#[tokio::test]
+async fn a_face_between_two_people_goes_to_the_first() {
+    let world = World::with_faces_on().await;
+    let spread = |axis: usize, side: usize| {
+        let mut vector = vec![0.0; 128];
+        (vector[axis], vector[side]) = (0.75, (1.0_f32 - 0.75 * 0.75).sqrt());
+        vector
+    };
+    let mut faces = Vec::new();
+    for side in 11..=14 {
+        faces.push(world.face(spread(1, side), None).await);
+    }
+    for side in 21..=24 {
+        faces.push(world.face(spread(2, side), None).await);
+    }
+    // Like one face of each, and with them too few to be a core.
+    let between = spread(1, 11)
+        .into_iter()
+        .zip(spread(2, 21))
+        .map(|(a, b)| (a + b) / 2_f32.sqrt());
+    faces.push(world.face(between.collect(), None).await);
+
+    assert!(seed(&world, 4, seed::MOST).await);
+
+    let people = [vec![0, 1, 2, 3, 8], vec![4, 5, 6, 7]];
+    assert_eq!(world.people_of(&faces).await, people);
+}
+
+#[tokio::test]
+async fn a_held_face_does_not_keep_other_people_from_being_made() {
+    let world = World::with_faces_on().await;
+    let mut faces = Vec::new();
+    for degrees in [0.0, 1.0, 2.0, 180.0, 181.0, 182.0] {
+        faces.push(world.face(turned(degrees), None).await);
+    }
+    let photo = world.photo_of_face(faces[1]).await;
+    let mut deletion = begin(world.test_db.db(), world.home).await;
+    sqlx::query("SELECT FROM m_photos.assets WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(photo)
+        .execute(deletion.conn())
+        .await
+        .unwrap();
+
+    assert!(seed(&world, 3, seed::MOST).await);
+    assert_eq!(world.people_of(&faces).await, [vec![3, 4, 5]]);
+    assert!(
+        !seed(&world, 3, seed::MOST).await,
+        "it does not try on and on"
+    );
+    drop(deletion);
+    assert!(seed(&world, 3, seed::MOST).await);
+
+    assert_eq!(world.persons().await, 2);
+}
+
+#[tokio::test]
+async fn no_person_is_made_after_faces_were_switched_off() {
+    let world = World::with_faces_on().await;
+    for side in 1..=3 {
+        world.face(like_anna(0.9, side), None).await;
+    }
+
+    *world.settings.0.lock().unwrap() = json!({"face_recognition": false});
+    assert!(!seed(&world, 3, seed::MOST).await);
+    *world.settings.0.lock().unwrap() = json!({"face_recognition": true});
+    let off = "UPDATE m_photos.ml_face_household_state SET is_on = false WHERE household_id = $1";
+    world.run(off, world.home.uuid()).await;
+    assert!(!seed(&world, 3, seed::MOST).await);
+
+    assert_eq!(world.persons().await, 0);
+}
+
+#[tokio::test]
+async fn deleting_a_photo_and_grouping_do_not_block_each_other() {
+    let world = World::with_faces_on().await;
+    let mut faces = Vec::new();
+    for side in 1..=4 {
+        faces.push(world.face(like_anna(0.9, side), None).await);
+    }
+    let photo = world.photo_of_face(faces[0]).await;
+    let mut deletion = begin(world.test_db.db(), world.home).await;
+    // As `ingest::delete_file` does.
+    sqlx::query("SELECT FROM m_photos.assets WHERE id = $1 FOR NO KEY UPDATE")
+        .bind(photo)
+        .execute(deletion.conn())
+        .await
+        .unwrap();
+    let people = world.reading.people_in(&mut deletion, photo).await.unwrap();
+    world
+        .reading
+        .asset_deleted(&mut deletion, photo)
+        .await
+        .unwrap();
+
+    let grouping = async { tokio::time::timeout(Duration::from_secs(20), world.group()).await };
+    let deleting = async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
+            .bind(photo)
+            .execute(deletion.conn())
+            .await
+            .unwrap();
+        world
+            .reading
+            .people_left(&mut deletion, &people)
+            .await
+            .unwrap();
+        deletion.commit().await.unwrap();
+    };
+    let (grouped, ()) = tokio::join!(grouping, deleting);
+    grouped.unwrap();
+    world.group().await;
+
+    assert_eq!(world.persons().await, 1);
 }

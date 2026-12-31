@@ -52,7 +52,10 @@ extension FakeServer {
             let name = fields["name"] as? String ?? nodes[index].name
             let parent = fields["parent"] as? String ?? nodes[index].parent
             if let other = nodes.first(where: { $0.parent == parent && $0.name == name && $0.id != nodes[index].id }) {
-                return taken(by: other)
+                guard fields["on_conflict"] as? String == "rename" else { return taken(by: other) }
+                nodes[index].name = numbered(name, in: parent!)
+                nodes[index].parent = parent
+                break
             }
             nodes[index].name = name
             nodes[index].parent = parent
@@ -78,12 +81,19 @@ extension FakeServer {
             guard fields["on_conflict"] as? String == "rename" else {
                 return taken(by: other)
             }
-            name += " (2)"
+            name = numbered(name, in: parent)
         }
         if let blob, !has(blob) { return refusal(404, "not-found") }
         let node = Node(id: id, name: name, parent: parent, space: space, content: 1, blob: blob)
         nodes.append(node)
         return Reply(status: 201, body: json(node))
+    }
+
+    private func numbered(_ name: String, in parent: String) -> String {
+        let (stem, ending) = ((name as NSString).deletingPathExtension, (name as NSString).pathExtension)
+        let names = nodes.filter { $0.parent == parent }.map(\.name)
+        return (1...).lazy.map { "\(stem) (\($0))" + (ending.isEmpty ? "" : ".\(ending)") }
+            .first { !names.contains($0) }!
     }
 
     private func taken(by other: Node) -> Reply {

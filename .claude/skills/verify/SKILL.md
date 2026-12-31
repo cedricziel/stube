@@ -9,6 +9,8 @@ Runs a disposable server and worker on free local ports, against a throwaway Pos
 
 The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's. The admin connection installs pgvector in the new database first, the superuser step `core/search` needs, before the non-superuser role starts.
 
+On a host without `vips` or the photo sandbox the server does not start. The checks decode no media, so export the four `STUBE_MODULES__PHOTOS__*` placeholders from `scripts/postgres-compatibility/restore.sh` first.
+
 ```bash
 set -euo pipefail
 cargo build -q -p stube
@@ -293,16 +295,18 @@ assert doc["client_id"] and "client_secret" not in doc, doc
 curl -s -o /dev/null -w '%{http_code}' -H 'content-type: application/json' \
   -d '{"redirect_uris":["https://a.example/cb"],"grant_types":["client_credentials"]}' \
   "http://127.0.0.1:$port/oauth/register" | grep -q '^400$'
-# A TV asks for a code and waits. Only `stube-tv` may, only for reading photos and music, and
+# A TV asks for a code and waits. Only `stube-tv` may, only for reading photos, music and the
+# names of the person and household, never the names alone, and
 # the page where a person answers needs a session. A link alone answers nothing.
 curl -sf "http://127.0.0.1:$port/.well-known/openid-configuration" | grep -q '"device_authorization_endpoint"'
-curl -sf -d 'client_id=stube-tv&scope=photos:read music:read' "http://127.0.0.1:$port/oauth/device_authorization" >"$work/tv"
+curl -sf -d 'client_id=stube-tv&scope=photos:read music:read openid profile' "http://127.0.0.1:$port/oauth/device_authorization" >"$work/tv"
 tv_link=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["verification_uri_complete"])' "$work/tv")
 curl -s -D "$work/h" -o /dev/null "$tv_link"
 grep -qi '^location: /login?next=%2Fdevice%3Fuser_code%3D' "$work/h"
 curl -s -d grant_type=urn:ietf:params:oauth:grant-type:device_code -d client_id=stube-tv \
   -d "device_code=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["device_code"])' "$work/tv")" \
   "http://127.0.0.1:$port/oauth/token" | grep -q '"authorization_pending"'
+curl -s -d 'client_id=stube-tv&scope=openid profile' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
 curl -s -d 'client_id=stube-tv&scope=photos:write' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"invalid_scope"'
 curl -s -d 'client_id=stube-app&scope=photos:read' "http://127.0.0.1:$port/oauth/device_authorization" | grep -q '"unauthorized_client"'
 # The Watch and the Files app get their codes from Hub: they cannot start a request, a made-up

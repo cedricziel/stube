@@ -31,12 +31,22 @@ private func node(_ id: String, _ name: String, in parent: String = home.root) -
     #expect(server.nodes[0].name == "Theirs.txt")
 }
 
-@Test func aRenameToATakenNameCollides() async throws {
+@Test func aRenameToATakenNameLeavesTheOtherFileAlone() async throws {
     let server = FakeServer(spaces: [home], nodes: [node(file("a"), "A.txt"), node(file("b"), "B.txt")])
-    let place = place(server)
-    await #expect(throws: PlaceError.nameTaken(try place.item(file("b")))) {
-        try await place.change(file("a"), base: 1, name: "B.txt", folder: nil)
+    let item = try await place(server).change(file("a"), base: 1, name: "B.txt", folder: nil)
+    #expect(item.name == "B (1).txt")
+    #expect(server.nodes.map(\.name) == ["B (1).txt", "B.txt"])
+}
+
+@Test func aFolderWithATakenNameGetsANumber() async throws {
+    let server = FakeServer(spaces: [home], nodes: [node(folder("a"), "Trip"), node(folder("b"), "Trip (1)")])
+    server.fail(.init(request: "POST folders", after: 2, arrives: true))
+    await #expect(throws: URLError.self) {
+        try await place(server).addFolder(named: "Trip", to: home.root, draft: "d")
     }
+    let item = try await place(server).addFolder(named: "Trip", to: home.root, draft: "d")
+    #expect(item.name == "Trip (2)")
+    #expect(server.nodes.map(\.name) == ["Trip", "Trip (1)", "Trip (2)"])
 }
 
 @Test func aNewFolderIsMadeOnce() async throws {
@@ -98,7 +108,39 @@ private func node(_ id: String, _ name: String, in parent: String = home.root) -
     #expect(server.nodes.map(\.name) == ["A.txt"])
 }
 
-@Test func theVersionOfAnItemReadsBack() {
-    #expect(PlaceItem.version(from: "12-true") == 12)
+/// The system hands over only what changed, so its item lacks dates and size.
+@Test func theDeviceCanTellAnItemFromItsVersion() async throws {
+    var papers = FakeServer.Space(id: "papers", name: "Papers")
+    papers.canEdit = false
+    let server = FakeServer(
+        spaces: [home, papers],
+        nodes: [
+            node(file("a"), "A.txt"), node(folder("trip"), "Trip"),
+            .init(id: file("b"), name: "B.txt", parent: papers.root, space: papers.id),
+        ])
+    let place = place(server)
+    var items = try await place.topLevel()
+    for id in [file("a"), folder("trip"), file("b")] { items.append(try await place.item(id)) }
+    for item in items {
+        let known = try #require(
+            PlaceItem(
+                id: item.id, parent: item.parent, name: item.name, contentVersion: "\(item.contentVersion)",
+                metadataVersion: item.metadataVersion))
+        #expect(known.metadataVersion == item.metadataVersion)
+        #expect(known.metadataVersion.utf8.count <= 128)
+        #expect(known.kind == item.kind)
+        #expect(known.isSpace == item.isSpace)
+        #expect(known.canEdit == item.canEdit)
+        #expect(known.size == item.size)
+        #expect(known.contentVersion == item.contentVersion)
+        #expect(known.version == item.version)
+        #expect(known.created == item.created)
+        #expect(abs((known.modified ?? .distantPast).timeIntervalSince(item.modified ?? .distantPast)) < 0.001)
+    }
+}
+
+@Test func anUnknownVersionTellsNothing() {
+    #expect(PlaceItem(id: file("a"), parent: nil, name: "A", contentVersion: "1", metadataVersion: "") == nil)
+    #expect(PlaceItem.version(from: "12_true_0_0_5") == 12)
     #expect(PlaceItem.version(from: "") == nil)
 }

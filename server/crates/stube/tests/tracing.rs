@@ -29,6 +29,7 @@ use stube_sdk::{ModulesConfig, Registry};
 use tower::ServiceExt;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// Collects log output in memory.
 #[derive(Clone, Default)]
@@ -475,4 +476,153 @@ fn a_filter_that_names_the_parser_gets_its_lines() {
         parser_telemetry(&harness.finished_spans()),
         Vec::<String>::new()
     );
+}
+
+fn emit_synthetic_transport_records() {
+    macro_rules! emit_transport {
+        ($target:literal, $log_target:literal, $sentinel:literal) => {{
+            tracing::trace!(
+                target: $target,
+                marker = concat!($sentinel, "-trace"),
+                "synthetic transport event"
+            );
+            tracing::debug!(
+                target: $target,
+                marker = concat!($sentinel, "-debug"),
+                "synthetic transport event"
+            );
+            let trace_span = tracing::trace_span!(
+                target: $target,
+                "synthetic-transport-trace-span",
+                marker = concat!($sentinel, "-trace-span")
+            );
+            let entered = trace_span.enter();
+            drop(entered);
+            drop(trace_span);
+            let debug_span = tracing::debug_span!(
+                target: $target,
+                "synthetic-transport-debug-span",
+                marker = concat!($sentinel, "-debug-span")
+            );
+            let entered = debug_span.enter();
+            drop(entered);
+            drop(debug_span);
+            log::trace!(target: $log_target, "{}{}", $sentinel, "-log-trace");
+            log::debug!(target: $log_target, "{}{}", $sentinel, "-log-debug");
+        }};
+    }
+
+    emit_transport!(
+        "hyper_util::client::legacy::connect::http",
+        "hyper_util::client::legacy::connect::http",
+        "TRANSPORT_SENTINEL_HYPER_UTIL_91a7"
+    );
+    emit_transport!(
+        "hyper::proto::h1::dispatch",
+        "hyper::proto::h1::dispatch",
+        "TRANSPORT_SENTINEL_HYPER_2c4e"
+    );
+    emit_transport!(
+        "h2::codec::frames",
+        "h2::codec::frames",
+        "TRANSPORT_SENTINEL_H2_5b81"
+    );
+    emit_transport!(
+        "reqwest::connect",
+        "reqwest::connect",
+        "TRANSPORT_SENTINEL_REQWEST_7d39"
+    );
+    emit_transport!(
+        "rustls::client::hs",
+        "rustls::client::hs",
+        "TRANSPORT_SENTINEL_RUSTLS_3a8d"
+    );
+}
+
+fn check_transport_cap_in_child() {
+    const CONTROL_LOG: &str = "CONTROL_TRANSPORT_LOG_SENTINEL_4e2a";
+    const CONTROL_SPAN: &str = "CONTROL_TRANSPORT_SPAN_SENTINEL_8f61";
+
+    let logs = Captured::default();
+    let spans = InMemorySpanExporter::default();
+    let mut config = ObservabilityConfig::default();
+    config.log_format = LogFormat::Json;
+    let filter = EnvFilter::new(
+        "warn,hyper_util=trace,hyper_util::client::legacy::connect::http=trace,\
+         hyper=trace,hyper::proto::h1::dispatch=trace,\
+         h2=trace,h2::codec::frames=trace,\
+         reqwest=trace,reqwest::connect=trace,\
+         rustls=trace,rustls::client::hs=trace,\
+         stube_transport_control=trace",
+    );
+    let (dispatch, _telemetry) = Telemetry::with_exporter(
+        &config,
+        filter,
+        logs.clone(),
+        Redactor::default(),
+        spans.clone(),
+    );
+    dispatch.try_init().unwrap();
+
+    emit_synthetic_transport_records();
+    log::debug!(target: "stube_transport_control::log", "{CONTROL_LOG}");
+    let control = tracing::debug_span!(
+        target: "stube_transport_control::span",
+        "control-span",
+        marker = CONTROL_SPAN
+    );
+    let entered = control.enter();
+    drop(entered);
+    drop(control);
+
+    let log_text = logs.text();
+    assert!(
+        log_text.contains(CONTROL_LOG),
+        "control log missing: {log_text}"
+    );
+    let span_text = format!("{:?}", spans.get_finished_spans().unwrap());
+    assert!(
+        span_text.contains(CONTROL_SPAN),
+        "control span missing: {span_text}"
+    );
+    for sentinel in [
+        "TRANSPORT_SENTINEL_HYPER_UTIL_91a7",
+        "TRANSPORT_SENTINEL_HYPER_2c4e",
+        "TRANSPORT_SENTINEL_H2_5b81",
+        "TRANSPORT_SENTINEL_REQWEST_7d39",
+        "TRANSPORT_SENTINEL_RUSTLS_3a8d",
+    ] {
+        assert!(
+            !log_text.contains(sentinel),
+            "{sentinel} in logs: {log_text}"
+        );
+        assert!(
+            !span_text.contains(sentinel),
+            "{sentinel} in exported telemetry: {span_text}"
+        );
+    }
+}
+
+#[test]
+fn transport_library_records_are_capped_through_production_subscriber() {
+    const CHILD: &str = "STUBE_TRACING_ISOLATED_PROCESS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+            .args([
+                "transport_library_records_are_capped_through_production_subscriber",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .output()
+            .expect("isolated subscriber child");
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    check_transport_cap_in_child();
 }

@@ -1,0 +1,9 @@
+package wasi:io@0.2.0;
+
+// Only the names that the Stube interfaces use, so that this folder resolves without a
+// download. The `wasm-module` world imports nothing from WASI. Take the full files from
+// https://github.com/WebAssembly/wasi-io to bind these interfaces.
+interface streams {
+  resource input-stream;
+  resource output-stream;
+}

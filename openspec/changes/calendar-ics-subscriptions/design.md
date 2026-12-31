@@ -492,9 +492,12 @@ SDK: additive, contract 1.59, which is reserved for this change.
 
 To be written in the pull request that builds each part, with the reason:
 
-- `notifications-and-outbound`, group 2 here: D2 (own networks refused, `deny`, `reqwest`
-  first, system root certificates, URL as text, `check`), D13 (this slice), and in its tasks
-  what is left of groups 1 and 4 to 7. Its spec keeps every requirement.
+- `notifications-and-outbound`, group 2 here (contract 1.59): D2 (own networks refused, `deny`, `reqwest`
+  first, system root certificates, URL as text, `check`, bounded `Accept` as `Reason::Header`,
+  mixed DNS answers never falling back to unchecked addresses, answer `host` only from the last
+  hop URL, complete bounded `4xx`/`5xx` yielding it and aborted transfers yielding only an
+  error), D13 (this slice), and in its tasks what is left of groups 1 and 4 to 7. Its spec
+  keeps every requirement.
 - `several-calendars`, groups 4 and 7 here: feeds are no longer a non-goal, `can_change` is
   false for the owner of a subscription, the question before a share of one, and what taking one
   over does to the address.

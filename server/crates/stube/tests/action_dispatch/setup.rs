@@ -360,13 +360,50 @@ impl Case {
 
     /// Hands the crossing to a job that no worker claims before [`Self::release`].
     pub(crate) async fn enqueue(&self, payload: &str) -> JobId {
-        let event = EventId::from_uuid(self.event).unwrap();
-        let origin = (self.f.home, self.event, CONSUMER, Some(self.approval));
+        self.enqueue_at(self.event, self.approval, 2, payload).await
+    }
+
+    /// Commits a fresh crossing on the bound row and hands it to an unreleased job.
+    pub(crate) async fn enqueue_next_crossing(&self) -> JobId {
+        let edit = |value: &str| {
+            BTreeMap::from([(self.source.stock.uuid(), Some(Value::Decimal(value.into())))])
+        };
+        let (table, row) = (self.source.collection.uuid(), self.source.row.uuid());
+        let current = self.records.get(&self.owner, table, row).await.unwrap();
+        let raised = self
+            .records
+            .patch(&self.owner, None, table, row, current.revision, edit("3"))
+            .await
+            .unwrap();
+        let lowered = self
+            .records
+            .patch(&self.owner, None, table, row, raised.revision, edit("2"))
+            .await
+            .unwrap();
+        let mut tx = begin(&self.f, self.f.home).await;
+        let (event, approval): (Uuid, Option<Uuid>) = sqlx::query_as(
+            "SELECT event_id, approval_id FROM core.record_crossings \
+             WHERE household_id = $1 AND binding_id = $2 AND revision = $3",
+        )
+        .bind(self.f.home)
+        .bind(self.binding)
+        .bind(lowered.revision)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.rollback().await.unwrap();
+        self.enqueue_at(event, approval.unwrap(), lowered.revision, "{}")
+            .await
+    }
+
+    async fn enqueue_at(&self, event: Uuid, approval: Uuid, revision: i64, payload: &str) -> JobId {
+        let id = EventId::from_uuid(event).unwrap();
+        let origin = (self.f.home, event, CONSUMER, Some(approval));
         let row = self.source.row.clone();
-        let matched = RecordMatch::mint_with_origin(self.binding, 1, row, 2, origin);
-        let scope = TxScope::for_event(self.f.home, event.to_string());
+        let matched = RecordMatch::mint_with_origin(self.binding, 1, row, revision, origin);
+        let scope = TxScope::for_event(self.f.home, id.to_string());
         let mut delivery = DeliveryTx::household(begin(&self.f, self.f.home).await, scope);
-        delivery.set_automation_parent(Some(self.event));
+        delivery.set_automation_parent(Some(event));
         assert!(delivery.attach_record_matches(vec![matched.clone()]));
         let job = service()
             .enqueue_matched(&mut delivery, &matched, later(payload))

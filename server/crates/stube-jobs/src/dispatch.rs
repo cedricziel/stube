@@ -13,10 +13,11 @@
 //! these locks makes the commit give up after its bounded wait; the action rolls back and
 //! may be repeated.
 //!
-//! Whether the member's account is active and the household still exists is read before
-//! the action's transaction (`ActionClaim::admit`) and not held: accounts are visible only
-//! in instance scope. Disabling an account or deleting a household stops later actions,
-//! while one that is already past the check may finish.
+//! Whether the member's account is active and the household still exists and is not
+//! suspended is read before the action's transaction (`ActionClaim::admit`) and not held:
+//! accounts are visible only in instance scope. Disabling an account or deleting or
+//! suspending a household stops later actions, while one that is already past the check
+//! may finish.
 //!
 //! An attempt that lost its claim is always `Unavailable`. Another attempt decides about the
 //! job, so this one must not report anything final.
@@ -167,17 +168,20 @@ impl ActionClaim {
         })
     }
 
-    /// Checks that the approving account is active and the household is not deleted. It
-    /// holds neither; end `tx` before the action's transaction opens.
+    /// Checks that the approving account is active and the household is not deleted or
+    /// suspended. It holds none; end `tx` before the action's transaction opens.
     ///
     /// # Errors
     ///
-    /// [`ActionError::Stopped`] when either is gone or the approval ended, and
-    /// [`ActionError::Unavailable`] when the database failed.
+    /// [`ActionError::Stopped`] when the account is inactive, the household is gone or
+    /// suspended, or the approval ended, and [`ActionError::Unavailable`] when the
+    /// database failed.
     pub async fn admit(&self, asked: &Asked, tx: &mut InstanceTx) -> Result<(), ActionError> {
         let admitted: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM core.accounts WHERE id = $1 AND status = 'active') \
-                AND EXISTS (SELECT 1 FROM core.households WHERE id = $2 AND deleted_at IS NULL)",
+                AND EXISTS (SELECT 1 FROM core.households WHERE id = $2 AND deleted_at IS NULL) \
+                AND NOT EXISTS (SELECT 1 FROM core.household_settings \
+                  WHERE household_id = $2 AND suspended_at IS NOT NULL)",
         )
         .bind(asked.creator)
         .bind(self.household)

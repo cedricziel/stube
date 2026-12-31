@@ -98,6 +98,9 @@ def jobs_for(path: str) -> set[str]:
     if path == "docs/operations/photo-worker.md":
         # Tests compare its Compose example with the stack and start its token service.
         return {"architecture", "ml-image"}
+    if path == "docs/sign-in-providers.md":
+        # Its guide test checks the deny guidance and the shipped Compose pass-through.
+        return {"architecture"}
     if path == ".claude/skills/verify/SKILL.md":
         return {"architecture"}
     if path.endswith(".md") and not path.startswith(("web/", "server/")):

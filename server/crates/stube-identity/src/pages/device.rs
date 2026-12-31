@@ -291,10 +291,13 @@ async fn confirm_page(
         scopes: request
             .scopes
             .into_iter()
-            .map(|scope| match scope.as_str() {
-                "photos:read" => t.device.photos.to_owned(),
-                "music:read" => t.device.music.to_owned(),
-                _ => scope,
+            .filter_map(|scope| match scope.as_str() {
+                "photos:read" => Some(t.device.photos.to_owned()),
+                "music:read" => Some(t.device.music.to_owned()),
+                "profile" => Some(t.device.names.to_owned()),
+                // Only opens what `profile` says.
+                "openid" => None,
+                _ => Some(scope),
             })
             .collect(),
         households,
