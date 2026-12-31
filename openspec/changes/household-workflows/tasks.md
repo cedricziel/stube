@@ -59,9 +59,21 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 11b.1 Fail `committed_stock_crossings_reach_jobs` before completing the handoff. Bind a real Records row at stock 3 and minimum 3 and commit stock 2, 1, 3, 2 through the authorized writer. Deliver the actual outbox through the registered subscriber. Force enqueue failure and verify the receipt survives with no run or job. Retry successfully and require exactly two runs and two Jobs for revisions 2 and 5, with no remaining receipts. Keep this proof separate from seeded replay.
 
-## 12. Execute an authorized shopping action
+## 12. Bind action dispatch to the host Job
 
-- [ ] 12.1 Fail `revoked_before_write_blocks_dispatch`, `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before dispatching the declared action with live grants, approved scopes and the original generation. Test both commit orders, household isolation and bounded transient retries using the same execution key. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions.
+- [ ] 12.1 After group 11b, fail `dispatch_refuses_untrusted_job` and `action_transaction_is_single_use` before extending the SDK and WIT at the next coordinated minor. Only a host-authorized household Job may request execution of its bound run. Deny missing or mismatched authority. The target receives one host-prepared transaction carrying the verified principal and private automation parent. Clones cannot take a second transaction. Preserve ordinary action calls, existing modules and Debug redaction. Include fakes and contract parity.
+
+## 12b. Keep the shopping write in the authorized transaction
+
+- [ ] 12b.1 After group 12, fail `shopping_action_preserves_parent` and `foreign_action_transaction_denied` before using the supplied transaction for the existing Tasks access checks, item, search effect and action receipt. No new transaction on failure. Verify ordinary calls still work.
+
+## 12c. Serialize dispatch with source and rule changes
+
+- [ ] 12c.1 After groups 10b and 12b, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys.
+
+## 12d. Execute an authorized shopping action
+
+- [ ] 12d.1 After group 12c, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Keep activation unavailable until this passes.
 
 ## 13. Configure through REST and MCP
 
