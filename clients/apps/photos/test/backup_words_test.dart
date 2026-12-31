@@ -169,11 +169,11 @@ void main() {
     for (final hold in holds) {
       for (final (words, now, again) in [
         (const EnglishBackupWords(), 'Back up now', 'Try again'),
-        (const GermanBackupWords(), 'Jetzt sichern', 'Erneut versuchen'),
+        (const GermanBackupWords(), 'Jetzt sichern', 'Noch einmal versuchen'),
         (
           const GermanBackupWords(formal: true),
           'Jetzt sichern',
-          'Erneut versuchen',
+          'Noch einmal versuchen',
         ),
       ]) {
         String says(PhotosBackupButton button) =>
@@ -192,7 +192,7 @@ void main() {
   test('no_reason_names_a_button_where_there_is_none', () {
     // A button by its name, or being told to press one.
     final button = RegExp(
-      'Back up now|Jetzt sichern|Try again|Erneut versuchen|'
+      'Back up now|Jetzt sichern|Try again|Noch einmal versuchen|'
       r'\b[Pp]ress\b|\b[Tt]ippe\b|\b[Tt]ippen Sie\b',
     );
     final named = <String>[];

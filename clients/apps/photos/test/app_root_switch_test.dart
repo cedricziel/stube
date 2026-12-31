@@ -194,7 +194,7 @@ void main() {
       device.localesTestValue = const [Locale('de', 'DE')];
       await pump(tester);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Erneut versuchen'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Noch einmal versuchen'));
       await settle(
         tester,
         done: () => text('$_shownMoved verwenden').evaluate().isNotEmpty,

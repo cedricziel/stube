@@ -173,7 +173,7 @@ void main() {
         newList: 'Neue Liste',
         editList: 'Liste bearbeiten',
         reload: 'Neu laden',
-        again: 'Erneut versuchen',
+        again: 'Noch einmal versuchen',
         browser: 'Im Browser öffnen',
         signOut: 'Abmelden',
         greeting: 'Guten Morgen, Alex',

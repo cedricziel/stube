@@ -162,7 +162,7 @@ void main() {
     await choose(tester, 'Cabin');
     await settle(
       tester,
-      done: () => find.text('Erneut versuchen').evaluate().isNotEmpty,
+      done: () => find.text('Noch einmal versuchen').evaluate().isNotEmpty,
     );
     await tester.pumpAndSettle();
     expect(

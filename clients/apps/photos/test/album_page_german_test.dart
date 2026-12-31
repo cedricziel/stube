@@ -424,7 +424,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('Erneut versuchen'), findsOneWidget);
+      expect(find.text('Noch einmal versuchen'), findsOneWidget);
       checkScreen(tester);
     });
 

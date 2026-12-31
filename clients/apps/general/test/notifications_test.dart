@@ -603,7 +603,7 @@ void main() {
       await found('noch etwas'),
       containsAll([
         'Der Haushalt konnte nicht durchsucht werden',
-        'Erneut versuchen',
+        'Noch einmal versuchen',
       ]),
     );
   });
