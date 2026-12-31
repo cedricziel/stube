@@ -2087,7 +2087,6 @@ async fn only_the_owner_learns_the_server() {
     f.stop().await;
 }
 
-// ---------------------------------------------------------------------------
 // Feed reads: one scripted outbound client, real jobs, real surfaces.
 // ---------------------------------------------------------------------------
 
@@ -2399,6 +2398,7 @@ async fn assert_nowhere(f: &Fixture, needles: &[&str]) {
     }
     pool.close().await;
 }
+
 
 #[derive(Debug, PartialEq)]
 struct SubSnapshot {
@@ -2729,6 +2729,195 @@ async fn replaced_read_changes_nothing() {
     }
 }
 
+
+async fn wait_kind_jobs(f: &Fixture, kind: &str, wanted: i64) {
+    use stube_sdk::db::sqlx;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let pool = f.admin_pool().await;
+        let succeeded: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs WHERE kind=$1 AND state='succeeded'",
+        )
+        .bind(kind)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let dead: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.jobs WHERE kind=$1 AND state='dead'")
+                .bind(kind)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        pool.close().await;
+        assert_eq!(dead, 0, "{kind} job died");
+        if succeeded >= wanted {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "waited for {wanted} {kind} jobs, got {succeeded}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn run_hourly(f: &Fixture) {
+    use stube_sdk::db::sqlx;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id,household_id,queue,kind,module,payload,state)
+         VALUES ($1,$2,'default','calendar.feeds','calendar','{}'::jsonb,'pending')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(f.home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs','default')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hourly_and_immediate_jobs_do_not_swallow_each_other() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let blockers = block_feed_queue(&f, &anna, &outbound).await;
+    let (id, calendar) = start_subscription_job(&f, &anna);
+
+    let scheduled: bool = {
+        let pool = f.admin_pool().await;
+        let found: Option<bool> = sqlx::query_scalar(
+            "SELECT per_household FROM core.job_schedules
+             WHERE kind='calendar.feeds' AND name='calendar.feeds' LIMIT 1",
+        )
+        .fetch_optional(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        found.unwrap_or(false)
+    };
+    assert!(
+        scheduled,
+        "the hourly feed schedule is registered per household"
+    );
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+
+    let pool = f.admin_pool().await;
+    let jobs: Vec<(Option<String>, String, Value)> = sqlx::query_as(
+        "SELECT dedup_key,state::text,payload FROM core.jobs
+         WHERE kind='calendar.feed' AND payload->>'calendar'=$1 ORDER BY dedup_key",
+    )
+    .bind(calendar.to_string())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(jobs.len(), 2, "{jobs:?}");
+    assert!(
+        jobs.iter()
+            .all(|(_, state, _)| state == "pending" || state == "scheduled")
+    );
+    let immediate = jobs
+        .iter()
+        .find(|(key, _, _)| key.as_deref() == Some(&format!("immediate:{calendar}")));
+    let hourly = jobs
+        .iter()
+        .find(|(key, _, _)| key.as_deref() == Some(&format!("hourly:{calendar}")));
+    assert!(immediate.is_some(), "{jobs:?}");
+    assert!(hourly.is_some(), "{jobs:?}");
+    for (_, _, payload) in &jobs {
+        let object = payload.as_object().unwrap();
+        assert_eq!(object.len(), 1);
+        assert_eq!(payload["calendar"], calendar.to_string());
+        assert!(!payload.to_string().contains("school.example"));
+        assert!(!payload.to_string().contains("feed.ics"));
+    }
+    assert_eq!(id, format!("stube:calendar:added:{calendar}"));
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    for blocker in blockers {
+        blocker.release();
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reads_are_spread_over_the_hour() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let blockers = block_feed_queue(&f, &anna, &outbound).await;
+
+    let mut calendars = Vec::new();
+    for _ in 0..12 {
+        let (_, calendar) = start_subscription_job(&f, &anna);
+        calendars.push(calendar);
+    }
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+
+    let mut minutes = std::collections::BTreeSet::new();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let pool = f.admin_pool().await;
+        let jobs: Vec<(String, OffsetDateTime)> = sqlx::query_as(
+            "SELECT payload->>'calendar',run_at FROM core.jobs
+             WHERE kind='calendar.feed' AND dedup_key LIKE 'hourly:%'
+               AND payload->>'calendar' = ANY($1)",
+        )
+        .bind(calendars.iter().map(Uuid::to_string).collect::<Vec<_>>())
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        if jobs.len() == calendars.len() {
+            for (calendar, run_at) in jobs {
+                let calendar = Uuid::parse_str(&calendar).unwrap();
+                let bytes = calendar.as_bytes();
+                let expected = i32::from(u16::from_be_bytes([bytes[14], bytes[15]]) % 60);
+                assert_eq!(run_at.minute(), u8::try_from(expected).unwrap());
+                assert_eq!(run_at.second(), 0);
+                assert_eq!(run_at.nanosecond(), 0);
+                minutes.insert(run_at.minute());
+            }
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "hourly jobs were not all queued: {}",
+            jobs.len()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(minutes.len() >= 4, "minutes were not spread: {minutes:?}");
+
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 2).await;
+    let pool = f.admin_pool().await;
+    let queued: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE kind='calendar.feed'
+           AND dedup_key LIKE 'hourly:%' AND payload->>'calendar' = ANY($1)",
+    )
+    .bind(calendars.iter().map(Uuid::to_string).collect::<Vec<_>>())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(queued, 12);
+    for blocker in blockers {
+        blocker.release();
+    }
+    f.stop().await;
+}
+
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn school_event_appears_moves_and_is_cancelled() {
     let outbound = Outbound::default();
@@ -2878,6 +3067,7 @@ async fn moved_day_of_a_series_moves_again() {
     );
     f.stop().await;
 }
+
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_event_leaves_every_surface() {
@@ -3408,6 +3598,67 @@ async fn public_again_is_there_once() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hourly_schedule_queues_recent_attempts_once() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (_, old) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (_, immediate) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 2).await;
+
+    let blockers = block_feed_queue(&f, &anna, &outbound).await;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    for (calendar, minutes) in [(old, 21), (immediate, 10)] {
+        sqlx::query(
+            "UPDATE m_calendar.subscriptions
+             SET attempted_at=now()-make_interval(mins => $3)
+             WHERE household_id=$1 AND calendar_id=$2",
+        )
+        .bind(f.home)
+        .bind(calendar)
+        .bind(minutes)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 1).await;
+    let hourly = |pool: sqlx::PgPool, calendars: Vec<String>| async move {
+        let found: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs
+             WHERE kind='calendar.feed' AND dedup_key LIKE 'hourly:%'
+               AND payload->>'calendar' = ANY($1)",
+        )
+        .bind(calendars)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        found
+    };
+    let calendars = vec![old.to_string(), immediate.to_string()];
+    let pool = f.admin_pool().await;
+    assert_eq!(hourly(pool.clone(), calendars.clone()).await, 2);
+    pool.close().await;
+
+    run_hourly(&f).await;
+    wait_kind_jobs(&f, "calendar.feeds", 2).await;
+    let pool = f.admin_pool().await;
+    assert_eq!(hourly(pool.clone(), calendars).await, 2);
+    pool.close().await;
+    for blocker in blockers {
+        blocker.release();
+    }
+    f.stop().await;
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn guest_owner_feed_rests_until_member_again() {
     let outbound = Outbound::default();
     let f = feeding(&outbound).await;
@@ -3436,6 +3687,7 @@ async fn guest_owner_feed_rests_until_member_again() {
     assert_eq!(shown(&f, &anna, &id)[0]["title"], "Moved");
     f.stop().await;
 }
+
 
 async fn wait_advisory_waiters(f: &Fixture, wanted: i64) {
     use stube_sdk::db::sqlx;

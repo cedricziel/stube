@@ -23,12 +23,13 @@ use stube_sdk::{
     AccountId, BoxFuture, Contributions, CoreProblem, EgressError, HouseholdTx, ModuleCtx,
     OutboundRequest, Problem, TxScope,
     db::sqlx,
-    jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome},
+    jobs::{EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, RecurringJob},
     time::OffsetDateTime,
 };
 use uuid::Uuid;
 
 pub(crate) const FEED_JOB: &str = "calendar.feed";
+pub(crate) const FEEDS_JOB: &str = "calendar.feeds";
 pub(crate) const QUEUE: &str = "calendar-feeds";
 /// The feed's own limits, which the shared client also enforces.
 const MAX_FEED_BYTES: usize = 5 << 20;
@@ -73,6 +74,12 @@ pub(crate) fn contribute(c: &mut Contributions, ctx: Arc<OnceLock<ModuleCtx>>) {
         .lease(Duration::from_secs(120))
         .max_attempts(3),
     );
+    c.add(
+        JobKind::new(FEEDS_JOB, Arc::new(Feeds(ctx)))
+            .lease(Duration::from_secs(60))
+            .max_attempts(3),
+    );
+    c.add(RecurringJob::new(FEEDS_JOB, FEEDS_JOB, "0 * * * *").per_household());
 }
 
 struct Feed {
@@ -619,6 +626,75 @@ async fn store_failure(
     .map_err(database_error)?;
     Ok(())
 }
+
+/// Queues one read of each due subscription an hour, at a minute that follows from its
+/// calendar's ID.
+struct Feeds(Arc<OnceLock<ModuleCtx>>);
+
+impl JobHandler for Feeds {
+    fn run(&self, job: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        let context = self.0.clone();
+        Box::pin(async move {
+            let Some(ctx) = context.get() else {
+                return retry("not-ready");
+            };
+            let Some(scope) = job.scope() else {
+                return JobOutcome::Permanent {
+                    code: ErrorCode::PAYLOAD_INVALID,
+                };
+            };
+            match ask_due(ctx, &job, &scope).await {
+                Ok(()) => JobOutcome::Done,
+                Err(_) => retry("calendar-feeds"),
+            }
+        })
+    }
+}
+
+async fn ask_due(ctx: &ModuleCtx, job: &JobCtx, scope: &TxScope) -> Result<(), Problem> {
+    let mut tx = ctx.begin(scope).await?;
+    let household = tx.household().uuid();
+    let due: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT s.calendar_id
+         FROM subscriptions s
+         JOIN calendars c ON c.household_id=s.household_id AND c.id=s.calendar_id
+         WHERE s.household_id=$1 AND s.address IS NOT NULL
+           AND c.deleted_at IS NULL AND c.left_at IS NULL
+         ORDER BY s.calendar_id",
+    )
+    .bind(household)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(database_error)?;
+    let jobs = ctx.jobs().map_err(|e| Problem::internal(&e))?;
+    for calendar in due {
+        let minute = minute_of(calendar);
+        let run_at: OffsetDateTime =
+            sqlx::query_scalar("SELECT date_trunc('hour',now()) + make_interval(mins => $1)")
+                .bind(minute)
+                .fetch_one(tx.conn())
+                .await
+                .map_err(database_error)?;
+        let payload = serde_json::json!({"calendar": calendar}).to_string();
+        let request = EnqueueRequest::new(FEED_JOB, payload)
+            .run_at(run_at)
+            .dedup_key(format!("hourly:{calendar}"));
+        jobs.enqueue(&mut tx, request)
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+    }
+    job.complete_in(&mut tx)
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+    tx.commit().await
+}
+
+/// The minute of the hour at which a feed is read, chosen from its calendar's ID.
+pub(crate) fn minute_of(calendar: Uuid) -> i32 {
+    let bytes = calendar.as_bytes();
+    i32::from(u16::from_be_bytes([bytes[14], bytes[15]]) % 60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

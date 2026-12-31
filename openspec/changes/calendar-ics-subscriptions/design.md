@@ -274,7 +274,8 @@ to what is sent there.
 calendar's ID. So no publisher gets every Stube at the same second. Subscribing, a new
 address, a restore and **Refresh now** add the same job without delay. The two have different
 dedup keys: with one key, a button press would find the job that waits for its minute and do
-nothing. The jobs have a queue of their own, so a slow school delays no other work.
+nothing. The jobs have a queue of their own, so a slow school delays no other work. At most
+four requests run at once by default, each holding at most 5 MiB.
 
 A read has three steps, and no transaction is open while it waits for the network:
 
@@ -393,8 +394,8 @@ events again or the owner unsubscribes. No time limit decides that for them.
 
 Everything is stored in one transaction with statements of 500 rows, as for an import. The
 rule of 500 rows for each transaction would show half a feed. The limits of 5 MiB and 5,000
-events keep it short. One feed is read at a time in each process, beside the two places for
-imports, so an import never waits for a school.
+events keep it short. One feed is parsed and stored at a time in each process, beside the two
+places for imports, so an import never waits for a school.
 
 **Repetition** is not unrolled when it is stored. The limits of `stube-ical` for one event and
 the budget of each answer hold, as for an imported event.
