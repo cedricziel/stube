@@ -17,13 +17,15 @@ use stube_sdk::principal::PrincipalKind;
 use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::{
-    CoreProblem, ETag, FieldError, GlobalId, ModuleCtx, Page, PageRequest, Principal, Problem,
+    CoreProblem, FieldError, GlobalId, ModuleCtx, Page, PageRequest, Principal, Problem,
     query_fingerprint,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::people::may_see_people;
+use super::people::may;
+use super::people_edit;
+use crate::albums_rest::with_etag;
 use crate::copies::Listed;
 use crate::http::{json_response, problem_response, query_parameter, string_schema};
 use crate::intelligence::PhotosStore;
@@ -41,9 +43,9 @@ pub(super) struct PhotosPerson {
     /// Left out of the list unless it is asked for.
     hidden: bool,
     /// The clearest of their faces that the caller sees.
-    cover: PhotosFaceInPhoto,
+    pub(super) cover: PhotosFaceInPhoto,
     /// Rises when the name or `hidden` changes.
-    revision: i64,
+    pub(super) revision: i64,
 }
 
 /// A face and where it is.
@@ -159,11 +161,11 @@ struct AfterFace {
 }
 
 #[derive(sqlx::FromRow)]
-struct PersonRow {
+pub(super) struct PersonRow {
     id: Uuid,
-    name: Option<String>,
-    hidden: bool,
-    revision: i64,
+    pub(super) name: Option<String>,
+    pub(super) hidden: bool,
+    pub(super) revision: i64,
     photos: i64,
     face: Uuid,
     asset: Uuid,
@@ -206,7 +208,7 @@ fn place(place: &[f32]) -> Result<PhotosFaceBox, Problem> {
 }
 
 impl PersonRow {
-    fn into_person(self) -> Result<PhotosPerson, Problem> {
+    pub(super) fn into_person(self) -> Result<PhotosPerson, Problem> {
         Ok(PhotosPerson {
             id: global("person", self.id)?,
             name: self.name,
@@ -322,11 +324,12 @@ pub(super) async fn gate(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
+    permission: &str,
 ) -> Result<(), Problem> {
     if principal.kind() == PrincipalKind::Link {
         return Err(Problem::core(CoreProblem::NotFound));
     }
-    if may_see_people(ctx, tx, principal).await? {
+    if may(ctx, tx, principal, permission).await? {
         Ok(())
     } else {
         Err(Problem::core(CoreProblem::Forbidden))
@@ -342,7 +345,7 @@ async fn list(
     let scope = TxScope::from_principal(principal)?;
     let is_on = faces_are_on(ctx, &scope).await?;
     let mut tx = ctx.begin(&scope).await?;
-    gate(ctx, &mut tx, principal).await?;
+    gate(ctx, &mut tx, principal, "view").await?;
     if !is_on {
         return Ok(Page {
             items: Vec::new(),
@@ -383,7 +386,7 @@ async fn list(
 }
 
 /// `person` as the caller sees them, hidden or not, and the photos the caller sees.
-async fn find(
+pub(super) async fn find(
     store: &PhotosStore,
     tx: &mut HouseholdTx,
     principal: &Principal,
@@ -391,7 +394,7 @@ async fn find(
     person: Uuid,
 ) -> Result<(PersonRow, std::sync::Arc<Listed>), Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
-    if !is_on || !may_see_people(store.ctx()?, tx, principal).await? {
+    if !is_on || !may(store.ctx()?, tx, principal, "view").await? {
         return Err(not_found());
     }
     let (_, seen) = store.seen(tx, principal).await?;
@@ -482,7 +485,7 @@ async fn faces_in(
     let scope = TxScope::from_principal(principal)?;
     let is_on = faces_are_on(ctx, &scope).await?;
     let mut tx = crate::assets::open_visible(ctx, &scope, principal, asset, include_hidden).await?;
-    gate(ctx, &mut tx, principal).await?;
+    gate(ctx, &mut tx, principal, "view").await?;
     if !is_on {
         return Ok(PhotosAssetFaces { items: Vec::new() });
     }
@@ -543,9 +546,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
             let store = people.clone();
             async move {
                 let person = read(&store, &principal, id).await?;
-                let revision =
-                    u64::try_from(person.revision).map_err(|error| Problem::internal(&error))?;
-                Ok::<_, Problem>((ETag::strong(revision), Json(person)))
+                Ok::<_, Problem>((people_edit::tag(person.revision)?, Json(person)))
             }
         };
     routes.push(route("/persons/{id}", get(handler), read_operation()));
@@ -580,6 +581,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     let operation = asset_faces_operation();
     routes.push(route("/assets/{id}/faces", get(handler), operation));
     routes.push(super::crop::route(store));
+    routes.extend(people_edit::routes(store));
     routes
 }
 
@@ -603,7 +605,8 @@ fn components() -> Components {
 
 const NOT_SEEN: &str = "`not-found`: the caller sees no such person, or faces are not recognised";
 
-const TOO_LARGE: &str = "`library-too-large`: the caller sees more photos than Stube can check";
+pub(super) const TOO_LARGE: &str =
+    "`library-too-large`: the caller sees more photos than Stube can check";
 
 pub(super) fn id_parameter(description: &str) -> Parameter {
     let mut id = Parameter::new("id");
@@ -671,7 +674,10 @@ fn read_operation() -> Operation {
             "One person, hidden or not. The `ETag` is the revision.",
         ))
         .parameter(id_parameter("The local UUID of the person"))
-        .response("200", json_response("The person", "PhotosPerson"))
+        .response(
+            "200",
+            with_etag(json_response("The person", "PhotosPerson")),
+        )
         .response("404", problem_response(NOT_SEEN))
         .response("503", problem_response(TOO_LARGE))
         .build()

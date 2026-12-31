@@ -521,7 +521,7 @@ impl World {
     }
 
     /// The events about people since the last call: which, about whom, and what they say.
-    fn person_events(&self) -> Vec<(String, Uuid, String)> {
+    pub(super) fn person_events(&self) -> Vec<(String, Uuid, String)> {
         let events: Vec<_> = self.events.0.lock().unwrap().drain(..).collect();
         events
             .into_iter()

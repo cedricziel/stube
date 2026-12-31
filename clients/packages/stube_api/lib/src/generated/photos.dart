@@ -384,4 +384,16 @@ class PhotosApi {
     ifMatch: ifMatch,
     decode: (json) => PhotosAlbum.fromJson(json as Map<String, dynamic>),
   );
+
+  /// updatePerson
+  Future<PhotosPerson> updatePerson({
+    required String id,
+    String? ifMatch,
+    required PhotosUpdatePerson body,
+  }) => _client.patch<PhotosPerson>(
+    '/api/photos/v1/persons/${id}',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
+  );
 }

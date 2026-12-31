@@ -21,6 +21,7 @@ use photo_worker::{fake_worker, photo_of, server, upload_as, wait_for};
 use serde_json::json;
 use stube_ml_proto::testing::{TOKEN, with_faces};
 use stube_sdk::AccountId;
+use stube_sdk::db::sqlx;
 
 const SCOPES: &str = "core:read core:write photos:read photos:write";
 
@@ -118,8 +119,46 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     let path = format!("/api/photos/v1/faces/{found}/thumbnail");
     assert_eq!(f.rest(&as_bob, "GET", &path, None).status, 200);
 
+    // Bob names her for everybody, and a retry does not name her twice.
+    let path = format!(
+        "/api/photos/v1/persons/{}",
+        anna.rsplit(':').next().unwrap()
+    );
+    let read = f.rest(&as_bob, "GET", &path, None);
+    let revision = format!("\"{}\"", read.body["revision"]);
+    let headers = [
+        ("If-Match", revision),
+        ("Idempotency-Key", "\"name\"".to_owned()),
+    ];
+    let name = json!({"name": "Anna"}).to_string();
+    let named = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
+    assert_eq!(named.status, 200, "{}", named.text);
+    let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
+    assert_eq!((again.status, &again.body), (200, &named.body));
+    assert_eq!(again.headers["idempotency-replayed"], "true");
+    let read = f.rest(&owner, "GET", &path, None);
+    assert_eq!(read.body["name"], "Anna");
+    assert_eq!(read.body["revision"], named.body["revision"]);
+
+    let updated: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.events WHERE type = 'dev.stube.photos.person.updated'",
+    )
+    .fetch_one(&admin)
+    .await
+    .unwrap();
+    assert_eq!(updated, 1);
+
+    // Whoever does not see her any more does not get the earlier answer either.
+    let share = shared.body["id"].as_str().unwrap();
+    let ended = f.rest(&owner, "DELETE", &format!("/api/v1/shares/{share}"), None);
+    assert_eq!(ended.status, 204, "{}", ended.text);
+    let gone = "SELECT 'gone' WHERE NOT EXISTS (SELECT FROM m_photos.album_grants)";
+    wait_for(&admin, gone).await;
+    let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
+    assert_eq!((again.status, again.problem()), (404, not_found));
+
     switch(false);
-    assert_eq!(f.rest(&as_bob, "GET", &path, None).status, 404);
+    assert_eq!(f.rest(&owner, "GET", &path, None).status, 404);
     assert_eq!(people(&f, f.account), Vec::<String>::new());
     assert_eq!(months(&f, f.account, &anna).status, 404);
     f.stop().await;

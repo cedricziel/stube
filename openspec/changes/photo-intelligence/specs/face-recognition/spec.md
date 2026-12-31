@@ -292,7 +292,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 ### Requirement: Naming and hiding persons
 
-`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, honour `If-Match` with the person's revision, support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`. Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and keep attracting their faces so hidden people do not reappear as new persons.
+`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`.
 
 #### Scenario: Name a person
 
@@ -304,9 +304,19 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 - **WHEN** Bob patches with `If-Match` of an older revision
 - **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed`
 
+#### Scenario: Person the caller does not see
+
+- **WHEN** Bob patches a person who is only in photos he may not view
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, whatever `If-Match` says, and nothing changes
+
+#### Scenario: Face recognition off
+
+- **WHEN** Alice patches a person while face recognition is off
+- **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-disabled`
+
 #### Scenario: Invalid name
 
-- **WHEN** the name is 101 characters long or only spaces
+- **WHEN** the name is 101 characters long, shows nothing, breaks the line or turns the direction of the text around it
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` and pointer `/name`
 
 #### Scenario: Guest denied
@@ -319,10 +329,34 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 - **WHEN** Alice repeats the patch with the same `Idempotency-Key` and body
 - **THEN** the first response is replayed with `Idempotency-Replayed: true` and only one `updated` event exists
 
+#### Scenario: Retried after access ended
+
+- **WHEN** Bob repeats his patch with the same `Idempotency-Key` after the last photo of the person he could see is no longer shared with him
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, without the name
+
+#### Scenario: Retried after the cover is gone
+
+- **WHEN** Bob repeats his patch with the same `Idempotency-Key`, and he no longer sees the photo that was the person's cover, but another one of that person
+- **THEN** the first response is replayed with a cover that he sees
+
+#### Scenario: Last photo deleted at the same moment
+
+- **WHEN** Alice takes a person's name away while Anna deletes the last photo of that person
+- **THEN** no person without name and face is left: either the person is deleted, or Alice gets 404 and the name stays
+
 #### Scenario: Same result over REST and MCP
 
 - **WHEN** Alice names a person through REST and another through `photos_update_person` with the same patch
 - **THEN** both return a person object of the same shape with the new name
+
+### Requirement: Hidden persons
+
+Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and keep attracting their faces so hidden people do not reappear as new persons.
+
+#### Scenario: Hide a person
+
+- **WHEN** Alice patches `{"hidden": true}`
+- **THEN** the list leaves the person out, `include_hidden=true` shows them with their name, and new photos of them make no new person
 
 ### Requirement: Merging persons
 
