@@ -3,6 +3,7 @@ use super::super::assert_hidden;
 use super::{Fixture, OTHER, PANTRY, released, wait_until_blocked};
 use crate::testing::{household, household_tx};
 use serde_json::{Value, json};
+use sqlx::Connection as _;
 use stube_sdk::records::{ComparisonApproval, Records, Role};
 use stube_sdk::{CoreProblem, GlobalId, Principal, Problem, Scopes};
 use uuid::Uuid;
@@ -73,6 +74,15 @@ async fn confirm_with(
         tx.rollback().await.unwrap();
     }
     result
+}
+
+async fn admin_exec(fixture: &Fixture, statements: &[&str]) {
+    let mut admin = sqlx::PgConnection::connect(fixture.house.db.admin_url())
+        .await
+        .unwrap();
+    for statement in statements {
+        sqlx::query(statement).execute(&mut admin).await.unwrap();
+    }
 }
 
 async fn approval_row(fixture: &Fixture) -> Option<Value> {
@@ -347,5 +357,63 @@ async fn expired_reader_grant_denies_confirmation_waiting_on_collection_lock() {
     blocker.commit().await.unwrap();
 
     assert_hidden(released(pending).await);
+    assert!(approval_row(&fixture).await.is_none());
+}
+
+#[tokio::test]
+async fn approval_grant_trigger_denial_is_hidden() {
+    let fixture = ready().await;
+    let actor = scoped(&fixture.house.bob, &["tasks:write"]);
+    admin_exec(
+        &fixture,
+        &[
+            "CREATE FUNCTION core.test_lapse_approval_grant() RETURNS trigger
+             LANGUAGE plpgsql SECURITY DEFINER AS $$
+             BEGIN
+               DELETE FROM core.authz_tuples
+                WHERE household_id = NEW.household_id AND id = NEW.tuple_id
+                  AND object_type = NEW.module || '/collection'
+                  AND object_id = NEW.collection_id
+                  AND relation IN ('reader', 'editor')
+                  AND subject_type = 'core/account' AND subject_id = NEW.creator_id
+                  AND subject_relation IS NULL;
+               RETURN NEW;
+             END $$",
+            "CREATE TRIGGER approval_grant_lapses BEFORE INSERT ON core.record_approvals
+             FOR EACH ROW EXECUTE FUNCTION core.test_lapse_approval_grant()",
+        ],
+    )
+    .await;
+
+    assert_hidden(confirm_with(&fixture, &actor, &approval(&fixture, 1), REQUIRED).await);
+    assert!(approval_row(&fixture).await.is_none());
+}
+
+#[tokio::test]
+async fn other_approval_trigger_denials_stay_internal() {
+    let fixture = ready().await;
+    let actor = scoped(&fixture.house.bob, &["tasks:write"]);
+    admin_exec(
+        &fixture,
+        &[
+            "CREATE FUNCTION core.test_refuse_owner_approval() RETURNS trigger
+             LANGUAGE plpgsql AS $$
+             BEGIN
+               RAISE EXCEPTION USING ERRCODE = 'P0001',
+                 MESSAGE = 'owner approval cannot name a grant tuple';
+             END $$",
+            "CREATE TRIGGER test_refuse_owner_approval BEFORE INSERT ON core.record_approvals
+             FOR EACH ROW EXECUTE FUNCTION core.test_refuse_owner_approval()",
+        ],
+    )
+    .await;
+
+    let error = confirm_with(&fixture, &actor, &approval(&fixture, 1), REQUIRED)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (error.type_uri(), error.status()),
+        (CoreProblem::Internal.type_uri(), 500)
+    );
     assert!(approval_row(&fixture).await.is_none());
 }

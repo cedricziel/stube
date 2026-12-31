@@ -85,7 +85,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c2b. Store a generation's approval
 
-- [ ] 12c2b.1 After 12c2b-upgrade, fail `approval_cannot_move_to_another_generation` and `expired_reader_grant_denies_confirmation_waiting_on_collection_lock` before accepting a confirmation in the caller’s household transaction. Bind approval to the confirmed rule, exact version, source binding, consumer, authenticated principal, household, approved scope ceiling, action, target and confirmed input. Reject another household and absent access. Check wall-clock grant expiry after acquiring all locks for both new approvals and idempotent confirmations. Serialize edit and disable against dispatch.
+- [ ] 12c2b.1 After 12c2b-upgrade, fail `approval_cannot_move_to_another_generation` and `expired_reader_grant_denies_confirmation_waiting_on_collection_lock` before accepting a confirmation in the caller’s household transaction. Bind approval to the confirmed rule, exact version, source binding, consumer, authenticated principal, household, approved scope ceiling, action, target and confirmed input. Reject another household and absent access. Check wall-clock grant expiry after acquiring all locks for both new approvals and idempotent confirmations. Serialize edit and disable against dispatch. In `approval_grant_trigger_denial_is_hidden` and `other_approval_trigger_denials_stay_internal`, distinguish a direct grant lost during insert from unrelated database exceptions and verify rollback.
 
 ## 12c2b-rejoin. Prove prior consent stays invalid
 
