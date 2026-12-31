@@ -1,4 +1,5 @@
 import type { Point } from "@stube/ui";
+import { texts } from "./texts/index.ts";
 
 /** What the menus read of a task and of a list. */
 export interface Task {
@@ -21,20 +22,21 @@ export interface List {
   can_change?: boolean;
   owner?: string;
 }
+/** What a list is called here. */
+export const listName = ({ name, kind }: List): string =>
+  texts().listName(name, kind === "private");
 /** Whether the person can change what is in it. */
 export const changes = (list?: List): boolean => list?.can_change !== false;
 
 /** What completing this task is called, on its row and in its menu. */
-export const completeWord = ({ checked, assignee }: Task): string =>
-  checked
-    ? "Undo"
-    : assignee === null
-      ? "Complete and take over"
-      : "Complete";
+export const completeWord = ({ checked, assignee }: Task): string => {
+  const { undo, takeOver, done } = texts().complete;
+  return checked ? undo : assignee === null ? takeOver : done;
+};
 
 /** Why a task cannot be completed or reopened here. */
 export const onPhone = ({ checked }: Task): string =>
-  checked ? "Reopen it on your phone." : "Tick it off on your phone.";
+  texts().complete.onPhone(!!checked);
 
 /** What the owner of the menus calls. */
 export interface Menus {
