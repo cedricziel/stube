@@ -9987,6 +9987,7 @@ class SearchItem {
     required this.icon,
     required this.id,
     this.inOwnSpace,
+    this.line,
     this.mime,
     required this.score,
     required this.snippet,
@@ -10004,6 +10005,9 @@ class SearchItem {
     inOwnSpace: json['in_own_space'] == null
         ? null
         : json['in_own_space'] as bool,
+    line: json['line'] == null
+        ? null
+        : SummaryLineDto.fromJson(json['line'] as Map<String, dynamic>),
     mime: json['mime'] == null ? null : json['mime'] as String,
     score: json['score'] as double,
     snippet: json['snippet'] as String,
@@ -10018,6 +10022,7 @@ class SearchItem {
   final String icon;
   final String id;
   final bool? inOwnSpace;
+  final SummaryLineDto? line;
   final String? mime;
   final double score;
   final String snippet;
@@ -10031,6 +10036,7 @@ class SearchItem {
     'icon': icon,
     'id': id,
     if (inOwnSpace != null) 'in_own_space': inOwnSpace!,
+    if (line != null) 'line': line!.toJson(),
     if (mime != null) 'mime': mime!,
     'score': score,
     'snippet': snippet,
@@ -10482,6 +10488,7 @@ class SummaryDto {
     required this.icon,
     required this.id,
     this.inOwnSpace,
+    this.line,
     this.mime,
     this.subtitle,
     required this.title,
@@ -10497,6 +10504,9 @@ class SummaryDto {
     inOwnSpace: json['in_own_space'] == null
         ? null
         : json['in_own_space'] as bool,
+    line: json['line'] == null
+        ? null
+        : SummaryLineDto.fromJson(json['line'] as Map<String, dynamic>),
     mime: json['mime'] == null ? null : json['mime'] as String,
     subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
     title: json['title'] as String,
@@ -10509,6 +10519,7 @@ class SummaryDto {
   final String icon;
   final String id;
   final bool? inOwnSpace;
+  final SummaryLineDto? line;
   final String? mime;
   final String? subtitle;
   final String title;
@@ -10520,12 +10531,54 @@ class SummaryDto {
     'icon': icon,
     'id': id,
     if (inOwnSpace != null) 'in_own_space': inOwnSpace!,
+    if (line != null) 'line': line!.toJson(),
     if (mime != null) 'mime': mime!,
     if (subtitle != null) 'subtitle': subtitle!,
     'title': title,
     'type': type_,
     'updated_at': updatedAt,
     if (webUrl != null) 'web_url': webUrl!,
+  };
+}
+
+/// What an English subtitle is made of. Each part is left out when the subtitle does not
+/// show it.
+class SummaryLineDto {
+  const SummaryLineDto({
+    this.about,
+    this.day,
+    this.place,
+    this.placeName,
+    this.time,
+    this.untitled,
+    this.zone,
+  });
+
+  factory SummaryLineDto.fromJson(Map<String, dynamic> json) => SummaryLineDto(
+    about: json['about'] == null ? null : json['about'] as String,
+    day: json['day'] == null ? null : json['day'] as String,
+    place: json['place'] == null ? null : json['place'] as String,
+    placeName: json['place_name'] == null ? null : json['place_name'] as String,
+    time: json['time'] == null ? null : json['time'] as String,
+    untitled: json['untitled'] == null ? null : json['untitled'] as bool,
+    zone: json['zone'] == null ? null : json['zone'] as String,
+  );
+
+  final String? about;
+  final String? day;
+  final String? place;
+  final String? placeName;
+  final String? time;
+  final bool? untitled;
+  final String? zone;
+  Map<String, dynamic> toJson() => {
+    if (about != null) 'about': about!,
+    if (day != null) 'day': day!,
+    if (place != null) 'place': place!,
+    if (placeName != null) 'place_name': placeName!,
+    if (time != null) 'time': time!,
+    if (untitled != null) 'untitled': untitled!,
+    if (zone != null) 'zone': zone!,
   };
 }
 

@@ -24,7 +24,7 @@ use stube_sdk::{
 };
 use uuid::Uuid;
 
-use crate::objects::{self, ResolveRequest, SummaryDto};
+use crate::objects::{self, ResolveRequest, SummaryDto, SummaryLineDto};
 use stube_search::ApiHandle;
 
 const SEARCH_PATH: &str = "/search";
@@ -54,6 +54,10 @@ pub struct SearchItem {
     /// part can be shown in the caller's language. Absent otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub in_own_space: Option<bool>,
+    /// The parts of `subtitle`, so that a client can say them in the reader's language. Absent
+    /// when the module does not send them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<SummaryLineDto>,
     /// The shared icon name.
     pub icon: String,
     /// The media type, when present.
@@ -80,6 +84,7 @@ impl SearchItem {
             title: summary.title,
             subtitle: summary.subtitle,
             in_own_space: summary.in_own_space,
+            line: summary.line,
             icon: summary.icon,
             mime: summary.mime,
             updated_at: summary.updated_at,
@@ -653,6 +658,7 @@ fn components() -> Components {
     let mut components = Components::new();
     for (name, schema) in [
         ("SearchItem", SearchItem::schema()),
+        ("SummaryLineDto", SummaryLineDto::schema()),
         ("SearchFacetCount", SearchFacetCount::schema()),
         ("SearchFacet", SearchFacet::schema()),
         ("SearchResponse", SearchResponse::schema()),
