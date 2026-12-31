@@ -102,7 +102,12 @@ def jobs_for(path: str) -> set[str]:
         return {"architecture"}
     if path.endswith(".md") and not path.startswith(("web/", "server/")):
         return set()
-    if path.startswith(("clients/packages/stube_module/assets/host/", "clients/packages/stube_module/web/")):
+    # Web tests load these from outside the web workspaces.
+    if path.startswith((
+        "clients/packages/stube_module/assets/host/",
+        "clients/packages/stube_module/test/fixtures/",
+        "clients/packages/stube_module/web/",
+    )):
         return {"web", "dart", "architecture"}
     if path.startswith("clients/swift/"):
         return {"swift", "api"} if "/Generated/" in path else {"swift", "architecture"}
@@ -165,6 +170,8 @@ def jobs_for(path: str) -> set[str]:
         return {"rust", "machete"}
     if path.startswith("server/crates/"):
         jobs = SERVER | {"machete"}
+        if path.startswith(tuple(f"server/crates/stube-identity/{part}/" for part in ("static", "templates", "testdata"))):
+            jobs.add("web")
         if path.startswith("server/crates/stube-sdk/"):
             jobs.add("semver")
         if path in {"server/crates/stube-sdk/src/web_contract.rs", "server/crates/stube-web/src/serve.rs"}:

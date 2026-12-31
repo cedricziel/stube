@@ -5,7 +5,9 @@ import { page, userEvent } from "vitest/browser";
 import "../../../packages/tokens/dist/tokens.css";
 import script from "../../../../server/crates/stube-identity/static/device-setup.js?raw";
 import styles from "../../../../server/crates/stube-identity/static/pages.css?raw";
-import template from "../../../../server/crates/stube-identity/templates/device_setup.html?raw";
+// The pages as the server serves them, which a test of `stube-identity` keeps current.
+import german from "../../../../server/crates/stube-identity/testdata/device-setup.de.html?raw";
+import english from "../../../../server/crates/stube-identity/testdata/device-setup.en.html?raw";
 
 const TOKEN = "a-token-that-nobody-else-sees";
 const details = {
@@ -16,13 +18,43 @@ const details = {
   apps: ["Calendar", "Contacts", "Tasks"],
 };
 
-/** Opens the server's page with `hash`, as identity renders it. */
-function open(hash: string, answer: () => Response) {
+/** Each platform, and the steps and the button it gets. */
+const DEVICES = [
+  ["iPhone", "", 5, "On an iPhone or iPad", "Download setup file", "phone"],
+  ["MacIntel", "", 5, "On an iPhone or iPad", "Download setup file", "phone"],
+  ["MacIntel", "", 0, "On a Mac", "Download setup file", "mac"],
+  [
+    "Linux armv8l",
+    "Android 16",
+    5,
+    "On Android",
+    "Continue with DAVx5",
+    "android",
+  ],
+] as const;
+
+/** Makes the browser look like the `platform` with `agent` and `touches`. */
+function pretend(platform: string, agent: string, touches: number) {
+  vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
+  vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(touches);
+}
+
+/** The buttons of the form that a person sees. */
+const offered = () =>
+  Array.from(
+    document.querySelectorAll<HTMLElement>("form button"),
+    (b) => !b.hidden && b.textContent,
+  ).filter(Boolean);
+
+/** Opens the server's page with `hash`. */
+function open(hash: string, answer: () => Response, served = english) {
   const fetch = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(answer()));
   vi.stubGlobal("fetch", fetch);
   history.replaceState(null, "", location.pathname + location.search + hash);
-  const content = template.split("{% block content %}")[1] ?? "";
-  document.body.innerHTML = `<style>${styles}</style><main class="card">${content.replace("{% endblock %}", "")}</main>`;
+  document.documentElement.lang = /<html lang="(\w+)"/.exec(served)?.[1] ?? "";
+  const main = /<main[^]*<\/main>/.exec(served)?.[0] ?? "";
+  document.body.innerHTML = `<style>${styles}</style>${main}`;
   const run = document.createElement("script");
   run.textContent = script;
   document.body.append(run);
@@ -156,32 +188,23 @@ describe("Device setup page", () => {
     await screen.findByText("Example family");
   });
 
-  it.each([
-    ["iPhone", "", 5, "On an iPhone or iPad", "Download setup file"],
-    ["MacIntel", "", 5, "On an iPhone or iPad", "Download setup file"],
-    ["MacIntel", "", 0, "On a Mac", "Download setup file"],
-    ["Linux armv8l", "Android 16", 5, "On Android", "Continue with DAVx5"],
-  ])("shows the steps of a %s %s with %i touches", async (...device) => {
-    const [platform, agent, touches, own, action] = device;
-    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(agent);
-    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
-    vi.spyOn(navigator, "maxTouchPoints", "get").mockReturnValue(touches);
-    open(`#${TOKEN}`, () => Response.json(details));
+  it.each(DEVICES)(
+    "shows the steps of a %s %s with %i touches",
+    async (...device) => {
+      const [platform, agent, touches, own, action] = device;
+      pretend(platform, agent, touches);
+      open(`#${TOKEN}`, () => Response.json(details));
 
-    await screen.findByText("Example family");
-    expect(
-      screen
-        .getAllByRole("heading", { name: /^On / })
-        .map((h) => h.textContent),
-    ).toEqual([own]);
-    expect(
-      Array.from(
-        document.querySelectorAll<HTMLElement>("form button"),
-        (b) => !b.hidden && b.textContent,
-      ).filter(Boolean),
-    ).toEqual([action]);
-    vi.restoreAllMocks();
-  });
+      await screen.findByText("Example family");
+      expect(
+        screen
+          .getAllByRole("heading", { name: /^On / })
+          .map((h) => h.textContent),
+      ).toEqual([own]);
+      expect(offered()).toEqual([action]);
+      vi.restoreAllMocks();
+    },
+  );
 
   it("names the app that shows the lists, only with Tasks", async () => {
     const step = () => document.getElementById("setup-own");
@@ -223,11 +246,45 @@ describe("Device setup page", () => {
       ["to", "davx5"],
     ]);
   });
+});
+
+describe.each([
+  ["English", english],
+  ["German", german],
+])("Device setup page in %s", (_, served) => {
+  it("takes the token out of the address and names the household", async () => {
+    open(`#${TOKEN}`, () => Response.json(details), served);
+
+    expect(location.href).not.toContain(TOKEN);
+    await screen.findByText("Example family");
+    expect(
+      new FormData(document.querySelector("form") ?? undefined).get("token"),
+    ).toBe(TOKEN);
+    expect(document.querySelector("main")?.textContent).not.toContain("{{");
+  });
+
+  it.each(DEVICES)(
+    "offers a %s %s with %i touches its own steps",
+    async (...device) => {
+      const [platform, agent, touches, , , kind] = device;
+      pretend(platform, agent, touches);
+      open(`#${TOKEN}`, () => Response.json(details), served);
+      await screen.findByText("Example family");
+
+      const steps = screen
+        .getAllByRole("heading", { level: 2 })
+        .map((h) => h.parentElement?.dataset["on"])
+        .filter(Boolean);
+      expect(steps).toEqual([kind]);
+      expect(offered()).toHaveLength(1);
+      vi.restoreAllMocks();
+    },
+  );
 
   it.each(["light", "dark"])("is readable on a phone in %s", async (theme) => {
     await page.viewport(390, 844);
     document.documentElement.dataset["theme"] = theme;
-    open(`#${TOKEN}`, () => Response.json(details));
+    open(`#${TOKEN}`, () => Response.json(details), served);
     await screen.findByText("Example family");
 
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);

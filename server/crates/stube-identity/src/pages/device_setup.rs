@@ -230,3 +230,36 @@ fn davx5(public_url: &Url, setup: &Redeemed, path: &str) -> Zeroizing<String> {
         setup.account.username, *setup.password.value
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use axum::body::to_bytes;
+    use axum::http::HeaderMap;
+
+    use super::*;
+    use crate::accounts::Language;
+
+    /// `web/system` tests the page's script against these files, so they hold the page as
+    /// served. `UPDATE_FIXTURES=1` writes them anew.
+    #[tokio::test]
+    async fn the_checked_in_pages_are_the_served_ones() {
+        for (language, name) in [(Language::English, "en"), (Language::German, "de")] {
+            let response = texts::answer_in(language, &HeaderMap::new(), page()).await;
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let served = String::from_utf8(body.to_vec()).unwrap() + "\n";
+            let file = format!(
+                "{}/testdata/device-setup.{name}.html",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            if std::env::var_os("UPDATE_FIXTURES").is_some() {
+                std::fs::write(&file, &served).unwrap();
+            }
+            assert_eq!(
+                std::fs::read_to_string(&file).unwrap_or_default(),
+                served,
+                "{file} is stale: run `UPDATE_FIXTURES=1 cargo test -p stube-identity {}`",
+                "the_checked_in_pages_are_the_served_ones"
+            );
+        }
+    }
+}
