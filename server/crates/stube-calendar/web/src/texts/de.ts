@@ -347,6 +347,7 @@ export const de: Texts = {
     aboutYours:
       "Nur du siehst ihn in dieser Farbe, auf allen deinen Geräten. Für andere ändert sich nichts.",
     name: "Name",
+    nameMissing: "Gib dem Kalender einen Namen.",
     colour: "Farbe",
     colours: {
       teal: "Türkis",

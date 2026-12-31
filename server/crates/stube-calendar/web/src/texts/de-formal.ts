@@ -110,6 +110,7 @@ export const deFormal: Texts = {
   },
   naming: {
     ...de.naming,
+    nameMissing: "Geben Sie dem Kalender einen Namen.",
     yours: (name) => `Ihre Farbe für „${name}“`,
     aboutNew:
       "Nur Sie sehen diesen Kalender und was darin steht. Sie können ihn danach teilen.",

@@ -97,6 +97,7 @@ export function fileActions(
     icon: "trash",
     danger: true,
     hint: "Delete",
+    keyLabel: t.deleteKey,
     onselect: () => {
       does.trash(changeable);
     },

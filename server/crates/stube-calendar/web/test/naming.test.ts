@@ -109,8 +109,11 @@ test("says which field is wrong", async () => {
     201,
   );
   await press("New calendar");
+  await view.findByRole("dialog", { name: "New calendar" });
+  // A name that the server refuses for a reason the window does not check.
+  await type("Klub");
   await press("Add calendar");
-  const name = await view.findByLabelText("Name");
+  const name = view.getByLabelText("Name");
   await waitFor(() => {
     expect(name.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(name);
@@ -183,4 +186,24 @@ test("the dialog fits a phone in both themes", async () => {
     expect(await axeViolations(view.container)).toEqual([]);
   }
   delete document.documentElement.dataset["theme"];
+});
+
+test("a_missing_name_shows_at_the_field_before_anything_is_sent", async () => {
+  const { fake, view, press, type } = await open(201);
+  await press("New calendar");
+  await view.findByRole("dialog", { name: "New calendar" });
+  await type("  ");
+  await press("Add calendar");
+
+  const field = view.getByLabelText("Name");
+  await waitFor(() => {
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+  });
+  expect(document.activeElement).toBe(field);
+  view.getByText("Give the calendar a name.");
+  expect(fake.sent).toEqual([]);
+
+  await type("Club");
+  await press("Add calendar");
+  await view.findByRole("checkbox", { name: "Club" });
 });

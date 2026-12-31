@@ -1,6 +1,6 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mount } from "./mount.ts";
+import { mount } from "../src/index.ts";
 import {
   HOME,
   SPACES,
@@ -24,11 +24,15 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-function open(create: (request: Request) => Promise<Response>) {
+function open(
+  create: (request: Request) => Promise<Response>,
+  locale = "en",
+) {
   const el = document.createElement("div");
   document.body.append(el);
   let created = false;
   const ctx = filesContext({
+    session: { locale },
     route: `/folder/${DOCS.id}`,
     api: {
       ...SPACES,
@@ -48,14 +52,16 @@ function open(create: (request: Request) => Promise<Response>) {
       },
     },
   });
+  // German loads its texts first.
   const handle = mount(el, ctx);
-  cleanup.push(() => handle.unmount());
+  cleanup.push(async () => (await handle).unmount());
   return { el, ctx };
 }
 
 const newFolderButton = (el: HTMLElement): HTMLElement | undefined =>
   [...el.querySelectorAll<HTMLElement>(".bar button")].find(
-    (candidate) => candidate.textContent.trim() === "New folder",
+    (candidate) =>
+      ["New folder", "Neuer Ordner"].includes(candidate.textContent.trim()),
   );
 
 async function name(el: HTMLElement, value: string): Promise<HTMLElement> {
@@ -102,23 +108,42 @@ describe("New folder", () => {
     expect(row.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("taken_name_shows_in_the_field", async () => {
-    const { el } = open(() =>
-      Promise.resolve(
-        problem(409, "urn:stube:problem:files:name-conflict", "Name taken", {
-          detail: "A file or folder with this name exists here.",
-          existing: TAXES.id,
-        }),
-      ),
+  const taken = () =>
+    Promise.resolve(
+      problem(409, "urn:stube:problem:files:name-conflict", "Name taken", {
+        detail: "An item with this name already exists here",
+        existing: TAXES.id,
+      }),
     );
+
+  it.each([
+    ["en", "Something with this name is already here."],
+    ["de", "Hier gibt es schon etwas mit diesem Namen."],
+  ])("taken_name_shows_in_the_field_in_%s", async (locale, words) => {
+    const { el } = open(taken, locale);
     const dialog = await name(el, "Taxes");
     await waitFor(() => {
-      expect(dialog.textContent).toContain(
-        "A file or folder with this name exists here.",
-      );
+      expect(dialog.textContent).toContain(words);
     });
+    expect(dialog.textContent).not.toContain("An item with this name");
     expect(dialog.hasAttribute("open")).toBe(true);
   });
+
+  it.each([
+    ["en", "a/b", "A name can't contain / or \\."],
+    ["de", "a\\b", "Ein Name darf weder / noch \\ enthalten."],
+  ])(
+    "a_slash_is_named_before_anything_is_sent_in_%s",
+    async (locale, value, words) => {
+      const create = vi.fn(taken);
+      const { el } = open(create, locale);
+      const dialog = await name(el, value);
+      await waitFor(() => {
+        expect(dialog.textContent).toContain(words);
+      });
+      expect(create).not.toHaveBeenCalled();
+    },
+  );
 
   it("listing_failure_after_create_still_closes", async () => {
     const { el, ctx } = open(() =>
