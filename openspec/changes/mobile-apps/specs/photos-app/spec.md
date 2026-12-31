@@ -335,6 +335,72 @@ After a sign-in in Photos, the app SHALL offer backup setup before the library, 
 - **WHEN** a person signs in to an account whose backup is set up on this phone, or whose setup there cannot be told
 - **THEN** the step is not offered
 
+### Requirement: A run in progress is read at a glance
+
+While a run made in the open app sends, the Backup screen SHALL show a ring with the share of the run's items that are saved, "Backing up", how many of the run are saved, the network and the time the run started, and below a line the item being sent with its size and its own bar. It SHALL leave out whatever it does not know and SHALL NOT estimate when the run ends. A scheduled background run has no such card.
+
+#### Scenario: A run is sending
+
+- **WHEN** a person looks at the Backup screen while a run sends
+- **THEN** it shows the ring, "286 of 1327 in this backup", "On Wi-Fi · started 17:45", the file's name and size with its bar, the run's bytes and how many are left
+
+#### Scenario: The library is still being read
+
+- **WHEN** the run does not know its total yet
+- **THEN** the ring turns without a figure and no count of the whole is shown
+
+#### Scenario: Large text
+
+- **WHEN** the text is enlarged
+- **THEN** the ring stands above its words and no word is cut
+
+### Requirement: A run shows what is next and what is saved
+
+Below the running card the Backup screen SHALL show "Up next" with how many of the run are still to go and up to four small pictures, the item being sent first and the waiting ones faded, and "Just saved" with up to three. The pictures SHALL come from the phone's own library, SHALL NOT cause a download from iCloud, and where the phone holds none a plain tile stands. Each tile SHALL be named for a screen reader.
+
+#### Scenario: An item kept only in iCloud
+
+- **WHEN** the phone holds no small picture of an item and an original only in iCloud
+- **THEN** its tile is plain and nothing is downloaded
+
+### Requirement: A held backup says how much is safe
+While a backup waits or is paused, the Backup screen SHALL set the status mark above its words, show a crossed-out cloud where the server cannot be reached over the current network, and name the time the wait began only when the app saw it begin. It SHALL offer no button that only waits.
+
+#### Scenario: A full store
+- **WHEN** the backup is paused because the storage is full and nobody saw it begin
+- **THEN** the screen names no time
+
+#### Scenario: A run loses Wi-Fi
+- **WHEN** a run the app is watching starts to wait for Wi-Fi with 412 of 1,327 items saved
+- **THEN** the screen says since when, that it goes on by itself on Wi-Fi, and that 915 items are only on this phone
+
+#### Scenario: What is safe
+- **WHEN** a held backup's library is counted
+- **THEN** the screen says how many items are saved on Stube and how many are only on this phone, with a bar of the two
+
+#### Scenario: The library is not counted
+- **WHEN** the backup waits and the library is being counted
+- **THEN** no number of saved items is given
+
+### Requirement: Mobile data is offered where a backup waits for Wi-Fi
+While a backup waits for Wi-Fi and mobile data is not allowed, the Backup screen SHALL offer to use mobile data, also where nothing goes on by itself, unless it knows that only videos wait. Before anything is saved it SHALL say how many items wait, as photos where that is known, that videos keep waiting, and where to turn it off. Confirming SHALL allow mobile data for photos only.
+
+#### Scenario: A press on mobile data
+- **WHEN** automatic backup is off and the person presses "Back up now" on mobile data
+- **THEN** mobile data is offered
+
+#### Scenario: Only videos wait
+- **WHEN** the backup waits for Wi-Fi and no photo waits
+- **THEN** mobile data is not offered
+
+#### Scenario: Cancel
+- **WHEN** the person cancels the question
+- **THEN** the saved rules are unchanged and nothing is sent
+
+#### Scenario: Confirmed
+- **WHEN** the person confirms with a photo and a video waiting
+- **THEN** the photo is sent and the video waits for Wi-Fi
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

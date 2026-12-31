@@ -124,14 +124,33 @@ class GermanListShareTexts extends ListShareTexts {
   @override
   String leaveQuestion(String list) => '„$list“ verlassen?';
   @override
-  String leaveEffect(String? owner, {required bool keep}) => keep
+  String leaveEffect(
+    String? owner, {
+    required bool keep,
+    required bool ownerless,
+  }) => keep
       ? 'Damit endet nur die Freigabe mit ${formal ? 'Ihrem' : 'deinem'} Namen. ${formal ? 'Sie sehen' : 'Du siehst'} die Liste weiter, weil der ganze Haushalt sie hat, ${formal ? 'können' : 'kannst'} sie aber vielleicht nicht mehr ändern.'
-      : '${formal ? 'Sie sehen' : 'Du siehst'} die Liste und ihre Aufgaben dann nicht mehr, auch nicht auf dem Handy. Nur ${owner ?? 'wer sie angelegt hat'} kann sie wieder mit ${formal ? 'Ihnen' : 'dir'} teilen.';
+      : '${formal ? 'Sie sehen' : 'Du siehst'} die Liste und ihre Aufgaben dann nicht mehr, auch nicht auf dem Handy. ${ownerless ? 'Sie gehört niemandem mehr, der sie wieder mit ${formal ? 'Ihnen' : 'dir'} teilen könnte' : 'Nur ${owner ?? 'wer sie angelegt hat'} kann sie wieder mit ${formal ? 'Ihnen' : 'dir'} teilen'}.';
   @override
   String left(String list) => 'Die Liste „$list“ wurde verlassen.';
   @override
   String get notAllowed =>
       'Das ist nicht mehr erlaubt. Es wurde nichts geändert.';
+  @override
+  String ownerLeft({required bool change, required bool take}) =>
+      'Diese Liste gehört niemandem mehr. ${formal ? 'Sie können' : 'Du kannst'} ${change ? 'die Aufgaben ändern' : 'sie nur ansehen'}${take ? ' oder sie übernehmen' : ''}.';
+  @override
+  String get takeOver => 'Liste übernehmen';
+  @override
+  String takeOverQuestion(String list) => '„$list“ übernehmen?';
+  @override
+  String takeOverEffect({required bool change}) =>
+      'Diese Liste gehört niemandem mehr. Danach gehört sie ${formal ? 'Ihnen' : 'dir'}, und ${formal ? 'Sie können' : 'du kannst'} ${change ? '' : 'ihre Aufgaben ändern und '}sie teilen, umbenennen und löschen. Für alle anderen bleibt alles gleich.';
+  @override
+  String tookOver(String list) =>
+      'Die Liste „$list“ gehört jetzt ${formal ? 'Ihnen' : 'dir'}.';
+  @override
+  String get hasOwner => 'Diese Liste gehört inzwischen jemandem.';
   @override
   String get cannotDoTask =>
       'Diese Person kann die Liste nicht ändern. ${formal ? 'Wählen Sie' : 'Wähle'} jemanden, der das kann.';

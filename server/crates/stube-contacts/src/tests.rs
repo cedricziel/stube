@@ -1100,7 +1100,7 @@ async fn account_export_holds_my_added_books() {
 }
 
 #[tokio::test]
-async fn household_export_leaves_added_books_out() {
+async fn household_export_holds_only_what_everyone_sees() {
     use stube_sdk::{
         authz::{SubjectRef, TupleKey, TupleWrite},
         exports::ExportTarget::Household,

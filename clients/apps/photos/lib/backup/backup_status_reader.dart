@@ -33,7 +33,11 @@ final class LedgerStatusSnapshot {
     this.parts = const {},
     this.leftOutByPerson = 0,
     this.leftOutByPersonRows = const [],
+    this.queuedPhotos = 0,
   });
+
+  /// The [queued] items that are not videos.
+  final int queuedPhotos;
 
   /// Items of shared albums that wait because they could not be read.
   final int unreadShared;
@@ -117,6 +121,10 @@ extension BackupLedgerStatus on BackupLedger {
       await _requireDevice(db, deviceId);
       final limit = listLimit.clamp(0, photosBackupMaxListRows);
       final counts = await db.countItems(
+        deviceId,
+        includeVideos: includeVideos,
+      );
+      final videos = await db.countWaitingVideos(
         deviceId,
         includeVideos: includeVideos,
       );
@@ -205,6 +213,7 @@ extension BackupLedgerStatus on BackupLedger {
         failed: of(PartState.failed),
         leftOut: of(PartState.leftOut) + of(PartState.tooLarge),
         queued: of(PartState.waiting),
+        queuedPhotos: of(PartState.waiting) - videos,
         failedRows: failedRows,
         openRows: [
           for (final row in openRows)

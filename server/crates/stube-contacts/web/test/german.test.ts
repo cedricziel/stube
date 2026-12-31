@@ -237,6 +237,10 @@ const spoken = (texts: Texts) => [
   texts.audience.you("contacts"),
   texts.books.from(undefined, true),
   texts.leave.people("x", undefined),
+  texts.leave.ownerless("x"),
+  texts.did.bookTaken("x"),
+  texts.audience.left(true),
+  texts.takeOver.description(false),
   texts.audience.people([], 2),
 ];
 
@@ -302,4 +306,23 @@ test("translates every text", () => {
     "Optional",
     "Name",
   ]);
+});
+
+test("takes over an address book in German", async () => {
+  const fake = household();
+  const left = { seen_by: "people", can_change: false, can_take_over: true };
+  const verein = { id: added, kind: "added", name: "Verein", contacts: 3 };
+  fake.books.push({ ...verein, ...left } as (typeof fake.books)[number]);
+  await open(fake);
+  await press("Alle 3 Adressbücher");
+  await screen.findByText("Gehört niemandem mehr, nur zum Ansehen");
+  await press("Mehr zu Verein");
+  const takeOver = { name: "Adressbuch übernehmen" };
+  await userEvent.click(screen.getByRole("menuitem", takeOver));
+  await screen.findByText(de.takeOver.description(false));
+  await sound(el);
+  await press(takeOver.name);
+  await waitFor(() => {
+    expect(fake.ctx.calls.toast[0]?.message).toBe("Verein gehört jetzt dir");
+  });
 });

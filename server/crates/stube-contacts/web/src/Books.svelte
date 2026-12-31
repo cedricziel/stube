@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Checkbox, MenuButton, type MenuItem } from "@stube/ui";
-  import { nameOf, ofOther, people, type Book } from "./api.ts";
+  import { nameOf, ofOther, ownerless, people, type Book } from "./api.ts";
   import { texts } from "./texts/index.ts";
 
   let {
@@ -18,6 +18,7 @@
   } = $props();
   const t = texts().books;
   function about(book: Book) {
+    if (ownerless(book)) return t.left(book.can_change);
     if (ofOther(book)) return t.from(book.whose, book.can_change);
     if (book.seen_by === "you") return t.you;
     return book.seen_by === "people" ? t.people(people(book)) : t.household;

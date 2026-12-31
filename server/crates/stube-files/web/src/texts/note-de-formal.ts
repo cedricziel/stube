@@ -11,6 +11,11 @@ export const note: NoteTexts = {
   upload,
   noEditor:
     "Der Editor konnte nicht geladen werden. Laden Sie die Seite neu, um zu schreiben.",
+  status: {
+    ...du.status,
+    unkept:
+      "Dieser Browser bewahrt ungespeicherten Text nicht auf. Lassen Sie diese Seite offen, bis die Notiz gespeichert ist.",
+  },
   page: {
     ...du.page,
     unchanged:
@@ -42,6 +47,8 @@ export const note: NoteTexts = {
       `Jemand anderes hat „${title}“ inzwischen geändert. Der andere Text bleibt erhalten, und Ihrer steht in „${other}“.`,
     ownNotes: (title) =>
       `Ihr Text steht in „${title}“, in Ihren eigenen Notizen.`,
+    resumed: (title) =>
+      `Ihr noch nicht gespeicherter Text in „${title}“ ist jetzt gespeichert.`,
     copied: (name, home, updates) =>
       du.save.copied(name, home, updates).replace("Dein Text", "Ihr Text"),
     changedAlone: (name) =>

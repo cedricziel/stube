@@ -938,3 +938,59 @@ async fn a_household_tag_from_before_a_restore_is_412_after_it() {
         assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED, "{restored}");
     }
 }
+
+/// Ends the wait of the one statement that waits for a lock, as the statement timeout does.
+async fn end_the_wait(f: &Fixture) {
+    loop {
+        let mut tx = f.db().instance_tx().await.unwrap();
+        let ended: i64 = sqlx::query_scalar(
+            "SELECT count(pg_cancel_backend(pid)) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        if ended > 0 {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+/// Someone is still saving, for example a large import, so the change of a member waits.
+#[tokio::test]
+async fn member_change_that_waits_too_long_says_try_again() {
+    let f = Fixture::new().await;
+    let home = Home::new(&f).await;
+    let api = f.api().await;
+    let owner = home.as_(&f, home.owner, Role::Owner);
+    let member = format!("/household/members/{}", home.member);
+    let mut saving = f.db().instance_tx().await.unwrap();
+    sqlx::query("SELECT 1 FROM core.authz_revisions WHERE household_id = $1 FOR SHARE")
+        .bind(home.id)
+        .fetch_one(saving.conn())
+        .await
+        .unwrap();
+    for (method, body) in [
+        (Method::DELETE, None),
+        (Method::PATCH, Some(json!({"role": "guest"}))),
+    ] {
+        let (answer, ()) = tokio::join!(
+            api.send(&owner, method.clone(), &member, body, &[]),
+            end_the_wait(&f)
+        );
+        assert_eq!(
+            answer.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{method}: {}",
+            answer.text
+        );
+        assert_eq!(answer.body["type"], "urn:stube:problem:not-ready");
+    }
+    assert_eq!(role_in(&f, home.id, home.member).await, "member");
+    saving.commit().await.unwrap();
+
+    let removed = api.send(&owner, Method::DELETE, &member, None, &[]).await;
+    assert_eq!(removed.status, StatusCode::NO_CONTENT, "{}", removed.text);
+}
