@@ -3700,6 +3700,26 @@
         ],
         "type": "object"
       },
+      "CreatedFilesProviderSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_in",
+          "server"
+        ],
+        "type": "object"
+      },
       "CreatedInvitation": {
         "additionalProperties": false,
         "properties": {
@@ -34293,6 +34313,73 @@
         "responses": {
           "204": {
             "description": "The provider is no longer linked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/me/files-provider-sign-ins": {
+      "post": {
+        "operationId": "createFilesProviderSignIn",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedFilesProviderSignIn"
+                }
+              }
+            },
+            "description": "The code, sent only this once"
           },
           "401": {
             "content": {

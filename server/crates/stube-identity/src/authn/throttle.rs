@@ -42,6 +42,9 @@ pub enum Bucket {
     WebHandoff,
     /// Codes for the Watch asked for per account: 10 per minute, used or not.
     WatchSignIn,
+    /// Codes for the Files app and Finder asked for per account: 10 per minute,
+    /// used or not.
+    FilesProviderSignIn,
     /// Device setup links made per account: 10 per minute, used or not.
     DeviceSetupAccount,
     /// Failed `/device-setup` attempts per client IP: 20 per 15 minutes.
@@ -56,7 +59,7 @@ pub enum Bucket {
 
 impl Bucket {
     /// Every bucket.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::LoginUsername,
         Self::LoginIp,
         Self::AppPasswordUsername,
@@ -69,6 +72,7 @@ impl Bucket {
         Self::ClientAuth,
         Self::WebHandoff,
         Self::WatchSignIn,
+        Self::FilesProviderSignIn,
         Self::DeviceSetupAccount,
         Self::DeviceSetupIp,
         Self::DeviceStartIp,
@@ -92,6 +96,7 @@ impl Bucket {
             Self::ClientAuth => "client_auth:client",
             Self::WebHandoff => "web_handoff:account",
             Self::WatchSignIn => "watch_sign_in:account",
+            Self::FilesProviderSignIn => "files_provider_sign_in:account",
             Self::DeviceSetupAccount => "device_setup:account",
             Self::DeviceSetupIp => "device_setup:ip",
             Self::DeviceStartIp => "device_start:ip",
@@ -109,6 +114,7 @@ impl Bucket {
             | Self::ClientAuth
             | Self::WebHandoff
             | Self::WatchSignIn
+            | Self::FilesProviderSignIn
             | Self::DeviceSetupAccount
             | Self::DeviceIp
             | Self::DeviceSession => 10,
@@ -134,9 +140,11 @@ impl Bucket {
             | Self::DeviceIp
             | Self::DeviceSession => Duration::minutes(15),
             Self::DcrIp | Self::CimdIp => Duration::hours(1),
-            Self::ClientAuth | Self::WebHandoff | Self::WatchSignIn | Self::DeviceSetupAccount => {
-                Duration::minutes(1)
-            }
+            Self::ClientAuth
+            | Self::WebHandoff
+            | Self::WatchSignIn
+            | Self::FilesProviderSignIn
+            | Self::DeviceSetupAccount => Duration::minutes(1),
         }
     }
 }

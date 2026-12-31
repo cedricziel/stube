@@ -1,25 +1,71 @@
-//! The sign-in of Hub on Apple Watch (hub-watch-direct-connection design.md): Hub asks for
-//! a code and passes it to the paired Watch, which redeems it with the device grant for a
-//! refresh family of its own, linked to Hub's.
+//! The clients Hub signs in: itself on Apple Watch (hub-watch-direct-connection design.md)
+//! and Stube's place in the Files app and Finder (apple-files-provider design.md). Hub asks
+//! for a code and passes it on. Redeeming it with the device grant gives a refresh family of
+//! its own, linked to Hub's.
 //!
-//! `stube-watch` cannot start a device request, so nobody can send a member a link that
-//! lets a Watch change their lists.
+//! These clients cannot start a device request, so nobody can send a member a link that lets
+//! a Watch change their lists or a computer read their files.
 
+use stube_sdk::principal::{Scopes, UPLOAD_SCOPE};
 use stube_sdk::{AccountId, HouseholdId};
 use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use super::device::DeviceGrants;
-use super::{Failure, Granted, TokenEndpoint, internal, invalid_grant};
+use super::{Failure, Granted, TokenEndpoint, internal, invalid_grant, revoke_siblings};
 use crate::authn::throttle::Bucket;
 use crate::crypto::{OpaqueKind, OpaqueToken};
-use crate::oauth::clients::{APP_CLIENT_ID, Client, WATCH_CLIENT_ID};
+use crate::oauth::clients::{APP_CLIENT_ID, Client, FILES_PROVIDER_CLIENT_ID, WATCH_CLIENT_ID};
 use crate::tokens::jwt::AMR_DEVICE;
 use crate::tokens::verify::Resource;
 
-/// All the Watch may ever get.
-const WATCH_SCOPES: [&str; 3] = ["tasks:read", "tasks:write", "calendar:read"];
-/// How long the Watch has to redeem a code.
+/// A client that only Hub signs in.
+#[derive(Debug)]
+pub(crate) struct ByHub {
+    client: &'static str,
+    /// All it may ever get.
+    scopes: &'static [&'static str],
+    bucket: Bucket,
+    /// Whether a new sign-in ends the one before, because both are on Hub's own device.
+    replaces: bool,
+}
+
+/// Hub on the paired Apple Watch.
+pub(crate) static WATCH: ByHub = ByHub {
+    client: WATCH_CLIENT_ID,
+    scopes: &["tasks:read", "tasks:write", "calendar:read"],
+    bucket: Bucket::WatchSignIn,
+    replaces: false,
+};
+/// Stube in the Files app and Finder.
+pub(crate) static FILES_PROVIDER: ByHub = ByHub {
+    client: FILES_PROVIDER_CLIENT_ID,
+    scopes: &["files:read", "files:write", UPLOAD_SCOPE],
+    bucket: Bucket::FilesProviderSignIn,
+    replaces: true,
+};
+
+impl ByHub {
+    /// The one with the client ID `client`.
+    pub(super) fn of(client: &str) -> Option<&'static Self> {
+        [&WATCH, &FILES_PROVIDER]
+            .into_iter()
+            .find(|by_hub| by_hub.client == client)
+    }
+
+    /// What it gets from a sign-in that has `held`. Uploading alone is of no use without
+    /// writing files.
+    fn within(&self, held: &Scopes) -> Vec<&'static str> {
+        self.scopes
+            .iter()
+            .copied()
+            .filter(|scope| held.has(scope))
+            .filter(|scope| *scope != UPLOAD_SCOPE || held.has("files:write"))
+            .collect()
+    }
+}
+
+/// How long a code works.
 pub(crate) const CODE_LIFETIME: Duration = Duration::seconds(60);
 
 /// The sign-in of Hub that asks for a code.
@@ -32,14 +78,18 @@ pub(crate) struct Hub<'a> {
 }
 
 impl DeviceGrants {
-    /// A code that signs the Watch in; `None` when `hub` has ended or can hand nothing on.
-    pub(crate) async fn watch_code(&self, hub: &Hub<'_>) -> Result<Option<OpaqueToken>, Failure> {
+    /// A code that signs `by_hub` in; `None` when `hub` has ended or can hand nothing on.
+    pub(crate) async fn code_for(
+        &self,
+        by_hub: &ByHub,
+        hub: &Hub<'_>,
+    ) -> Result<Option<OpaqueToken>, Failure> {
         let inner = &self.endpoint.0;
         let now = inner.clock.now();
         // Every code counts, used or not.
         let _counted = inner
             .throttle
-            .reserve(Bucket::WatchSignIn, &hub.account.to_string(), now)
+            .reserve(by_hub.bucket, &hub.account.to_string(), now)
             .await?;
         let claims = inner
             .verifiers
@@ -49,10 +99,10 @@ impl DeviceGrants {
             return Ok(None);
         };
         // The token may have been narrowed to less than Hub's sign-in has.
-        let offered: Vec<&str> = WATCH_SCOPES
+        let offered: Vec<&str> = by_hub
+            .within(&claims.scope.split(' ').collect())
             .into_iter()
-            .filter(|scope| claims.scope.split(' ').any(|held| held == *scope))
-            .filter(|scope| self.has_module_of(scope))
+            .filter(|scope| *scope == UPLOAD_SCOPE || self.has_module_of(scope))
             .collect();
         let code = OpaqueToken::generate(OpaqueKind::Bare).map_err(|e| internal(&e))?;
         let mut tx = inner.db.instance_tx().await?;
@@ -67,7 +117,7 @@ impl DeviceGrants {
                AND f.household_id = $9 AND f.revoked_at IS NULL AND f.scopes && $3",
         )
         .bind(code.hash().as_bytes().as_slice())
-        .bind(WATCH_CLIENT_ID)
+        .bind(by_hub.client)
         .bind(&offered)
         .bind(now + CODE_LIFETIME)
         .bind(claims.answered_at())
@@ -94,10 +144,11 @@ struct Handed {
 }
 
 impl TokenEndpoint {
-    /// Redeems the code `presented` by the Watch's `client`, if Hub's sign-in still lives
-    /// in the same household.
-    pub(super) async fn watch_grant(
+    /// Redeems the code `presented` by `client`, which is `by_hub`, if Hub's sign-in still
+    /// lives in the same household.
+    pub(super) async fn by_hub_grant(
         &self,
+        by_hub: &ByHub,
         client: &Client,
         presented: &str,
     ) -> Result<Granted, Failure> {
@@ -127,12 +178,16 @@ impl TokenEndpoint {
             )
             .await?;
         let mut scopes = handed.scopes;
-        scopes.retain(|scope| parent.scopes.contains(scope));
-        // Nobody authenticated on the Watch.
+        let within = by_hub.within(&parent.scopes.iter().cloned().collect());
+        scopes.retain(|scope| within.contains(&scope.as_str()));
+        if by_hub.replaces {
+            revoke_siblings(&mut tx, parent.id, &client.id, now).await?;
+        }
+        // Nobody authenticated for this sign-in.
         parent.amr = vec![AMR_DEVICE.to_owned()];
         let granted = self.begin_child(&mut tx, client, parent, scopes).await?;
         tx.commit().await?;
-        tracing::info!(sid = %granted.issued.family, "a Watch signed in");
+        tracing::info!(client = %client.id, sid = %granted.issued.family, "Hub signed a client in");
         Ok(granted)
     }
 }
