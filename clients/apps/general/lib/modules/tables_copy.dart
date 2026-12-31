@@ -1,5 +1,10 @@
 part of 'tables.dart';
 
+final _storedDate = RegExp(r'^(\d{4})-(\d\d)-(\d\d)$');
+final _typedDate = RegExp(r'^(\d{1,2})\.(\d{1,2})\.(\d{4})$');
+final _typedDecimal = RegExp(r'^(-?\d+),(\d+)$');
+final _thousands = RegExp(r'^-?[1-9]\d{0,2}(\.\d{3})+(,\d*)?$');
+
 /// English and German words for the native Tables module.
 class _TablesCopy {
   const _TablesCopy({required this.german, required this.formal});
@@ -18,6 +23,70 @@ class _TablesCopy {
   final bool formal;
 
   String _you(String du, String sie) => formal ? sie : du;
+
+  /// A stored value as a person reads and types it. It stays text, so no digit is lost.
+  String shown(TableFieldKind kind, String stored) {
+    if (!german) return stored;
+    return switch (kind) {
+      TableFieldKind.decimal => stored.replaceFirst('.', ','),
+      TableFieldKind.date => stored.replaceFirstMapped(
+        _storedDate,
+        (m) => '${m[3]}.${m[2]}.${m[1]}',
+      ),
+      _ => stored,
+    };
+  }
+
+  /// A typed value as the server stores it, or what is wrong with it.
+  ({String text, _TablesText? problem}) typed(
+    TableFieldKind kind,
+    String text,
+  ) {
+    if (!german || text.isEmpty) return (text: text, problem: null);
+    switch (kind) {
+      case TableFieldKind.decimal:
+        // "1.234" is a thousand to one person and a little more than one to another.
+        if (_thousands.hasMatch(text)) {
+          return (text: text, problem: _TablesText.noThousandsPoint);
+        }
+        return (
+          text: text.replaceFirstMapped(
+            _typedDecimal,
+            (m) => '${m[1]}.${m[2]}',
+          ),
+          problem: null,
+        );
+      case TableFieldKind.date:
+        final date = _typedDate.firstMatch(text);
+        if (date == null) {
+          return (
+            text: text,
+            problem: _storedDate.hasMatch(text) ? null : _TablesText.typeDate,
+          );
+        }
+        final [day, month, year] = [
+          for (final part in date.groups([1, 2, 3])) int.parse(part!),
+        ];
+        final real = DateTime.utc(year, month, day);
+        if (real.month != month || real.day != day) {
+          return (text: text, problem: _TablesText.typeDate);
+        }
+        return (
+          text:
+              '${date[3]}-${date[2]!.padLeft(2, '0')}-${date[1]!.padLeft(2, '0')}',
+          problem: null,
+        );
+      case _:
+        return (text: text, problem: null);
+    }
+  }
+
+  /// What was typed in the language of [before], in this one.
+  String retyped(TableFieldKind kind, String text, _TablesCopy before) {
+    if (german == before.german) return text;
+    final read = before.typed(kind, text.trim());
+    return read.problem == null ? shown(kind, read.text) : text;
+  }
 
   String get tables => german ? 'Tabellen' : 'Tables';
   String get refresh => german ? 'Aktualisieren' : 'Refresh';
@@ -107,9 +176,12 @@ class _TablesCopy {
   String get ascending => german ? 'Aufsteigend' : 'Ascending';
   String get descending => german ? 'Absteigend' : 'Descending';
   String get filterValue => german ? 'Gesuchter Wert' : 'Value';
-  String get enterBooleanFilter => german
-      ? _you('Gib true oder false ein.', 'Geben Sie true oder false ein.')
-      : 'Enter true or false.';
+  String get noThousandsPoint => german
+      ? 'Bitte ohne Tausenderpunkt, zum Beispiel 1234,50.'
+      : 'Without a separator for thousands, for example 1234.50.';
+  String get typeDate => german
+      ? 'Bitte mit Tag, Monat und Jahr, zum Beispiel 20.12.2026.'
+      : 'With year, month and day, for example 2026-12-20.';
   String get noRowsTitle => german ? 'Noch keine Zeilen' : 'No rows yet';
   String get noRowsWriter => german
       ? _you('Füge die erste Zeile hinzu.', 'Fügen Sie die erste Zeile hinzu.')

@@ -151,6 +151,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.3 Start with "opens a table in German". Show Tables in German on the web.
 - [x] 8.3b Start with "shows numbers and dates the German way and keeps every digit". Tables in German shows and reads numbers with a decimal comma and shows dates as "02.11.2026". A number with a point for thousands is refused at the field. What is stored and exported stays the same.
 - [x] 8.3c Start with `hub_tables_speak_with_sie` and `every_sentence_with_du_has_one_with_sie`. Tables in Hub, which has pages of its own, speaks with "Sie" too and uses the words of Tables on the web.
+- [x] 8.3d Start with `hub_values_are_german`, `hub_yes_no_filter_is_a_choice` and `hub_a_typed_number_keeps_its_value_in_a_new_language`. Tables in Hub shows and reads numbers and dates in German as Tables on the web does, and a date is typed as "20.12.2026" too. The filter of a yes-or-no column offers "Ja" and "Nein" instead of asking for "true" or "false".
 
 - [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
 - [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.

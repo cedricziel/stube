@@ -23,6 +23,8 @@ A column keeps its type after it is created. When a table has columns, both clie
 2. Fill the fields by their column labels. A **Boolean** column is a checkbox on the web and **Blank**, **Yes** or **No** in Hub. For the example enter **Name** Drill, **Price** 12.30, **Bought** 2027-01-05, **Location** Garage and tick **Insured** on the web or choose **Yes** in Hub.
 3. Select **Add row**. Price keeps the exact decimal text 12.30.
 
+When Stube is in German, numbers have a decimal comma and dates start with the day. The same row reads 12,30 and 05.01.2027. In Hub you also type a date that way, for example 5.1.2027. Leave out separators for thousands: enter 1234,50.
+
 To change a row select **Open** on the web (its accessible name is **Open row Drill**) or select the row in Hub. The editor is **Row details**. Change fields and select **Save**. Clear a text, date or decimal field to blank its cell. To delete a row select **Delete row**, then **Delete** to confirm or **Keep row** to keep it. Deleting cannot be undone.
 
 To see changes from another person select **Refresh** or return to the window. On the web the grid shows columns in order; in a narrow window it keeps the first column and lists the other values beneath each row. In Hub a narrow screen leads each row with its first filled value and lists the other values beneath it.
@@ -46,7 +48,7 @@ On the web choose a column under **Filter column**, enter **Filter value** and w
 
 On the web select a column heading to sort by it. Select the heading again to reverse. In a narrow window use **Sort by** and **Sort direction**. **Default order** is the original row order.
 
-In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. **Boolean** filters take true or false. After applying, select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**.
+In Hub select **Filter**, choose a column chip, enter **Value** and select **Apply**. For a **Boolean** column choose **Yes** or **No** instead of entering a value. After applying, select **Clear filter** to remove it. Select **Sort**, choose **Default order** or a column, then **Ascending** or **Descending**, and select **Apply**.
 
 Filtering and sorting apply on the server. The grid loads 50 rows at a time. More rows load as you scroll; Hub also shows **Load more**.
 
