@@ -731,4 +731,4 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 
 ## 73. Photos app: the sign-out question counts the phone (scope `app-photos`)
 
-- [x] 73.1 The sign-out question counts what no run has seen, as the Library's pill does, and says it cannot tell when the phone cannot be looked through. Failing tests `a_photo_no_run_has_seen_is_counted`, `it_claims_no_count_it_does_not_have` and `it_says_in_both_germans_that_it_does_not_know` in `clients/apps/photos/test/photos_sign_out_test.dart`.
+- [x] 73.1 The sign-out question counts what no run has seen, as the Library's pill does, and says it cannot tell when the phone cannot be looked through. Failing tests `a_photo_no_run_has_seen_is_counted`, `it_claims_no_count_it_does_not_have`, `it_says_in_both_germans_that_it_does_not_know`, `a_number_the_record_knows_is_said_as_the_least_there_is`, `during_a_run_what_the_record_knows_is_still_said` and `a_second_read_that_fails_is_not_taken_for_nothing_waiting` in `clients/apps/photos/test/photos_sign_out_test.dart`.

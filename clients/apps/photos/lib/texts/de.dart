@@ -347,6 +347,9 @@ class GermanPhotosTexts extends PhotosTexts {
       : '$count Objekte sind noch nicht gesichert. Beim Abmelden werden sie nicht gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
 
   @override
+  String signOutAtLeast(int count) => 'Mindestens ${signOutWaiting(count)}';
+
+  @override
   String get shareNewPhotosQuestion => 'Auch neue Fotos teilen?';
 
   @override

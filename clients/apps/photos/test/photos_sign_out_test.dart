@@ -1,5 +1,6 @@
 // The sign-out question says what happens to photos still waiting, and never claims that
 // nothing waits when it cannot tell.
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -8,10 +9,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/automatic_backup.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_enrollment.dart' show backupScopeFor;
+import 'package:photos/backup/backup_policy.dart' show NetworkLink;
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 import 'package:photos/backup_pill.dart';
 import 'package:photos/import/import_queue_file.dart';
+import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_sign_out.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -38,6 +41,7 @@ void main() {
     WidgetTester tester, {
     int? waiting,
     bool setUp = true,
+    bool atLeast = false,
     bool? sharing,
     StubeLanguage language = StubeLanguage.english,
   }) async {
@@ -49,7 +53,11 @@ void main() {
         home: Scaffold(
           body: PhotosSignOutWords(
             key: UniqueKey(),
-            waiting: Future.value((setUp: setUp, items: waiting)),
+            waiting: Future.value((
+              setUp: setUp,
+              items: waiting,
+              atLeast: atLeast,
+            )),
             sharing: Future.value(sharing),
           ),
         ),
@@ -119,7 +127,7 @@ void main() {
       countUnrecorded: backup.unrecorded,
     );
 
-    expect(read, (setUp: true, items: 1));
+    expect(read, (setUp: true, items: 1, atLeast: false));
 
     // A phone whose library cannot be read is not said to hold nothing.
     w.source.level = LibraryAccess.denied;
@@ -130,7 +138,99 @@ void main() {
       now: DateTime.now(),
       countUnrecorded: backup.unrecorded,
     );
-    expect(blind, (setUp: true, items: null));
+    expect(blind, (setUp: true, items: null, atLeast: false));
+  });
+
+  testWidgets('a_number_the_record_knows_is_said_as_the_least_there_is', (
+    tester,
+  ) async {
+    expect(
+      (await said(tester, waiting: 300, atLeast: true)).first,
+      'At least 300 items aren’t backed up yet. Signing out doesn’t delete '
+      'them, and nothing is backed up while you’re signed out.',
+    );
+    expect(
+      (await said(tester, waiting: 1, atLeast: true)).first,
+      startsWith('At least 1 item isn’t backed up yet. Signing out doesn’t'),
+    );
+    expect(
+      (await said(
+        tester,
+        waiting: 300,
+        atLeast: true,
+        language: StubeLanguage.german,
+      )).first,
+      'Mindestens 300 Objekte sind noch nicht gesichert. Beim Abmelden werden '
+      'sie nicht gelöscht, und solange du abgemeldet bist, wird nichts '
+      'gesichert.',
+    );
+    expect(
+      (await said(
+        tester,
+        waiting: 1,
+        atLeast: true,
+        language: StubeLanguage.germanFormal,
+      )).first,
+      'Mindestens 1 Objekt ist noch nicht gesichert. Beim Abmelden wird es '
+      'nicht gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.',
+    );
+  });
+
+  Future<(BackupWorld, PhotosBackup, Directory)> waitingPhone() async {
+    final w = await BackupWorld.create(claimed: false);
+    addTearDown(w.close);
+    final backup = w.makeBackup(offerAutomatic: true, tasks: BackgroundTasks());
+    await w.register(backup);
+    final durable = w.directories.durableFor(
+      w.session.record.server,
+      w.session.record.accountId,
+    );
+    // No network: the run records what there is and sends nothing.
+    w.link = NetworkLink.none;
+    await backup.backUpOnOpen();
+    return (w, backup, durable);
+  }
+
+  test('during_a_run_what_the_record_knows_is_still_said', () async {
+    final (w, backup, durable) = await waitingPhone();
+    final hold = w.source.hold = Completer<void>();
+    w.source.reached = Completer<void>();
+    w.link = NetworkLink.wifi;
+    await backup.backUpNow();
+    await w.source.reached!.future;
+    addTearDown(() {
+      w.source.hold = null;
+      hold.complete();
+    });
+
+    final read = await readWaitingToBackUp(
+      durable: durable,
+      scope: w.scope,
+      openLedger: openExistingBackupLedger,
+      now: DateTime.now(),
+      countUnrecorded: backup.unrecorded,
+    );
+
+    expect(backup.busy, isTrue);
+    expect(read, (setUp: true, items: w.source.items.length, atLeast: true));
+  });
+
+  test('a_second_read_that_fails_is_not_taken_for_nothing_waiting', () async {
+    final (w, _, durable) = await waitingPhone();
+
+    final read = await readWaitingToBackUp(
+      durable: durable,
+      scope: w.scope,
+      openLedger: openExistingBackupLedger,
+      now: DateTime.now(),
+      // The record goes away while the phone is looked through.
+      countUnrecorded: (ledger, _, {required record}) async {
+        await ledger.close();
+        return 0;
+      },
+    );
+
+    expect(read, (setUp: true, items: null, atLeast: false));
   });
 
   testWidgets('one_item_is_said_in_the_singular', (tester) async {

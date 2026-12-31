@@ -73,6 +73,7 @@ class PhotosSignOutWords extends StatelessWidget {
     return switch (waiting?.items) {
       null => says.signOutUncounted,
       0 => says.signOutStopsBackup,
+      final count when waiting!.atLeast => says.signOutAtLeast(count),
       final count => says.signOutWaiting(count),
     };
   }

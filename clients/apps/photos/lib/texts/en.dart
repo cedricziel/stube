@@ -347,6 +347,9 @@ class EnglishPhotosTexts extends PhotosTexts {
       : '$count items aren’t backed up yet. Signing out doesn’t delete them, and nothing is backed up while you’re signed out.';
 
   @override
+  String signOutAtLeast(int count) => 'At least ${signOutWaiting(count)}';
+
+  @override
   String get shareNewPhotosQuestion => 'Share new photos too?';
 
   @override

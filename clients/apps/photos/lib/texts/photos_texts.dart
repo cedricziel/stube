@@ -359,6 +359,9 @@ abstract class PhotosTexts {
   /// Sign-out: how many items are not backed up.
   String signOutWaiting(int count);
 
+  /// Sign-out: how many items are not backed up at least, where the phone cannot be counted.
+  String signOutAtLeast(int count);
+
   // Backup settings.
 
   /// Share new photos question.

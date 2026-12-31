@@ -557,7 +557,7 @@ String backupSummaryWords(
 
 /// Whether a backup is set up, and how many items it has not backed up yet: null when that
 /// cannot be told.
-typedef WaitingToBackUp = ({bool setUp, int? items});
+typedef WaitingToBackUp = ({bool setUp, int? items, bool atLeast});
 
 /// How many items are not backed up yet, for the sign-out question: waiting and failed ones,
 /// and those on the phone that no run has seen ([countUnrecorded]). The items are null when the
@@ -576,7 +576,9 @@ Future<WaitingToBackUp?> readWaitingToBackUp({
       scope: scope,
       openLedger: openLedger,
     );
-    if (enrollment is BackupNotEnrolled) return (setUp: false, items: 0);
+    if (enrollment is BackupNotEnrolled) {
+      return (setUp: false, items: 0, atLeast: false);
+    }
     if (enrollment is! BackupEnrolled) return null;
     final controller = PhotosBackupStatusController(
       ledger: enrollment.ledger,
@@ -589,7 +591,7 @@ Future<WaitingToBackUp?> readWaitingToBackUp({
       await controller.refresh();
       final before = controller.status.value;
       if (before == null || before.phase == PhotosBackupPhase.unreadable) {
-        return (setUp: true, items: null);
+        return (setUp: true, items: null, atLeast: false);
       }
       final unrecorded = await countUnrecorded(
         enrollment.ledger,
@@ -598,13 +600,18 @@ Future<WaitingToBackUp?> readWaitingToBackUp({
       );
       // Counting also drops what waits and was deleted from the phone.
       await controller.refresh();
-      final status = controller.status.value!;
-      return (
-        setUp: true,
-        items: unrecorded == null
-            ? null
-            : status.waitingCount + status.failedCount + unrecorded,
-      );
+      final status = controller.status.value;
+      if (status == null || status.phase == PhotosBackupPhase.unreadable) {
+        return (setUp: true, items: null, atLeast: false);
+      }
+      final recorded = status.waitingCount + status.failedCount;
+      if (unrecorded != null) {
+        return (setUp: true, items: recorded + unrecorded, atLeast: false);
+      }
+      // The phone could not be looked through: only what the record knows is certain.
+      return recorded == 0
+          ? (setUp: true, items: null, atLeast: false)
+          : (setUp: true, items: recorded, atLeast: true);
     } finally {
       controller.dispose();
       await enrollment.ledger.close();
