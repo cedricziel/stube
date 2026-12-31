@@ -4,6 +4,7 @@ import { fireEvent, screen, within } from "@testing-library/dom";
 import { render } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
+import App from "../src/App.svelte";
 import { Formats, sortItems } from "../src/format.ts";
 import Items from "../src/Items.svelte";
 import NameDialog from "../src/NameDialog.svelte";
@@ -12,6 +13,8 @@ import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
 import { files as duFiles } from "../src/texts/files-de.ts";
 import { files as formalFiles } from "../src/texts/files-de-formal.ts";
+import { frame as duFrame } from "../src/texts/frame-de.ts";
+import { frame as formalFrame } from "../src/texts/frame-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
@@ -28,7 +31,16 @@ import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
 import Rescue from "../src/notes/Rescue.svelte";
 import { axeViolations } from "./axe.ts";
-import { fileId, folderId, node, problem } from "./fixtures.ts";
+import {
+  HOME,
+  SPACES,
+  fileId,
+  filesContext,
+  folder,
+  folderId,
+  node,
+  problem,
+} from "./fixtures.ts";
 import { BOOK, filled, openNotesIn } from "./notes-server.ts";
 import TextsWindow from "./TextsWindow.svelte";
 import { fakeServer, fileOf } from "./upload-server.ts";
@@ -60,6 +72,7 @@ const FORMAL = {
   versions: formalVersions,
   dialogs: formalDialogs,
   files: formalFiles,
+  frame: formalFrame,
 };
 
 it("opens_notes_in_german", async () => {
@@ -312,6 +325,44 @@ it("lists_files_in_german", async () => {
   ]);
 });
 
+it("opens_a_folder_of_the_files_window_in_german", async () => {
+  // The server calls the root of a person's own space "Home".
+  const home = node(HOME, "Home");
+  const rent = node(fileId(5), "Miete.pdf");
+  const { container } = show(App, {
+    ctx: filesContext({ api: { ...SPACES, ...folder(home, [rent]) } }),
+  });
+  await screen.findByText("1 Element");
+  screen.getByRole("listbox", { name: "Eigene Dateien" });
+  for (const name of ["Neuer Ordner", "Neue Notiz", "Hochladen", "Details"])
+    screen.getByRole("button", { name });
+  expect(await axeViolations(container)).toEqual([]);
+
+  // F6 finds the parts of the window whatever they are called.
+  const places = screen.getByRole("navigation", { name: "Orte" });
+  const list = screen.getByRole("listbox");
+  list.focus();
+  fireEvent.keyDown(list, { key: "F6", shiftKey: true });
+  if (!places.contains(document.activeElement))
+    fireEvent.keyDown(document.activeElement ?? list, {
+      key: "F6",
+      shiftKey: true,
+    });
+  expect(places.contains(document.activeElement)).toBe(true);
+});
+
+it("says_in_german_where_items_went", () => {
+  expect(formalFrame.moved("Miete.pdf", 1, "Verträge")).toBe(
+    "„Miete.pdf“ wurde nach „Verträge“ verschoben.",
+  );
+  expect(formalFrame.trashed(undefined, 3)).toBe(
+    "3 Elemente sind im Papierkorb.",
+  );
+  expect(formalFrame.cut("Miete.pdf", 1)).toBe(
+    "„Miete.pdf“ ist ausgeschnitten. Öffnen Sie einen Ordner und fügen Sie das Element dort ein.",
+  );
+});
+
 it("names_the_places_in_german", () => {
   show(Sidebar, {
     places: [
@@ -415,6 +466,13 @@ it("the_formal_texts_never_say_du", () => {
     search.count(0, false),
     search.count(2, true),
   ];
+  const around = (texts: typeof duFrame) =>
+    [1, 2].flatMap((count) => [
+      texts.cut("x", count),
+      texts.copy("x", count),
+      texts.trashed("x", count),
+      texts.moved("x", count, undefined),
+    ]);
   /** Asked above with whole problems. */
   const rest = (texts: typeof du) => ({
     ...texts,
@@ -428,6 +486,8 @@ it("the_formal_texts_never_say_du", () => {
       duDialogs,
       duFiles,
       lists(duFiles),
+      duFrame,
+      around(duFrame),
       askable(duWindow),
       said(duWindow),
     ]),
@@ -440,6 +500,8 @@ it("the_formal_texts_never_say_du", () => {
       formalDialogs,
       formalFiles,
       lists(formalFiles),
+      formalFrame,
+      around(formalFrame),
       askable(formalWindow),
       said(formalWindow),
     ]),

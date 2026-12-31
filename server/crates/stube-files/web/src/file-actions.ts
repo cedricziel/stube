@@ -23,6 +23,10 @@ const OPEN_WITH = "open-with-";
 /** Whether `action` opens a file in another module; the bar gathers those under one button. */
 export const opensWith = (action: MenuItem): boolean => action.id.startsWith(OPEN_WITH);
 
+/** Whether `action` opens a file in the module of `opener`. */
+export const isFor = (action: MenuItem, opener: Opener): boolean =>
+  action.id === OPEN_WITH + opener.module;
+
 /**
  * What a person may do with `items` of one folder. The bar, the menu and the phone's action sheet
  * all draw from this list. An external disk is read-only, so its items stay out of every change.

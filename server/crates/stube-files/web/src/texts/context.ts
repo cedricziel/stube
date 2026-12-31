@@ -1,6 +1,7 @@
 import { getContext, setContext } from "svelte";
 import type { DialogTexts } from "./dialogs-en.ts";
 import type { FilesTexts } from "./files-en.ts";
+import type { FrameTexts } from "./frame-en.ts";
 import type { NoteTexts } from "./note-en.ts";
 import type { NotesTexts } from "./notes-en.ts";
 import type { VersionsTexts } from "./versions-en.ts";
@@ -12,6 +13,7 @@ export interface WindowTexts {
   readonly versions: VersionsTexts;
   readonly dialogs: DialogTexts;
   readonly files: FilesTexts;
+  readonly frame: FrameTexts;
 }
 
 /**

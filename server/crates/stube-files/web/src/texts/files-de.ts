@@ -1,5 +1,10 @@
 import type { FilesTexts } from "./files-en.ts";
 
+const HERE = "diesem Ordner";
+/** A folder by its name in quotes, after "in". */
+export const inside = (folder: string): string =>
+  folder === HERE ? HERE : `„${folder}“`;
+
 /** The lists, places and search of Files in German with "du"; `files-de-formal.ts` has what differs. */
 export const files: FilesTexts = {
   places: {
@@ -85,10 +90,11 @@ export const files: FilesTexts = {
     label: "Dateien suchen",
     placeholder: "Teil eines Namens oder Text in einer Datei",
     close: "Suche schließen",
-    onlyIn: (folder) => `Nur in „${folder}“`,
+    here: HERE,
+    onlyIn: (folder) => `Nur in ${inside(folder)}`,
     title: "Deine Dateien durchsuchen",
     about: (folder) =>
-      `Gib einen Teil des Namens oder Text aus einer Datei ein${folder === null ? "" : `, um in „${folder}“ zu suchen`}.`,
+      `Gib einen Teil des Namens oder Text aus einer Datei ein${folder === null ? "" : `, um in ${inside(folder)} zu suchen`}.`,
     short: "Gib noch etwas mehr ein",
     shortAbout: (least) =>
       `Es müssen mindestens ${String(least)} Zeichen sein.`,
@@ -102,7 +108,7 @@ export const files: FilesTexts = {
     noneWord:
       "Versuche es mit einem ganzen Wort oder mindestens drei Buchstaben.",
     noneIn: (folder) =>
-      `Es wurde nur in „${folder}“ gesucht. Schalte die Einschränkung aus, um alle Dateien zu durchsuchen.`,
+      `Es wurde nur in ${inside(folder)} gesucht. Schalte die Einschränkung aus, um alle Dateien zu durchsuchen.`,
     noneAbout: "Prüfe die Schreibweise oder versuche es mit weniger Wörtern.",
     showIn: (name) => `${name} im Ordner anzeigen`,
     more: "Mehr anzeigen",
