@@ -1,4 +1,4 @@
 id = "inventory"
 name = "Inventory"
 version = "0.1.0"
-contract = "^1.62"
+contract = "^1.63"

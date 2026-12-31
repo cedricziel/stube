@@ -175,6 +175,7 @@ fn tool(
     ToolSpec {
         action: action.to_owned(),
         title: title.to_owned(),
+        title_in: Vec::new(),
         description: description.to_owned(),
         input_schema: input.to_string(),
         output_schema: json!({"type": "object"}).to_string(),
@@ -192,6 +193,7 @@ fn tool(
         output_trust: OutputTrust::UserControlled,
         always_confirm: false,
         may_always_confirm: None,
+        may_always_confirm_in: Vec::new(),
         transactional_replay: false,
         extra_scopes: Vec::new(),
         rest_counterpart: None,

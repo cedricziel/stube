@@ -38,7 +38,7 @@ The result is the folder `package/inventory` with `module.toml` and `module.wasm
 id = "inventory"
 name = "Inventory"
 version = "0.1.0"
-contract = "^1.62"
+contract = "^1.63"
 ```
 
 `name` is what people see, in at most 40 characters. `contract` says which versions of the module interface your component works with. The folder must have the same name as `id`. If you rename the module, change `build.sh` too.
@@ -69,6 +69,8 @@ Input and output schemas describe an object. The server checks the input against
 References such as `$ref`, combinations such as `anyOf`, and `pattern` are refused. An action cannot ask for scopes of its own.
 
 To refuse a call, answer with one of Stube's own 4xx problem types, such as `urn:stube:problem:not-found`. The caller gets that type without your detail text. Any other problem becomes a 500, and the server writes it to its log.
+
+`title_in` holds the title in other languages, such as `("de", "Artikel hinzufügen")`. Members see it when they allow an assistant to use the module.
 
 If an action sets `may_always_confirm`, the server asks the member every time. It does not call `call_confirmation` yet.
 
