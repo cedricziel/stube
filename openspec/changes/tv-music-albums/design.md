@@ -4,4 +4,6 @@ An album already returns all its tracks by disc, so the TV holds that list in me
 
 Previous restarts a track after three seconds and otherwise goes one back. A track that Apple TV cannot play stops the album and offers Next, so a listener knows that something was left out.
 
+The session holds the player, not the screen, so leaving Now Playing does not end the music. Everything that clears the session also ends it.
+
 The track list, album covers and artists share one paged grid. A track chosen from the title list still plays alone.

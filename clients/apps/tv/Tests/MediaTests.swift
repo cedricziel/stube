@@ -517,3 +517,32 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     stream.next()
     #expect(!stream.isPlaying)
 }
+
+@MainActor @Test func musicOutlivesNowPlaying() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    let connection = makeConnection(api)
+    connection.play(TrackQueue(tracks: albumTracks))
+    let first = try #require(connection.music)
+    try #require(await wait { first.elapsed > 0.05 })
+
+    let video = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
+    video.play()
+    #expect(await wait { !first.isPlaying })
+    video.stop()
+    #expect(connection.music === first && first.player.currentItem != nil)
+    first.togglePlayback()
+    #expect(first.isPlaying && connection.playing === first)
+
+    connection.play(TrackQueue(tracks: albumTracks, start: 2))
+    let second = try #require(connection.music)
+    #expect(first.player.currentItem == nil && !first.isPlaying)
+    #expect(second.track?.title == "Track 3" && second.isPlaying)
+
+    // A paused album is no longer the one playing, but leaves with the session too.
+    let other = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
+    other.play()
+    connection.suspend()
+    #expect(connection.music == nil && second.player.currentItem == nil && other.player.currentItem == nil)
+}

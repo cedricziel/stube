@@ -40,14 +40,19 @@ The TV SHALL list artists by name and SHALL show an opened artist's own albums b
 
 ### Requirement: Keep music playing while browsing
 
-The TV SHALL keep an album playing while the listener browses music and photos.
+The TV SHALL keep music playing while the listener browses music and photos.
 
 #### Scenario: Look at photos
 
 - **WHEN** a listener leaves Now Playing and opens photos
-- **THEN** the album continues and Music offers a way back to Now Playing
+- **THEN** the music continues, Play/Pause controls it outside a photo, and Music offers a way back to Now Playing
 
 #### Scenario: Stop the music
 
-- **WHEN** a video starts, the app goes to the background, or the viewer signs out or loses access
+- **WHEN** the app goes to the background, or the viewer signs out or loses access
 - **THEN** the music stops
+
+#### Scenario: Watch a video
+
+- **WHEN** a video starts
+- **THEN** the music pauses and the listener can continue it from Now Playing

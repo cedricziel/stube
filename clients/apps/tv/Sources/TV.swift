@@ -21,6 +21,7 @@ struct StubeTV: App {
                         Account(connection: connection)
                             .tabItem { Label("Account", systemImage: "person.circle") }
                     }
+                    .onPlayPauseCommand { connection.music?.togglePlayback() }
                 } else {
                     Connect(connection: connection)
                 }

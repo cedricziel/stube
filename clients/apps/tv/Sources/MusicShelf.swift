@@ -24,6 +24,11 @@
                 .frame(maxWidth: 640)
                 // Full width, so that Up from any cover lands here and not on the tab bar.
                 .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) {
+                    if let music = connection.music {
+                        NowPlayingLink(api: api, connection: connection, stream: music).frame(maxWidth: 440)
+                    }
+                }
                 .focusSection()
                 switch part {
                 case .albums:
@@ -214,7 +219,7 @@
 
         private func link(_ tracks: [Entry], start: Int, @ViewBuilder label: () -> some View) -> some View {
             NavigationLink {
-                NowPlaying(api: api, tracks: tracks, start: start, connection: connection)
+                NowPlaying(api: api, connection: connection, queue: TrackQueue(tracks: tracks, start: start))
             } label: {
                 label()
             }
