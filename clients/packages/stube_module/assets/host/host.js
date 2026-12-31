@@ -224,6 +224,9 @@ export function createApi({ origin, fetch, accountId, householdId, newKey, onUna
   };
 }
 
+/** Text this much smaller or larger than normal still fits the pages. */
+const TEXT_SCALE = { min: 0.85, max: 2 };
+
 /** The theme the app reports; `apply` mirrors it into the attributes the token styles select on. */
 export function createTheme(initial, root) {
   const listeners = new Set();
@@ -253,6 +256,14 @@ export function createTheme(initial, root) {
     root.dataset.theme = current.scheme;
     root.dataset.contrast = current.contrast;
     root.dataset.motion = current.reducedMotion ? "reduce" : "normal";
+    // The text size of the phone. The text styles of the tokens multiply by it.
+    const { textScale } = current;
+    if (Number.isFinite(textScale) && textScale !== 1)
+      root.style.setProperty(
+        "--text-scale",
+        String(Math.min(TEXT_SCALE.max, Math.max(TEXT_SCALE.min, textScale))),
+      );
+    else root.style.removeProperty("--text-scale");
   };
   reflect();
   return {

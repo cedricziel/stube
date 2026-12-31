@@ -45,7 +45,7 @@ function properties(tokens: Iterable<Token>): Map<string, string> {
       throw new Error(`${owner} and ${token.path} both map to ${name}`);
     }
     owners.set(name, token.path);
-    props.set(name, formatValue(token.value, cssAlias));
+    props.set(name, formatValue(token.value, cssAlias, scaledText(token.path)));
     if (isObject(token.value) && "letterSpacing" in token.value)
       props.set(
         `${name}-tracking`,
@@ -54,6 +54,18 @@ function properties(tokens: Iterable<Token>): Map<string, string> {
   }
   return props;
 }
+
+/**
+ * Text follows `--text-scale`, which an app that shows a page sets to the text size of the phone.
+ * Line heights are ratios, so they grow with it.
+ */
+const scaledText =
+  (path: string) =>
+  (size: string): string =>
+    // An iPhone zooms in on a field with smaller text than this style has, so it only grows.
+    path === "typography.body-touch"
+      ? `calc(${size} * max(1, var(--text-scale, 1)))`
+      : `calc(${size} * var(--text-scale, 1))`;
 
 /** Every custom property of a theme with its CSS value; aliases stay `var()` references. */
 export const cssProperties = (
@@ -124,7 +136,12 @@ export function renderTypographyCss(sources: Sources): string {
     const props = new Map<string, string>();
     for (const [key, value] of Object.entries(token.value)) {
       const property = TYPOGRAPHY_PROPERTIES[key];
-      if (property) props.set(property, formatValue(value, cssAlias));
+      if (!property) continue;
+      const css = formatValue(value, cssAlias);
+      props.set(
+        property,
+        key === "fontSize" ? scaledText(token.path)(css) : css,
+      );
     }
     rules.push(rule(`.type-${token.path.slice("typography.".length)}`, props));
   }

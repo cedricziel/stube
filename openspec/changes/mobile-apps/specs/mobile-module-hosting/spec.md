@@ -191,6 +191,11 @@ The host page SHALL mount a module bundle with a `ctx` implementing every member
 - **WHEN** the phone switches to dark mode while a web module is open
 - **THEN** the bridge updates `ctx.theme` and calls its change callbacks
 
+#### Scenario: Larger text
+
+- **WHEN** the text size of an iPhone is not the normal one, or changes while a web module is open
+- **THEN** all text of the module and its line spacing follow it without a reload, down to 0.85 times and up to twice the normal size; touch targets are never smaller than at the normal size, where nothing changes
+
 #### Scenario: New contract member missing
 
 - **WHEN** client-architecture adds a `ModuleContext` member and the bridge does not implement it
