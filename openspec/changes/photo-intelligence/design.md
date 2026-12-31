@@ -587,7 +587,7 @@ This change amends search-and-activity's query path in `stube-search` (reconcili
 | `ml_token` | none | required when `ml_url` is set; ≥ 32 bytes |
 | `ml_timeout` | `60s` | per worker call (1 s to 10 min) |
 | `clip_model` | `clip-xlmr-b32` | `clip-xlmr-b32` or `none` until group 11; then any catalog id of task `image-text` |
-| `face_model` | `faces-yunet-sface` | catalog id of task `face`, or `none` (then the household setting has no effect) |
+| `face_model` | `faces-yunet-sface` | `faces-yunet-sface` or `none` (then the household setting has no effect) until group 11; then any catalog id of task `face` |
 | `min_faces` | 3 | 2 to 20 |
 
 ### Problem types
