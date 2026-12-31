@@ -3125,18 +3125,18 @@ void main() {
         const Locale('en', 'GB'),
         'April 2026',
         [
-          ('Fri 10 Apr', 'Friday, 10 April 2026'),
-          ('Thu 9 Apr', 'Thursday, 9 April 2026'),
-          ('Wed 8 Apr', 'Wednesday, 8 April 2026'),
+          ('10 Apr', 'Friday, 10 April 2026'),
+          ('9 Apr', 'Thursday, 9 April 2026'),
+          ('8 Apr', 'Wednesday, 8 April 2026'),
         ],
       ),
       (
         const Locale('fr', 'FR'),
         'avril 2026',
         [
-          ('ven. 10 avr.', 'vendredi 10 avril 2026'),
-          ('jeu. 9 avr.', 'jeudi 9 avril 2026'),
-          ('mer. 8 avr.', 'mercredi 8 avril 2026'),
+          ('10 avr.', 'vendredi 10 avril 2026'),
+          ('9 avr.', 'jeudi 9 avril 2026'),
+          ('8 avr.', 'mercredi 8 avril 2026'),
         ],
       ),
     ];
@@ -3155,12 +3155,14 @@ void main() {
             .data,
         '5 items',
       );
-      final tops = [
-        for (final (compact, _) in days)
-          tester.getTopLeft(find.text(compact)).dy,
+      final chips = [
+        for (final (compact, _) in days) tester.getTopLeft(find.text(compact)),
       ];
-      expect(tops[0], lessThan(tops[1]));
-      expect(tops[1], lessThan(tops[2]));
+      // Reading order: the days follow each other through the month's rows.
+      for (final (earlier, later) in [(0, 1), (1, 2)]) {
+        final a = chips[earlier], b = chips[later];
+        expect(b.dy > a.dy || (b.dy == a.dy && b.dx > a.dx), isTrue);
+      }
       for (final (_, full) in days) {
         expect(find.text(full), findsNothing);
         expect(

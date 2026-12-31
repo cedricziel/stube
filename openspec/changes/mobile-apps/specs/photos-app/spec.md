@@ -526,14 +526,14 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 #### Scenario: Widen the Library month grid
 
 - **WHEN** a member widens the Library content area from 390 to 600 to 840 logical pixels and back
-- **THEN** each day's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
+- **THEN** each month's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
 - **AND** a narrow 320 logical pixel pane retains two columns even in a wide window
 
 #### Scenario: Resize partway through a month
 
 - **WHEN** a member scrolls partway through a day and resizes the visible Library pane, even if the number of columns stays the same
 - **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
-- **AND** when a day heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
+- **AND** when a month heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
 - **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
 
 #### Scenario: Jump within a Library month

@@ -171,7 +171,7 @@ void main() {
     await open(tester);
 
     final heading = tester.widget<Text>(
-      find.byKey(const ValueKey('photos-library-month-heading')),
+      find.byKey(const ValueKey('photos-library-month-heading')).first,
     );
     final theme = Theme.of(tester.element(find.byType(ChoiceChip).first));
     expect(heading.style!.fontSize, theme.textTheme.headlineSmall!.fontSize);
@@ -192,7 +192,7 @@ void main() {
     );
     expect(selected(tester), [false, false, false, true]);
 
-    // The heading takes no more than its lines: the first day follows closely.
+    // The heading takes no more than its lines: the first photo follows closely.
     final count = tester.getRect(find.text('2 items'));
     final day = tester.getRect(find.textContaining('Jul 5'));
     expect(day.top - count.bottom, lessThan(48));
