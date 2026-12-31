@@ -1,5 +1,5 @@
 import Foundation
-import StubeAPI
+@testable import StubeAPI
 
 #if canImport(FoundationNetworking)
     import FoundationNetworking
@@ -14,6 +14,7 @@ final class FakeServer: @unchecked Sendable {
         var space: String
         var origin = "managed"
         var version = 1
+        var content = 7
     }
 
     struct Changes {
@@ -39,6 +40,7 @@ final class FakeServer: @unchecked Sendable {
     private var spaces: [Space] = []
     private var nodes: [Node] = []
     private var seen: [String] = []
+    private var race: ((inout [Node]) -> Void)?
     private var tokens: Set<String> = ["secret"]
 
     init(spaces: [Space], nodes: [Node] = []) {
@@ -54,6 +56,18 @@ final class FakeServer: @unchecked Sendable {
     func change(_ edit: (inout [Space], inout [Node]) -> Void) {
         lock.withLock { edit(&spaces, &nodes) }
     }
+
+    /// Downloads without a session.
+    func download(_ request: URLRequest) throws -> URL {
+        let (status, body) = answer(request)
+        guard status == 200 else { throw StubeResponseError(status: status, problem: nil) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try JSONSerialization.data(withJSONObject: body).write(to: file)
+        return file
+    }
+
+    /// Changes the files just before the next download is answered.
+    func raceNextDownload(_ edit: @escaping (inout [Node]) -> Void) { lock.withLock { race = edit } }
 
     func accept(_ tokens: Set<String>) { lock.withLock { self.tokens = tokens } }
 
@@ -101,6 +115,17 @@ final class FakeServer: @unchecked Sendable {
                         "next_cursor": end < children.count ? "\(end)" : NSNull(),
                     ]
                 )
+            case ("files", "content"):
+                guard let node = nodes.first(where: { $0.id == file(path[1]) }) else {
+                    return problem(404, "not-found")
+                }
+                if let race { race(&nodes) }
+                race = nil
+                let content = nodes.first { $0.id == node.id }!.content
+                guard request.value(forHTTPHeaderField: "If-Match") == "\"\(content)\"" else {
+                    return problem(412, "precondition-failed")
+                }
+                return (200, ["bytes of version": content])
             case ("nodes", "stat"):
                 let ids = (try? JSONDecoder().decode([String: [String]].self, from: body(of: request)))?["ids"] ?? []
                 guard ids.count <= 100 else { return problem(400, "validation") }
@@ -130,7 +155,7 @@ final class FakeServer: @unchecked Sendable {
             "id": node.id, "kind": isFile ? "file" : "folder", "space": node.space, "parent": node.parent ?? NSNull(),
             "name": node.name, "size": isFile ? 5 : NSNull(), "media_type": NSNull(),
             "created_at": "2026-01-02T03:04:05Z", "modified_at": "2026-01-02T03:04:05.678901Z",
-            "modified_by": NSNull(), "version": node.version, "content_version": 7, "origin": node.origin,
+            "modified_by": NSNull(), "version": node.version, "content_version": node.content, "origin": node.origin,
             "blake3": NSNull(), "available": true,
         ]
     }

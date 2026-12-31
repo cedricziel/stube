@@ -24,6 +24,15 @@ public struct PlaceItem: Sendable, Equatable {
     /// Changes with the name, the folder and everything else about the item.
     public let version: Int64
 
+    /// Tells the system whether to show the item anew. Short, because the system takes at most
+    /// 128 bytes, and the same after a restart.
+    public var metadataVersion: String {
+        guard isSpace else { return "\(version)-\(canEdit)" }
+        // A space has no version, so its name stands for it (FNV-1a).
+        let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
+        return "\(String(hash, radix: 16))-\(canEdit)"
+    }
+
     init(_ space: FilesSpace, homeName: String) {
         id = space.root
         parent = nil

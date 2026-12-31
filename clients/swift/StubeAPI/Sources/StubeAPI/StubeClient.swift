@@ -58,6 +58,21 @@ public struct StubeClient: Sendable {
         return request
     }
 
+    /// Sends `request` and stores the answer in a file, which then belongs to the caller.
+    /// `started` gets the task, to follow or cancel it.
+    public func download(
+        _ request: URLRequest, started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }
+    ) async throws -> URL {
+        let (file, response) = try await session.download(for: request, delegate: NoRedirects(started: started))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            let problem = try? JSONDecoder().decode(StubeProblem.self, from: Data(contentsOf: file))
+            throw StubeResponseError(status: http.statusCode, problem: problem)
+        }
+        return file
+    }
+
     /// Escapes all but unreserved characters: a server reads a bare `+` in a query as a space.
     private static func encode(_ text: String, keeping kept: String = "") throws -> String {
         let allowed = unreserved.union(CharacterSet(charactersIn: kept))
@@ -111,6 +126,12 @@ private let unreserved = CharacterSet(
 /// A redirect could carry the token to another server. Foundation on Linux (Swift 6.0) ignores this
 /// delegate, so there the session has to refuse redirects itself.
 public final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    private let started: @Sendable (URLSessionTask) -> Void
+
+    public init(started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }) { self.started = started }
+
+    public func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { started(task) }
+
     public func urlSession(
         _ session: URLSession, task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,

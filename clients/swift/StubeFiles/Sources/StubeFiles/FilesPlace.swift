@@ -1,6 +1,10 @@
 import Foundation
 import StubeAPI
 
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
 /// Why the place cannot answer, beside an error of the connection or the server.
 public enum PlaceError: Error, Equatable {
     /// It does not exist, or the member may not view it. The server does not say which.
@@ -23,6 +27,9 @@ public struct PlaceChanges: Sendable {
     public let more: Bool
 }
 
+typealias Fetch =
+    @Sendable (StubeClient, URLRequest, @escaping @Sendable (URLSessionTask) -> Void) async throws -> URL
+
 /// Answers what the Files app and Finder ask about a household's files. Keeps no index: the
 /// system stores the items, and the server is asked each time.
 public actor FilesPlace {
@@ -31,13 +38,23 @@ public actor FilesPlace {
 
     private let homeName: String
     private let client: @Sendable (_ fresh: Bool) async throws -> StubeClient
+    private let fetch: Fetch
     private var spaces: [FilesSpace] = []
 
     /// `client` is asked before every request, and for a `fresh` one after the server refused
     /// its token. Pass `SignIn.client(fresh:)`.
     public init(homeName: String, client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient) {
+        self.init(homeName: homeName, client: client) { try await $0.download($1, started: $2) }
+    }
+
+    /// Tests replace `fetch`, because Foundation on Linux cannot download from a `URLProtocol`.
+    init(
+        homeName: String, client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient,
+        fetch: @escaping Fetch
+    ) {
         self.homeName = homeName
         self.client = client
+        self.fetch = fetch
     }
 
     public func topLevel() async throws -> [PlaceItem] {
@@ -54,6 +71,28 @@ public actor FilesPlace {
     public func item(_ id: String) async throws -> PlaceItem {
         guard let item = try await find([id]).first else { throw PlaceError.gone }
         return item
+    }
+
+    /// The file's bytes and the item they belong to. The file belongs to the caller.
+    public func download(
+        _ id: String, started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }
+    ) async throws -> (file: URL, item: PlaceItem) {
+        var tries = 3
+        while true {
+            let item = try await item(id)
+            guard item.kind == .file else { throw PlaceError.gone }
+            do {
+                let file = try await ask { [fetch] client in
+                    var request = try client.downloadFileRequest(id: Self.local(id))
+                    // Otherwise a save in between would file the new bytes under the old version.
+                    request.setValue("\"\(item.contentVersion)\"", forHTTPHeaderField: "If-Match")
+                    return try await fetch(client, request, started)
+                }
+                return (file, item)
+            } catch let error as StubeResponseError where error.status == 412 && tries > 1 {
+                tries -= 1
+            }
+        }
     }
 
     /// Where the place stands now. Changes from here on come from `changes(since:)`.
