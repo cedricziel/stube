@@ -4455,3 +4455,373 @@ async fn one_bad_line_skips_only_its_event() {
     assert_ne!(after.sub.refreshed_at, before.sub.refreshed_at);
     f.stop().await;
 }
+
+fn no_uid_event(fields: &str) -> String {
+    format!("BEGIN:VEVENT\r\nDTSTAMP:20270101T000000Z\r\n{fields}END:VEVENT\r\n")
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn event_without_uid_fails_the_whole_refresh() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let initial = feed(&format!(
+        "{}{}{}",
+        school("moved@example", "Sports day", SPORTS, SPORTS_END, ""),
+        school("missing@example", "Other", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(before.events.len(), 2);
+    assert_eq!(before.sub.withheld, 1);
+
+    let broken = feed(&format!(
+        "{}{}{}{}",
+        school(
+            "moved@example",
+            "Moved",
+            "20270323T110000Z",
+            "20270323T120000Z",
+            ""
+        ),
+        school("new@example", "New", SPORTS, SPORTS_END, ""),
+        school(
+            "private@example",
+            "Private",
+            SPORTS,
+            SPORTS_END,
+            "CLASS:PRIVATE\r\n"
+        ),
+        no_uid_event("DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\nSUMMARY:No label\r\n"),
+    ));
+    outbound.ok(broken);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after.sub.skipped, before.sub.skipped);
+    assert_eq!(after.sub.withheld, before.sub.withheld);
+    assert_eq!(after.listed["state"], "failing", "{}", after.listed);
+    assert_eq!(after.listed["problem"], "no_uid", "{}", after.listed);
+    assert_eq!(tool_sub_item(&f, &anna, &id)["problem"], "no_uid");
+    assert_eq!(shown(&f, &anna, &id).len(), 2);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_unusable_uid_fails() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let fields = "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\nSUMMARY:No id\r\n";
+    let long_uid = format!("UID:{}\r\n", "a".repeat(300));
+    let two = "BEGIN:VEVENT\r\nUID:one@example\r\nUID:two@example\r\n\
+               DTSTAMP:20270101T000000Z\r\nDTSTART:20270323T090000Z\r\n\
+               DTEND:20270323T100000Z\r\nSUMMARY:Two ids\r\nEND:VEVENT\r\n";
+    let variants = [
+        ("missing", no_uid_event(fields)),
+        (
+            "empty",
+            format!("BEGIN:VEVENT\r\nUID:\r\n{fields}END:VEVENT\r\n"),
+        ),
+        (
+            "unusable",
+            format!("BEGIN:VEVENT\r\n{long_uid}{fields}END:VEVENT\r\n"),
+        ),
+        ("two", two.to_owned()),
+    ];
+    let mut jobs = 1;
+    for (label, bad) in variants {
+        let next = feed(&format!(
+            "{}{}",
+            school(
+                "school-1@example",
+                "Moved",
+                "20270323T110000Z",
+                "20270323T120000Z",
+                ""
+            ),
+            bad
+        ));
+        outbound.ok(next);
+        read_again(&f, calendar).await;
+        jobs += 1;
+        wait_feed_jobs(&f, jobs).await;
+        let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+        assert_eq!(after.events, before.events, "{label}");
+        assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+        assert_eq!(
+            after.listed["state"], "failing",
+            "{label}: {}",
+            after.listed
+        );
+        assert_eq!(
+            after.listed["problem"], "no_uid",
+            "{label}: {}",
+            after.listed
+        );
+        assert_eq!(
+            tool_sub_item(&f, &anna, &id)["problem"],
+            "no_uid",
+            "{label}"
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_event_without_an_end_is_damaged() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let variants = [
+        (
+            "without uid",
+            feed(
+                "BEGIN:VEVENT\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270323T090000Z\r\n\
+                 SUMMARY:No end\r\n",
+            ),
+        ),
+        (
+            "with uid",
+            feed(
+                "BEGIN:VEVENT\r\nUID:open@example\r\nDTSTAMP:20270101T000000Z\r\n\
+                 DTSTART:20270323T090000Z\r\nSUMMARY:No end\r\n",
+            ),
+        ),
+    ];
+    let mut jobs = 1;
+    for (label, next) in variants {
+        assert!(!next.contains("END:VEVENT"));
+        outbound.ok(next);
+        read_again(&f, calendar).await;
+        jobs += 1;
+        wait_feed_jobs(&f, jobs).await;
+        let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+        assert_eq!(after.events, before.events, "{label}");
+        assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+        assert_eq!(
+            after.listed["state"], "failing",
+            "{label}: {}",
+            after.listed
+        );
+        assert_eq!(
+            after.listed["problem"], "damaged",
+            "{label}: {}",
+            after.listed
+        );
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn event_that_turns_unusable_keeps_its_last_copy() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let initial = feed(&format!(
+        "{}{}",
+        school(
+            "bad@example",
+            "Old bad",
+            SPORTS,
+            SPORTS_END,
+            "X-KEEP:old\r\n"
+        ),
+        school("other@example", "Other", SPORTS, SPORTS_END, ""),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let old_bad = before
+        .events
+        .iter()
+        .find(|event| event.1 == "bad@example")
+        .unwrap()
+        .clone();
+
+    let next = feed(&format!(
+        "{}{}",
+        vevent(
+            "bad@example",
+            "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\
+             RR@LE:FREQ=WEEKLY\r\nSUMMARY:New bad\r\nX-KEEP:new\r\n"
+        ),
+        school(
+            "other@example",
+            "Other moved",
+            "20270323T110000Z",
+            "20270323T120000Z",
+            ""
+        ),
+    ));
+    outbound.ok(next);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let new_bad = after
+        .events
+        .iter()
+        .find(|event| event.1 == "bad@example")
+        .unwrap();
+    assert_eq!(new_bad, &old_bad, "the skipped event changed");
+    assert_eq!(after.events.len(), before.events.len());
+    assert_eq!(after.listed["state"], "current", "{}", after.listed);
+    assert_eq!(after.listed["skipped"], 1, "{}", after.listed);
+    assert!(after.listed.get("problem").is_none(), "{}", after.listed);
+    assert_ne!(after.sub.refreshed_at, before.sub.refreshed_at);
+    let titles: Vec<_> = shown(&f, &anna, &id)
+        .iter()
+        .map(|day| day["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(titles.contains(&"Old bad".to_owned()), "{titles:?}");
+    assert!(titles.contains(&"Other moved".to_owned()), "{titles:?}");
+    assert!(!titles.contains(&"New bad".to_owned()), "{titles:?}");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn absent_uid_is_removed_from_a_good_feed() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let initial = feed(&format!(
+        "{}{}",
+        school("first@example", "First", SPORTS, SPORTS_END, ""),
+        school("second@example", "Second", SPORTS, SPORTS_END, ""),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &initial).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(before.events.len(), 2);
+
+    outbound.ok(feed(&school(
+        "first@example",
+        "First",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.events.len(), 1);
+    assert_eq!(after.events[0].1, "first@example");
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0]["title"], "First");
+    assert_eq!(after.listed["state"], "current", "{}", after.listed);
+    assert_eq!(after.listed["skipped"], 0, "{}", after.listed);
+    assert_ne!(after.sub.refreshed_at, before.sub.refreshed_at);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn first_read_without_uid_stores_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.ok(feed(&no_uid_event(
+        "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\nSUMMARY:No label\r\n",
+    )));
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let stored = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert!(stored.events.is_empty());
+    assert_eq!(stored.sub.refreshed_at, None);
+    assert_eq!(stored.sub.problem.as_deref(), Some("no_uid"));
+    assert_eq!(stored.sub.skipped, 0);
+    assert_eq!(stored.sub.withheld, 0);
+    assert_eq!(stored.listed["state"], "failing", "{}", stored.listed);
+    assert_eq!(stored.listed["refreshed_at"], Value::Null);
+    assert!(shown(&f, &anna, &id).is_empty());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn repaired_feed_is_followed_again() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = sub_item(&f, &anna, &id);
+    outbound.ok(feed(&no_uid_event(
+        "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\nSUMMARY:Broken\r\n",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(
+        sub_item(&f, &anna, &id)["subscription"]["problem"],
+        "no_uid"
+    );
+
+    outbound.ok(feed(&format!(
+        "{}{}",
+        school(
+            "school-1@example",
+            "Sports morning",
+            "20270323T110000Z",
+            "20270323T120000Z",
+            ""
+        ),
+        school("new@example", "New", SPORTS, SPORTS_END, ""),
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    let after = sub_item(&f, &anna, &id);
+    assert_eq!(after["subscription"]["state"], "current", "{after}");
+    assert!(after["subscription"].get("problem").is_none(), "{after}");
+    assert_ne!(
+        after["subscription"]["refreshed_at"],
+        before["subscription"]["refreshed_at"]
+    );
+    let titles: Vec<_> = shown(&f, &anna, &id)
+        .iter()
+        .map(|day| day["title"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert!(titles.contains(&"Sports morning".to_owned()));
+    assert!(titles.contains(&"New".to_owned()));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_uid_reason_shows_no_title() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let title = "Hidden no id";
+    let body = "secret body text";
+    outbound.ok(feed(&no_uid_event(&format!(
+        "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\
+         SUMMARY:{title}\r\nDESCRIPTION:{body}\r\n"
+    ))));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let item = sub_item(&f, &anna, &id);
+    assert_eq!(item["subscription"]["problem"], "no_uid", "{item}");
+    assert_eq!(item["subscription"]["state"], "failing", "{item}");
+    let tool = anna.tool(&f, "list_calendars", &json!({}));
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    for text in [item.to_string(), tool.text.clone()] {
+        assert!(!text.contains(title), "{text}");
+        assert!(!text.contains(body), "{text}");
+    }
+    assert_nowhere(&f, &[title, body]).await;
+    f.stop().await;
+}
