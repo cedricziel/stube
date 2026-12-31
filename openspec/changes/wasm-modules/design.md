@@ -84,8 +84,9 @@ All actions use POST, also the reads, because their input is a JSON document. A 
 | Time of one call, waiting included | 10 s |
 | Calls at once per module | 4 |
 | Input and output | 1 MiB each |
+| Parts of one component | 16 core instances, 2 memories, 16 tables, 1 MiB of bookkeeping |
 
-These are constants. A setting can follow when a module needs one. Epoch interruption makes a busy component yield to the async runtime, so a loop does not hold a worker thread. It yields through `tokio::task::yield_now`: with the yield of Wasmtime, a loop kept the timers and connections of its thread waiting for about half a second. Text from a trap goes to the server log, never to the caller.
+These are constants. A setting can follow when a module needs one. The parts are counted when the component is loaded, because their bookkeeping is memory of the server outside the 64 MiB. Wasmtime's pooling allocator does this. Each memory reserves 64 MiB of addresses instead of 4 GiB, which costs bounds checks and lets small ARM computers run modules. Epoch interruption makes a busy component yield to the async runtime, so a loop does not hold a worker thread. It yields through `tokio::task::yield_now`: with the yield of Wasmtime, a loop kept the timers and connections of its thread waiting for about half a second. Text from a trap goes to the server log, never to the caller.
 
 ### D9. Retries
 

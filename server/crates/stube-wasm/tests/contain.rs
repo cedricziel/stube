@@ -64,11 +64,38 @@ async fn waiting_for_a_turn_counts_as_time() {
 #[tokio::test]
 async fn memory_limit_ends_only_the_call() {
     let module = load(Limits::default());
-    assert!(matches!(
-        module.call("fill", "").await,
-        Err(CallError::Failed)
-    ));
+    // A 32-bit memory could hold both, so only the limit of 64 MiB tells them apart.
+    assert_eq!(module.call("hold", "50").await.unwrap(), "52428800");
+    for (action, arguments) in [("hold", "70"), ("fill", "")] {
+        assert!(matches!(
+            module.call(action, arguments).await,
+            Err(CallError::Failed)
+        ));
+    }
     assert_eq!(module.call("echo", "next").await.unwrap(), "next");
+}
+
+/// Each asks for memory of the server that its own memories do not show.
+#[test]
+fn component_made_of_too_much_is_refused() {
+    let instances = |module: &str, count: usize| {
+        let each = "(core instance (instantiate $m))".repeat(count);
+        wat::parse_str(format!("(component (core module $m {module}) {each})")).unwrap()
+    };
+    let globals = "(global i64 (i64.const 0))".repeat(100_000);
+    let host = Host::new(Limits::default()).unwrap();
+    for (component, part) in [
+        (instances("", 17), "core module instances"),
+        (instances("(memory 0)", 3), "linear memories"),
+        (instances("(table 0 funcref)", 17), "core module instances"),
+        (instances(&"(table 0 funcref)".repeat(9), 2), "tables"),
+        (instances(&globals, 1), "bytes"),
+        (instances(&globals[..globals.len() / 5], 8), "bytes"),
+        (instances("(memory 1025)", 1), "memory"),
+    ] {
+        let error = host.load(&component).unwrap_err().to_string();
+        assert!(error.contains(part), "{part}: {error}");
+    }
 }
 
 #[tokio::test]
@@ -87,12 +114,17 @@ async fn nothing_stays_from_one_call_to_the_next() {
 }
 
 #[tokio::test]
-async fn oversized_answer_is_refused() {
+async fn oversized_messages_are_refused() {
     let module = load(Limits::default());
     assert_eq!(module.call("answer", "1000").await.unwrap().len(), 1000);
     assert!(matches!(
         module.call("answer", "2000000").await,
         Err(CallError::Failed)
+    ));
+    let long = "x".repeat((1 << 20) + 1);
+    assert!(matches!(
+        module.call("echo", &long).await,
+        Err(CallError::TooLarge)
     ));
 }
 

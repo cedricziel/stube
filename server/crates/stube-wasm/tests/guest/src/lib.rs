@@ -48,6 +48,11 @@ impl handler::Guest for Module {
                     std::hint::black_box(&held);
                 }
             }
+            // Holds this many MiB at once.
+            "hold" => {
+                let held = vec![1_u8; arguments.parse::<usize>().unwrap() << 20];
+                Ok(std::hint::black_box(&held).len().to_string())
+            }
             "answer" => Ok("x".repeat(arguments.parse().unwrap())),
             "trap" => panic!("a secret of the component"),
             _ => Err(not_found()),

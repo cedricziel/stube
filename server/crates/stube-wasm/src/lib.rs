@@ -55,6 +55,9 @@ pub enum CallError {
         /// Its explanation.
         detail: Option<String>,
     },
+    /// The arguments are longer than [`Limits::message`].
+    #[error("the arguments are too long")]
+    TooLarge,
     /// The call did not finish within [`Limits::time`], waiting included.
     #[error("the call took too long")]
     TimedOut,
@@ -80,6 +83,7 @@ impl Host {
     pub fn new(limits: Limits) -> wasmtime::Result<Self> {
         let mut config = Config::new();
         config.epoch_interruption(true);
+        limits.bound(&mut config);
         let engine = Engine::new(&config)?;
         let ticking = engine.weak();
         std::thread::Builder::new()
@@ -169,6 +173,9 @@ impl Loaded {
     ///
     /// See [`CallError`].
     pub async fn call(&self, action: &str, arguments: &str) -> Result<String, CallError> {
+        if arguments.len() > self.limits.message {
+            return Err(CallError::TooLarge);
+        }
         let run = async {
             // The semaphore is never closed.
             let _running = self

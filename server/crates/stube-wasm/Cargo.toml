@@ -15,7 +15,7 @@ kind = "core"
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
-wasmtime = { workspace = true, default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+wasmtime = { workspace = true, default-features = false, features = ["async", "component-model", "cranelift", "pooling-allocator", "runtime", "std"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }
