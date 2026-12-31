@@ -2,28 +2,34 @@
     import SwiftUI
     import UIKit
 
-    /// Full-screen audio player for one Music track: artwork, credits, progress and transport.
+    /// Full-screen audio player for one track or a whole album: artwork, credits, progress and transport.
     struct NowPlaying: View {
         let api: Media
-        let track: Entry
         @StateObject private var stream: Stream
         @State private var backdrop: UIImage?
         @FocusState private var playFocused: Bool
 
-        init(api: Media, track: Entry, connection: Connection) {
+        init(api: Media, tracks: [Entry], start: Int = 0, connection: Connection) {
             self.api = api
-            self.track = track
-            _stream = StateObject(wrappedValue: Stream(api: api, route: .track(track.id), connection: connection))
+            _stream = StateObject(
+                wrappedValue: Stream(
+                    api: api, queue: TrackQueue(tracks: tracks, start: start), connection: connection))
         }
 
         var body: some View {
             ZStack {
                 backdropView.ignoresSafeArea()
                 if stream.failed {
-                    ContentUnavailableView("Can’t play this track", systemImage: "play.slash")
+                    ContentUnavailableView {
+                        Label("Can’t play this track", systemImage: "play.slash")
+                    } description: {
+                        Text(stream.track?.displayTitle ?? "")
+                    } actions: {
+                        if stream.hasNext { Button("Next track") { stream.next() } }
+                    }
                 } else {
                     HStack(spacing: 80) {
-                        TrackArtwork(api: api, artwork: track.artwork, onImage: { backdrop = $0 })
+                        TrackArtwork(api: api, artwork: stream.track?.artwork, onImage: { backdrop = $0 })
                             .frame(width: 560, height: 560)
                             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                             .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
@@ -59,19 +65,23 @@
         }
 
         private var details: some View {
-            VStack(alignment: .leading, spacing: 28) {
+            let track = stream.track
+            return VStack(alignment: .leading, spacing: 28) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(track.displayTitle)
+                    if let position = stream.position {
+                        Text("Track \(position)").font(.headline).foregroundStyle(.secondary)
+                    }
+                    Text(track?.displayTitle ?? "")
                         .font(.system(size: 64, weight: .bold))
                         .lineLimit(2)
                         .minimumScaleFactor(0.7)
-                    if !track.displayArtists.isEmpty {
-                        Text(track.displayArtists.joined(separator: ", "))
+                    if let artists = track?.displayArtists, !artists.isEmpty {
+                        Text(artists.joined(separator: ", "))
                             .font(.title2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
-                    if let album = track.displayAlbum {
+                    if let album = track?.displayAlbum {
                         Text(album)
                             .font(.title3)
                             .foregroundStyle(.secondary)
@@ -112,14 +122,22 @@
 
         private var controls: some View {
             HStack(spacing: 28) {
+                if stream.position != nil {
+                    transport("Previous track", "backward.end.fill") { stream.previous() }
+                }
                 transport("Back 10 seconds", "gobackward.10") { stream.skip(seconds: -10) }
                     .disabled(stream.duration == nil)
                 transport(playTitle, playIcon) { stream.togglePlayback() }
                     .focused($playFocused)
                 transport("Forward 10 seconds", "goforward.10") { stream.skip(seconds: 10) }
                     .disabled(stream.duration == nil)
+                if stream.position != nil {
+                    transport("Next track", "forward.end.fill") { stream.next() }
+                        .disabled(!stream.hasNext)
+                }
             }
             .defaultFocus($playFocused, true)
+            .onAppear { playFocused = true }
         }
 
         private func transport(
