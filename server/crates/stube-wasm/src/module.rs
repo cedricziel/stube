@@ -127,16 +127,20 @@ fn keep(text: String) -> &'static str {
 /// Bytes of `module.toml`.
 const MANIFEST: usize = 64 << 10;
 
-/// The bytes of one file. A device or a pipe could keep the server from starting, so opening
-/// never waits, only a regular file is read, and never more than `limit` of it.
+/// The bytes of one file. A device or a pipe could keep the server from starting, so only a
+/// regular file is read, and never more than `limit` of it. Opening never waits, and the open
+/// file is checked again, because the path can change after the first check.
 fn bounded(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
+    let regular = |found: std::fs::Metadata| {
+        let error = || std::io::Error::other("it is not a file");
+        found.is_file().then_some(()).ok_or_else(error)
+    };
+    regular(std::fs::metadata(path)?)?;
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(OFlag::O_NONBLOCK.bits())
         .open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(std::io::Error::other("it is not a file"));
-    }
+    regular(file.metadata()?)?;
     let mut bytes = Vec::new();
     file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
