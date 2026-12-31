@@ -111,7 +111,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
   Widget _tryAgain(VoidCallback? onPressed) =>
       ModuleTryAgain(onPressed: onPressed);
 
-  Widget _signInPage(String description) => Material(
+  Widget _signInPage(String description) => ModulePageSurface(
     child: _page(
       title: _says.signInOnceMore,
       description: description,
@@ -136,12 +136,14 @@ class _HostedModulePageState extends State<HostedModulePage> {
       case ModuleWebViewState.idle:
       case ModuleWebViewState.loading:
       case ModuleWebViewState.mounted:
-        return Material(child: StubeLoading(label: _says.openingApp(_name)));
+        return ModulePageSurface(
+          child: StubeLoading(label: _says.openingApp(_name)),
+        );
       case ModuleWebViewState.failed:
         final mismatch =
             failureCode == 'session-mismatch' ||
             failureCode == 'session-unverified';
-        return Material(
+        return ModulePageSurface(
           child: _page(
             title: mismatch
                 ? _says.appNotOpened(_name)
@@ -161,7 +163,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
         if (!widget.holdsReadScope()) {
           return _signInPage(_says.appAddedLater(_name));
         }
-        return Material(
+        return ModulePageSurface(
           child: _page(
             title: _says.noAccess(_name),
             description: _says.noAccessMeaning(_name),
@@ -179,7 +181,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
       case ModuleWebViewState.needsNewerApp:
         return _landing(_says.appNeedsUpdate(_name));
       case ModuleWebViewState.ended:
-        return Material(
+        return ModulePageSurface(
           child: _page(
             title: _says.appClosed(_name),
             description: _says.webSessionEnded,
@@ -189,7 +191,7 @@ class _HostedModulePageState extends State<HostedModulePage> {
     }
   }
 
-  Widget _landing(String notice) => Material(
+  Widget _landing(String notice) => ModulePageSurface(
     child: ModuleBrowserLanding(
       module: widget.module,
       serverName: widget.serverName,

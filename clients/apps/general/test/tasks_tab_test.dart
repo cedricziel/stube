@@ -248,7 +248,11 @@ void main() {
     session = signed.session;
   });
   tearDown(() => phone.dispose());
-  Future<void> open(WidgetTester t, {bool enterTasks = true}) async {
+  Future<void> open(
+    WidgetTester t, {
+    bool enterTasks = true,
+    ThemeData? theme,
+  }) async {
     expect(generalOAuthApp.modules, contains('tasks'));
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
@@ -258,7 +262,7 @@ void main() {
         key: _screen,
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: StubeTheme.light(),
+          theme: theme ?? StubeTheme.light(),
           home: ModuleShell(
             session: session,
             sessions: sessions,
@@ -322,6 +326,18 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text(name).last);
     await t.pumpAndSettle();
+  }
+
+  for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
+    testWidgets('has the background of Hub, ${theme.brightness.name}', (
+      t,
+    ) async {
+      await open(t, theme: theme);
+      expect(
+        Material.of(t.element(find.text('Milk'))).color,
+        theme.scaffoldBackgroundColor,
+      );
+    });
   }
 
   testWidgets('the list name box stands clear of the buttons', (t) async {
