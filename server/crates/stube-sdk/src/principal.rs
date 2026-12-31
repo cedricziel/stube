@@ -80,16 +80,20 @@ impl Jti {
 /// The scope that marks an instance administrator (R34).
 pub const INSTANCE_ADMIN_SCOPE: &str = "instance:admin";
 
+/// The scope to upload blobs and attach them. `core:write` includes it, so a client that
+/// only saves files needs no say over the household, shares or tokens.
+pub const UPLOAD_SCOPE: &str = "core:upload";
+
 /// The scopes a token grants, e.g. `files:read`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Scopes(BTreeSet<String>);
 
 impl Scopes {
-    /// Whether `scope` is granted.
+    /// Whether `scope` is granted, by itself or by `core:write` for [`UPLOAD_SCOPE`].
     #[must_use]
     pub fn has(&self, scope: &str) -> bool {
-        self.0.contains(scope)
+        self.0.contains(scope) || (scope == UPLOAD_SCOPE && self.0.contains("core:write"))
     }
 
     /// Whether the token carries the `instance:admin` scope.
@@ -427,6 +431,24 @@ mod tests {
         "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
             .parse()
             .unwrap()
+    }
+
+    #[test]
+    fn write_access_to_the_core_includes_uploading_and_not_the_reverse() {
+        let writer: Scopes = ["core:write"].into_iter().collect();
+        let uploader: Scopes = ["core:upload"].into_iter().collect();
+
+        assert!(writer.has(UPLOAD_SCOPE));
+        assert!(uploader.has(UPLOAD_SCOPE));
+        assert!(!uploader.has("core:write"));
+        assert!(
+            !["core:read"]
+                .into_iter()
+                .collect::<Scopes>()
+                .has(UPLOAD_SCOPE)
+        );
+        // What was granted stays what it was.
+        assert_eq!(writer.iter().collect::<Vec<_>>(), ["core:write"]);
     }
 
     #[test]

@@ -108,6 +108,7 @@ pub(super) const DE_FORMAL: Texts = Texts {
         wrong_code: "Mit diesem Code wartet kein Gerät. Sehen Sie auf Ihrem Fernseher nach oder holen Sie sich dort einen neuen.",
         photos: "Ihre Fotos und Videos ansehen",
         music: "Ihre Musik hören",
+        names: "Ihren Namen und den Namen Ihres Haushalts sehen",
         allowed: (
             "Ihr Fernseher meldet sich jetzt an.",
             "Sie können diese Seite schließen.",

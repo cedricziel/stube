@@ -153,6 +153,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.3c Start with `hub_tables_speak_with_sie` and `every_sentence_with_du_has_one_with_sie`. Tables in Hub, which has pages of its own, speaks with "Sie" too and uses the words of Tables on the web.
 - [x] 8.3d Start with `hub_values_are_german`, `hub_yes_no_filter_is_a_choice` and `hub_a_typed_number_keeps_its_value_in_a_new_language`. Tables in Hub shows and reads numbers and dates in German as Tables on the web does, and a date is typed as "20.12.2026" too. The filter of a yes-or-no column offers "Ja" and "Nein" instead of asking for "true" or "false".
 - [x] 8.3e Start with `hub_the_bar_holds_what_is_done_with_a_table` and `hub_a_name_keeps_its_quotes_with_large_text`. An open table in Hub has the bar of the other pages, with what is done with the whole table behind "Weitere Aktionen", and one row of chips that name the column they filter or sort by. With large text the name of a table in a dialog's title stays together with its quotes. `hub_numbers_get_a_keyboard_with_signs`: on an iPhone minus, comma and point can be typed for a number in any region, in a row and in the filter.
+- [x] 8.3f Start with `german_knows_every_core_problem`, `hub_a_wrong_value_is_told_at_its_field`, `hub_a_name_is_refused_at_its_field` and `hub_a_list_that_did_not_load_is_not_empty`. Hub says every refusal that all parts of the server share in German, without the server's words. Tables in Hub tells at the field which value or name is wrong, and a list that did not load is not called empty.
 
 - [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
 - [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.
@@ -172,5 +173,5 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 ## 11. Search results in German
 
 - [x] 11.1 Start with `the_parts_of_a_line_say_what_the_english_line_says` and `the_parts_of_a_line_reach_only_people_with_access`. Calendar and Contacts send the parts of a result's line beside the English one.
-- [ ] 11.2 Show the line of an event and of a contact in Hub's search in the reader's language, and the English line from an older server.
+- [x] 11.2 Start with `the_line_of_a_result_is_in_german`. Show the line of an event and of a contact in Hub's search in the reader's language, and the English line from an older server.
 - [ ] 11.3 Do the same in the search on the web.

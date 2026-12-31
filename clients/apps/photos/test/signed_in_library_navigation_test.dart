@@ -1538,6 +1538,9 @@ void main() {
           .session;
       await tester.tap(find.text('Sign in again'));
       await tester.pumpAndSettle();
+      // The old sign-in has really ended: its next refresh answers `invalid_grant`.
+      await tester.runAsync(original.tokens.refresh);
+      expect(original.tokens.serverConfirmedRevocation, isTrue);
       await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
       await settle(tester, done: () => accepted.isCompleted);
       expect(accepted.isCompleted, isTrue);
@@ -1649,6 +1652,9 @@ void main() {
           .session;
       await tester.tap(find.text('Sign in again'));
       await tester.pumpAndSettle();
+      // The old sign-in has really ended: its next refresh answers `invalid_grant`.
+      await tester.runAsync(original.tokens.refresh);
+      expect(original.tokens.serverConfirmedRevocation, isTrue);
       final albumsAuthenticationFailure = tester
           .widget<SignedInScreen>(find.byType(SignedInScreen))
           .onAuthenticationFailure!;

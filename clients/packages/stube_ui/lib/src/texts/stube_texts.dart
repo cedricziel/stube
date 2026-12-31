@@ -19,14 +19,15 @@ abstract class StubeTexts {
 
   /// The texts in the language around [context].
   static StubeTexts of(BuildContext context) =>
-      _in(StubeLanguageScope.of(context));
+      inLanguage(StubeLanguageScope.of(context));
 
   /// The texts for a part that translated and other screens share: in the language of the screen
   /// around [context].
   static StubeTexts ofScreen(BuildContext context) =>
-      _in(StubeTranslated.languageOf(context));
+      inLanguage(StubeTranslated.languageOf(context));
 
-  static StubeTexts _in(StubeLanguage language) => switch (language) {
+  /// The texts in [language].
+  static StubeTexts inLanguage(StubeLanguage language) => switch (language) {
     StubeLanguage.english => const EnglishTexts(),
     StubeLanguage.german => const GermanTexts(),
     StubeLanguage.germanFormal => const FormalGermanTexts(),

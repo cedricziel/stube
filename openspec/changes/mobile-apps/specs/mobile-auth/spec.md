@@ -204,7 +204,7 @@ Token refresh SHALL hold an exclusive lock per account, re-read the stored refre
 
 ### Requirement: Expired access tokens are refreshed once on 401
 
-When an API call returns 401 with problem type `urn:stube:problem:unauthenticated`, `stube_core` SHALL refresh the access token once and repeat the call with the same `Idempotency-Key`; a second 401 SHALL mark the account signed out.
+When an API call returns 401 with problem type `urn:stube:problem:unauthenticated`, `stube_core` SHALL refresh the access token once and repeat the call with the same `Idempotency-Key`; after a second 401 the app SHALL mark the account signed out. Photos SHALL do that only when the sign-in has ended or the phone keeps no token; otherwise it SHALL keep the account and, without opening a sign-in by itself, let the person sign in again.
 
 #### Scenario: Token expired during a mutation
 
@@ -213,8 +213,18 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 
 #### Scenario: Membership removed
 
-- **WHEN** the person was removed from the household and the refreshed token is still rejected with 401 `urn:stube:problem:unauthenticated`
-- **THEN** the account is signed out and the app shows "You no longer have access to this household"
+- **WHEN** the person was removed from the household, which revokes their refresh token families for it, so the app's refresh answers `invalid_grant`
+- **THEN** the account is signed out and the app asks to sign in again
+
+#### Scenario: Photos is refused although the sign-in has not ended
+
+- **WHEN** the token endpoint gives Photos a fresh token and the server still answers 401 `urn:stube:problem:unauthenticated`
+- **THEN** the person stays signed in, the Library and albums say to sign in again, and a refused photo, video or add-photos page opens the sign-in; Cancel stays signed in and no sign-in opens again by itself
+
+#### Scenario: Photos' sign-in was ended elsewhere
+
+- **WHEN** the person used "Sign out everywhere" or removed the device, and the refresh answers `invalid_grant`
+- **THEN** Photos signs the account out at once
 
 ### Requirement: Household switching
 

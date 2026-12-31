@@ -233,6 +233,150 @@ describe("host page", () => {
     });
   });
 
+  describe("objects.saveText", () => {
+    const tapped = (isActive: boolean | undefined) => {
+      Object.defineProperty(navigator, "userActivation", {
+        configurable: true,
+        value: isActive === undefined ? undefined : { isActive, hasBeenActive: isActive },
+      });
+      return () => Reflect.deleteProperty(navigator, "userActivation");
+    };
+
+    it("save_text_is_absent_without_the_capability", async () => {
+      const without = await mountFiles();
+      expect(without.ctx.objects.saveText).toBeUndefined();
+      expect("saveText" in without.ctx.objects).toBe(false);
+
+      document.body.replaceChildren(Object.assign(document.createElement("div"), { id: "module" }));
+      const withIt = await mountFiles({ config: { saveText: true } });
+      expect(withIt.ctx.objects.saveText).toBeTypeOf("function");
+    });
+
+    it("the_tap_is_checked_before_the_text_is_made", async () => {
+      const run = await mountFiles({ config: { saveText: true } });
+      const text = vi.fn(async () => "\uFEFF\"Name\"\r\n");
+      const forget = tapped(false);
+
+      await expect(
+        run.ctx.objects.saveText({ name: "Paperwork.csv", type: "text/csv", text }),
+      ).rejects.toMatchObject({ code: "not-allowed" });
+      forget();
+
+      expect(text).not.toHaveBeenCalled();
+      expect(run.sent("objects.saveText")).toEqual([]);
+    });
+
+    it("a_failed_text_sends_nothing", async () => {
+      const run = await mountFiles({ config: { saveText: true } });
+      const forget = tapped(true);
+
+      await expect(
+        run.ctx.objects.saveText({
+          name: "Paperwork.csv",
+          type: "text/csv",
+          text: async () => {
+            throw new Error("the list broke");
+          },
+        }),
+      ).rejects.toThrow("the list broke");
+      forget();
+
+      expect(run.sent("objects.saveText")).toEqual([]);
+    });
+
+    it("too_large_never_leaves_the_page", async () => {
+      const run = await mountFiles({ config: { saveText: true } });
+      const forget = tapped(true);
+
+      await expect(
+        run.ctx.objects.saveText({
+          name: "Paperwork.csv",
+          type: "text/csv",
+          text: async () => "ü".repeat(512 * 1024 + 1),
+        }),
+      ).rejects.toMatchObject({ code: "too-large" });
+      forget();
+
+      expect(run.sent("objects.saveText")).toEqual([]);
+    });
+
+    it("one_mib_of_quotes_never_leaves_the_page", async () => {
+      const run = await mountFiles({ config: { saveText: true } });
+      const forget = tapped(true);
+      const quotes = '"'.repeat(1024 * 1024);
+
+      await expect(
+        run.ctx.objects.saveText({
+          name: "Paperwork.csv",
+          type: "text/csv",
+          text: async () => quotes,
+        }),
+      ).rejects.toMatchObject({ code: "too-large" });
+      forget();
+
+      expect(run.sent("objects.saveText")).toEqual([]);
+    });
+
+    it("control_characters_never_spin", async () => {
+      const run = await mountFiles({ config: { saveText: true } });
+      const forget = tapped(true);
+      const control = "\u0001".repeat(350 * 1024);
+
+      await expect(
+        run.ctx.objects.saveText({
+          name: "Paperwork.csv",
+          type: "text/csv",
+          text: async () => control,
+        }),
+      ).rejects.toMatchObject({ code: "too-large" });
+      forget();
+
+      expect(run.sent("objects.saveText")).toEqual([]);
+    });
+
+    it("a_normal_one_mib_table_still_saves", async () => {
+      const run = await mountFiles({
+        config: { saveText: true },
+        answers: { "objects.saveText": { result: { saved: true } } },
+      });
+      const forget = tapped(true);
+      const text = "x".repeat(1024 * 1024);
+
+      await expect(
+        run.ctx.objects.saveText({ name: "Paperwork.csv", type: "text/csv", text: async () => text }),
+      ).resolves.toEqual({ saved: true });
+      forget();
+
+      expect(run.sent("objects.saveText").map((m) => m.args)).toEqual([
+        { name: "Paperwork.csv", type: "text/csv", text },
+      ]);
+    });
+
+    it("a_table_sends_only_name_type_and_text", async () => {
+      const run = await mountFiles({
+        config: { saveText: true },
+        answers: { "objects.saveText": { result: { saved: true } } },
+      });
+      const forget = tapped(true);
+      const text = '\uFEFF"Name"\r\n"Power.pdf"\r\n';
+
+      await expect(
+        run.ctx.objects.saveText({
+          name: "Paperwork.csv",
+          type: "text/csv",
+          path: "/etc/passwd",
+          url: "https://evil.test/x",
+          text: async () => text,
+        } as never),
+      ).resolves.toEqual({ saved: true });
+      forget();
+
+      expect(run.sent("objects.saveText").map((m) => m.args)).toEqual([
+        { name: "Paperwork.csv", type: "text/csv", text },
+      ]);
+    });
+  });
+
   it("only_draggable_and_drop_target_unsupported", async () => {
     const run = await mountFiles({ unavailable: ["dnd.offer", "progress", "events.subscribe", "objects.open", "background.start"] });
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);

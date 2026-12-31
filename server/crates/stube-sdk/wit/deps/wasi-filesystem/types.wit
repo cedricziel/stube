@@ -1,0 +1,6 @@
+package wasi:filesystem@0.2.0;
+
+// Only the name that `server-folders` uses; see `wasi-io`.
+interface types {
+  resource descriptor;
+}

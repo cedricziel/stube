@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "StubeAPI", platforms: [.macOS(.v14), .iOS(.v17), .tvOS(.v17)],
+    name: "StubeAPI", platforms: [.macOS(.v14), .iOS(.v17), .tvOS(.v17), .watchOS(.v10)],
     products: [.library(name: "StubeAPI", targets: ["StubeAPI"])],
     targets: [
         .target(name: "StubeAPI"),

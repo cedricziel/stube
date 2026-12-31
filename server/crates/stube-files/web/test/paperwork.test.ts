@@ -4,6 +4,7 @@ import { mount as mountShown, unmount } from "svelte";
 import { mount } from "./mount.ts";
 import App from "../src/App.svelte";
 import { texts as formal } from "../src/texts/de-formal.ts";
+import { texts as du } from "../src/texts/de.ts";
 import WithTexts from "./WithTexts.svelte";
 import { removePaperwork, savePaperwork } from "../src/paperwork.ts";
 import { axeViolations } from "./axe.ts";
@@ -163,11 +164,18 @@ function paperworkServer(pageSize = 100) {
 }
 type Server = ReturnType<typeof paperworkServer>;
 
-/** `german`: with the texts for "Sie". */
-function open(server: Server, route = "/paperwork", german = false) {
+/** `german`: `true` with the texts for "Sie", `"du"` with "du". */
+function open(
+  server: Server,
+  route = "/paperwork",
+  german: boolean | "du" = false,
+  hub: Partial<Pick<NonNullable<Parameters<typeof filesContext>[0]>, "save" | "saveText">> = {},
+) {
+  const locale = german === "du" ? "de" : german ? "de-x-formal" : null;
   const ctx = filesContext({
     route,
-    ...(german ? { session: { locale: "de-x-formal" } } : {}),
+    ...(locale ? { session: { locale } } : {}),
+    ...hub,
     api: { ...SPACES, ...folder(node(HOME, ""), []), ...folder(node(BILLS, "Bills", { parent: HOME }), []) },
   });
   const fetch = ctx.api.fetch.bind(ctx.api);
@@ -178,7 +186,8 @@ function open(server: Server, route = "/paperwork", german = false) {
   const el = document.createElement("div");
   document.body.append(el);
   if (german) {
-    const app = mountShown(WithTexts, { target: el, props: { texts: formal, shows: App as never, given: { ctx } } });
+    const texts = german === "du" ? du : formal;
+    const app = mountShown(WithTexts, { target: el, props: { texts, shows: App as never, given: { ctx } } });
     cleanup = () => unmount(app);
     return ctx;
   }
@@ -782,6 +791,222 @@ describe("Download list", () => {
       ]);
     });
     expect(saved).toBeUndefined();
+  });
+});
+
+describe("Hub saves the list", () => {
+  interface SavedTable {
+    name: string;
+    type: string;
+    text: string;
+  }
+  const saving = (tables: SavedTable[], saved = true) => ({
+    save: () => Promise.resolve({ saved }),
+    saveText: async (request: { name: string; type: "text/csv"; text: () => Promise<string> }) => {
+      tables.push({ name: request.name, type: request.type, text: await request.text() });
+      return await Promise.resolve({ saved });
+    },
+  });
+
+  it.each([
+    ["English", false, "Paperwork.csv", "Download list", "84.20", "Currency"],
+    ["German", true, "Unterlagen.csv", "Liste herunterladen", "84,20", "Währung"],
+  ])("hub_saves_the_same_table_as_the_browser in %s", async (_, german, name, button, amount, currency) => {
+    const server = paperworkServer();
+    server.add("=1+1", {
+      supplier: "Stadtwerke",
+      document_date: "2026-11-03",
+      amount_minor: 8420,
+      currency: "EUR",
+    });
+    open(server, "/paperwork", german);
+    await waitFor(() => {
+      expect(rows()).toHaveLength(1);
+    });
+    fireEvent.click(page().getByRole("button", { name: button }));
+    const browser = await savedLines();
+    expect(saved?.name).toBe(name);
+    expect(browser[0]).toContain(`"${currency}"`);
+    expect(browser.join("\r\n")).toContain("'=1+1");
+    expect(browser.join("\r\n")).toContain(amount);
+
+    await cleanup?.();
+    cleanup = undefined;
+    document.body.replaceChildren();
+    saved = undefined;
+
+    const tables: SavedTable[] = [];
+    open(server, "/paperwork", german, saving(tables));
+    await waitFor(() => {
+      expect(rows()).toHaveLength(1);
+    });
+    fireEvent.click(page().getByRole("button", { name: button }));
+    await waitFor(() => {
+      expect(tables).toHaveLength(1);
+    });
+    expect(tables[0]).toEqual({ name, type: "text/csv", text: browser.join("\r\n") });
+  });
+
+  it("an_older_hub_keeps_the_hint", async () => {
+    const server = paperworkServer();
+    server.add("Power.pdf", {});
+    open(server, "/paperwork", false, { save: () => Promise.resolve({ saved: true }) });
+    await shows("Power.pdf");
+
+    page().getByText("To download this list, open Files in a browser.");
+    expect(page().queryByRole("button", { name: "Download list" })).toBeNull();
+  });
+
+  it("cancelling_says_nothing", async () => {
+    const server = paperworkServer();
+    server.add("Power.pdf", {});
+    const tables: SavedTable[] = [];
+    const ctx = open(server, "/paperwork", false, saving(tables, false));
+    await shows("Power.pdf");
+
+    fireEvent.click(page().getByRole("button", { name: "Download list" }));
+    await waitFor(() => {
+      expect(tables).toHaveLength(1);
+    });
+    expect(ctx.calls.toast).toEqual([]);
+    await waitFor(() => {
+      expect(page().getByRole<HTMLButtonElement>("button", { name: "Download list" }).disabled).toBe(false);
+    });
+  });
+
+  it("a_failed_save_says_so", async () => {
+    const server = paperworkServer();
+    server.add("Power.pdf", {});
+    let failure = Object.assign(new Error("no"), { code: "failed" });
+    const ctx = open(server, "/paperwork", false, {
+      save: () => Promise.resolve({ saved: true }),
+      saveText: () => Promise.reject(failure),
+    });
+    await shows("Power.pdf");
+    const button = page().getByRole<HTMLButtonElement>("button", { name: "Download list" });
+
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe("The list could not be saved. Try again.");
+    });
+    expect(ctx.calls.toast.at(-1)?.opts?.kind).toBe("error");
+    await waitFor(() => {
+      expect(button.disabled).toBe(false);
+    });
+
+    failure = Object.assign(new Error("too large"), { code: "too-large" });
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "The list is too large to save here. Choose a year to make it smaller, or open Files in a browser to download it.",
+      );
+    });
+    expect(ctx.calls.toast.at(-1)?.opts?.kind).toBe("error");
+  });
+
+  it("a_failed_read_in_hub_says_not_saved", async () => {
+    const server = paperworkServer(1);
+    server.add("1", {});
+    server.add("2", {});
+    const tables: SavedTable[] = [];
+    const ctx = open(server, "/paperwork", false, saving(tables));
+    await shows("1");
+    server.refuse = pageFails;
+
+    fireEvent.click(page().getByRole("button", { name: "Download list" }));
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(
+        "The list could not be read to its end, so no file was saved. Try again.",
+      );
+    });
+    expect(tables).toEqual([]);
+  });
+
+  it.each<[string, boolean | "du", string, string, string, string]>([
+    [
+      "English",
+      false,
+      "Download list",
+      "Choose a year",
+      "The list is too large to save here. Choose a year to make it smaller, or open Files in a browser to download it.",
+      "The list is too large to save here. Open Files in a browser to download it.",
+    ],
+    [
+      "German",
+      "du",
+      "Liste herunterladen",
+      "Wähle ein Jahr",
+      "Die Liste ist zu groß, um sie hier zu speichern. Wähle ein Jahr, um sie kleiner zu machen, oder öffne „Dateien“ im Browser, um sie herunterzuladen.",
+      "Die Liste ist zu groß, um sie hier zu speichern. Öffne „Dateien“ im Browser, um sie herunterzuladen.",
+    ],
+    [
+      "formal German",
+      true,
+      "Liste herunterladen",
+      "Wählen Sie ein Jahr",
+      "Die Liste ist zu groß, um sie hier zu speichern. Wählen Sie ein Jahr, um sie kleiner zu machen, oder öffnen Sie „Dateien“ im Browser, um sie herunterzuladen.",
+      "Die Liste ist zu groß, um sie hier zu speichern. Öffnen Sie „Dateien“ im Browser, um sie herunterzuladen.",
+    ],
+  ])("a_too_large_list_says_so_in_%s", async (_, german, button, choose, withoutYear, withYear) => {
+    const server = paperworkServer();
+    server.add("Power.pdf", { document_date: "2026-11-03" });
+    const fail = () =>
+      Promise.reject(Object.assign(new Error("too large"), { code: "too-large" }));
+    const ctxYear = open(server, "/paperwork?year=2026", german, {
+      save: () => Promise.resolve({ saved: true }),
+      saveText: fail,
+    });
+    await shows("Power.pdf");
+    fireEvent.click(page().getByRole("button", { name: button }));
+    await waitFor(() => {
+      expect(ctxYear.calls.toast.at(-1)?.message).toBe(withYear);
+    });
+    expect(ctxYear.calls.toast.at(-1)?.message).not.toContain(choose);
+    await cleanup?.();
+    cleanup = undefined;
+    document.body.replaceChildren();
+
+    const ctxAll = open(server, "/paperwork", german, {
+      save: () => Promise.resolve({ saved: true }),
+      saveText: fail,
+    });
+    await shows("Power.pdf");
+    fireEvent.click(page().getByRole("button", { name: button }));
+    await waitFor(() => {
+      expect(ctxAll.calls.toast.at(-1)?.message).toBe(withoutYear);
+    });
+  });
+
+  it("a double tap saves once", async () => {
+    const server = paperworkServer();
+    server.add("Power.pdf", {});
+    let release!: (value: { saved: boolean }) => void;
+    const answer = new Promise<{ saved: boolean }>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const ctx = open(server, "/paperwork", false, {
+      save: () => Promise.resolve({ saved: true }),
+      saveText: async (request) => {
+        calls += 1;
+        await request.text();
+        return await answer;
+      },
+    });
+    await shows("Power.pdf");
+    const button = page().getByRole<HTMLButtonElement>("button", { name: "Download list" });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect(calls).toBe(1);
+    });
+    expect(ctx.calls.saveTexts).toHaveLength(1);
+    release({ saved: true });
+    await waitFor(() => {
+      expect(button.disabled).toBe(false);
+    });
+    expect(calls).toBe(1);
   });
 });
 

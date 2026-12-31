@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 
-use stube_sdk::principal::Role;
+use stube_sdk::principal::{Role, UPLOAD_SCOPE};
 
 use crate::oauth::clients::WEB_CLIENT_ID;
 
@@ -25,6 +25,7 @@ const BASE_SCOPES: &[&str] = &[
     "offline_access",
     "core:read",
     "core:write",
+    UPLOAD_SCOPE,
     CORE_ADMIN,
     INSTANCE_ADMIN,
 ];

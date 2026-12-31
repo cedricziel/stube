@@ -1,8 +1,8 @@
+package stube:core@1.62.0;
+
 // Comparison authority across Records deliveries, Jobs and target actions
 // (household-workflows D7, contract 1.57). The host binds the authenticated member,
 // household transaction and current delivery.
-package stube:core@1.61.0;
-
 interface workflow-authority {
   use event-types.{household-tx, record-match-handle};
   use records.{comparison-source, problem};

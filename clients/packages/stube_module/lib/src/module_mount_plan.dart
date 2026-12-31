@@ -109,6 +109,7 @@ final class ModuleMountPlan {
     String? locale,
     bool uploadsPending = false,
     bool folderArchives = false,
+    bool saveText = false,
     String? linkKey,
   }) => HostPageConfig(
     moduleId: moduleId,
@@ -121,6 +122,7 @@ final class ModuleMountPlan {
     locale: locale,
     uploadsPending: uploadsPending,
     folderArchives: folderArchives,
+    saveText: saveText,
     linkKey: linkKey,
   );
 

@@ -22,6 +22,7 @@ use stube_sdk::contributions::{AllContributions, ContributionError};
 use stube_sdk::ctx::{ModuleCtxBuilder, ModuleMetrics};
 use stube_sdk::events::Events;
 use stube_sdk::household_modules::HouseholdModules;
+use stube_sdk::http_outbound::HttpOutbound;
 use stube_sdk::jobs::Jobs;
 use stube_sdk::scratch::Scratch;
 use stube_sdk::sealer::Sealer;
@@ -70,6 +71,8 @@ pub(crate) struct SharedServices {
     pub(crate) search: Arc<stube_search::SearchService>,
     /// The inbox behind `ctx.notify()`.
     pub(crate) notify: Arc<stube_notify::NotifyService>,
+    /// The shared guarded outbound HTTP client.
+    pub(crate) egress: Arc<stube_egress::Egress>,
     /// Every job kind, for modules declaring `jobs` and the export jobs.
     pub(crate) kind_registry: Arc<KindRegistry>,
     /// The export service behind `/exports` and its jobs, once the core built it.
@@ -121,6 +124,7 @@ pub(crate) fn shared_services(
     schemas: CompiledSchemas,
     search_config: &stube_search::SearchConfig,
     server_folders: crate::server_folders::ServerFolders,
+    egress: Arc<stube_egress::Egress>,
 ) -> SharedServices {
     let crate::startup::Started { db, sealer, blobs } = started;
     let Engines {
@@ -249,6 +253,7 @@ pub(crate) fn shared_services(
         objects,
         search,
         notify,
+        egress,
         kind_registry,
         exports: Some(exports),
         export_contexts,
@@ -287,6 +292,8 @@ pub(crate) fn module_ctx(
     let activity: Arc<dyn Activity> = concrete;
     let concrete: Arc<stube_notify::NotifyService> = Arc::clone(&services.notify);
     let notify: Arc<dyn stube_sdk::notify::Notify> = concrete;
+    let concrete: Arc<stube_egress::Egress> = Arc::clone(&services.egress);
+    let egress: Arc<dyn HttpOutbound> = concrete;
     let builder = ModuleCtxBuilder::new(
         manifest,
         section,
@@ -314,6 +321,8 @@ pub(crate) fn module_ctx(
     .activity(activity)
     // Kept only when the manifest declares `notify`.
     .notify(notify)
+    // Registered only when the manifest declares `http_outbound`.
+    .service::<dyn HttpOutbound>(Capability::HttpOutbound(stube_sdk::Hosts::Any), egress)
     // Kept only when the manifest declares `db`.
     .changes(Arc::clone(&services.changes))
     // Kept only when the manifest declares `blobs`.
@@ -623,6 +632,7 @@ pub(crate) mod tests {
                 stube_notify::Catalog::default(),
                 Arc::clone(&household_modules),
             )),
+            egress: Arc::new(stube_egress::Egress::new(Vec::new()).unwrap()),
             kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
             exports: None,
             export_contexts: crate::exports::Contexts::default(),
@@ -993,6 +1003,7 @@ pub(crate) mod tests {
                 stube_notify::Catalog::default(),
                 Arc::clone(&household_modules),
             )),
+            egress: Arc::new(stube_egress::Egress::new(Vec::new()).unwrap()),
             kind_registry: Arc::new(stube_jobs::KindRegistry::default()),
             exports: None,
             export_contexts: crate::exports::Contexts::default(),

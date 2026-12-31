@@ -148,6 +148,112 @@ void main() {
     );
   });
 
+  Map<String, Object?> write({
+    String method = 'put',
+    bool body = true,
+    bool key = true,
+  }) => {
+    'paths': {
+      '/api/x/v1/items/{id}/checked': {
+        method: {
+          'operationId': 'setChecked',
+          'parameters': [
+            {
+              'in': 'path',
+              'name': 'id',
+              'required': true,
+              'schema': {'type': 'string'},
+            },
+            if (key)
+              {
+                'in': 'header',
+                'name': 'Idempotency-Key',
+                'schema': {'type': 'string'},
+              },
+          ],
+          if (body)
+            'requestBody': {
+              'content': {
+                'application/json': {
+                  'schema': {r'$ref': '#/components/schemas/SetChecked'},
+                },
+              },
+            },
+          'responses': {
+            '201': {
+              'content': {
+                'application/json': {
+                  'schema': {r'$ref': '#/components/schemas/Item'},
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    'components': {
+      'schemas': {
+        'SetChecked': {
+          'type': 'object',
+          'required': ['checked'],
+          'properties': {
+            'checked': {'type': 'boolean'},
+            'list_id': {'type': 'string'},
+          },
+        },
+        'Item': {
+          'type': 'object',
+          'required': ['id'],
+          'properties': {
+            'id': {'type': 'string'},
+          },
+        },
+      },
+    },
+  };
+
+  test('writes_with_a_key', () {
+    for (final method in ['post', 'put']) {
+      final files = emitSwift(
+        write(method: method),
+        operations: {'setChecked'},
+      );
+      final calls = files['Operations.swift']!;
+      expect(
+        calls,
+        contains(
+          'func setChecked(id: String, body: SetChecked, key: String) '
+          'async throws -> Item {',
+        ),
+      );
+      expect(
+        calls,
+        contains('write("${method.toUpperCase()}", body: body, key: key)'),
+      );
+      final models = files['Models.swift']!;
+      expect(models, contains('struct SetChecked: Encodable, Sendable {'));
+      expect(
+        models,
+        contains('public init(checked: Bool, listId: String? = nil) {'),
+      );
+      expect(models, contains('struct Item: Decodable, Sendable {'));
+    }
+  });
+
+  test('refuses_other_methods', () {
+    for (final document in [
+      write(method: 'delete'),
+      write(method: 'patch'),
+      write(body: false),
+      write(key: false),
+    ]) {
+      expect(
+        () => emitSwift(document, operations: {'setChecked'}),
+        throwsA(isA<UnsupportedSchema>()),
+      );
+    }
+  });
+
   test('sends a JSON body with a POST', () {
     final document = {
       'paths': {
@@ -209,7 +315,7 @@ void main() {
         'func batchStatNodesRequest(body: NodeIds) throws -> URLRequest',
       ),
     );
-    expect(calls, contains('query: [], posting: body)'));
+    expect(calls, contains('write("POST", body: body)'));
     expect(
       calls,
       contains('func batchStatNodes(body: NodeIds) async throws -> Found {'),
@@ -225,7 +331,6 @@ void main() {
   test('refuses what it cannot express', () {
     for (final document in [
       _document(method: 'post'),
-      _document(method: 'patch'),
       _document(cover: {'type': 'object'}),
     ]) {
       expect(
