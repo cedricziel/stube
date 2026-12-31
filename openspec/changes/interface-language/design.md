@@ -121,6 +121,14 @@ A page or screen is in one language throughout. One that is translated only in p
 in English and says so in `lang`. **Continue as** is an example: with administration rights
 or tools to approve it stays in English until those texts are translated too.
 
+## Guides
+
+A German guide lives in `docs/de/` under the name of the English one, and the two link to each
+other. `website/guides.mjs` lists them in a group with `lang`, which sets the page's language
+and the few words around the guide; the site's header and footer stay English and say so. A
+link to a guide that has no German version says that it leads to English. Pictures come from
+the German run of the tests that draw the English ones, in a `de` folder beside them.
+
 ## Data
 
 - **Schema:** `core`, table `accounts`, column `language`. No new table, no events.

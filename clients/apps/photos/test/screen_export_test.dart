@@ -79,6 +79,10 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
+
+/// The German screen, for the invitation.
+const _german = bool.fromEnvironment('PHOTOS_SCREEN_GERMAN');
+const _language = _german ? StubeLanguage.german : StubeLanguage.english;
 const _drawTiles = bool.fromEnvironment('PHOTOS_SCREEN_TILES');
 
 /// Another window for the album screens, as width x height, and its text size.
@@ -439,6 +443,8 @@ void main() {
                 theme: StubeTheme.light(),
                 darkTheme: StubeTheme.dark(),
                 themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
+                builder: (context, child) =>
+                    StubeLanguageScope(language: _language, child: child!),
                 home: AppRoot(
                   httpClient: client,
                   openStorage: phone.open,
@@ -514,9 +520,18 @@ void main() {
         break;
       case 'invitation':
       case 'invited-sign-in':
-        await tester.tap(find.text('I have an invitation link'));
+        await tester.tap(
+          find.text(
+            _german
+                ? 'Ich habe einen Einladungslink'
+                : 'I have an invitation link',
+          ),
+        );
         await tester.pumpAndSettle();
-        expect(find.text('Use your invitation'), findsOneWidget);
+        expect(
+          find.text(_german ? 'Einladung verwenden' : 'Use your invitation'),
+          findsOneWidget,
+        );
         if (screen == 'invited-sign-in') {
           await tester.enterText(find.byType(TextField), '$home/invite/sample');
           await tester.pump();
