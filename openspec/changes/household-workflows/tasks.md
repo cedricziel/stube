@@ -69,7 +69,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c. Hold source access through the target commit
 
-- [ ] 12c.1 After groups 10b and 12b, fail `source_grant_serializes_with_action_commit` and `inactive_binding_denies_action` before adding the host Records check inside the supplied household transaction. Lock the collection before checking the live source, creator, registered consumer, row and active generation. Exercise both grant removal orders with database barriers. In `membership_removal_and_rejoin_without_regrant_denies_action` and `revoked_reader_while_blocked_on_membership_denies_action`, require fresh visibility after locking membership, including concurrent removal and rejoin without a new reader grant. Reject a foreign household, stale or disabled binding and changed source. Keep these locks until the caller commits or rolls back.
+- [x] 12c.1 After groups 10b and 12b, fail `source_grant_serializes_with_action_commit` and `inactive_binding_denies_action` before adding the host Records check inside the supplied household transaction. Lock the collection before checking the live source, creator, registered consumer, row and active generation. Exercise both grant removal orders with database barriers. In `membership_removal_and_rejoin_without_regrant_denies_action` and `revoked_reader_while_blocked_on_membership_denies_action`, require fresh visibility after locking membership, including concurrent removal and rejoin without a new reader grant. Reject a foreign household, stale or disabled binding and changed source. Keep these locks until the caller commits or rolls back.
 
 ## 12c2a. Carry approved inputs and the exact match through the SDK
 
