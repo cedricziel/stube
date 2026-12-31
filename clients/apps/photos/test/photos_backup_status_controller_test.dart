@@ -125,6 +125,25 @@ void main() {
   }
 
   group('what the ledger says', () {
+    test('a_refused_sign_in_is_said_until_a_run_goes_through', () async {
+      await scan(['A']);
+      await completedRun(stopReason: 'sign-in-refused');
+
+      final refused = await read();
+      expect(
+        (refused.phase, refused.hold),
+        (PhotosBackupPhase.paused, PhotosBackupHold.signInRefused),
+      );
+      expect(
+        refused.mainAction(automatic: true),
+        PhotosBackupMainAction.backUp,
+      );
+
+      await completedRun();
+
+      expect((await read()).hold, isNull);
+    });
+
     test('an_unread_shared_item_does_not_blame_the_server', () async {
       await scan(['A']);
       await ledger.holdShared(_key('A'), now: DateTime.now().toUtc());
@@ -133,6 +152,21 @@ void main() {
 
       expect(status.unreadSharedCount, 1);
       expect(status.waiting.single.hold, PhotosBackupHold.unreadableShared);
+    });
+
+    test('items_the_phone_mixed_up_are_counted_and_not_listed', () async {
+      await scan(['A', 'B', 'C']);
+      final now = DateTime.now().toUtc();
+      await ledger.holdShared(_key('A'), now: now, mixedUp: true);
+      await ledger.holdShared(_key('B'), now: now, mixedUp: true);
+      await ledger.holdShared(_key('C'), now: now);
+
+      final status = await read();
+
+      expect(status.mixedUpCount, 2);
+      expect(status.unreadSharedCount, 3);
+      expect(status.waiting.single.id, startsWith('C'));
+      expect(status.isAllConfirmed, isFalse);
     });
 
     test('a ledger that never scanned is unknown, not up to date', () async {

@@ -234,6 +234,17 @@ enum PhotosBackupHold {
     needsPerson: true,
   ),
 
+  /// The server refused a freshly refreshed sign-in too. The next run tries again.
+  signInRefused(
+    'sign-in-refused',
+    "The server didn't accept this {device}'s sign-in. Nothing is lost, and the "
+        'next backup tries again. If this keeps happening, ask whoever runs your '
+        'server to check its date and time. If those are right, sign out and '
+        'sign in again.',
+    needsPerson: true,
+    shortMessage: "The server didn't accept this {device}'s sign-in",
+  ),
+
   /// The phone no longer lets the app read the photo library.
   accessRequired(
     'no-library-access',
@@ -663,6 +674,7 @@ final class PhotosBackupStatus {
     this.lastRunError = false,
     this.sentCount = 0,
     this.unreadSharedCount = 0,
+    this.mixedUpCount = 0,
     this.savedCount,
     this.waitingPhotoCount,
     this.heldSince,
@@ -750,6 +762,10 @@ final class PhotosBackupStatus {
   /// among [waitingCount].
   final int unreadSharedCount;
 
+  /// Those of [unreadSharedCount] for which the phone hands out another item's file; they are not
+  /// in [waiting].
+  final int mixedUpCount;
+
   /// Items the record holds as backed up; null when that is not known.
   final int? savedCount;
 
@@ -789,6 +805,7 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    mixedUpCount: mixedUpCount,
     savedCount: savedCount,
     waitingPhotoCount: waitingPhotoCount,
     heldSince: heldSince,
@@ -828,6 +845,7 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    mixedUpCount: mixedUpCount,
     savedCount: savedCount,
     waitingPhotoCount: waitingPhotoCount,
     heldSince: heldSince,

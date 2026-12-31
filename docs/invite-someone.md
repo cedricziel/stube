@@ -5,6 +5,8 @@ slug: invite
 
 # Invite someone to your household
 
+[Deutsch](de/invite-someone.md)
+
 This guide is for the owner or an admin of a household. The person you invite can follow [Join a household](join-a-household.md).
 
 ## Create a link on the web

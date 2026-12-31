@@ -13,6 +13,7 @@ import 'backup_enrollment.dart';
 import 'backup_ledger.dart';
 import 'backup_news.dart';
 import 'backup_policy.dart';
+import 'backup_sign_in.dart';
 import 'backup_status_reader.dart';
 import 'current_household.dart';
 import 'existing_device_folders.dart';
@@ -25,6 +26,7 @@ import 'media_store_content.dart';
 import 'media_store_platform.dart';
 import 'native_chunk_handoff.dart';
 import 'native_reconcile.dart';
+import 'native_resends.dart';
 import 'native_uploads.dart';
 import 'phone_albums.dart';
 import 'phone_albums_run.dart';
@@ -171,8 +173,9 @@ final class ForegroundBackup {
     required this.isCurrent,
     required this.sessionEnded,
     required this.onAuthenticationFailure,
-    required this.httpClient,
-    required this.uploadClient,
+    required http.Client httpClient,
+    required http.Client uploadClient,
+    BackupSignIn? signIn,
     this.stagingSpace = const MethodChannelStagingSpaceBridge(),
     this.chunkReserveBytes = 0,
     this.nativeUploads,
@@ -182,7 +185,10 @@ final class ForegroundBackup {
     this.makeDirectory = _createRecursively,
     this.continuing,
     this.lockSteps,
-  }) : durable = directories.durableFor(
+  }) : signIn = signIn ?? BackupSignIn(),
+       _transport = httpClient,
+       _uploadTransport = uploadClient,
+       durable = directories.durableFor(
          session.record.server,
          session.record.accountId,
        ),
@@ -256,11 +262,18 @@ final class ForegroundBackup {
   /// Ends the account after the server confirmed it no longer accepts the session.
   final Future<void> Function(AccountSession session) onAuthenticationFailure;
 
+  /// The watch on this run's requests, over both transports: a server that refuses a
+  /// refreshed sign-in ends the run and signs nobody out.
+  final BackupSignIn signIn;
+
+  final http.Client _transport;
+  final http.Client _uploadTransport;
+
   /// The transport of the Files and sharing calls.
-  final http.Client httpClient;
+  late final http.Client httpClient = signIn.watching(_transport);
 
   /// The transport of the uploads.
-  final http.Client uploadClient;
+  late final http.Client uploadClient = signIn.watching(_uploadTransport);
 
   /// The free space of the staging folder's volume.
   final StagingSpaceBridge stagingSpace;
@@ -411,6 +424,8 @@ final class ForegroundBackup {
         accountKey: accountKey,
         server: session.server.origin,
         accessToken: _handoffToken,
+        freshToken: _freshHandoffToken,
+        resends: NativeResends(File('${durable.path}/sign-in-resends.json')),
         policy: savedPolicy ?? () async => policy(),
         automatic: automatic.isOn,
         signedOut: _handoffSignedOut,
@@ -492,6 +507,7 @@ final class ForegroundBackup {
                       includeVideos: saved.includeVideos,
                     );
             },
+      signIn: signIn,
       conditions: conditions,
       lockFile: backupLockFile(durable),
       freeBytes: freeBytesOf(
@@ -795,6 +811,19 @@ final class ForegroundBackup {
     if (!isCurrent() || session.tokens.serverConfirmedRevocation) return null;
     if (await session.tokens.presence() == TokenPresence.absent) return null;
     throw StateError('no access token right now');
+  }
+
+  /// [_handoffToken] after a refresh made for it, with the time it is good until. A refresh that
+  /// could not happen throws: resending the refused token would only wake the app again.
+  Future<({String token, DateTime? until})?> _freshHandoffToken() async {
+    if (!isCurrent()) return null;
+    if (await session.tokens.refresh() == null) {
+      if (await _handoffSignedOut()) return null;
+      throw StateError('no renewed access token right now');
+    }
+    final token = await _handoffToken();
+    if (token == null) return null;
+    return (token: token, until: session.tokens.accessTokenExpiresAt);
   }
 
   /// Whether the account is confirmed signed out: the server revoked the session, or no tokens are

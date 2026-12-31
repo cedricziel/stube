@@ -2,7 +2,7 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Checkbox, Dialog, Initial, Select } from "@stube/ui";
   import { SvelteSet } from "svelte/reactivity";
-  import { apiClient, asProblem, explain } from "../api.ts";
+  import { apiClient, asProblem, explain, ownerNeeded } from "../api.ts";
   import Loaded from "../Loaded.svelte";
   import HouseholdName from "./HouseholdName.svelte";
   import { adminTexts } from "../texts/admin/index.ts";
@@ -68,6 +68,11 @@
     for (const m of members) confirmed[m.id] = m.role;
   }
 
+  function refused(error: unknown): string {
+    const problem = asProblem(error);
+    return ownerNeeded(problem) ?? problem.title;
+  }
+
   async function changeRole(member: Member, role: Role): Promise<void> {
     changing.add(member.id);
     failure = null;
@@ -81,7 +86,7 @@
       ctx.toast(t.members.roleChanged(member.display_name, roles[role]));
     } catch (error) {
       member.role = confirmed[member.id] ?? member.role;
-      failure = asProblem(error).title;
+      failure = refused(error);
     } finally {
       changing.delete(member.id);
     }
@@ -100,7 +105,7 @@
       members = members.filter((m) => m.id !== member.id);
       ctx.toast(t.members.removed(member.display_name));
     } catch (error) {
-      failure = asProblem(error).title;
+      failure = refused(error);
     } finally {
       busy = false;
       // The person may have cancelled and opened another member's confirmation meanwhile.

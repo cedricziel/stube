@@ -811,6 +811,28 @@ void main() {
     expect(find.text('All photos and videos backed up'), findsNothing);
   });
 
+  testWidgets('what_the_phone_mixed_up_is_one_message', (tester) async {
+    await show(
+      tester,
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.idle,
+        waitingCount: 22,
+        unreadSharedCount: 22,
+        mixedUpCount: 22,
+      ),
+    );
+
+    expect(find.text('Backed up, except 22 items'), findsOneWidget);
+    expect(find.textContaining('Wrong picture on this'), findsOneWidget);
+    expect(
+      find.textContaining('different photos or videos for 22 items'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Waiting ·'), findsNothing);
+    expect(find.textContaining('couldn’t be read from iCloud'), findsNothing);
+    expect(find.text('Leave out'), findsNothing);
+  });
+
   group('a run that ended because the system took all it takes', () {
     testWidgets('says more photos go out with the next backup, no last time', (
       tester,

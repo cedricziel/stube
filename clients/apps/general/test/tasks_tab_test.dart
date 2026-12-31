@@ -60,7 +60,7 @@ class _Server extends NativeServer {
         path != '/api/v1/household/members') {
       return super.send(request);
     }
-    expect(request.headers['authorization'], 'Bearer ${accessFor(homeId)}');
+    expectSync(request.headers['authorization'], 'Bearer ${accessFor(homeId)}');
     if (request.method == 'GET') await gate?.future;
     if (offline) throw http.ClientException('offline');
     http.StreamedResponse reply(Object data) => http.StreamedResponse(
@@ -248,7 +248,11 @@ void main() {
     session = signed.session;
   });
   tearDown(() => phone.dispose());
-  Future<void> open(WidgetTester t, {bool enterTasks = true}) async {
+  Future<void> open(
+    WidgetTester t, {
+    bool enterTasks = true,
+    ThemeData? theme,
+  }) async {
     expect(generalOAuthApp.modules, contains('tasks'));
     t.view.physicalSize = const Size(390, 844);
     t.view.devicePixelRatio = 1;
@@ -258,7 +262,7 @@ void main() {
         key: _screen,
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: StubeTheme.light(),
+          theme: theme ?? StubeTheme.light(),
           home: ModuleShell(
             session: session,
             sessions: sessions,
@@ -322,6 +326,18 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text(name).last);
     await t.pumpAndSettle();
+  }
+
+  for (final theme in [StubeTheme.light(), StubeTheme.dark()]) {
+    testWidgets('has the background of Hub, ${theme.brightness.name}', (
+      t,
+    ) async {
+      await open(t, theme: theme);
+      expect(
+        Material.of(t.element(find.text('Milk'))).color,
+        theme.scaffoldBackgroundColor,
+      );
+    });
   }
 
   testWidgets('the list name box stands clear of the buttons', (t) async {
@@ -925,6 +941,58 @@ void main() {
     expect(find.textContaining('Sam'), findsNothing);
     expect(find.text(stale), findsNothing);
     expect(find.text('Tasks unavailable'), findsOneWidget);
+  });
+
+  group('after a refusal', () {
+    Future<void> refused(WidgetTester t) async {
+      server.discovery = 403;
+      await open(t);
+      expect(find.text('Tasks unavailable'), findsOneWidget);
+    }
+
+    void isBack() {
+      expect(find.text('Milk'), findsOneWidget);
+      expect(find.text('Tasks unavailable'), findsNothing);
+    }
+
+    testWidgets('Try again shows the tasks once access is back', (t) async {
+      await refused(t);
+      await tap(t, 'Try again');
+      expect(find.text('Tasks unavailable'), findsOneWidget);
+      server.discovery = 200;
+      await tap(t, 'Try again');
+      isBack();
+    });
+
+    testWidgets('Try again without a connection offers Refresh', (t) async {
+      await refused(t);
+      server
+        ..discovery = 200
+        ..offline = true;
+      await tap(t, 'Try again');
+      expect(find.text('Tasks unavailable'), findsNothing);
+      server.offline = false;
+      await tap(t, 'Refresh');
+      isBack();
+    });
+
+    testWidgets('the tasks load when the app comes back', (t) async {
+      await refused(t);
+      server.discovery = 200;
+      resume(t);
+      await t.pumpAndSettle();
+      isBack();
+    });
+
+    testWidgets('the tasks load when the page is opened again', (t) async {
+      await refused(t);
+      await t.tap(find.text('Settings').last);
+      await t.pumpAndSettle();
+      server.discovery = 200;
+      await t.tap(find.text('Tasks').last);
+      await t.pumpAndSettle();
+      isBack();
+    });
   });
 
   testWidgets('lost change offline keeps one Retry', (t) async {

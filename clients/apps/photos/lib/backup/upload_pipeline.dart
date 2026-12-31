@@ -563,6 +563,18 @@ final class UploadPipeline {
     }
   }
 
+  // The date of the file in Files, and of the photo in Stube where the content names none. An
+  // iPhone gives many shared items no modification date (0 here), or the day they were shared.
+  static DateTime _fileTime(AssetRow row, AssetGeneration generation) {
+    final modified = generation.modifiedAt;
+    return DateTime.fromMillisecondsSinceEpoch(
+      row.sharedAlbumIds != null || modified == 0
+          ? row.takenAt ?? modified
+          : modified,
+      isUtc: true,
+    );
+  }
+
   Future<ItemOutcome> _lostCopy(
     AssetKey key,
     AssetGeneration generation,
@@ -608,10 +620,7 @@ final class UploadPipeline {
         name: copy.uploadName,
         blake3: generation.blake3,
         size: generation.size,
-        modifiedAt: DateTime.fromMillisecondsSinceEpoch(
-          generation.modifiedAt,
-          isUtc: true,
-        ),
+        modifiedAt: _fileTime(row, generation),
         claimExpiresAt: claimExpiresAt,
       ),
     );
@@ -664,6 +673,10 @@ final class UploadPipeline {
       return failure is UploadFailed
           ? ItemHandedOver(full: failure.handoffFull, stop: failure.handoffStop)
           : const ItemHandedOver();
+    }
+    // The client has refreshed the token: the one resend goes now, not after a backoff.
+    if (failure.kind == UploadFailureKind.authRetry) {
+      return const ItemWaiting(Duration.zero);
     }
     try {
       switch (classifyUploadFailure(

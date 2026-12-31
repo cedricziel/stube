@@ -9,6 +9,8 @@ import { axeViolations } from "../axe.ts";
 import { sayingDu } from "../../../packages/ui/test/german.ts";
 import { members, openAdmin, problem, storage } from "./fixtures.ts";
 
+const ADA = members.items[2]?.id ?? "";
+
 let handle: MountHandle | undefined;
 afterEach(async () => {
   await handle?.unmount();
@@ -153,6 +155,31 @@ describe("Admin in German", () => {
 });
 
 describe("the texts of Admin with Sie", () => {
+  it("says_what_to_do_when_the_last_owner_would_be_demoted", async () => {
+    const user = userEvent.setup();
+    await openGerman({
+      route: "/members",
+      api: {
+        "GET /api/v1/household": { id: "h", name: "Zuhause" },
+        "GET /api/v1/household/members": members,
+        [`PATCH /api/v1/household/members/${ADA}`]: problem(
+          409,
+          "urn:stube:problem:conflict",
+          "Conflict",
+          { household_id: "stube:core:household:x" },
+        ),
+      },
+    });
+    await user.click(
+      await screen.findByRole("combobox", { name: /Ada Lovelace/ }),
+    );
+    await user.click(screen.getByRole("option", { name: "Gast" }));
+
+    expect((await screen.findByRole("alert")).textContent.trim()).toBe(
+      "Jeder Haushalt braucht eine Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
+    );
+  });
+
   it("never say du", async () => {
     await loadAdminTexts("de-x-formal");
     expect(sayingDu(adminTexts())).toBeNull();

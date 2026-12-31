@@ -90,6 +90,15 @@ class _NativeModulePageState extends State<NativeModulePage> {
       ? page
       : StubeUntranslated(child: page);
 
+  Widget _signInPage(String description) =>
+      _page(_says.signInOnceMore, description, [
+        FilledButton(
+          onPressed: widget.onSignInAgain,
+          style: touchTarget(),
+          child: Text(_says.signInOnceMore),
+        ),
+      ]);
+
   Widget _browser(String path) => ModuleBrowserAction(
     module: widget.module,
     serverOrigin: widget.serverOrigin,
@@ -98,7 +107,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
   );
 
   Widget _page(String title, String description, List<Widget> actions) =>
-      Material(
+      ModulePageSurface(
         child: ModuleStatusPage(
           title: title,
           description: description,
@@ -119,7 +128,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
           case NativeMountPhase.preparing:
             return StubeLoading(label: _says.openingApp(_name));
           case NativeMountPhase.ready:
-            return Material(
+            return ModulePageSurface(
               child: _inItsLanguage(
                 Builder(
                   builder: (context) =>
@@ -128,6 +137,9 @@ class _NativeModulePageState extends State<NativeModulePage> {
               ),
             );
           case NativeMountPhase.denied:
+            if (!mount.session.tokens.hasScope('${widget.module.id}:read')) {
+              return _signInPage(_says.appAddedLater(_name));
+            }
             return _page(_says.noAccess(_name), _says.noAccessMeaning(_name), [
               OutlinedButton(
                 onPressed: again,
@@ -142,13 +154,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
               if (!dynamicTarget) _browser(mount.pendingPath),
             ]);
           case NativeMountPhase.signInAgain:
-            return _page(_says.signInOnceMore, _says.appSignInEnded(_name), [
-              FilledButton(
-                onPressed: widget.onSignInAgain,
-                style: touchTarget(),
-                child: Text(_says.signInOnceMore),
-              ),
-            ]);
+            return _signInPage(_says.appSignInEnded(_name));
           case NativeMountPhase.mismatch:
             return _page(_says.appNotOpened(_name), _says.answerDiffers, [
               ModuleTryAgain(onPressed: again),
@@ -159,7 +165,7 @@ class _NativeModulePageState extends State<NativeModulePage> {
                 ModuleTryAgain(onPressed: again),
               ]);
             }
-            return Material(
+            return ModulePageSurface(
               child: ModuleBrowserLanding(
                 module: widget.module,
                 serverName: widget.serverName,

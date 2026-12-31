@@ -194,6 +194,16 @@ base class PhotosBackup {
       settings: device.settings ?? const PhotoManagerAppSettingsOpener(),
       currentScope: () => _closed || !isCurrent() ? null : scope,
     );
+    Future<String?> Function() householdOver(http.Client transport) =>
+        _namingSilence(
+          currentHousehold ??
+              currentHouseholdReader(
+                session: session,
+                httpClient: transport,
+                isCurrent: () => !_closed && isCurrent(),
+                onAuthenticationFailure: onAuthenticationFailure,
+              ),
+        );
     host = PhotosBackupOnboardingHost(
       session: session,
       directories: directories,
@@ -205,15 +215,8 @@ base class PhotosBackup {
       onAuthenticationFailure: onAuthenticationFailure,
       httpClient: httpClient,
       uploadClient: httpClient,
-      currentHousehold: _namingSilence(
-        currentHousehold ??
-            currentHouseholdReader(
-              session: session,
-              httpClient: httpClient,
-              isCurrent: () => !_closed && isCurrent(),
-              onAuthenticationFailure: onAuthenticationFailure,
-            ),
-      ),
+      currentHousehold: householdOver(httpClient),
+      householdOver: householdOver,
       observer: _relay,
       offerContinue: true,
       admitFirstRun: _admitSetupLaunch,
@@ -1443,6 +1446,7 @@ base class PhotosBackup {
       httpClient: _httpClient,
       uploadClient: _httpClient,
       currentHousehold: host.currentHousehold,
+      householdOver: host.householdOver,
       openLedger: _openLedger,
       stagingSpace: _stagingSpace,
       nativeUploads: _nativeUploads,

@@ -63,7 +63,8 @@ jobs:
           load: true
           tags: stube:ci
           cache-from: type=gha,scope=server-${{ steps.arch.outputs.name }}
-          cache-to: type=gha,mode=max,scope=server-${{ steps.arch.outputs.name }}
+          # The cache only saves time, and the image is complete before its upload starts.
+          cache-to: type=gha,mode=max,ignore-error=true,scope=server-${{ steps.arch.outputs.name }}
       # image_test.sh reads the crate graph with cargo; the arm64 runner image may lack it.
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:

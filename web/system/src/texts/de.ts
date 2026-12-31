@@ -14,6 +14,8 @@ export const de: Texts = {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,
     unreachable: "Stube ist nicht erreichbar",
     unknown: "Etwas ist schiefgegangen",
+    ownerNeeded:
+      "Jeder Haushalt braucht eine Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
   },
   settings: {
     label: "Einstellungen",
@@ -31,6 +33,7 @@ export const de: Texts = {
     },
   },
   profile: {
+    usernameTaken: "Dieser Benutzername ist vergeben. Wähle einen anderen.",
     intro: "So sieht dich dein Haushalt.",
     displayName: "Anzeigename",
     username: "Benutzername",
@@ -252,7 +255,7 @@ export const de: Texts = {
     use: (app, account) =>
       `Verwende in „${app}“ den Eintrag „Private“ für deine eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
-      "Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Private“ oder in „Household“ steht.",
+      "Speichere auf dem Gerät einen Testkontakt und sieh dann in Stube nach, ob er in „Privat“ oder in „Haushalt“ steht.",
     changeDefault: (app) =>
       `Wenn du das ändern willst, wähle in den Einstellungen von „${app}“ einen anderen Standardaccount.`,
   },

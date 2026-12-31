@@ -114,6 +114,23 @@ class GermanBackupListWords extends BackupListWords {
       'gesichert wird.';
 
   @override
+  String mixedUpTitle(String device) =>
+      'Falsches Bild auf diesem ${_noun(device)}';
+
+  @override
+  String mixedUpNote(int n, String device) => n == 1
+      ? 'Dieses ${_noun(device)} gibt für 1 Objekt aus einem geteilten Album '
+            'ein anderes Foto oder Video heraus. Es ist deshalb nicht '
+            'gesichert. ${_say('Behalte', 'Behalten Sie')} es überall dort, wo '
+            'noch das richtige zu sehen ist. Stube prüft es bei späteren '
+            'Sicherungen noch einmal.'
+      : 'Dieses ${_noun(device)} gibt für $n Objekte aus geteilten Alben '
+            'andere Fotos oder Videos heraus. Sie sind deshalb nicht '
+            'gesichert. ${_say('Behalte', 'Behalten Sie')} sie überall dort, '
+            'wo noch die richtigen zu sehen sind. Stube prüft sie bei späteren '
+            'Sicherungen noch einmal.';
+
+  @override
   String get dismiss => 'Ausblenden';
 
   @override

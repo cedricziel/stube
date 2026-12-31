@@ -75,7 +75,7 @@ When `face_recognition` becomes `false`, photo-intelligence SHALL stop sending t
 
 ### Requirement: Faces are detected, embedded and stored
 
-When Photos calls `preview_ready()` with `wants.faces` set, photo-intelligence SHALL detect faces with the active face model (`[modules.photos] face_model`, default `faces-yunet-sface`) and store each face with its asset, box, landmarks, scores, embedding and model key. Detections overlapping a suppression of the same asset with IoU ≥ 0.5 SHALL be discarded. A new asset revision SHALL trigger detection again, keeping the person of each new face that overlaps an old face with IoU ≥ 0.5.
+When Photos calls `preview_ready()` with `wants.faces` set, photo-intelligence SHALL detect faces with the active face model (`[modules.photos] face_model`, default `faces-yunet-sface`) and store each face with its asset, box, landmarks, scores, embedding and model key. Detections overlapping a suppression of the same asset with IoU ≥ 0.5 SHALL be discarded. A new asset revision SHALL trigger detection again.
 
 #### Scenario: Faces stored
 
@@ -91,6 +91,15 @@ When Photos calls `preview_ready()` with `wants.faces` set, photo-intelligence S
 
 - **WHEN** an asset with three faces is deleted
 - **THEN** Photos calls `asset_deleted()` in the deleting transaction, its faces, embeddings and suppressions are deleted in that transaction, persons left with no faces and no name are deleted with a `dev.stube.photos.person.deleted` event, and named persons left without faces remain
+
+### Requirement: A changed photo keeps its people
+
+When faces are detected again in a changed photo, each new face that overlaps an old face with IoU ≥ 0.5 SHALL keep its person, assignment kind and rejections. This SHALL also hold when the photo was turned by a quarter, half or three quarters and is read with the same face model. Suppressions SHALL turn with the photo.
+
+#### Scenario: Turned photo keeps its people
+
+- **WHEN** a photo of the named persons "Anna" and "Ben", who stand side by side, is turned upside down
+- **THEN** Anna's face is still Anna's and Ben's is still Ben's
 
 ### Requirement: Faces are clustered into persons incrementally
 

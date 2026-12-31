@@ -4,12 +4,19 @@ import type { Texts } from "./index.ts";
 /** German with "Sie": only the texts that differ from `de.ts`. */
 export const deFormal: Texts = {
   ...de,
+  problems: {
+    ...de.problems,
+    ownerNeeded:
+      "Jeder Haushalt braucht eine Haushaltsleitung. Geben Sie sie zuerst auch jemand anderem und versuchen Sie es dann noch einmal.",
+  },
   settings: {
     ...de.settings,
     groups: { ...de.settings.groups, you: "Sie" },
   },
   profile: {
     ...de.profile,
+    usernameTaken:
+      "Dieser Benutzername ist vergeben. Wählen Sie einen anderen.",
     intro: "So sieht Sie Ihr Haushalt.",
     unverified: "Nicht bestätigt. Ein Admin Ihres Haushalts kann sie ändern.",
   },
@@ -125,7 +132,7 @@ export const deFormal: Texts = {
     use: (app, account) =>
       `Verwenden Sie in „${app}“ den Eintrag „Private“ für Ihre eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
-      "Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Private“ oder in „Household“ steht.",
+      "Speichern Sie auf dem Gerät einen Testkontakt und sehen Sie dann in Stube nach, ob er in „Privat“ oder in „Haushalt“ steht.",
     changeDefault: (app) =>
       `Wenn Sie das ändern wollen, wählen Sie in den Einstellungen von „${app}“ einen anderen Standardaccount.`,
   },

@@ -7,6 +7,7 @@ import 'dart:io';
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/modules/module_shell.dart';
@@ -22,12 +23,14 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show SaveDialog, StubeClient;
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/bundled_font.dart';
 import 'support/chip_labels.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/german_screen.dart';
 import 'support/household_server.dart';
 import 'support/native_server.dart';
+import 'support/page_bar.dart';
 import 'tables_fixture.dart';
 
 TablesApi _api(TablesServer server, {String account = subject}) => TablesApi(
@@ -262,6 +265,7 @@ void main() {
     AccountSessions? usingSessions,
     AccountSession? asSession,
     SaveDialog? picker,
+    VoidCallback? onSignInAgain,
     Size size = const Size(390, 844),
     StubeLanguage language = StubeLanguage.english,
     ValueListenable<StubeLanguage>? languageListenable,
@@ -294,7 +298,7 @@ void main() {
           webSession: WebSessionCleanup(FakeCookieStore()),
           nativeModules: hubModulesFor(registry, saveDialog: picker),
           openInBrowser: (_) => fail('browser handoff'),
-          onSignInAgain: () {},
+          onSignInAgain: onSignInAgain ?? () {},
           onSignedOut: (_, _) {},
         ),
       ),
@@ -325,14 +329,14 @@ void main() {
     String text, {
     bool last = false,
   }) async {
+    await showBarAction(tester, text);
     final finder = find.text(text);
     expect(finder, findsWidgets, reason: 'missing text: $text');
     await tapShown(tester, last ? finder.last : finder.first);
   }
 
-  Future<void> openGrid(
-    WidgetTester tester,
-    _Seed seed, {
+  Future<void> openTables(
+    WidgetTester tester, {
     String navLabel = 'Tables',
   }) async {
     final bar = find.descendant(
@@ -347,6 +351,15 @@ void main() {
           );
     expect(nav, findsOneWidget);
     await tester.tap(nav);
+    await settle(tester);
+  }
+
+  Future<void> openGrid(
+    WidgetTester tester,
+    _Seed seed, {
+    String navLabel = 'Tables',
+  }) async {
+    await openTables(tester, navLabel: navLabel);
     await settleOrFail(
       tester,
       done: () => find.text('Inventory').evaluate().isNotEmpty,
@@ -446,6 +459,37 @@ void main() {
     );
     return ctx;
   }
+
+  testWidgets('a_session_older_than_tables_is_asked_to_sign_in_again', (
+    tester,
+  ) async {
+    households.extraManifestModules.last['authorized'] = false;
+    final older = (await tester.runAsync(() => signInTo(phone, server)))!;
+    var signInAgain = 0;
+    await openHub(
+      tester,
+      usingSessions: older.sessions,
+      asSession: older.session,
+      onSignInAgain: () => signInAgain++,
+    );
+    await openTables(tester);
+
+    expect(find.text('No access to Tables'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in again'));
+    await tester.pump();
+    expect(signInAgain, 1);
+  });
+
+  testWidgets('a_person_without_access_is_not_asked_to_sign_in_again', (
+    tester,
+  ) async {
+    households.extraManifestModules.last['authorized'] = false;
+    await openHub(tester);
+    await openTables(tester);
+
+    expect(find.text('No access to Tables'), findsOneWidget);
+    expect(find.text('Sign in again'), findsNothing);
+  });
 
   testWidgets('hub_inventory_compact_and_wide', (tester) async {
     final seed = await _seedInventory(server);
@@ -762,7 +806,7 @@ void main() {
     server.clearLog();
     await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
     await openGrid(tester, seed);
-    expect(find.text('Share'), findsNothing, reason: 'grants are owner-only');
+    expect(barOffers('Share'), isFalse, reason: 'grants are owner-only');
     expect(server.tableReads.last.account, TablesServer.memberAccount);
     expect(server.unauthorized, isEmpty);
 
@@ -1071,7 +1115,7 @@ void main() {
     expect(find.widgetWithText(TextField, 'Cordless drill'), findsNothing);
     expect(find.text('Rename table'), findsNothing);
     expect(find.text('Columns'), findsNothing);
-    expect(find.text('Share'), findsNothing);
+    expect(barOffers('Share'), isFalse);
 
     hold.complete();
     await settleOrFail(
@@ -1110,7 +1154,7 @@ void main() {
     );
     await openGrid(tester, seed, navLabel: 'Tabellen');
     expectGerman(tester);
-    expect(find.text('Aktualisieren'), findsOneWidget);
+    expect(barOffers('Aktualisieren'), isTrue);
     expect(find.text('Neue Zeile'), findsOneWidget);
     expect(find.text('Spalten'), findsOneWidget);
     expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
@@ -1134,19 +1178,6 @@ void main() {
     expect(find.bySemanticsLabel('Name umbenennen'), findsOneWidget);
     expect(find.bySemanticsLabel('Rename Name'), findsNothing);
     expect(
-      Localizations.localeOf(tester.element(find.text('Aktualisieren')))
-          .languageCode,
-      'de',
-    );
-    expect(
-      tester
-          .getSemantics(find.text('Aktualisieren'))
-          .getSemanticsData()
-          .locale
-          ?.languageCode,
-      'de',
-    );
-    expect(
       tester
           .getSemantics(find.text('Drill'))
           .getSemanticsData()
@@ -1157,18 +1188,14 @@ void main() {
 
     language.value = StubeLanguage.english;
     await tester.pumpAndSettle();
-    expect(find.text('Refresh'), findsOneWidget);
-    expect(find.text('Aktualisieren'), findsNothing);
+    expect(barOffers('Refresh'), isTrue);
+    expect(barOffers('Aktualisieren'), isFalse);
     expect(find.text('Columns'), findsOneWidget);
     expect(find.bySemanticsLabel('Rename Name'), findsOneWidget);
     expect(find.bySemanticsLabel('Name umbenennen'), findsNothing);
     expect(
-      Localizations.localeOf(tester.element(find.text('Refresh'))).languageCode,
-      'en',
-    );
-    expect(
       tester
-          .getSemantics(find.text('Refresh'))
+          .getSemantics(find.text('Drill'))
           .getSemanticsData()
           .locale
           ?.languageCode,
@@ -1336,9 +1363,9 @@ void main() {
     expect(find.text('Close'), findsOneWidget);
     await tapText(tester, 'Close');
     expect(find.text('Row details'), findsNothing);
-    expect(find.text('All tables'), findsOneWidget);
+    expect(find.byTooltip('All tables'), findsOneWidget);
     expect(find.text('Drill'), findsOneWidget);
-    await tapText(tester, 'All tables');
+    await tapShown(tester, find.byTooltip('All tables'));
     await settleOrFail(
       tester,
       done: () =>
@@ -1901,7 +1928,7 @@ void main() {
     expect(query, containsPair('filter_field', checked));
     expect(query, containsPair('filter_value', 'false'));
 
-    await tapText(tester, 'Filtern');
+    await tapText(tester, 'Gefiltert: Checked');
     await tapText(tester, 'Price');
     await tester.enterText(field('Gesuchter Wert'), '12,30');
     await tapText(tester, 'Anwenden');
@@ -1912,11 +1939,119 @@ void main() {
     );
     query = server.queries.last.queryParameters;
     expect(query, containsPair('filter_value', '12.30'));
-    await tapText(tester, 'Filtern');
+    await tapText(tester, 'Gefiltert: Price');
     expect(
       tester.widget<TextField>(field('Gesuchter Wert')).controller!.text,
       '12,30',
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_numbers_get_a_keyboard_with_signs', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester, size: const Size(390, 1600));
+    await openGrid(tester, seed);
+    const signs = TextInputType.numberWithOptions(signed: true, decimal: true);
+    TextInputType keyboard(String label) =>
+        tester.widget<TextField>(field(label)).keyboardType;
+    await tapText(tester, 'Filter');
+    for (final (column, expected) in [
+      ('Price', signs),
+      ('Purchased', TextInputType.datetime),
+      ('Location', TextInputType.text),
+    ]) {
+      await tapText(tester, column);
+      expect(keyboard('Value'), expected, reason: column);
+      // The keyboard of the column before has closed.
+      expect(tester.testTextInput.isVisible, isFalse, reason: column);
+      await tapShown(tester, field('Value'));
+      expect(tester.testTextInput.isVisible, isTrue, reason: column);
+    }
+    await tapText(tester, 'Cancel');
+    await openRowEditor(tester, 'Drill');
+    expect(keyboard('Price'), signs);
+    expect(keyboard('Purchased'), TextInputType.datetime);
+  });
+
+  testWidgets('hub_the_bar_holds_what_is_done_with_a_table', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester, language: StubeLanguage.german);
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    // Hub leaves its own bar out.
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.text('Inventory'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Aktualisieren'), findsNothing);
+    await settleOrFail(
+      tester,
+      done: () => barOffers('Noch einmal nach der App sehen'),
+      what: 'the entry of the app',
+    );
+    await tester.tap(find.byTooltip('Weitere Aktionen'));
+    await tester.pumpAndSettle();
+    for (final entry in [
+      'Aktualisieren',
+      'Teilen',
+      'Exportieren',
+      'Noch einmal nach der App sehen',
+    ]) {
+      expect(find.text(entry), findsOneWidget, reason: entry);
+    }
+    await tester.tapAt(const Offset(5, 500));
+    await tester.pumpAndSettle();
+    expect(find.byType(FilledButton), findsOneWidget);
+
+    await tapText(tester, 'Sortieren');
+    await tapText(tester, 'Price');
+    await tapText(tester, 'Anwenden');
+    bool inUse(String label) => tester
+        .widget<FilterChip>(find.widgetWithText(FilterChip, label))
+        .selected;
+    expect(inUse('Sortiert: Price'), isTrue);
+    expect(inUse('Filtern'), isFalse);
+    expect(inUse('Spalten'), isFalse);
+
+    await tapShown(tester, find.byTooltip('Alle Tabellen'));
+    await settleOrFail(
+      tester,
+      done: () => find.text('Neue Tabelle').evaluate().isNotEmpty,
+      what: 'the list of tables',
+    );
+    expect(find.byType(StubePageBar), findsNothing);
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_a_name_keeps_its_quotes_with_large_text', (tester) async {
+    final seed = await _seedInventory(server);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.runAsync(loadBundledFont);
+    await openHub(
+      tester,
+      language: StubeLanguage.german,
+      size: const Size(320, 1600),
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    for (final (entry, title) in [
+      ('Teilen', '„Inventory“ teilen'),
+      ('Exportieren', '„Inventory“ exportieren'),
+    ]) {
+      await tapText(tester, entry);
+      final words = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(title), matching: find.byType(RichText)),
+      );
+      final name = words.getBoxesForSelection(
+        const TextSelection(baseOffset: 0, extentOffset: 11),
+      );
+      expect({for (final box in name) box.top}, hasLength(1), reason: title);
+      await tapText(tester, entry == 'Teilen' ? 'Schließen' : 'Abbrechen');
+    }
     expect(tester.takeException(), isNull);
   });
 
@@ -2456,7 +2591,7 @@ void main() {
     expect(find.text('Drill'), findsOneWidget);
     expect(find.text('Saw'), findsOneWidget);
 
-    await tapText(tester, 'All tables');
+    await tapShown(tester, find.byTooltip('All tables'));
     await settleOrFail(
       tester,
       done: () =>
@@ -2523,7 +2658,7 @@ void main() {
 
     await tester.drag(find.byType(ListView).last, const Offset(0, 1000));
     await settle(tester);
-    await tapText(tester, 'All tables');
+    await tapShown(tester, find.byTooltip('All tables'));
     await settleOrFail(
       tester,
       done: () =>
@@ -2631,7 +2766,7 @@ void main() {
       done: () => find.text('Drill').evaluate().isNotEmpty,
       what: 'retried deep link table',
     );
-    expect(find.text('All tables'), findsOneWidget);
+    expect(find.byTooltip('All tables'), findsOneWidget);
     expect(server.tableReads.last.id, seed.tableId);
     expect(tester.takeException(), isNull);
   });
@@ -2682,7 +2817,7 @@ void main() {
       );
       expect(find.text('Drill'), findsNothing);
       expect(find.text('Inventory'), findsNothing);
-      expect(find.text('All tables'), findsNothing);
+      expect(find.byTooltip('All tables'), findsNothing);
       expect(find.byType(StubeLoading), findsNothing);
 
       listHold.complete();
@@ -2705,7 +2840,7 @@ void main() {
         done: () => find.text('Drill').evaluate().isNotEmpty,
         what: 'retried $status deep link table',
       );
-      expect(find.text('All tables'), findsOneWidget);
+      expect(find.byTooltip('All tables'), findsOneWidget);
       expect(find.byType(StubeProblemView), findsNothing);
       final retryCalls = server.calls.skip(beforeRetry).toList();
       expect(
@@ -2776,7 +2911,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Drill'), findsOneWidget);
-    expect(find.text('All tables'), findsOneWidget);
+    expect(find.byTooltip('All tables'), findsOneWidget);
     expect(find.text('unavailable'), findsNothing);
     expect(tester.takeException(), isNull);
   });

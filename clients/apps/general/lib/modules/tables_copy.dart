@@ -170,6 +170,10 @@ class _TablesCopy {
   String get kindBoolean => german ? 'Ja oder Nein' : 'Boolean';
   String get filter => german ? 'Filtern' : 'Filter';
   String get sort => german ? 'Sortieren' : 'Sort';
+  String filteredBy(String column) =>
+      german ? 'Gefiltert: $column' : 'Filtered: $column';
+  String sortedBy(String column) =>
+      german ? 'Sortiert: $column' : 'Sorted: $column';
   String get apply => german ? 'Anwenden' : 'Apply';
   String get clearFilter => german ? 'Filter entfernen' : 'Clear filter';
   String get defaultOrder => german ? 'Standard' : 'Default order';

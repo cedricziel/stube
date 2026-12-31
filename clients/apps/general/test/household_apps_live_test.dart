@@ -18,6 +18,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/live_session.dart';
+import 'support/page_bar.dart';
 
 /// Runs only against a disposable server with two members and Tables opted in.
 /// From `clients/apps/general`:
@@ -184,8 +185,8 @@ void main() {
       what: 'editor published inventory grid',
       timeout: const Duration(seconds: 45),
     );
-    expect(find.text('Publish as app'), findsNothing);
-    expect(find.text('Remove app'), findsNothing);
+    expect(barOffers('Publish as app'), isFalse);
+    expect(barOffers('Remove app'), isFalse);
     await tester.tap(find.text('Drill'));
     await settleOrFail(
       tester,

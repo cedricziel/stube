@@ -17,6 +17,8 @@ export const en = {
     answered: (status: number) => `The server answered ${String(status)}`,
     unreachable: "Stube could not be reached",
     unknown: "Something went wrong",
+    ownerNeeded:
+      "Every household needs an owner. Make someone else an owner first, then try again.",
   },
   settings: {
     label: "Settings",
@@ -34,6 +36,7 @@ export const en = {
     },
   },
   profile: {
+    usernameTaken: "That username is taken. Choose another one.",
     intro: "How your household sees you.",
     displayName: "Display name",
     username: "Username",

@@ -658,6 +658,19 @@ void main() {
     );
   });
 
+  testWidgets('a_page_that_cannot_open_has_the_background_of_hub', (
+    tester,
+  ) async {
+    server.filesAuthorized = false;
+    await open(tester);
+    await settle(
+      tester,
+      done: () => find.text('No access to Files').evaluate().isNotEmpty,
+    );
+    final page = tester.element(find.text('No access to Files'));
+    expect(Material.of(page).color, Theme.of(page).scaffoldBackgroundColor);
+  });
+
   testWidgets('files_tab_denied_loads_nothing_and_offers_no_browser', (
     tester,
   ) async {

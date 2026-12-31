@@ -34,9 +34,9 @@ Only the table owner can publish or remove its app.
 
 ## Publish a table in Hub
 
-In Hub, open a table you own in Tables. Choose **Publish as app**, check the name and icon, then choose **Publish**. Everyone who can already see the table finds the app on **Home**. Publishing gives nobody new access.
+In Hub, open a table you own in Tables. Choose **More actions** (⋮), then **Publish as app**, check the name and icon, then choose **Publish**. Everyone who can already see the table finds the app on **Home**. Publishing gives nobody new access.
 
-To remove it, open the same table and choose **Remove app**. Check that the confirmation shows the app’s chosen name, then confirm with **Remove app**. The app leaves Home and its link stops working. The table, its rows and its sharing stay unchanged. Publishing again creates a fresh app and link.
+To remove it, open the same table and choose **More actions**, then **Remove app**. Check that the confirmation shows the app’s chosen name, then confirm with **Remove app**. The app leaves Home and its link stops working. The table, its rows and its sharing stay unchanged. Publishing again creates a fresh app and link.
 
 Only the table owner can publish or remove its app.
 

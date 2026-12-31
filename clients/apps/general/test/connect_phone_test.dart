@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
 import 'package:general/connect_phone_page.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/texts/devices_texts.dart';
+import 'package:general/texts/devices_texts_de.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
@@ -303,6 +305,14 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('another Default Account'), findsOneWidget);
+  });
+
+  test('names_the_books_in_german_as_contacts_shows_them', () {
+    for (final formal in [false, true]) {
+      final steps = GermanDevicesTexts(formal: formal)
+          .steps(PhoneSystem.iphone, 'Kontakte', 'CardDAV');
+      expect(steps.join(), contains('in „Privat“ oder in „Haushalt“'));
+    }
   });
 
   testWidgets('says_whether_a_phone_can_reach_the_address', (tester) async {

@@ -26,6 +26,7 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_policy.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run_start.dart';
+import 'package:photos/backup/current_household.dart';
 import 'package:photos/backup/foreground_run.dart';
 import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
@@ -173,6 +174,7 @@ void main() {
     String account = _account,
     String? bound = _household,
     String token = 'active-token',
+    Future<http.Response> Function(http.Request)? tokenEndpoint,
   }) async {
     final tokens = TokenManager.forAccount(
       secrets: FakeSecrets(),
@@ -181,7 +183,9 @@ void main() {
       tokenEndpoint: Uri.parse('https://home.example.test/token'),
       clientId: 'stube-app-photos',
       lockDirectory: locks,
-      httpClient: MockClient((_) async => http.Response('{}', 500)),
+      httpClient: MockClient(
+        tokenEndpoint ?? (_) async => http.Response('{}', 500),
+      ),
     );
     await tokens.adopt(
       TokenSet(
@@ -241,6 +245,7 @@ void main() {
     OpenBackupLedger? openLedger,
     bool Function()? isCurrent,
     NativeUploads? native,
+    Future<String?> Function() Function(http.Client)? householdOver,
   }) => BackupRunStart(
     session: as ?? session,
     directories: directories,
@@ -252,6 +257,7 @@ void main() {
     httpClient: network,
     uploadClient: network,
     currentHousehold: currentHousehold ?? () async => household,
+    householdOver: householdOver,
     openLedger: openLedger ?? countingOpen,
     stagingSpace: _Space(),
     nativeUploads: native,
@@ -359,6 +365,7 @@ void main() {
     }
   }
 
+  late bool refusesSignIn;
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('start');
     locks = Directory('${dir.path}/locks')..createSync();
@@ -369,8 +376,21 @@ void main() {
     files = FakeFilesServer();
     uploads = FakeUploadServer();
     requests = [];
+    refusesSignIn = false;
     network = MockClient.streaming((request, body) async {
       requests.add(request);
+      if (refusesSignIn) {
+        await body.drain<void>();
+        return http.StreamedResponse(
+          Stream.value(
+            utf8.encode(
+              '{"type":"urn:stube:problem:unauthenticated","status":401}',
+            ),
+          ),
+          401,
+          headers: {'content-type': 'application/problem+json'},
+        );
+      }
       final path = request.url.path;
       final target =
           path.startsWith('/api/files/') ||
@@ -393,6 +413,42 @@ void main() {
     gates.clear();
   });
   tearDown(() => dir.delete(recursive: true));
+
+  group('a server that refuses the sign-in', () {
+    test('at_the_household_read_ends_the_run_and_signs_nobody_out', () async {
+      await register();
+      library.assetList = [_photo(1)];
+      var signedOut = 0;
+      session = await sessionFor(
+        tokenEndpoint: (_) async => http.Response(
+          '{"access_token":"fresh","refresh_token":"r","expires_in":3600}',
+          200,
+        ),
+      );
+      refusesSignIn = true;
+
+      final result =
+          await starter(
+                householdOver: (client) => currentHouseholdReader(
+                  session: session,
+                  httpClient: client,
+                  isCurrent: () => true,
+                  onAuthenticationFailure: (_) async => signedOut++,
+                ),
+              ).run()
+              as RunEnded;
+
+      expect((result.stopReason, result.failed), ('sign-in-refused', 0));
+      expect((requests.length, signedOut), (2, 0));
+      expect(library.opened, isEmpty);
+      final ledger = await openExistingBackupLedger(
+        File('${durable.path}/$backupLedgerFileName'),
+        scope,
+      );
+      expect((await ledger.run(result.runId))!.stopReason, 'sign-in-refused');
+      await ledger.close();
+    });
+  });
 
   group('a registered device', () {
     test('runs_with_the_confirmed_start_day_and_policy', () async {

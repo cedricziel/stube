@@ -36,6 +36,19 @@ void main() {
   );
 
   group('what it claims', () {
+    test('a refused sign-in needs you, also with automatic backup on', () {
+      for (final automatic in [false, true]) {
+        expect(
+          summarizeBackup(
+            status(waiting: 1, lastRun: ran),
+            stopReason: 'sign-in-refused',
+            automatic: automatic,
+          ),
+          const BackupSummary(BackupPillKind.needsYou),
+        );
+      }
+    });
+
     final cases = <String, (BackupSummary, BackupSummary)>{
       'a clean record says when': (
         summarizeBackup(unrecorded: 0, status(lastRun: ran)),

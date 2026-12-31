@@ -3,21 +3,16 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { members } from "../admin/fixtures.ts";
 import { axeViolations } from "../axe.ts";
-import { ACCOUNT, json, me, openSettings, problem } from "./fixtures.ts";
+import {
+  ACCOUNT,
+  club,
+  home,
+  json,
+  me,
+  openSettings,
+  problem,
+} from "./fixtures.ts";
 
-const home = {
-  id: "stube:core:household:00000000-0000-7000-8000-000000000002",
-  name: "Lovelace",
-  role: "member",
-  current: true,
-};
-const club = {
-  id: "stube:core:household:00000000-0000-7000-8000-000000000003",
-  name: "Chess club",
-  role: "owner",
-  current: false,
-};
-/** The caller's own membership, as it appears in the path. */
 const api = {
   "GET /api/v1/me/households": { items: [home, club], next_cursor: null },
 };

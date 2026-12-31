@@ -83,6 +83,7 @@ final class PhotosBackupOnboardingHost {
     required this.httpClient,
     required http.Client uploadClient,
     required this.currentHousehold,
+    this.householdOver,
     RunObserver? observer,
     this.offerContinue = false,
     this.admitFirstRun,
@@ -104,6 +105,7 @@ final class PhotosBackupOnboardingHost {
       httpClient: httpClient,
       uploadClient: uploadClient,
       currentHousehold: currentHousehold,
+      householdOver: householdOver,
       openLedger: openLedger,
       stagingSpace: stagingSpace,
       nativeUploads: nativeUploads,
@@ -172,6 +174,10 @@ final class PhotosBackupOnboardingHost {
 
   /// The id of the household the account is bound to now.
   final Future<String?> Function() currentHousehold;
+
+  /// See [BackupRunStart.householdOver].
+  final Future<String?> Function() Function(http.Client httpClient)?
+  householdOver;
 
   /// The account and server this host is for.
   final AccountScope scope;

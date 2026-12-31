@@ -22,6 +22,7 @@ import 'support/bundled_font.dart';
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/household_server.dart';
+import 'support/page_bar.dart';
 import 'tables_fixture.dart';
 
 typedef _AppCall = ({
@@ -470,6 +471,7 @@ void main() {
     String text, {
     bool last = false,
   }) async {
+    await showBarAction(tester, text);
     final finder = find.text(text);
     expect(finder, findsWidgets, reason: 'missing text: $text');
     final target = last ? finder.last : finder.first;
@@ -590,8 +592,8 @@ void main() {
           ),
       what: 'owner grid with held publication check',
     );
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.text('Publish as app'), findsNothing);
+    expect(barOffers('Checking published apps'), isTrue);
+    expect(barOffers('Publish as app'), isFalse);
     return (seed: seed, listHold: listHold);
   }
 
@@ -632,9 +634,8 @@ void main() {
       done: () => find.text('Drill').evaluate().isNotEmpty,
       what: 'owner grid',
     );
-    expect(find.text('Publish as app'), findsOneWidget);
-    expect(find.text('Remove app'), findsNothing);
-    expect(find.bySemanticsLabel('Publish as app'), findsWidgets);
+    expect(barOffers('Publish as app'), isTrue);
+    expect(barOffers('Remove app'), isFalse);
     await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
 
@@ -675,7 +676,7 @@ void main() {
                 call.method == 'POST' && call.path == '/api/tables/v1/apps',
           ) &&
           find.byType(Dialog).evaluate().isEmpty &&
-          find.text('Remove app').evaluate().isNotEmpty,
+          barOffers('Remove app'),
       what: 'published app',
     );
     final post = server.appCalls.singleWhere(
@@ -688,7 +689,7 @@ void main() {
     expect(post.body?['icon'], isA<String>());
     expect((post.body!['icon'] as String), isNotEmpty);
     expect(tester.takeException(), isNull);
-    expect(find.text('Publish as app'), findsNothing);
+    expect(barOffers('Publish as app'), isFalse);
     expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'editor');
     final appId = server.appIdForTable(seed.tableId);
     final localApp = _local(appId);
@@ -726,8 +727,8 @@ void main() {
     expect(appAt, greaterThanOrEqualTo(0));
     expect(tableAt, greaterThan(appAt));
     expect(timeline.every((r) => !r.path.contains('stube:tables:')), isTrue);
-    expect(find.text('Publish as app'), findsNothing);
-    expect(find.text('Remove app'), findsNothing);
+    expect(barOffers('Publish as app'), isFalse);
+    expect(barOffers('Remove app'), isFalse);
     expect(find.text('Rename table'), findsNothing);
     expect(find.text('Columns'), findsNothing);
     expect(find.text('New row'), findsOneWidget);
@@ -761,8 +762,8 @@ void main() {
     await openHub(tester, usingSessions: sam.sessions, asSession: sam.session);
     await openAppFromHome(tester, appId, what: 'reader');
     expect(server.tableReads.last.account, TablesServer.memberAccount);
-    expect(find.text('Publish as app'), findsNothing);
-    expect(find.text('Remove app'), findsNothing);
+    expect(barOffers('Publish as app'), isFalse);
+    expect(barOffers('Remove app'), isFalse);
     expect(find.text('Rename table'), findsNothing);
     expect(find.text('Columns'), findsNothing);
     expect(find.text('New row'), findsNothing);
@@ -792,8 +793,8 @@ void main() {
       asSession: owner.session,
     );
     await openAppFromHome(tester, appId, what: 'owner');
-    expect(find.text('Remove app'), findsOneWidget);
-    expect(find.text('Publish as app'), findsNothing);
+    expect(barOffers('Remove app'), isTrue);
+    expect(barOffers('Publish as app'), isFalse);
     tester.view.physicalSize = const Size(1024, 768);
     await tester.pump();
     await settle(tester);
@@ -806,7 +807,6 @@ void main() {
       'Price',
       'Purchased',
       'Location',
-      'Remove app',
     ]) {
       expect(find.text(text), findsWidgets, reason: text);
     }
@@ -844,7 +844,7 @@ void main() {
                 call.path == '/api/tables/v1/apps/$localApp',
           ) &&
           find.byType(Dialog).evaluate().isEmpty &&
-          find.text('Publish as app').evaluate().isNotEmpty,
+          barOffers('Publish as app'),
       what: 'removed app',
     );
     final delete = server.appCalls.singleWhere(
@@ -890,7 +890,7 @@ void main() {
       tester,
       done: () =>
           find.text('Drill').evaluate().isNotEmpty &&
-          find.text('Publish as app').evaluate().isNotEmpty,
+          barOffers('Publish as app'),
       what: 'owner table',
     );
 
@@ -931,7 +931,7 @@ void main() {
       done: () =>
           server.apps.isNotEmpty &&
           find.byType(Dialog).evaluate().isEmpty &&
-          find.text('Remove app').evaluate().isNotEmpty,
+          barOffers('Remove app'),
       what: 'published on retry',
     );
     final posts = server.appCalls
@@ -982,7 +982,7 @@ void main() {
       done: () =>
           server.apps.isEmpty &&
           find.byType(Dialog).evaluate().isEmpty &&
-          find.text('Publish as app').evaluate().isNotEmpty,
+          barOffers('Publish as app'),
       what: 'removed on retry',
     );
     final deletes = server.appCalls
@@ -1104,10 +1104,10 @@ void main() {
       await openAppFromHome(tester, app.id, what: 'owner');
       await settleOrFail(
         tester,
-        done: () => find.text('Remove app').evaluate().isNotEmpty,
+        done: () => barOffers('Remove app'),
         what: 'owner publication controls',
       );
-      expect(find.text('Publish as app'), findsNothing);
+      expect(barOffers('Publish as app'), isFalse);
 
       final hold = Completer<void>();
       addTearDown(() {
@@ -1130,16 +1130,16 @@ void main() {
         done: () =>
             server.apps.isEmpty &&
             find.byType(Dialog).evaluate().isEmpty &&
-            find.text('Publish as app').evaluate().isNotEmpty,
+            barOffers('Publish as app'),
         what: 'unpublished while refresh held',
       );
       expect(find.text('Drill'), findsOneWidget);
-      expect(find.text('Remove app'), findsNothing);
+      expect(barOffers('Remove app'), isFalse);
 
       hold.complete();
       await settle(tester);
-      expect(find.text('Remove app'), findsNothing);
-      expect(find.text('Publish as app'), findsOneWidget);
+      expect(barOffers('Remove app'), isFalse);
+      expect(barOffers('Publish as app'), isTrue);
       expect(find.text('Drill'), findsOneWidget);
       expect(find.text('Saw'), findsOneWidget);
       expect(find.byType(StubeProblemView), findsNothing);
@@ -1155,8 +1155,8 @@ void main() {
       expect(server.tableReads.last.id, seed.tableId);
       expect(_appDetailReads(server, localApp), appReadsAfterRelease);
       expect(find.text('Drill'), findsOneWidget);
-      expect(find.text('Publish as app'), findsOneWidget);
-      expect(find.text('Remove app'), findsNothing);
+      expect(barOffers('Publish as app'), isTrue);
+      expect(barOffers('Remove app'), isFalse);
       expect(find.byType(StubeProblemView), findsNothing);
       expect(server.unauthorized, isEmpty);
       expect(tester.takeException(), isNull);
@@ -1192,16 +1192,15 @@ void main() {
             ),
         what: 'owner grid with held publication check',
       );
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.text('Publish as app'), findsNothing);
-      expect(find.text('Check published apps again'), findsNothing);
+      expect(barOffers('Checking published apps'), isTrue);
+      expect(barOffers('Publish as app'), isFalse);
+      expect(barOffers('Check published apps again'), isFalse);
 
       server.failNextTableReadStatus = 503;
       await tapText(tester, 'Refresh');
       await settleOrFail(
         tester,
-        done: () =>
-            find.text('Check published apps again').evaluate().isNotEmpty,
+        done: () => barOffers('Check published apps again'),
         what: 'publication retry after failed table refresh',
         timeout: const Duration(seconds: 5),
       );
@@ -1211,15 +1210,15 @@ void main() {
       await tapText(tester, 'Check published apps again');
       await settleOrFail(
         tester,
-        done: () => find.text('Publish as app').evaluate().isNotEmpty,
+        done: () => barOffers('Publish as app'),
         what: 'publication retried after failed refresh',
         timeout: const Duration(seconds: 5),
       );
       expect(find.byType(CircularProgressIndicator), findsNothing);
       listHold.complete();
       await settle(tester);
-      expect(find.text('Publish as app'), findsOneWidget);
-      expect(find.text('Remove app'), findsNothing);
+      expect(barOffers('Publish as app'), isTrue);
+      expect(barOffers('Remove app'), isFalse);
       expect(find.text('Drill'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
@@ -1258,13 +1257,13 @@ void main() {
     listHold.complete();
     await settleOrFail(
       tester,
-      done: () => find.text('Publish as app').evaluate().isNotEmpty,
+      done: () => barOffers('Publish as app'),
       what: 'publication after schema save during refresh',
       timeout: const Duration(seconds: 5),
     );
     expect(_appListReads(server), greaterThan(listsBefore));
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Remove app'), findsNothing);
+    expect(barOffers('Remove app'), isFalse);
     expect(find.text('Pantry'), findsOneWidget);
     await tapText(tester, 'Columns');
     expect(find.text('Drill'), findsOneWidget);
@@ -1315,14 +1314,14 @@ void main() {
     listHold.complete();
     await settleOrFail(
       tester,
-      done: () => find.text('Publish as app').evaluate().isNotEmpty,
+      done: () => barOffers('Publish as app'),
       what: 'publication after sharing update during refresh',
       timeout: const Duration(seconds: 5),
     );
     expect(_appListReads(server), greaterThan(listsBefore));
     expect(server.grantOf(seed.tableId, TablesServer.memberAccount), 'reader');
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect(find.text('Remove app'), findsNothing);
+    expect(barOffers('Remove app'), isFalse);
     expect(find.text('Drill'), findsOneWidget);
     expect(server.unauthorized, isEmpty);
     expect(tester.takeException(), isNull);
@@ -1347,7 +1346,7 @@ void main() {
       tester,
       done: () =>
           find.text('Drill').evaluate().isNotEmpty &&
-          find.text('Publish as app').evaluate().isNotEmpty,
+          barOffers('Publish as app'),
       what: 'owner table before duplicate publish',
     );
 
@@ -1372,14 +1371,11 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          find.byType(Dialog).evaluate().isEmpty &&
-          find.text('Remove app').evaluate().isNotEmpty,
+          find.byType(Dialog).evaluate().isEmpty && barOffers('Remove app'),
       what: 'reconciled existing publication',
       timeout: const Duration(seconds: 5),
     );
-    expect(find.text('Publish as app'), findsNothing);
-    expect(find.bySemanticsLabel('Remove app “Home Inventory”'), findsWidgets);
-    expect(find.bySemanticsLabel('Remove app “Stale Inventory”'), findsNothing);
+    expect(barOffers('Publish as app'), isFalse);
     final posts = server.appCalls
         .where(
           (call) => call.method == 'POST' && call.path == '/api/tables/v1/apps',
@@ -1436,7 +1432,7 @@ void main() {
       tester,
       done: () =>
           find.text('Drill').evaluate().isNotEmpty &&
-          find.text('Publish as app').evaluate().isNotEmpty,
+          barOffers('Publish as app'),
       what: 'owner table before conflict',
     );
 
@@ -1483,7 +1479,7 @@ void main() {
       done: () =>
           server.apps.isNotEmpty &&
           find.byType(Dialog).evaluate().isEmpty &&
-          find.text('Remove app').evaluate().isNotEmpty,
+          barOffers('Remove app'),
       what: 'published on same-key retry after conflict',
       timeout: const Duration(seconds: 5),
     );
@@ -1519,7 +1515,7 @@ void main() {
         tester,
         done: () =>
             find.text('Drill').evaluate().isNotEmpty &&
-            find.text('Publish as app').evaluate().isNotEmpty,
+            barOffers('Publish as app'),
         what: 'owner grid before denied publish',
       );
 
@@ -1540,10 +1536,10 @@ void main() {
       );
       expect(find.text('Drill'), findsNothing);
       expect(find.text('Saw'), findsNothing);
-      expect(find.text('Publish as app'), findsNothing);
-      expect(find.text('Remove app'), findsNothing);
-      expect(find.text('Share'), findsNothing);
-      expect(find.text('Export'), findsNothing);
+      expect(barOffers('Publish as app'), isFalse);
+      expect(barOffers('Remove app'), isFalse);
+      expect(barOffers('Share'), isFalse);
+      expect(barOffers('Export'), isFalse);
       expect(find.text('New row'), findsNothing);
       expect(find.byType(TextField), findsNothing);
       expect(find.byType(Dialog), findsNothing);
@@ -1574,8 +1570,7 @@ void main() {
       await settleOrFail(
         tester,
         done: () =>
-            find.text('Drill').evaluate().isNotEmpty &&
-            find.text('Remove app').evaluate().isNotEmpty,
+            find.text('Drill').evaluate().isNotEmpty && barOffers('Remove app'),
         what: 'owner grid before denied removal',
       );
 
@@ -1592,10 +1587,10 @@ void main() {
       );
       expect(find.text('Drill'), findsNothing);
       expect(find.text('Saw'), findsNothing);
-      expect(find.text('Publish as app'), findsNothing);
-      expect(find.text('Remove app'), findsNothing);
-      expect(find.text('Share'), findsNothing);
-      expect(find.text('Export'), findsNothing);
+      expect(barOffers('Publish as app'), isFalse);
+      expect(barOffers('Remove app'), isFalse);
+      expect(barOffers('Share'), isFalse);
+      expect(barOffers('Export'), isFalse);
       expect(find.text('New row'), findsNothing);
       expect(find.byType(TextField), findsNothing);
       expect(find.byType(Dialog), findsNothing);
@@ -1653,7 +1648,7 @@ void main() {
           tester,
           done: () =>
               find.text('Drill').evaluate().isNotEmpty &&
-              find.text('Publish as app').evaluate().isNotEmpty,
+              barOffers('Publish as app'),
           what: 'owner table with Publish as app',
         );
         await settle(tester);
@@ -1698,7 +1693,7 @@ void main() {
                     call.method == 'POST' && call.path == '/api/tables/v1/apps',
               ) &&
               find.byType(Dialog).evaluate().isEmpty &&
-              find.text('Remove app').evaluate().isNotEmpty,
+              barOffers('Remove app'),
           what: 'published app',
         );
         final appId = server.appIdForTable(seed.tableId);
@@ -1719,7 +1714,7 @@ void main() {
         await openAppFromHome(tester, appId, what: 'owner');
         await settleOrFail(
           tester,
-          done: () => find.text('Remove app').evaluate().isNotEmpty,
+          done: () => barOffers('Remove app'),
           what: 'owner table with Remove app',
         );
         await tapText(tester, 'Remove app');

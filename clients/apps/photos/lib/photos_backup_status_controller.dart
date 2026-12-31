@@ -204,7 +204,16 @@ class PhotosBackupStatusController {
         listLimit: listLimit,
         includeVideos: videos,
       );
-      next = _statusOf(snapshot, await _sent(), videos);
+      // A run of another process leaves only its stop reason behind.
+      final last = await _ledger.lastOutcome(
+        since: DateTime.fromMillisecondsSinceEpoch(0),
+      );
+      next = _statusOf(
+        snapshot,
+        await _sent(),
+        videos,
+        refused: last.stopReason == PhotosBackupHold.signInRefused.code,
+      );
     } on Object {
       if (keepOnFailure) return;
       next = PhotosBackupStatus(phase: PhotosBackupPhase.unreadable);
@@ -513,8 +522,9 @@ class PhotosBackupStatusController {
   PhotosBackupStatus _statusOf(
     LedgerStatusSnapshot snapshot,
     int sent,
-    bool videos,
-  ) {
+    bool videos, {
+    required bool refused,
+  }) {
     List<AssetRow> parts(AssetRow row) => snapshot.parts[row.localId] ?? [row];
     final now = _now();
     final pause = snapshot.storagePause;
@@ -522,12 +532,16 @@ class PhotosBackupStatusController {
     final paused = pause != null && now.isBefore(pause.recheckAt);
     final open = snapshot.failed > 0 || snapshot.notBackedUp > 0;
     return PhotosBackupStatus(
-      phase: paused
+      phase: paused || refused
           ? PhotosBackupPhase.paused
           : open || snapshot.lastRunCompleted
           ? PhotosBackupPhase.idle
           : PhotosBackupPhase.unknown,
-      hold: paused ? _storageHold(pause.scope) : null,
+      hold: paused
+          ? _storageHold(pause.scope)
+          : refused
+          ? PhotosBackupHold.signInRefused
+          : null,
       retryNotBefore: paused ? pause.recheckAt.toLocal() : null,
       lastRun: snapshot.lastCompletedRun,
       failedCount: snapshot.failed,
@@ -557,6 +571,7 @@ class PhotosBackupStatusController {
       ],
       sentCount: sent,
       unreadSharedCount: snapshot.unreadShared,
+      mixedUpCount: snapshot.mixedUpShared,
       withoutEditCount: snapshot.withoutEdit,
       withoutEdit: [
         for (final row in snapshot.withoutEditRows)
@@ -590,7 +605,7 @@ class PhotosBackupStatusController {
         : DateTime.fromMillisecondsSinceEpoch(until, isUtc: true);
     // A wait whose time has come is no wait: the item is ready for the next run.
     final active = wait != null && now.isBefore(wait);
-    final hold = row.lastProblem == BackupLedger.sharedUnreadable
+    final hold = BackupLedger.isSharedWait(row.lastProblem)
         // A shared item's wait is for iCloud, not for the server.
         ? PhotosBackupHold.unreadableShared
         : active
