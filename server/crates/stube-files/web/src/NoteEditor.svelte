@@ -24,6 +24,7 @@
   import LeaveQuestion from "./LeaveQuestion.svelte";
   import { previewOf } from "./open.ts";
   import { editorTexts } from "./texts/editor.ts";
+  import { frameTexts } from "./texts/frame.ts";
   import { noteTexts } from "./texts/note.ts";
   import { uploads } from "./upload.ts";
   import Writer from "./write/Writer.svelte";
@@ -56,6 +57,7 @@
 
   const t = noteTexts();
   const says = editorTexts();
+  const { unread } = frameTexts();
 
   /** Where a separate file goes; null for Notes in the person's Home. */
   let folder = $state(untrack(() => parent));
@@ -139,7 +141,7 @@
       savedText = text;
       if (found.etag) base = { file: item.id, etag: found.etag, text };
     } catch (failure) {
-      if (!signal.aborted) problem = toProblem(failure);
+      if (!signal.aborted) problem = toProblem(failure, unread);
     } finally {
       reading = false;
     }

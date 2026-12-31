@@ -2,7 +2,7 @@
   import { Button, Spinner } from "@stube/ui";
   import type { ModuleContext } from "@stube/sdk";
   import { onMount } from "svelte";
-  import { toProblem, versionText } from "./api.ts";
+  import { refusedWith, versionText } from "./api.ts";
   import { readNote } from "./note-read.ts";
   import type { NotePart } from "./note-tree.ts";
   import NoteView from "./NoteView.svelte";
@@ -29,7 +29,7 @@
     } catch (error) {
       if (signal.aborted) return;
       failure =
-        toProblem(error).type === "urn:stube:problem:not-found"
+        refusedWith(error, "urn:stube:problem:not-found")
           ? t.gone
           : t.unread;
     }

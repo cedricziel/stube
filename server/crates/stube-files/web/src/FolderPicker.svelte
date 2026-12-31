@@ -11,6 +11,7 @@
     toProblem,
   } from "./api.ts";
   import { dialogTexts } from "./texts/dialogs.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     api,
@@ -46,6 +47,7 @@
   } = $props();
 
   const t = dialogTexts();
+  const { unread } = frameTexts();
   type Listing =
     | { readonly kind: "loading" }
     | { readonly kind: "failed"; readonly message: string }
@@ -96,7 +98,7 @@
       },
       (error: unknown) => {
         if (!stop.aborted)
-          listing = { kind: "failed", message: t.unread(toProblem(error).title) };
+          listing = { kind: "failed", message: t.unread(toProblem(error, unread).title) };
       },
     );
     if (!(id in untrack(() => editable)))
@@ -132,7 +134,7 @@
       if (current()) goto([root]);
     } catch (error) {
       if (current())
-        listing = { kind: "failed", message: t.unread(toProblem(error).title) };
+        listing = { kind: "failed", message: t.unread(toProblem(error, unread).title) };
     }
   }
 </script>

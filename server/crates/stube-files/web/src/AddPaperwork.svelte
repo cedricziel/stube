@@ -133,7 +133,7 @@
       const trail = [...above, node];
       return spaces.some((s) => s.root === trail[0]?.id) ? trail : null;
     } catch (error) {
-      if (toProblem(error).status === 404) return null;
+      if (error instanceof ProblemError && error.status === 404) return null;
       throw error;
     }
   }

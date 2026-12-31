@@ -297,7 +297,7 @@
       },
       (error: unknown) => {
         if (signal.aborted) return;
-        shown = { kind: "failed", problem: toProblem(error) };
+        shown = { kind: "failed", problem: toProblem(error, frame.unread) };
       },
     );
     return () => {
@@ -353,7 +353,7 @@
       if ("id" in found) ctx.navigate(`/file/${found.id}`);
       else ctx.toast(found.says);
     } catch (error) {
-      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error, frame.unread).title, { kind: "error" });
     }
   }
 

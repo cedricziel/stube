@@ -17,7 +17,7 @@
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { fileContentUrl, toProblem } from "../api.ts";
+  import { fileContentUrl } from "../api.ts";
   import { Asking } from "../asking.svelte.ts";
   import { type MayLeave, inTime } from "../leave.ts";
   import LeaveQuestion from "../LeaveQuestion.svelte";
@@ -40,6 +40,7 @@
   import Versions from "./Versions.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
   import { noteTexts } from "../texts/note.ts";
+  import { notesTexts } from "../texts/notes.ts";
 
   type Writer = typeof import("../write/Writer.svelte").default;
 
@@ -128,6 +129,7 @@
   } = $props();
 
   const t = noteTexts();
+  const around = notesTexts();
   // A pane keeps its note after it is gone, while a save it started may still finish.
   const noteId = untrack(() => id);
 
@@ -521,7 +523,7 @@
       phase = "ready";
     } catch (error) {
       if (gone || ctx.signal.aborted) return;
-      problem = toProblem(error);
+      problem = around.problem(error);
       phase = "failed";
     }
   }

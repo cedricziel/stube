@@ -389,8 +389,6 @@ export const en = {
     english: "English",
     german: "Deutsch (du)",
     formalGerman: "Deutsch (Sie)",
-    progress:
-      "The desktop, Settings and Admin are in German too. The apps are still in English, and follow with later updates.",
     later: "Saved. Stube uses it the next time you load the page.",
   },
   data: {

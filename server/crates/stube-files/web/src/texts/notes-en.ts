@@ -9,7 +9,11 @@ const links = (count: number): string => `Links in ${notes(count)}`;
 export const window = {
   title: "Notes",
   /** Why something failed; anything but a server problem is a lost connection. */
-  problem: (error: unknown): ProblemError => toProblem(error),
+  problem: (error: unknown): ProblemError =>
+    toProblem(error, {
+      title: "Files could not be loaded",
+      detail: "Check your connection and try again.",
+    }),
   opening: "Opening Notes",
   openingBook: "Opening notebook",
   cancel: "Cancel",

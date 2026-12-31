@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
 import { pathId } from "../src/api.ts";
 import App from "../src/App.svelte";
+import { mount as mountWindow } from "../src/index.ts";
 import CopyLink from "../src/CopyLink.svelte";
 import Details from "../src/Details.svelte";
 import { Formats, sortItems } from "../src/format.ts";
@@ -148,13 +149,55 @@ it("notes_speak_with_sie", async () => {
   await ui.findByText("Wählen Sie eine Notiz");
 });
 
-it("files_stays_in_english_beside_german_notes", async () => {
-  await (
-    await open("de")
-  ).ui.findByText("Nur du kannst dieses Notizbuch sehen");
-  const { el } = await open("de", `/file/${GARDEN}`, filled(), "files");
-  expect(el.lang).toBe("");
-  expect(el.textContent).not.toMatch(/Notiz|wird|öffnen/);
+it("opens_files_in_german", async () => {
+  const el = document.createElement("div");
+  document.body.append(el);
+  const handle = await mountWindow(
+    el,
+    filesContext({
+      session: { locale: "de" },
+      route: `/folder/${HOME}`,
+      api: { ...SPACES, ...folder(node(HOME, ""), []) },
+    }),
+  );
+  windows.push(
+    () => handle.unmount(),
+    () => {
+      el.remove();
+    },
+  );
+  const ui = within(el);
+  await ui.findByRole("navigation", { name: "Orte" });
+  expect(el.lang).toBe("de");
+  await ui.findAllByText("Eigene Dateien");
+  expect(ui.queryByText("Home")).toBeNull();
+  await ui.findByRole("button", { name: "Neuer Ordner" });
+  expect(await axeViolations(el)).toEqual([]);
+});
+
+it("a_note_without_an_answer_is_told_in_german", async () => {
+  const server = filled();
+  const { api } = server;
+  server.api = {
+    ...api,
+    fetch: (path, init) =>
+      path.endsWith("/content")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : api.fetch(path, init),
+  };
+  const { ui } = await open("de", `/book/${BOOK}/note/${GARDEN}`, server);
+  await ui.findByText("Die Notizen konnten nicht geladen werden");
+});
+
+it("a_file_without_an_answer_is_told_in_german", async () => {
+  const server = filled();
+  server.api = {
+    ...server.api,
+    fetch: () => Promise.reject(new TypeError("Failed to fetch")),
+  };
+  const { ui } = await open("de-x-formal", `/file/${GARDEN}`, server, "files");
+  await ui.findByText("Die Dateien konnten nicht geladen werden");
+  ui.getByText("Prüfen Sie die Verbindung und versuchen Sie es noch einmal.");
 });
 
 it("a_note_that_was_deleted_is_told_in_german", async () => {

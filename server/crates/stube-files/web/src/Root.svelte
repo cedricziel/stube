@@ -11,6 +11,7 @@
   import App from "./App.svelte";
   import { type Leaving, followRoutes } from "./leave.ts";
   import { provideTexts, type WindowTexts } from "./texts/context.ts";
+  import { frame } from "./texts/frame-en.ts";
   import Viewer from "./Viewer.svelte";
 
   let {
@@ -23,6 +24,7 @@
     texts?: WindowTexts | null;
     uiTexts?: UiTexts | undefined;
   } = $props();
+  const { unread } = untrack(() => texts?.frame ?? frame);
   untrack(() => {
     if (texts) provideTexts(texts);
     if (uiTexts) provideUiTexts(uiTexts);
@@ -69,7 +71,7 @@
   {:then { default: Notes }}
     <Notes {ctx} />
   {:catch error}
-    <ProblemView problem={toProblem(error)} />
+    <ProblemView problem={toProblem(error, unread)} />
   {/await}
 {:else if link?.startsWith("stube:files:file:") && !file}
   <Viewer {ctx} id={link} />
@@ -87,7 +89,7 @@
   {:then { default: LinkView }}
     <LinkView {ctx} root={link} id={folder ?? link} {came} />
   {:catch error}
-    <ProblemView problem={toProblem(error)} />
+    <ProblemView problem={toProblem(error, unread)} />
   {/await}
 {:else if saving}
   {#await import("./SaveToFiles.svelte")}
@@ -95,7 +97,7 @@
   {:then { default: SaveToFiles }}
     <SaveToFiles {ctx} />
   {:catch error}
-    <ProblemView problem={toProblem(error)} />
+    <ProblemView problem={toProblem(error, unread)} />
   {/await}
 {:else}
   <App bind:this={page} {ctx} />

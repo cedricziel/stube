@@ -10,6 +10,7 @@ import { type ApiAccess, ProblemError, type Route } from "@stube/sdk";
 import { type FileNode, type Space, getPath, toProblem } from "./api.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import type { FilesTexts } from "./texts/files.ts";
+import type { FrameTexts } from "./texts/frame-en.ts";
 
 /** The fewest characters a search needs; the launcher starts there too. */
 export const MIN_CHARS = 2;
@@ -175,6 +176,8 @@ export interface FileSearchOptions {
   readonly onChange: (state: SearchState) => void;
   /** What the places are called. */
   readonly names: FilesTexts["places"];
+  /** What a search without an answer says. */
+  readonly unread: FrameTexts["unread"];
   readonly delay?: number;
 }
 
@@ -322,7 +325,7 @@ export class FileSearch {
       this.#locate(run, rows);
     } catch (error) {
       if (run.signal.aborted) return;
-      this.#set({ phase: "failed", rows: [], problem: toProblem(error) });
+      this.#set({ phase: "failed", rows: [], problem: toProblem(error, this.#options.unread) });
     }
   }
 
