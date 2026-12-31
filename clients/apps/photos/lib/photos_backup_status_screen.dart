@@ -714,9 +714,32 @@ class _Headline extends StatelessWidget {
           PhotosTexts.of(context).backupWords,
           style.titleMedium,
           muted,
+          switch (status.heldSince) {
+            final since? => Text(
+              words.pausedAt(clockWords(context, since)),
+              style: muted,
+            ),
+            null => null,
+          },
         ),
       ),
     };
+    // What is saved and what is only on the phone, of the whole library; nothing while the
+    // library is not counted, or before a restored server was checked.
+    final saved = status.savedCount;
+    final open =
+        status.stillToSend +
+        status.failedCount +
+        (progress == null ? notRecorded ?? 0 : 0);
+    final library =
+        held &&
+            !counting &&
+            !unchecked &&
+            saved != null &&
+            open > 0 &&
+            (progress != null || notRecorded != null)
+        ? (saved: saved, waiting: open)
+        : null;
     final failed = status.lastRunError;
     final failedAtRest =
         status.phase == PhotosBackupPhase.idle && status.failedCount > 0;
@@ -730,7 +753,16 @@ class _Headline extends StatelessWidget {
           if (!claimsNothing) ...<Widget>[
             if (running)
               lead
-            else
+            else if (held) ...<Widget>[
+              _Mark(
+                phase: status.phase,
+                done: false,
+                failed: false,
+                offline: _withoutNetwork(hold!),
+              ),
+              SizedBox(height: tokens.space3),
+              lead,
+            ] else
               Row(
                 children: <Widget>[
                   _Mark(
@@ -753,6 +785,8 @@ class _Headline extends StatelessWidget {
           ],
           // Below a headline about something else, else it is the headline above.
           if ((notRecorded ?? 0) > 0 &&
+              // The library's numbers below hold them already.
+              !(library != null && progress == null) &&
               status.phase != PhotosBackupPhase.backingUp &&
               !(status.phase == PhotosBackupPhase.idle &&
                   status.isClean &&
@@ -855,7 +889,20 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (held && status.stillToSend + status.failedCount > 0) ...<Widget>[
+          if (library case (:final saved, :final waiting)) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(
+              words.savedOnStube(saved, saved + waiting, waiting, deviceWord()),
+              style: style.bodyMedium,
+            ),
+            SizedBox(height: tokens.space3),
+            _SavedBar(value: saved / (saved + waiting)),
+            SizedBox(height: tokens.space1),
+            _BarEnds(words.saved(saved), words.waiting(waiting)),
+            SizedBox(height: tokens.space3),
+            StubeMessageBlock.info(message: words.skippedWhenContinued),
+          ] else if (held &&
+              status.stillToSend + status.failedCount > 0) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
               words.keepThem(
@@ -866,32 +913,13 @@ class _Headline extends StatelessWidget {
             ),
             if (progress?.totalItems case final total?) ...<Widget>[
               SizedBox(height: tokens.space3),
-              ExcludeSemantics(
-                child: LinearProgressIndicator(
-                  value: progress!.doneItems / total,
-                  // The default track is the glow's soft tint, which reads as a second part.
-                  backgroundColor: scheme.outlineVariant,
-                ),
-              ),
+              _SavedBar(value: progress!.doneItems / total),
               SizedBox(height: tokens.space1),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Flexible(
-                    child: Text(
-                      words.sent(progress.doneItems),
-                      style: style.bodySmall,
-                    ),
-                  ),
-                  Flexible(
-                    child: Text(
-                      // Of the same run as what was sent, which may still be among the
-                      // waiting ones until the server confirms it.
-                      words.waiting(progress.leftItems!),
-                      style: style.bodySmall,
-                    ),
-                  ),
-                ],
+              // Of the same run as what was sent, which may still be among the waiting ones
+              // until the server confirms it.
+              _BarEnds(
+                words.sent(progress.doneItems),
+                words.waiting(progress.leftItems!),
               ),
             ],
             SizedBox(height: tokens.space3),
@@ -941,19 +969,24 @@ class _Headline extends StatelessWidget {
     BackupWords all,
     TextStyle? headline,
     TextStyle? muted,
+    Widget? since,
   ) {
     final words = all.headline;
     if (_fullStorage(hold, words) case (final whose, final help)) {
-      return <Widget>[Text(whose, style: headline), Text(help)];
+      return <Widget>[Text(whose, style: headline), ?since, Text(help)];
     }
     final reason = hold.reasonOn(defaultTargetPlatform, words: all);
     if (_isHeadline(hold)) {
       return <Widget>[
-        Text(reason, style: headline),
+        // As `onWifi` does: large text does not break "Wi-Fi" at its hyphen.
+        Text(reason.replaceAll('Wi-Fi', 'Wi-\u2060Fi'), style: headline),
+        ?since,
         Text(
-          automatic || !status.holdEnded
-              ? words.goesOnByItself
-              : words.pressToCarryOn,
+          !(automatic || !status.holdEnded)
+              ? words.pressToCarryOn
+              : hold == PhotosBackupHold.waitingForWifi
+              ? words.goesOnByItselfOnWifi
+              : words.goesOnByItself,
           style: muted,
         ),
       ];
@@ -963,6 +996,7 @@ class _Headline extends StatelessWidget {
         hold.needsPerson ? words.paused : words.waitingHeadline,
         style: headline,
       ),
+      ?since,
       Text(_reason(hold, all), style: hold.needsPerson ? null : muted),
     ];
   }
@@ -1202,7 +1236,15 @@ String _length(Duration length) =>
 
 /// The state as a picture. The words beside it say the same.
 class _Mark extends StatelessWidget {
-  const _Mark({required this.phase, required this.done, required this.failed});
+  const _Mark({
+    required this.phase,
+    required this.done,
+    required this.failed,
+    this.offline = false,
+  });
+
+  /// Whether the backup is held because the server cannot be reached as things are.
+  final bool offline;
 
   /// Whether items failed and nothing goes on.
   final bool failed;
@@ -1242,16 +1284,69 @@ class _Mark extends StatelessWidget {
         scheme.onPrimaryContainer,
       ),
     };
+    final held =
+        phase == PhotosBackupPhase.waiting || phase == PhotosBackupPhase.paused;
+    final corner = Radius.circular(tokens.radiusMd);
     return ExcludeSemantics(
       child: Container(
         width: tokens.space12,
         height: tokens.space12,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: fill,
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
+          // A held backup's mark is an arch.
+          borderRadius: BorderRadius.vertical(
+            top: held ? Radius.circular(tokens.space12 / 2) : corner,
+            bottom: corner,
+          ),
         ),
-        child: Icon(icon, color: ink),
+        child: offline
+            ? StubeIcon('cloud-off', color: ink)
+            : Icon(icon, color: ink),
       ),
+    );
+  }
+}
+
+bool _withoutNetwork(PhotosBackupHold hold) => const {
+  PhotosBackupHold.waitingForWifi,
+  PhotosBackupHold.offline,
+  PhotosBackupHold.roaming,
+  PhotosBackupHold.serverUnreachable,
+}.contains(hold);
+
+/// How much of it is saved; the words around it say the same.
+class _SavedBar extends StatelessWidget {
+  const _SavedBar({required this.value});
+
+  final double value;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: LinearProgressIndicator(
+      value: value,
+      // The default track is the glow's soft tint, which reads as a second part.
+      backgroundColor: Theme.of(context).colorScheme.outlineVariant,
+    ),
+  );
+}
+
+/// The words at the two ends of a [_SavedBar].
+class _BarEnds extends StatelessWidget {
+  const _BarEnds(this.start, this.end);
+
+  final String start;
+  final String end;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: <Widget>[
+        Flexible(child: Text(start, style: style)),
+        Flexible(child: Text(end, style: style)),
+      ],
     );
   }
 }

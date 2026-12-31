@@ -363,6 +363,25 @@ Below the running card the Backup screen SHALL show "Up next" with how many of t
 - **WHEN** the phone holds no small picture of an item and an original only in iCloud
 - **THEN** its tile is plain and nothing is downloaded
 
+### Requirement: A held backup says how much is safe
+While a backup waits or is paused, the Backup screen SHALL set the status mark above its words, show a crossed-out cloud where the server cannot be reached over the current network, and name the time the wait began only when the app saw it begin. It SHALL offer no button that only waits.
+
+#### Scenario: A full store
+- **WHEN** the backup is paused because the storage is full and nobody saw it begin
+- **THEN** the screen names no time
+
+#### Scenario: A run loses Wi-Fi
+- **WHEN** a run the app is watching starts to wait for Wi-Fi with 412 of 1,327 items saved
+- **THEN** the screen says since when, that it goes on by itself on Wi-Fi, and that 915 items are only on this phone
+
+#### Scenario: What is safe
+- **WHEN** a held backup's library is counted
+- **THEN** the screen says how many items are saved on Stube and how many are only on this phone, with a bar of the two
+
+#### Scenario: The library is not counted
+- **WHEN** the backup waits and the library is being counted
+- **THEN** no number of saved items is given
+
 ### Requirement: Timeline
 
 The timeline SHALL list the household's visible photos and videos newest first, grouped by month of capture, from the photos module's timeline buckets revalidated by ETag, in a virtualised grid with 3, 5 or 7 columns chosen by pinching, and SHALL load thumbnails lazily with caching.

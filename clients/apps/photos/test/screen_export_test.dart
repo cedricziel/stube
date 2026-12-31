@@ -875,23 +875,30 @@ Widget _backup({required bool paused, BackupItemPictures? pictures}) =>
                 ? PhotosBackupPhase.waiting
                 : PhotosBackupPhase.backingUp,
             hold: paused ? PhotosBackupHold.waitingForWifi : null,
-            progress: PhotosBackupProgress(
-              doneItems: 286,
-              totalItems: 1327,
-              currentName: 'IMG_2041.HEIC',
-              currentBytesSent: 2000000,
-              currentBytesTotal: 3400000,
-              currentId: 'now',
-              nextIds: const ['b', 'c', 'd'],
-              savedIds: const ['x', 'y', 'z'],
-              startedAt: DateTime(2026, 6, 12, 17, 45),
-            ),
-            waitingCount: paused ? 18 : 0,
+            progress: paused
+                ? null
+                : PhotosBackupProgress(
+                    doneItems: 286,
+                    totalItems: 1327,
+                    currentName: 'IMG_2041.HEIC',
+                    currentBytesSent: 2000000,
+                    currentBytesTotal: 3400000,
+                    currentId: 'now',
+                    nextIds: const ['b', 'c', 'd'],
+                    savedIds: const ['x', 'y', 'z'],
+                    startedAt: DateTime(2026, 6, 12, 17, 45),
+                  ),
+            savedCount: paused ? 412 : null,
+            heldSince: paused ? DateTime(2026, 6, 12, 8, 58) : null,
+            waitingCount: paused ? 915 : 0,
             waiting: [
               if (paused)
-                for (final name in ['IMG_2041.HEIC', 'IMG_2042.HEIC'])
+                for (final (id, name) in [
+                  ('now', 'IMG_2041.HEIC'),
+                  ('b', 'IMG_2042.HEIC'),
+                ])
                   PhotosBackupWaitingItem(
-                    id: name,
+                    id: id,
                     name: name,
                     hold: PhotosBackupHold.waitingForWifi,
                   ),
@@ -901,6 +908,7 @@ Widget _backup({required bool paused, BackupItemPictures? pictures}) =>
         ),
         pictures: pictures,
         onRetryFailed: () {},
+        notRecorded: 0,
         now: () => DateTime(2026, 6, 12, 9),
         destination: paused ? null : 'On Wi-Fi',
       ),

@@ -46,6 +46,83 @@ void main() {
     );
   }
 
+  PhotosBackupStatus held({DateTime? since, int? saved = 412}) =>
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.waiting,
+        hold: PhotosBackupHold.waitingForWifi,
+        heldSince: since,
+        savedCount: saved,
+        waitingCount: 915,
+      );
+
+  testWidgets(
+    'a_paused_backup_says_since_when_and_what_is_only_on_this_phone',
+    (tester) async {
+      await show(tester, held(since: DateTime(2026, 4, 20, 17, 58)));
+
+      // "Wi-Fi" does not break at its hyphen at large text.
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
+      expect(find.text('Paused at 5:58 PM'), findsOneWidget);
+      expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
+      expect(
+        find.text(
+          '412 of 1327 items are saved on Stube. 915 are only on this phone '
+          'for now, so keep them until backup finishes.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('412 saved'), findsOneWidget);
+      expect(find.text('915 waiting'), findsOneWidget);
+      final mark = find.byWidgetPredicate(
+        (w) => w is StubeIcon && w.name == 'cloud-off',
+      );
+      expect(mark, findsOneWidget);
+      // The mark stands above the words, at their left edge.
+      final title = tester.getTopLeft(find.text('Waiting for Wi-\u2060Fi'));
+      expect(tester.getBottomLeft(mark).dy, lessThan(title.dy));
+    },
+  );
+
+  testWidgets('a_held_backup_calls_them_objekte_in_german', (tester) async {
+    status.value = held();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            notRecorded: 0,
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.textContaining('412 von 1327 Objekten sind bei Stube gesichert.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Element'), findsNothing);
+  });
+
+  testWidgets('a_pause_the_app_did_not_see_begin_names_no_time', (
+    tester,
+  ) async {
+    await show(tester, held());
+
+    expect(find.textContaining('Paused at'), findsNothing);
+  });
+
+  testWidgets('a_library_that_is_not_counted_gets_no_library_numbers', (
+    tester,
+  ) async {
+    await show(tester, held(), notRecorded: null);
+
+    expect(find.textContaining('saved on Stube'), findsNothing);
+    expect(find.textContaining('915 items aren’t'), findsOneWidget);
+  });
+
   testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
     tester,
   ) async {
@@ -776,8 +853,8 @@ void main() {
           ended: true,
         ),
       );
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
-      expect(find.text('Goes on by itself'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
+      expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
       expect(press, findsNothing);
     });
 
@@ -2427,7 +2504,7 @@ void main() {
       tester,
     ) async {
       for (final (ended, next) in [
-        (false, 'Goes on by itself'),
+        (false, 'Goes on by itself on Wi-Fi'),
         (true, 'Press “Back up now” to carry on'),
       ]) {
         await show(
@@ -2441,7 +2518,7 @@ void main() {
           ),
         );
 
-        expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+        expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
         expect(find.text('Backup is waiting'), findsNothing);
         expect(find.text(next), findsOneWidget);
         expect(find.text('IMG_1000.HEIC'), findsOneWidget);
@@ -2459,7 +2536,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
       expect(
         find.text(
           '5 items aren’t backed up yet, so keep them on this phone until '
@@ -2544,7 +2621,12 @@ void main() {
           reason: '$hold',
         );
         expect(
-          find.text(hold.reasonOn(defaultTargetPlatform)),
+          // The headline keeps "Wi-Fi" on one line.
+          find.text(
+            hold
+                .reasonOn(defaultTargetPlatform)
+                .replaceAll('Wi-Fi', 'Wi-\u2060Fi'),
+          ),
           findsOneWidget,
           reason: '$hold',
         );

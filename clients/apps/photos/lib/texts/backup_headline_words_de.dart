@@ -238,6 +238,23 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String get goesOnByItself => 'Geht von selbst weiter';
 
   @override
+  String get goesOnByItselfOnWifi => 'Geht im WLAN von selbst weiter';
+
+  @override
+  String pausedAt(String time) => 'Angehalten um $time';
+
+  @override
+  String savedOnStube(int saved, int total, int waiting, String device) =>
+      '$saved von ${total == 1 ? '1 Objekt' : '$total Objekten'} '
+      '${saved == 1 ? 'ist' : 'sind'} bei Stube gesichert. '
+      '$waiting ${waiting == 1 ? 'liegt' : 'liegen'} vorerst nur auf diesem '
+      '${_noun(device)}. ${_say('Behalte', 'Behalten Sie')} '
+      '${waiting == 1 ? 'es' : 'sie'}, bis die Sicherung fertig ist.';
+
+  @override
+  String saved(int n) => '$n gesichert';
+
+  @override
   String get pressToCarryOn => _say(
     'Tippe auf „Jetzt sichern“, um weiterzumachen',
     'Tippen Sie auf „Jetzt sichern“, um weiterzumachen',

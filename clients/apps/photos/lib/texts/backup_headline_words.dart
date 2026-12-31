@@ -150,6 +150,18 @@ abstract class BackupHeadlineWords {
   /// A held backup goes on without the person.
   String get goesOnByItself;
 
+  /// A backup waiting for Wi-Fi carries on without a press.
+  String get goesOnByItselfOnWifi;
+
+  /// The app saw the backup stop at [time].
+  String pausedAt(String time);
+
+  /// [saved] of [total] items are on the server and [waiting] are only on the [device].
+  String savedOnStube(int saved, int total, int waiting, String device);
+
+  /// [n] items are on the server, under the bar.
+  String saved(int n);
+
   /// A held backup needs a press.
   String get pressToCarryOn;
 
@@ -373,6 +385,21 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String get goesOnByItself => 'Goes on by itself';
+
+  @override
+  String get goesOnByItselfOnWifi => 'Goes on by itself on Wi-Fi';
+
+  @override
+  String pausedAt(String time) => 'Paused at $time';
+
+  @override
+  String savedOnStube(int saved, int total, int waiting, String device) =>
+      '$saved of ${_items(total)} ${saved == 1 ? 'is' : 'are'} saved on Stube. '
+      '${waiting == 1 ? '1 is only on this $device for now, so keep it' : '$waiting are only on this $device for now, so keep them'} '
+      'until backup finishes.';
+
+  @override
+  String saved(int n) => '$n saved';
 
   @override
   String get pressToCarryOn => 'Press “Back up now” to carry on';

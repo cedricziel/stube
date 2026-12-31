@@ -663,6 +663,8 @@ final class PhotosBackupStatus {
     this.lastRunError = false,
     this.sentCount = 0,
     this.unreadSharedCount = 0,
+    this.savedCount,
+    this.heldSince,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
        assert(
@@ -747,6 +749,12 @@ final class PhotosBackupStatus {
   /// among [waitingCount].
   final int unreadSharedCount;
 
+  /// Items the record holds as backed up; null when that is not known.
+  final int? savedCount;
+
+  /// When the app saw the backup start to wait or pause; null when it did not see it.
+  final DateTime? heldSince;
+
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
 
@@ -777,6 +785,8 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    savedCount: savedCount,
+    heldSince: heldSince,
   );
 
   /// This status as the run that is going, or that has just ended, makes it: [phase] with its
@@ -790,6 +800,7 @@ final class PhotosBackupStatus {
     int? waitingCount,
     List<PhotosBackupWaitingItem>? waiting,
     bool lastRunError = false,
+    DateTime? heldSince,
   }) => PhotosBackupStatus(
     phase: phase,
     progress: progress,
@@ -812,6 +823,8 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    savedCount: savedCount,
+    heldSince: heldSince,
   );
 
   /// The button to put first, with [automatic] backup on or off.
