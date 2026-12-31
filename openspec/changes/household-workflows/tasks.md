@@ -37,7 +37,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 8. Preserve automation identity in the queue
 
-- [ ] 8.1 Fail `automation_parent_migrates_existing_rows`, `mixed_lineage_never_deduplicates` and `retry_supersedes_only_same_lineage` before storing the nullable host parent on jobs and events. Keep pending deduplication and retry supersession separate for ordinary work and each automation root. Verify fresh databases, upgrades, both enqueue orders and unchanged same-parent behavior.
+- [x] 8.1 Fail `automation_parent_migrates_existing_rows`, `mixed_lineage_never_deduplicates` and `retry_supersedes_only_same_lineage` before storing the nullable host parent on jobs and events. Keep pending deduplication and retry supersession separate for ordinary work and each automation root. Verify fresh databases, upgrades, both enqueue orders and unchanged same-parent behavior.
 
 ## 9. Stop automation chains
 
