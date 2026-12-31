@@ -1213,7 +1213,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
           .add(EdgeInsets.symmetric(vertical: tokens.space2)),
       child: PhotosKeptNotice(
         message: signIn
-            ? _says.signInToView
+            ? ViewerWords.of(context).signInToGoOn
             : problem is LibraryProblem
             ? _says.problem(problem.fault).title
             : _says.problem(LibraryFault.other).title,

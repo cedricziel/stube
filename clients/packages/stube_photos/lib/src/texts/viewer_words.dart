@@ -81,7 +81,7 @@ abstract class ViewerWords {
   /// Plays the clip.
   String get playMotion;
 
-  /// Under an open photo or video that the server refused to read.
+  /// Beside what stays shown after the server refused a read.
   String get signInToGoOn;
 
   /// Where the shown photo stands; without [count] the total is unknown.

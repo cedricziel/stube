@@ -2092,7 +2092,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     return Padding(
       padding: AlbumPage.inset(context).copyWith(bottom: tokens.space4),
       child: PhotosKeptNotice(
-        message: says.signInToView,
+        message: _assets.isEmpty
+            ? says.signInToView
+            : ViewerWords.of(context).signInToGoOn,
         signIn: (
           label: says.signInAgain,
           onPressed: () => unawaited(widget.onSignInAgain!(widget.session)),

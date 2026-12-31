@@ -15,7 +15,7 @@ import 'support/refusing_server.dart';
 const _librarySays = 'Sign in again to view your library.';
 const _albumSays = 'Sign in again to view your albums.';
 const _dialogTitle = 'Sign in again to view your library';
-const _viewerSays = 'Sign in again to go on.';
+const _goOn = 'Sign in again to go on.';
 
 void main() {
   late Phone phone;
@@ -212,7 +212,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(TextButton, 'Remove'));
-    await until(tester, () => shows(_albumSays), 'the album to say it');
+    await until(tester, () => shows(_goOn), 'the album to say it');
     // The photo stays chosen; the next tap is to open one.
     await tester.tap(find.byIcon(Icons.close));
     await tester.pumpAndSettle();
@@ -223,7 +223,7 @@ void main() {
     await openAlbum(tester);
     server.refuses = (url) => url.path.endsWith('/thumbnail/preview');
     await openItem(tester, photoId);
-    await until(tester, () => shows(_viewerSays), 'the viewer to say it');
+    await until(tester, () => shows(_goOn), 'the viewer to say it');
 
     stillSignedIn(tester);
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
@@ -232,7 +232,7 @@ void main() {
     await until(tester, () => shows(_dialogTitle), 'the sign-in question');
     await cancelSignIn(tester);
     stillSignedIn(tester);
-    expect(find.text(_viewerSays), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
   });
 
   for (final (kind, id) in [('photo', photoId), ('video', videoId)]) {
@@ -247,7 +247,7 @@ void main() {
       await openItem(tester, id);
       await elapse(tester);
 
-      expect(find.text(_albumSays, skipOffstage: false), findsNothing);
+      expect(find.text(_goOn, skipOffstage: false), findsNothing);
       expect(find.byType(SignInPanel), findsNothing);
     });
   }
@@ -257,7 +257,7 @@ void main() {
     await openAlbum(tester);
     server.refuses = (url) => url.path.contains('/assets/');
     await openItem(tester, videoId);
-    await until(tester, () => shows(_viewerSays), 'the page to say it');
+    await until(tester, () => shows(_goOn), 'the page to say it');
 
     stillSignedIn(tester);
     expect(find.byType(SignInPanel), findsNothing);
@@ -286,7 +286,7 @@ void main() {
     await openAlbum(tester);
     server.refuses = (url) => url.path.endsWith('/assets');
     await tester.tap(find.byTooltip('Refresh album contents'));
-    await until(tester, () => shows(_albumSays), 'the album to say it');
+    await until(tester, () => shows(_goOn), 'the album to say it');
 
     stillSignedIn(tester);
     expect(find.byType(SignInPanel), findsNothing);
@@ -309,7 +309,7 @@ void main() {
     await openAlbum(tester);
     server.refuses = (url) => url.path.endsWith('/thumbnail/preview');
     await openItem(tester, photoId);
-    await until(tester, () => shows(_viewerSays), 'the viewer to say it');
+    await until(tester, () => shows(_goOn), 'the viewer to say it');
     await tester.tap(signInAgain());
     await until(tester, () => shows(_dialogTitle), 'the sign-in question');
     final before = session(tester);
@@ -323,11 +323,12 @@ void main() {
     expect(find.byType(SignInPanel), findsNothing);
     expect(RefusingServer.browser0.opened, hasLength(1));
     expect(find.text(_albumSays, skipOffstage: false), findsNothing);
+    expect(find.text(_goOn, skipOffstage: false), findsNothing);
 
     await openAlbum(tester);
-    expect(find.text(_albumSays), findsNothing);
+    expect(find.text(_goOn), findsNothing);
     await openItem(tester, photoId);
-    await until(tester, () => shows(_viewerSays), 'the viewer once more');
+    await until(tester, () => shows(_goOn), 'the viewer once more');
     expect(find.byType(SignInPanel), findsNothing);
     expect(RefusingServer.browser0.opened, hasLength(1));
     stillSignedIn(tester);
@@ -372,6 +373,7 @@ void main() {
       await until(tester, () => failed.isNotEmpty, 'the report');
 
       expect(find.text(_albumSays), findsNothing);
+      expect(find.text(_goOn), findsNothing);
     },
   );
 }

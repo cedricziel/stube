@@ -11,7 +11,7 @@ import 'package:stube_ui/stube_ui.dart';
 import 'support/app_fixture.dart';
 import 'support/refusing_server.dart';
 
-const _says = 'Sign in again to view your albums.';
+const _goOn = 'Sign in again to go on.';
 const _signIn = 'Sign in again';
 const _tryAgain = 'Try again';
 
@@ -137,7 +137,7 @@ void main() {
     await refreshAlbum(tester);
 
     expectKept(tester);
-    expect(find.text(_says), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
     expect(button(_tryAgain), findsOneWidget);
     expect(
       tester.getRect(button(_signIn)).top -
@@ -151,7 +151,7 @@ void main() {
     await tester.tap(button(_tryAgain));
     await answered(tester);
     expectKept(tester);
-    expect(find.text(_says), findsNothing);
+    expect(find.text(_goOn), findsNothing);
   });
 
   testWidgets('a failed refresh keeps the album without asking to sign in', (
@@ -174,7 +174,7 @@ void main() {
     await refreshAlbum(tester);
 
     expectKept(tester);
-    expect(find.text(_says), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
   });
 
   for (final status in [403, 404]) {
@@ -287,7 +287,7 @@ void main() {
     tester.view.physicalSize = const Size(500, 900);
     await answered(tester);
 
-    expect(find.text(_says), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
     expect(find.textContaining('1 January 2026'), findsOneWidget);
   });
 
@@ -297,14 +297,14 @@ void main() {
     await pull(tester);
 
     expect(find.text('Summer'), findsOneWidget);
-    expect(find.text(_says), findsOneWidget);
+    expect(find.text(_goOn), findsOneWidget);
     expect(button(_signIn), findsOneWidget);
 
     server.refuses = (_) => false;
     await tester.tap(button(_tryAgain));
     await answered(tester);
     expect(find.text('Summer'), findsOneWidget);
-    expect(find.text(_says), findsNothing);
+    expect(find.text(_goOn), findsNothing);
   });
 
   for (final status in [403, 401]) {
