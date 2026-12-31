@@ -1,5 +1,7 @@
 //! Durable crossing handoff to the Workflows job (household-workflows group 11).
 
+mod committed;
+
 use serde_json::json;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{
