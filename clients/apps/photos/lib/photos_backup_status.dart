@@ -519,6 +519,10 @@ final class PhotosBackupProgress {
     this.doneBytes = 0,
     this.totalBytes,
     this.currentName,
+    this.currentId,
+    this.nextIds = const [],
+    this.savedIds = const [],
+    this.startedAt,
     this.currentBytesSent,
     this.currentBytesTotal,
     this.endedItems = 0,
@@ -553,6 +557,18 @@ final class PhotosBackupProgress {
 
   /// The file the run is sending now.
   final String? currentName;
+
+  /// The library id of the current item, to ask the phone for its name.
+  final String? currentId;
+
+  /// The library ids of the items waiting next, newest first, at most four.
+  final List<String> nextIds;
+
+  /// The library ids of the items saved last, newest first, at most three.
+  final List<String> savedIds;
+
+  /// When the run started.
+  final DateTime? startedAt;
 
   /// Bytes of the current item that are at the server.
   final int? currentBytesSent;
@@ -647,6 +663,9 @@ final class PhotosBackupStatus {
     this.lastRunError = false,
     this.sentCount = 0,
     this.unreadSharedCount = 0,
+    this.savedCount,
+    this.waitingPhotoCount,
+    this.heldSince,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
        assert(
@@ -731,6 +750,15 @@ final class PhotosBackupStatus {
   /// among [waitingCount].
   final int unreadSharedCount;
 
+  /// Items the record holds as backed up; null when that is not known.
+  final int? savedCount;
+
+  /// The waiting items that are not videos; null when that is not known.
+  final int? waitingPhotoCount;
+
+  /// When the app saw the backup start to wait or pause; null when it did not see it.
+  final DateTime? heldSince;
+
   /// Whether "Retry failed" was asked for and is being carried out.
   final bool retryingFailed;
 
@@ -761,6 +789,9 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    savedCount: savedCount,
+    waitingPhotoCount: waitingPhotoCount,
+    heldSince: heldSince,
   );
 
   /// This status as the run that is going, or that has just ended, makes it: [phase] with its
@@ -774,6 +805,7 @@ final class PhotosBackupStatus {
     int? waitingCount,
     List<PhotosBackupWaitingItem>? waiting,
     bool lastRunError = false,
+    DateTime? heldSince,
   }) => PhotosBackupStatus(
     phase: phase,
     progress: progress,
@@ -796,6 +828,9 @@ final class PhotosBackupStatus {
     lastRunError: lastRunError,
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
+    savedCount: savedCount,
+    waitingPhotoCount: waitingPhotoCount,
+    heldSince: heldSince,
   );
 
   /// The button to put first, with [automatic] backup on or off.

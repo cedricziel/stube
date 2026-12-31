@@ -33,29 +33,21 @@ interface Place {
   readonly name: string;
 }
 
-/** A separate note a text goes on in after a conflict. */
-interface CopyRef {
-  readonly id: string;
-  readonly parent: string | null;
-}
-
 /** A save without an answer. Sending exactly this again changes nothing twice. */
 export interface Attempt extends Place {
   readonly text: string;
   readonly base?: Began | undefined;
-  readonly copy?: CopyRef | undefined;
   readonly reconcile?: true | undefined;
   readonly key: string;
   readonly copyKey: string;
 }
 
 export interface KeptText extends Place {
-  /** The note as the window knows it. */
+  /** The file the text belongs to. */
   readonly note: string;
   readonly book: string;
   readonly text: string;
   readonly base?: Began | undefined;
-  readonly copy?: CopyRef | undefined;
   readonly attempt?: Attempt | undefined;
 }
 
@@ -144,35 +136,9 @@ export class Kept {
     return this.#set(id, text);
   }
 
-  /** Deletes a text the person gave up. */
+  /** Deletes a text that the server has, or that the person gave up. */
   drop(id: string): Promise<boolean> {
     return this.#set(id, null);
-  }
-
-  /**
-   * The server has `sent`. Whatever was typed after it stays, and goes on from `next`. An answer
-   * to a text that is not here any more changes nothing.
-   */
-  confirm(
-    id: string,
-    sent: string,
-    next?: Pick<KeptText, "base" | "copy" | "parent" | "within" | "name">,
-  ): Promise<boolean> {
-    const now = this.#now.get(id);
-    if (!now) return Promise.resolve(true);
-    if (now.text === sent) return this.#set(id, null);
-    if (now.attempt?.text !== sent) return Promise.resolve(true);
-    return this.#set(id, { ...now, ...next, attempt: undefined });
-  }
-
-  /**
-   * The server refused to save `sent`, for one because access ended. The save is not repeated, and
-   * the newest text stays, which is `sent` itself when nothing was typed after it.
-   */
-  refuse(id: string, sent: string): Promise<boolean> {
-    const now = this.#now.get(id);
-    if (now?.attempt?.text !== sent) return Promise.resolve(true);
-    return this.#set(id, { ...now, attempt: undefined });
   }
 
   /** The person's texts that no window has. They belong to this one from now on. */

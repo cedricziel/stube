@@ -18,6 +18,7 @@ pub const NAMES: &[&str] = &[
     "chevron-up",
     "close",
     "cloud",
+    "cloud-off",
     "contacts",
     "download",
     "error",

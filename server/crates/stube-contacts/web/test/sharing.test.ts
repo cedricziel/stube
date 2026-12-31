@@ -207,6 +207,36 @@ test("leaves an address book of somebody else", async () => {
   expect(fake.ctx.calls.toast[0]?.message).toBe("Sailing club left");
 });
 
+const left = { seen_by: "people", can_change: false, can_take_over: true } as const;
+
+test("takes over an address book whose owner has left", async () => {
+  const { fake, container, view, press, pick, dialog } = await start(left);
+  await press("All 3 address books");
+  await view.findByText("Its owner has left, only to look at");
+  await press("More for Sailing club");
+  await fireEvent.click(await view.findByRole("menuitem", { name: "Take over address book" }));
+  await (await dialog()).findByText(
+    "Its owner has left. You become its owner, so you can change its contacts, and share, rename and delete it. Nobody else gets or loses access.",
+  );
+  await sound(container);
+  await press("Take over address book");
+  await waitFor(() => {
+    expect(fake.ctx.calls.toast[0]?.message).toBe("Sailing club is yours now");
+  });
+  expect(fake.requests.filter(({ method }) => method === "POST").map(({ url }) => url)).toEqual([
+    `/api/contacts/v1/books/${added.slice(added.lastIndexOf(":") + 1)}/take-over`,
+  ]);
+  await pick("Share address book");
+});
+
+test("says that somebody else was faster to take over", async () => {
+  const { fake, view, press, pick } = await start(left);
+  await pick("Take over address book");
+  fake.next.push(() => problem(409));
+  await press("Take over address book");
+  await view.findByText("This address book has an owner now.");
+});
+
 test("says that a deleted one leaves the others too", async () => {
   const { pick, dialog } = await start({ seen_by: "people", people: [ANNA] });
   await pick("Delete");

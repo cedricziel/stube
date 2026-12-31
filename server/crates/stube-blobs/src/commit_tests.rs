@@ -215,11 +215,11 @@ async fn a_failed_publish_keeps_the_pending_row_of_another_upload_of_the_same_co
     first.send(false).unwrap();
     let (survivor, lost) = tokio::select! {
         status = &mut one => {
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
             (working, failing)
         }
         status = &mut two => {
-            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
             (failing, working)
         }
     };
@@ -289,7 +289,7 @@ async fn a_failed_publish_alone_takes_its_pending_row_back() {
         asked.recv().await.unwrap().send(false).unwrap();
     });
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let holdings = fx.holdings().await;
     assert!(holdings.blobs.is_empty(), "{holdings:?}");
     assert_eq!(holdings.used, [0, 0]);
@@ -319,7 +319,7 @@ async fn an_upload_is_not_stored_when_the_disk_goes_away_while_it_is_written() {
         write.send(true).unwrap();
     });
 
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(fx.holdings().await.blobs, Vec::<String>::new());
     assert_eq!(
         std::fs::read(fx.staged(fx.household, id)).unwrap(),
@@ -338,7 +338,7 @@ async fn an_upload_waits_open_for_the_disk_and_is_then_completed() {
     objects.delete(&marker).await.unwrap();
 
     let status = fx.finish_upload(id, Body::from("photo!")).await;
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(fx.state(fx.household, id).await, "open");
     assert_eq!(fx.head(id).await, StatusCode::NO_CONTENT);
 
@@ -388,7 +388,7 @@ async fn a_file_is_stored_only_once_it_is_on_the_disk() {
         assert_eq!(std::fs::read(&staged).unwrap(), b"photo!");
         write.send(false).unwrap();
     });
-    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(fx.holdings().await.blobs, Vec::<String>::new());
     assert_eq!(std::fs::read(&staged).unwrap(), b"photo!");
 
