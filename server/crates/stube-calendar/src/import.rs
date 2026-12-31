@@ -20,9 +20,9 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use stube_ical::{BadFile, Budget, CalendarFile, LeftOut, MAX_FILE_BYTES, Reason, digest};
+use stube_ical::{BadFile, Budget, CalendarFile, LeftOut, MAX_FILE_BYTES, Reason, Span, digest};
 use stube_sdk::{
-    CoreProblem, FieldError, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
+    CoreProblem, FieldError, HouseholdTx, ModuleCtx, Principal, Problem, RouteMeta, RouteSpec,
     db::sqlx,
     http::HouseholdPrincipal,
     mcp::{IncompleteTool, OutputTrust, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec},
@@ -74,7 +74,7 @@ impl Default for Slots {
 }
 
 /// One of the [`Slots`]. Work on another thread keeps it when the request has gone.
-type Slot = Arc<OwnedSemaphorePermit>;
+pub(crate) type Slot = Arc<OwnedSemaphorePermit>;
 
 impl Slots {
     fn take(&self) -> Result<Slot, Problem> {
@@ -215,19 +215,55 @@ async fn work<T: Send + 'static>(
 }
 
 /// An event that is in the file and in the calendar.
-struct Known {
-    id: Uuid,
-    etag: Uuid,
-    /// Its place in the file.
-    index: usize,
+pub(crate) struct Known {
+    pub(crate) id: Uuid,
+    pub(crate) etag: Uuid,
+    /// Its place in the source.
+    pub(crate) index: usize,
 }
 
-/// The file beside what the calendar holds.
+/// The source beside what the calendar holds.
 #[derive(Default)]
-struct Plan {
-    new: Vec<usize>,
-    same: usize,
-    different: Vec<Known>,
+pub(crate) struct Plan {
+    pub(crate) new: Vec<usize>,
+    pub(crate) same: usize,
+    pub(crate) different: Vec<Known>,
+}
+
+/// The events that a comparison or a write reads, as an import or a feed has them.
+pub(crate) trait Source: Send + Sync {
+    fn event_count(&self) -> usize;
+    fn uid(&self, index: usize) -> &str;
+    fn digest(&self, index: usize) -> [u8; 32];
+    fn span(&self, index: usize) -> Option<Span>;
+    fn is_private(&self, index: usize) -> bool;
+    fn text(&self, index: usize) -> String;
+}
+
+impl Source for CalendarFile {
+    fn event_count(&self) -> usize {
+        self.events().len()
+    }
+
+    fn uid(&self, index: usize) -> &str {
+        self.events()[index].uid()
+    }
+
+    fn digest(&self, index: usize) -> [u8; 32] {
+        self.events()[index].digest()
+    }
+
+    fn span(&self, index: usize) -> Option<Span> {
+        self.events()[index].span()
+    }
+
+    fn is_private(&self, index: usize) -> bool {
+        self.events()[index].is_private()
+    }
+
+    fn text(&self, index: usize) -> String {
+        self.resource(&self.events()[index])
+    }
 }
 
 /// Opens the calendar for this caller. The report tells what is in it, so they must be
@@ -274,10 +310,16 @@ async fn import(
         store.lock(place).await?;
     }
     store.still(ctx, principal, place, "edit").await?;
-    let plan = store
-        .compare(place, &file, public_only, !choices.dry_run, slot)
-        .await?;
-    store.room(place, plan.new.len()).await?;
+    let plan = compare(
+        &mut store.tx,
+        place,
+        &file,
+        public_only,
+        !choices.dry_run,
+        slot,
+    )
+    .await?;
+    room(&mut store.tx, place, plan.new.len()).await?;
     let report = CalendarImportReport {
         calendar: place.global(),
         dry_run: choices.dry_run,
@@ -299,11 +341,9 @@ async fn import(
             etag: Uuid::nil(),
             index,
         });
-        store.write(place, &file, new.collect(), true, slot).await?;
+        write(&mut store.tx, place, &file, new.collect(), true, slot).await?;
         if choices.replace {
-            store
-                .write(place, &file, plan.different, false, slot)
-                .await?;
+            write(&mut store.tx, place, &file, plan.different, false, slot).await?;
         }
         store.search_later().await?;
     }
@@ -353,181 +393,174 @@ fn left_out(file: &CalendarFile, public_only: bool) -> Vec<CalendarImportLeftOut
         .collect()
 }
 
-impl Store {
-    /// Finds which events of the file the calendar has. `hold` keeps those from changing
-    /// until the end of the transaction.
-    async fn compare(
-        &mut self,
-        place: Place,
-        file: &Arc<CalendarFile>,
-        public_only: bool,
-        hold: bool,
-        slot: &Slot,
-    ) -> Result<Plan, Problem> {
-        let mut left: HashMap<String, usize> = file
-            .events()
-            .iter()
-            .enumerate()
-            .filter(|(_, event)| !(public_only && event.is_private()))
-            .map(|(index, event)| (event.uid().to_owned(), index))
-            .collect();
-        let uids: Vec<_> = left.keys().cloned().collect();
-        let mut rows = sqlx::query_as::<_, (Uuid, String, Uuid, String)>(if hold {
-            "SELECT id,uid,etag,payload FROM events
-             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND uid = ANY($3)
-             ORDER BY id FOR UPDATE"
-        } else {
-            "SELECT id,uid,etag,payload FROM events
-             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND uid = ANY($3)
-             ORDER BY id"
-        })
-        .bind(self.tx.household().uuid())
-        .bind(place.column())
-        .bind(uids)
-        .fetch(self.tx.conn());
-        let mut plan = Plan::default();
-        let mut budget = Budget::new(WORK, MAX_COMPARED);
-        loop {
-            let (mut group, mut bytes) = (Vec::new(), 0);
-            while group.len() < GROUP_EVENTS && bytes < GROUP_BYTES {
-                let Some((id, uid, etag, payload)) =
-                    rows.try_next().await.map_err(database_error)?
-                else {
-                    break;
-                };
-                bytes += payload.len();
-                if let Some(index) = left.remove(&uid) {
-                    group.push((Known { id, etag, index }, payload));
-                }
-            }
-            if group.is_empty() {
+/// Finds which events of the source the calendar has. `hold` keeps those from changing
+/// until the end of the transaction.
+pub(crate) async fn compare<S: Source + 'static>(
+    tx: &mut HouseholdTx,
+    place: Place,
+    source: &Arc<S>,
+    public_only: bool,
+    hold: bool,
+    slot: &Slot,
+) -> Result<Plan, Problem> {
+    let mut left: HashMap<String, usize> = (0..source.event_count())
+        .filter(|&index| !(public_only && source.is_private(index)))
+        .map(|index| (source.uid(index).to_owned(), index))
+        .collect();
+    let uids: Vec<_> = left.keys().cloned().collect();
+    let mut rows = sqlx::query_as::<_, (Uuid, String, Uuid, String)>(if hold {
+        "SELECT id,uid,etag,payload FROM events
+         WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND uid = ANY($3)
+         ORDER BY id FOR UPDATE"
+    } else {
+        "SELECT id,uid,etag,payload FROM events
+         WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2 AND uid = ANY($3)
+         ORDER BY id"
+    })
+    .bind(tx.household().uuid())
+    .bind(place.column())
+    .bind(uids)
+    .fetch(tx.conn());
+    let mut plan = Plan::default();
+    let mut budget = Budget::new(WORK, MAX_COMPARED);
+    loop {
+        let (mut group, mut bytes) = (Vec::new(), 0);
+        while group.len() < GROUP_EVENTS && bytes < GROUP_BYTES {
+            let Some((id, uid, etag, payload)) = rows.try_next().await.map_err(database_error)?
+            else {
                 break;
-            }
-            let file = file.clone();
-            let compared = work(slot, move || {
-                for (known, payload) in group {
-                    if !budget.take(&payload) {
-                        return None;
-                    }
-                    if digest(&payload) == file.events()[known.index].digest() {
-                        plan.same += 1;
-                    } else {
-                        plan.different.push(known);
-                    }
-                }
-                Some((plan, budget))
-            });
-            (plan, budget) = compared
-                .await?
-                .ok_or_else(|| refused(BadFile::TooMuchWork))?;
-        }
-        plan.new = left.into_values().collect();
-        // Their IDs then follow the file.
-        plan.new.sort_unstable();
-        Ok(plan)
-    }
-
-    /// Refuses more events than the calendar can hold.
-    async fn room(&mut self, place: Place, new: usize) -> Result<(), Problem> {
-        let held: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM events
-             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
-        )
-        .bind(self.tx.household().uuid())
-        .bind(place.column())
-        .fetch_one(self.tx.conn())
-        .await
-        .map_err(database_error)?;
-        let added = i64::try_from(new).unwrap_or(i64::MAX);
-        if new == 0 || held.saturating_add(added) <= MAX_EVENTS {
-            return Ok(());
-        }
-        Err(
-            Problem::core(CoreProblem::InsufficientStorage).with_detail(format!(
-                "A calendar holds at most {MAX_EVENTS} events. \
-                 This one has {held}, and the file would add {new}."
-            )),
-        )
-    }
-
-    /// Stores these events of the file, as new ones or in place of what they were.
-    async fn write(
-        &mut self,
-        place: Place,
-        file: &Arc<CalendarFile>,
-        events: Vec<Known>,
-        new: bool,
-        slot: &Slot,
-    ) -> Result<(), Problem> {
-        let mut events = events.into_iter().peekable();
-        while events.peek().is_some() {
-            let source = file.clone();
-            let (rest, group, texts) = work(slot, move || {
-                let (mut group, mut texts, mut bytes) = (Vec::new(), Vec::new(), 0);
-                while group.len() < GROUP_EVENTS && bytes < GROUP_BYTES {
-                    let Some(event) = events.next() else { break };
-                    let text = source.resource(&source.events()[event.index]);
-                    bytes += text.len();
-                    texts.push(text);
-                    group.push(event);
-                }
-                (events, group, texts)
-            })
-            .await?;
-            events = rest;
-            let mut columns = Columns::default();
-            for event in &group {
-                let found = &file.events()[event.index];
-                let (first, last) = range(found.span());
-                columns.ids.push(event.id);
-                columns.before.push(event.etag);
-                columns.tags.push(Uuid::now_v7());
-                columns.uids.push(found.uid());
-                columns.first.push(first);
-                columns.last.push(last);
-            }
-            let statement = if new {
-                "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id,revision,unsearched)
-                 SELECT $1,id,id || '.ics',uid,tag,payload,true,to_timestamp(first),to_timestamp(last),$2,core.next_version(0),true
-                 FROM unnest($3::uuid[],$4::uuid[],$5::uuid[],$6::text[],$7::text[],$8::float8[],$9::float8[])
-                   AS f(id,before,tag,uid,payload,first,last)"
-            } else {
-                "UPDATE events e SET etag=f.tag,payload=f.payload,indexed=true,
-                        revision=core.next_version(e.revision),unsearched=true,
-                        first_start=to_timestamp(f.first),last_end=to_timestamp(f.last)
-                 FROM unnest($3::uuid[],$4::uuid[],$5::uuid[],$6::text[],$7::text[],$8::float8[],$9::float8[])
-                   AS f(id,before,tag,uid,payload,first,last)
-                 WHERE e.household_id=$1 AND e.calendar_id IS NOT DISTINCT FROM $2
-                   AND e.id=f.id AND e.etag=f.before AND e.uid=f.uid"
             };
-            let written = sqlx::query(statement)
-                .bind(self.tx.household().uuid())
-                .bind(place.column())
-                .bind(columns.ids)
-                .bind(columns.before)
-                .bind(columns.tags)
-                .bind(columns.uids)
-                .bind(texts)
-                .bind(columns.first)
-                .bind(columns.last)
-                .execute(self.tx.conn())
-                .await
-                .map_err(database_error)?;
-            if usize::try_from(written.rows_affected()).ok() != Some(group.len()) {
-                return Err(Problem::core(CoreProblem::Internal));
+            bytes += payload.len();
+            if let Some(index) = left.remove(&uid) {
+                group.push((Known { id, etag, index }, payload));
             }
         }
-        Ok(())
+        if group.is_empty() {
+            break;
+        }
+        let source = source.clone();
+        let compared = work(slot, move || {
+            for (known, payload) in group {
+                if !budget.take(&payload) {
+                    return None;
+                }
+                if digest(&payload) == source.digest(known.index) {
+                    plan.same += 1;
+                } else {
+                    plan.different.push(known);
+                }
+            }
+            Some((plan, budget))
+        });
+        (plan, budget) = compared
+            .await?
+            .ok_or_else(|| refused(BadFile::TooMuchWork))?;
     }
+    plan.new = left.into_values().collect();
+    // Their IDs then follow the source.
+    plan.new.sort_unstable();
+    Ok(plan)
 }
 
-/// One list for each column of [`Store::write`].
+/// Refuses more events than the calendar can hold.
+pub(crate) async fn room(tx: &mut HouseholdTx, place: Place, new: usize) -> Result<(), Problem> {
+    let held: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM events
+         WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
+    )
+    .bind(tx.household().uuid())
+    .bind(place.column())
+    .fetch_one(tx.conn())
+    .await
+    .map_err(database_error)?;
+    let added = i64::try_from(new).unwrap_or(i64::MAX);
+    if new == 0 || held.saturating_add(added) <= MAX_EVENTS {
+        return Ok(());
+    }
+    Err(
+        Problem::core(CoreProblem::InsufficientStorage).with_detail(format!(
+            "A calendar holds at most {MAX_EVENTS} events. \
+             This one has {held}, and the file would add {new}."
+        )),
+    )
+}
+
+/// Stores these events of the source, as new ones or in place of what they were.
+pub(crate) async fn write<S: Source + 'static>(
+    tx: &mut HouseholdTx,
+    place: Place,
+    source: &Arc<S>,
+    events: Vec<Known>,
+    new: bool,
+    slot: &Slot,
+) -> Result<(), Problem> {
+    let mut events = events.into_iter().peekable();
+    while events.peek().is_some() {
+        let current = source.clone();
+        let (rest, group, texts) = work(slot, move || {
+            let (mut group, mut texts, mut bytes) = (Vec::new(), Vec::new(), 0);
+            while group.len() < GROUP_EVENTS && bytes < GROUP_BYTES {
+                let Some(event) = events.next() else { break };
+                let text = current.text(event.index);
+                bytes += text.len();
+                texts.push(text);
+                group.push(event);
+            }
+            (events, group, texts)
+        })
+        .await?;
+        events = rest;
+        let mut columns = Columns::default();
+        for event in &group {
+            columns.ids.push(event.id);
+            columns.before.push(event.etag);
+            columns.tags.push(Uuid::now_v7());
+            columns.uids.push(source.uid(event.index).to_owned());
+            let (first, last) = range(source.span(event.index));
+            columns.first.push(first);
+            columns.last.push(last);
+        }
+        let statement = if new {
+            "INSERT INTO events(household_id,id,href,uid,etag,payload,indexed,first_start,last_end,calendar_id,revision,unsearched)
+             SELECT $1,id,id || '.ics',uid,tag,payload,true,to_timestamp(first),to_timestamp(last),$2,core.next_version(0),true
+             FROM unnest($3::uuid[],$4::uuid[],$5::uuid[],$6::text[],$7::text[],$8::float8[],$9::float8[])
+               AS f(id,before,tag,uid,payload,first,last)"
+        } else {
+            "UPDATE events e SET etag=f.tag,payload=f.payload,indexed=true,
+                    revision=core.next_version(e.revision),unsearched=true,
+                    first_start=to_timestamp(f.first),last_end=to_timestamp(f.last)
+             FROM unnest($3::uuid[],$4::uuid[],$5::uuid[],$6::text[],$7::text[],$8::float8[],$9::float8[])
+               AS f(id,before,tag,uid,payload,first,last)
+             WHERE e.household_id=$1 AND e.calendar_id IS NOT DISTINCT FROM $2
+               AND e.id=f.id AND e.etag=f.before AND e.uid=f.uid"
+        };
+        let written = sqlx::query(statement)
+            .bind(tx.household().uuid())
+            .bind(place.column())
+            .bind(columns.ids)
+            .bind(columns.before)
+            .bind(columns.tags)
+            .bind(columns.uids)
+            .bind(texts)
+            .bind(columns.first)
+            .bind(columns.last)
+            .execute(tx.conn())
+            .await
+            .map_err(database_error)?;
+        if usize::try_from(written.rows_affected()).ok() != Some(group.len()) {
+            return Err(Problem::core(CoreProblem::Internal));
+        }
+    }
+    Ok(())
+}
+
+/// One list for each column of [`write`].
 #[derive(Default)]
-struct Columns<'a> {
+struct Columns {
     ids: Vec<Uuid>,
     before: Vec<Uuid>,
     tags: Vec<Uuid>,
-    uids: Vec<&'a str>,
+    uids: Vec<String>,
     first: Vec<Option<f64>>,
     last: Vec<Option<f64>>,
 }

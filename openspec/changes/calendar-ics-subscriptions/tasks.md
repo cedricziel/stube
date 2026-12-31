@@ -75,7 +75,7 @@ About 480 lines. Unblocks group 5.
 About 500 lines. A school event appears, moves and is cancelled without another step. The tests
 use a scripted `HttpOutbound` that counts requests.
 
-- [ ] 5.1 Start with `import_reports_are_unchanged`, which fixes today's answers of an import. Move comparing and writing from `Store` to functions over a household transaction.
+- [x] 5.1 Start with `import_reports_are_unchanged`, which fixes today's answers of an import. Move comparing and writing from `Store` to functions over a household transaction.
 - [ ] 5.2 Add `calendar.feed`.
   - Start with `school_event_appears_moves_and_is_cancelled`, which checks one event, one ID and the new revision after each step over REST, MCP and CalDAV, `moved_day_of_a_series_moves_again`, `missing_event_leaves_every_surface`, `same_feed_changes_no_etag` and `same_uid_elsewhere_stays`.
   - Start with `private_events_are_never_stored`, for an unshared calendar, which looks for title, text and `UID` in every table and log line, `one_private_day_leaves_out_the_series_and_counts_once`, `private_and_skipped_are_counted_apart` and `only_the_owner_learns_the_private_count`.
