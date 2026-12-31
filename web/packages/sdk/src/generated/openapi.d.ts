@@ -7757,7 +7757,7 @@ export interface components {
          * @description Why the last read failed, for the owner only.
          * @enum {string}
          */
-        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "damaged" | "sealed";
+        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "damaged" | "delayed" | "sealed";
         /**
          * @description How a subscription is doing.
          * @enum {string}

@@ -5482,6 +5482,190 @@ async fn refresh_of_a_normal_calendar_is_refused() {
     f.stop().await;
 }
 
+async fn admin_run(f: &Fixture, sql: String) {
+    use stube_sdk::db::sqlx::{self, AssertSqlSafe};
+    let pool = f.admin_pool().await;
+    sqlx::query(AssertSqlSafe(sql))
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+}
+
+async fn read_again_once(f: &Fixture, calendar: Uuid) {
+    use stube_sdk::db::sqlx;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id,household_id,queue,kind,module,payload,state,max_attempts)
+         VALUES ($1,$2,$3,$4,'calendar',$5::jsonb,'pending',1)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(f.home)
+    .bind(FEED_QUEUE)
+    .bind(FEED_JOB)
+    .bind(json!({"calendar": calendar}).to_string())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs','calendar-feeds')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario covers the dead read, the recent read and a first read that never ended"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dead_read_is_not_current() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let share = |calendar: &str, who: &Person| {
+        let shared = f.rest(
+            &anna.callers.0,
+            "POST",
+            "/api/v1/shares",
+            Some(json!({
+                "object": calendar,
+                "subject": format!("stube:core:account:{}", who.account.uuid()),
+                "role": "viewer",
+            })),
+        );
+        assert!(shared.status < 300, "{}", shared.text);
+    };
+    share(&id, &ben);
+    let old = format!(
+        "UPDATE m_calendar.subscriptions
+         SET refreshed_at=now()-interval '21 days', asked_at=now()-interval '21 days'
+         WHERE calendar_id='{calendar}'"
+    );
+    admin_run(&f, old).await;
+    f.admin_sql(&[
+        "CREATE OR REPLACE FUNCTION m_calendar.refuse_events() RETURNS trigger
+         LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'events refused'; END $$",
+        "CREATE TRIGGER refuse_events BEFORE INSERT OR UPDATE OR DELETE
+         ON m_calendar.events FOR EACH ROW
+         EXECUTE FUNCTION m_calendar.refuse_events()",
+    ])
+    .await;
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Moved while broken",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again_once(&f, calendar).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let pool = f.admin_pool().await;
+        let dead: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs
+             WHERE kind='calendar.feed' AND state='dead' AND payload->>'calendar'=$1",
+        )
+        .bind(calendar.to_string())
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        if dead == 1 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the feed job never died"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let stored = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(stored.sub.problem, None, "a problem was stored");
+    assert_eq!(stored.listed["state"], "failing", "{}", stored.listed);
+    assert_eq!(stored.listed["problem"], "delayed", "{}", stored.listed);
+    assert_eq!(tool_sub_item(&f, &anna, &id), stored.listed);
+    let viewer = sub_item(&f, &ben, &id)["subscription"].clone();
+    assert_eq!(viewer["state"], "failing", "{viewer}");
+    assert!(viewer.get("problem").is_none(), "{viewer}");
+    assert_eq!(viewer["refreshed_at"], stored.listed["refreshed_at"]);
+    assert_eq!(tool_sub_item(&f, &ben, &id), viewer);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Sports day");
+
+    let recent = format!(
+        "UPDATE m_calendar.subscriptions
+         SET refreshed_at=now()-interval '2 hours 59 minutes',
+             asked_at=now()-interval '2 hours 59 minutes'
+         WHERE calendar_id='{calendar}'"
+    );
+    admin_run(&f, recent).await;
+    let recent = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert_eq!(recent["state"], "current", "{recent}");
+    assert!(recent.get("problem").is_none(), "{recent}");
+    let viewer = sub_item(&f, &ben, &id)["subscription"].clone();
+    assert_eq!(viewer["state"], "current", "{viewer}");
+
+    f.admin_sql(&[
+        "DROP TRIGGER refuse_events ON m_calendar.events",
+        "DROP FUNCTION m_calendar.refuse_events()",
+    ])
+    .await;
+    let hold = outbound.hold_ok(feed(&school(
+        "school-2@example",
+        "Second",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    let (second_id, second) = start_subscription_job(&f, &anna);
+    hold.entered().await;
+    share(&second_id, &ben);
+    let stale = format!(
+        "UPDATE m_calendar.subscriptions
+         SET asked_at=now()-interval '4 hours'
+         WHERE calendar_id='{second}'"
+    );
+    admin_run(&f, stale).await;
+    let first = sub_item(&f, &anna, &second_id);
+    assert_eq!(first["subscription"]["state"], "failing", "{first}");
+    assert_eq!(first["subscription"]["problem"], "delayed", "{first}");
+    assert_eq!(first["subscription"]["refreshed_at"], Value::Null);
+    assert_eq!(tool_sub_item(&f, &anna, &second_id), first["subscription"]);
+    let viewer = sub_item(&f, &ben, &second_id)["subscription"].clone();
+    assert_eq!(viewer["state"], "failing", "{viewer}");
+    assert!(viewer.get("problem").is_none(), "{viewer}");
+    assert_eq!(viewer["refreshed_at"], Value::Null);
+    assert_eq!(tool_sub_item(&f, &ben, &second_id), viewer);
+    hold.release();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let pool = f.admin_pool().await;
+        let done: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.jobs WHERE kind='calendar.feed' AND state='succeeded'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        if done >= 2 {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the first read never ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let read = sub_item(&f, &anna, &second_id);
+    assert_eq!(read["subscription"]["state"], "current", "{read}");
+    assert!(read["subscription"].get("problem").is_none(), "{read}");
+    f.stop().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn feed_secret_is_nowhere() {
     let log = Log::start();

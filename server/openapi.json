@@ -10987,6 +10987,7 @@
           "private",
           "empty",
           "damaged",
+          "delayed",
           "sealed"
         ],
         "type": "string"

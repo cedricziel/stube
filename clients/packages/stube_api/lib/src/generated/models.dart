@@ -10925,6 +10925,7 @@ enum SubscriptionProblem {
   private('private'),
   empty('empty'),
   damaged('damaged'),
+  delayed('delayed'),
   sealed_('sealed');
 
   const SubscriptionProblem(this.wire);

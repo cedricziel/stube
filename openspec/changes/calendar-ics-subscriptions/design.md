@@ -141,6 +141,7 @@ CREATE TABLE subscriptions (
     household_id uuid NOT NULL,
     calendar_id uuid NOT NULL,
     address bytea,            -- sealed. null: nobody's address is there
+    asked_at timestamptz NOT NULL DEFAULT now(), -- since when this address is to be read
     attempt uuid,             -- the read that may store its result
     attempted_at timestamptz,
     refreshed_at timestamptz, -- the last success
@@ -182,9 +183,18 @@ Clients know its `kind`. A new kind would break lists of kinds that they hold on
 | `refreshed_at` | All who see it | The last success, or null |
 | `server` | Owner | The host name of the address, in ASCII form |
 | `answered_by` | Owner | The host name of the last answer, only when it is another one than `server` |
-| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `damaged`, `no_uid`, `private`, `empty` or `sealed` |
+| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `damaged`, `no_uid`, `private`, `empty`, `delayed` or `sealed` |
 | `skipped` | Owner | How many events could not be read |
 | `private` | Owner | How many events the feed marks as private. They are not stored |
+
+`asked_at` is since when this address is to be read: subscribing sets it, restoring and
+entering a new address set it again, and **Refresh now** does not. When an address is stored,
+no problem is stored, and `greatest(refreshed_at, asked_at)` is more than three hours old, the
+state is `failing` for everyone and the owner sees `delayed`, meaning "Stube could not read this
+calendar for some time. It tries again every hour." A stored problem comes first, and a good
+read ends it. It is derived while reading, never stored, so a full disk that turns a read into
+a dead job cannot hide behind `current` or `waiting`. The same holds for a first read that never
+ended and while the owner is a guest.
 
 **Read-only.** `Place` gets `subscribed`. `edits()` and `editable()` are then false for
 everyone, and every write asks one of them. A caller who may write and not read finds no
@@ -301,7 +311,11 @@ right. The lock order of `several-calendars` decision 5 holds: the job never tak
 
 The hourly job also deletes the address of a calendar without an owner, and taking one over
 deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
-own database is.
+own database is. If that failure repeats until the job is dead, nothing is written: the reason
+`delayed` is derived when the list is read from `greatest(refreshed_at, asked_at)` older than
+three hours, for a first read that never ended too, and also while the owner is a guest. The
+owner sees "Stube could not read this calendar for some time. It tries again every hour."; the
+next good read ends it.
 
 **Ten requests in an hour.** Subscribing, a new address, a restore and **Refresh now** each make
 the server send a request to a place that a person chose. One rule covers the four, in one
