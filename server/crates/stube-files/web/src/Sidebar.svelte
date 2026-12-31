@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import type { Place } from "./places.ts";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     places,
@@ -16,9 +17,11 @@
     attach?:
       ((el: HTMLElement, place: Place) => (() => void) | undefined) | undefined;
   } = $props();
+
+  const t = filesTexts();
 </script>
 
-<nav class="sidebar" aria-label="Places">
+<nav class="sidebar" aria-label={t.places.title}>
   <ul>
     {#each places as place (place.key)}
       <li>

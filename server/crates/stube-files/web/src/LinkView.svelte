@@ -25,6 +25,7 @@
     sortItems,
     sortNodes,
   } from "./format.ts";
+  import { filesTexts } from "./texts/files.ts";
   import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
   import { NOT_FROM_LINK, mounted } from "./open.ts";
@@ -54,6 +55,7 @@
   const FOLDER = "/folder/{id}";
   /** A touch screen opens an entry on tap; it has no reliable double click. */
   const touch = new MediaQuery("(pointer: coarse)");
+  const { sorts } = filesTexts();
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
@@ -277,7 +279,7 @@
         }}
       />
       {#if width > 0 && width < NARROW}
-        <MenuButton label="More" icon="more" items={sortItems(sort, descending, onsort)} />
+        <MenuButton label="More" icon="more" items={sortItems(sort, descending, onsort, sorts)} />
       {/if}
     </Toolbar>
   </header>
