@@ -218,6 +218,9 @@ extension FilesPlace {
                 throw PlaceError.nameTaken(try await item(other))
             }
             if error.status == 507 { throw PlaceError.full }
+            if error.problem?.type == "urn:stube:problem:files:cross-space-move" {
+                throw PlaceError.refused(status: error.status)
+            }
             guard (400..<500).contains(error.status), ![408, 409, 425, 429].contains(error.status) else { throw error }
             throw PlaceError.refused(status: error.status)
         }

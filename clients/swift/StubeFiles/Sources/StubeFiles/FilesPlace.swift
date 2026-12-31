@@ -159,7 +159,9 @@ public actor FilesPlace {
         // A file that moved to another space counts as destroyed in its old one.
         let roots = Set(current.map(\.root))
         let ids = Set(page.created + page.updated + page.destroyed).subtracting(roots).sorted()
-        let found = try await find(ids)
+        var found = try await find(ids)
+        let missing = Set(ids).subtracting(found.map(\.id)).sorted()
+        if let space = current.first(where: { $0.id == id }) { found += try await latest(missing, inTrashOf: space) }
         return PlaceChanges(
             updated: tops + found, deleted: lost + Set(ids).subtracting(found.map(\.id)).sorted(), anchor: next,
             more: page.hasMore || behind.count > 1)
@@ -187,7 +189,7 @@ public actor FilesPlace {
         }
     }
 
-    private func readSpaces() async throws -> [FilesSpace] {
+    func readSpaces() async throws -> [FilesSpace] {
         spaces = try await ask { try await $0.listSpaces() }.items
         return spaces
     }

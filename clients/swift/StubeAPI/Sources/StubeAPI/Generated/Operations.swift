@@ -70,6 +70,18 @@ extension StubeClient {
         try await send(createFolderRequest(body: body, key: key))
     }
 
+    /// The request `deleteTrashNode` sends.
+    public func deleteTrashNodeRequest(id: String, key: String) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "trash", id],
+            query: [])
+            .write("DELETE", key: key)
+    }
+
+    public func deleteTrashNode(id: String, key: String) async throws {
+        try await sendExpectingNothing(deleteTrashNodeRequest(id: id, key: key))
+    }
+
     /// The content of a file, with its own media type. A file of a mount is not served.
     public func downloadFileRequest(id: String, disposition: String? = nil) throws -> URLRequest {
         try request(
@@ -289,6 +301,18 @@ extension StubeClient {
         try await send(listTracksRequest(cursor: cursor, limit: limit, q: q, file: file, sort: sort))
     }
 
+    /// The request `listTrash` sends.
+    public func listTrashRequest(id: String, cursor: String? = nil, limit: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "spaces", id, "trash"],
+            query: [("cursor", cursor), ("limit", limit.map { String($0) })])
+    }
+
+    /// What is in the trash of a space and may be viewed, the newest first.
+    public func listTrash(id: String, cursor: String? = nil, limit: Int? = nil) async throws -> FilesTrashPage {
+        try await send(listTrashRequest(id: id, cursor: cursor, limit: limit))
+    }
+
     /// The request `replaceFileContent` sends.
     public func replaceFileContentRequest(id: String, body: ReplaceFileContentBody, key: String, ifMatch: String? = nil) throws -> URLRequest {
         try request(
@@ -300,6 +324,19 @@ extension StubeClient {
     /// Ordinary blob retries keep legacy replay behavior. Guarded retries recheck permission. Send exactly one form: blob with optional media_type and modified_at, check alone, or guarded alone. Both nested forms require the exact name, direct folder UUID in your Home and one quoted content version in If-Match. Omit Idempotency-Key for check. Only a fresh 204 permits upload. Repeat the conditions with guarded and the uploaded blob. Never fall back to blob after refusal.
     public func replaceFileContent(id: String, body: ReplaceFileContentBody, key: String, ifMatch: String? = nil) async throws -> FilesNode {
         try await send(replaceFileContentRequest(id: id, body: body, key: key, ifMatch: ifMatch))
+    }
+
+    /// The request `restoreNode` sends.
+    public func restoreNodeRequest(id: String, body: FilesRestoreNode, key: String) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "trash", id, "restore"],
+            query: [])
+            .write("POST", body: body, key: key)
+    }
+
+    /// Takes a file or folder out of the trash, back to where it was or into `parent`.
+    public func restoreNode(id: String, body: FilesRestoreNode, key: String) async throws -> FilesNode {
+        try await send(restoreNodeRequest(id: id, body: body, key: key))
     }
 
     /// The request `setShoppingChecked` sends.

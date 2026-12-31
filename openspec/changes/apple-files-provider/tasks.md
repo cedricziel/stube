@@ -73,7 +73,7 @@ Two members change the same document, and both drafts exist.
 Requires group 7.
 
 - [ ] 8.1 Show previews, and offer **Keep Downloaded** on the Mac. Prove with failing Swift tests: `previewsComeFromTheServer`, `noPreviewIsNoError` and `keptFolderDownloadsItsFiles`.
-- [ ] 8.2 Show the trash and restore from it. Prove with failing Swift tests: `trashShowsWhatTheServerHolds` and `restoreReturnsToItsFolder`.
+- [x] 8.2 Show the trash and restore from it. Prove with failing Swift tests: `trashShowsWhatTheServerHolds`, `restoreReturnsToItsFolder` and `aRepeatedDeletionStaysInTheTrash`.
 
 A member prepares a folder for a flight.
 

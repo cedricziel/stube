@@ -60,7 +60,7 @@
             let done = Unchecked(value: completionHandler)
             return run { [place] _ in
                 do {
-                    done.value(ProviderItem(try await place.item(identifier.rawValue)), nil)
+                    done.value(ProviderItem(try await place.itemOrTrashed(identifier.rawValue)), nil)
                 } catch {
                     done.value(nil, providerError(error))
                 }
@@ -90,8 +90,7 @@
         ) throws -> any NSFileProviderEnumerator {
             switch containerItemIdentifier {
             case .workingSet: ChangesEnumerator(place: place, shelf: shelf)
-            // Also what iOS 17 gets, where the trash cannot be switched off.
-            case .trashContainer: throw CocoaError(.featureUnsupported)
+            case .trashContainer: TrashEnumerator(place: place)
             default: FolderEnumerator(place: place, folder: containerItemIdentifier)
             }
         }
@@ -150,7 +149,8 @@
             let (id, name) = (item.itemIdentifier.rawValue, item.filename)
             let folder = item.parentItemIdentifier.rawValue
             let newName = changedFields.contains(.filename) ? name : nil
-            let newFolder = changedFields.contains(.parentItemIdentifier) ? folder : nil
+            let toTrash = changedFields.contains(.parentItemIdentifier) && item.parentItemIdentifier == .trashContainer
+            let newFolder = changedFields.contains(.parentItemIdentifier) && !toTrash ? folder : nil
             let contents = changedFields.contains(.contents) ? newContents : nil
             let base = Int64(String(decoding: version.contentVersion, as: UTF8.self))
             let row = PlaceItem.version(from: String(decoding: version.metadataVersion, as: UTF8.self))
@@ -173,11 +173,19 @@
                             throw PlaceError.gone
                         }
                     }
-                    if newName != nil || newFolder != nil {
+                    if toTrash {
+                        do {
+                            try await place.trash(id, withContents: true)
+                        } catch PlaceError.refused {
+                            // Back where the server has it.
+                            return done.value(ProviderItem(try await place.item(id)), [], false, nil)
+                        }
+                        current = try await place.itemOrTrashed(id)
+                    } else if newName != nil || newFolder != nil {
                         current = try await place.change(
                             id, base: current?.version ?? row ?? 0, name: newName, folder: newFolder)
                     }
-                    let answer = if let current { current } else { try await place.item(id) }
+                    let answer = if let current { current } else { try await place.itemOrTrashed(id) }
                     done.value(ProviderItem(answer), [], false, nil)
                 } catch {
                     done.value(nil, [], false, providerError(error))
@@ -192,9 +200,10 @@
         ) -> Progress {
             let done = Unchecked(value: completionHandler)
             let withContents = options.contains(.recursive)
+            let known = String(decoding: version.metadataVersion, as: UTF8.self)
             return run { [place] _ in
                 do {
-                    try await place.trash(identifier.rawValue, withContents: withContents)
+                    try await place.delete(identifier.rawValue, known: known, withContents: withContents)
                     done.value(nil)
                 } catch PlaceError.refused {
                     // The system shows the item again.
