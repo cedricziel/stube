@@ -176,4 +176,4 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 - [x] 11.1 Start with `the_parts_of_a_line_say_what_the_english_line_says` and `the_parts_of_a_line_reach_only_people_with_access`. Calendar and Contacts send the parts of a result's line beside the English one.
 - [x] 11.2 Start with `the_line_of_a_result_is_in_german`. Show the line of an event and of a contact in Hub's search in the reader's language, and the English line from an older server.
-- [ ] 11.3 Do the same in the search on the web.
+- [x] 11.3 Do the same in the search on the web.
