@@ -40,4 +40,6 @@ Open a photo and press Left or Right to browse the loaded photos. Press Play/Pau
 
 ## Checks
 
+From the repository root on macOS with Xcode 27 and XcodeGen, run `make tv-check`. This builds the app from a temporary copy of its sources and verifies the simulator application identifier required for Keychain access. It removes the copy without launching a simulator.
+
 Run `swift test` on macOS for request, authorization, paging and AVFoundation checks. The playback fixture uses one second of silence and makes no network requests.
