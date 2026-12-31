@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
+import 'package:stube_module/kept_text.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'copy_address_button.dart';
@@ -18,6 +19,8 @@ class SignedInPage extends StatefulWidget {
     required this.sessions,
     required this.onSignedOut,
     this.onSigningOutChanged,
+    this.kept,
+    this.onOpenNotes,
     this.intro,
     this.household,
     this.extra,
@@ -36,6 +39,12 @@ class SignedInPage extends StatefulWidget {
   /// Keeps shell navigation locked while sign-out is in progress.
   final ValueChanged<bool>? onSigningOutChanged;
 
+  /// The text that only this device has; null where nothing keeps any.
+  final KeptText? kept;
+
+  /// Opens Notes, which sends that text; null when Hub does not show Notes.
+  final VoidCallback? onOpenNotes;
+
   /// A sentence above the account, such as why the app has nothing else to show yet.
   final String? intro;
 
@@ -51,17 +60,42 @@ class SignedInPage extends StatefulWidget {
 
 class _SignedInPageState extends State<SignedInPage> with AddressSharing {
   bool _busy = false;
+  bool _asking = false;
   String? _notice;
 
-  Future<void> _signOut() async {
-    if (_busy) return;
-    final confirmed = await showDialog<bool>(
+  Future<_Answer?> _ask() async {
+    final session = widget.session;
+    final unsaved =
+        await widget.kept?.count(
+          session.record.accountId,
+          session.tokens.household,
+        ) ??
+        const UnsavedNotes();
+    if (!mounted) return null;
+    return showDialog<_Answer>(
       context: context,
       builder: (context) => _ConfirmSignOut(
-        origin: canonicalOrigin(widget.session.server.origin).toString(),
+        origin: canonicalOrigin(session.server.origin).toString(),
+        unsaved: unsaved,
+        maySave: unsaved.here > 0 && widget.onOpenNotes != null,
       ),
     );
-    if (confirmed != true || !mounted) return;
+  }
+
+  Future<void> _signOut() async {
+    if (_busy || _asking) return;
+    _asking = true;
+    final _Answer? answer;
+    try {
+      answer = await _ask();
+    } finally {
+      _asking = false;
+    }
+    if (answer == null || !mounted) return;
+    if (answer == _Answer.saveFirst) {
+      widget.onOpenNotes?.call();
+      return;
+    }
     setState(() {
       _busy = true;
       _notice = null;
@@ -86,6 +120,14 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
       }
     } on Object {
       if (mounted) said = HubTexts.of(context).signOutUnfinished;
+    }
+    // Only after the sign-out, so that one that fails costs nothing.
+    if (signedOut &&
+        answer == _Answer.signOutAndDelete &&
+        await widget.kept?.forget(widget.session.record.accountId) == false &&
+        mounted) {
+      final left = HubTexts.signedOutOf(context).unsavedTextLeft;
+      said = said == null ? left : '$said $left';
     }
     if (!mounted) return;
     widget.onSigningOutChanged?.call(false);
@@ -181,31 +223,67 @@ class _SignedInPageState extends State<SignedInPage> with AddressSharing {
   }
 }
 
+enum _Answer { signOut, signOutAndDelete, saveFirst }
+
 class _ConfirmSignOut extends StatelessWidget {
-  const _ConfirmSignOut({required this.origin});
+  const _ConfirmSignOut({
+    required this.origin,
+    required this.unsaved,
+    required this.maySave,
+  });
 
   final String origin;
+  final UnsavedNotes unsaved;
+  final bool maySave;
 
   @override
-  Widget build(BuildContext context) => StubeTranslated(
-    child: AlertDialog(
-      title: Text(
-        HubTexts.of(context).signOutOf(shownAddress(Uri.parse(origin))),
+  Widget build(BuildContext context) {
+    final says = HubTexts.of(context);
+    final colors = Theme.of(context).colorScheme;
+    void answer(_Answer? answer) => Navigator.of(context).pop(answer);
+    final deletes = unsaved.all > 0;
+    return StubeTranslated(
+      child: AlertDialog(
+        title: Text(says.signOutOf(shownAddress(Uri.parse(origin)))),
+        scrollable: true,
+        content: Text(
+          deletes
+              ? [
+                  says.unsavedNotes(unsaved.all),
+                  if (unsaved.elsewhere > 0)
+                    says.unsavedElsewhere(unsaved.elsewhere),
+                ].join('\n\n')
+              : says.signOutMeaning,
+        ),
+        actions: <Widget>[
+          TextButton(
+            autofocus: deletes,
+            onPressed: () => answer(null),
+            style: touchTarget(),
+            child: Text(StubeTexts.of(context).cancel),
+          ),
+          if (deletes)
+            TextButton(
+              onPressed: () => answer(_Answer.signOutAndDelete),
+              style: touchTarget().merge(
+                TextButton.styleFrom(foregroundColor: colors.error),
+              ),
+              child: Text(says.signOutAndDelete),
+            )
+          else
+            FilledButton(
+              onPressed: () => answer(_Answer.signOut),
+              style: touchTarget(),
+              child: Text(StubeTexts.of(context).signOut),
+            ),
+          if (maySave)
+            FilledButton(
+              onPressed: () => answer(_Answer.saveFirst),
+              style: touchTarget(),
+              child: Text(says.saveFirst),
+            ),
+        ],
       ),
-      scrollable: true,
-      content: Text(HubTexts.of(context).signOutMeaning),
-      actions: <Widget>[
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(false),
-          style: touchTarget(),
-          child: Text(StubeTexts.of(context).cancel),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(true),
-          style: touchTarget(),
-          child: Text(StubeTexts.of(context).signOut),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }
