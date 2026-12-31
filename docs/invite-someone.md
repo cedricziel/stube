@@ -28,7 +28,7 @@ Stube shows the link only once. The link works once. Anyone who has the link can
 
 ## Create a link in Stube Hub
 
-In Stube Hub, open **Settings**, then **Household members**, and choose **Invite a member**. A link from Hub invites a member and works for seven days. [Your apps in Hub](general-modules.md) explains the other steps.
+In Stube Hub, open **Settings**, then **Household members**, and choose **Invite a member**, then **Create invitation**. A link from Hub invites a member and works for seven days. [Your apps in Hub](general-modules.md) explains the other steps.
 
 ## Send the link
 
@@ -60,7 +60,7 @@ Do this if you sent a link to the wrong person.
 2. Under **Pending**, find the invitation. The list shows the role and when the link expires.
 3. Choose **Revoke**. The link stops working at once.
 
-If the invitation is not in the list, someone may have used the link. Open **Members** and check the names. Choose **Remove** next to a person who should not be there.
+If the invitation is not in the list, someone may have used the link. Open **Members** and check the names. Choose **Remove** next to a person who should not be there, and confirm with **Remove**.
 
 ## Next
 
