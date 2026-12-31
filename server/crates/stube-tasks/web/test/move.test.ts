@@ -137,8 +137,8 @@ test("says that notes from the phone go along when others get to see them", asyn
 });
 
 test.each([
-  [false, "Complete", "Tick it off on your phone."],
-  [true, "Undo", "Reopen it on your phone."],
+  [false, "Complete", "Tick it off in your reminders or calendar app."],
+  [true, "Undo", "Reopen it in your reminders or calendar app."],
 ])("says why another repeat cannot change here, done: %s", async (checked, word, told) => {
   const { view, container, sent } = open("/shopping", alex, {
     repeats_on_phone: true,
@@ -181,7 +181,7 @@ test("keeps a weekly task with a week that only the phone knows", async () => {
   expect(complete.disabled).toBe(true);
   const why = complete.getAttribute("aria-describedby") ?? "";
   expect(document.getElementById(why)?.textContent.trim()).toBe(
-    "Tick it off on your phone.",
+    "Tick it off in your reminders or calendar app.",
   );
   expect(container.querySelector("[data-item=b]")?.textContent).toContain(
     "Weekly · Sam",
@@ -190,7 +190,7 @@ test("keeps a weekly task with a week that only the phone knows", async () => {
   const field = (label: string) => view.getByLabelText<HTMLInputElement>(label);
   expect(field("Name").disabled).toBe(true);
   expect(field("Due date").disabled).toBe(true);
-  view.getByText("Change its name and date on your phone.");
+  view.getByText("Change its name and date in your reminders or calendar app.");
   expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
   const person = view.getByRole("combobox", { name: "Assigned to" });
   expect(document.activeElement).toBe(person);

@@ -302,11 +302,15 @@ async fn other_repeats_are_kept() {
     assert_eq!(task["repeats_on_phone"], true);
     let refused = check(&f, &anna, &task, true);
     assert_eq!(refused.status, 409);
-    assert_eq!(refused.body["title"], "Tick it off on your phone.");
+    assert_eq!(
+        refused.body["title"],
+        "Tick it off in your reminders or calendar app."
+    );
     let args = json!({"id": task["id"], "checked": true, "revision": task["revision"]});
     let told = anna.tool(&f, "set_checked", &args);
     assert!(
-        told.text.contains("Tick it off on your phone."),
+        told.text
+            .contains("Tick it off in your reminders or calendar app."),
         "{}",
         told.text
     );
@@ -328,7 +332,10 @@ async fn other_repeats_are_kept() {
     );
     let refused = check(&f, &anna, &task, false);
     assert_eq!(refused.status, 409);
-    assert_eq!(refused.body["title"], "Reopen it on your phone.");
+    assert_eq!(
+        refused.body["title"],
+        "Reopen it in your reminders or calendar app."
+    );
     let gone = format!("{item}?revision={}", task["revision"]);
     anna.send(&f, "DELETE", &gone, Value::Null);
     assert_eq!(phone.send("GET", &path, &[], "").status, 404);

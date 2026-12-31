@@ -25,6 +25,8 @@ struct Shopping {
     struct Chore: Codable, Identifiable {
       let id, title, dueOn: String
       let list: String?
+      /// Only the program that wrote it goes on with it. An older Hub does not say so.
+      let repeatsOnPhone: Bool?
 
       var dueDate: String { Self.dateLabel(dueOn) }
 
@@ -39,6 +41,7 @@ struct Shopping {
       enum CodingKeys: String, CodingKey {
         case id, title, list
         case dueOn = "due_on"
+        case repeatsOnPhone = "repeats_on_phone"
       }
     }
     let context, household: String
