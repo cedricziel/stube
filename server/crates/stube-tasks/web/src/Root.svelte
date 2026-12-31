@@ -18,6 +18,8 @@
     itemMenu,
     listMembers,
     sharesWithMe,
+    provideUiTexts,
+    type UiTexts,
   } from "@stube/ui";
   import {
     changes,
@@ -32,7 +34,17 @@
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const uid = $props.id();
   const t = texts();
   type Schemas = components["schemas"];
@@ -1576,6 +1588,7 @@
         {ctx}
         object={idOf(sharing)}
         collection={{ name, ...t.share }}
+        {...t.shareAbout && { description: t.shareAbout }}
         count={async () => {
           const { data } = await client.GET("/api/tasks/v1/lists", {
             signal: ctx.signal,
