@@ -19,12 +19,16 @@ mod people;
 #[path = "common/phone.rs"]
 mod phone;
 
-use household::{enable, enabled};
+use household::enable;
 use parity::{Fixture, Reply};
 use people::{Person, count, publish, reaches, set_role};
 use phone::Phone;
 use serde_json::{Value, json};
-use stube_sdk::AccountId;
+use std::sync::Arc;
+use stube_sdk::{
+    AccountId, BoxFuture, EgressError, HttpOutbound, OutboundRequest, OutboundResponse,
+    time::OffsetDateTime,
+};
 use uuid::Uuid;
 
 const SUBSCRIPTIONS: &str = "SELECT count(*) FROM m_calendar.subscriptions";
@@ -33,6 +37,33 @@ const INVALID: &str = "urn:stube:problem:validation";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const FULL: &str = "urn:stube:problem:insufficient-storage";
+
+/// The real address rules, and a request that does not answer while a test runs. The
+/// group 4 tests expect a new subscription to wait until something answers it.
+struct WaitingOutbound(stube_egress::Egress);
+
+impl HttpOutbound for WaitingOutbound {
+    fn check(&self, url: &str) -> Result<(), EgressError> {
+        self.0.check(url)
+    }
+
+    fn send(&self, _: OutboundRequest) -> BoxFuture<'_, Result<OutboundResponse, EgressError>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+async fn enabled() -> Fixture {
+    let f = Fixture::with_modules_env_and_egress(
+        vec![Box::new(stube_calendar::Calendar::default())],
+        &[("STUBE_JOBS__SHUTDOWN_GRACE", "0s")],
+        Some(Arc::new(WaitingOutbound(
+            stube_egress::Egress::new(Vec::new()).unwrap(),
+        ))),
+    )
+    .await;
+    enable(&f, f.home).await;
+    f
+}
 
 /// A fixture with room for the many assistant calls that every write path needs.
 async fn enabled_for_writes() -> Fixture {
@@ -1024,11 +1055,11 @@ async fn expired_token(f: &Fixture, account: AccountId) -> String {
         .unwrap();
     let signing = keys::SigningKeys::new(
         f.db().clone(),
-        std::sync::Arc::new(stube_db::sealer::PgSealer::new(ring)),
-        std::sync::Arc::new(stube_identity::clock::SystemClock),
+        Arc::new(stube_db::sealer::PgSealer::new(ring)),
+        Arc::new(stube_identity::clock::SystemClock),
     );
     let key = signing.active(keys::KeyAlg::EdDSA).await.unwrap();
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let now = OffsetDateTime::now_utc().unix_timestamp();
     let claims = json!({
         "iss": format!("http://{}", f.addr), "sub": account.to_string(),
         "aud": format!("http://{}/api", f.addr), "exp": now - 60, "iat": now - 700,
@@ -2044,3 +2075,5 @@ async fn only_the_owner_learns_the_server() {
     assert!(!tool.text.contains("files.example.net"));
     f.stop().await;
 }
+
+// ---------------------------------------------------------------------------
