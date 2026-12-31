@@ -48,7 +48,7 @@ Implemented covers only the operation listed. Planned work is tracked in [issue 
 | CardDAV (RFC 6352) | Address books with vCard 3.0 | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/contacts.rs) |
 | iCalendar (RFC 5545) | Import events from ICS files | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/calendar_import.rs) |
 | XMP | Photo metadata sidecars | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/photos_sidecar_writers.rs) |
-| CalDAV VTODO (RFC 5545) | Task lists | Planned | — |
+| CalDAV VTODO (RFC 5545) | Read, create and complete tasks in existing lists | Implemented | [Test](https://github.com/cedricziel/stube/blob/main/server/crates/stube/tests/task_phone.rs) |
 | iCalendar subscriptions | Refresh a remote ICS feed | Planned | — |
 | WebDAV Sync (RFC 6578) | Fetch only changed entries | Planned | — |
 | iTIP and iMIP (RFC 5546 and 6047) | Email invitations and replies | Planned | — |
