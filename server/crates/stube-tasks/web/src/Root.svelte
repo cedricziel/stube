@@ -1939,6 +1939,8 @@
     li > span > small {
       order: 2;
       flex-basis: 100%;
+      /* Up into the room that the buttons take below the title. */
+      margin-block: calc(-1 * var(--space-2)) 0;
     }
   }
 </style>
