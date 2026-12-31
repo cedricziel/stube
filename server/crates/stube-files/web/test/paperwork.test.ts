@@ -1,6 +1,6 @@
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { removePaperwork, savePaperwork } from "../src/paperwork.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, folderId, node, problem } from "./fixtures.ts";

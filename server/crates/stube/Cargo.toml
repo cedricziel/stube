@@ -51,6 +51,7 @@ stube-notify.workspace = true
 stube-music = { workspace = true, optional = true }
 stube-tables = { workspace = true, optional = true }
 stube-tasks = { workspace = true, optional = true }
+stube-workflows = { workspace = true, optional = true }
 stube-photos = { workspace = true, optional = true }
 stube-search.workspace = true
 stube-thumbnails.workspace = true
@@ -69,7 +70,7 @@ utoipa = { workspace = true, default-features = false, features = ["macros"] }
 uuid = { workspace = true, features = ["v7"] }
 
 [features]
-default = ["calendar", "contacts", "files", "music", "photos", "tables", "tasks"]
+default = ["calendar", "contacts", "files", "music", "photos", "tables", "tasks", "workflows"]
 # The Calendar module (household-calendar design).
 calendar = ["dep:stube-calendar"]
 # The Contacts module (shared-address-book design).
@@ -80,6 +81,7 @@ files = ["dep:stube-files"]
 music = ["dep:stube-music"]
 tables = ["dep:stube-tables"]
 tasks = ["dep:stube-tasks"]
+workflows = ["dep:stube-workflows"]
 # The Photos module (photos design D1).
 photos = ["dep:stube-photos"]
 

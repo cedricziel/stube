@@ -1,7 +1,7 @@
 import type { ApiAccess, Intent } from "@stube/sdk";
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { uploads } from "../src/upload.ts";
 import { axeViolations } from "./axe.ts";
 import {

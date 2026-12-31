@@ -4,7 +4,7 @@ use crate::{ADDED, Store, store::Hold};
 use axum::{Extension, Router, body::Body};
 use std::time::Duration;
 use stube_sdk::{
-    HouseholdTx,
+    HouseholdTx, RouteSpec,
     authz::{SubjectRef, TupleKey, TupleWrite},
     mcp::{ToolCallCtx, ToolReplay},
 };
@@ -98,24 +98,48 @@ async fn shares(
     tx
 }
 
-/// Saves a new task as an assistant or as a phone does, and gets this status.
-async fn save(ctx: &ModuleCtx, who: &Principal, list: Uuid, phone: bool) -> u16 {
-    if phone {
-        let mut router = Router::new();
-        for spec in crate::dav::routes() {
-            router = router.route(spec.path, spec.handler);
-        }
-        let request = http::Request::put(format!("/dav/tasks/{list}/new.ics"))
-            .header("content-type", "text/calendar")
-            .header("if-none-match", "*")
-            .body(Body::from(TODO))
-            .unwrap();
-        let router = router.layer(Extension(who.clone())).with_state(ctx.clone());
-        return router.oneshot(request).await.unwrap().status().as_u16();
-    }
+/// How a request comes in.
+#[derive(Debug, Clone, Copy)]
+enum Way {
+    Rest,
+    Assistant,
+    Phone,
+}
+
+const WAYS: [Way; 3] = [Way::Rest, Way::Assistant, Way::Phone];
+
+/// Saves a new task in this way, and gets this status.
+async fn save(ctx: &ModuleCtx, who: &Principal, list: Uuid, way: Way) -> u16 {
     let input = json!({"list_id": list, "label": "Rope"});
-    let answer = crate::api::call(ctx, &call(who), "add_item", input).await;
-    answer.map_or_else(|error| error.status().as_u16(), |_| 201)
+    let mut router = Router::new();
+    let request = match way {
+        Way::Assistant => {
+            let answer = crate::api::call(ctx, &call(who), "add_item", input).await;
+            return answer.map_or_else(|error| error.status().as_u16(), |_| 201);
+        }
+        Way::Rest => {
+            let offered = shopping_action::tasks_contributions();
+            let mut all = offered.get::<RouteSpec>().map(|(_, route)| route);
+            let add = all.find(|route| route.path == "/shopping" && route.method == "POST");
+            let add = add.unwrap();
+            router = router.route(add.path, add.handler.clone());
+            http::Request::post(add.path)
+                .header("content-type", "application/json")
+                .body(Body::from(input.to_string()))
+        }
+        Way::Phone => {
+            for spec in crate::dav::routes() {
+                router = router.route(spec.path, spec.handler);
+            }
+            http::Request::put(format!("/dav/tasks/{list}/new.ics"))
+                .header("content-type", "text/calendar")
+                .header("if-none-match", "*")
+                .body(Body::from(TODO))
+        }
+    };
+    let router = router.layer(Extension(who.clone())).with_state(ctx.clone());
+    let answer = router.oneshot(request.unwrap()).await.unwrap();
+    answer.status().as_u16()
 }
 
 async fn tasks(ctx: &ModuleCtx, home: &TxScope, list: Uuid) -> i64 {
@@ -131,7 +155,7 @@ async fn waiting_request_gets_the_access_of_now() {
     const GUEST: &str =
         "UPDATE core.memberships SET role='guest' WHERE household_id=$1 AND account_id=$2";
     for (change, status) in [("ended", 404), ("lowered", 403), (GUEST, 403), (LEAVE, 401)] {
-        for phone in [false, true] {
+        for way in WAYS {
             let (db, home, _) = fixture().await;
             let ctx = context(&db);
             let [anna, bert] = members(&db, &ctx, &home).await;
@@ -152,7 +176,7 @@ async fn waiting_request_gets_the_access_of_now() {
                 }
             };
             let (answer, ()) = in_time(Box::pin(async {
-                tokio::join!(save(&ctx, &bert, club, phone), async {
+                tokio::join!(save(&ctx, &bert, club, way), async {
                     waiting(&db, 1).await;
                     if let Some(sharing) = sharing {
                         sharing.commit().await.unwrap();
@@ -161,7 +185,7 @@ async fn waiting_request_gets_the_access_of_now() {
                 })
             }))
             .await;
-            assert_eq!(answer, status, "{change} phone:{phone}");
+            assert_eq!(answer, status, "{change} {way:?}");
             assert_eq!(tasks(&ctx, &home, club).await, 0);
         }
     }
@@ -204,8 +228,8 @@ async fn people_who_save_do_not_wait_for_each_other() {
     let [anna, bert] = members(&db, &ctx, &home).await;
     let lists = [club(&ctx, &anna).await, club(&ctx, &bert).await];
     let saving = Store::holding(&ctx, &anna, Hold::Together).await.unwrap();
-    for phone in [false, true] {
-        assert_eq!(in_time(save(&ctx, &bert, lists[1], phone)).await, 201);
+    for way in WAYS {
+        assert_eq!(in_time(save(&ctx, &bert, lists[1], way)).await, 201);
     }
     saving.into_transaction().commit().await.unwrap();
 }
@@ -235,5 +259,35 @@ async fn two_that_change_access_at_once_both_succeed() {
             deleted.unwrap();
         }
         lists = [done.0, done.1].map(|made| made.unwrap()["id"].clone());
+    }
+}
+
+/// Two people take over the same list at the same time. One of them gets it.
+#[tokio::test]
+async fn one_of_two_who_take_over_at_once_owns_the_list() {
+    let (db, home, _) = fixture().await;
+    let ctx = context(&db);
+    let [anna, _] = members(&db, &ctx, &home).await;
+    let [bert, carl] = members(&db, &ctx, &home).await;
+    let people = [call(&bert), call(&carl)];
+    for _ in 0..5 {
+        let club = club(&ctx, &anna).await;
+        let edits = [&bert, &carl].map(|who| share(club, "editor", who));
+        let owns = [share(club, "owner", &anna)];
+        let mut gone = shares(&ctx, &home, (&edits, &owns)).await;
+        let left = sqlx::query("UPDATE lists SET account_id=NULL WHERE id=$1").bind(club);
+        left.execute(gone.conn()).await.unwrap();
+        gone.commit().await.unwrap();
+        let take = |who| crate::api::call(&ctx, who, "take_over_list", json!({"id": club}));
+        let (one, other) = in_time(Box::pin(async {
+            tokio::join!(take(&people[0]), take(&people[1]))
+        }))
+        .await;
+        let mut answers = [one, other].map(|answer| match answer {
+            Ok(_) => 200,
+            Err(problem) => problem.status().as_u16(),
+        });
+        answers.sort_unstable();
+        assert_eq!(answers, [200, 409]);
     }
 }

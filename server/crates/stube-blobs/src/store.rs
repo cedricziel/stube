@@ -370,7 +370,7 @@ impl BlobStore {
                         record_hash(conn, commit).await?;
                         Ok(Decision::Publish)
                     }
-                    Err(e) => Err(BlobError::Backend(e.to_string())),
+                    Err(e) => Err(space::store_failed(&e)),
                 }
             }
             // For a `pending` row the time starts again, so that a leftover of an earlier
@@ -392,7 +392,7 @@ impl BlobStore {
             return Err(space::full());
         }
         let io = |e: std::io::Error| space::failed("staging file", &e);
-        let os = |e: object_store::Error| space::failed("blob store", &e);
+        let os = |e: object_store::Error| space::store_failed(&e);
         let mut file = tokio::fs::File::open(&staged.path).await.map_err(io)?;
         if staged.len <= SINGLE_PUT {
             let mut bytes = Vec::with_capacity(usize::try_from(staged.len).unwrap_or(0));

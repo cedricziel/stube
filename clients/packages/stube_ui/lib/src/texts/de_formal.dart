@@ -110,6 +110,10 @@ class FormalGermanTexts extends GermanTexts {
       title: 'Stube startet noch',
       detail: 'Versuchen Sie es in einer Minute noch einmal.',
     ),
+    'urn:stube:problem:blobs:storage-unavailable' => (
+      title: 'Der Speicher ist nicht verfügbar',
+      detail: 'Versuchen Sie es später noch einmal.',
+    ),
     'urn:stube:problem:internal' => (
       title: 'Auf dem Server ist etwas schiefgegangen',
       detail: 'Versuchen Sie es später noch einmal.',

@@ -166,7 +166,7 @@ export class Fake {
   private listed = (book: Shelf): Book => ({
     can_change: true,
     seen_by: book.kind === "shared" ? "household" : "you",
-    ...(book.kind === "added"
+    ...(book.kind === "added" && !book.can_take_over
       ? { owner: this.ctx.session.accountId ?? "" }
       : {}),
     ...book,
@@ -214,8 +214,8 @@ export class Fake {
     const answer = this.next.shift();
     if (answer) return answer();
     if (this.refuses) return problem(this.refuses);
-    const place = /\/books(?:\/([^/]+))?(\/restore)?$/.exec(url.pathname);
-    if (place) return this.changeBook(method, place[1], body);
+    const place = /\/books(?:\/([^/]+))?(\/restore|\/take-over)?$/.exec(url.pathname);
+    if (place) return this.changeBook(method, place[1], body, place[2]);
     const name = decodeURIComponent(
       url.pathname.replace(/^\/api\/contacts\/v1\/cards\/?/, ""),
     );
@@ -240,7 +240,7 @@ export class Fake {
     );
   };
 
-  private changeBook(method: string, id: string | undefined, body: unknown) {
+  private changeBook(method: string, id: string | undefined, body: unknown, step?: string) {
     const { name } = (body ?? {}) as { name: string };
     const at = (books: Shelf[]) =>
       books.findIndex((book) => book.id.endsWith(":" + String(id)));
@@ -249,6 +249,13 @@ export class Fake {
       if (!book) return problem(404);
       this.deleted.push({ ...book, restorable_until: "2027-01-28T10:00:00Z" });
       return new Response(null, { status: 204 });
+    }
+    if (step === "/take-over") {
+      const book = this.books[at(this.books)];
+      if (!book) return problem(404);
+      book.owner = this.ctx.session.accountId ?? "";
+      delete book.can_take_over;
+      return Response.json(this.listed(book));
     }
     if (method === "POST") {
       const [back] = id ? this.deleted.splice(at(this.deleted), 1) : [];

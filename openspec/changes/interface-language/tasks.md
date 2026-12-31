@@ -89,6 +89,11 @@ screen in German.
 
 ## 6. Files in German
 
+- [x] 6.1a "a note and its versions speak the language of their window", "a refused save is told in the language of the window": each window of Files and Notes hands its texts to what is inside it. The page of a note and its versions have German texts; no window uses them yet.
+- [x] 6.1b "the editor speaks the language of its window", "an upload fails in the language of the window that added it": writing in a note, the pictures on their way into it, uploads, and the dialogs for a name and for a folder have German texts.
+- [x] 6.1c "opens notes in german", "notes speak with sie", "files stays in english beside german notes": the window of Notes has German texts and speaks the language of the person. Files, the other window of the bundle, stays in English until its own texts are translated.
+- [x] 6.1d "lists files in german", "names the places in german", "says in german that nothing was found": the lists, the places, the search and the actions on a file have German texts.
+- [x] 6.1e "opens a folder of the files window in german", "says in german where items went": the toolbar, the menus, the dialogs and the messages of the window of Files have German texts.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German
@@ -103,7 +108,9 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1d3 Start with `names_the_grid_and_how_to_select`. The photos of an album: selecting, menus, removing and the cover. Adding to an album is 7.1d4.
 - [x] 7.1d4 Start with `names_the_dialog_for_adding_photos`. Adding to an album, who will see the photos, and the album an assistant suggests.
 - [ ] 7.1e The link window and Shared links.
-- [ ] 7.1f Adding photos, import and export, phone backups and mounted folders.
+- [x] 7.1f Start with `says_how_the_phones_are_and_what_each_one_reported`. Phone backups: the line and its list.
+- [ ] 7.1f2 Adding photos, import and export.
+- [ ] 7.1f3 Mounted folders.
 - [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
 - [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
 - [x] 7.2 Start with "plays an album in German". Translate Music.
@@ -124,6 +131,9 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.3a Keep every text of Tables in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.3, because a window never mixes two languages.
 - [x] 8.3 Start with "opens a table in German". Show Tables in German on the web.
 - [x] 8.3b Start with "shows numbers and dates the German way and keeps every digit". Tables in German shows and reads numbers with a decimal comma and shows dates as "02.11.2026". A number with a point for thousands is refused at the field. What is stored and exported stays the same.
+
+- [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
+- [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.
 
 ## 9. Guides in German
 

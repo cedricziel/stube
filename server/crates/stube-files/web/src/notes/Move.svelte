@@ -2,9 +2,10 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button, Dialog, Select } from "@stube/ui";
   import { onDestroy } from "svelte";
-  import { newKey, toProblem } from "../api.ts";
+  import { newKey } from "../api.ts";
+  import { notesTexts } from "../texts/notes.ts";
   import { type Entry, type Moved, type Notebook, moveNote } from "./api.ts";
-  import { type MovedNote, inNotes } from "./moved.ts";
+  import type { MovedNote } from "./moved.ts";
   import { type Tree, titleOf } from "./tree.ts";
 
   /** Puts a note into another folder of its notebook, and says before what that does to links. */
@@ -26,6 +27,7 @@
 
   /** As many names as a phone shows without scrolling far. */
   const NAMES = 8;
+  const t = notesTexts();
   let folder = $state<string>();
   let would = $state.raw<Moved>();
   let failure = $state<string>();
@@ -45,12 +47,11 @@
   const says = $derived.by(() => {
     if (!would) return undefined;
     if (alone)
-      return `${inNotes(would.not_changed)} would have to change, too many for one move. They may stop working.`;
+      return t.move.tooMany(would.not_changed);
     if (!would.links_checked)
-      return "Links will not change, because you cannot open the whole notebook.";
+      return t.move.unchecked;
     if (!would.changed) return undefined;
-    const others = book.shared ? ", also in those of other people" : "";
-    return `${inNotes(would.changed)} will change${others}, so that they still work.`;
+    return t.move.will(would.changed, book.shared);
   });
   onDestroy(() => {
     asked += 1;
@@ -100,7 +101,7 @@
       else tell();
     } catch (error) {
       if (ctx.signal.aborted) return;
-      const problem = toProblem(error);
+      const problem = t.problem(error);
       // A refusal is kept for its key, and would be given again.
       if (problem.status < 500) sent = { folder: "", alone: false, key: "" };
       // Sent before the count was there: the next press moves only the note.
@@ -112,31 +113,31 @@
   }
 </script>
 
-<Dialog bind:open title="Move note" description={titleOf(note.name)} onclose={tell}>
+<Dialog bind:open title={t.move.title} description={titleOf(note.name)} onclose={tell}>
   <div class="move">
     {#if options.length}
       <Select
-        label="Folder"
+        label={t.move.folder}
         {options}
-        placeholder="Choose a folder"
+        placeholder={t.move.choose}
         bind:value={folder}
         disabled={busy}
         onchange={(id: string) => void look(id)}
       />
     {:else}
-      <p>This notebook has no other folder. You can add one in Files.</p>
+      <p>{t.move.noFolder}</p>
     {/if}
     <div class="says" role="status">
       {#if says}<p>{says}</p>{/if}
       {#if kept.length}
-        <p>Links in these notes may stop working:</p>
+        <p>{t.move.broken}</p>
         <ul>
           {#each kept.slice(0, NAMES) as one (one.id)}
             <li>{titleOf(one.name)}</li>
           {/each}
         </ul>
         {#if (would?.not_changed ?? 0) > NAMES}
-          <p>and {(would?.not_changed ?? 0) - NAMES} more</p>
+          <p>{t.move.more((would?.not_changed ?? 0) - NAMES)}</p>
         {/if}
       {/if}
     </div>
@@ -149,7 +150,7 @@
         open = false;
       }}
     >
-      Cancel
+      {t.cancel}
     </Button>
     <Button
       variant="primary"
@@ -157,7 +158,7 @@
       loading={busy}
       onclick={() => void move()}
     >
-      {alone ? "Move only the note" : "Move"}
+      {alone ? t.move.only : t.move.move}
     </Button>
   {/snippet}
 </Dialog>

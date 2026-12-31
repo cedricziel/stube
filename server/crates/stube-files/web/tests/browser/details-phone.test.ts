@@ -4,7 +4,7 @@ import { page } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import { arrow, iPhone, touchScreen } from "../../../../../../web/packages/ui/test/iphone.ts";
 import { pathId } from "../../src/api.ts";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 import { HOME, SPACES, fileId, filesContext, folder, node } from "../../test/fixtures.ts";
 
 // Loaded before the tests: on a busy machine that takes most of the first one's time.

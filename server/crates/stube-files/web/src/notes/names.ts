@@ -71,7 +71,8 @@ export const dayOf = (now: Date): string =>
     String(now.getDate()).padStart(2, "0"),
   ].join("-");
 
-export function nameOf(text: string): string {
+/** `unnamed` is the name of a note that says nothing yet. */
+export function nameOf(text: string, unnamed = "Note"): string {
   for (const line of text.split(/\r?\n/)) {
     const name = short(
       plain(line).replace(FORBIDDEN, " ").replace(/\s+/g, " ").trim(),
@@ -80,5 +81,5 @@ export function nameOf(text: string): string {
       .replace(/^[.\s]+|[.\s]+$/g, "");
     if (/[\p{L}\p{N}\p{S}]/u.test(name)) return `${name}.md`;
   }
-  return "Note.md";
+  return `${unnamed}.md`;
 }

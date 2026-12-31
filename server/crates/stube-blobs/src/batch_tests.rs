@@ -193,7 +193,10 @@ async fn a_failed_write_claims_nothing_and_leaves_no_row_without_an_object() {
         first.send(false).unwrap();
     });
 
-    assert!(matches!(failed, Err(BlobError::Backend(_))), "{failed:?}");
+    assert!(
+        matches!(failed, Err(BlobError::Unavailable(_))),
+        "{failed:?}"
+    );
     let left = fx.holdings().await;
     // The two written ones are stored and unused: the collection finds them.
     assert_eq!(left.blobs, ["present"; 2]);
@@ -238,11 +241,15 @@ async fn a_batch_holds_no_transaction_and_no_lock_while_it_writes() {
     let (stored, ()) = tokio::join!(fx.batch(&["one", "two"]), async {
         let first = asked.recv().await.unwrap();
         let mut tx = fx.tx(fx.household).await;
+        // Only what the store's own role does: PostgreSQL cleans up new tables by itself, and
+        // its workers lock them.
         let held: (i64, i64) = sqlx::query_as(
-            "SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
-                AND pid <> pg_backend_pid() AND xact_start IS NOT NULL), \
-              (SELECT count(*) FROM pg_locks WHERE pid <> pg_backend_pid() \
-                AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
+            "WITH own AS (SELECT pid, xact_start FROM pg_stat_activity \
+                WHERE datname = current_database() AND usename = session_user \
+                  AND pid <> pg_backend_pid()) \
+             SELECT (SELECT count(*) FROM own WHERE xact_start IS NOT NULL), \
+               (SELECT count(*) FROM pg_locks JOIN own USING (pid) \
+                WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
         )
         .fetch_one(tx.conn())
         .await

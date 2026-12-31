@@ -1,6 +1,6 @@
 import { fireEvent, within, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import {
   HOME,

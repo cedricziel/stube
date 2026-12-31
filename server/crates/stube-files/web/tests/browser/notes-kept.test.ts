@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { forget, unsaved } from "@stube/kept";
+import { forget, placeOf, under, unsaved } from "@stube/kept";
 import { type Attempt, hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 
 const anna = { kind: "user", accountId: "anna", householdId: "home" } as const;
@@ -37,11 +37,12 @@ const here = async (who: Parameters<typeof unsaved>[0]): Promise<number> =>
 const texts = async (kept: Kept): Promise<string[]> =>
   (await kept.take()).map((one) => one.text.text).sort();
 
-/** Everything in the database, as it lies there. */
+/** Everything of Anna, as it lies there. Other test files leave keys in the same browser. */
 async function stored(): Promise<{
   keys: { id: string; key: CryptoKey }[];
   rows: Record<string, unknown>[];
 }> {
+  const mine = under((await placeOf(anna))?.owner ?? "");
   const db = await new Promise<IDBDatabase>((done, failed) => {
     const request = indexedDB.open("stube-notes");
     request.onsuccess = () => {
@@ -53,7 +54,7 @@ async function stored(): Promise<{
   });
   const read = (store: string): Promise<never[]> =>
     new Promise((done) => {
-      const request = db.transaction(store).objectStore(store).getAll();
+      const request = db.transaction(store).objectStore(store).getAll(mine);
       request.onsuccess = () => {
         done(request.result as never[]);
       };
@@ -151,43 +152,11 @@ it("a_guest_of_a_link_keeps_nothing", async () => {
   expect(await Kept.open(guest, new AbortController().signal)).toBeUndefined();
 });
 
-it("a_confirmed_text_is_deleted", async () => {
+it("a_text_that_is_not_needed_is_deleted", async () => {
   const kept = await window();
   await kept.put("one", text("Milk"));
-  await kept.confirm("one", "Milk");
+  await kept.drop("one");
   expect((await stored()).rows).toEqual([]);
-});
-
-it("newer_text_outlives_an_older_answer", async () => {
-  const kept = await window();
-  await kept.put("one", text("Milk", { attempt: attempt("Milk") }));
-  await kept.put("one", text("Milk and eggs", { attempt: attempt("Milk") }));
-  const base = { file: "f", etag: '"2"', hash: await hashOf("Milk") };
-  await kept.confirm("one", "Milk", { base, parent: "p", name: "List.md" });
-  // An answer to a text of before changes nothing.
-  await kept.confirm("one", "Mil");
-  await kept.close();
-  const [left] = await (await window()).take();
-  expect(left?.text).toMatchObject({
-    text: "Milk and eggs",
-    base,
-    parent: "p",
-    name: "List.md",
-  });
-  expect(left?.text.attempt).toBeUndefined();
-});
-
-it.each([
-  ["nothing was typed after it", "Milk"],
-  ["more was typed after it", "Milk and eggs"],
-])("a_refused_save_keeps_the_newest_text: %s", async (_, newest) => {
-  const kept = await window();
-  await kept.put("one", text(newest, { attempt: attempt("Milk") }));
-  await kept.refuse("one", "Milk");
-  await kept.close();
-  const [left] = await (await window()).take();
-  expect(left?.text.text).toBe(newest);
-  expect(left?.text.attempt).toBeUndefined();
 });
 
 it("a_change_right_after_a_write_is_kept_too", async () => {
@@ -216,7 +185,7 @@ it("another_window_keeps_its_text", async () => {
   await second.put("two", text("Eggs"));
   expect(await second.take()).toEqual([]);
   expect(await second.put("one", text("Bread"))).toBe(false);
-  await second.confirm("two", "Eggs");
+  await second.drop("two");
   await first.close();
   expect(await texts(second)).toEqual(["Milk"]);
 });

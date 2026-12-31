@@ -23,6 +23,8 @@ interface Span {
 export interface Page {
   /** The first line is the title of the page. */
   readonly titled: boolean;
+  /** What a link says that leads to no note. */
+  readonly missing: string;
   /** Whether a link leads to a note the reader may open. */
   known: (link: NoteLink) => boolean;
   /** The person ticked the box whose sign stands at `at`. */
@@ -178,10 +180,8 @@ const mark = {
   InlineCode: Decoration.mark({ class: "code" }),
 } as Record<string, Decoration>;
 const linked = Decoration.mark({ class: "link" });
-const missing = Decoration.mark({
-  class: "link missing",
-  attributes: { title: "No note with this name yet" },
-});
+const missing = (title: string): Decoration =>
+  Decoration.mark({ class: "link missing", attributes: { title } });
 const tagged = Decoration.mark({ class: "tag" });
 
 /** The page has its own title, so the note's first level is the second. */
@@ -496,7 +496,7 @@ function decorate(view: EditorView, page: Page): DecorationSet {
             const target = targetOf(state, ref);
             if (target?.is !== "note" || inLink(ref.node)) return;
             const { link } = target;
-            out.push((page.known(link) ? linked : missing).range(from, to));
+            out.push((page.known(link) ? linked : missing(page.missing)).range(from, to));
             const show = touched(from, to);
             const typed = doc.sliceString(from, to);
             const bar = link.text ? typed.indexOf("|") + 1 : 2;

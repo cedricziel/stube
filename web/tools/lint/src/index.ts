@@ -21,6 +21,7 @@ const TRANSLATED = [
   "server/crates/stube-contacts/web/src",
   "server/crates/stube-music/web/src",
   "server/crates/stube-tables/web/src",
+  "server/crates/stube-tasks/web/src",
 ].flatMap((dir) => [`${dir}/*.svelte`, `${dir}/*.ts`]);
 /** The files of a module UI that is being translated; it moves to the list above once all are. */
 const TRANSLATED_FILES = [
@@ -42,6 +43,7 @@ const TRANSLATED_FILES = [
   "leave.ts",
   "album-page-text.ts",
   "AlbumPhotos.svelte",
+  "PhoneBackups.svelte",
   "AddToAlbum.svelte",
   "AlbumPicker.svelte",
   "AddPhotos.svelte",
@@ -68,6 +70,37 @@ const TRANSLATED_FILES = [
   "PhotosSidebar.svelte",
   "empty-state.ts",
 ].map((file) => `server/crates/stube-photos/web/src/${file}`);
+/** The same for Files and Notes, whose windows are translated one after the other. */
+const TRANSLATED_IN_FILES = [
+  "ActionSheet.svelte",
+  "App.svelte",
+  "asking.svelte.ts",
+  "file-actions.ts",
+  "file-at.ts",
+  "FolderPicker.svelte",
+  "format.ts",
+  "Items.svelte",
+  "LeaveQuestion.svelte",
+  "NameDialog.svelte",
+  "note-follow.ts",
+  "note-save.ts",
+  "note-tick.ts",
+  "notes/**",
+  "NoteView.svelte",
+  "places.ts",
+  "SavedText.svelte",
+  "SaveHistory.svelte",
+  "search.ts",
+  "SearchHeader.svelte",
+  "SearchPane.svelte",
+  "Sidebar.svelte",
+  "upload.ts",
+  "write/coming.ts",
+  "write/ComingLine.svelte",
+  "write/live.ts",
+  "write/menu.ts",
+  "write/Writer.svelte",
+].map((file) => `server/crates/stube-files/web/src/${file}`);
 /**
  * The catalogues, the pages that open before the desktop or without an account, and what only
  * apps use, which is translated with the first of them.
@@ -115,7 +148,7 @@ const styles: Linter.Config[] = [
     rules: { "stube/no-literal-colour": "error" },
   },
   {
-    files: [...TRANSLATED, ...TRANSLATED_FILES],
+    files: [...TRANSLATED, ...TRANSLATED_FILES, ...TRANSLATED_IN_FILES],
     ignores: UNTRANSLATED,
     plugins: { stube: plugin },
     rules: { "stube/no-literal-text": "error" },

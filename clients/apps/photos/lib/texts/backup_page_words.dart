@@ -55,17 +55,11 @@ abstract class BackupPageWords {
   /// A run stopped with an error.
   String get stoppedByError;
 
-  /// Where a run goes to.
-  String to(String server);
-
   /// The network is Wi-Fi.
   String get onWifi;
 
   /// The network is mobile data.
   String get onMobileData;
-
-  /// The device is on the charger.
-  String get charging;
 
   /// The system settings did not open.
   String get settingsNotOpened;
@@ -155,18 +149,12 @@ class EnglishBackupPageWords extends BackupPageWords {
   String get stoppedByError =>
       'Backup stopped because of an error. Press “Back up now” to try again.';
 
-  @override
-  String to(String server) => 'to $server';
-
   // The joiner keeps "Wi-Fi" on one line.
   @override
-  String get onWifi => 'on Wi-\u2060Fi';
+  String get onWifi => 'On Wi-\u2060Fi';
 
   @override
-  String get onMobileData => 'on mobile data';
-
-  @override
-  String get charging => 'charging';
+  String get onMobileData => 'On mobile data';
 
   @override
   String get settingsNotOpened =>

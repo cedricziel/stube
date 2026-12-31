@@ -30,6 +30,7 @@ const PRESENTATIONS: Readonly<Record<string, Presentation>> = {
   "precondition-failed": { icon: "warning", offers: "reload" },
   "rate-limited": { icon: "warning", offers: "retry" },
   "not-ready": { icon: "info", offers: "retry" },
+  "blobs:storage-unavailable": { icon: "warning", offers: "retry" },
   internal: { icon: "error", offers: "retry" },
 };
 

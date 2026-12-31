@@ -213,7 +213,7 @@ impl BlobStore {
         match self.backend().store().head(&key).await {
             Ok(object) => Ok(object.size == item.bytes.len() as u64),
             Err(object_store::Error::NotFound { .. }) => Ok(false),
-            Err(e) => Err(BlobError::Backend(e.to_string())),
+            Err(e) => Err(crate::space::store_failed(&e)),
         }
     }
 
@@ -223,7 +223,7 @@ impl BlobStore {
             .store()
             .put(&key, PutPayload::from(item.bytes.clone()))
             .await
-            .map_err(|e| crate::space::failed("blob store", &e))?;
+            .map_err(|e| crate::space::store_failed(&e))?;
         // Looked for after the marker, as for one content.
         self.check_storage().await?;
         if self.has(household, item).await? {

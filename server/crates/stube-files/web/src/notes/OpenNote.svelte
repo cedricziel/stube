@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
+  import { notesTexts } from "../texts/notes.ts";
   import { Button, Dialog } from "@stube/ui";
   import { type InText, searchText } from "./in-text.ts";
   import { type Tree, titleOf } from "./tree.ts";
@@ -18,6 +19,8 @@
     tree: Tree;
     onopen: (id: string) => void;
   } = $props();
+
+  const t = notesTexts();
 
   /** How long the typing rests before the text is searched. */
   const REST_MS = 250;
@@ -50,17 +53,17 @@
   ]);
 
   const said = $derived.by(() => {
-    if (!sought) return named.length ? "" : "No notes yet.";
+    if (!sought) return named.length ? "" : t.find.noNotes;
     if (inText === "failed")
-      return "The text of the notes could not be searched.";
+      return t.find.failed;
     if (answer?.truncated)
       return texts.length
-        ? "Only the best matches are shown. Add a word to find others."
-        : "There may be more notes with these words. Add a word to find them.";
+        ? t.find.best
+        : t.find.maybe;
     if (ids.length) return "";
     return answer
-      ? `No note with “${sought}” in its name or text.`
-      : "Searching the text…";
+      ? t.find.nothing(sought)
+      : t.find.searching;
   });
 
   /** New with each change of the words and each new try. */
@@ -139,13 +142,13 @@
   </div>
 {/snippet}
 
-<Dialog bind:open title="Open a note" variant="panel">
+<Dialog bind:open title={t.bar.open} variant="panel">
   <div class="find">
     <input
       type="text"
       role="combobox"
-      placeholder="Name or words in the text"
-      aria-label="Name of the note or words in its text"
+      placeholder={t.find.placeholder}
+      aria-label={t.find.label}
       aria-controls="{id}-list"
       aria-expanded={ids.length > 0}
       aria-autocomplete="list"
@@ -164,14 +167,14 @@
       class="list"
       class:empty={!ids.length}
       role="listbox"
-      aria-label="Notes"
+      aria-label={t.title}
     >
       {#each named as { entry, title, where }, index (entry.id)}
         {@render option(index, entry.id, title, where)}
       {/each}
       {#if texts.length}
         <div role="group" aria-labelledby="{id}-text">
-          <p id="{id}-text" role="presentation">In the text</p>
+          <p id="{id}-text" role="presentation">{t.find.inText}</p>
           {#each texts as note, index (note.id)}
             {@render option(
               named.length + index,
@@ -193,7 +196,7 @@
             tries += 1;
           }}
         >
-          Try again
+          {t.tryAgain}
         </Button>
       {/if}
     </div>

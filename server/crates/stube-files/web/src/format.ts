@@ -1,6 +1,7 @@
 /** How the Files window shows sizes, dates and kinds. */
 import type { IconName, MenuItem } from "@stube/ui";
 import type { FileNode } from "./api.ts";
+import type { FilesTexts } from "./texts/files.ts";
 
 const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
 
@@ -63,12 +64,12 @@ export class Formats {
     return this.#date.format(new Date(iso));
   }
 
-  /** From one time to another, with the day once when it is the same: "Today, 10:40 – 11:05". */
-  span(from: string, to: string, now = new Date()): string {
+  /** From one time to another, with the day once when it is the same: "Today, 10:40 – 11:05". `today` is the word for it. */
+  span(from: string, to: string, today: string, now = new Date()): string {
     const [start, end] = [new Date(from), new Date(to)];
-    const today = this.#anyYear.format(now);
-    return this.#anyYear.format(start) === today && this.#anyYear.format(end) === today
-      ? `Today, ${this.#time.formatRange(start, end)}`
+    const day = this.#anyYear.format(now);
+    return this.#anyYear.format(start) === day && this.#anyYear.format(end) === day
+      ? `${today}, ${this.#time.formatRange(start, end)}`
       : this.#date.formatRange(start, end);
   }
 
@@ -81,15 +82,15 @@ export class Formats {
 }
 
 /** A short kind, as Details and a screen reader say it. */
-export function kindOf(node: FileNode): string {
-  if (node.kind === "folder") return "Folder";
+export function kindOf(node: FileNode, kinds: FilesTexts["kinds"]): string {
+  if (node.kind === "folder") return kinds.folder;
   const type = node.media_type ?? "";
-  if (type.startsWith("image/")) return "Image";
-  if (type.startsWith("audio/")) return "Audio";
-  if (type.startsWith("video/")) return "Video";
-  if (type === "application/pdf") return "PDF";
-  if (type.startsWith("text/")) return "Text";
-  return "File";
+  if (type.startsWith("image/")) return kinds.image;
+  if (type.startsWith("audio/")) return kinds.audio;
+  if (type.startsWith("video/")) return kinds.video;
+  if (type === "application/pdf") return kinds.pdf;
+  if (type.startsWith("text/")) return kinds.text;
+  return kinds.file;
 }
 
 const ARCHIVES = new Set([
@@ -157,22 +158,22 @@ export const nextSort = (
     ? { sort: key, descending: !current.descending }
     : { sort: key, descending: false };
 
-/** Each sort, and what the active one says of its direction: ascending, then descending. */
-const SORTS: readonly [SortKey, string, string, string][] = [
-  ["name", "Sort by name", "A to Z", "Z to A"],
-  ["modified", "Sort by date modified", "oldest first", "newest first"],
-  ["size", "Sort by size", "smallest first", "largest first"],
-];
+/** The sorts, in the order of the columns. */
+export const SORTS: readonly SortKey[] = ["name", "modified", "size"];
 
 /** The sorts in a menu, for a list too narrow for the heading of each column. */
 export const sortItems = (
   sort: SortKey,
   descending: boolean,
   onsort: (key: SortKey) => void,
+  sorts: FilesTexts["sorts"],
 ): MenuItem[] =>
-  SORTS.map(([key, label, up, down]) => ({
+  SORTS.map((key) => ({
     id: `sort-${key}`,
-    label: key === sort ? `${label} (${descending ? down : up})` : label,
+    label:
+      key === sort
+        ? `${sorts[key].label} (${sorts[key][descending ? "down" : "up"]})`
+        : sorts[key].label,
     ...(key === sort ? { icon: "check" as const } : {}),
     onselect: () => {
       onsort(key);
@@ -191,25 +192,22 @@ export const crumbsOf = (
       : { label: label(node), href: href(node) },
   );
 
-const SCAN_STATUS: Readonly<Partial<Record<string, string>>> = {
-  waiting: "Waiting to be read",
-  read: "Read. Search finds its words",
-  partial: "Partly read. Search finds the words of some pages",
-  "no-words": "No words found",
-  failed: "Could not be read. Search finds it by name",
-  off: "Not read. Reading scans is off",
-};
-
 /** Whether the words on a scan were read; undefined for other files and an unknown status. */
-export const scanStatus = (node: FileNode): string | undefined =>
-  node.scan_text && SCAN_STATUS[node.scan_text];
+export const scanStatus = (
+  node: FileNode,
+  scan: Readonly<Partial<Record<string, string>>>,
+): string | undefined => node.scan_text && scan[node.scan_text];
 
 /** What a folder holds, as a row says it; empty when the server gives no count. */
-export function holds(node: FileNode, showHidden: boolean): string {
+export function holds(
+  node: FileNode,
+  showHidden: boolean,
+  t: FilesTexts["folder"],
+): string {
   if (!node.child_count) return "";
   const { shown, hidden } = node.child_count;
   const count = shown + (showHidden ? (hidden ?? 0) : 0);
-  if (count >= 1000) return "999+ items";
-  if (count === 0) return "Empty";
-  return count === 1 ? "1 item" : `${String(count)} items`;
+  if (count >= 1000) return t.holds("999+", false);
+  if (count === 0) return t.holdsNothing;
+  return t.holds(String(count), count === 1);
 }

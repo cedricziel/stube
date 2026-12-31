@@ -1,7 +1,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor as poll } from "@testing-library/dom";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { uploads } from "../src/upload.ts";
 import { axeViolations as violations } from "./axe.ts";
 import {

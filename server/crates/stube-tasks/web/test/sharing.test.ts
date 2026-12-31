@@ -84,6 +84,7 @@ function start(list: object, route = "/lists/" + HOUSE) {
       return items([
         { id: "boxes", label: "Boxes", checked: false, revision: 1, has_phone_notes: true },
         { id: "van", label: "Van", checked: true, revision: 1 },
+        { id: "keys", label: "Keys", checked: false, revision: 1, repeats_on_phone: true },
       ]);
     if (path.includes("/chores?"))
       return items([
@@ -173,6 +174,8 @@ test("opens without Save when I can only see it", async () => {
   await view.findByText(/Anna lets you only look at it/);
   view.getByText("Boxes");
   view.getByText(/Weekly · Bert/);
+  view.getByText("Keys");
+  expect(view.queryByText(/on your phone\.$/)).toBeNull();
   for (const name of [/^Complete/, /^Edit/, /^Undo/, "Add", "Share", "Clear completed", "Recently deleted"])
     expect(view.queryByRole("button", { name })).toBeNull();
   expect(view.queryByLabelText("Task")).toBeNull();
@@ -184,6 +187,9 @@ test("changes tasks of others, and does not rename their list", async () => {
   const { view, press, dialog } = start({ ...others, people: [ANNA] });
   await view.findByText(/You and Anna can see the tasks.*Anna can share it with more people/s);
   view.getByRole("button", { name: "Complete Boxes" });
+  view.getByText("Tick it off on your phone.");
+  const icon = view.getByRole("button", { name: "Undo Van" }).querySelector("use");
+  expect(icon?.getAttribute("href")).toMatch(/#icon-undo$/);
   expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
   await press("Recently deleted");
   (await dialog()).getByText(/what was deleted since the list was shared with you/);
@@ -232,6 +238,36 @@ test("leaves a list of somebody else", async () => {
   await view.findByText("Left the list “Move house”.");
   expect(state.sent).toEqual([["DELETE", "/api/v1/shares/" + SHARE, undefined]]);
   expect(ctx.route.path).toBe("/shopping");
+});
+
+const { owner: _, ...left } = { ...others, can_change: false, can_take_over: true };
+
+test("takes over a list whose owner has left", async () => {
+  const { view, state, press, dialog, ctx } = start(left);
+  await view.findByText(/You can only look at it\. Its owner has left\. You can take it over\./);
+  expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
+  await press("Take over list");
+  const asked = await dialog();
+  asked.getByText(
+    "Its owner has left. You become its owner, so you can change its tasks, and share, rename and delete it. Nobody else gets or loses access.",
+  );
+  state.lists[2] = { ...own, seen_by: "people", people: [ANNA] };
+  await fireEvent.click(asked.getByRole("button", { name: "Take over list" }));
+  await view.findByText("The list “Move house” is yours now.");
+  expect(state.sent).toEqual([["POST", `/api/tasks/v1/lists/${HOUSE}/take-over`, undefined]]);
+  await view.findByRole("button", { name: "Share" });
+  expect(view.queryByRole("button", { name: "Take over list" })).toBeNull();
+  expect(ctx.route.path).toBe("/lists/" + HOUSE);
+});
+
+test("says that somebody else was faster to take over a list", async () => {
+  const { view, state, press, dialog } = start(left);
+  await press("Take over list");
+  state.refuse = 409;
+  state.lists[2] = others;
+  await fireEvent.click((await dialog()).getByRole("button", { name: "Take over list" }));
+  await view.findByText("This list has an owner now.");
+  expect(view.queryByRole("button", { name: "Take over list" })).toBeNull();
 });
 
 test("says who sees a task after a move, and offers only lists to change", async () => {

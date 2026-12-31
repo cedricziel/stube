@@ -43,6 +43,7 @@ class Line extends WidgetType {
         target: el,
         props: {
           coming,
+          texts: adding.texts.write.coming,
           onretry: () => {
             adding.retry(coming);
             view.focus();

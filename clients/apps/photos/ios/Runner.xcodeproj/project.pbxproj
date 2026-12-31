@@ -13,6 +13,7 @@
 		27A100032F00000100000001 /* PhotoLibrarySaver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100042F00000100000001 /* PhotoLibrarySaver.swift */; };
 		27A100052F00000100000001 /* DeviceConditions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100062F00000100000001 /* DeviceConditions.swift */; };
 		27A100092F00000100000001 /* StagingSpace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A1000A2F00000100000001 /* StagingSpace.swift */; };
+		27A1F0012F00000100000001 /* ThumbnailChannel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A1F0022F00000100000001 /* ThumbnailChannel.swift */; };
 		27A1000B2F00000100000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 27A1000C2F00000100000001 /* PrivacyInfo.xcprivacy */; };
 		27A100072F00000100000001 /* DeviceConditionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100082F00000100000001 /* DeviceConditionsTests.swift */; };
 		27A1000D2F00000100000001 /* BackgroundUploader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A1000E2F00000100000001 /* BackgroundUploader.swift */; };
@@ -92,6 +93,7 @@
 		27A100042F00000100000001 /* PhotoLibrarySaver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotoLibrarySaver.swift; sourceTree = "<group>"; };
 		27A100062F00000100000001 /* DeviceConditions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceConditions.swift; sourceTree = "<group>"; };
 		27A1000A2F00000100000001 /* StagingSpace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StagingSpace.swift; sourceTree = "<group>"; };
+		27A1F0022F00000100000001 /* ThumbnailChannel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailChannel.swift; sourceTree = "<group>"; };
 		27A1000C2F00000100000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		27A100082F00000100000001 /* DeviceConditionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceConditionsTests.swift; sourceTree = "<group>"; };
 		27A1000E2F00000100000001 /* BackgroundUploader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundUploader.swift; sourceTree = "<group>"; };
@@ -236,6 +238,7 @@
 				27A100312F00000100000001 /* ContinuedRun.swift */,
 				27A100162F00000100000001 /* BackgroundUploadService.swift */,
 				27A1000A2F00000100000001 /* StagingSpace.swift */,
+				27A1F0022F00000100000001 /* ThumbnailChannel.swift */,
 				27A1000C2F00000100000001 /* PrivacyInfo.xcprivacy */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
@@ -535,6 +538,7 @@
 				27A100302F00000100000001 /* ContinuedRun.swift in Sources */,
 				27A100152F00000100000001 /* BackgroundUploadService.swift in Sources */,
 				27A100092F00000100000001 /* StagingSpace.swift in Sources */,
+				27A1F0012F00000100000001 /* ThumbnailChannel.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);

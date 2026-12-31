@@ -9,6 +9,7 @@
   } from "@stube/ui";
   import { type Formats, iconOf } from "./format.ts";
   import { MIN_CHARS, type Row, type SearchState } from "./search.ts";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     search,
@@ -34,13 +35,13 @@
     onretry: () => void;
   } = $props();
 
+  const { search: t } = filesTexts();
+
   /** A count for a screen reader, spoken when the results change. */
   const status = $derived.by(() => {
-    if (search.phase === "loading") return "Searching";
+    if (search.phase === "loading") return t.searching;
     if (search.phase !== "done") return "";
-    const n = search.rows.length;
-    const more = search.more ? " or more" : "";
-    return n === 0 ? "No results" : `${String(n)}${more} ${n === 1 ? "result" : "results"}`;
+    return t.count(search.rows.length, search.more);
   });
 
   let list: HTMLElement | undefined = $state();
@@ -80,38 +81,36 @@
   {#if search.phase === "idle"}
     <EmptyState
       icon="search"
-      title="Search your files"
-      description={scope === null
-        ? "Type part of a name, or words from inside a file."
-        : `Type part of a name, or words from inside a file, to search in ${scope}.`}
+      title={t.title}
+      description={t.about(scope)}
     />
   {:else if search.phase === "short"}
     <EmptyState
       icon="search"
-      title="Keep typing"
-      description={`Type at least ${String(MIN_CHARS)} characters.`}
+      title={t.short}
+      description={t.shortAbout(MIN_CHARS)}
     />
   {:else if search.phase === "failed" && search.problem}
     <ProblemView problem={search.problem} onretry={onretry} />
     {#if search.problem.type === "about:blank"}
-      <div class="center"><Button onclick={onretry}>Try again</Button></div>
+      <div class="center"><Button onclick={onretry}>{t.tryAgain}</Button></div>
     {/if}
   {:else if search.rows.length === 0}
     {#if search.phase === "loading"}
-      <div class="center"><Spinner label="Searching" /></div>
+      <div class="center"><Spinner label={t.searching} /></div>
     {:else}
       <EmptyState
         icon="search"
-        title={`No files match “${search.text}”`}
+        title={t.none(search.text)}
         description={search.tryWholeWord
-          ? "Try a whole word or at least three letters."
+          ? t.noneWord
           : scope !== null
-            ? `Only ${scope} was searched. Switch off the limit to search all files.`
-            : "Check the spelling, or try fewer words."}
+            ? t.noneIn(scope)
+            : t.noneAbout}
       />
     {/if}
   {:else}
-    <ul class="results" class:stale={search.phase === "loading"} bind:this={list} aria-label="Search results">
+    <ul class="results" class:stale={search.phase === "loading"} bind:this={list} aria-label={t.results}>
       {#each search.rows as row (row.id)}
         <li class="result">
           <button
@@ -138,7 +137,7 @@
             <span class="meta">{formats.date(row.modified_at)}</span>
           </button>
           <IconButton
-            label={`Show ${row.name} in its folder`}
+            label={t.showIn(row.name)}
             icon="folder"
             disabled={row.location === null}
             onclick={() => {
@@ -151,10 +150,10 @@
     {#if search.more}
       <div class="center more">
         {#if search.moreFailed}
-          <p class="detail">More results could not be loaded.</p>
+          <p class="detail">{t.moreUnread}</p>
         {/if}
         <Button variant="secondary" loading={search.loadingMore} onclick={onmore}>
-          {search.moreFailed ? "Try again" : "Show more"}
+          {search.moreFailed ? t.tryAgain : t.more}
         </Button>
       </div>
     {/if}

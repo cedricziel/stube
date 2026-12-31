@@ -200,6 +200,7 @@
 
 <style>
   .uploads {
+    container-type: inline-size;
     border-block-start: 1px solid var(--line);
     max-block-size: 12rem;
     overflow-y: auto;
@@ -283,6 +284,38 @@
   .percent {
     color: var(--ink-muted);
     font-variant-numeric: tabular-nums;
+  }
+
+  /* What does not fit beside the title goes to the next line, so nothing is painted over it. */
+  .collapsible header {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  /* On a narrow panel the counts stand under the title, and the bar on a line of its own. */
+  @container (max-width: 30rem) {
+    .collapsible header h2 {
+      flex: 1 1 auto;
+    }
+
+    .sending header h2 {
+      white-space: normal;
+    }
+
+    .toggle {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      row-gap: 0;
+    }
+
+    .toggle > :not(.chevron) {
+      grid-column: 2;
+    }
+
+    .overall,
+    .sending .overall {
+      flex: 1 1 60%;
+    }
   }
 
   .visually-hidden {

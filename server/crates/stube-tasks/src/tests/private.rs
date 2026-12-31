@@ -230,6 +230,40 @@ async fn exports_hold_added_lists_only_for_their_owner() {
     }
 }
 
+/// That each member has a share by name does not count: who joins later would not see the list.
+#[tokio::test]
+async fn household_export_holds_only_what_everyone_sees() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let anna = person(&db, &ctx, &a, "Present").await;
+    let bert = person(&db, &ctx, &a, "Practice").await;
+    let before = exported(&ctx, &a, ExportTarget::Household).await;
+    let garden = added(&ctx, &anna, "Garden").await;
+    let club = added(&ctx, &anna, "Club").await;
+    let share = async |list: Uuid, subject: SubjectRef| {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let key = TupleKey::new(ADDED.object(list), "viewer", subject);
+        let authz = ctx.authz().unwrap();
+        let writes = [TupleWrite::permanent(key)];
+        authz.write_scoped(&mut tx, &a, &writes, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let ben = bert.account_id().unwrap().uuid();
+    share(club, SubjectRef::new("core/account", ben)).await;
+    assert_eq!(exported(&ctx, &a, ExportTarget::Household).await, before);
+    let everyone = SubjectRef::new("core/household", a.household().uuid());
+    share(garden, everyone.with_relation("edit")).await;
+    let files = exported(&ctx, &a, ExportTarget::Household).await;
+    let holds: Vec<_> = files
+        .iter()
+        .map(|(_, text)| text.contains("Garden"))
+        .collect();
+    // The weekly task, the list and the item, and the note as before.
+    assert_eq!(holds, [true, true, false, true]);
+    assert_eq!(files[2], before[2]);
+    assert!(files.iter().all(|(_, text)| !text.contains("Club")));
+}
+
 #[tokio::test]
 async fn deleted_added_list_is_gone_after_30_days() {
     let (db, a, _) = fixture().await;

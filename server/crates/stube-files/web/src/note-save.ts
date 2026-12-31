@@ -7,6 +7,7 @@ import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { appendUpload, createUpload, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
 import { createFile, ensureFolder, fileContent, listSpaces, newKey, pathId, type FileNode } from "./api.ts";
 import { clientOf } from "./client.ts";
+import type { NoteTexts } from "./texts/note.ts";
 
 export const NOTE_LIMIT = 1024 * 1024;
 
@@ -105,10 +106,31 @@ export interface Report {
   readonly later?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
+  /** The person may not change the note any more, or it is gone. */
+  readonly denied?: true;
+}
+
+export interface Keys {
+  readonly key: string;
+  readonly copyKey: string;
 }
 
 /** The keys of saves the server has not answered definitively, by base version and text. */
-const unanswered = new Map<string, { readonly key: string; readonly copyKey: string }>();
+const unanswered = new Map<string, Keys>();
+
+const attemptOf = ({ base, text, reconcile }: Pick<Request, "base" | "text"> & { reconcile?: true | undefined }) =>
+  `${base.file} ${base.etag} ${text}${reconcile ? " reconcile" : ""}`;
+
+/** The keys {@link save} sends `request` with: those of its last try, or `known` from before a reload. */
+export function keysOf(
+  request: Pick<Request, "base" | "text"> & { readonly reconcile?: true | undefined },
+  known?: Keys,
+): Keys {
+  const attempt = attemptOf(request);
+  const keys = unanswered.get(attempt) ?? known ?? { key: newKey(), copyKey: newKey() };
+  unanswered.set(attempt, keys);
+  return keys;
+}
 
 /** How often a text is joined again because the note moved on meanwhile. */
 const JOINS = 3;
@@ -147,21 +169,19 @@ function watched(api: ApiAccess): { api: ApiAccess; sent: () => boolean } {
   };
 }
 
-export async function save(api: ApiAccess, request: Request): Promise<Report> {
-  const { base, text } = request;
-  const attempt = `${base.file} ${base.etag} ${text}${request.reconcile ? " reconcile" : ""}`;
-  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
-  unanswered.set(attempt, keys);
+export async function save(api: ApiAccess, request: Request, texts: NoteTexts): Promise<Report> {
+  const attempt = attemptOf(request);
+  const keys = keysOf(request);
   // No window's signal: closing one must not stop a save the person asked for.
   const signal = new AbortController().signal;
   const link = watched(api);
   try {
-    const report = await write(link.api, request, keys, signal);
+    const report = await write(link.api, request, keys, texts.save, signal);
     unanswered.delete(attempt);
     return report;
   } catch (error) {
     if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
-    return refusal(error, link.sent());
+    return refusal(error, link.sent(), texts.save);
   }
 }
 
@@ -172,6 +192,7 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
 export async function saveCopy(
   api: ApiAccess,
   { parent, name, text, within }: Omit<Request, "base" | "reconcile"> & { readonly within?: string | undefined },
+  texts: NoteTexts,
 ): Promise<Report> {
   const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
   const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
@@ -187,16 +208,14 @@ export async function saveCopy(
     const written = await beside(link.api, { parent: folder, name, text }, blob, keys.copyKey, signal);
     unanswered.delete(attempt);
     return {
-      message:
-        `Your text is saved as ${written.name}${parent ? "" : " in Notes in your Home"}.` +
-        (written.base ? " Save note now updates it." : ""),
+      message: texts.save.copied(written.name, !parent, written.base !== undefined),
       written,
     };
   } catch (error) {
     if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
     return refused(error)
-      ? { message: "You can't add files to this folder. Your text is still here.", alone: true }
-      : refusal(error, link.sent());
+      ? { message: texts.save.noFolder, alone: true }
+      : refusal(error, link.sent(), texts.save);
   }
 }
 
@@ -257,11 +276,12 @@ async function write(
   api: ApiAccess,
   { base, parent, name, text, join, reconcile }: Request,
   keys: { readonly key: string; readonly copyKey: string },
+  t: NoteTexts["save"],
   signal: AbortSignal,
 ): Promise<Report> {
   const blob = await uploadText(api, text, signal);
   const saved = (next: Base | undefined, now: string, moved: boolean): Report => ({
-    message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
+    message: t.saved(now, moved),
     written: { base: next, name: now },
   });
   if (!reconcile && base.etag) {
@@ -284,18 +304,14 @@ async function write(
     if (next) return saved(next, name, false);
   }
   const alone: Report = {
-    message:
-      `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is still here.` +
-      " You can't add files to its folder, so save a copy in your own Notes folder.",
+    message: t.changedAlone(name),
     alone: true,
   };
   if (parent === null) return alone;
   try {
     const written = await beside(api, { parent, name, text }, blob, keys.copyKey, signal);
     return {
-      message:
-        `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is saved as ${written.name}.` +
-        (written.base ? ` Save note now updates ${written.name}.` : ""),
+      message: t.changedCopied(name, written.name, written.base !== undefined),
       written,
     };
   } catch (error) {
@@ -336,30 +352,31 @@ async function together(
   return undefined;
 }
 
-function refusal(error: unknown, keyed: boolean): Report {
+function refusal(error: unknown, keyed: boolean, t: NoteTexts["save"]): Report {
   if (
     !(error instanceof ProblemError) ||
     transient(error) ||
     conflictInFlight(error)
   ) {
     return {
-      message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
-      why: "Stube didn't confirm it.",
+      message: t.unsure,
+      why: t.unsureWhy,
       unsure: true,
       ...(keyed && ambiguous(error) && { unanswered: true }),
     };
   }
   const why =
     error.status === 404
-      ? "You can no longer open this note."
+      ? t.gone
       : error.status === 403
-        ? "You can view this note but not change it."
+        ? t.viewOnly
         : error.type === INSUFFICIENT_STORAGE
-          ? "There isn't enough storage space."
-          : `${error.title}.`;
+          ? t.full
+          : t.other(error.title);
   return {
-    message: `${why} Nothing was saved. Your text is still here.`,
+    message: t.refused(why),
     why,
     ...(error.type === INSUFFICIENT_STORAGE && { later: true as const }),
+    ...(refused(error) && { denied: true as const }),
   };
 }

@@ -12,6 +12,7 @@ import 'package:photos/byte_size.dart';
 import 'package:photos/device_word.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
+import 'package:photos/texts/backup_headline_words_de.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 final _now = DateTime(2026, 4, 20, 14, 30);
@@ -45,6 +46,176 @@ void main() {
       ),
     );
   }
+
+  PhotosBackupStatus held({DateTime? since, int? saved = 412}) =>
+      PhotosBackupStatus(
+        phase: PhotosBackupPhase.waiting,
+        hold: PhotosBackupHold.waitingForWifi,
+        heldSince: since,
+        savedCount: saved,
+        waitingCount: 915,
+      );
+
+  testWidgets(
+    'a_paused_backup_says_since_when_and_what_is_only_on_this_phone',
+    (tester) async {
+      await show(tester, held(since: DateTime(2026, 4, 20, 17, 58)));
+
+      // "Wi-Fi" does not break at its hyphen at large text.
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
+      expect(find.text('Paused at 5:58 PM'), findsOneWidget);
+      expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
+      expect(
+        find.text(
+          '412 of 1327 items are saved on Stube. 915 are only on this phone '
+          'for now, so keep them until backup finishes.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('412 saved'), findsOneWidget);
+      expect(find.text('915 waiting'), findsOneWidget);
+      final mark = find.byWidgetPredicate(
+        (w) => w is StubeIcon && w.name == 'cloud-off',
+      );
+      expect(mark, findsOneWidget);
+      // The mark stands above the words, at their left edge.
+      final title = tester.getTopLeft(find.text('Waiting for Wi-\u2060Fi'));
+      expect(tester.getBottomLeft(mark).dy, lessThan(title.dy));
+    },
+  );
+
+  testWidgets('a_held_backup_calls_them_objekte_in_german', (tester) async {
+    status.value = held();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: StubeLanguageScope(
+          language: StubeLanguage.german,
+          child: PhotosBackupStatusScreen(
+            status: status,
+            onRetryFailed: () {},
+            notRecorded: 0,
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.textContaining('412 von 1327 Objekten sind bei Stube gesichert.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Element'), findsNothing);
+  });
+
+  testWidgets('a_pause_the_app_did_not_see_begin_names_no_time', (
+    tester,
+  ) async {
+    await show(tester, held());
+
+    expect(find.textContaining('Paused at'), findsNothing);
+  });
+
+  testWidgets('a_library_that_is_not_counted_gets_no_library_numbers', (
+    tester,
+  ) async {
+    await show(tester, held(), notRecorded: null);
+
+    expect(find.textContaining('saved on Stube'), findsNothing);
+    expect(find.textContaining('915 items aren’t'), findsOneWidget);
+  });
+
+  testWidgets('mobile_data_is_offered_with_photos_counted_only_when_known', (
+    tester,
+  ) async {
+    final asked = <(int, int?)>[];
+    Future<void> offer(
+      PhotosBackupStatus shown, {
+      required int? notRecorded,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: PhotosBackupStatusScreen(
+            status: ValueNotifier(shown),
+            onRetryFailed: () {},
+            onUseMobileData: (items, photos) => asked.add((items, photos)),
+            notRecorded: notRecorded,
+          ),
+        ),
+      );
+    }
+
+    final use = find.byKey(const ValueKey('photos-backup-use-mobile-data'));
+    PhotosBackupStatus waitingFor(
+      PhotosBackupHold hold, {
+      bool ended = false,
+      int waiting = 915,
+      int photos = 900,
+    }) => PhotosBackupStatus(
+      phase: PhotosBackupPhase.waiting,
+      hold: hold,
+      holdEnded: ended,
+      waitingCount: waiting,
+      waitingPhotoCount: photos,
+    );
+
+    await offer(waitingFor(PhotosBackupHold.waitingForWifi), notRecorded: 0);
+    await tester.tap(use);
+    await offer(waitingFor(PhotosBackupHold.waitingForWifi), notRecorded: 5);
+    await tester.tap(use);
+    expect(asked, [(915, 900), (920, null)]);
+
+    // Also where nothing goes on by itself: a press on mobile data does not wait.
+    await offer(
+      waitingFor(PhotosBackupHold.waitingForWifi, ended: true),
+      notRecorded: 0,
+    );
+    expect(use, findsOneWidget);
+    await offer(waitingFor(PhotosBackupHold.offline), notRecorded: 0);
+    expect(use, findsNothing);
+  });
+
+  testWidgets('mobile_data_is_not_offered_when_only_videos_wait', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: PhotosBackupStatusScreen(
+          status: ValueNotifier(
+            PhotosBackupStatus(
+              phase: PhotosBackupPhase.waiting,
+              hold: PhotosBackupHold.waitingForWifi,
+              waitingCount: 3,
+              waitingPhotoCount: 0,
+            ),
+          ),
+          onRetryFailed: () {},
+          onUseMobileData: (_, _) {},
+          notRecorded: 0,
+        ),
+      ),
+    );
+
+    expect(
+      find.byKey(const ValueKey('photos-backup-use-mobile-data')),
+      findsNothing,
+    );
+  });
+
+  test('the_mobile_data_question_says_objekte_in_german', () {
+    for (final formal in [false, true]) {
+      final words = GermanBackupHeadlineWords(formal: formal);
+      expect(
+        words.mobileDataQuestion(items: 3, photos: null, setting: 'Netz'),
+        startsWith('3 Objekte warten.'),
+      );
+      expect(
+        words.mobileDataQuestion(items: 1, photos: null, setting: 'Netz'),
+        startsWith('1 Objekt wartet.'),
+      );
+    }
+  });
 
   testWidgets('an_item_without_its_edit_is_named_beside_backed_up', (
     tester,
@@ -221,7 +392,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('IMG_0412.MOV · 3,2 MB von 18,0 MB'), findsOneWidget);
+    expect(find.text('IMG_0412.MOV · 18,0 MB'), findsOneWidget);
+    expect(find.text('12 von 40 in dieser Sicherung'), findsOneWidget);
   });
 
   testWidgets('the_lists_and_the_large_view_speak_the_apps_language', (
@@ -410,8 +582,10 @@ void main() {
     expect(find.textContaining('press'), findsNothing);
   });
 
-  LinearProgressIndicator ring(WidgetTester tester) => tester
-      .widget<LinearProgressIndicator>(find.byType(LinearProgressIndicator));
+  CircularProgressIndicator ring(WidgetTester tester) =>
+      tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
 
   final retry = find.byKey(const ValueKey('photos-backup-retry-failed'));
 
@@ -773,8 +947,8 @@ void main() {
           ended: true,
         ),
       );
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
-      expect(find.text('Goes on by itself'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
+      expect(find.text('Goes on by itself on Wi-Fi'), findsOneWidget);
       expect(press, findsNothing);
     });
 
@@ -1139,9 +1313,19 @@ void main() {
         ),
       );
 
-      expect(find.text('Backing up 40 items'), findsOneWidget);
-      expect(find.text('28 left'), findsOneWidget);
-      expect(find.text('IMG_0412.MOV · 3.2 MB of 18.0 MB'), findsOneWidget);
+      expect(find.text('Backing up'), findsOneWidget);
+      expect(find.text('12 of 40 in this backup'), findsOneWidget);
+      expect(find.text('28 to go'), findsOneWidget);
+      expect(find.text('IMG_0412.MOV · 18.0 MB'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        closeTo(3.2 / 18, 0.001),
+        reason: 'the file has its own bar',
+      );
       expect(find.text('Last backup: yesterday at 12:30 PM'), findsOneWidget);
       expect(ring(tester).value, 0.3);
       expect(find.text('30%'), findsOneWidget);
@@ -1161,8 +1345,8 @@ void main() {
       status.value = at(13);
       await tester.pump();
 
-      expect(find.text('27 left'), findsOneWidget);
-      expect(find.text('28 left'), findsNothing);
+      expect(find.text('27 to go'), findsOneWidget);
+      expect(find.text('28 to go'), findsNothing);
       // No bytes known: no byte line, and the ring stays.
       expect(find.textContaining(' of 18'), findsNothing);
     });
@@ -1178,19 +1362,101 @@ void main() {
           home: PhotosBackupStatusScreen(
             status: status,
             onRetryFailed: () {},
-            destination: 'to Home · on Wi-Fi, charging',
+            destination: 'On Wi-Fi',
             now: () => _now,
           ),
         ),
       );
 
-      expect(find.text('Backing up 1 item'), findsOneWidget);
-      expect(find.text('to Home · on Wi-Fi, charging'), findsOneWidget);
+      expect(find.text('Backing up'), findsOneWidget);
+      expect(find.text('On Wi-Fi'), findsOneWidget);
 
       status.value = PhotosBackupStatus(phase: PhotosBackupPhase.idle);
       await tester.pump();
 
-      expect(find.textContaining('to Home'), findsNothing);
+      expect(find.textContaining('On Wi-Fi'), findsNothing);
+    });
+
+    testWidgets('the_running_card_says_since_when_and_puts_the_ring_on_top', (
+      tester,
+    ) async {
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: PhotosBackupProgress(
+            doneItems: 286,
+            totalItems: 1327,
+            startedAt: DateTime(2026, 12, 19, 17, 45),
+          ),
+        ),
+      );
+
+      final since = find.text('started 5:45 PM');
+      expect(since, findsOneWidget);
+      expect(
+        tester.getRect(find.byType(CircularProgressIndicator)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.text('Backing up')).top),
+      );
+      // Nothing is promised about when it ends.
+      expect(find.textContaining('remaining'), findsNothing);
+      // No bytes known: no bar for a file.
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+    });
+
+    testWidgets('up_next_and_just_saved_show_the_phones_pictures', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await show(
+        tester,
+        PhotosBackupStatus(
+          phase: PhotosBackupPhase.backingUp,
+          progress: const PhotosBackupProgress(
+            doneItems: 286,
+            totalItems: 1327,
+            currentId: 'now',
+            nextIds: ['b', 'c', 'd', 'e'],
+            savedIds: ['x', 'y'],
+          ),
+        ),
+      );
+
+      expect(find.text('Up next'), findsOneWidget);
+      expect(find.text('1041 to go'), findsOneWidget);
+      expect(find.text('Just saved'), findsOneWidget);
+      // The one being sent and three that wait; no pictures are given here, so plain tiles.
+      expect(find.bySemanticsLabel('Being backed up'), findsOneWidget);
+      expect(find.bySemanticsLabel('Waiting for backup'), findsNWidgets(3));
+      expect(find.bySemanticsLabel('Backed up'), findsNWidgets(2));
+      handle.dispose();
+    });
+
+    testWidgets('the_start_time_follows_the_phones_clock_setting', (
+      tester,
+    ) async {
+      status.value = PhotosBackupStatus(
+        phase: PhotosBackupPhase.backingUp,
+        progress: PhotosBackupProgress(
+          doneItems: 286,
+          totalItems: 1327,
+          startedAt: DateTime(2026, 12, 19, 17, 45),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+            child: child!,
+          ),
+          home: PhotosBackupStatusScreen(status: status, onRetryFailed: () {}),
+        ),
+      );
+
+      expect(find.text('started 17:45'), findsOneWidget);
     });
 
     testWidgets('while_the_library_is_read_nothing_is_counted', (tester) async {
@@ -1204,7 +1470,7 @@ void main() {
 
       expect(find.text('Looking through your photos'), findsOneWidget);
       expect(ring(tester).value, isNull);
-      expect(find.textContaining('left'), findsNothing);
+      expect(find.textContaining('to go'), findsNothing);
       expect(find.textContaining('%'), findsNothing);
     });
 
@@ -1223,7 +1489,7 @@ void main() {
 
       // Rounded down: never 100% while something is left.
       expect(find.text('92%'), findsOneWidget);
-      expect(find.text('1 left'), findsOneWidget);
+      expect(find.text('1 to go'), findsOneWidget);
     });
 
     group('the check mark is only for everything', () {
@@ -1423,7 +1689,7 @@ void main() {
       );
 
       expect(find.text('7 failed'), findsOneWidget);
-      expect(find.text('0 left'), findsNothing);
+      expect(find.text('0 to go'), findsNothing);
     });
 
     testWidgets('success is one quiet line', (tester) async {
@@ -2059,6 +2325,45 @@ void main() {
       expect(find.text('Next try: today at 2:50 PM'), findsOneWidget);
     });
 
+    testWidgets('the next try follows the phone 24-hour setting', (
+      tester,
+    ) async {
+      final retryAt = _now.add(const Duration(minutes: 20));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+            child: child!,
+          ),
+          home: PhotosBackupStatusScreen(
+            status: ValueNotifier(
+              PhotosBackupStatus(
+                phase: PhotosBackupPhase.waiting,
+                hold: PhotosBackupHold.serverBusy,
+                retryNotBefore: retryAt,
+                waitingCount: 1,
+                waiting: [
+                  PhotosBackupWaitingItem(
+                    id: 'a',
+                    name: 'Row name',
+                    hold: PhotosBackupHold.serverBusy,
+                    retryAt: retryAt,
+                  ),
+                ],
+              ),
+            ),
+            onRetryFailed: () {},
+            now: () => _now,
+          ),
+        ),
+      );
+
+      expect(find.text('Next try: today at 14:50'), findsOneWidget);
+      // The row says it too, after why it waits.
+      expect(find.textContaining('· Next try: today at 14:50'), findsOneWidget);
+    });
+
     testWidgets('a server wait with no known time shows no time', (
       tester,
     ) async {
@@ -2332,7 +2637,7 @@ void main() {
       tester,
     ) async {
       for (final (ended, next) in [
-        (false, 'Goes on by itself'),
+        (false, 'Goes on by itself on Wi-Fi'),
         (true, 'Press “Back up now” to carry on'),
       ]) {
         await show(
@@ -2346,7 +2651,7 @@ void main() {
           ),
         );
 
-        expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+        expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
         expect(find.text('Backup is waiting'), findsNothing);
         expect(find.text(next), findsOneWidget);
         expect(find.text('IMG_1000.HEIC'), findsOneWidget);
@@ -2364,7 +2669,7 @@ void main() {
         ),
       );
 
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
       expect(
         find.text(
           '5 items aren’t backed up yet, so keep them on this phone until '
@@ -2449,7 +2754,12 @@ void main() {
           reason: '$hold',
         );
         expect(
-          find.text(hold.reasonOn(defaultTargetPlatform)),
+          // The headline keeps "Wi-Fi" on one line.
+          find.text(
+            hold
+                .reasonOn(defaultTargetPlatform)
+                .replaceAll('Wi-Fi', 'Wi-\u2060Fi'),
+          ),
           findsOneWidget,
           reason: '$hold',
         );
@@ -2680,7 +2990,7 @@ void main() {
       );
 
       expect(
-        tester.getSemantics(find.byType(LinearProgressIndicator)),
+        tester.getSemantics(find.byType(CircularProgressIndicator)),
         isSemantics(label: 'Backup progress, 28 left', value: '30%'),
       );
       handle.dispose();
@@ -2730,6 +3040,9 @@ final _pixel = base64Decode(
 );
 
 final class _Pictures implements BackupItemPictures {
+  @override
+  Future<String?> name(String localId) async => null;
+
   _Pictures(this._large);
 
   final Future<Uint8List?> _large;

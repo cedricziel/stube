@@ -2,7 +2,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, within } from "@testing-library/dom";
 import { afterEach, beforeEach, expect, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import { parseNote } from "../src/note-tree.ts";
 import { HOME, SPACES, filesContext, folder, folderId, node, nodePath } from "./fixtures.ts";

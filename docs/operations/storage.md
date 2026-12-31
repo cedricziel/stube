@@ -9,7 +9,9 @@ Stube keeps the content of files and photos in one folder, or in one S3 bucket. 
 that folder is on its own disk and the disk is not mounted, the folder is still
 there, but empty. Stube notices this and does not store anything in it. Uploads
 wait until storage is back. Phones keep their files and try again by themselves.
-In the browser, a failed upload stays in the list with **Retry**.
+In the browser, a failed upload stays in the list with **Retry**. Whoever opens or
+sends a file meanwhile reads: **Storage is not available right now. Try again
+later.**
 
 The server log says at the start: **uploads wait until storage is back**.
 

@@ -3,6 +3,7 @@ import type { ApiAccess } from "@stube/sdk";
 import { type PathLink, lastOf } from "./address.ts";
 import { type FileNode, childrenNamed } from "./api.ts";
 import { titleOf } from "./notes/tree.ts";
+import type { NoteTexts } from "./texts/note-en.ts";
 
 /**
  * The file at `path` that the person may see. `above` are the folders of the note, the nearest
@@ -38,9 +39,9 @@ export async function fileAt(
 }
 
 /** What a link says that opens nothing. It never tells a hidden file from a missing one. */
-export function unopened({ path }: PathLink, found: "outside" | undefined, within: "notebook" | "folder"): string {
-  if (found) return `This link leads out of the ${within}, so it does not open.`;
+export function unopened({ path }: PathLink, found: "outside" | undefined, within: "notebook" | "folder", t: NoteTexts["links"]): string {
+  if (found) return within === "notebook" ? t.outsideBook : t.outsideFolder;
   const name = lastOf(path);
   const title = titleOf(name);
-  return `There is no ${title === name ? "file" : "note"} called ${title} here.`;
+  return title === name ? t.noFile(title) : t.noNote(title);
 }
