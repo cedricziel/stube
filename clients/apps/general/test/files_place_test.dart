@@ -25,6 +25,7 @@ class _Phone {
   Map<String, Object?>? place;
   final calls = <MethodCall>[];
   Completer<void>? holdTurnOn;
+  Completer<void>? holdState;
   bool refuses = false;
   bool ended = false;
 
@@ -40,6 +41,7 @@ class _Phone {
         place = null;
         ended = false;
       case 'state':
+        await holdState?.future;
         return {
           'status': ended ? 'ended' : (place == null ? 'off' : 'on'),
           'household': place?['household'],
@@ -215,6 +217,16 @@ void main() {
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNotNull,
     );
+  }, variant: _iphone);
+
+  testWidgets('a_reading_that_is_never_answered_ends_with_the_screen', (
+    tester,
+  ) async {
+    native.holdState = Completer();
+    await openSettings(tester);
+    expect(find.text('Files app'), findsNothing);
+    // The test framework refuses a timer that is still running after this.
+    await tester.pumpWidget(const SizedBox.shrink());
   }, variant: _iphone);
 
   testWidgets('an_ended_sign_in_can_be_renewed', (tester) async {
