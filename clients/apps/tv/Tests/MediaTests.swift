@@ -87,6 +87,16 @@ private let pages = [
     "thumb_v":"1","has_motion":false},{"id":"v","kind":"video","taken_local":"2026-12-24T17:00:00",
     "favourite":false,"archived":false,"thumb_v":"1","has_motion":false}]}
     """#,
+    "https://home.invalid/api/music/v1/tracks/stube:music:track:\(uuid)/lyrics": #"""
+    {"lang":"en","unsynced":"plain","synced":[{"start_ms":4000,"text":"Second"},{"start_ms":1500,"text":" First "},
+    {"start_ms":6000,"text":""}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks/stube:music:track:01903111-1111-7111-8111-111111111112/lyrics": #"""
+    {"unsynced":"One\r\ntwo\n\n\n three \n","synced":[]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks/stube:music:track:01903111-1111-7111-8111-111111111113/lyrics": #"""
+    {"unsynced":"  \n ","synced":[{"start_ms":0,"text":" "}]}
+    """#,
     "https://home.invalid/api/music/v1/artists": #"""
     {"items":[{"id":"stube:music:artist:\#(uuid)","name":" Ada ","album_count":2,"track_count":9},
     {"id":"guest","name":"Low Lanterns","album_count":0,"track_count":1}]}
@@ -467,6 +477,36 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     let month = try await api.page(.month("2026-12"))
     #expect(month.items.map(\.kind) == ["photo", "video"] && month.nextCursor == nil)
     await #expect(throws: MediaError.denied) { try await api.page(.month("2025-01")) }
+}
+
+private func lyrics(_ id: String) async throws -> Lyrics? {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    return try await api.lyrics(id)
+}
+
+@Test func timedLyricsFollowPlayback() async throws {
+    let timed = try #require(try await lyrics("stube:music:track:\(uuid)"))
+    #expect(timed.timed && timed.lines.map(\.text) == ["First", "Second", ""])
+    #expect(timed.current(at: 0) == nil)
+    #expect(timed.current(at: 1.5) == 0 && timed.current(at: 3.9) == 0)
+    #expect(timed.current(at: 4) == 1 && timed.current(at: 60) == 2)
+    await #expect(throws: MediaError.invalid) { try await lyrics("stube:music:album:\(uuid)") }
+    await #expect(throws: MediaError.denied) {
+        try await lyrics("stube:music:track:01903111-1111-7111-8111-111111111119")
+    }
+}
+
+@Test func plainLyricsSplitIntoVerses() async throws {
+    let plain = try #require(try await lyrics(albumTracks[1].id))
+    #expect(!plain.timed && plain.lines.map(\.text) == ["One\ntwo", "three"])
+    #expect(plain.current(at: 5) == nil)
+}
+
+@Test func trackWithoutLyricsHasNone() async throws {
+    #expect(try await lyrics(albumTracks[2].id) == nil)
 }
 
 @Test func artistListsAlbumsAndAppearances() async throws {

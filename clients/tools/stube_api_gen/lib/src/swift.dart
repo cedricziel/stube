@@ -11,6 +11,7 @@ const swiftOperations = {
   'getTimelineBucket',
   'listTracks',
   'streamTrack',
+  'getTrackLyrics',
   'getMusicArtwork',
   'listMusicAlbums',
   'getMusicAlbum',

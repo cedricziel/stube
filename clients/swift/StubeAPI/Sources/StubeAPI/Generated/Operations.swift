@@ -59,6 +59,17 @@ extension StubeClient {
         try await read(getTimelineBucketRequest(key: key, view: view, kind: kind))
     }
 
+    /// The request `getTrackLyrics` sends.
+    public func getTrackLyricsRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "tracks", id, "lyrics"],
+            query: [])
+    }
+
+    public func getTrackLyrics(id: String) async throws -> LyricsResponse {
+        try await read(getTrackLyricsRequest(id: id))
+    }
+
     /// The request `listAlbumAssets` sends.
     public func listAlbumAssetsRequest(id: String, cursor: String? = nil, limit: Int? = nil, newSince: String? = nil) throws -> URLRequest {
         try request(
