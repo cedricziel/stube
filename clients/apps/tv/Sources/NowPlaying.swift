@@ -2,19 +2,53 @@
     import SwiftUI
     import UIKit
 
-    /// Full-screen audio player for one track or a whole album: artwork, credits, progress and transport.
+    /// Shows the session's music, after starting `queue` when it is given. Leaving the screen keeps it on.
     struct NowPlaying: View {
         let api: Media
-        @StateObject private var stream: Stream
+        let connection: Connection
+        var queue: TrackQueue?
+        @State private var started = false
+
+        var body: some View {
+            ZStack {
+                // An empty view would never appear, so the queue would not start.
+                Color.black.ignoresSafeArea()
+                if let stream = connection.music { Player(api: api, stream: stream) }
+            }
+            .toolbar(.hidden, for: .tabBar)
+            .onAppear {
+                if let queue, !started { connection.play(queue) }
+                started = true
+            }
+        }
+    }
+
+    /// The way back to the music from the Music tab.
+    struct NowPlayingLink: View {
+        let api: Media
+        let connection: Connection
+        @ObservedObject var stream: Stream
+
+        var body: some View {
+            NavigationLink {
+                NowPlaying(api: api, connection: connection)
+            } label: {
+                Label(stream.track?.displayTitle ?? "", systemImage: icon).lineLimit(1)
+            }
+            .accessibilityLabel("Now Playing, \(stream.track?.displayTitle ?? "")")
+        }
+
+        private var icon: String {
+            stream.failed ? "exclamationmark.triangle" : stream.isPlaying ? "speaker.wave.2.fill" : "pause.fill"
+        }
+    }
+
+    /// Full-screen audio player for one track or a whole album: artwork, credits, progress and transport.
+    private struct Player: View {
+        let api: Media
+        @ObservedObject var stream: Stream
         @State private var backdrop: UIImage?
         @FocusState private var playFocused: Bool
-
-        init(api: Media, tracks: [Entry], start: Int = 0, connection: Connection) {
-            self.api = api
-            _stream = StateObject(
-                wrappedValue: Stream(
-                    api: api, queue: TrackQueue(tracks: tracks, start: start), connection: connection))
-        }
 
         var body: some View {
             ZStack {
@@ -40,9 +74,6 @@
                 }
             }
             .environment(\.colorScheme, .dark)
-            .toolbar(.hidden, for: .tabBar)
-            .onAppear { stream.play() }
-            .onDisappear { stream.stop() }
             .onPlayPauseCommand { if !stream.failed { stream.togglePlayback() } }
         }
 

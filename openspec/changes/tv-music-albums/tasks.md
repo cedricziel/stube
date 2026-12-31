@@ -6,8 +6,8 @@
 
 ## 2. Browse artists
 
-- [ ] 2.1 Start with a failing artistListsAlbumsAndAppearances. Browse artists and open their albums.
+- [x] 2.1 Start with a failing artistListsAlbumsAndAppearances. Browse artists and open their albums.
 
 ## 3. Keep the music on
 
-- [ ] 3.1 Start with a failing musicOutlivesNowPlaying. Keep an album playing while someone browses, pause it for a video and stop it on background, sign-out and denial. Offer the way back to Now Playing.
+- [x] 3.1 Start with a failing musicOutlivesNowPlaying. Keep an album playing while someone browses, pause it for a video and stop it on background, sign-out and denial. Offer the way back to Now Playing.

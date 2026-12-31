@@ -16,7 +16,7 @@ The TV SHALL show the selected track's authorized artwork or placeholder, credit
 
 #### Scenario: Leave playback
 
-- **WHEN** the listener goes Back, backgrounds the app, signs out or loses authorization
+- **WHEN** the listener backgrounds the app, signs out or loses authorization
 - **THEN** the player stops and its progress observation ends. A denied read clears the session.
 
 #### Scenario: Hear progress with VoiceOver

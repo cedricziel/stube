@@ -56,7 +56,7 @@
                     browser: $browser
                 ) { entry in
                     NavigationLink {
-                        NowPlaying(api: api, tracks: [entry], connection: connection)
+                        NowPlaying(api: api, connection: connection, queue: TrackQueue(tracks: [entry]))
                     } label: {
                         MusicTrackCard(api: api, track: entry)
                     }

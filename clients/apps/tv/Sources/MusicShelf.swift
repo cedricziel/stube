@@ -1,10 +1,11 @@
 #if os(tvOS)
     import SwiftUI
 
-    /// The Music tab: albums by cover, or every track with title search.
+    /// The Music tab: albums by cover, artists, or every track with title search.
     struct MusicShelf: View {
         private enum Part: String, CaseIterable {
             case albums = "Albums"
+            case artists = "Artists"
             case tracks = "Tracks"
         }
 
@@ -12,6 +13,7 @@
         let connection: Connection
         @State private var part = Part.albums
         @State private var albums = TrackBrowser()
+        @State private var artists = TrackBrowser()
 
         var body: some View {
             VStack(spacing: 24) {
@@ -22,6 +24,11 @@
                 .frame(maxWidth: 640)
                 // Full width, so that Up from any cover lands here and not on the tab bar.
                 .frame(maxWidth: .infinity)
+                .overlay(alignment: .trailing) {
+                    if let music = connection.music {
+                        NowPlayingLink(api: api, connection: connection, stream: music).frame(maxWidth: 440)
+                    }
+                }
                 .focusSection()
                 switch part {
                 case .albums:
@@ -29,10 +36,17 @@
                         api: api, connection: connection, listing: .musicAlbums, minimum: 300, empty: "No albums",
                         browser: $albums
                     ) { album in
+                        AlbumLink(api: api, connection: connection, album: album)
+                    }
+                case .artists:
+                    MusicPages(
+                        api: api, connection: connection, listing: .artists, minimum: 300, empty: "No artists",
+                        browser: $artists
+                    ) { artist in
                         NavigationLink {
-                            MusicAlbumPage(api: api, connection: connection, album: album)
+                            MusicArtistPage(api: api, connection: connection, artist: artist)
                         } label: {
-                            MusicCover(api: api, entry: album)
+                            MusicCover(api: api, entry: artist)
                         }
                         .buttonStyle(.borderless)
                     }
@@ -55,9 +69,99 @@
                 .hoverEffect(.highlight)
                 .accessibilityHidden(true)
             Text(entry.displayTitle).lineLimit(1)
-            if let details = entry.albumDetails {
+            if let details = entry.details {
                 Text(details).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
+        }
+    }
+
+    struct AlbumLink: View {
+        let api: Media
+        let connection: Connection
+        let album: Entry
+
+        var body: some View {
+            NavigationLink {
+                MusicAlbumPage(api: api, connection: connection, album: album)
+            } label: {
+                MusicCover(api: api, entry: album)
+            }
+            .buttonStyle(.borderless)
+        }
+    }
+
+    /// Reads one album or artist when its page opens, and offers another try when that fails.
+    struct MusicDetail<Value, Content: View>: View {
+        let api: Media
+        let connection: Connection
+        let failure: String
+        let read: () async throws -> Value
+        @ViewBuilder let content: (Value) -> Content
+        @State private var value: Value?
+        @State private var failed = false
+        @State private var attempt = 0
+
+        var body: some View {
+            Group {
+                if let value {
+                    content(value)
+                } else if failed {
+                    VStack(spacing: 24) {
+                        Text(failure)
+                        Button("Try again") { attempt += 1 }
+                    }
+                } else {
+                    ProgressView()
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .task(id: attempt) { await load() }
+        }
+
+        private func load() async {
+            guard value == nil else { return }
+            failed = false
+            do {
+                value = try await read()
+            } catch MediaError.denied {
+                if !Task.isCancelled { connection.denied(api) }
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+
+    /// One artist: their own albums, then those they appear on.
+    struct MusicArtistPage: View {
+        let api: Media
+        let connection: Connection
+        let artist: Entry
+
+        var body: some View {
+            MusicDetail(api: api, connection: connection, failure: "Couldn’t load this artist.") {
+                try await api.artist(artist.id)
+            } content: { opened in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 32) {
+                        Text(artist.displayTitle).font(.title2.bold())
+                        if !opened.albums.isEmpty { grid(opened.albums) }
+                        if !opened.appearsOn.isEmpty {
+                            Text("Appears on").font(.headline).foregroundStyle(.secondary)
+                            grid(opened.appearsOn)
+                        }
+                        if opened.albums.isEmpty && opened.appearsOn.isEmpty { Text("No albums") }
+                    }
+                    .padding()
+                }
+            }
+            .toolbar(.hidden, for: .tabBar)
+        }
+
+        private func grid(_ albums: [Entry]) -> some View {
+            LazyVGrid(columns: [.init(.adaptive(minimum: 300), spacing: 48)], spacing: 48) {
+                ForEach(albums) { AlbumLink(api: api, connection: connection, album: $0) }
+            }
+            .focusSection()
         }
     }
 
@@ -66,9 +170,6 @@
         let api: Media
         let connection: Connection
         let album: Entry
-        @State private var opened: MusicAlbum?
-        @State private var failed = false
-        @State private var attempt = 0
 
         var body: some View {
             HStack(alignment: .top, spacing: 80) {
@@ -78,19 +179,24 @@
                         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                         .accessibilityHidden(true)
                     Text(album.displayTitle).font(.title2.bold()).lineLimit(2)
-                    if let details = album.albumDetails {
+                    if let details = album.details {
                         Text(details).foregroundStyle(.secondary)
                     }
                 }
                 .frame(width: 520)
-                content.frame(maxWidth: .infinity)
+                MusicDetail(api: api, connection: connection, failure: "Couldn’t load this album.") {
+                    try await api.album(album.id)
+                } content: {
+                    tracks($0)
+                }
             }
             .toolbar(.hidden, for: .tabBar)
-            .task(id: attempt) { await load() }
         }
 
-        @ViewBuilder private var content: some View {
-            if let opened, !opened.tracks.isEmpty {
+        @ViewBuilder private func tracks(_ opened: MusicAlbum) -> some View {
+            if opened.tracks.isEmpty {
+                Text("This album is empty")
+            } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 16) {
                         link(opened.tracks, start: 0) { Label("Play", systemImage: "play.fill") }
@@ -108,21 +214,12 @@
                     .padding(40)
                 }
                 .scrollClipDisabled()
-            } else if failed {
-                VStack(spacing: 24) {
-                    Text("Couldn’t load this album.")
-                    Button("Try again") { attempt += 1 }
-                }
-            } else if opened != nil {
-                Text("This album is empty")
-            } else {
-                ProgressView()
             }
         }
 
         private func link(_ tracks: [Entry], start: Int, @ViewBuilder label: () -> some View) -> some View {
             NavigationLink {
-                NowPlaying(api: api, tracks: tracks, start: start, connection: connection)
+                NowPlaying(api: api, connection: connection, queue: TrackQueue(tracks: tracks, start: start))
             } label: {
                 label()
             }
@@ -146,18 +243,6 @@
                 }
             }
             .accessibilityElement(children: .combine)
-        }
-
-        private func load() async {
-            guard opened == nil else { return }
-            failed = false
-            do {
-                opened = try await api.album(album.id)
-            } catch MediaError.denied {
-                if !Task.isCancelled { connection.denied(api) }
-            } catch {
-                if !Task.isCancelled { failed = true }
-            }
         }
     }
 #endif

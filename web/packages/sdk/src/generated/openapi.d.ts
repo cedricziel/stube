@@ -7214,6 +7214,7 @@ export interface components {
              *     part can be shown in the caller's language. Absent otherwise.
              */
             in_own_space?: boolean | null;
+            line?: components["schemas"]["SummaryLineDto"] | null;
             /** @description The media type, when present. */
             mime?: string | null;
             /**
@@ -7400,6 +7401,7 @@ export interface components {
              *     part can be shown in the caller's language. Absent otherwise.
              */
             in_own_space?: boolean | null;
+            line?: components["schemas"]["SummaryLineDto"] | null;
             /** @description The media type, when the object has content. */
             mime?: string | null;
             /** @description A secondary line. */
@@ -7412,6 +7414,32 @@ export interface components {
             updated_at: string;
             /** @description The absolute web URL, when one exists. */
             web_url?: string | null;
+        };
+        /**
+         * @description What an English subtitle is made of. Each part is left out when the subtitle does not
+         *     show it.
+         */
+        SummaryLineDto: {
+            /** @description What a person wrote, such as a company or a phone number. */
+            about?: string | null;
+            /** @description The day, as `2027-01-05`. */
+            day?: string | null;
+            /**
+             * @description The collection that holds the object: `private` for the caller's own one, `household`
+             *     for the one of the household, or `named`.
+             */
+            place?: string | null;
+            /** @description The name that a person gave the collection, with `named` only. */
+            place_name?: string | null;
+            /** @description The time on that day, as `14:00`. A day without a time means all day. */
+            time?: string | null;
+            /**
+             * @description `true` when the object has no title, so `title` is a word of the server. Absent
+             *     otherwise.
+             */
+            untitled?: boolean | null;
+            /** @description The time zone, where the subtitle names one. */
+            zone?: string | null;
         };
         /** @description One synchronized lyric line. */
         SyncedLyric: {

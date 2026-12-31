@@ -41,6 +41,8 @@ private enum Credential {
 final class Connection {
     var api: Media?
     weak var playing: Stream?
+    /// The music that goes on while someone browses.
+    private(set) var music: Stream?
     var server: String
     var message: String?
     var code: Challenge?
@@ -85,10 +87,20 @@ final class Connection {
             }, oauth: OAuth())
     }
 
+    func play(_ queue: TrackQueue) {
+        guard let api else { return }
+        music?.stop()
+        let next = Stream(api: api, queue: queue, connection: self)
+        music = next
+        next.play()
+    }
+
     private func clearMedia() {
         timer?.cancel()
         timer = nil
         playing?.stop()
+        music?.stop()
+        music = nil
         api?.close()
         api = nil
         code = nil

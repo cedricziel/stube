@@ -19,6 +19,8 @@ const swiftOperations = {
   'listCalendarOccurrences',
   'listMusicAlbums',
   'getMusicAlbum',
+  'listArtists',
+  'getArtist',
 };
 
 /// Emits the Swift client of the [operations] in [document], by file name.

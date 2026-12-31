@@ -10010,6 +10010,17 @@
               "null"
             ]
           },
+          "line": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SummaryLineDto",
+                "description": "The parts of `subtitle`, so that a client can say them in the reader's language. Absent\nwhen the module does not send them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mime": {
             "description": "The media type, when present.",
             "type": [
@@ -10536,6 +10547,17 @@
               "null"
             ]
           },
+          "line": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SummaryLineDto",
+                "description": "The parts of `subtitle`, so that a client can say them in the reader's language. Absent\nwhen the module does not send them."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "mime": {
             "description": "The media type, when the object has content.",
             "type": [
@@ -10578,6 +10600,61 @@
           "updated_at",
           "deep_link"
         ],
+        "type": "object"
+      },
+      "SummaryLineDto": {
+        "description": "What an English subtitle is made of. Each part is left out when the subtitle does not\nshow it.",
+        "properties": {
+          "about": {
+            "description": "What a person wrote, such as a company or a phone number.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "day": {
+            "description": "The day, as `2027-01-05`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place": {
+            "description": "The collection that holds the object: `private` for the caller's own one, `household`\nfor the one of the household, or `named`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "place_name": {
+            "description": "The name that a person gave the collection, with `named` only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "time": {
+            "description": "The time on that day, as `14:00`. A day without a time means all day.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "untitled": {
+            "description": "`true` when the object has no title, so `title` is a word of the server. Absent\notherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "zone": {
+            "description": "The time zone, where the subtitle names one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "SyncPairing": {
