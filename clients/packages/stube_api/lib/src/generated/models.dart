@@ -427,6 +427,17 @@ class AddedShoppingItems {
   };
 }
 
+/// A new address for a subscription. Only its owner sees it, and nobody sees it again.
+class AddressDraft {
+  const AddressDraft({required this.address});
+
+  factory AddressDraft.fromJson(Map<String, dynamic> json) =>
+      AddressDraft(address: json['address'] as String);
+
+  final String address;
+  Map<String, dynamic> toJson() => {'address': address};
+}
+
 class AdminAccount {
   const AdminAccount({
     required this.displayName,

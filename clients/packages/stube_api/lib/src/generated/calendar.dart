@@ -162,6 +162,16 @@ class CalendarApi {
         decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
       );
 
+  /// setCalendarAddress
+  Future<CalendarInfo> setCalendarAddress({
+    required String id,
+    required AddressDraft body,
+  }) => _client.put<CalendarInfo>(
+    '/api/calendar/v1/calendars/${id}/address',
+    body: body.toJson(),
+    decode: (json) => CalendarInfo.fromJson(json as Map<String, dynamic>),
+  );
+
   /// setCalendarDisplay
   Future<CalendarInfo> setCalendarDisplay({
     required String id,

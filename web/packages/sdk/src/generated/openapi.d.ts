@@ -56,6 +56,23 @@ export interface paths {
         patch: operations["updateCalendar"];
         trace?: never;
     };
+    "/api/calendar/v1/calendars/{id}/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** @description Replaces the address of a subscribed calendar and asks Stube to read it. The address is sealed and never returned. Only its owner can, in the form of Calendar on the web or in Hub */
+        put: operations["setCalendarAddress"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/calendar/v1/calendars/{id}/display": {
         parameters: {
             query?: never;
@@ -3888,6 +3905,11 @@ export interface components {
             path: string;
             /** @description The top folder's id. */
             root: string;
+        };
+        /** @description A new address for a subscription. Only its owner sees it, and nobody sees it again. */
+        AddressDraft: {
+            /** @description The HTTPS address of a public calendar, at most 2048 characters. */
+            address: string;
         };
         AddShoppingItem: {
             label: string;
@@ -8420,6 +8442,72 @@ export interface operations {
         };
         responses: {
             /** @description The calendar after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarInfo"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Missing scope or permission */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    setCalendarAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                /** @description The calendar's UUIDv7, the last part of its global ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddressDraft"];
+            };
+        };
+        responses: {
+            /** @description The calendar after the new address */
             200: {
                 headers: {
                     [name: string]: unknown;
