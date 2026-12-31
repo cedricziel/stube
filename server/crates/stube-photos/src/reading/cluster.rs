@@ -29,6 +29,8 @@ pub(super) const PERSON_UPDATED: &str = "dev.stube.photos.person.updated";
 
 /// How many faces are looked at in one pass over the faces of the household.
 const FACES: i64 = 500;
+/// How many faces one transaction lets be compared again.
+const WOKEN: usize = 500;
 /// How many of the household's faces are in memory at a time.
 const PAGE: i64 = 1000;
 /// How many of the nearest faces decide.
@@ -127,6 +129,8 @@ pub(super) struct Waiting {
     asset_id: Uuid,
     person_id: Option<Uuid>,
     embedding: Vec<f32>,
+    /// People somebody said it is not.
+    rejected: Vec<Uuid>,
     updated_at: OffsetDateTime,
 }
 
@@ -138,7 +142,10 @@ pub(super) async fn next(
 ) -> Result<Vec<Waiting>, JobOutcome> {
     let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
     sqlx::query_as(
-        "SELECT id, asset_id, person_id, embedding, updated_at FROM m_photos.ml_faces \
+        "SELECT id, asset_id, person_id, embedding, updated_at, ARRAY( \
+             SELECT r.person_id FROM m_photos.ml_face_rejections r \
+             WHERE r.household_id = f.household_id AND r.face_id = f.id) AS rejected \
+         FROM m_photos.ml_faces f \
          WHERE household_id = $1 AND model_key = $2 AND NOT settled ORDER BY id LIMIT $3",
     )
     .bind(tx.household())
@@ -159,7 +166,8 @@ pub(super) struct Near {
 /// What a pass over the faces of the household found.
 #[derive(Debug, Default, PartialEq)]
 pub(super) struct Found {
-    /// For each waiting face without a person, the faces most like it, the nearest first.
+    /// For each waiting face without a person, the faces most like it, the nearest first. Those
+    /// of people it is not are left out.
     pub(super) near: Vec<Vec<Near>>,
     /// How many faces each person has.
     sizes: HashMap<Uuid, usize>,
@@ -236,7 +244,7 @@ impl Found {
             };
             *self.sizes.entry(person).or_default() += 1;
             for (face, near) in waiting.iter().zip(&mut self.near) {
-                if face.person_id.is_some() {
+                if face.person_id.is_some() || face.rejected.contains(&person) {
                     continue;
                 }
                 let likeness = likeness(&face.embedding, &row.embedding);
@@ -254,8 +262,8 @@ impl Found {
     }
 
     /// The person that the face at `index` belongs to: the one with most of the faces near it,
-    /// and of several the one with the nearest.
-    fn person(&self, index: usize) -> Option<Uuid> {
+    /// and of several the one with the nearest. `sizes` says how many faces each has by now.
+    fn person(&self, index: usize, sizes: &HashMap<Uuid, usize>) -> Option<Uuid> {
         let near = self.near.get(index)?;
         let mut counts: Vec<(Uuid, usize)> = Vec::new();
         for Near { person, .. } in near {
@@ -266,7 +274,7 @@ impl Found {
         }
         let most = counts.iter().map(|(_, count)| *count).max()?;
         let (person, count) = *counts.iter().find(|(_, count)| *count == most)?;
-        let has_few = self.sizes.get(&person).is_some_and(|size| *size < FEW);
+        let has_few = sizes.get(&person).is_some_and(|size| *size < FEW);
         (count > 1 || has_few).then_some(person)
     }
 }
@@ -286,7 +294,8 @@ fn likeness(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// Stores what follows from `found`, except for faces that somebody changed meanwhile. Returns
-/// whether any face went on, and `false` once the household has switched faces off.
+/// whether to go on with the next faces: not when some of these are held by others, and not
+/// once the household has switched faces off.
 pub(super) async fn write(
     ctx: &ModuleCtx,
     scope: &TxScope,
@@ -296,11 +305,15 @@ pub(super) async fn write(
     if !is_wanted(ctx, scope, Work::Faces).await? {
         return Ok(false);
     }
+    // Without all of them, the faces that wake them are looked at once more.
+    let all_woken = wake(ctx, scope, &found.woken).await?;
     let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
-    let changed = store(&mut tx, waiting, found).await.map_err(|error| {
-        tracing::warn!(%error, "the groups of faces could not be stored");
-        database()
-    })?;
+    let changed = store(&mut tx, waiting, found, all_woken)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "the groups of faces could not be stored");
+            database()
+        })?;
     let Some(changed) = changed else {
         return Ok(false);
     };
@@ -318,7 +331,34 @@ pub(super) async fn write(
             .map_err(|_| retry("event-publish"))?;
     }
     tx.commit().await.map_err(|_| database())?;
-    Ok(true)
+    Ok(all_woken)
+}
+
+/// Lets `faces`, each with its photo, be compared again. In several transactions, because many
+/// strangers can be near one face. Returns whether none was held by others.
+async fn wake(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    faces: &BTreeMap<Uuid, Uuid>,
+) -> Result<bool, JobOutcome> {
+    let faces: Vec<(Uuid, Uuid)> = faces.iter().map(|(id, asset)| (*id, *asset)).collect();
+    let mut all = true;
+    for some in faces.chunks(WOKEN) {
+        let mut tx = ctx.begin(scope).await.map_err(|_| database())?;
+        let held = lock(&mut tx, some).await.map_err(|_| database())?;
+        all &= held.len() == some.len();
+        sqlx::query(
+            "UPDATE m_photos.ml_faces SET settled = false \
+             WHERE household_id = $1 AND id = ANY($2) AND person_id IS NULL",
+        )
+        .bind(tx.household())
+        .bind(Vec::from_iter(held.into_keys()))
+        .execute(tx.conn())
+        .await
+        .map_err(|_| database())?;
+        tx.commit().await.map_err(|_| database())?;
+    }
+    Ok(all)
 }
 
 /// Returns the people who got faces, with their revision and whether they are hidden, or `None`
@@ -327,6 +367,7 @@ async fn store(
     tx: &mut HouseholdTx,
     waiting: &[Waiting],
     found: &Found,
+    all_woken: bool,
 ) -> Result<Option<Vec<(Uuid, i64, bool)>>, sqlx::Error> {
     let on: Option<bool> = sqlx::query_scalar(
         "SELECT is_on FROM m_photos.ml_face_household_state WHERE household_id = $1 FOR SHARE",
@@ -337,14 +378,15 @@ async fn store(
     if on != Some(true) {
         return Ok(None);
     }
-    let held = lock(tx, waiting, found).await?;
+    let faces: Vec<(Uuid, Uuid)> = waiting
+        .iter()
+        .map(|face| (face.id, face.asset_id))
+        .collect();
+    let held = lock(tx, &faces).await?;
     let is_same = |face: &&Waiting| held.get(&face.id) == Some(&face.updated_at);
     let assigned = assign(tx, waiting, found, is_same).await?;
     let people: BTreeSet<Uuid> = assigned.kept.iter().map(|(_, person)| *person).collect();
 
-    let woken: Vec<Uuid> = found.woken.keys().copied().collect();
-    // Without all of them, the faces that wake them are looked at once more.
-    let all_woken = woken.iter().all(|id| held.contains_key(id));
     let settled: Vec<Uuid> = waiting
         .iter()
         .filter(is_same)
@@ -355,14 +397,6 @@ async fn store(
     if settled.is_empty() {
         return Ok(None);
     }
-    sqlx::query(
-        "UPDATE m_photos.ml_faces SET settled = false \
-         WHERE household_id = $1 AND id = ANY($2) AND person_id IS NULL",
-    )
-    .bind(tx.household())
-    .bind(woken)
-    .execute(tx.conn())
-    .await?;
     sqlx::query(
         "UPDATE m_photos.ml_faces SET settled = true WHERE household_id = $1 AND id = ANY($2)",
     )
@@ -394,19 +428,14 @@ async fn store(
     .map(Some)
 }
 
-/// Locks the photos of all faces that may change and then the faces, in the order that
+/// Locks the photos of `faces`, which come second in each pair, and then the faces, in the order that
 /// everything else keeps to (D11). Returns the faces and when each last changed. The faces of a
 /// photo that is being deleted are left out.
 async fn lock(
     tx: &mut HouseholdTx,
-    waiting: &[Waiting],
-    found: &Found,
+    faces: &[(Uuid, Uuid)],
 ) -> Result<HashMap<Uuid, OffsetDateTime>, sqlx::Error> {
-    let (faces, photos): (Vec<Uuid>, Vec<Uuid>) = waiting
-        .iter()
-        .map(|face| (face.id, face.asset_id))
-        .chain(found.woken.iter().map(|(id, asset)| (*id, *asset)))
-        .unzip();
+    let (faces, photos): (Vec<Uuid>, Vec<Uuid>) = faces.iter().copied().unzip();
     let photos: Vec<Uuid> = sqlx::query_scalar(
         "SELECT id FROM m_photos.assets \
          WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR KEY SHARE SKIP LOCKED",
@@ -435,20 +464,22 @@ struct Assigned {
     left: BTreeSet<Uuid>,
 }
 
-/// Which faces get which person. A person that somebody took a face away from never gets it.
+/// Which faces get which person.
 async fn assign(
     tx: &mut HouseholdTx,
     waiting: &[Waiting],
     found: &Found,
     is_same: impl Fn(&&Waiting) -> bool,
 ) -> Result<Assigned, sqlx::Error> {
-    let chosen: Vec<(Uuid, Uuid)> = waiting
-        .iter()
-        .enumerate()
-        .filter(|(_, face)| is_same(face))
-        .filter_map(|(index, face)| Some((face.id, found.person(index)?)))
-        .collect();
-    let (faces, persons): (Vec<Uuid>, Vec<Uuid>) = chosen.iter().copied().unzip();
+    let mut sizes = found.sizes.clone();
+    let mut chosen = Vec::new();
+    for (index, face) in waiting.iter().enumerate().filter(|(_, face)| is_same(face)) {
+        if let Some(person) = found.person(index, &sizes) {
+            *sizes.entry(person).or_default() += 1;
+            chosen.push((face.id, person));
+        }
+    }
+    let persons: Vec<Uuid> = chosen.iter().map(|(_, person)| *person).collect();
     // Locked, so that nobody deletes them before the faces are theirs.
     let there: BTreeSet<Uuid> = sqlx::query_scalar(
         "SELECT id FROM m_photos.ml_persons \
@@ -460,19 +491,8 @@ async fn assign(
     .await?
     .into_iter()
     .collect();
-    let rejected: BTreeSet<(Uuid, Uuid)> = sqlx::query_as(
-        "SELECT face_id, person_id FROM m_photos.ml_face_rejections \
-         WHERE household_id = $1 AND face_id = ANY($2)",
-    )
-    .bind(tx.household())
-    .bind(faces)
-    .fetch_all(tx.conn())
-    .await?
-    .into_iter()
-    .collect();
     let (kept, left): (Vec<_>, Vec<_>) = chosen
         .into_iter()
-        .filter(|pair| !rejected.contains(pair))
         .partition(|(_, person)| there.contains(person));
     Ok(Assigned {
         kept,
