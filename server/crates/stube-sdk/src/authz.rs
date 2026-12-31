@@ -711,9 +711,30 @@ pub enum AuthzError {
     /// The principal may not perform this operation (e.g. a link principal writing).
     #[error("the principal may not perform this operation")]
     Forbidden,
+    /// Another request holds back changes of access for longer than a statement may wait.
+    /// The same call can succeed later.
+    #[error("another change was not finished in time")]
+    Busy,
     /// The engine failed (e.g. the database); details are logged.
     #[error("authorization engine failure: {0}")]
     Internal(String),
+}
+
+impl AuthzError {
+    /// Why waiting for the access of a household failed: [`AuthzError::Busy`] when it took too
+    /// long.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn of_wait(error: &sqlx::Error) -> Self {
+        let code = error
+            .as_database_error()
+            .and_then(sqlx::error::DatabaseError::code);
+        match code.as_deref() {
+            // `query_canceled` by the statement timeout, `lock_not_available`.
+            Some("57014" | "55P03") => Self::Busy,
+            _ => Self::Internal(error.to_string()),
+        }
+    }
 }
 
 impl From<AuthzError> for Problem {
@@ -726,6 +747,8 @@ impl From<AuthzError> for Problem {
             )]),
             AuthzError::HouseholdRequired => Self::core(CoreProblem::HouseholdRequired),
             AuthzError::Forbidden => Self::core(CoreProblem::Forbidden),
+            AuthzError::Busy => Self::core(CoreProblem::NotReady)
+                .with_detail("Something else is still being saved. Try again in a moment."),
             error @ (AuthzError::Undeclared { .. } | AuthzError::Internal(_)) => {
                 Self::internal(&error)
             }

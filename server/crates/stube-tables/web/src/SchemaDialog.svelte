@@ -21,6 +21,7 @@
     type Table,
   } from "./client.ts";
   import { kindLabel } from "./model.ts";
+  import { texts } from "./texts/index.ts";
 
   type Mode =
     | { kind: "rename-table" }
@@ -44,6 +45,7 @@
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
   let base = $state.raw<Table>(untrack(() => table));
   let alive = true;
   let name = $state(
@@ -72,22 +74,24 @@
 
   const title = $derived(
     mode.kind === "rename-table"
-      ? "Rename table"
+      ? t.schema.renameTable
       : mode.kind === "add-field"
-        ? "Add column"
-        : "Rename column",
+        ? t.schema.addColumn
+        : t.schema.renameColumn,
   );
   const description = $derived(
     mode.kind === "rename-table"
-      ? "Only the name changes. The rows stay as they are."
+      ? t.schema.aboutTable
       : mode.kind === "add-field"
-        ? "Existing rows leave the new column blank. Its type cannot be changed later."
-        : "Existing values stay with this column.",
+        ? t.schema.aboutNew
+        : t.schema.aboutColumn,
   );
   const nameLabel = $derived(
-    mode.kind === "rename-table" ? "Table name" : "Column name",
+    mode.kind === "rename-table" ? t.tableName : t.schema.columnName,
   );
-  const action = $derived(mode.kind === "add-field" ? "Add" : "Save");
+  const action = $derived(
+    mode.kind === "add-field" ? t.schema.add : t.buttons.save,
+  );
   const unchanged = $derived(
     mode.kind === "rename-table"
       ? name.trim() === base.title
@@ -143,16 +147,15 @@
     if (!name.trim()) {
       failed =
         mode.kind === "rename-table"
-          ? "Enter a table name."
-          : "Enter a column name.";
+          ? t.enterTableName
+          : t.schema.enterColumnName;
       return;
     }
     failed = "";
     refused = undefined;
     if (pending && tooOldToRepeat(pending.started)) {
       pending = undefined;
-      failed =
-        "This save is too old to repeat, and may have worked. Reload the table before saving again.";
+      failed = t.schema.tooOld;
       return;
     }
     const request = pending ?? (pending = prepare());
@@ -166,7 +169,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed = "Could not save. Check your connection and try again.";
+        failed = t.noAnswer;
       } else if (isDenied(problem)) {
         pending = undefined;
         ondenied(problem);
@@ -174,16 +177,14 @@
         pending = undefined;
         conflict = true;
         newer = undefined;
-        failed =
-          "Someone else changed this table. Reload the newer version to review your change; it is still here.";
+        failed = t.schema.conflict;
       } else if (!unanswered(error)) {
         pending = undefined;
         refused = problem;
         const details = problem.errors.map(({ detail }) => detail).join(" ");
         failed = details !== "" ? details : (problem.detail ?? problem.title);
       } else {
-        failed =
-          "Could not confirm the save. Try again: this change is made only once.";
+        failed = t.notConfirmed;
       }
     } finally {
       if (alive) busy = false;
@@ -195,7 +196,7 @@
     if (mode.kind === "rename-table") {
       if (name.trim() === old.title) name = fresh.title;
       else if (fresh.title !== old.title && fresh.title !== name.trim())
-        newer = `Now “${fresh.title}” in the saved table.`;
+        newer = t.schema.now(fresh.title);
       else newer = undefined;
     } else if (mode.kind === "rename-field") {
       const before = old.fields.find((field) => field.id === mode.field.id);
@@ -204,7 +205,7 @@
         if (before === undefined || name.trim() === before.name)
           name = after.name;
         else if (after.name !== before.name && after.name !== name.trim())
-          newer = `Now “${after.name}” in the saved table.`;
+          newer = t.schema.now(after.name);
         else newer = undefined;
       } else newer = undefined;
     } else {
@@ -231,7 +232,7 @@
       rebase(data);
     } catch (error) {
       if (!alive || ctx.signal.aborted) return;
-      const problem = problemFrom(error, "Could not reload the table");
+      const problem = problemFrom(error, t.schema.reloadFailed);
       if (isDenied(problem)) {
         ondenied(problem);
         return;
@@ -280,7 +281,7 @@
           }}
         />
         {#if mode.kind === "add-field"}
-          <Select label="Type" {options} bind:value={kind} />
+          <Select label={t.schema.type} {options} bind:value={kind} />
         {/if}
       </div>
     </fieldset>
@@ -293,7 +294,7 @@
         onclose();
       }}
     >
-      {pending && !busy ? "Close" : "Cancel"}
+      {pending && !busy ? t.buttons.close : t.buttons.cancel}
     </Button>
     {#if conflict}
       <Button
@@ -302,7 +303,7 @@
         disabled={busy}
         onclick={() => void reload()}
       >
-        Reload
+        {t.buttons.reload}
       </Button>
     {:else}
       <Button
@@ -311,7 +312,7 @@
         disabled={!name.trim() || (pending === undefined && unchanged)}
         onclick={() => void save()}
       >
-        {pending && !busy ? "Try again" : action}
+        {pending && !busy ? t.buttons.tryAgain : action}
       </Button>
     {/if}
   {/snippet}

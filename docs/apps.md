@@ -86,3 +86,15 @@ The long-term test is whether an independent author can ship a sophisticated app
 6. **Discover community work.** Once independent authors need discovery, use `stube-contrib` as a reviewed catalogue of publisher identities, repository locations and metadata. Generate a static index of validated releases. Authors keep their source and release cadence. Listing confers no runtime authority. Direct and offline installation remain available.
 
 The distribution proof is a third party publishing two versions, a household installing the first, declining an expanded permission in the second and continuing to use and export its data. Decide the runtime implementation, signature format, key rotation and catalogue governance in their owning changes.
+
+<!-- contributors -->
+
+## Capture Hub household apps screenshots
+
+From `clients/apps/general`, opt in to save real-widget renders of the launcher and published table flow with synthetic data in compact and wide layouts, in both Day and Evening themes:
+
+```bash
+HUB_APP_SHOTS=/tmp/apps-hub-shots flutter test --no-pub test/hub_household_apps_test.dart --plain-name opt_in_household_apps_shots
+```
+
+<!-- /contributors -->

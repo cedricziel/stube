@@ -479,9 +479,9 @@ export class Fake {
     return refused(404, "Not found");
   };
 
-  context(route = "/"): TestContext {
+  context(route = "/", locale = "en"): TestContext {
     const base = createTestContext({
-      session: { locale: "en", timeZone: "UTC" },
+      session: { locale, timeZone: "UTC" },
       route,
     });
     return Object.defineProperties(Object.create(null) as object, {

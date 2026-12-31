@@ -11,6 +11,7 @@
     type Outcome,
   } from "./api.ts";
   import Confirm from "./Confirm.svelte";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -21,6 +22,7 @@
     book: Book;
     done: (outcome: Outcome) => void;
   } = $props();
+  const t = texts().deleteBook;
   let busy = $state(false);
   /** Others have it now. A share does not come back with the address book. */
   const shared = $derived(!isMine(book));
@@ -35,20 +37,14 @@
     });
     return undefined;
   }}
-  title={`Delete “${book.name}”?`}
-  description={(book.contacts
-    ? `This deletes the address book with its ${count(book, ctx.session.locale)}, also on your phones.`
-    : "This deletes the address book. It has no contacts.") +
-    (shared ? " The others no longer see it." : "") +
-    " You can restore it for 30 days under More actions, Deleted address books." +
-    (shared ? " Then only you see it." : "")}
-  action="Delete address book"
+  title={t.title(book.name)}
+  description={t.description(
+    book.contacts ? count(book, ctx.session.locale) : undefined,
+    shared,
+  )}
+  action={t.action}
   danger
-  lost={{
-    out: "You are signed out, so nothing can be deleted here. Reload the page and sign in again.",
-    unknown:
-      "The server did not answer, so it is not known whether it was deleted. Try again: it is deleted only once.",
-  }}
+  lost={t.lost}
   bind:busy
   {done}
 />

@@ -6896,7 +6896,7 @@ class MountScan {
   };
 }
 
-/// How far Photos is with the photos in mounted folders.
+/// How far Photos is with the photos and videos in mounted folders.
 class MountedPhotos {
   const MountedPhotos({
     required this.total,

@@ -61,16 +61,17 @@ During these 30 days Stube keeps the previews and tags of the deleted file on th
 
 ## Choose whether Photos and Music read a folder
 
-Photos and Music read a mounted folder in the background, one file at a time. Photos finds out when and where a photo was taken and makes small previews of it, and Music finds the titles, artists and albums of songs. They never change your files.
+Photos and Music read a mounted folder in the background, one file at a time. Photos finds out when and where a photo or video was taken and makes small previews of it, and Music finds the titles, artists and albums of songs. They never change your files.
 
 To stop this, turn off **Read for Photos and Music** next to the folder. Photos and songs that were already read stay, and you can still open them.
 
-- **How far it is.** While photos wait, people who manage the household see a line in Photos, such as "Photos has read 120 of 1,204 photos from mounted folders." Music shows the same for songs. A large folder can take days. Photos that you upload are read first.
+- **How far it is.** While photos or videos wait, people who manage the household see a line in Photos, such as "Photos has read 120 of 1,204 photos and videos from mounted folders." Music shows the same for songs. A large folder can take days. Photos that you upload are read first, and videos come after the photos.
 - **Room on the server.** The previews of photos are kept on the server's own disk. When it is almost full, Photos stops making them and goes on when there is more room. Uploads keep their room.
-- **Not yet.** Films in a mounted folder have no preview yet, and Photos does not look for faces in mounted photos.
+- **Videos.** To make the preview of a video, Photos copies the video to the server for a moment. While there is no room for the copy, the video waits. A video over 2 GB gets no preview.
+- **Not yet.** Photos does not look for faces in mounted photos.
 - **Photos you also uploaded.** Photos shows the uploaded one.
 
-![Photos says that it has read 120 of 1,204 photos from mounted folders](images/files/mount-photos-progress.png)
+![Photos says that it has read 120 of 1,204 photos and videos from mounted folders](images/files/mount-photos-progress.png)
 
 ## Detach a folder
 

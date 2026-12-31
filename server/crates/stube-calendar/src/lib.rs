@@ -23,7 +23,10 @@ use std::sync::{Arc, OnceLock};
 use stube_ical::{Resource, Span};
 use stube_sdk::{
     Capability, CoreProblem, HouseholdTx, Manifest, Migration, Module, ModuleCtx, Principal,
-    PrincipalKind, Problem, TxScope, collections::added::Row, db::sqlx, mcp::CallConfirmation,
+    PrincipalKind, Problem, TxScope,
+    collections::{added::Row, hold_access},
+    db::sqlx,
+    mcp::CallConfirmation,
 };
 use uuid::Uuid;
 
@@ -37,7 +40,7 @@ pub struct Calendar(Arc<OnceLock<ModuleCtx>>, import::Slots);
 impl Module for Calendar {
     fn manifest(&self) -> Manifest {
         Manifest::new("calendar", env!("CARGO_PKG_VERSION"))
-            .contract("^1.51")
+            .contract("^1.53")
             .default_enabled(false)
             .protocols(&["caldav"])
             .capabilities(&[
@@ -253,6 +256,21 @@ impl Store {
     /// # Errors
     /// Denies guests without a private calendar, unbound callers and missing scopes.
     pub async fn open(ctx: &ModuleCtx, p: &Principal, write: bool) -> Result<Self, Problem> {
+        Self::holding(ctx, p, write, false).await
+    }
+
+    /// [`Self::open`] for a write that changes who has access, or that must not overlap such a
+    /// change. One of these runs at a time in a household.
+    pub(crate) async fn alone(ctx: &ModuleCtx, p: &Principal) -> Result<Self, Problem> {
+        Self::holding(ctx, p, true, true).await
+    }
+
+    async fn holding(
+        ctx: &ModuleCtx,
+        p: &Principal,
+        write: bool,
+        alone: bool,
+    ) -> Result<Self, Problem> {
         let read = p.scopes().has("calendar:read");
         let caller = p.account_id().map(|account| account.uuid());
         let caller = caller.ok_or_else(|| Problem::core(CoreProblem::Forbidden))?;
@@ -268,6 +286,12 @@ impl Store {
         let opened = COLLECTIONS.open(ctx, &mut tx, p, permission).await?;
         if opened.shared.is_none() && opened.private.is_none() {
             return Err(Problem::core(CoreProblem::Forbidden));
+        }
+        if alone {
+            ctx.authz()?.write(&mut tx, p, &[], &[]).await?;
+        }
+        if write {
+            hold_access(ctx, &mut tx, p).await?;
         }
         // Who sees these two can change them too.
         let edits = p.scopes().has("calendar:write");

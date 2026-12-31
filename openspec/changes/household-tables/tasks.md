@@ -44,4 +44,6 @@ Requires: structured-records group 6 ("Portable snapshot"); household-tables gro
 
 ## 7. Prove the household workflow
 
-- [ ] 7.1 Fail `web_owner_hub_editor_inventory_round_trip` covering cross-client changes, REST and MCP reads and revoked access. Document the workflow and update stube-module guidance. Run focused server, Flutter and web tests, accessibility and visual review, make check-dart-visuals, make spec-check, make check, verify and applicable required CI checks.
+- [x] 7.1 Fail `web_owner_hub_editor_inventory_round_trip` covering cross-client changes, REST and MCP reads and revoked access. Document the workflow and update stube-module guidance. Run focused server, Flutter and web tests, accessibility and visual review, make check-dart-visuals, make spec-check, make check, verify and applicable required CI checks.
+
+  [PR #3005](https://github.com/cedricziel/stube/pull/3005) records the separate `make check` runs, focused retries and shared checks. No single local run passed in full. Both live tests passed on `09982641c`. Three Photos tests timed out locally and passed on another machine at the same revision with unchanged timeouts. Apps revision `4fdc75540` passed `make api-check` with matching inputs and generated outputs.

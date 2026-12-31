@@ -7,19 +7,21 @@
   import type { ComponentProps } from "svelte";
   import Spinner from "./Spinner.svelte";
   import type Body from "./SharePanelBody.svelte";
+  import { uiTexts } from "./texts/index.ts";
 
+  const texts = uiTexts();
   const props: ComponentProps<typeof Body> = $props();
   const body = import("./SharePanelBody.svelte");
 </script>
 
 <div class="panel">
   {#await body}
-    <Spinner label="Loading sharing" />
+    <Spinner label={texts.share.loading} />
   {:then loaded}
     <loaded.default {...props} />
   {:catch}
     <p role="alert">
-      Sharing could not be loaded. Reload the page to try again.
+      {texts.share.missing}
     </p>
   {/await}
 </div>

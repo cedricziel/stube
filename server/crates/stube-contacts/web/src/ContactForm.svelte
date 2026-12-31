@@ -43,6 +43,7 @@
   import Label from "./Label.svelte";
   import { scaled } from "./photo.ts";
   import Rows from "./Rows.svelte";
+  import { texts } from "./texts/index.ts";
   import { phoneLabels, placeLabels } from "./words.ts";
 
   let {
@@ -65,12 +66,14 @@
     /** `saved` names the contact, `denied` the problem that ended the access. */
     done: (result: Result, about?: Ref | ProblemError) => void;
   } = $props();
+  const all = texts();
+  const t = all.form;
 
   const uid = $props.id();
   let card = $state.raw(untrack(() => first));
   let chosen = $state(untrack(() => first?.book ?? places[0]?.id ?? ""));
   const book = $derived(places.find(({ id }) => id === chosen));
-  const bookName = $derived(book ? nameOf(book) : "Household");
+  const bookName = $derived(book ? nameOf(book) : all.names.shared);
   const draftNow = () =>
     card
       ? draftOf(card.contact, phoneLabels, placeLabels)
@@ -142,15 +145,6 @@
       .map(({ type }) => type)
       .filter((type) => ["day", "month", "year"].includes(type)),
   );
-  const placeNames: Record<string, string> = {
-    street: "Street and number",
-    extended: "Apartment or building",
-    po_box: "Post office box",
-    postal_code: "Postal code",
-    city: "City",
-    region: "State or region",
-    country: "Country",
-  };
 
   /** The draft that the person gave up. Only what is typed after that counts. */
   let discarded = $state<string>();
@@ -221,7 +215,7 @@
     } catch {
       problems = {
         ...others,
-        photo: "This file cannot be shown as a picture. Choose another one.",
+        photo: t.photoUnreadable,
       };
     } finally {
       scaling = false;
@@ -301,8 +295,7 @@
     if (!card && unconfirmed && tooOldToRepeat(unconfirmed.started)) {
       // It would make a second contact when the first save had worked.
       unconfirmed = undefined;
-      refused =
-        "This save is too old to repeat, and may have worked. Look for the contact in the list before you save again.";
+      refused = t.tooOld;
       return void showProblem();
     }
     if (!unconfirmed) {
@@ -368,13 +361,10 @@
       unconfirmed = undefined;
       const found = refusalOf(problem, draft);
       problems = found.problems;
-      if (status === 507)
-        refused = `${bookName} is full. Delete a contact there before you add another one.`;
-      else if (status === 413)
-        refused =
-          "This contact is too large. Shorten the notes or remove the photo.";
+      if (status === 507) refused = t.full(bookName);
+      else if (status === 413) refused = t.tooLarge;
       else if (found.others.length || !problem.errors.length)
-        refused = `${problem.title}. ${found.others.join(" ") || (problem.detail ?? "Nothing was saved.")}`;
+        refused = `${problem.title}. ${found.others.join(" ") || (problem.detail ?? t.nothingSaved)}`;
       void showProblem();
     } else {
       failed = true;
@@ -391,29 +381,26 @@
 />
 {#snippet text(
   field: "first_name" | "last_name" | "prefix" | "middle_name" | "suffix",
-  label: string,
 )}
   <TextField
-    {label}
+    label={all.fields[field]}
     bind:value={draft[field]}
     disabled={kept.includes("name_parts")}
-    description={kept.includes("name_parts")
-      ? "Saved by another app"
-      : undefined}
+    description={kept.includes("name_parts") ? all.contact.otherApp : undefined}
     maxlength={256}
     autocomplete="off"
     error={problems[field]}
   />
 {/snippet}
 {#snippet picture()}
-  <section class="photo" aria-label="Photo">
+  <section class="photo" aria-label={t.photo}>
     <Avatar name={card?.contact.name ?? ""} {photo} large />
     <div class="choice">
       <input
         bind:this={picker}
         type="file"
         accept="image/*"
-        aria-label="Photo file"
+        aria-label={t.photoFile}
         hidden
         onchange={choose}
       />
@@ -422,7 +409,7 @@
         loading={scaling}
         onclick={() => picker?.click()}
       >
-        {photo ? "Change photo" : "Choose photo"}
+        {photo ? t.changePhoto : t.choosePhoto}
       </Button>
       {#if photo}
         <Button
@@ -430,7 +417,7 @@
           disabled={locked || scaling}
           onclick={removePhoto}
         >
-          Remove photo
+          {t.removePhoto}
         </Button>
       {/if}
       {#if problems["photo"]}
@@ -441,7 +428,7 @@
 {/snippet}
 {#snippet entered(words: [string, string][])}
   {#if words.length}
-    <p>You had entered:</p>
+    <p>{t.entered}</p>
     <dl>
       {#each words as [name, text] (name)}
         <dt>{name}</dt>
@@ -460,12 +447,12 @@
   }}
 >
   <h2 id="contact-form-title" bind:this={heading} tabindex="-1">
-    <bdi>{card ? card.contact.name : "New contact"}</bdi>
+    <bdi>{card ? card.contact.name : t.new}</bdi>
   </h2>
   {#if gone}
     <div role="alert" class="newer" tabindex="-1">
       <p>
-        This contact is not in the address book any more, so nothing was saved.
+        {t.gone}
       </p>
       {@render entered(gone)}
     </div>
@@ -473,14 +460,12 @@
     {#if newer}
       <div role="alert" class="newer" tabindex="-1">
         <p>
-          Someone else changed this contact in the meantime, so nothing was
-          saved. This is the newer version.
+          {t.newer}
         </p>
         {@render entered(newer.typed)}
         {#if newer.idle}
           <p>
-            Nothing is changed yet. Enter it again and save, or choose Cancel to
-            keep the newer version.
+            {t.idle}
           </p>
         {/if}
       </div>
@@ -494,44 +479,44 @@
         {audience(book)}
       </p>
       {#if card}{@render picture()}{/if}
-      <section aria-label="Name">
-        <h3>Name</h3>
+      <section aria-label={t.nameSection}>
+        <h3>{t.nameSection}</h3>
         <div class="pair">
-          {#if allNames}{@render text("prefix", "Title before the name")}{/if}
-          {@render text("first_name", "First name")}
-          {#if allNames}{@render text("middle_name", "Middle name")}{/if}
-          {@render text("last_name", "Last name")}
+          {#if allNames}{@render text("prefix")}{/if}
+          {@render text("first_name")}
+          {#if allNames}{@render text("middle_name")}{/if}
+          {@render text("last_name")}
           {#if allNames}
-            {@render text("suffix", "Suffix")}
+            {@render text("suffix")}
             <TextField
-              label="Shown as"
+              label={all.fields.name}
               bind:value={draft.name}
               disabled={kept.includes("name")}
               description={kept.includes("name")
-                ? "Saved by another app"
-                : "Empty: made from the name or company"}
+                ? all.contact.otherApp
+                : t.nameEmpty}
               maxlength={256}
               autocomplete="off"
               error={problems["name"]}
             />
           {/if}
           <TextField
-            label="Company"
+            label={all.fields.company}
             bind:value={draft.company}
             disabled={kept.includes("company")}
             description={kept.includes("company")
-              ? "Saved by another app"
+              ? all.contact.otherApp
               : undefined}
             maxlength={256}
             autocomplete="off"
             error={problems["company"]}
           />
           <TextField
-            label="Job title"
+            label={all.fields.job_title}
             bind:value={draft.job_title}
             disabled={kept.includes("job_title")}
             description={kept.includes("job_title")
-              ? "Saved by another app"
+              ? all.contact.otherApp
               : undefined}
             maxlength={256}
             autocomplete="off"
@@ -549,7 +534,7 @@
                 firstField()?.focus();
               }}
             >
-              More name fields
+              {t.moreNames}
             </Button>
           </span>
         {/if}
@@ -557,15 +542,14 @@
       <!-- The name of a new contact is in reach without scrolling. -->
       {#if !card}{@render picture()}{/if}
       <Rows
-        title="Phone"
-        one="Number"
+        words={t.phones}
         disabled={locked}
         bind:rows={draft.phones}
         add={() => newEntry(draft.phones.length ? "home" : "mobile")}
       >
         {#snippet row(phone: Draft["phones"][number])}
           <TextField
-            label="Number"
+            label={t.phones.value}
             type="tel"
             bind:value={phone.value}
             maxlength={64}
@@ -581,15 +565,14 @@
         {/snippet}
       </Rows>
       <Rows
-        title="Email"
-        one="Email"
+        words={t.emails}
         disabled={locked}
         bind:rows={draft.emails}
         add={() => newEntry(draft.emails.length ? "work" : "home")}
       >
         {#snippet row(email: Draft["emails"][number])}
           <TextField
-            label="Email address"
+            label={t.emails.value}
             type="email"
             bind:value={email.value}
             maxlength={256}
@@ -605,8 +588,7 @@
         {/snippet}
       </Rows>
       <Rows
-        title="Address"
-        one="Address"
+        words={t.addresses}
         disabled={locked}
         bind:rows={draft.addresses}
         add={() => newPlace(draft.addresses.length ? "work" : "home")}
@@ -614,7 +596,7 @@
         {#snippet row(place: PlaceDraft)}
           <div class="wide">
             <TextField
-              label={placeNames["street"] ?? ""}
+              label={all.address.street}
               rows={2}
               bind:value={place.street}
               maxlength={500}
@@ -626,7 +608,7 @@
             <!-- Few people have these. The street can hold them for the others. -->
             {#if !["extended", "po_box"].includes(part) || before.addresses.some((old) => old.key === place.key && old[part as "extended" | "po_box"])}
               <TextField
-                label={placeNames[part] ?? ""}
+                label={all.address[part]}
                 bind:value={place[part]}
                 maxlength={500}
                 autocomplete="off"
@@ -642,24 +624,24 @@
           />
         {/snippet}
       </Rows>
-      <section aria-label="Birthday">
-        <h3>Birthday</h3>
+      <section aria-label={t.birthday}>
+        <h3>{t.birthday}</h3>
         {#if kept.includes("birthday")}
-          <p class="hint">Saved by another app. Stube keeps it as it is.</p>
+          <p class="hint">{t.keptAsIs}</p>
         {:else}
           <div class="date">
             {#each order as part (part)}
               {#if part === "month"}
                 <Select
-                  label="Month"
-                  placeholder="None"
-                  options={[{ value: "", label: "None" }, ...months]}
+                  label={t.month}
+                  placeholder={t.noMonth}
+                  options={[{ value: "", label: t.noMonth }, ...months]}
                   disabled={locked}
                   bind:value={draft.month}
                 />
               {:else if part === "day"}
                 <TextField
-                  label="Day"
+                  label={t.day}
                   inputmode="numeric"
                   maxlength={2}
                   autocomplete="off"
@@ -669,11 +651,11 @@
                 />
               {:else}
                 <TextField
-                  label="Year"
+                  label={t.year}
                   inputmode="numeric"
                   maxlength={4}
                   autocomplete="off"
-                  placeholder="Optional"
+                  placeholder={t.optional}
                   bind:value={draft.year}
                 />
               {/if}
@@ -685,13 +667,11 @@
         {/if}
       </section>
       <TextField
-        label="Notes"
+        label={all.fields.notes}
         rows={4}
         bind:value={draft.notes}
         disabled={kept.includes("notes")}
-        description={kept.includes("notes")
-          ? "Saved by another app"
-          : undefined}
+        description={kept.includes("notes") ? all.contact.otherApp : undefined}
         maxlength={20000}
         error={problems["notes"]}
       />
@@ -700,20 +680,16 @@
   <div class="end">
     {#if out}
       <p role="alert" class="failed" tabindex="-1">
-        You are signed out, so nothing can be saved here. What you entered stays
-        on this page. Copy what you need, then reload the page and sign in
-        again.
+        {t.out}
       </p>
     {:else if refused !== undefined || failed}
       <p role="alert" class="failed" tabindex="-1">
         {#if refused}
           {refused}
         {:else if unconfirmed}
-          Could not confirm the save. {card
-            ? "The change may already be in the address book. Try again: it is made only once."
-            : "The contact may already be in the address book. Try again: it is added only once."}
+          {card ? t.changeUnknown : t.addUnknown}
         {:else}
-          Could not save. Check your connection and try again.
+          {t.failed}
         {/if}
       </p>
     {/if}
@@ -721,7 +697,7 @@
   <div class="actions">
     {#if !gone}
       <Button type="submit" variant="primary" loading={sending || scaling}>
-        {unconfirmed && !sending ? "Try again" : "Save"}
+        {unconfirmed && !sending ? all.tryAgain : all.save}
       </Button>
     {/if}
     <Button
@@ -731,7 +707,7 @@
         else if (await mayLeave()) done("closed");
       }}
     >
-      {gone || (unconfirmed && !sending) ? "Close" : "Cancel"}
+      {gone || (unconfirmed && !sending) ? all.close : all.cancel}
     </Button>
   </div>
 </form>
@@ -744,8 +720,8 @@
         if (!open) answer(false);
       }
     }
-    title="Discard what you entered?"
-    description="It is not saved."
+    title={t.discardTitle}
+    description={t.discardAbout}
   >
     {#snippet actions()}
       <Button
@@ -753,7 +729,7 @@
           answer(false);
         }}
       >
-        Keep editing
+        {t.keepEditing}
       </Button>
       <Button
         variant="danger"
@@ -761,7 +737,7 @@
           answer(true);
         }}
       >
-        Discard
+        {t.discard}
       </Button>
     {/snippet}
   </Dialog>
@@ -883,7 +859,10 @@
     border-block-start: 1px solid var(--line);
     background: var(--surface);
     /* The form goes on under the arrows above the keyboard, which one can see through. */
-    box-shadow: 0 var(--space-12) var(--surface), 0 calc(2 * var(--space-12)) var(--surface), 0 calc(3 * var(--space-12)) var(--surface);
+    box-shadow:
+      0 var(--space-12) var(--surface),
+      0 calc(2 * var(--space-12)) var(--surface),
+      0 calc(3 * var(--space-12)) var(--surface);
   }
   /* What has the focus is above that line. */
   fieldset :global(:is(input, textarea, button, [role="combobox"])) {

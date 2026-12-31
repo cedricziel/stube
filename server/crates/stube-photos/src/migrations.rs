@@ -125,6 +125,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "mounted-photos",
         sql: include_str!("../migrations/0024_mounted_photos.sql"),
     },
+    Migration {
+        version: 25,
+        name: "waiting-tries",
+        sql: include_str!("../migrations/0025_waiting_tries.sql"),
+    },
 ];
 
 #[cfg(test)]

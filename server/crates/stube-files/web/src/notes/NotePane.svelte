@@ -24,7 +24,7 @@
   import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
-  import { type Read, Ticks } from "../note-tick.ts";
+  import { type Failure as TickFailure, type Read, Ticks } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { pictureOf } from "../previews.ts";
@@ -123,6 +123,9 @@
     source?: boolean;
   } = $props();
 
+  // A pane keeps its note after it is gone, while a save it started may still finish.
+  const noteId = untrack(() => id);
+
   let phase = $state<"loading" | "ready" | "large" | "binary" | "failed">(
     "loading",
   );
@@ -176,6 +179,11 @@
       ? text.trim() !== start.trim()
       : own && base !== undefined && text !== (ticks?.text ?? base.text),
   );
+  // Taken back after a refusal: what was typed must not come back with the note.
+  $effect(() => {
+    if (phase !== "ready" || saving || ticks?.waiting || !base) return;
+    if (text === (ticks?.text ?? base.text)) desk.release(noteId);
+  });
   /** The note is a page to write in. Without its version nothing could be saved. */
   const writing = $derived(
     Writer != null && canEdit && !lost && (fresh || base !== undefined),
@@ -298,7 +306,7 @@
   const adding = bare
     ? undefined
     : untrack(() =>
-        desk.addingTo(id, (words) => {
+        desk.addingTo(noteId, (words) => {
           ctx.toast(words, { kind: "error" });
         }),
       );
@@ -436,7 +444,7 @@
   }
 
   async function open(): Promise<void> {
-    const left = await desk.left(id);
+    const left = await desk.left(noteId);
     if (gone) return;
     if (!left) {
       if (read) {
@@ -511,13 +519,13 @@
   /** Drops ticks bound to an earlier file version, as when the page moves to a copy. */
   function forgetTicks(): void {
     ticks = undefined;
-    desk.follow(id, undefined);
+    if (!gone) desk.follow(noteId, undefined);
   }
 
   /** Saves the ticks made in this version of the note. */
   function follow(read: string): void {
     forgetTicks();
-    if (!entry || !canEdit || base?.text !== read) return;
+    if (gone || !entry || !canEdit || base?.text !== read) return;
     let apart = false;
     over = read;
     const now: Ticks = new Ticks(
@@ -539,18 +547,53 @@
             if (other !== undefined) text = now.text;
             if (!gone) onsaved();
           }
+          if (other === undefined) {
+            // The server took a save, so what an earlier one was refused for is over.
+            offline = later = alone = false;
+            failure = "";
+          }
           if (!gone && other === undefined && text !== now.text) pace.typed();
         },
-        back: (before) => {
-          if (!own) text = before;
+        back: (before, trouble) => {
+          // Typed and taken back: there is no text of one's own to keep.
+          if (text === before) own = false;
+          if (!own) {
+            text = before;
+            return;
+          }
+          if (!trouble || gone) return;
+          if (trouble.kind === "changed") {
+            // Nothing was refused. The save of the text joins their change or keeps both.
+            pace.typed();
+            return;
+          }
+          loud = true;
+          if (trouble.kind === "unsure") {
+            offline = true;
+            later = false;
+            failure = "";
+            pace.again();
+          } else if (trouble.kind === "later") {
+            offline = false;
+            later = true;
+            failure = `${trouble.why} Nothing was saved. Your text is still here.`;
+            pace.again();
+          } else {
+            offline = false;
+            later = false;
+            failure = `${trouble.why} Nothing was saved. Your text is still here.`;
+            pace.stop();
+          }
         },
-        say: (words) => {
+        say: (words, trouble: TickFailure | undefined) => {
+          // With text of one's own, the save that carries it is what is said.
+          if (trouble && own && (!gone || saving)) return;
           ctx.toast(words, { kind: "error" });
         },
       },
     );
     ticks = now;
-    desk.follow(id, now);
+    desk.follow(noteId, now);
   }
 
   const pace = new Pace(() => void autosave());
@@ -565,7 +608,11 @@
 
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
-    if (!changed) return true;
+    if (!changed) {
+      // Until the page is ready, a draft that was refused may still be on its way into it.
+      if (phase === "ready") desk.release(noteId);
+      return true;
+    }
     pace.saving();
     loud = !quiet || offline || failure !== "";
     const sent = text;
@@ -582,12 +629,24 @@
       name: from?.name ?? named ?? nameOf(sent),
       text: sent,
     };
-    if (ticks?.waiting) {
+    const pending = ticks;
+    if (pending?.waiting) {
       // Two saves of one version would make the second a conflict.
-      desk.hold(id, { ...draft, base });
-      await ticks.flush();
+      desk.hold(noteId, { ...draft, base });
+      const trouble = await pending.flush();
+      // Somebody who leaves gets one try for the text itself, and is told what became of it.
+      if (trouble && trouble.kind !== "changed" && !gone) {
+        saving = false;
+        return false;
+      }
+      // Taken back while the ticks were on their way: there is nothing to save.
+      if (from && base && (text === base.text || text === pending.text)) {
+        desk.release(noteId);
+        saving = false;
+        return true;
+      }
     }
-    const report = await desk.save(id, { ...draft, base }).finally(() => {
+    const report = await desk.save(noteId, { ...draft, base }).finally(() => {
       saving = false;
     });
     offline = report.unsure === true;
@@ -651,8 +710,8 @@
     // After somebody else's change, this pane goes on with the separate note.
     base =
       written.base ?? (other ? undefined : base && { ...base, text: sent });
-    if (text === sent) own = false;
-    else if (!gone) pace.typed();
+    own = text !== sent;
+    if (own && !gone) pace.typed();
     if (base && entry) follow(sent);
     said = "Saved";
     if (other && !written.base) {
@@ -721,7 +780,7 @@
   }
 
   function discard(): void {
-    desk.drop(id);
+    desk.drop(noteId);
     pace.stop();
     offline = false;
     if (!entry) {

@@ -1,4 +1,5 @@
 import type { Address } from "./api.ts";
+import { texts } from "./texts/index.ts";
 
 /** Labels with a meaning of their own. Any other label is the person's own words. */
 export const phoneLabels = [
@@ -11,15 +12,25 @@ export const phoneLabels = [
   "fax",
   "pager",
   "other",
-];
+] as const;
 export const placeLabels = ["home", "work", "other"];
 
-export const capital = (text: string) =>
+const capital = (text: string) =>
   text.charAt(0).toLocaleUpperCase() + text.slice(1);
+
+const isKnown = (label: string): label is (typeof phoneLabels)[number] =>
+  (phoneLabels as readonly string[]).includes(label);
 
 /** A label as people read it. Without one, what the entry is. */
 export const labelWord = (label: string | null | undefined, what: string) =>
-  label == null ? what : phoneLabels.includes(label) ? capital(label) : label;
+  label == null ? what : isKnown(label) ? texts().labels[label] : label;
+
+/** What another app saved, or a field that Stube cannot read, by the server's word for it. */
+export function kindWord(kind: string) {
+  const known: Partial<Record<string, string>> = texts().contact.kinds;
+  const word = kind.replace("_", " ");
+  return known[word] ?? capital(word);
+}
 
 /** `1985-04-12`, or `--04-12` without a year, as a date in words. */
 export function dayInWords(day: string, locale: string) {

@@ -148,8 +148,6 @@ export const motionPath = (asset: TimelineAsset): string =>
 export const motionUrl = (api: ApiAccess, asset: TimelineAsset): string =>
   api.mediaUrl(motionPath(asset));
 
-/** For what is not translated yet; a translated screen takes `asset.previewUnavailable`. */
-export const PREVIEW_UNAVAILABLE = en.asset.previewUnavailable;
 
 /** A capture time without a zone, or an instant in the viewer's zone, in words; the text itself when it is no time. */
 export function takenText(
