@@ -4,6 +4,6 @@ One group, one PR, commit scope `ui` (and `sdk` for the generated Swift client).
 
 ## 1. Track artwork on Apple TV
 
-- [ ] 1.1 Start with failing `swift_test.dart` coverage for a binary `getMusicArtwork` request and failing `MediaTests` (`authenticatedRequests`, `libraryPages`, artwork denial) proving album title/artwork mapping, the full artwork ID path, size 600, bearer token, invalid ID rejection and 401/403 denial. Expose `getMusicArtwork` in `clients/tools/stube_api_gen/lib/src/swift.dart` and run `make api-client`.
-- [ ] 1.2 Start with the failing `MediaTests` above, extend `Entry` and `Media.Route` for track artwork, add one reusable `MusicTrackCard` tvOS view and use it in the existing Music `NavigationLink` label in `TV.swift` without altering title order, scopes, paging or playback.
-- [ ] 1.3 Run the focused generator and Swift tests, the signed tvOS simulator build, `make spec-check`, the isolated `verify` skill and applicable required CI checks before opening the PR.
+- [x] 1.1 Start with failing `swift_test.dart` coverage for a binary `getMusicArtwork` request and failing `MediaTests` (`authenticatedRequests`, `libraryPages`, artwork denial) proving album title/artwork mapping, the full artwork ID path, size 600, bearer token, invalid ID rejection and 401/403 denial. Expose `getMusicArtwork` in `clients/tools/stube_api_gen/lib/src/swift.dart` and run `make api-client`.
+- [x] 1.2 Start with the failing `MediaTests` above, extend `Entry` and `Media.Route` for track artwork, add one reusable `MusicTrackCard` tvOS view and use it in the existing Music `NavigationLink` label in `TV.swift` without altering title order, scopes, paging or playback.
+- [x] 1.3 Run the focused generator and Swift tests, the signed tvOS simulator build, `make spec-check`, the isolated `verify` skill and applicable required CI checks before opening the PR.

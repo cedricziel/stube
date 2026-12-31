@@ -11,7 +11,7 @@ struct Page {
 
 struct Entry: Identifiable {
     let id: String
-    var title, cover, kind, takenLocal: String?
+    var title, cover, kind, takenLocal, album, artwork: String?
     var artists: [String] = []
 }
 
@@ -23,7 +23,9 @@ extension Entry {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
     }
     init(_ track: TrackSummary) {
-        self.init(id: track.id, title: track.title, artists: track.artists.map(\.name))
+        self.init(
+            id: track.id, title: track.title, album: track.album?.title,
+            artwork: track.album?.artwork, artists: track.artists.map(\.name))
     }
 }
 
@@ -38,6 +40,7 @@ enum Route: Hashable {
     case thumb(String)
     case video(String)
     case track(String)
+    case artwork(String)
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -117,6 +120,9 @@ final class Media: Sendable {
         case .track(let id):
             _ = try local(id, "stube:music:track:")
             return try client.streamTrackRequest(id: id)
+        case .artwork(let id):
+            _ = try local(id, "stube:music:artwork:")
+            return try client.getMusicArtworkRequest(id: id, size: 600)
         }
     }
 

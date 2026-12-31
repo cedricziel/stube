@@ -104,11 +104,7 @@ struct Shelf: View {
                                 stream: Stream(api: api, route: .track(entry.id), connection: connection),
                                 title: entry.title ?? "Music")
                         } label: {
-                            VStack(alignment: .leading) {
-                                Text(entry.title ?? "Untitled")
-                                Text(entry.artists.joined(separator: ", "))
-                                    .font(.caption)
-                            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            MusicTrackCard(api: api, track: entry)
                         }
                     } else {
                         tile(entry)
