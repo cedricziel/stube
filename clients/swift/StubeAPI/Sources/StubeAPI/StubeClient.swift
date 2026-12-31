@@ -15,14 +15,30 @@ public struct StubeClient: Sendable {
 
     /// Throws `StubeClientError.origin` unless `origin` is an HTTPS address without a path.
     public init(origin: String, token: String, session: URLSession) throws {
+        self.origin = try Self.checked(origin)
+        self.token = token
+        self.session = session
+    }
+
+    /// A form to send to the token endpoint of `origin`, or to the one that ends a token, still
+    /// without a body and without a bearer token. Throws `StubeClientError.origin` as `init` does.
+    public static func tokenRequest(origin: String, revoking: Bool = false) throws -> URLRequest {
+        guard let url = URL(string: try checked(origin) + (revoking ? "/oauth/revoke" : "/oauth/token"))
+        else { throw StubeClientError.origin }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
+    private static func checked(_ origin: String) throws -> String {
         guard let url = URL(string: origin, encodingInvalidCharacters: false),
             url.scheme == "https", let host = url.host, !host.isEmpty,
             url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
             ["", "/"].contains(url.path)
         else { throw StubeClientError.origin }
-        self.origin = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
-        self.token = token
-        self.session = session
+        return origin.hasSuffix("/") ? String(origin.dropLast()) : origin
     }
 
     func request(_ path: [String], query: [(String, String?)]) throws -> URLRequest {
@@ -37,6 +53,29 @@ public struct StubeClient: Sendable {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        return request
+    }
+
+    /// Sends `request` and stores the answer in a file, which then belongs to the caller.
+    /// `started` gets the task, to follow or cancel it.
+    public func download(
+        _ request: URLRequest, started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }
+    ) async throws -> URL {
+        let (file, response) = try await session.download(for: request, delegate: NoRedirects(started: started))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            defer { try? FileManager.default.removeItem(at: file) }
+            guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            let problem = try? JSONDecoder().decode(StubeProblem.self, from: Data(contentsOf: file))
+            throw StubeResponseError(status: http.statusCode, problem: problem)
+        }
+        return file
+    }
+
+    func request(_ path: [String], query: [(String, String?)], posting body: some Encodable) throws -> URLRequest {
+        var request = try request(path, query: query)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(body)
         return request
     }
 
@@ -64,8 +103,14 @@ public struct StubeClient: Sendable {
 
 /// A redirect could carry the token to another server. Foundation on Linux (Swift 6.0) ignores this
 /// delegate, so there the session has to refuse redirects itself.
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(
+public final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    private let started: @Sendable (URLSessionTask) -> Void
+
+    public init(started: @escaping @Sendable (URLSessionTask) -> Void = { _ in }) { self.started = started }
+
+    public func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) { started(task) }
+
+    public func urlSession(
         _ session: URLSession, task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
