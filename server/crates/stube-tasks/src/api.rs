@@ -457,7 +457,11 @@ pub(super) fn item_schema() -> Value {
     json!({"type":"object","required":["id","label","checked","revision"],"properties":{
         "id":{"type":"string","format":"uuid"},"label":{"type":"string"},"checked":{"type":"boolean"},"revision":{"type":"integer","format":"int64"},
         "has_phone_notes":phone_notes(),
-        "repeats_on_phone":{"type":"boolean","description":"True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here."}}})
+        "repeats_on_phone":phone_repeats()}})
+}
+
+fn phone_repeats() -> Value {
+    json!({"type":"boolean","description":"True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here."})
 }
 
 fn phone_notes() -> Value {
@@ -471,7 +475,7 @@ pub(super) fn chore_schema() -> Value {
         "due_on":{"type":"string","format":"date"},
         "assignee":{"type":["string","null"],"description":"Global account ID from the household member list."},
         "revision":{"type":"integer","format":"int64"},
-        "has_phone_notes":phone_notes()}})
+        "has_phone_notes":phone_notes(),"repeats_on_phone":phone_repeats()}})
 }
 
 pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {

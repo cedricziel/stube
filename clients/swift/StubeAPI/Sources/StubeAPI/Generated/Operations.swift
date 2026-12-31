@@ -19,6 +19,13 @@ extension StubeClient {
             query: [("v", v), ("include_hidden", includeHidden.map { String($0) })])
     }
 
+    /// A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged.
+    public func getMusicArtworkRequest(id: String, size: Int? = nil) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "artwork", id],
+            query: [("size", size.map { String($0) })])
+    }
+
     /// The request `listAlbumAssets` sends.
     public func listAlbumAssetsRequest(id: String, cursor: String? = nil, limit: Int? = nil, newSince: String? = nil) throws -> URLRequest {
         try request(

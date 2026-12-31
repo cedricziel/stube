@@ -133,6 +133,9 @@ abstract class TransfersTexts {
   /// The copy did not finish.
   String get copyInterrupted;
 
+  /// The button of the Mac's own window that chooses the destination.
+  String get copyHere;
+
   /// Nobody chose a destination.
   String get copyNone;
 
@@ -287,6 +290,8 @@ class EnglishTransfersTexts extends TransfersTexts {
   @override
   String get copyInterrupted =>
       'Copy interrupted. Check the destination for partial files.';
+  @override
+  String get copyHere => 'Save new copy here';
   @override
   String get copyNone => 'No copy made.';
   @override

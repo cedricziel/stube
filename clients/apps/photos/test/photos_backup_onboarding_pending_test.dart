@@ -18,6 +18,7 @@ import 'package:photos/photos_backup_onboarding.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/pending_continue_fixture.dart';
+import 'support/app_fixture.dart' show settleOrFail;
 import 'support/german_screen.dart';
 import 'support/onboarding_ports.dart';
 
@@ -113,6 +114,12 @@ void main() {
     bool location = true,
     int? selected,
   }) async {
+    // The saved setup is a real file read, which on a loaded machine can outlast [settle].
+    await settleOrFail(
+      t,
+      done: () => _confirmSaved.evaluate().isNotEmpty,
+      what: 'the saved setup to be shown',
+    );
     await t.tap(_confirmSaved);
     await settle();
     expect(fake.reads, hasLength(1));

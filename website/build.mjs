@@ -57,7 +57,12 @@ function visible(src, tokens) {
   return kept;
 }
 
-const guides = groups.flatMap((group) => (group.guides = group.guides.map((src) => ({ src }))));
+const guides = groups.flatMap((group) => (group.guides = group.guides.map((src) => ({ src, lang: group.lang ?? "en" }))));
+// The words around a guide, in its language. Header and footer are the English homepage's.
+const words = {
+  en: { skip: "Skip to content", guides: "Guides", contents: "On this page", suggest: "Suggest a change to this guide" },
+  de: { skip: "Zum Inhalt springen", guides: "Anleitungen", contents: "Auf dieser Seite", suggest: "Änderung an dieser Anleitung vorschlagen" },
+};
 for (const guide of guides) {
   Object.assign(guide, load(`docs/${guide.src}`));
   const { title, description, slug } = guide.meta;
@@ -94,8 +99,10 @@ function resolve(guide, attribute, url) {
 const home = readFileSync(join(site, "index.html"), "utf8");
 const part = (tag, up) =>
   home.match(new RegExp(`<${tag}[^]*?</${tag}>`))[0].replace(/(href|src)="(?!https?:)([^"]*)"/g, (_, a, url) => `${a}="${up}${url}"`);
-const page = ({ title, summary, up, body }) => `<!doctype html>
-<html lang="en">
+const page = ({ title, summary, up, body, lang = "en" }) => {
+  const shared = (tag) => (lang === "en" ? part(tag, up) : part(tag, up).replace(`<${tag}`, `<${tag} lang="en"`));
+  return `<!doctype html>
+<html lang="${lang}">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -107,13 +114,14 @@ const page = ({ title, summary, up, body }) => `<!doctype html>
     <link rel="stylesheet" href="${up}style.css" />
   </head>
   <body>
-    <a class="skip" href="#main">Skip to content</a>
-    ${part("header", up)}
+    <a class="skip" href="#main">${words[lang].skip}</a>
+    ${shared("header")}
     ${body}
-    ${part("footer", up)}
+    ${shared("footer")}
   </body>
 </html>
 `;
+};
 
 check();
 rmSync(out, { recursive: true, force: true });
@@ -148,13 +156,15 @@ write("compatibility/index.html", page({
 
 const list = (up, current) =>
   groups
-    .map(({ title, guides }) => {
+    .map(({ title, guides, lang }) => {
+      // On a page in another language, the groups without one of their own are still English.
+      const marked = lang ?? (current && current.lang !== "en" ? "en" : undefined);
       const items = guides.map((g) => {
         const here = g === current ? ' aria-current="page"' : "";
         const summary = current ? "" : `<p>${escape(g.summary)}</p>`;
         return `<li><a href="${up}${g.slug}/"${here}>${escape(g.title)}</a>${summary}</li>`;
       });
-      return `<section><h2>${title}</h2><ul>${items.join("")}</ul></section>`;
+      return `<section${marked ? ` lang="${marked}"` : ""}><h2>${title}</h2><ul>${items.join("")}</ul></section>`;
     })
     .join("");
 
@@ -173,16 +183,17 @@ for (const guide of guides) {
     .replace(/(<(?:a|img)\b[^>]*?\b)(href|src)="([^"]*)"/g, (_, before, attribute, url) => `${before}${attribute}="${resolve(guide, attribute, url)}"`)
     .replaceAll("<img ", '<img loading="lazy" ');
   const sections = guide.shown.filter((t) => t.type === "heading" && t.depth === 2);
-  const contents = sections.length < 3 ? "" : `<details class="contents"><summary>On this page</summary><ul>${sections
+  const say = words[guide.lang];
+  const contents = sections.length < 3 ? "" : `<details class="contents"><summary>${say.contents}</summary><ul>${sections
     .map((t) => `<li><a href="#${t.id}">${escape(t.plain)}</a></li>`)
     .join("")}</ul></details>`;
   write(`docs/${guide.slug}/index.html`, page({
     ...guide,
     up: "../../",
-    body: `<div class="wrap reader"><main id="main" class="prose"><p class="crumb"><a href="../">Guides</a></p>
+    body: `<div class="wrap reader"><main id="main" class="prose"><p class="crumb"><a href="../">${say.guides}</a></p>
     <h1>${escape(guide.title)}</h1>${contents}${html}
-    <p class="crumb"><a href="${source}docs/${guide.src}">Suggest a change to this guide</a></p></main>
-    <nav class="sidebar" aria-label="Guides">${list("../", guide)}</nav></div>`,
+    <p class="crumb"><a href="${source}docs/${guide.src}">${say.suggest}</a></p></main>
+    <nav class="sidebar" aria-label="${say.guides}">${list("../", guide)}</nav></div>`,
   }));
 }
 

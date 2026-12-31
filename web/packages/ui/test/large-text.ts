@@ -1,11 +1,4 @@
-/** Doubles the text, as the text size of a phone does in its web view. */
-export function largeText(): void {
-  const root = document.documentElement;
-  for (const name of ["title", "body", "label", "meta", "display", "heading"]) {
-    const font = getComputedStyle(root).getPropertyValue(`--type-${name}`);
-    root.style.setProperty(
-      `--type-${name}`,
-      font.replace(/([\d.]+)px/, (_, size) => `${String(2 * Number(size))}px`),
-    );
-  }
+/** Shows the text at `scale` times its size, as Hub does for the text size of the phone. */
+export function largeText(scale = 2): void {
+  document.documentElement.style.setProperty("--text-scale", String(scale));
 }

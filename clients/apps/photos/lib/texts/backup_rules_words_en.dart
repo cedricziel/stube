@@ -211,7 +211,12 @@ class EnglishBackupRulesWords extends BackupRulesWords {
     ScheduleFailure failure,
     String device,
   ) => switch (failure) {
-    ScheduleFailure.refreshDenied || ScheduleFailure.refreshRestricted =>
+    // A switch that the iPhone's general one holds off is greyed out on the app's page.
+    ScheduleFailure.refreshDenied =>
+      '${scheduleFailed(ScheduleFailure.refreshRestricted, device)} If the '
+          'switch is greyed out, first turn on Background App Refresh under '
+          'Settings > General.',
+    ScheduleFailure.refreshRestricted =>
       'Background App Refresh is off for Stube Photos, so your $device backs '
           'up only while the app is open.',
     ScheduleFailure.schedule =>

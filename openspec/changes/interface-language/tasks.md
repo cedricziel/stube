@@ -14,8 +14,10 @@ and **Continue as** in German.
 - [x] 1.1 Start with `language_lookup_prefers_the_closest_match`, with `de-AT`, a list with weights, `fr`, a broken header and no header. Add the lookup and `Texts` for English and German to `stube-identity`.
 - [x] 1.2 Start with `invitation_is_german_for_a_german_browser` and `invitation_stays_english_for_others`. Move the texts of the pages for joining and recovery codes and of **Continue as** into `Texts`, with `lang` and `Vary`. Include the texts that `webauthn.js` shows.
 - [x] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for signing in, recovery links and the general error pages. A second pull request.
-- [ ] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests.
+- [x] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests.
 - [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
+- [x] 1.6 Start with `a_refusal_names_the_choice_in_the_persons_language`. The refusal that `/mcp` gives for a delete or overwrite names the choice as the person's consent page shows it.
+- [ ] 1.7 Show the MCP tool titles, and the clause that says when a tool always asks, in German on the consent page.
 
 ## 2. Choose the language
 
@@ -87,7 +89,7 @@ screen in German.
 - [x] 5.2g Start with `sending_as_a_guest_is_in_german`, `the_checked_copy_is_in_german` and `the_review_is_in_german`. Translate the guest page, the checked copy of a folder and files shared into Hub.
 - [x] 5.3a Keep every text of the offline folder in Hub on the Mac, of sending an edit from it and of stopping it from another device, in one catalogue. The existing tests show that no word changed.
 - [x] 5.3b `the_offline_folder_is_in_german`, `sending_an_edit_is_in_german`, `stopping_from_another_device_is_in_german`, `the_german_offline_folder_fits_large_text` and `a_message_follows_a_new_language`: the offline folder in Hub on the Mac speaks the language of the person.
-- [ ] 5.3c Start with a failing test for each. Translate what the save windows of the Mac say for Hub, and the note that Hub writes beside a change it set aside.
+- [x] 5.3c `the_checked_copy_is_in_german`, `the_note_beside_an_unreadable_edit_is_in_german` and `every_other_text_of_the_bar_and_the_zip_is_in_german`: what the save windows of the Mac say for Hub, and the note beside a change that Hub could not read, are in the language of the person.
 
 ## 6. Files in German
 
@@ -154,5 +156,5 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 
 ## 9. Guides in German
 
-- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
+- [x] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
 - [ ] 9.2 Run the proof from the proposal with `verify` and record it here.

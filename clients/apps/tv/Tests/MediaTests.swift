@@ -18,7 +18,15 @@ private let uuid = "01903111-1111-7111-8111-111111111111"
     #expect(
         try api.request(.track("stube:music:track:\(uuid)")).url?.path
             == "/api/music/v1/tracks/stube:music:track:\(uuid)/stream")
+    let artwork = try api.request(.artwork("stube:music:artwork:\(uuid)"))
+    #expect(
+        artwork.url?.absoluteString == "https://home.example/api/music/v1/artwork/stube:music:artwork:\(uuid)?size=600"
+    )
+    #expect(artwork.value(forHTTPHeaderField: "Authorization") == "Bearer stube_pat_test")
     #expect(throws: MediaError.invalid) { try api.request(.preview("../original")) }
+    for id in [uuid, "stube:photos:asset:\(uuid)", "stube:music:artwork:not-a-uuid"] {
+        #expect(throws: MediaError.invalid) { try api.request(.artwork(id)) }
+    }
     for server in ["http://home.example", "https://user@home.example", "https://home.example/?token=x"] {
         #expect(throws: MediaError.invalid) { try Media(server: server, token: "stube_pat_test") }
     }
@@ -50,10 +58,29 @@ private let pages = [
     "thumb_v":"1","has_motion":false}]}
     """#,
     "https://home.invalid/api/music/v1/tracks?sort=title": #"""
-    {"items":[{"id":"d","title":"Track","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
-    "artists":[{"id":"e","name":"Artist"}]}]}
+    {"items":[{"id":"d","title":"  Track  ","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
+    "artists":[{"id":"e","name":"  Artist  "}],
+    "album":{"id":"a","title":"  Album  ","artwork":"stube:music:artwork:\#(uuid)"}}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?cursor=blank&sort=title": #"""
+    {"items":[
+    {"id":"blank","title":"   ","file":"f","file_name":"  Voice Memo.m4a  ","mime":"audio/mp4","size":1,
+    "artists":[{"id":"e","name":"   "},{"id":"f","name":" Ada Lovelace "}],
+    "album":{"id":"a","title":"   ","artwork":"stube:music:artwork:\#(uuid)"}},
+    {"id":"unnamed","title":"\t ","file":"f","file_name":"   ","mime":"audio/mpeg","size":1,
+    "artists":[]}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?q=blue%2050%25%20north&sort=title": #"""
+    {"items":[{"id":"match","title":"Blue 50% North","file":"f","file_name":"b.mp3","mime":"audio/mpeg",
+    "size":1,"artists":[]}],"next_cursor":"next"}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?cursor=next&q=blue%2050%25%20north&sort=title": #"""
+    {"items":[{"id":"match2","title":"Blue 50% North Live","file":"f","file_name":"b2.mp3","mime":"audio/mpeg",
+    "size":1,"artists":[]}],"next_cursor":null}
     """#,
 ]
+
+private let artwork = Data([0xff, 0xd8, 0xff, 0xd9])
 
 private final class Fixture: URLProtocol, @unchecked Sendable {
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -67,6 +94,12 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
         var status = 403
         if ok, let page = pages[url.absoluteString] {
             data = Data(page.utf8)
+            status = 200
+        } else if ok, url.path == "/api/music/v1/artwork/stube:music:artwork:\(uuid)",
+            url.query == "size=600"
+        {
+            data = artwork
+            headers = ["Content-Type": "image/jpeg"]
             status = 200
         } else if ok, let range = request.value(forHTTPHeaderField: "Range"), url.path.hasSuffix("/stream") {
             let parts = range.dropFirst(6).split(separator: "-").compactMap { Int($0) }
@@ -91,25 +124,185 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     }
 }
 
-@MainActor @Test func playback() async throws {
+@MainActor
+private func makeConnection(_ api: Media) -> Connection {
+    let connection = Connection(
+        server: "https://home.invalid", read: { _ in nil }, save: { _, _ in }, oauth: OAuth()
+    )
+    connection.api = api
+    return connection
+}
+
+@MainActor
+private func makeTrackStream() throws -> (Media, Connection, TVMedia.Stream) {
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [Fixture.self]
     let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    let connection = makeConnection(api)
+    let stream = TVMedia.Stream(
+        api: api, route: .track("stube:music:track:\(uuid)"), connection: connection
+    )
+    return (api, connection, stream)
+}
+
+@MainActor
+private func wait(_ condition: @MainActor () -> Bool) async -> Bool {
+    let clock = ContinuousClock()
+    let deadline = clock.now + .seconds(10)
+    while !condition() {
+        if clock.now >= deadline { return false }
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+    return true
+}
+
+@Test func unavailableDurationDisablesSeeking() {
+    for value in [nil, Double.nan, .infinity, -.infinity, 0, -1] as [Double?] {
+        var progress = TrackProgress(duration: value)
+        #expect(progress.duration == nil)
+        #expect(progress.seek(by: 10) == nil)
+        #expect(progress.elapsed == 0)
+        progress.update(elapsed: .nan)
+        #expect(progress.elapsed == 0 && progress.elapsed.isFinite)
+    }
+}
+
+@MainActor @Test func finiteProgressTracksPlaybackAndPause() async throws {
+    let (api, _, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
+    try #require(await wait { stream.duration == 1 })
+    #expect(stream.elapsed == 0)
+    #expect(!stream.isPlaying && !stream.ended)
+
+    stream.play()
+    #expect(stream.isPlaying)
+    #expect(await wait { stream.elapsed > 0.05 })
+    #expect(stream.elapsed.isFinite && stream.elapsed >= 0 && stream.elapsed <= 1)
+
+    stream.togglePlayback()
+    #expect(!stream.isPlaying)
+    #expect(await wait { stream.player.timeControlStatus == .paused })
+    let paused = stream.elapsed
+
+    stream.togglePlayback()
+    #expect(stream.isPlaying)
+    #expect(await wait { stream.elapsed > paused })
+    #expect(stream.elapsed <= 1)
+}
+
+@MainActor @Test func seekingIsBoundedAndIgnoresInvalidDuration() async throws {
+    let (api, _, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
+    try #require(await wait { stream.duration == 1 })
+
+    stream.skip(seconds: 10)
+    #expect(stream.elapsed == 1)
+    #expect(stream.ended && !stream.isPlaying)
+    stream.skip(seconds: -10)
+    let item = try #require(stream.player.currentItem)
+    NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+    #expect(stream.elapsed == 0)
+    #expect(!stream.ended)
+    stream.skip(seconds: 0.25)
+    #expect(stream.elapsed == 0.25)
+    stream.skip(seconds: .nan)
+    #expect(stream.elapsed == 0.25)
+
+    var progress = TrackProgress(duration: 1)
+    progress.update(elapsed: 0.5)
+    #expect(progress.seek(by: 10) == 1)
+    #expect(progress.seek(by: -10) == 0)
+    #expect(progress.seek(by: .infinity) == nil)
+}
+
+@MainActor @Test func endAndReplayRestartFromBeginning() async throws {
+    let (api, _, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
+    try #require(await wait { stream.duration == 1 })
+    stream.play()
+    try #require(await wait { stream.ended })
+    #expect(!stream.isPlaying)
+    #expect(stream.elapsed == 1)
+
+    stream.togglePlayback()
+    #expect(!stream.ended && stream.isPlaying)
+    #expect(stream.elapsed == 0)
+    #expect(await wait { stream.elapsed > 0.05 })
+    #expect(stream.elapsed <= 1)
+}
+
+@MainActor @Test func stoppingCleansEveryObservation() async throws {
+    let (api, connection, stream) = try makeTrackStream()
     defer { api.close() }
-    let connection = Connection()
-    connection.api = api
-    let stream = Stream(api: api, route: .track("stube:music:track:\(uuid)"), connection: connection)
-    defer { stream.stop() }
+    try #require(await wait { stream.duration == 1 })
+    stream.play()
+    #expect(await wait { stream.elapsed > 0.05 })
+    let item = try #require(stream.player.currentItem)
+
+    stream.stop()
+    #expect(stream.player.currentItem == nil)
+    #expect(!stream.isPlaying && !stream.ended)
+    #expect(stream.elapsed == 0 && stream.duration == nil)
+    #expect(connection.playing == nil)
+
+    NotificationCenter.default.post(name: .AVPlayerItemDidPlayToEndTime, object: item)
+    await Task.yield()
+    #expect(!stream.ended && stream.elapsed == 0)
+}
+
+@MainActor @Test func backgroundAndSignOutStopPlayback() async throws {
+    let (api, connection, stream) = try makeTrackStream()
+    defer { api.close() }
+    try #require(await wait { stream.duration == 1 })
+    stream.play()
+    #expect(await wait { stream.elapsed > 0.05 })
+    connection.suspend()
+    #expect(connection.api == nil)
+    #expect(stream.player.currentItem == nil && !stream.isPlaying)
+    #expect(stream.elapsed == 0 && stream.duration == nil)
+
+    let (secondAPI, secondConnection, second) = try makeTrackStream()
+    defer { secondAPI.close() }
+    try #require(await wait { second.duration == 1 })
+    second.play()
+    #expect(await wait { second.elapsed > 0.05 })
+    await secondConnection.signOut()
+    #expect(secondConnection.api == nil)
+    #expect(second.player.currentItem == nil && !second.isPlaying)
+    #expect(second.elapsed == 0 && second.duration == nil)
+}
+
+@MainActor @Test func playback() async throws {
+    let (api, connection, stream) = try makeTrackStream()
+    defer {
+        stream.stop()
+        api.close()
+    }
     let asset = try #require(stream.player.currentItem?.asset)
     let duration = try await asset.load(.duration)
     #expect(duration.seconds == 1)
-    connection.playing = stream
+    stream.play()
     let denied = Stream(api: api, route: .video("stube:photos:asset:\(uuid)"), connection: connection)
     defer { denied.stop() }
+    denied.togglePlayback()
+    denied.skip(seconds: 10)
+    #expect(connection.playing === stream)
+    #expect(denied.duration == nil && denied.elapsed == 0 && !denied.isPlaying)
     let video = try #require(denied.player.currentItem?.asset)
     _ = try? await video.load(.duration)
     #expect(connection.api == nil)
     #expect(stream.player.currentItem == nil)
+    #expect(!stream.isPlaying && stream.elapsed == 0 && stream.duration == nil)
+    #expect(connection.playing == nil)
 }
 
 @Test func libraryPages() async throws {
@@ -120,12 +313,69 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     let albums = try await api.page(.albums)
     #expect(albums.nextCursor == "a&b")
     #expect(albums.items.first?.cover == "b")
+    #expect(albums.items.first?.count == 1)
     let album = try #require(albums.items.first?.id)
     let contents = try await api.page(.contents(album), cursor: albums.nextCursor)
     #expect(contents.items.map(\.kind) == ["video"])
     #expect(contents.nextCursor == nil)
     let music = try await api.page(.tracks)
+    #expect(music.items.first?.displayTitle == "Track")
+    #expect(music.items.first?.displayArtists == ["Artist"])
+    #expect(music.items.first?.displayAlbum == "Album")
     #expect(music.items.first?.artists == ["Artist"])
+    #expect(music.items.first?.album == "Album")
+    #expect(music.items.first?.artwork == "stube:music:artwork:\(uuid)")
+    let (image, response) = try await api.read(.artwork("stube:music:artwork:\(uuid)"))
+    #expect(image == artwork)
+    #expect(response.statusCode == 200)
     await #expect(throws: MediaError.denied) { try await api.page(.tracks, cursor: "unknown") }
     await #expect(throws: MediaError.invalid) { try await api.page(.contents("stube:photos:asset:\(uuid)")) }
+    await #expect(throws: MediaError.denied) {
+        _ = try await Media(
+            server: "https://home.invalid", token: "stube_pat_wrong", config: config
+        ).read(.artwork("stube:music:artwork:\(uuid)"))
+    }
+}
+
+@Test func trackTitleSearchSendsTrimmedQueryAndPages() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let search = TrackTitleSearch("  blue 50% north  ")
+    #expect(search.title == "blue 50% north")
+    #expect(TrackTitleSearch(" \n\t ").title == nil)
+    #expect(TrackTitleSearch(" \n\t ") == .all)
+    let all = try await api.page(.tracks)
+    #expect(all.items.first?.id == "d")
+    let cleared = try await api.page(.tracks, search: TrackTitleSearch("   "))
+    #expect(cleared.items.map(\.id) == all.items.map(\.id))
+    let first = try await api.page(.tracks, search: search)
+    #expect(first.items.first?.id == "match")
+    #expect(first.nextCursor == "next")
+    let second = try await api.page(.tracks, cursor: first.nextCursor, search: search)
+    #expect(second.items.first?.id == "match2")
+    #expect(second.nextCursor == nil)
+    let albums = try await api.page(.albums)
+    #expect(albums.items.first?.id == "stube:photos:album:\(uuid)")
+    await #expect(throws: MediaError.denied) {
+        _ = try await api.page(.tracks, search: TrackTitleSearch("denied"))
+    }
+}
+
+@Test func blankTrackDetailsUseFileNameAndDropEmptyLines() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let music = try await api.page(.tracks, cursor: "blank")
+    let named = try #require(music.items.first)
+    #expect(named.displayTitle == "Voice Memo.m4a")
+    #expect(named.displayArtists == ["Ada Lovelace"])
+    #expect(named.displayAlbum == nil)
+    #expect(named.displayTitle == named.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines))
+    let unnamed = try #require(music.items.dropFirst().first)
+    #expect(unnamed.displayTitle == "Untitled")
+    #expect(unnamed.displayArtists.isEmpty)
+    #expect(unnamed.displayAlbum == nil)
 }

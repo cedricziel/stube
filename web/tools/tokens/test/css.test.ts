@@ -113,8 +113,16 @@ describe("tokens.css", () => {
   it("typography_shorthands_reach_shadow_roots", () => {
     // Classes do not cross shadow boundaries; custom properties inherit into them.
     const light = block(css, ':root,\n[data-theme="light"]');
-    expect(light).toContain("--type-label: 550 14px/1.4286 var(--font-sans);");
-    expect(light).toContain("--type-code: 450 13px/1.5385 var(--font-mono);");
+    expect(light).toContain(
+      "--type-label: 550 calc(14px * var(--text-scale, 1))/1.4286 var(--font-sans);",
+    );
+    expect(light).toContain(
+      "--type-code: 450 calc(13px * var(--text-scale, 1))/1.5385 var(--font-mono);",
+    );
+    // A field never gets the small text that makes an iPhone zoom in.
+    expect(light).toContain(
+      "--type-body-touch: 400 calc(16px * max(1, var(--text-scale, 1)))/1.5 var(--font-sans);",
+    );
     // `font` has no letter-spacing slot.
     expect(light).toContain("--type-title-tracking: -0.22px;");
   });
@@ -132,7 +140,9 @@ describe("typography.css", () => {
     expect(block(css, ".type-body")).toContain(
       "font-family: var(--font-sans);",
     );
-    expect(block(css, ".type-body")).toContain("font-size: 15px;");
+    expect(block(css, ".type-body")).toContain(
+      "font-size: calc(15px * var(--text-scale, 1));",
+    );
     expect(block(css, ".type-body")).toContain("line-height: 1.4667;");
     expect(block(css, ".type-code")).toContain(
       "font-family: var(--font-mono);",

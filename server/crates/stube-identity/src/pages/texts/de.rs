@@ -2,6 +2,8 @@
 
 use stube_sdk::Role;
 
+use super::account::{DE_LINKING, DE_SECURITY, DE_SETUP};
+use super::apps::{DE_CONSENT, DE_DEVICE_SETUP};
 use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(super) fn role(role: Role) -> &'static str {
@@ -181,7 +183,7 @@ pub(super) const DE: Texts = Texts {
         as_account: "als",
         in_household: "im Haushalt",
         sentence_end: " anmelden.",
-        it_may: "Es darf dann:",
+        it_may: "Die Anwendung darf dann:",
         photos: "Deine Fotos und Videos ansehen",
         music: "Deine Musik hören",
         allow: "Erlauben",
@@ -203,4 +205,10 @@ pub(super) const DE: Texts = Texts {
             "Ein Gerät meldet sich in einem Haushalt an. Lass dich von jemandem aus deinem einladen.",
         ),
     },
+    security: DE_SECURITY,
+    setup: DE_SETUP,
+    linking: DE_LINKING,
+    consent: DE_CONSENT,
+    device_setup: DE_DEVICE_SETUP,
+    tag: "de",
 };

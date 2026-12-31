@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Dieses Gerät einrichten · Stube</title>
+<link rel="stylesheet" href="/static/stube.css">
+<script src="/static/device-setup.js" defer></script>
+</head>
+<body>
+<main class="card">
+<p class="brand"><span class="mark" aria-hidden="true"></span> Stube</p>
+
+
+<h1>Dieses Gerät einrichten</h1>
+<noscript><p class="error">Diese Seite braucht JavaScript. Schalte es ein und öffne dann den Link noch einmal.</p></noscript>
+<p id="setup-checking" role="status" hidden data-and="und" data-unreachable="Stube ist nicht erreichbar. Prüfe deine Verbindung." data-next-page="Die nächste Seite öffnet DAVx5." data-file="Die Datei ist unterwegs. Folge jetzt dem nächsten Schritt oben." data-no-page="Keine Seite geöffnet" data-no-file="Keine Datei angekommen">Der Link wird geprüft …</p>
+<div id="setup-failed" hidden>
+<p class="error" role="alert"></p>
+<button type="button">Noch einmal versuchen</button>
+</div>
+<div id="setup-missing" role="alert" hidden>
+<p>Diese Seite hat keinen Link mehr. Wenn du sie neu lädst oder ihre Adresse in einen anderen Browser kopierst, geht der Link verloren.</p>
+<p>Nimm Safari. Öffne den Link noch einmal aus Stube oder wähle dort <b>Dieses Gerät einrichten</b>, um einen neuen zu erstellen.</p>
+</div>
+<div id="setup-dead" role="alert" hidden>
+<p>Dieser Link funktioniert nicht. Ein Link gilt einmal und 10 Minuten lang. Öffne Stube und wähle <b>Dieses Gerät einrichten</b>, um einen neuen zu erstellen.</p>
+</div>
+<div id="setup-used" role="alert" hidden>
+<p>Dieser Link ist verbraucht, Stube hat ihn also beantwortet. Auf iPhone, iPad oder Mac findest du die Datei in den Einstellungen oder unter Downloads.</p>
+<p>Ist dort nichts, öffne Stube und wähle noch einmal <b>Dieses Gerät einrichten</b>, mit demselben Gerätenamen.</p>
+</div>
+<div id="setup-ready" hidden>
+<p class="intro">Fügt <span data-of="apps"></span> von <b data-of="household"></b> zu den eigenen Apps des Geräts hinzu.</p>
+<dl class="facts">
+<dt>Server</dt><dd data-of="server"></dd>
+<dt>Konto</dt><dd data-of="username"></dd>
+<dt>Gerät</dt><dd data-of="device"></dd>
+</dl>
+<p class="warning">Prüfe, dass das dein Konto ist. Mit dem Link von jemand anderem landet bei dieser Person, was du auf diesem Gerät in <span data-of="apps"></span> einträgst.</p>
+<p>Hast du <span data-of="apps"></span> dieses Haushalts schon einmal von Hand auf dem Gerät hinzugefügt, dann entferne zuerst diese Konten. Sonst siehst du alles doppelt.</p>
+<div data-on="phone">
+<h2>Auf iPhone oder iPad</h2>
+<ol class="steps">
+<li>Nimm Safari. Tippe auf <b>Einrichtungsdatei laden</b> und erlaube den Download.</li>
+<li>Öffne die Einstellungen und tippe auf das geladene Profil. Siehst du es nicht, öffne „Allgemein“ und dann „VPN und Geräteverwaltung“.</li>
+<li>Tippe auf „Installieren“. Mach das innerhalb von 8 Minuten, sonst löscht das Gerät die Datei.</li>
+</ol>
+</div>
+<div data-on="mac">
+<h2>Auf einem Mac</h2>
+<ol class="steps">
+<li>Klicke auf <b>Einrichtungsdatei laden</b> und öffne die Datei.</li>
+<li>Öffne die Systemeinstellungen, dann „Allgemein“ und „Geräteverwaltung“. Öffne das Profil und installiere es.</li>
+<li>Lösche <code>stube.mobileconfig</code> aus den Downloads. Die Datei enthält ein Passwort, das Zugriff gibt auf: <span data-of="apps"></span>.</li>
+</ol>
+</div>
+<div data-on="android">
+<h2>Auf Android</h2>
+<ol class="steps">
+<li>Android braucht dafür eine zusätzliche App. Installiere zuerst <b>DAVx5</b>.</li>
+<li id="setup-own" hidden>Für <span data-of="own"></span> installiere außerdem <b>Tasks.org</b>. DAVx5 gleicht deine Listen ab, und Tasks.org zeigt sie an.</li>
+<li>Tippe auf <b>Weiter mit DAVx5</b>. Die nächste Seite öffnet die App, schon ausgefüllt.</li>
+</ol>
+</div>
+<p data-on="phone mac">Das Gerät nennt die Datei „nicht signiert“, weil ein Server zu Hause kein Zertifikat hat, das Apple kennt. Das ist zu erwarten.</p>
+<form method="post" action="/device-setup">
+<input type="hidden" name="token">
+<button type="submit" class="primary" data-on="phone mac">Einrichtungsdatei laden</button>
+<button type="submit" class="primary" name="to" value="davx5" data-on="android">Weiter mit DAVx5</button>
+</form>
+<div id="setup-sent">
+<p role="status"></p>
+<button type="button" hidden>Keine Datei angekommen</button>
+</div>
+<h2>Später entfernen</h2>
+<p><span data-on="phone mac">Entferne das Profil an derselben Stelle.</span> <span data-on="android">Entferne das Konto in DAVx5.</span> Die Konten und ihre Daten verschwinden dann vom Gerät. Damit das Gerät nicht mehr abgleicht, trenne es in Stube.</p>
+</div>
+
+</main>
+</body>
+</html>

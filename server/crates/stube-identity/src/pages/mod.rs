@@ -20,6 +20,7 @@ mod resume;
 mod tests;
 mod texts;
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -42,7 +43,7 @@ use crate::accounts::{AccountError, Accounts};
 use crate::authn::ip::ClientIpConfig;
 use crate::authn::login::{Login, LoginError};
 use crate::authn::passkey::{CeremonyId, Passkeys};
-use crate::authn::passkey::{PasskeyError, PasskeyId};
+use crate::authn::passkey::{PasskeyError, PasskeyId, PasskeyInfo};
 use crate::authn::password::PasswordError;
 use crate::authn::session::{Amr, NewSession, SESSION_COOKIE, Session, Sessions};
 use crate::authn::totp::TotpSecret;
@@ -103,7 +104,12 @@ pub struct PagesConfig {
     pub public_url: Url,
     /// How the client IP is found.
     pub client_ip: ClientIpConfig,
+    /// What each module is called, for the pages that say what an application may do.
+    pub module_names: ModuleNames,
 }
+
+/// Module id, then BCP 47 tag, then the module's name in that language.
+pub type ModuleNames = BTreeMap<String, BTreeMap<String, String>>;
 
 impl PagesConfig {
     /// Pages at `public_url` behind no proxy.
@@ -112,7 +118,16 @@ impl PagesConfig {
         Self {
             public_url,
             client_ip: ClientIpConfig::default(),
+            module_names: ModuleNames::new(),
         }
+    }
+
+    /// The same pages behind `client_ip`, calling the modules `module_names`.
+    #[must_use]
+    pub fn with(mut self, client_ip: ClientIpConfig, module_names: ModuleNames) -> Self {
+        self.client_ip = client_ip;
+        self.module_names = module_names;
+        self
     }
 }
 
@@ -723,8 +738,8 @@ struct PasskeyRow {
     id: String,
     name: String,
     possibly_cloned: bool,
-    created: String,
-    last_used: String,
+    /// When it was added and last used, as one line.
+    used: String,
 }
 
 #[expect(
@@ -734,6 +749,7 @@ struct PasskeyRow {
 #[derive(Template)]
 #[template(path = "account_security.html")]
 struct AccountSecurityPage {
+    t: &'static Texts,
     passkeys_available: bool,
     restricted: bool,
     /// Restricted because the account has no sign-in method yet, not because of a recovery.
@@ -1208,11 +1224,9 @@ async fn logout(
         Err(()) => return unavailable(),
     };
     if !csrf::verify(session.csrf_secret(), "logout", &form.csrf) {
-        return message(
-            StatusCode::FORBIDDEN,
-            "Request refused",
-            "This form has expired. Reload the page and try again.",
-        );
+        let t = texts::current();
+        let refused = (t.common.refused, t.common.expired_form);
+        return message_in(t, StatusCode::FORBIDDEN, refused);
     }
     end_session(&pages, &headers, "/login").await
 }
@@ -1315,7 +1329,7 @@ enum Reply {
 impl Reply {
     fn refuse(self, status: StatusCode, title: &str, detail: &str) -> Response {
         match self {
-            Self::Page => message(status, title, detail),
+            Self::Page => message_in(texts::current(), status, (title, detail)),
             Self::Json => json_error(status, detail),
         }
     }
@@ -1327,7 +1341,7 @@ impl Reply {
             Self::Json => (
                 StatusCode::UNAUTHORIZED,
                 Json(json!({
-                    "message": "Sign in again to make this change.",
+                    "message": texts::current().security.sign_in_again,
                     "redirect": "/login",
                 })),
             )
@@ -1352,26 +1366,17 @@ async fn change_session(
         Ok(Some(session)) => session,
         Ok(None) => return Err(reply.sign_in()),
         Err(()) => {
-            return Err(reply.refuse(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Sign-in is unavailable",
-                "Stube could not finish this right now. Try again in a moment.",
-            ));
+            let (title, detail) = texts::current().common.unavailable;
+            return Err(reply.refuse(StatusCode::SERVICE_UNAVAILABLE, title, detail));
         }
     };
     if !csrf::verify(session.csrf_secret(), form, presented_csrf) {
-        return Err(reply.refuse(
-            StatusCode::FORBIDDEN,
-            "Request refused",
-            "This form has expired. Reload the page and try again.",
-        ));
+        let t = &texts::current().common;
+        return Err(reply.refuse(StatusCode::FORBIDDEN, t.refused, t.expired_form));
     }
     if session.restricted && change != Change::Enrol {
-        return Err(reply.refuse(
-            StatusCode::FORBIDDEN,
-            "Add a sign-in method first",
-            "After signing in with a recovery code, add a passkey or a password first.",
-        ));
+        let (title, detail) = texts::current().security.method_first;
+        return Err(reply.refuse(StatusCode::FORBIDDEN, title, detail));
     }
     if pages.0.clock.now() - session.auth_time > FRESH_AUTH {
         return Err(reply.sign_in());
@@ -1462,14 +1467,6 @@ async fn recovery_offer(State(pages): State<Pages>, headers: HeaderMap) -> Respo
     }
 }
 
-/// The note when a credential was added but the session stayed restricted.
-const ADDED_SIGN_IN_AGAIN: &str = "Your new sign-in method was saved. Sign in with it to continue.";
-
-fn format_time(time: time::OffsetDateTime) -> String {
-    let format = time::macros::format_description!("[year]-[month]-[day] [hour]:[minute] UTC");
-    time.format(format).unwrap_or_default()
-}
-
 async fn account_security(State(pages): State<Pages>, headers: HeaderMap) -> Response {
     let session = match require_session(&pages, &headers).await {
         Ok(session) => session,
@@ -1512,6 +1509,18 @@ async fn authenticator_setup(
 enum Key {
     Asked,
     Withheld,
+}
+
+fn passkey_row(t: &Texts, p: PasskeyInfo) -> PasskeyRow {
+    PasskeyRow {
+        id: p.id.uuid().to_string(),
+        name: p.name,
+        possibly_cloned: p.possibly_cloned,
+        used: (t.security.passkey_used)(
+            &(t.security.time)(p.created_at),
+            p.last_used_at.map(t.security.time).as_deref(),
+        ),
+    }
 }
 
 /// Renders `/account/security` for `session`. Only a restricted session that
@@ -1589,22 +1598,15 @@ async fn security_page(
         None
     };
     let secret_csrf = |form| csrf::token(session.csrf_secret(), form);
+    let t = texts::current();
     render(
         &AccountSecurityPage {
+            t,
             passkeys_available: pages.0.passkeys.available(),
             restricted: session.restricted,
             new_account: session.restricted && session.amr.is_empty(),
             message: note.map(str::to_owned),
-            passkeys: passkeys
-                .into_iter()
-                .map(|p| PasskeyRow {
-                    id: p.id.uuid().to_string(),
-                    name: p.name,
-                    possibly_cloned: p.possibly_cloned,
-                    created: format_time(p.created_at),
-                    last_used: p.last_used_at.map_or_else(|| "never".into(), format_time),
-                })
-                .collect(),
+            passkeys: passkeys.into_iter().map(|p| passkey_row(t, p)).collect(),
             has_password,
             no_recovery_codes,
             linked,
@@ -1700,12 +1702,13 @@ async fn passkey_register_finish(
                 let next = after_enrolment(&pages, &session, &headers).await;
                 Json(json!({ "redirect": next })).into_response()
             } else {
-                json_error(StatusCode::SERVICE_UNAVAILABLE, ADDED_SIGN_IN_AGAIN)
+                let detail = texts::current().security.saved_sign_in.1;
+                json_error(StatusCode::SERVICE_UNAVAILABLE, detail)
             }
         }
         Err(PasskeyError::InvalidName) => json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "Give the passkey a name of up to 100 characters.",
+            texts::current().security.passkey_name,
         ),
         Err(
             PasskeyError::CeremonyInvalid
@@ -1713,7 +1716,7 @@ async fn passkey_register_finish(
             | PasskeyError::AlreadyRegistered,
         ) => json_error(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "That passkey could not be added. Try again.",
+            texts::current().passkey.try_again,
         ),
         Err(error) => json_registration_unavailable(&error),
     }
@@ -1752,16 +1755,15 @@ async fn passkey_delete(
         .await
     {
         Ok(()) => Redirect::to("/account/security").into_response(),
-        Err(PasskeyError::NotFound) => message(
-            StatusCode::NOT_FOUND,
-            "Passkey not found",
-            "That passkey does not exist or was already removed.",
-        ),
+        Err(PasskeyError::NotFound) => {
+            let t = texts::current();
+            message_in(t, StatusCode::NOT_FOUND, t.security.passkey_not_found)
+        }
         Err(PasskeyError::LastCredential) => {
             security_page(
                 &pages,
                 &session,
-                Some("This is your only way to sign in. Add another passkey or a password first."),
+                Some(texts::current().security.only_passkey),
                 Key::Withheld,
                 StatusCode::CONFLICT,
             )
@@ -1806,7 +1808,7 @@ async fn password_set(
         return security_page(
             &pages,
             &session,
-            Some("This form has expired. Scan the new code and try again."),
+            Some(texts::current().security.scan_again),
             Key::Asked,
             StatusCode::UNPROCESSABLE_ENTITY,
         )
@@ -1824,17 +1826,13 @@ async fn password_set(
                 let next = after_enrolment(&pages, &session, &headers).await;
                 return Redirect::to(&next).into_response();
             }
-            return message(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Saved",
-                ADDED_SIGN_IN_AGAIN,
-            );
+            let t = texts::current();
+            let saved = t.security.saved_sign_in;
+            return message_in(t, StatusCode::SERVICE_UNAVAILABLE, saved);
         }
-        Err(PasswordError::TooShort) => "Use at least 12 characters.",
-        Err(PasswordError::TooLong) => "Use at most 128 characters.",
-        Err(PasswordError::InvalidTotpCode) => {
-            "That code does not match. Scan the new code and enter the number it shows."
-        }
+        Err(PasswordError::TooShort) => texts::current().security.password_short,
+        Err(PasswordError::TooLong) => texts::current().security.password_long,
+        Err(PasswordError::InvalidTotpCode) => texts::current().security.code_wrong,
         Err(error) => {
             tracing::error!(%error, "could not set a password");
             return unavailable();
@@ -1918,6 +1916,7 @@ async fn recovery_codes(
 #[derive(Template)]
 #[template(path = "setup.html")]
 struct SetupPage {
+    t: &'static Texts,
     passkeys_available: bool,
     token: String,
     resume: bool,
@@ -1928,11 +1927,9 @@ struct SetupPage {
 }
 
 fn setup_not_found() -> Response {
-    message(
-        StatusCode::NOT_FOUND,
-        "This page doesn’t exist.",
-        "This setup link is not valid. Use the link from the server log or the setup-token file.",
-    )
+    let t = texts::current();
+    let invalid = (t.common.not_found.0, t.setup.invalid_link);
+    message_in(t, StatusCode::NOT_FOUND, invalid)
 }
 
 #[derive(Deserialize)]
@@ -1970,6 +1967,7 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
             };
             render(
                 &SetupPage {
+                    t: texts::current(),
                     passkeys_available: pages.0.passkeys.available(),
                     token,
                     resume,
@@ -2094,6 +2092,7 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
     let retry = |note: &str| {
         render(
             &SetupPage {
+                t: texts::current(),
                 passkeys_available: pages.0.passkeys.available(),
                 token: form.token.clone(),
                 resume: false,
@@ -2114,20 +2113,18 @@ async fn setup_submit(State(pages): State<Pages>, request: Request) -> Response 
         }
         Err(BootstrapError::Unavailable) => setup_not_found(),
         // Only the holder of the real token learns that it was used.
-        Err(BootstrapError::AlreadyUsed) => message(
-            StatusCode::CONFLICT,
-            "Setup is already done",
-            "This Stube is set up. Sign in instead.",
-        ),
+        Err(BootstrapError::AlreadyUsed) => {
+            let t = texts::current();
+            message_in(t, StatusCode::CONFLICT, t.setup.done)
+        }
         Err(BootstrapError::Account(error)) => {
             pages.0.login.release(attempt).await;
+            let t = texts::current();
             retry(match error {
-                AccountError::InvalidUsername => {
-                    "Use 1 to 64 characters from a-z, 0-9, dot, underscore and hyphen for the username."
-                }
-                AccountError::InvalidDisplayName => "Enter your name (up to 200 characters).",
-                AccountError::Household(_) => "Enter a household name (up to 200 characters).",
-                _ => "That did not work. Check the fields and try again.",
+                AccountError::InvalidUsername => t.invite.username_invalid,
+                AccountError::InvalidDisplayName => t.invite.name_invalid,
+                AccountError::Household(_) => t.setup.household_invalid,
+                _ => t.setup.failed,
             })
         }
         Err(error) => {

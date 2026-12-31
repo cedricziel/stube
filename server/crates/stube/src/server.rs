@@ -1351,6 +1351,7 @@ struct ObjectCatalog(crate::objects::Api);
 struct QuestionNames {
     objects: ObjectCatalog,
     households: stube_identity::household::HouseholdStore,
+    accounts: stube_identity::accounts::Accounts,
 }
 
 impl stube_mcp::confirm::Names for QuestionNames {
@@ -1377,6 +1378,21 @@ impl stube_mcp::confirm::Names for QuestionNames {
                 }),
                 Err(error) => {
                     tracing::warn!(%error, "an MCP confirmation shows an ID instead of a name");
+                    None
+                }
+            }
+        })
+    }
+
+    fn language<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+    ) -> stube_sdk::BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            match self.accounts.get(principal.account_id()?).await {
+                Ok(account) => account?.language.tag().map(str::to_owned),
+                Err(error) => {
+                    tracing::warn!(%error, "an MCP refusal names its choice in both languages");
                     None
                 }
             }
@@ -1579,6 +1595,7 @@ fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confi
         Arc::new(QuestionNames {
             objects: ObjectCatalog(services.objects.clone()),
             households: stube_identity::household::HouseholdStore::new(services.db.clone()),
+            accounts: stube_identity::accounts::Accounts::new(services.db.clone()),
         }),
     ));
     stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
@@ -1645,6 +1662,7 @@ async fn start_identity_and_modules<'a>(
                 catalog,
                 Arc::new(stube_mcp::approvals::PgApprovals::new(services.db.clone())),
             )
+            .with_area_names(module_names(startup_state.contributions))
             .with_events(Arc::new(ModuleEvents::new(
                 stube_sdk::CORE_ID,
                 Arc::clone(&services.event_types),
@@ -1879,10 +1897,26 @@ fn page_routes(
     (pages, routes)
 }
 
+/// What each module is called in the languages other than English that it names.
+fn module_names(contributions: &AllContributions) -> stube_identity::pages::ModuleNames {
+    contributions
+        .get::<stube_sdk::surface::ClientSurface>()
+        .filter_map(|(module, surface)| {
+            let names = &surface.nav.as_ref()?.names;
+            let names = names
+                .iter()
+                .map(|(language, name)| ((*language).to_owned(), (*name).to_owned()))
+                .collect();
+            Some((module.to_owned(), names))
+        })
+        .collect()
+}
+
 /// The modules of `order` that a device's own apps can use, by their protocols.
 fn device_apps(
     order: &stube_sdk::StartupOrder<'_>,
     contributions: &AllContributions,
+    module_names: &stube_identity::pages::ModuleNames,
 ) -> Vec<stube_identity::device_setup::DeviceApp> {
     use stube_identity::device_setup::{DeviceApp, Protocol};
 
@@ -1895,7 +1929,8 @@ fn device_apps(
                 .find(|(module, _)| *module == manifest.id)
                 .and_then(|(_, surface)| surface.nav.as_ref())
                 .map_or(manifest.id, |nav| nav.name);
-            let app = DeviceApp::new(manifest.id, name, protocol);
+            let mut app = DeviceApp::new(manifest.id, name, protocol);
+            app.names = module_names.get(manifest.id).cloned().unwrap_or_default();
             let found = contributions
                 .get::<stube_sdk::WellKnownClaim>()
                 .any(|(module, claim)| {
@@ -1929,7 +1964,8 @@ async fn start_identity(
         .collect();
     let modules = server.modules.iter().cloned().collect();
     server.household_modules = Some(Arc::clone(&services.household_modules));
-    server.device_apps = device_apps(order, contributions);
+    server.module_names = module_names(contributions);
+    server.device_apps = device_apps(order, contributions, &server.module_names);
     let clock = Arc::new(stube_identity::clock::SystemClock);
     let identity = stube_identity::Identity::start(
         services.db.clone(),

@@ -1001,6 +1001,60 @@ void main() {
       expect(offered(t), ['Edit', 'Move to …', 'Delete']);
     });
 
+    for (final (language, tick, change) in [
+      (
+        StubeLanguage.english,
+        'Tick it off on your phone.',
+        'Change its name and date on your phone.',
+      ),
+      (
+        StubeLanguage.german,
+        'Auf dem Handy abhaken.',
+        'Name und Datum auf dem Handy ändern.',
+      ),
+      (
+        StubeLanguage.germanFormal,
+        'Auf dem Handy abhaken.',
+        'Name und Datum auf dem Handy ändern.',
+      ),
+    ]) {
+      testWidgets('keeps a weekly task that the phone goes on with: $tick', (
+        t,
+      ) async {
+        server.chores.single['repeats_on_phone'] = true;
+        await open(t, language: language);
+        expect(find.textContaining('Sam'), findsOneWidget);
+        expect(find.textContaining(tick), findsOneWidget);
+        final english = language == StubeLanguage.english;
+        final done = find.descendant(
+          of: find.ancestor(
+            of: find.text('Bins'),
+            matching: find.byType(Column),
+          ),
+          matching: find.byWidgetPredicate(
+            (w) => w is TextButton && w.onPressed == null,
+          ),
+        );
+        expect(done, findsOneWidget);
+        await rightClick(t, find.text('Bins'));
+        expect(offered(t), hasLength(3));
+        await choose(t, english ? 'Edit' : 'Bearbeiten');
+        expect(find.text(change), findsOneWidget);
+        expect(
+          t
+              .widgetList<TextField>(find.byType(TextField))
+              .where((f) => f.controller?.text == 'Bins')
+              .single
+              .enabled,
+          isFalse,
+        );
+        final person = find.byWidgetPredicate(
+          (w) => w is DropdownButton<String> && w.value == 'sam',
+        );
+        expect(t.widget<DropdownButton<String>>(person).onChanged, isNotNull);
+      });
+    }
+
     for (final (language, told) in [
       (StubeLanguage.english, 'Reopen it on your phone.'),
       (StubeLanguage.german, 'Auf dem Handy wieder öffnen.'),
@@ -1793,6 +1847,26 @@ void main() {
     await searchFor(t, 'Bins');
     expect(find.text('Tasks unavailable'), findsOneWidget);
     expect(find.text('Mlik'), findsNothing);
+  });
+
+  testWidgets('search_names_an_untouched_first_list_in_german', (t) async {
+    // Only a first list that nobody renamed comes with its German name as its text.
+    server.hits = [
+      {
+        ..._hit('list', 'Shopping', '/tasks/shopping'),
+        'snippet': '<b>Einkaufen</b>',
+      },
+      _hit('list', 'Chores', _trip),
+    ];
+    await open(t, language: StubeLanguage.german);
+    await press(t, find.text('Einstellungen').last);
+    await tap(t, 'Im Haushalt suchen');
+    await t.enterText(find.byType(TextField).last, 'x');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(StubeValueTile, 'Einkaufen'), findsOneWidget);
+    expect(find.widgetWithText(StubeValueTile, 'Shopping'), findsNothing);
+    expect(find.widgetWithText(StubeValueTile, 'Chores'), findsOneWidget);
   });
 
   testWidgets('a shown list is replaced by the searched one', (t) async {

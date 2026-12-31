@@ -8,6 +8,7 @@
       part(each).hidden = each !== name;
     }
   };
+  const words = part("checking").dataset;
   const sent = part("sent").querySelector("p");
   const again = part("sent").querySelector("button");
 
@@ -42,10 +43,10 @@
     const answer = await response?.json().catch(() => null);
     if (!response?.ok || !answer) {
       part("failed").querySelector("p").textContent =
-        answer?.message ?? "Stube could not be reached. Check your connection.";
+        answer?.message ?? words.unreachable;
       return show("failed");
     }
-    const list = (names = []) => names.join(", ").replace(/, ([^,]*)$/, " and $1");
+    const list = (names = []) => names.join(", ").replace(/, ([^,]*)$/, ` ${words.and} $1`);
     const values = { ...answer, apps: list(answer.apps), own: list(answer.own) };
     part("own").hidden = !values.own;
     for (const place of part("ready").querySelectorAll("[data-of]")) {
@@ -62,10 +63,8 @@
   part("ready").querySelector("form").addEventListener("submit", (event) => {
     // The link works once: a second tap would replace this page with an error.
     if (sent.textContent) return event.preventDefault();
-    sent.textContent = event.submitter?.value
-      ? "The next page opens DAVx5."
-      : "The file is on its way. Now follow the next step above.";
-    again.textContent = event.submitter?.value ? "No page opened" : "No file arrived";
+    sent.textContent = event.submitter?.value ? words.nextPage : words.file;
+    again.textContent = event.submitter?.value ? words.noPage : words.noFile;
     again.hidden = false;
   });
   again.addEventListener("click", check);

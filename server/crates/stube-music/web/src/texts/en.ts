@@ -14,6 +14,7 @@ export const en = {
   playAlbum: "Play album",
   /** A track without a title has only its button. */
   playOne: (title: string | null | undefined) => `Play ${title ?? "track"}`,
+  pauseOne: (title: string | null | undefined) => `Pause ${title ?? "track"}`,
   open: "Open",
   actions: (name: string) => `Actions for ${name}`,
   albumGone: "This album is no longer available to you.",
@@ -46,6 +47,15 @@ export const en = {
     playback: "Playback",
     previous: "Previous track",
     next: "Next track",
+    play: "Play",
+    pause: "Pause",
+    position: "Position",
+    of: (at: string, all: string) => `${at} of ${all}`,
+    volume: "Volume",
+    mute: "Mute",
+    unmute: "Unmute",
+    muted: "Muted",
+    loading: "Loading…",
     tryAgain: "Try again",
     trackGone: "This track is no longer available to you.",
     /** Why a track does not play. */

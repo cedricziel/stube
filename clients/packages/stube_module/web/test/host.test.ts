@@ -301,6 +301,28 @@ describe("host page", () => {
     expect(schemes).toEqual(["dark"]);
   });
 
+  it("text_follows_the_text_size_of_the_phone", async () => {
+    const scale = () => document.documentElement.style.getPropertyValue("--text-scale");
+    const run = await mountFiles({ config: { theme: { ...CONFIG.theme, textScale: 1.5 } } });
+    expect(scale()).toBe("1.5");
+
+    // A change reaches the open page, and what a page cannot fit is held back.
+    for (const [phone, page] of [
+      [1.2, "1.2"],
+      [3.1, "2"],
+      [0.6, "0.85"],
+      [1, ""],
+    ] as const) {
+      run.host.theme({ textScale: phone });
+      expect(scale()).toBe(page);
+    }
+    run.host.theme({ textScale: 1.5 });
+    run.host.theme({ scheme: "dark" });
+    expect(scale()).toBe("1.5");
+    run.host.theme({ textScale: "x" });
+    expect(scale()).toBe("");
+  });
+
   it("writes_survive_a_second_hosted_module_handoff", async () => {
     let current: typeof SESSION | null = SESSION;
     const writes: string[] = [];

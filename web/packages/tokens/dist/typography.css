@@ -2,7 +2,7 @@
 
 .type-display {
   font-family: var(--font-sans);
-  font-size: 32px;
+  font-size: calc(32px * var(--text-scale, 1));
   font-weight: 700;
   letter-spacing: -0.48px;
   line-height: 1.25;
@@ -10,7 +10,7 @@
 
 .type-title {
   font-family: var(--font-sans);
-  font-size: 22px;
+  font-size: calc(22px * var(--text-scale, 1));
   font-weight: 650;
   letter-spacing: -0.22px;
   line-height: 1.2727;
@@ -18,7 +18,7 @@
 
 .type-heading {
   font-family: var(--font-sans);
-  font-size: 17px;
+  font-size: calc(17px * var(--text-scale, 1));
   font-weight: 650;
   letter-spacing: 0;
   line-height: 1.4118;
@@ -26,7 +26,7 @@
 
 .type-body {
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: calc(15px * var(--text-scale, 1));
   font-weight: 400;
   letter-spacing: 0;
   line-height: 1.4667;
@@ -34,7 +34,7 @@
 
 .type-body-touch {
   font-family: var(--font-sans);
-  font-size: 16px;
+  font-size: calc(16px * max(1, var(--text-scale, 1)));
   font-weight: 400;
   letter-spacing: 0;
   line-height: 1.5;
@@ -42,7 +42,7 @@
 
 .type-body-strong {
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: calc(15px * var(--text-scale, 1));
   font-weight: 600;
   letter-spacing: 0;
   line-height: 1.4667;
@@ -50,7 +50,7 @@
 
 .type-label {
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale, 1));
   font-weight: 550;
   letter-spacing: 0;
   line-height: 1.4286;
@@ -58,7 +58,7 @@
 
 .type-meta {
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale, 1));
   font-weight: 450;
   letter-spacing: 0.07px;
   line-height: 1.3846;
@@ -66,7 +66,7 @@
 
 .type-code {
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: calc(13px * var(--text-scale, 1));
   font-weight: 450;
   letter-spacing: 0;
   line-height: 1.5385;

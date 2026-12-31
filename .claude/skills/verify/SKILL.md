@@ -671,9 +671,17 @@ For Hub Tasks, register `dev.stube.general.watchkitapp.hubtasks` and associate `
 
 ## Apple TV client
 
+At the last of two or more photos, check that Play/Pause and the VoiceOver action Replay slideshow restart at the first photo and wait for its preview.
+
 For signing changes, run `python3 scripts/tests/test_fastlane_config.py`. With Xcode 27, XcodeGen and signing access, run `bundle exec fastlane ios tv_archive version:1.0.0 build_number:1` from `clients`. Inspect the exported IPA for the tvOS platform, version, signed identifier and Top Shelf images. Only the separate tv_beta lane uploads.
 
-From `clients/apps/tv`, run `swift test` and `xcodegen generate`, then `xcodebuild -scheme StubeTV -destination "generic/platform=tvOS Simulator" CODE_SIGNING_ALLOWED=NO build`. With a disposable household, approve the matching code on a phone and check remote selection of an album, a still, a video and a track. Check Back, background re-entry, Sign out and revoked access after restart. Never capture live codes or credentials.
+Run `make tv-check` from the repository root on macOS with Xcode 27 and XcodeGen. It builds a disposable copy outside the repository with Debug tvOS simulator signing for team `WPW3QSLZ2F` and checks the binary's `application-identifier` is `WPW3QSLZ2F.dev.getstube.tv`; it does not launch a simulator. Run `swift test` separately in `clients/apps/tv` with injected credential storage for playback and sign-in tests. With a disposable household, approve the matching code on a phone and check remote selection of an album, a still, a video and a track. Check changing album covers, Left/Right between stills, Play/Pause, Back to the last photo, background re-entry, Sign out and revoked access after restart. Never capture live codes or credentials.
+
+With a synthetic track, check artwork and a missing cover, pause and resume with the remote, skip near either end, replay at completion and use Back to stop. With VoiceOver, focus progress and check spoken units, including a track over an hour and one without a known duration. Confirm that video still uses AVKit.
+
+On Music, check searching by part of a title keeps typing local until submission, Clear returns to title order, paging and retry keep the search, an unmatched title shows the empty state, and the remote reaches the search field, Search and Clear.
+
+In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
 
 ## Verify notes on every surface
 

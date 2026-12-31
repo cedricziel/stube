@@ -172,11 +172,18 @@ impl Store {
         } else {
             stube_sdk::AccountId::from_uuid(account).map_err(|e| Problem::internal(&e))?
         };
-        let next = current
-            .checked_add(stube_sdk::time::Duration::days(7))
-            .filter(|d| d.year() <= 9999)
-            .ok_or_else(|| invalid("/due_on"))?;
-        let phone = self.follow(id, &on(next)?).await?;
+        let next = match self.next_week(id).await? {
+            Some(day) => date(&day.to_string())?,
+            None => current
+                .checked_add(stube_sdk::time::Duration::days(7))
+                .filter(|d| d.year() <= 9999)
+                .ok_or_else(|| invalid("/due_on"))?,
+        };
+        let change = TaskChange {
+            done: Some(false),
+            ..on(next)?
+        };
+        let phone = self.follow(id, &change).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET due_on=$2,assignee=$3,revision=core.next_version(revision),
              updated_at=now() WHERE id=$1 RETURNING revision",
@@ -220,13 +227,17 @@ impl Store {
         if found?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
-        let before: String = sqlx::query_scalar("SELECT title FROM chores WHERE id=$1")
-            .bind(id)
-            .fetch_one(self.tx.conn())
-            .await
-            .map_err(failed)?;
-        let mut change = on(due)?;
-        change.title = (before != title).then(|| on_one_line(title));
+        let (name, day): (String, Date) =
+            sqlx::query_as("SELECT title,due_on FROM chores WHERE id=$1")
+                .bind(id)
+                .fetch_one(self.tx.conn())
+                .await
+                .map_err(failed)?;
+        let mut change = TaskChange::default();
+        if name != title || day != due {
+            change = on(due)?;
+            change.title = (name != title).then(|| on_one_line(title));
+        }
         let phone = self.follow(id, &change).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET title=$2,due_on=$3,assignee=$4,
@@ -306,8 +317,8 @@ pub(super) async fn selected(
             .map_err(|e| Problem::internal(&e))?,
     };
     let limit = request.limit();
-    let mut rows: Vec<(Uuid, String, Date, Uuid, i64, bool)> = sqlx::query_as(
-        "SELECT id,title,due_on,assignee,revision,coalesce(p.has_more,false)
+    let mut rows: Vec<(Uuid, String, Date, Uuid, i64, bool, bool)> = sqlx::query_as(
+        "SELECT id,title,due_on,assignee,revision,coalesce(p.has_more,false),coalesce(p.repeats,false)
          FROM chores AS t LEFT JOIN phone_tasks AS p ON p.chore_id=t.id
          WHERE id>$1 AND t.list_id IS NOT DISTINCT FROM $3
          AND deleted_at IS NULL ORDER BY id LIMIT $2",
@@ -330,7 +341,7 @@ pub(super) async fn selected(
     };
     let items = rows
         .into_iter()
-        .map(|(id, title, due, account, revision, more)| Chore {
+        .map(|(id, title, due, account, revision, more, repeats)| Chore {
             id,
             title,
             due_on: due.to_string(),
@@ -338,7 +349,7 @@ pub(super) async fn selected(
                 .get(&account)
                 .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
             revision,
-            phone: OnPhone::new(more, false),
+            phone: OnPhone::new(more, repeats),
         })
         .collect();
     Ok(Page { items, next_cursor })

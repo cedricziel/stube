@@ -18,6 +18,22 @@ class PullRequestJobs(unittest.TestCase):
     def test_full_validation(self):
         self.assertEqual(runpy.run_path(SCRIPT)["selected_jobs"](False), ALL)
 
+    def test_what_web_tests_load_selects_the_web_job(self):
+        affected = runpy.run_path(SCRIPT)["affected"]
+        tracked = subprocess.check_output(
+            ["git", "ls-files", "web/**.ts", "server/crates/*/web/**.ts", "clients/packages/stube_module/web/**.ts"],
+            cwd=ROOT, text=True,
+        ).split()
+        loaded = {
+            os.path.normpath(os.path.join(os.path.dirname(source), path))
+            for source in tracked
+            for path in re.findall(r'"(\.\./[^"\n]*)\?raw"', (ROOT / source).read_text())
+        }
+        self.assertIn("server/crates/stube-identity/static/pages.css", loaded)
+        for path in sorted(loaded):
+            with self.subTest(path=path):
+                self.assertIn("web", affected(path))
+
     def test_inputs(self):
         affected = runpy.run_path(SCRIPT)["affected"]
         for path, jobs in {
@@ -33,6 +49,10 @@ class PullRequestJobs(unittest.TestCase):
             "web/packages/sdk/src/contract.ts": "web architecture image dart",
             "clients/packages/stube_module/assets/host/host.js": "web dart architecture",
             "clients/packages/stube_module/web/test/host.test.ts": "web dart architecture",
+            "clients/packages/stube_module/test/fixtures/uploads_take_reply.json": "web dart architecture",
+            "server/crates/stube-identity/static/pages.css": "rust architecture api machete image web",
+            "server/crates/stube-identity/templates/device_setup.html": "rust architecture api machete image web",
+            "server/crates/stube-identity/testdata/device-setup.de.html": "rust architecture api machete image web",
             "server/crates/stube-web/src/serve.rs": "rust architecture api machete image dart",
             "web/packages/sdk/src/index.ts": "rust architecture api image web dart",
             "server/crates/stube-sdk/src/web_contract.rs": "rust architecture api machete image semver dart",

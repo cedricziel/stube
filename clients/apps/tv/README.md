@@ -32,6 +32,20 @@ bundle exec fastlane ios tv_archive version:1.0.0 build_number:1
 
 If you created an access token for an earlier TV build, revoke it under **Settings → App passwords and tokens → Access tokens**.
 
+## Browse with the remote
+
+Move left or right along the album covers to see a larger preview and the item count. Select an album to open its grid. If the grid offers **Load more**, load the photos you want to include before starting a slideshow.
+
+Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. At the last photo, press Play/Pause again to replay from the first loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. With VoiceOver, use the photo’s Actions menu to move between photos, play and pause the slideshow, or choose Replay slideshow at the last photo.
+
+## Listen to music
+
+Choose **Music** to browse tracks by title. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
+
+Select a track to open Now Playing, which shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. Select Replay at the end to listen again. Back stops playback and returns to your track list or results.
+
 ## Checks
 
-Run `swift test` on macOS for request, authorization, paging and AVFoundation checks. The playback fixture uses one second of silence and makes no network requests.
+From the repository root on macOS with Xcode 27 and XcodeGen, run `make tv-check`. This builds the app from a temporary copy of its sources and verifies the simulator application identifier required for Keychain access. It removes the copy without launching a simulator.
+
+Run `swift test` on macOS for request, authorization, paging, title search and AVFoundation checks. The fixtures make no network requests, and the playback fixture uses one second of silence.

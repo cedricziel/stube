@@ -138,6 +138,9 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO ml_household_state (household_id) VALUES (current_setting('stube.household_id')::uuid);
 INSERT INTO ml_asset_state (household_id, asset_id, asset_revision)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011', 1);
+INSERT INTO ml_face_household_state (household_id) VALUES (current_setting('stube.household_id')::uuid);
+INSERT INTO ml_face_asset_state (household_id, asset_id, asset_revision)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011', 1);
 INSERT INTO ml_asset_embeddings (household_id, asset_id, model_key, asset_revision, embedding)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011',
         'model@1', 1, '{1,2}');

@@ -236,7 +236,12 @@ class GermanBackupRulesWords extends BackupRulesWords {
   String scheduleFailed(ScheduleFailure failure, String device) {
     final dein = '${_say('Dein', 'Ihr')} ${_noun(device)}';
     return switch (failure) {
-      ScheduleFailure.refreshDenied || ScheduleFailure.refreshRestricted =>
+      // A switch that the iPhone's general one holds off is greyed out on the app's page.
+      ScheduleFailure.refreshDenied =>
+        '${scheduleFailed(ScheduleFailure.refreshRestricted, device)} Ist der '
+            'Schalter ausgegraut, ${_say('schalte', 'schalten Sie')} zuerst '
+            'unter Einstellungen > Allgemein die Hintergrundaktualisierung ein.',
+      ScheduleFailure.refreshRestricted =>
         'Die Hintergrundaktualisierung ist für Stube Photos ausgeschaltet, '
             'deshalb sichert ${_say('dein', 'Ihr')} ${_noun(device)} nur, '
             'während die App geöffnet ist.',

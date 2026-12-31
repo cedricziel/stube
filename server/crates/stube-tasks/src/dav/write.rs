@@ -1,14 +1,13 @@
 //! What a phone writes. Its text is kept byte for byte, except when it ticks off a weekly
-//! task: that moves on by a week, as **Complete** does on the web.
-
-use std::time::Duration;
+//! task: that moves on by a week, as **Complete** does on the web. Some programs keep the task
+//! open and add that this one week is done, which means the same.
 
 use axum::response::{IntoResponse, Response};
 use http::{
     HeaderMap, StatusCode as Status,
     header::{CONTENT_TYPE, IF_MATCH, IF_NONE_MATCH},
 };
-use stube_ical::{Date, Task as Text, TaskChange, TaskRepeat, Timestamp};
+use stube_ical::{Date, Task as Text, TaskChange, TaskRepeat, Timestamp, Week, this_week};
 use stube_sdk::{CoreProblem, ETag, ModuleCtx, Problem, db::sqlx};
 use uuid::Uuid;
 
@@ -19,8 +18,6 @@ use crate::{
     search::{self, Indexed},
     store::{Store, failed},
 };
-
-const WEEK: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -34,7 +31,8 @@ enum State {
 struct Entry {
     title: String,
     state: State,
-    /// The date of a weekly task. Any other one is to tick off.
+    /// The date of a weekly task, also of one whose single weeks only the phone goes on with.
+    /// Any other one is to tick off.
     due: Option<Date>,
     text: String,
     more: bool,
@@ -52,25 +50,32 @@ impl Entry {
         };
         let long = task.title.as_ref();
         let long = long.is_some_and(|title| title.chars().count() > 200);
-        let due = task.due.filter(|_| task.repeat == TaskRepeat::Weekly);
+        let week = this_week(source);
         let mut entry = Self {
             title,
             state: if task.done { State::Done } else { State::Open },
-            due,
+            due: week.map(|week| week.due),
             text: source.to_owned(),
             more: task.more || long,
-            repeats: task.repeat == TaskRepeat::Other,
+            repeats: matches!(task.repeat, TaskRepeat::Differs | TaskRepeat::Other),
         };
-        if let Some(day) = due.filter(|_| task.done) {
-            let next = day.checked_add(WEEK).ok()?;
+        if let Some(week) = week.filter(|week| task.done || week.state != Week::Open) {
             let change = TaskChange {
                 done: Some(false),
-                due: Some(next),
+                due: Some(week.next?),
                 ..TaskChange::default()
             };
             entry.text = stube_ical::change_task(source, now, &change).ok()?;
-            entry.due = Some(next);
-            entry.state = State::MovedOn;
+            let now = Text::parse(&entry.text)?;
+            entry.due = Some(this_week(&entry.text)?.due);
+            entry.more = long || now.more;
+            entry.repeats = now.repeat == TaskRepeat::Differs;
+            // Leaving a week out is not doing it.
+            entry.state = if task.done || week.state == Week::Done {
+                State::MovedOn
+            } else {
+                State::Open
+            };
         }
         entry.due.is_none_or(|day| day.year() > 0).then_some(entry)
     }

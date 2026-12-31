@@ -177,6 +177,9 @@ pub struct RecordMatch {
     /// Host-only identity shared by clones of the same mint.
     #[cfg(any(test, feature = "core-mint"))]
     identity: Arc<()>,
+    /// Host-only trusted delivery origin; absent for legacy mints.
+    #[cfg(any(test, feature = "core-mint"))]
+    origin: Option<(HouseholdId, uuid::Uuid, String, Option<uuid::Uuid>)>,
 }
 
 impl PartialEq for RecordMatch {
@@ -201,7 +204,42 @@ impl RecordMatch {
             row,
             revision,
             identity: Arc::new(()),
+            origin: None,
         }
+    }
+
+    /// A match for `binding` at `generation`, `row` and `revision`, carrying the trusted
+    /// delivery origin that minted it; only the host mints these.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn mint_with_origin(
+        binding: uuid::Uuid,
+        generation: i64,
+        row: GlobalId,
+        revision: i64,
+        origin: (HouseholdId, uuid::Uuid, &str, Option<uuid::Uuid>),
+    ) -> Self {
+        Self {
+            binding,
+            generation,
+            row,
+            revision,
+            identity: Arc::new(()),
+            origin: Some((origin.0, origin.1, origin.2.to_owned(), origin.3)),
+        }
+    }
+
+    /// The trusted delivery origin as `(household, event, subscriber, approval)`; `None`
+    /// for legacy mints.
+    #[must_use]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn origin(&self) -> Option<(HouseholdId, uuid::Uuid, &str, Option<uuid::Uuid>)> {
+        self.origin
+            .as_ref()
+            .map(|(household, event, subscriber, approval)| {
+                (*household, *event, subscriber.as_str(), *approval)
+            })
     }
 
     /// Whether both values came from the same host mint; clones keep it.

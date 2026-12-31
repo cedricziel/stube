@@ -58,3 +58,9 @@ the first lists while nobody has renamed them, and SHALL leave the stored names 
 
 - **WHEN** a member with German on edits an untouched first list and saves without changing the name
 - **THEN** the field shows the German name and no rename is sent
+
+#### Scenario: Searching for a first list
+
+- **WHEN** a member searches for Einkaufen or Hausarbeit and nobody renamed that first list
+- **THEN** the search finds it, and the web launcher and Hub's household search show the German name to a member with German texts
+- **AND** a list that was renamed, or added under the name Shopping or Chores, is neither found nor called by the German name

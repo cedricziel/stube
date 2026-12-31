@@ -18,7 +18,9 @@ use stube_sdk::{AccountId, ClientId, HouseholdId};
 use url::Url;
 
 use super::texts::{self, Texts};
-use super::{Pages, csrf, message, message_in, message_with_link_in, rate_limited, unavailable};
+use super::{
+    ModuleNames, Pages, csrf, message, message_in, message_with_link_in, rate_limited, unavailable,
+};
 use crate::accounts::Account;
 use crate::authn::session::{Pending, Session};
 use crate::oauth::authorize::{
@@ -47,8 +49,16 @@ pub(super) fn valid_next(next: &str) -> Option<&str> {
         .then_some(next)
 }
 
+/// The reason from the protocol is English, so its page is too.
 fn error_page(detail: &str) -> Response {
     message(StatusCode::BAD_REQUEST, "Authorization failed", detail)
+}
+
+/// A refusal of the form, in the reader's language.
+fn refused_form(detail: fn(&Texts) -> &'static str) -> Response {
+    let t = texts::current();
+    let refused = (t.consent.failed, detail(t));
+    message_in(t, StatusCode::BAD_REQUEST, refused)
 }
 
 fn to_client(location: &str) -> Response {
@@ -291,7 +301,8 @@ async fn proceed(
         return unavailable();
     }
     let consent = consent_blocks(authorizer, req, &account, &memberships, &approved);
-    authorization_page(req, &account, &memberships, session, &id, consent)
+    let names = &pages.0.config.module_names;
+    authorization_page(req, &account, &memberships, session, &id, (consent, names))
 }
 
 /// What one consent extension section shows.
@@ -394,7 +405,8 @@ fn consent_blocks(
                 &client,
                 &scopes,
                 membership.role,
-            );
+            )
+            .in_language(texts::current().tag);
             let sections = authorizer
                 .consent()
                 .mcp_sections(&consent)
@@ -460,14 +472,8 @@ struct ScopeGroup {
     lines: Vec<String>,
 }
 
-/// The headings, most far-reaching first. Writing also deletes, so the first says both.
-const GROUPS: [&str; 3] = [
-    "Can view, change and delete",
-    "Can view only",
-    "Your sign-in",
-];
-
-/// The index in [`GROUPS`] of `scope`. An unknown one counts as the most.
+/// The index of the heading for `scope`, most far-reaching first: writing also deletes, so the first
+/// says both. An unknown one counts as the most.
 fn group_of(scope: &str) -> usize {
     match scope {
         "openid" | "offline_access" => 2,
@@ -479,30 +485,31 @@ fn group_of(scope: &str) -> usize {
 /// What the person is told `scopes` grant: one line per scope, but one per area for
 /// `<area>:read` and `<area>:write`. A write scope is said to see as well, because `/mcp`
 /// lets it read.
-fn describe(scopes: &[String]) -> Vec<ScopeGroup> {
+fn describe(t: &Texts, names: &ModuleNames, scopes: &[String]) -> Vec<ScopeGroup> {
+    let c = &t.consent;
     let mut lines: Vec<(usize, String)> = Vec::new();
     for scope in scopes {
         let line = match (scope.as_str(), scope.rsplit_once(':')) {
-            ("openid", _) => "Confirm who you are".to_owned(),
-            ("profile", _) => "See your name and username".to_owned(),
-            ("email", _) => "See your email address".to_owned(),
-            ("offline_access", _) => "Stay signed in when you are not using it".to_owned(),
-            (CORE_ADMIN, _) => "Administer your household (core:admin)".to_owned(),
-            (INSTANCE_ADMIN, _) => "Administer this Stube (instance:admin)".to_owned(),
+            ("openid", _) => c.who_you_are.to_owned(),
+            ("profile", _) => c.name_and_username.to_owned(),
+            ("email", _) => c.email.to_owned(),
+            ("offline_access", _) => c.stay_signed_in.to_owned(),
+            (CORE_ADMIN, _) => c.administer_household.to_owned(),
+            (INSTANCE_ADMIN, _) => c.administer_stube.to_owned(),
             (_, Some((area, "read" | "write"))) => {
                 let writes = scopes.iter().any(|s| {
                     s.strip_suffix(":write")
                         .is_some_and(|written| written == area)
                 });
-                let verb = if writes { "See and change" } else { "See" };
-                let what = if area == stube_sdk::CORE_ID {
-                    "account and household, such as members, activity and sharing"
-                } else {
-                    area
-                };
                 // A read scope beside its write scope is the write line again.
                 let group = usize::from(!writes);
-                let line = format!("{verb} your {what}");
+                // English says the module's id, as the scope does.
+                let line = if area == stube_sdk::CORE_ID {
+                    (c.see_core)(writes).to_owned()
+                } else {
+                    let name = names.get(area).and_then(|n| n.get(t.lang));
+                    (c.see)(name.map_or(area, String::as_str), writes)
+                };
                 if !lines.iter().any(|(_, said)| *said == line) {
                     lines.push((group, line));
                 }
@@ -514,7 +521,7 @@ fn describe(scopes: &[String]) -> Vec<ScopeGroup> {
             lines.push((group_of(scope), line));
         }
     }
-    GROUPS
+    c.groups
         .into_iter()
         .enumerate()
         .filter_map(|(group, title)| {
@@ -563,37 +570,22 @@ fn authorization_page(
     memberships: &[Membership],
     session: &Session,
     id: &str,
-    consent: Vec<ConsentBlock>,
+    (consent, names): (Vec<ConsentBlock>, &ModuleNames),
 ) -> Response {
+    let t = texts::current();
     let first_party = req.client.kind == ClientKind::FirstParty;
     let redirect = Url::parse(&req.redirect_uri).ok();
     let mut admin_notes = Vec::new();
     if req.instance_admin() {
-        admin_notes.push(
-            "This application gets instance administration rights (instance:admin): \
-             it can manage every account and household on this Stube.",
-        );
+        admin_notes.push(t.consent.instance_admin_note);
     }
     if req.scopes.iter().any(|s| s == CORE_ADMIN) {
         if memberships.iter().all(|m| is_admin(m.role)) {
-            admin_notes.push(
-                "This application gets household administration rights (core:admin): \
-                 it can manage members, invitations and settings.",
-            );
+            admin_notes.push(t.consent.household_admin_note);
         } else if memberships.iter().any(|m| is_admin(m.role)) {
-            admin_notes.push(
-                "In a household where you are an owner or admin, this application gets \
-                 household administration rights (core:admin): it can manage members, \
-                 invitations and settings. Elsewhere it does not.",
-            );
+            admin_notes.push(t.consent.some_households_admin_note);
         }
     }
-    // What a page grants is not translated yet, so a page that says it is all in English.
-    let t = if first_party && admin_notes.is_empty() && consent.is_empty() {
-        texts::current()
-    } else {
-        &texts::EN
-    };
     let page = AuthorizePage {
         t,
         heading: (t.proceed.heading)(&account.display_name),
@@ -606,7 +598,7 @@ fn authorization_page(
         unverified: matches!(req.client.kind, ClientKind::Dynamic | ClientKind::Cimd),
         display_name: account.display_name.clone(),
         username: account.username.clone(),
-        scopes: describe(&shown_scopes(req, memberships)),
+        scopes: describe(t, names, &shown_scopes(req, memberships)),
         admin_notes,
         households: memberships
             .iter()
@@ -673,7 +665,7 @@ pub(super) async fn decide(State(pages): State<Pages>, request: Request) -> Resp
     };
     let headers = request.headers().clone();
     let Ok(Form(form)) = Form::<DecisionForm>::from_request(request, &()).await else {
-        return error_page("The form was incomplete.");
+        return refused_form(|t| t.consent.incomplete);
     };
     if !csrf::verify(session.csrf_secret(), FORM, &form.csrf) {
         let t = texts::current();
@@ -910,7 +902,7 @@ fn answered_choices(
 }
 
 fn expired() -> Response {
-    error_page("This request has expired. Return to the application and start again.")
+    refused_form(|t| t.consent.expired)
 }
 
 /// Removes and returns the pending request `id`, or the answer when it is

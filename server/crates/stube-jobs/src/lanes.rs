@@ -322,22 +322,25 @@ async fn consume_record_matches(
     let Some((collection, revision)) = record_update_revision(event) else {
         return Ok(Vec::new());
     };
-    let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
-        "DELETE FROM core.record_crossings AS crossing \
-         USING core.record_comparisons AS comparison \
+    let rows: Vec<(Uuid, i64, i64, Option<Uuid>)> = sqlx::query_as(
+        // Lock the binding before its receipt, the order a source deletion takes, because
+        // a matched enqueue goes on to lock the binding.
+        "WITH comparison AS MATERIALIZED ( \
+           SELECT binding_id, generation FROM core.record_comparisons \
+            WHERE household_id = $1 AND module = $3 AND row_id = $4 \
+              AND collection_id = $5 AND consumer = $7 \
+            ORDER BY binding_id FOR SHARE) \
+         DELETE FROM core.record_crossings AS crossing \
+         USING comparison \
          WHERE crossing.household_id = $1 \
-           AND comparison.household_id = crossing.household_id \
            AND crossing.binding_id = comparison.binding_id \
            AND crossing.event_id = $2 \
            AND crossing.module = $3 \
-           AND comparison.module = $3 \
            AND crossing.row_id = $4 \
-           AND comparison.row_id = $4 \
            AND crossing.generation = comparison.generation \
            AND crossing.revision = $6 \
-           AND comparison.collection_id = $5 \
-           AND comparison.consumer = $7 \
-         RETURNING comparison.binding_id, crossing.generation, crossing.revision",
+         RETURNING comparison.binding_id, crossing.generation, crossing.revision, \
+                   crossing.approval_id",
     )
     .bind(lane.household)
     .bind(event.id.uuid())
@@ -350,8 +353,14 @@ async fn consume_record_matches(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(binding, generation, revision)| {
-            RecordMatch::mint(binding, generation, event.subject.clone(), revision)
+        .map(|(binding, generation, revision, approval)| {
+            RecordMatch::mint_with_origin(
+                binding,
+                generation,
+                event.subject.clone(),
+                revision,
+                (lane.household, event.id.uuid(), &lane.subscriber, approval),
+            )
         })
         .collect())
 }

@@ -12,6 +12,8 @@ use stube_sdk::{
     AccountId, BoxFuture, ClientId, GlobalId, HouseholdId, HouseholdTx, Problem, Role,
 };
 
+mod texts;
+
 use crate::approvals::{Approvals, Cache};
 use crate::catalog::satisfies;
 use crate::confirm::{deletes, exposes};
@@ -24,6 +26,20 @@ const UNATTENDED: &str = "unattended_writes";
 
 /// The words beside that choice; a refused call tells the person to tick them.
 pub const UNATTENDED_LABEL: &str = "Let it delete or overwrite without asking me";
+
+/// The unattended choice, quoted as the consent page shows it to a person with `language`.
+/// Without one the page follows their browser, so both wordings are named.
+pub(crate) fn unattended_choice(language: Option<&str>) -> String {
+    let label = |language| texts::of(language).unattended;
+    match language {
+        Some(language) => format!("\"{}\"", label(language)),
+        None => format!(
+            "\"{}\" (a German page says \"{}\")",
+            label("en"),
+            label("de")
+        ),
+    }
+}
 
 /// One tool as the consent screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,47 +91,24 @@ impl ConsentTool {
             .map_or(self.name.as_str(), |(module, _)| module)
     }
 
-    fn item(&self) -> ConsentItem {
-        let access = match self.access {
-            ToolAccess::See => "can see",
-            ToolAccess::Change => "can see and change",
-            ToolAccess::Delete => "can see, change and delete",
-        };
-        let outside = if self.outside {
-            ", and send data outside your household"
-        } else {
-            ""
-        };
+    fn item(&self, t: &texts::Texts) -> ConsentItem {
+        let outside = if self.outside { t.outside } else { "" };
         let confirmation = match &self.may_always_confirm {
-            _ if self.always_confirm => ". Stube always asks for confirmation.".to_owned(),
-            Some(when) => format!(". Stube always asks {when}."),
+            _ if self.always_confirm => t.always.to_owned(),
+            Some(when) => (t.sometimes)(when),
             None => String::new(),
         };
         ConsentItem::new(
             self.title.clone(),
-            format!("{access}{outside}{confirmation}"),
+            format!("{}{outside}{confirmation}", (t.access)(self.access)),
             self.access == ToolAccess::Delete || self.outside,
         )
     }
 }
 
-/// The heading over the tools of the module `owner`.
-fn area_title(owner: &str) -> String {
-    if owner == stube_sdk::CORE_ID {
-        return "Account and household tools".to_owned();
-    }
-    let mut letters = owner.chars();
-    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
-    format!(
-        "{}{} tools",
-        first.map_or_else(String::new, String::from),
-        letters.as_str()
-    )
-}
-
 /// When the agent asks before it changes something, and the choice to let it delete
 /// unasked. `None` when it only reads.
-fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
+fn changes(exposed: &[&ConsentTool], role: Role, t: &texts::Texts) -> Option<ConsentSection> {
     let may_run_unasked = |tool: &ConsentTool, access| {
         tool.access == access
             && !tool.always_confirm
@@ -126,24 +119,14 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
     let deletes = has(ToolAccess::Delete);
     let mut items = Vec::new();
     if deletes {
-        items.push(ConsentItem::note(
-            "It asks you before it uses a tool that can delete or overwrite. If the app cannot \
-             ask, Stube refuses.",
-            false,
-        ));
+        items.push(ConsentItem::note(t.asks_before_deleting, false));
     }
     if has(ToolAccess::Change) {
-        let what = if deletes { "other" } else { "these" };
         let sometimes = exposed.iter().any(|tool| {
             may_run_unasked(tool, ToolAccess::Change) && tool.may_always_confirm.is_some()
         });
-        let except = if sometimes {
-            ", except where a tool above says that Stube always asks"
-        } else {
-            ""
-        };
         items.push(ConsentItem::note(
-            format!("It can make {what} changes without asking you each time{except}."),
+            (t.changes_unasked)(deletes, sometimes),
             true,
         ));
     }
@@ -151,10 +134,7 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
         .iter()
         .any(|tool| tool.name == crate::core_tools::REVOKE_LINK_NAME)
     {
-        items.push(ConsentItem::note(
-            "Revoking a share link always asks for confirmation.",
-            false,
-        ));
+        items.push(ConsentItem::note(t.revoking_asks, false));
     }
     if exposed.iter().any(|tool| {
         matches!(
@@ -164,34 +144,20 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
                 | crate::core_tools::UNSHARE_NAME
         )
     }) {
-        items.push(ConsentItem::note(
-            "Sharing a file, folder, calendar, address book or task list, and changing or ending a share, always asks for confirmation.",
-            false,
-        ));
+        items.push(ConsentItem::note(t.sharing_asks, false));
     }
     if exposed.iter().any(|tool| tool.outside) {
-        let choice = if deletes && role != Role::Guest {
-            ", whatever you choose here"
-        } else {
-            ""
-        };
-        items.push(ConsentItem::note(
-            format!("Tools that send data outside your household always ask{choice}."),
-            false,
-        ));
+        let whatever_chosen = deletes && role != Role::Guest;
+        items.push(ConsentItem::note((t.outside_asks)(whatever_chosen), false));
     }
     if items.is_empty() {
         return None;
     }
-    let section = ConsentSection::new("Changes", items);
+    let section = ConsentSection::new(t.changes, items);
     // Offered only where it changes something, and not to a guest, who cannot let an agent
     // act on the household's data unwatched.
     Some(if deletes && role != Role::Guest {
-        section.with_choices(vec![ConsentChoice::new(
-            UNATTENDED,
-            UNATTENDED_LABEL,
-            false,
-        )])
+        section.with_choices(vec![ConsentChoice::new(UNATTENDED, t.unattended, false)])
     } else {
         section
     })
@@ -203,6 +169,7 @@ pub struct Consent {
     approvals: Arc<dyn Approvals>,
     events: Option<Arc<dyn Events>>,
     cache: Option<Arc<Cache>>,
+    area_names: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl std::fmt::Debug for Consent {
@@ -222,6 +189,7 @@ impl Consent {
             approvals,
             events: None,
             cache: None,
+            area_names: BTreeMap::new(),
         }
     }
 
@@ -266,6 +234,34 @@ impl Consent {
         self
     }
 
+    /// The same screen, heading each module's tools with its name in the reader's
+    /// language: module id, then language, then name.
+    #[must_use]
+    pub fn with_area_names(mut self, names: BTreeMap<String, BTreeMap<String, String>>) -> Self {
+        self.area_names = names;
+        self
+    }
+
+    /// The heading over the tools of the module `owner`.
+    fn area_title(&self, owner: &str, language: &str) -> String {
+        let t = texts::of(language);
+        if owner == stube_sdk::CORE_ID {
+            return t.core_tools.to_owned();
+        }
+        let primary = language.split('-').next().unwrap_or_default();
+        let name = self.area_names.get(owner).and_then(|n| n.get(primary));
+        let name = name.cloned().unwrap_or_else(|| {
+            let mut letters = owner.chars();
+            let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+            format!(
+                "{}{}",
+                first.map_or_else(String::new, String::from),
+                letters.as_str()
+            )
+        });
+        (t.area_tools)(&name)
+    }
+
     /// The tools a grant with `scopes` exposes.
     fn exposed(&self, scopes: &[String]) -> Vec<&ConsentTool> {
         let held = scopes.iter().cloned().collect();
@@ -305,15 +301,16 @@ impl ConsentExtension for Consent {
     }
 
     fn sections(&self, req: &ConsentRequest<'_>) -> Vec<ConsentSection> {
+        let t = texts::of(req.language);
         let exposed = self.exposed(req.scopes);
-        let changes = changes(&exposed, req.role);
+        let changes = changes(&exposed, req.role, t);
         let mut areas: BTreeMap<&str, Vec<ConsentItem>> = BTreeMap::new();
         for tool in exposed {
-            areas.entry(tool.owner()).or_default().push(tool.item());
+            areas.entry(tool.owner()).or_default().push(tool.item(t));
         }
         let mut sections: Vec<ConsentSection> = areas
             .into_iter()
-            .map(|(owner, items)| ConsentSection::new(area_title(owner), items))
+            .map(|(owner, items)| ConsentSection::new(self.area_title(owner, req.language), items))
             .collect();
         sections.extend(changes);
         sections
@@ -335,7 +332,8 @@ impl ConsentExtension for Consent {
             let exposed = self.exposed(req.scopes);
             // Only what the page offered counts, whatever was posted.
             let unattended = choices.get(UNATTENDED) == Some(&true)
-                && changes(&exposed, req.role).is_some_and(|section| !section.choices.is_empty());
+                && changes(&exposed, req.role, texts::of(req.language))
+                    .is_some_and(|section| !section.choices.is_empty());
             let snapshot = exposed
                 .into_iter()
                 .map(|tool| tool.name.clone())
@@ -472,6 +470,56 @@ mod tests {
             scopes,
             role,
         )
+    }
+
+    #[test]
+    fn the_sections_are_in_the_language_of_the_reader() {
+        let catalog = vec![ConsentTool {
+            outside: true,
+            always_confirm: true,
+            ..tool(
+                "files_delete",
+                "Delete file",
+                "files:write",
+                ToolAccess::Delete,
+            )
+        }];
+        let consent = Consent::new(catalog, Arc::new(Fixed(Mutex::new(None)))).with_area_names(
+            BTreeMap::from([(
+                "files".to_owned(),
+                BTreeMap::from([("de".to_owned(), "Dateien".to_owned())]),
+            )]),
+        );
+        let scopes = vec!["files:write".to_owned()];
+        let client = ClientId::new("agent");
+        let sections = |language| {
+            consent.sections(&request(&scopes, Role::Member, &client).in_language(language))
+        };
+
+        let german = sections("de");
+        assert_eq!(german[0].title, "Werkzeuge: Dateien");
+        assert_eq!(
+            german[0].items[0].detail,
+            "darf ansehen, ändern und löschen; außerdem darf es Daten aus deinem Haushalt \
+             hinaus senden. Stube fragt immer nach."
+        );
+        assert_eq!(german[1].title, "Änderungen");
+        assert_eq!(
+            german[1].items[0].detail,
+            "Werkzeuge, die Daten aus deinem Haushalt hinaus senden, fragen immer nach."
+        );
+        let de = texts::of("de");
+        assert_eq!(
+            (de.sometimes)("when it rings"),
+            ". Stube fragt in bestimmten Fällen immer nach: when it rings."
+        );
+        assert!(
+            de.asks_before_deleting
+                .starts_with("Du wirst gefragt, bevor die App ")
+        );
+        assert!((de.changes_unasked)(true, false).starts_with("Die App kann andere "));
+        let formal = sections("de-x-formal");
+        assert!(formal[0].items[0].detail.contains("aus Ihrem Haushalt"));
     }
 
     #[tokio::test]

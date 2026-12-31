@@ -273,7 +273,7 @@ export const de: AdminTexts = {
     add: "Anbieter hinzufügen",
     addTitle: "Anbieter für die Anmeldung hinzufügen",
     added: (provider) =>
-      `${provider} wurde hinzugefügt. Verknüpfe dein eigenes Konto unter „Account security“.`,
+      `${provider} wurde hinzugefügt. Verknüpfe dein eigenes Konto unter „Kontosicherheit“.`,
     saved: "Anbieter gespeichert.",
     name: "Name",
     nameAdvice: "Steht auf der Anmeldeseite, zum Beispiel Kanidm.",

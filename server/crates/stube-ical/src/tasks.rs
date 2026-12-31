@@ -11,6 +11,9 @@ use crate::{
 use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
 use std::ops::Range;
 use stube_content_lines::{Line, fold, lines};
+pub use weeks::{ThisWeek, Week, this_week};
+
+mod weeks;
 
 /// Lines that a task may have once. Two of them would leave open which one counts.
 const ONCE: [&str; 9] = [
@@ -25,16 +28,30 @@ const ONCE: [&str; 9] = [
     "DURATION",
 ];
 const SPECIAL_DAYS: [&str; 3] = ["EXDATE", "RDATE", "EXRULE"];
+/// A weekly task has none of these. A week that `EXDATE` leaves out can be shown.
+const MORE_DAYS: [&str; 2] = ["RDATE", "EXRULE"];
 
 /// Whether a task comes back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskRepeat {
     /// It is done once.
     Never,
-    /// Every week without an end, on the weekday of its date.
+    /// Every week without an end, on the weekday of its date. Single weeks of it may be done
+    /// or left out, as [`this_week`] says.
     Weekly,
+    /// As `Weekly`, but a single week has another name, date or note, which only the stored
+    /// text says.
+    Differs,
     /// In a way that only the stored text says.
     Other,
+}
+
+impl TaskRepeat {
+    /// Whether it has a date every week, also when a single week differs.
+    #[must_use]
+    pub const fn is_weekly(self) -> bool {
+        matches!(self, Self::Weekly | Self::Differs)
+    }
 }
 
 /// What Stube shows of one task.
@@ -104,19 +121,22 @@ pub fn change_task(source: &str, now: Timestamp, change: &TaskChange) -> Result<
     }
     let moved = match (change.due, task.due) {
         (Some(new), Some(old)) if new != old => {
-            if task.repeat != TaskRepeat::Weekly {
+            if !task.repeat.is_weekly() {
                 return Err(ONLY_WEEKLY.into());
             }
             file.move_days(&mut edits, old, new)?;
-            true
+            Some(new.since(old).map_err(|_| FAR)?.get_days())
         }
         (Some(_), None) => return Err(ONLY_WEEKLY.into()),
-        _ => false,
+        _ => None,
     };
     if edits.is_empty() {
         return Ok(source.to_owned());
     }
-    file.mark(&mut edits, now, moved);
+    if task.repeat.is_weekly() {
+        file.tidy(&mut edits, moved);
+    }
+    file.mark(&mut edits, now, moved.is_some());
     let changed = apply(source, edits);
     (changed.len() <= MAX_BYTES)
         .then_some(changed)
@@ -233,18 +253,21 @@ struct File<'a> {
     alarms: Vec<Alarm<'a>>,
     /// Where its own lines end.
     end: usize,
-    /// Alarms, or parts that Stube does not know.
-    has_parts: bool,
-    has_changed_days: bool,
+    /// How many alarms and parts that Stube does not know there are.
+    parts: usize,
+    /// What the text says about single days.
+    days: Vec<Open<'a>>,
 }
 
 /// The `VTODO` that is being read.
 #[derive(Default)]
 struct Open<'a> {
+    /// All of it, from `BEGIN` to `END`.
+    range: Range<usize>,
     lines: Vec<Line<'a>>,
     alarms: Vec<Alarm<'a>>,
     end: Option<usize>,
-    parts: bool,
+    parts: usize,
 }
 
 impl<'a> File<'a> {
@@ -257,7 +280,7 @@ impl<'a> File<'a> {
         let mut part = Open::default();
         let mut main: Option<Open<'a>> = None;
         let mut uid: Option<String> = None;
-        let (mut changed_days, mut listed_days) = (0, 0);
+        let (mut days, mut listed_days) = (Vec::new(), 0);
         for (count, line) in lines(source).enumerate() {
             let name = line.name().to_ascii_uppercase();
             let value = line.value()?;
@@ -277,10 +300,13 @@ impl<'a> File<'a> {
                         return None;
                     }
                     if kind == "VTODO" {
-                        part = Open::default();
+                        part = Open {
+                            range: line.range.clone(),
+                            ..Open::default()
+                        };
                     } else if depth == 2 {
                         part.end.get_or_insert(line.range.start);
-                        part.parts = true;
+                        part.parts += 1;
                         if kind == "VALARM" {
                             part.alarms.push(Alarm {
                                 range: line.range.clone(),
@@ -296,13 +322,14 @@ impl<'a> File<'a> {
                     }
                     if depth == 2 && value.eq_ignore_ascii_case("VTODO") {
                         part.end.get_or_insert(line.range.start);
+                        part.range.end = line.range.end;
                         let part = std::mem::take(&mut part);
                         let own = part.uid()?;
                         if uid.get_or_insert_with(|| own.clone()) != &own {
                             return None;
                         }
                         if part.lines.iter().any(|line| is(line, "RECURRENCE-ID")) {
-                            changed_days += 1;
+                            days.push(part);
                         } else if main.replace(part).is_some() {
                             return None;
                         }
@@ -332,13 +359,13 @@ impl<'a> File<'a> {
             }
         }
         let main = main?;
-        (ended && version && changed_days <= MAX_CHANGED_DAYS && listed_days <= MAX_LISTED_DAYS)
+        (ended && version && days.len() <= MAX_CHANGED_DAYS && listed_days <= MAX_LISTED_DAYS)
             .then_some(Self {
                 lines: main.lines,
                 alarms: main.alarms,
                 end: main.end?,
-                has_parts: main.parts,
-                has_changed_days: changed_days > 0,
+                parts: main.parts,
+                days,
             })
     }
 
@@ -353,20 +380,15 @@ impl<'a> File<'a> {
     fn task(&self) -> Task {
         // The file was read, so it has a UID.
         let uid = self.first("UID").and_then(Line::value).unwrap_or_default();
-        let done = match self.value("STATUS").as_deref() {
-            Some(status) => matches!(status, "COMPLETED" | "CANCELLED"),
-            None => {
-                self.first("COMPLETED").is_some()
-                    || self.value("PERCENT-COMPLETE").as_deref() == Some("100")
-            }
-        };
         Task {
             uid: uid.to_owned(),
             title: self.first("SUMMARY").and_then(text),
-            done,
+            done: is_done(&self.lines),
             due: self.point("DUE").map(|due| due.date()),
             repeat: self.repeat(),
-            more: self.has_parts || self.lines.iter().any(|line| self.is_more(line)),
+            more: self.parts > 0
+                || !self.days.is_empty()
+                || self.lines.iter().any(|line| self.is_more(line)),
         }
     }
 
@@ -374,7 +396,7 @@ impl<'a> File<'a> {
     fn is_more(&self, line: &Line<'_>) -> bool {
         let name = line.name().to_ascii_uppercase();
         let value = line.value().unwrap_or_default().trim();
-        let weekly = || self.repeat() == TaskRepeat::Weekly;
+        let weekly = || self.repeat().is_weekly();
         match name.as_str() {
             // [`separate_task`] takes `RELATED-TO` out.
             "UID" | "DTSTAMP" | "CREATED" | "LAST-MODIFIED" | "SEQUENCE" | "SUMMARY" | "STATUS"
@@ -396,20 +418,18 @@ impl<'a> File<'a> {
         let mut rules = self.lines.iter().filter(|line| is(line, "RRULE"));
         let Some(rule) = rules.next() else {
             let dates = SPECIAL_DAYS.iter().any(|name| self.first(name).is_some());
-            return if dates || self.has_changed_days {
+            return if dates || !self.days.is_empty() {
                 TaskRepeat::Other
             } else {
                 TaskRepeat::Never
             };
         };
-        let one_rule = rules.next().is_none()
-            && !self.has_changed_days
-            && SPECIAL_DAYS.iter().all(|name| self.first(name).is_none());
-        if one_rule && self.is_weekly(rule).unwrap_or(false) {
-            TaskRepeat::Weekly
-        } else {
-            TaskRepeat::Other
+        let one_rule =
+            rules.next().is_none() && MORE_DAYS.iter().all(|name| self.first(name).is_none());
+        if !one_rule || !self.is_weekly(rule).unwrap_or(false) {
+            return TaskRepeat::Other;
         }
+        self.repeat_of_weeks()
     }
 
     /// Whether the rule says every week on the weekday of the date, for ever.
@@ -522,6 +542,18 @@ impl Open<'_> {
     fn uid(&self) -> Option<String> {
         let uid = self.lines.iter().find(|line| is(line, "UID"))?.value()?;
         (!uid.trim().is_empty() && uid.len() <= MAX_UID_BYTES).then(|| uid.to_owned())
+    }
+}
+
+/// Whether the lines of a task, or of one day of it, say that nothing is left to do.
+fn is_done(lines: &[Line<'_>]) -> bool {
+    let value = |name: &str| {
+        let line = lines.iter().find(|line| is(line, name))?;
+        Some(line.value()?.trim().to_ascii_uppercase())
+    };
+    match value("STATUS").as_deref() {
+        Some(status) => matches!(status, "COMPLETED" | "CANCELLED"),
+        None => value("COMPLETED").is_some() || value("PERCENT-COMPLETE").as_deref() == Some("100"),
     }
 }
 

@@ -54,6 +54,8 @@ export const ICON_NAMES = [
   "upload",
   "user",
   "video",
+  "volume",
+  "volume-off",
   "warning",
 ] as const;
 

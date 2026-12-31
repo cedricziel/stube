@@ -140,6 +140,7 @@ final class WatchShopping {
           lists.map((l) => l.id),
           accountId,
           today,
+          completing: true,
         );
         if (stale()) return {'status': 'reset'};
         return {
@@ -222,7 +223,7 @@ final class WatchShopping {
               'id': chore.id,
               'title': chore.title,
               'due_on': chore.dueOn,
-              if (isDueAssignment(chore, accountId, today)) 'list': selected!,
+              if (canComplete(chore, accountId, today)) 'list': selected!,
             },
         ],
       };

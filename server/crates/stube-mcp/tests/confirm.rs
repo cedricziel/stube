@@ -252,9 +252,15 @@ struct Seen(
     Mutex<Option<Vec<ObjectSummary>>>,
     Mutex<Option<String>>,
     AtomicBool,
+    Mutex<Option<String>>,
 );
 
 impl Names for Seen {
+    fn language<'a>(&'a self, _: &'a Principal) -> BoxFuture<'a, Option<String>> {
+        let language = self.3.lock().unwrap().clone();
+        Box::pin(async move { language })
+    }
+
     fn resolve<'a>(
         &'a self,
         _: &'a Principal,
@@ -341,6 +347,8 @@ impl Harness {
             Mutex::new(Some(Vec::new())),
             Mutex::default(),
             AtomicBool::default(),
+            // A person who chose English; without a choice the page follows the browser.
+            Mutex::new(Some("en".to_owned())),
         ));
         let sealer = Arc::new(sealer);
         let store: Arc<dyn stube_sdk::Idempotency> = Arc::new(
@@ -1569,6 +1577,37 @@ async fn client_without_elicitation_gets_confirmation_required() {
     assert_eq!(harness.runs(), 0);
 }
 
+#[tokio::test]
+async fn the_refusal_names_the_choice_as_the_persons_page_shows_it() {
+    const ENGLISH: &str = "\"Let it delete or overwrite without asking me\"";
+    const GERMAN: &str = "\"Löschen oder Überschreiben ohne Nachfrage erlauben\"";
+    let harness = Harness::new().await;
+    let both = format!("{ENGLISH} (a German page says {GERMAN})");
+    for (language, label) in [
+        (Some("de"), GERMAN),
+        (Some("de-x-formal"), GERMAN),
+        // The page follows the browser, which this request does not come from.
+        (None, both.as_str()),
+    ] {
+        *harness.seen.3.lock().unwrap() = language.map(str::to_owned);
+        let result = harness
+            .send(Call {
+                capabilities: json!({}),
+                ..harness.delete()
+            })
+            .await;
+
+        assert_eq!(
+            result["content"][0]["text"],
+            format!(
+                "Stube did not run \"Delete item\", because this app cannot show you a \
+                 question first. To allow it, connect the app to Stube again and tick {label}."
+            ),
+            "{language:?}"
+        );
+    }
+}
+
 /// A tool that says "deletes" in one place and not in the other asks.
 #[test]
 fn contradicting_hints_ask() {
@@ -1587,7 +1626,7 @@ fn contradicting_hints_ask() {
 fn a_guest_is_not_sent_to_a_choice_they_cannot_make() {
     let tool = spec("delete", "Delete item", Exposure::DeletesData);
     let detail = |role| {
-        let problem = stube_mcp::confirm::required(&tool, Some(role), false);
+        let problem = stube_mcp::confirm::required(&tool, Some(role), false, None);
         problem.detail().unwrap().to_owned()
     };
     assert!(detail(Role::Member).contains("tick"));

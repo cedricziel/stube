@@ -74,9 +74,9 @@ clients:
     results: [U, U, U, U, U, U, U]
   - app: Thunderbird
     workflow: CalDAV VTODO
-    results: [Verified, Verified, Verified, Partial, U, U, Verified]
+    results: [Verified, Verified, Verified, Verified, U, U, Verified]
     evidence:
-      build: 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13
+      build: f542fca65cc347fe4458efe76926380c9268f688
       version: Thunderbird 153.9.0esr build 20261207181813
       os: Debian 12.15 amd64
       date: "2026-12-31"

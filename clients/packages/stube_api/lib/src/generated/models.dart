@@ -11747,6 +11747,7 @@ class WeeklyChore {
     required this.dueOn,
     this.hasPhoneNotes,
     required this.id,
+    this.repeatsOnPhone,
     this.revision,
     required this.title,
   });
@@ -11758,6 +11759,9 @@ class WeeklyChore {
         ? null
         : json['has_phone_notes'] as bool,
     id: json['id'] as String,
+    repeatsOnPhone: json['repeats_on_phone'] == null
+        ? null
+        : json['repeats_on_phone'] as bool,
     revision: json['revision'] == null ? null : json['revision'] as int,
     title: json['title'] as String,
   );
@@ -11766,6 +11770,7 @@ class WeeklyChore {
   final String dueOn;
   final bool? hasPhoneNotes;
   final String id;
+  final bool? repeatsOnPhone;
   final int? revision;
   final String title;
   Map<String, dynamic> toJson() => {
@@ -11773,6 +11778,7 @@ class WeeklyChore {
     'due_on': dueOn,
     if (hasPhoneNotes != null) 'has_phone_notes': hasPhoneNotes!,
     'id': id,
+    if (repeatsOnPhone != null) 'repeats_on_phone': repeatsOnPhone!,
     if (revision != null) 'revision': revision!,
     'title': title,
   };

@@ -305,3 +305,55 @@ async fn wrong_token_is_rate_limited() {
         );
     }
 }
+
+#[tokio::test]
+async fn setup_is_german_for_a_german_browser() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    fx.bootstrap().prepare().await.unwrap();
+    let file = fx.data_dir.path().join("setup-token");
+    let token = std::fs::read_to_string(&file).unwrap().trim().to_owned();
+    let german = |mut request: Request<Body>| {
+        let pages = pages.clone();
+        request
+            .headers_mut()
+            .insert(header::ACCEPT_LANGUAGE, "de".parse().unwrap());
+        async move {
+            let response = pages.oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+
+    let (status, html) = german(
+        request(Method::GET, &format!("/setup?token={token}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for text in [
+        "<html lang=\"de\">",
+        "<h1>Stube einrichten</h1>",
+        "Erstelle das erste Konto für dieses Stube.",
+        "Name des Haushalts",
+        "Konto erstellen",
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    let (status, html) = german(setup_post(&token, "Not A Name")).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(html.contains("Nimm für den Benutzernamen"), "{html}");
+    let (status, html) = german(
+        request(Method::GET, "/setup?token=wrong")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        html.contains("Dieser Einrichtungslink ist nicht gültig."),
+        "{html}"
+    );
+}

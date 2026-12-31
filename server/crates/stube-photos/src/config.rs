@@ -49,6 +49,12 @@ const MIN_ML_TOKEN_BYTES: usize = 32;
 const CLIP_MODELS: [(&str, Option<&str>); 2] =
     [("clip-xlmr-b32", Some("clip-xlmr-b32@1")), ("none", None)];
 
+/// What `face_model` may name. Another model needs every photo read again (task 11.1).
+const FACE_MODELS: [(&str, Option<&str>); 2] = [
+    ("faces-yunet-sface", Some("faces-yunet-sface@1")),
+    ("none", None),
+];
+
 /// The formats `extra_formats` may add (design D6).
 const EXTRA_FORMATS: [&str; 3] = ["avif", "webp", "jpeg"];
 
@@ -105,6 +111,9 @@ pub struct PhotosConfig {
     pub ml_timeout: Duration,
     /// The model photos are read with, or `none`.
     pub clip_model: String,
+    /// The model that finds faces, or `none`. It is used only for households that switched
+    /// `face_recognition` on.
+    pub face_model: String,
 }
 
 /// The photo worker's token. Neither `Debug` nor an error of parsing it shows its value.
@@ -155,6 +164,7 @@ impl Default for PhotosConfig {
             ml_token: None,
             ml_timeout: Duration::from_secs(60),
             clip_model: CLIP_MODELS[0].0.to_owned(),
+            face_model: FACE_MODELS[0].0.to_owned(),
         }
     }
 }
@@ -267,18 +277,12 @@ impl PhotosConfig {
 
     /// The catalog key of the model photos are read with; `None` when they are not read.
     pub(crate) fn clip_key(&self) -> Result<Option<ModelKey>, ModuleError> {
-        let known = CLIP_MODELS
-            .iter()
-            .find(|(name, _)| *name == self.clip_model);
-        let Some((_, key)) = known else {
-            let names = CLIP_MODELS.map(|(name, _)| name).join(", ");
-            return Err(ModuleError(format!(
-                "{PREFIX}.clip_model: must be one of {names}"
-            )));
-        };
-        key.map(str::parse)
-            .transpose()
-            .map_err(|error| ModuleError(format!("{PREFIX}.clip_model: {error}")))
+        model_key("clip_model", &self.clip_model, &CLIP_MODELS)
+    }
+
+    /// The catalog key of the model that finds faces; `None` when none are looked for.
+    pub(crate) fn face_key(&self) -> Result<Option<ModelKey>, ModuleError> {
+        model_key("face_model", &self.face_model, &FACE_MODELS)
     }
 
     /// The catalog keys of every model that `clip_model` may name.
@@ -293,6 +297,7 @@ impl PhotosConfig {
             ML_TIMEOUT_TEXT,
         )?;
         self.clip_key()?;
+        self.face_key()?;
         let Some(url) = &self.ml_url else {
             return Ok(());
         };
@@ -380,6 +385,24 @@ impl PhotosConfig {
         )
         .collect()
     }
+}
+
+/// The catalog key of the model `name` among those that `setting` may name.
+fn model_key(
+    setting: &str,
+    name: &str,
+    models: &[(&str, Option<&str>)],
+) -> Result<Option<ModelKey>, ModuleError> {
+    let Some((_, key)) = models.iter().find(|(known, _)| *known == name) else {
+        let names: Vec<_> = models.iter().map(|(known, _)| *known).collect();
+        return Err(ModuleError(format!(
+            "{PREFIX}.{setting}: must be one of {}",
+            names.join(", ")
+        )));
+    };
+    key.map(str::parse)
+        .transpose()
+        .map_err(|error| ModuleError(format!("{PREFIX}.{setting}: {error}")))
 }
 
 /// That `value` lies in `bounds`, naming `key` otherwise.
@@ -725,6 +748,21 @@ mod tests {
             "{message}"
         );
         assert!(message.contains("clip-xlmr-b32"), "{message}");
+    }
+
+    #[test]
+    fn unknown_face_model_names_key() {
+        assert_eq!(PhotosConfig::default().face_model, "faces-yunet-sface");
+        let none = PhotosConfig::parse(&json!({"face_model": "none"})).unwrap();
+        assert_eq!(none.validate(), Ok(()));
+
+        let config = PhotosConfig::parse(&json!({"face_model": "clip-xlmr-b32"})).unwrap();
+        let message = error(&config);
+        assert!(
+            message.starts_with("modules.photos.face_model:"),
+            "{message}"
+        );
+        assert!(message.contains("faces-yunet-sface"), "{message}");
     }
 
     #[test]

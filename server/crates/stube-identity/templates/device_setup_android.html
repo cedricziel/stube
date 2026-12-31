@@ -1,27 +1,29 @@
 {% extends "base.html" %}
-{% block title %}Continue in DAVx5{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.device_setup.android_title }}{% endblock %}
 {% block content %}
 {% let several = accounts.len() > 1 %}
-<h1>Continue in DAVx5</h1>
-<p class="intro">{% if several %}Each button{% else %}The button{% endif %} opens DAVx5 with the server, your username and a password filled in.{% if several %} There are several because DAVx5 finds one calendar address in each account. Start with the first.{% endif %}</p>
+{% let d = &t.device_setup %}
+<h1>{{ d.android_title }}</h1>
+<p class="intro">{{ (d.buttons_open)(*several) }}</p>
 {% for account in accounts %}
-<p><a class="button{% if loop.first %} primary{% endif %}" href="{{ account.link.as_str() }}">Open DAVx5{% if several %} for {{ account.apps }}{% endif %}</a></p>
+<p><a class="button{% if loop.first %} primary{% endif %}" href="{{ account.link.as_str() }}">{% if several %}{{ (d.open_davx5_for)(account.apps) }}{% else %}{{ d.open_davx5 }}{% endif %}</a></p>
 {% endfor %}
 <ol class="steps">
-<li>In DAVx5, tap Login and finish adding the account.</li>
+<li>{{ d.finish_adding }}</li>
 {% for account in accounts %}
 {% if account.own %}
-{% if several %}<li>Come back to this page and tap <b>Open DAVx5 for {{ account.apps }}</b>. Give this account another name.</li>
-{% endif %}<li>In the account for {{ account.apps }}, select your lists under CalDAV and nothing under CardDAV. They appear in the app <b>Tasks.org</b>, so install it too. If they do not, open the settings of DAVx5 and choose it under Tasks app.</li>
+{% if several %}<li>{{ d.come_back }} <b>{{ (d.open_davx5_for)(account.apps) }}</b>{{ d.another_name }}</li>
+{% endif %}<li>{{ d.own_lists.0 }} {{ account.apps }}{{ d.own_lists.1 }} <b>Tasks.org</b>{{ d.own_lists.2 }}</li>
 {% else %}
-<li>Under CalDAV and CardDAV, select what you want on this device, such as <b>Private</b> and <b>Household</b>, and let the app sync.</li>
+<li>{{ d.select|safe }}</li>
 {% endif %}
 {% endfor %}
-<li>Close this page. {% if several %}Its buttons hold{% else %}Its button holds{% endif %} a password that opens {{ apps }}.</li>
+<li>{{ (d.close_page)(*several) }} {{ apps }}.</li>
 </ol>
-<h2>If DAVx5 does not open</h2>
+<h2>{{ d.no_open_heading }}</h2>
 <ul class="steps">
-<li>If it is not installed, your browser may show it in the app store. Install it, come back to this page and tap the button again. Do not reload this page: the link that made it is used up.</li>
-<li>If it is installed and nothing opens, your browser cannot open apps this way. Close this page. In Stube, choose <b>Connect a phone</b>, disconnect this device and follow <b>Connect by hand</b>.</li>
+<li>{{ d.not_installed }}</li>
+<li>{{ d.cannot_open|safe }}</li>
 </ul>
 {% endblock %}

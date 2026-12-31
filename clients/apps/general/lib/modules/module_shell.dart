@@ -56,6 +56,7 @@ import '../sharing/shared_files.dart';
 import '../sharing/shared_uploads_host.dart';
 import '../signed_in_page.dart';
 import '../texts/hub_texts.dart';
+import '../texts/tasks_texts.dart';
 import '../universal_link.dart';
 import '../watch_shopping.dart';
 import '../web_session_cleanup.dart';
@@ -370,6 +371,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       isCurrent: () =>
           _isCurrentHousehold(home) && identical(widget.session, session),
       onAuthenticationFailure: _endSession,
+      says: () => HubTexts.of(context).mac,
     );
     _checking = true;
     unawaited(
@@ -1374,12 +1376,20 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
     String address(SearchItem item) =>
         '$origin/app/${item.type_}/${Uri.encodeComponent(item.id)}';
-    ({String label, String icon})? source(SearchItem item, HubTexts says) {
-      ({String label, String icon}) row(
+    ({String title, String label, String icon})? source(
+      SearchItem item,
+      HubTexts says,
+    ) {
+      ({String title, String label, String icon}) row(
         String icon,
         String app, [
         String? detail,
-      ]) => (label: [app, ?detail].join(' · '), icon: icon);
+        String? title,
+      ]) => (
+        title: title ?? item.title,
+        label: [app, ?detail].join(' · '),
+        icon: icon,
+      );
       final url = address(item);
       if ((item.type_ == 'files/file' || item.type_ == 'files/folder') &&
           _hostsFiles &&
@@ -1391,7 +1401,12 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       }
       if (_hostsTasks && _tasksPath(item) != null) {
         final isList = item.type_ == 'tasks/list';
-        return row('list', says.tasks, isList ? says.taskList : null);
+        return row(
+          'list',
+          says.tasks,
+          isList ? says.taskList : null,
+          isList ? _firstListName(item, says.tasksTexts) : null,
+        );
       }
       if (item.type_ == 'photos/asset' &&
           _photosPath(url) == '/asset/${item.id}') {
@@ -1807,6 +1822,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       widget.nativeModules.containsKey(_tasksId) &&
       moduleDestinations(_modules.value ?? const <ModuleItem>[])
           .any((m) => m.id == _tasksId);
+
+  /// The name of a first list that nobody renamed. Only such a list comes with
+  /// its German name as its text, which German words show.
+  String? _firstListName(SearchItem item, TasksTexts says) {
+    final name = says.listName(
+      item.title,
+      private: false,
+      first: item.title.toLowerCase(),
+    );
+    return item.snippet.replaceAll(RegExp('</?b>'), '') == name ? name : null;
+  }
 
   /// The path inside Tasks that a task hit opens: one of its lists.
   String? _tasksPath(SearchItem item) =>

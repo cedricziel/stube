@@ -1,7 +1,8 @@
 // The guides on the website, in reading order. Paths are below docs/, which stays the source.
 // A guide's front matter holds its `description`, its `slug` and, if the site should not use the
 // first heading, its `title`. Text between `<!-- contributors -->` and `<!-- /contributors -->`
-// stays off the site: test drills, protocol details, capture commands.
+// stays off the site: test drills, protocol details, capture commands. A group with a `lang` holds
+// guides in that language.
 export const groups = [
   {
     title: "Get started",
@@ -11,6 +12,11 @@ export const groups = [
       "join-a-household.md",
       "app-permissions.md",
     ],
+  },
+  {
+    title: "Auf Deutsch",
+    lang: "de",
+    guides: ["de/join-a-household.md", "de/app-permissions.md", "de/first-backup.md"],
   },
   {
     title: "Run your server",

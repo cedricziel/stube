@@ -118,8 +118,28 @@ also shows the server's text.
 ## One language on a page
 
 A page or screen is in one language throughout. One that is translated only in part stays
-in English and says so in `lang`. **Continue as** is an example: with administration rights
-or tools to approve it stays in English until those texts are translated too.
+in English and says so in `lang`.
+
+The consent page is the one that shows words of others. The titles of MCP tools stay
+English, as all texts of MCP tools do, and are marked `lang="en"`; so is the clause a tool
+gives for when Stube asks. What the MCP host says about the tools is in the reader's
+language: `ConsentRequest` carries the tag (module contract 1.58, additive). A module is
+called by the name its navigation entry has in that language. The reason a protocol
+request is refused comes from the protocol and stays on an English page.
+
+The refusal that `/mcp` gives a client that cannot ask is English, but it names the choice on
+the consent page in the account's language. Without a chosen language the page follows the
+browser, which the refusal cannot know, so it names the choice in English and in German.
+
+The Apple setup file that the device setup page hands out is not a page and stays English.
+
+## Guides
+
+A German guide lives in `docs/de/` under the name of the English one, and the two link to each
+other. `website/guides.mjs` lists them in a group with `lang`, which sets the page's language
+and the few words around the guide; the site's header and footer stay English and say so. A
+link to a guide that has no German version says that it leads to English. Pictures come from
+the German run of the tests that draw the English ones, in a `de` folder beside them.
 
 ## Data
 

@@ -57,6 +57,8 @@ pub const NAMES: &[&str] = &[
     "upload",
     "user",
     "video",
+    "volume",
+    "volume-off",
     "warning",
 ];
 

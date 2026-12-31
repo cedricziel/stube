@@ -108,6 +108,7 @@ export const de: Texts = {
       `Aufgabe ${String(line)} hat mehr als 200 Zeichen: „${start}…“`,
     due_on: (who) =>
       `Jede Woche · ${who === undefined ? "" : `${who} · `}`,
+    onPhone: "Name und Datum auf dem Handy ändern.",
     saveFirst: "Speichere deine Änderungen, bevor du die Aufgabe verschiebst.",
   },
   complete: {

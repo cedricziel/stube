@@ -2334,7 +2334,12 @@ void main() {
       final authorized = <bool>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         expect(call.method, 'save');
-        final file = staged = File(call.arguments! as String);
+        final sent = call.arguments! as Map;
+        expect(
+          sent['message'],
+          'Choose a new ZIP filename. Hub keeps existing files.',
+        );
+        final file = staged = File(sent['path'] as String);
         // The save panel offers this name.
         expect(
           file.uri.pathSegments.last,

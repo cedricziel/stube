@@ -21,6 +21,7 @@ void main() {
   late DesktopFolder source;
   late http.Client server;
   late List<String> calls;
+  Object? button;
   late bool corrupt, denied, active, changed, stop;
   setUp(() {
     stop = corrupt = denied = changed = false;
@@ -87,6 +88,7 @@ void main() {
             calls.add(call.method);
             switch (call.method) {
               case 'choose':
+                button = call.arguments;
                 if (stop) active = false;
                 return 'Stube-New';
               case 'enter':
@@ -198,6 +200,7 @@ void main() {
   }
   test('checks reopened nested files', () async {
     expect(await run(), contains('1 verified'));
+    expect(button, 'Save new copy here');
     expect(calls, [
       'choose',
       'enter',
@@ -286,6 +289,7 @@ void main() {
         find.textContaining('Stube-New · 1 Datei geprüft'),
         findsOneWidget,
       );
+      expect(button, 'Neue Kopie hier speichern');
       expect(find.textContaining('Unvollständig'), findsOneWidget);
       expect(find.textContaining('Trip/Day/: Inhalt hat sich'), findsOneWidget);
     });

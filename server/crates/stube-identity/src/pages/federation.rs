@@ -16,11 +16,11 @@ use serde::Deserialize;
 use stube_sdk::AccountId;
 use uuid::Uuid;
 
-use super::texts;
+use super::texts::{self, Texts};
 use super::{
     Change, CsrfForm, FRESH_AUTH, NextQuery, Pages, Reply, change_session, cookie, csrf,
-    format_time, login_link, login_page_with, message, message_in, next_or_home, page_not_found,
-    query_next, rate_limited, render, require_session, security_page, unavailable,
+    login_link, login_page_with, message_in, next_or_home, page_not_found, query_next,
+    rate_limited, render, require_session, security_page, unavailable,
 };
 use crate::authn::login::LoginError;
 use crate::authn::session::Session;
@@ -272,10 +272,9 @@ async fn signed_in(
                 .await
         }
         Ok(None) => {
-            let text = format!(
-                "No Stube account is linked to {} at {}. Sign in another way, then link it \
-                 under Account security.",
-                identity.label, identity.provider.display_name
+            let text = (texts::current().linking.not_linked)(
+                &identity.label,
+                &identity.provider.display_name,
             );
             login_page_with(
                 pages,
@@ -333,7 +332,7 @@ pub(super) async fn linked_section(
             id: identity.id.to_string(),
             provider: identity.provider_name,
             email: identity.email,
-            linked: format_time(identity.linked_at),
+            linked: (texts::current().security.time)(identity.linked_at),
         })
         .collect();
     Some((linked, linkable))
@@ -374,6 +373,7 @@ pub(super) async fn link(
 #[derive(Template)]
 #[template(path = "link_identity.html")]
 struct LinkPage {
+    t: &'static Texts,
     provider: String,
     slug: String,
     label: String,
@@ -421,6 +421,7 @@ async fn ask_to_link(pages: &Pages, identity: &Identity, headers: &HeaderMap) ->
     };
     render(
         &LinkPage {
+            t: texts::current(),
             provider: identity.provider.display_name.clone(),
             slug: identity.provider.slug.clone(),
             label: identity.label.clone(),
@@ -494,11 +495,9 @@ pub(super) async fn confirm_link(
         Err(refused) => return refused,
     };
     let Some(new) = open_link(&pages, &session, &form.identity) else {
-        return message(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "Request refused",
-            "This form has expired. Start linking again under Account security.",
-        );
+        let t = texts::current();
+        let expired = (t.common.refused, t.linking.expired);
+        return message_in(t, StatusCode::UNPROCESSABLE_ENTITY, expired);
     };
     let refused = federation.link(session.account, &new).await;
     link_outcome(&pages, &session, refused).await
@@ -537,20 +536,12 @@ async fn link_outcome(
     session: &Session,
     outcome: Result<(), LinkError>,
 ) -> Response {
+    let t = &texts::current().linking;
     let (status, note) = match outcome {
         Ok(()) => return Redirect::to("/account/security").into_response(),
-        Err(LinkError::NotFound) => (
-            StatusCode::NOT_FOUND,
-            "That sign-in does not exist or was already removed.",
-        ),
-        Err(LinkError::LinkedElsewhere) => (
-            StatusCode::CONFLICT,
-            "That account is already linked to somebody else in this Stube.",
-        ),
-        Err(LinkError::OnlySignIn) => (
-            StatusCode::CONFLICT,
-            "This is your only way to sign in. Add a passkey or a password first.",
-        ),
+        Err(LinkError::NotFound) => (StatusCode::NOT_FOUND, t.gone),
+        Err(LinkError::LinkedElsewhere) => (StatusCode::CONFLICT, t.linked_elsewhere),
+        Err(LinkError::OnlySignIn) => (StatusCode::CONFLICT, t.only_sign_in),
         Err(LinkError::Db(error)) => {
             tracing::error!(%error, "could not change a linked identity");
             return unavailable();

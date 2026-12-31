@@ -2,6 +2,8 @@
 
 use stube_sdk::Role;
 
+use super::account::{EN_LINKING, EN_SECURITY, EN_SETUP};
+use super::apps::{EN_CONSENT, EN_DEVICE_SETUP};
 use super::{Common, Device, HouseholdRefusal, Invite, Passkey, Proceed, Recovery, SignIn, Texts};
 
 pub(in crate::pages) const EN: Texts = Texts {
@@ -182,4 +184,10 @@ pub(in crate::pages) const EN: Texts = Texts {
             "A device signs in to a household. Ask somebody in yours for an invitation.",
         ),
     },
+    security: EN_SECURITY,
+    setup: EN_SETUP,
+    linking: EN_LINKING,
+    consent: EN_CONSENT,
+    device_setup: EN_DEVICE_SETUP,
+    tag: "en",
 };

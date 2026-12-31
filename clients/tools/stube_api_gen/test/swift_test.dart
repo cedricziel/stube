@@ -96,6 +96,55 @@ void main() {
     expect(models, isNot(contains('Unused')));
   });
 
+  test('emits a request-only call for a binary operation', () {
+    final document = {
+      'paths': {
+        '/api/music/v1/artwork/{id}': {
+          'get': {
+            'operationId': 'getMusicArtwork',
+            'parameters': [
+              {
+                'in': 'path',
+                'name': 'id',
+                'required': true,
+                'schema': {'type': 'string'},
+              },
+              {
+                'in': 'query',
+                'name': 'size',
+                'schema': {'type': 'integer'},
+              },
+            ],
+            'responses': {
+              '200': {
+                'content': {
+                  'image/jpeg': {
+                    'schema': {'type': 'string', 'format': 'binary'},
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      'components': {'schemas': <String, Object?>{}},
+    };
+    final calls = emitSwift(
+      document,
+      operations: {'getMusicArtwork'},
+    )['Operations.swift']!;
+    expect(
+      calls,
+      contains(
+        'func getMusicArtworkRequest(id: String, size: Int? = nil) throws -> URLRequest',
+      ),
+    );
+    expect(calls, contains('["api", "music", "v1", "artwork", id]'));
+    expect(calls, contains(r'("size", size.map { String($0) })'));
+    expect(calls, isNot(contains('async throws')));
+    expect(swiftOperations, contains('getMusicArtwork'));
+  });
+
   test('refuses what it cannot express', () {
     for (final document in [
       _document(method: 'post'),

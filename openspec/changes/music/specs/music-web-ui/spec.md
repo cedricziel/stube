@@ -126,6 +126,54 @@ The mini-player SHALL show artwork, title and artist and offer play/pause, previ
 - **WHEN** the member presses the keyboard's next-track media key
 - **THEN** the next track in the queue plays
 
+### Requirement: Player in the Music window
+
+Until the background surface exists, the Music window SHALL open as wide as the other apps' windows and show a player of its own, built from tokens rather than the browser's media controls: one play or pause control, previous and next, a position that pointer and keyboard can set, elapsed time and length, and, where the window is at least 40rem wide, volume with a button that mutes and unmutes. Every control SHALL have an accessible name, and the position SHALL be spoken as a time.
+
+#### Scenario: Position by keyboard
+
+- **WHEN** the position has focus and the member presses the right arrow key, then Space
+- **THEN** the track moves five seconds on and pauses or plays
+
+#### Scenario: A wide window
+
+- **WHEN** the window is at least 40rem wide
+- **THEN** the player is one band: the cover with title and artist, then the buttons over the position, then volume
+
+#### Scenario: A phone
+
+- **WHEN** the window is narrower than 40rem
+- **THEN** the player offers no volume of its own
+
+#### Scenario: Still loading
+
+- **WHEN** the player waits for a track's sound
+- **THEN** it says that the track is loading until sound is there
+
+#### Scenario: A track that failed
+
+- **WHEN** a track does not load or breaks while it plays, and the member uses the player's or the row's play button
+- **THEN** the player showed it as stopped, and loads it again
+
+#### Scenario: Mute
+
+- **WHEN** the member uses the speaker button, and uses it again
+- **THEN** the sound stops and returns, the button names what it does next, and the volume keeps its level
+
+#### Scenario: One disc
+
+- **WHEN** an album has a single disc
+- **THEN** the album page shows no disc heading
+
+### Requirement: The row of the track the player holds
+
+The row of the track the player holds SHALL be marked by more than colour, and its button SHALL pause and resume it.
+
+#### Scenario: The track that plays
+
+- **WHEN** a track plays and the member looks at its row
+- **THEN** the row is marked and its button pauses the track, then resumes it
+
 ### Requirement: Format selection and playback errors
 
 The player SHALL request the original when the browser reports it can play the track's MIME type and the account's `max_bitrate_kbps` allows it; otherwise the account's `stream_format`, else Opus, AAC or MP3 in that order of browser support. Seeking in a transcoded track SHALL reload with `offset`. On `transcoder-busy` it SHALL retry after `Retry-After`; on `not-found` or `source-unavailable` it SHALL skip to the next track and show a toast.

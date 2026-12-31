@@ -11,19 +11,52 @@ struct Page {
 
 struct Entry: Identifiable {
     let id: String
-    var title, cover, kind, takenLocal: String?
+    var title, cover, kind, takenLocal, album, artwork, fileName: String?
     var artists: [String] = []
+    var count: Int64?
 }
 
 extension Entry {
     init(_ album: PhotosAlbumSummary) {
-        self.init(id: album.id, title: album.title, cover: album.cover)
+        self.init(id: album.id, title: album.title, cover: album.cover, count: album.count)
     }
+
     init(_ asset: PhotosTimelineBucketItem) {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
     }
+
     init(_ track: TrackSummary) {
-        self.init(id: track.id, title: track.title, artists: track.artists.map(\.name))
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = track.album?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileName = track.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artists = track.artists.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        self.init(
+            id: track.id, title: title.isEmpty ? nil : title,
+            album: album?.isEmpty == false ? album : nil,
+            artwork: track.album?.artwork,
+            fileName: fileName.isEmpty ? nil : fileName, artists: artists
+        )
+    }
+
+    var displayTitle: String {
+        for candidate in [title, fileName] {
+            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return String(localized: "Untitled")
+    }
+
+    var displayArtists: [String] {
+        artists.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    var displayAlbum: String? {
+        guard let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else {
+            return nil
+        }
+        return album
     }
 }
 
@@ -38,13 +71,14 @@ enum Route: Hashable {
     case thumb(String)
     case video(String)
     case track(String)
+    case artwork(String)
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(
-        _ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse,
-        newRequest request: URLRequest,
+        _: URLSession, task _: URLSessionTask,
+        willPerformHTTPRedirection _: HTTPURLResponse,
+        newRequest _: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
     ) {
         completionHandler(nil)
@@ -71,8 +105,9 @@ final class Media: Sendable {
     init(server: String, token: String, config: URLSessionConfiguration = .ephemeral) throws {
         let session = privateSession(config)
         do {
-            active = OSAllocatedUnfairLock(
-                initialState: try StubeClient(origin: server, token: token, session: session))
+            active = try OSAllocatedUnfairLock(
+                initialState: StubeClient(origin: server, token: token, session: session)
+            )
         } catch {
             session.invalidateAndCancel()
             throw MediaError.invalid
@@ -89,7 +124,9 @@ final class Media: Sendable {
         return suffix
     }
 
-    func page(_ listing: Listing, cursor: String? = nil) async throws -> Page {
+    func page(
+        _ listing: Listing, cursor: String? = nil, search: TrackTitleSearch = .all
+    ) async throws -> Page {
         do {
             switch listing {
             case .albums:
@@ -99,7 +136,7 @@ final class Media: Sendable {
                 let page = try await client.listAlbumAssets(id: local(id, "stube:photos:album:"), cursor: cursor)
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
             case .tracks:
-                let page = try await client.listTracks(cursor: cursor, sort: "title")
+                let page = try await client.listTracks(cursor: cursor, q: search.title, sort: "title")
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
             }
         } catch let refusal as StubeResponseError {
@@ -117,6 +154,9 @@ final class Media: Sendable {
         case .track(let id):
             _ = try local(id, "stube:music:track:")
             return try client.streamTrackRequest(id: id)
+        case .artwork(let id):
+            _ = try local(id, "stube:music:artwork:")
+            return try client.getMusicArtworkRequest(id: id, size: 600)
         }
     }
 

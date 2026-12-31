@@ -3,7 +3,7 @@
 
 use http::StatusCode;
 use serde::Serialize;
-use stube_ical::{Refusal, TaskChange, Timestamp};
+use stube_ical::{Date, Refusal, TaskChange, Timestamp};
 use stube_sdk::{FieldError, Problem, db::sqlx};
 use uuid::Uuid;
 
@@ -61,6 +61,10 @@ fn refused(refusal: &Refusal) -> Problem {
     Problem::validation([FieldError::new("", why)])
 }
 
+fn only_on_phone(title: &'static str) -> Problem {
+    Problem::module("tasks", "only-on-phone", StatusCode::CONFLICT, title)
+}
+
 impl Store {
     async fn written(&mut self, id: Uuid) -> Result<Option<(String, OnPhone)>, Problem> {
         let row: Option<(String, bool, bool)> = sqlx::query_as(
@@ -71,6 +75,13 @@ impl Store {
         .await
         .map_err(failed)?;
         Ok(row.map(|(ical, more, repeats)| (ical, OnPhone::new(more, repeats))))
+    }
+
+    /// The date after this one, without weeks that the phone did early or left out. `None` for
+    /// a task that no phone wrote.
+    pub(crate) async fn next_week(&mut self, id: Uuid) -> Result<Option<Date>, Problem> {
+        let written = self.written(id).await?;
+        Ok(written.and_then(|(text, _)| stube_ical::this_week(&text)?.next))
     }
 
     /// Carries a change from the web over to the phone's text of a locked task.
@@ -84,13 +95,17 @@ impl Store {
         };
         if change.done.is_some() && phone.repeats_on_phone {
             // A tick would end the whole series there. The phone alone goes on with it.
-            let slug = "only-on-phone";
             let title = if stube_ical::Task::parse(&old).is_some_and(|task| task.done) {
                 "Reopen it on your phone."
             } else {
                 "Tick it off on your phone."
             };
-            return Err(Problem::module("tasks", slug, StatusCode::CONFLICT, title));
+            return Err(only_on_phone(title));
+        }
+        if change.due.is_some() && phone.repeats_on_phone {
+            // Nobody knows whether the week that differs should follow.
+            let title = "Change its name and date on your phone.";
+            return Err(only_on_phone(title));
         }
         let new = stube_ical::change_task(&old, Timestamp::now(), change)
             .map_err(|refusal| refused(&refusal))?;

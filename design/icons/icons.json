@@ -50,5 +50,7 @@
   "upload": "upload",
   "user": "user",
   "video": "film",
+  "volume": "volume-2",
+  "volume-off": "volume-x",
   "warning": "triangle-alert"
 }

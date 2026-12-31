@@ -31,7 +31,7 @@ use uuid::Uuid;
 use crate::approvals::{Approval, Approvals};
 use crate::auth::Recheck;
 use crate::catalog::satisfies;
-use crate::consent::UNATTENDED_LABEL;
+use crate::consent::unattended_choice;
 
 mod shares;
 
@@ -81,6 +81,10 @@ pub trait Names: Send + Sync {
         principal: &'a Principal,
         account: AccountId,
     ) -> BoxFuture<'a, Option<Member>>;
+
+    /// The language that `principal` chose, as a BCP 47 tag. `None` without a choice, when
+    /// pages follow the browser, and when the lookup fails.
+    fn language<'a>(&'a self, principal: &'a Principal) -> BoxFuture<'a, Option<String>>;
 }
 
 /// A person whom a question names.
@@ -384,9 +388,15 @@ pub(crate) async fn always_asks(
 
 /// The refusal for a client that cannot ask, in words the person can act on. A guest is
 /// not offered the choice on the consent, and it does not cover a call that `always` asks, so
-/// the refusal does not send them there.
+/// the refusal does not send them there. The choice is named as the consent page shows it in
+/// the person's `language`.
 #[must_use]
-pub fn required(tool: &ToolSpec, role: Option<Role>, always: bool) -> Problem {
+pub fn required(
+    tool: &ToolSpec,
+    role: Option<Role>,
+    always: bool,
+    language: Option<&str>,
+) -> Problem {
     let next = if exposes(tool) {
         "This tool can send data outside your household, so it needs an app that can ask."
             .to_owned()
@@ -403,7 +413,10 @@ pub fn required(tool: &ToolSpec, role: Option<Role>, always: bool) -> Problem {
     {
         "It needs an app that can ask.".to_owned()
     } else {
-        format!("To allow it, connect the app to Stube again and tick \"{UNATTENDED_LABEL}\".")
+        format!(
+            "To allow it, connect the app to Stube again and tick {}.",
+            unattended_choice(language)
+        )
     };
     Problem::module(
         "mcp",
@@ -760,10 +773,12 @@ impl Confirm {
             return Ok(Decision::Run);
         }
         if matches!(caller.asking, Asking::Never) {
+            let language = self.names.language(caller.principal).await;
             return Ok(Decision::Refuse(required(
                 tool,
                 caller.principal.membership_role(),
                 always,
+                language.as_deref(),
             )));
         }
         if let Asking::Waiting(context) = caller.asking {

@@ -21,6 +21,7 @@ use crate::content::Content;
 use crate::dates::Dates;
 use crate::events::Events;
 use crate::household_modules::HouseholdModules;
+use crate::http_outbound::HttpOutbound;
 use crate::jobs::Jobs;
 use crate::module::Capability;
 #[cfg(any(test, feature = "core-mint"))]
@@ -455,6 +456,16 @@ impl ModuleCtx {
             module: self.0.module,
             capability,
         })
+    }
+
+    /// Outbound HTTP requests, bound on the host to this module's declarations.
+    ///
+    /// # Errors
+    ///
+    /// [`CapabilityError::NotDeclared`] unless the manifest declares `http_outbound`;
+    /// [`CapabilityError::WrongType`] when the host provided no outbound HTTP service.
+    pub fn http_outbound(&self) -> Result<&dyn HttpOutbound, CapabilityError> {
+        self.service::<dyn HttpOutbound>(Capability::HttpOutbound(crate::Hosts::Any))
     }
 
     /// Notifications, bound to this module: it refuses another module's kinds.
@@ -1254,6 +1265,27 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn http_outbound_without_capability_is_capability_error() {
+        let manifest = Manifest::new("calendar", "0.1.0").contract("^1");
+        let ctx = ModuleCtxBuilder::new(&manifest, serde_json::Value::Null, metrics("calendar"))
+            .sealer(test_sealer())
+            .household_modules(test_household_modules())
+            .cursors(test_cursors())
+            .build()
+            .unwrap();
+
+        let error = ctx.http_outbound().map(|_| ()).unwrap_err();
+
+        assert_eq!(
+            error,
+            CapabilityError::NotDeclared {
+                module: "calendar",
+                capability: "http_outbound",
+            }
+        );
     }
 
     #[test]

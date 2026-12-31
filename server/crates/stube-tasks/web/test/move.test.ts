@@ -25,6 +25,7 @@ function open(
   route: string,
   assignee: string | null = "sam",
   phone: Record<string, boolean> = {},
+  week: Record<string, boolean> = {},
 ) {
   const ctx = createTestContext({ session: { accountId: alex }, route });
   const items = [{ id: "a", label: "Present", checked: false, revision: 3, ...phone }];
@@ -36,6 +37,7 @@ function open(
       assignee,
       revision: 4,
       has_phone_notes: phone["has_phone_notes"],
+      ...week,
     },
   ];
   const sent: { path: string; body: unknown; key: string | null }[] = [];
@@ -163,6 +165,57 @@ test.each([
   expect(view.queryByRole("menuitem", { name: word })).toBeNull();
   expect(sent).toEqual([]);
   expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
+});
+
+test("keeps a weekly task with a week that only the phone knows", async () => {
+  const { view, container, sent } = open("/shopping", "sam", {}, {
+    repeats_on_phone: true,
+  });
+  const complete = await view.findByRole<HTMLButtonElement>("button", {
+    name: /^Complete.* Bins$/,
+  });
+  const edit = view.getByRole<HTMLButtonElement>("button", { name: "Edit Bins" });
+  await waitFor(() => {
+    expect(edit.disabled).toBe(false);
+  });
+  expect(complete.disabled).toBe(true);
+  const why = complete.getAttribute("aria-describedby") ?? "";
+  expect(document.getElementById(why)?.textContent.trim()).toBe(
+    "Tick it off on your phone.",
+  );
+  expect(container.querySelector("[data-item=b]")?.textContent).toContain(
+    "Weekly · Sam",
+  );
+  await fireEvent.click(edit);
+  const field = (label: string) => view.getByLabelText<HTMLInputElement>(label);
+  expect(field("Name").disabled).toBe(true);
+  expect(field("Due date").disabled).toBe(true);
+  view.getByText("Change its name and date on your phone.");
+  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
+  const person = view.getByRole("combobox", { name: "Assigned to" });
+  expect(document.activeElement).toBe(person);
+  await fireEvent.click(person);
+  await fireEvent.click(view.getByRole("option", { name: "Alex" }));
+  await fireEvent.click(view.getByRole("button", { name: "Save" }));
+  await waitFor(() => {
+    expect(sent).toMatchObject([
+      {
+        path: "/api/tasks/v1/chores/b",
+        body: { title: "Bins", due_on: "2027-01-05", assignee: alex, revision: 4 },
+      },
+    ]);
+  });
+  cleanup();
+
+  const own = open("/lists/mine", alex, {}, { repeats_on_phone: true });
+  const mine = await own.view.findByRole<HTMLButtonElement>("button", {
+    name: "Edit Bins",
+  });
+  await waitFor(() => {
+    expect(mine.disabled).toBe(false);
+  });
+  await fireEvent.click(mine);
+  expect(document.activeElement?.textContent.trim()).toBe("Move to …");
 });
 
 test("asks nothing between household lists", async () => {

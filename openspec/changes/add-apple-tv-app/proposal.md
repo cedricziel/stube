@@ -27,3 +27,7 @@ Household testers need a signed build to check focus and playback on Apple TV. A
 ## Phone sign-in (#2835)
 
 A household member should never type a long secret with the remote. Use the existing RFC 8628 device grant to open the authorized library after phone approval and reconnect after leaving the TV. No new endpoints or tools.
+
+## Remote navigation
+
+Household viewers can see which album is selected and browse its photos without going back to the grid after every still.
