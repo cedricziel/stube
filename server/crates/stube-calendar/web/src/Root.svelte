@@ -45,6 +45,7 @@
     continues,
     ITEMS,
     keyOf,
+    keysOf,
     type CalendarSteps,
   } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
@@ -104,26 +105,33 @@
   const narrow = $derived(width > 0 && width < 560);
   /** Room for the calendars at the side. Else they are behind a button. */
   const wide = $derived(width >= 860);
+  /**
+   * The view on screen. A narrow window has no room for a work week and shows the week; what
+   * they chose is kept for a wide one.
+   */
+  const shown = $derived<View>(narrow && view === "work" ? "week" : view);
+  /** A week on a phone is a strip of its days, with the chosen one as a list. */
+  const strip = $derived(narrow && shown === "week");
   /** The days that are shown. */
   const days = $derived(
-    view === "day"
+    shown === "day"
       ? [selected]
-      : view === "month"
+      : shown === "month"
         ? weeks(selected, firstDay).flat()
         : week(selected, firstDay).filter(
-            (day) => view === "week" || !weekend(locale).includes(weekday(day)),
+            (day) => shown === "week" || !weekend(locale).includes(weekday(day)),
           ),
   );
   const name = $derived(
-    view === "day"
+    shown === "day"
       ? dateFormat(locale, { dateStyle: "full" })(selected)
-      : view === "month"
+      : shown === "month"
         ? dateFormat(locale, { month: "long", year: "numeric" })(selected)
         : rangeFormat(locale)(days[0] ?? selected, days.at(-1) ?? selected),
   );
   /** The same for the one line that a narrow window has for it. */
   const shortName = $derived(
-    view === "month"
+    shown === "month"
       ? dateFormat(locale, { month: "short", year: "numeric" })(selected)
       : shortRange(locale, today)(days[0] ?? selected, days.at(-1) ?? selected),
   );
@@ -333,11 +341,9 @@
         `${day}[data-event], ${day}[data-held]`,
       ) ?? []),
     ]);
-    const keys = ({ dataset }: HTMLElement) =>
-      (dataset["event"] ?? dataset["held"] ?? "").split("\n");
     const row =
-      rows.find((row) => keys(row).includes(`${id} ${recurrence ?? ""}`)) ??
-      rows.find((row) => keys(row).some((key) => key.startsWith(id + " ")));
+      rows.find((row) => keysOf(row).includes(`${id} ${recurrence ?? ""}`)) ??
+      rows.find((row) => keysOf(row).some((key) => key.startsWith(id + " ")));
     if (row) intoView(row);
   }
 
@@ -380,6 +386,18 @@
     }
   }
 
+  /** The range that was last asked for. */
+  let askedRange = "";
+  // A kept work week covers other days as soon as the window is narrow, or wide again.
+  $effect(() => {
+    // Only the weeks have a work week to widen or narrow.
+    if (shown === "day" || shown === "month") return;
+    untrack(() => {
+      if (view === "work" && askedRange && askedRange !== range)
+        void refresh();
+    });
+  });
+
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
@@ -402,6 +420,7 @@
       // The link does not change what they hide.
       if (target?.row) hiding.showHere(target.row.calendar);
       const wanted = range;
+      askedRange = wanted;
       const known = hiding.known();
       const from = days[0] ?? selected;
       if (wanted !== loaded) found = undefined;
@@ -597,11 +616,11 @@
     hours?.showNow();
   }
 
-  const unit = $derived(view === "work" ? "week" : view);
+  const unit = $derived(shown === "work" ? "week" : shown);
   const step = (by: 1 | -1) =>
-    view === "month"
+    shown === "month"
       ? addMonths(selected, by)
-      : addDays(selected, view === "day" ? by : 7 * by);
+      : addDays(selected, shown === "day" ? by : 7 * by);
 
   /** Shows a day of a week alone. Its button is gone then. */
   async function enter(day: string) {
@@ -612,17 +631,13 @@
     root?.querySelector<HTMLElement>('[role="region"]')?.focus();
   }
 
-  /** The columns of a week have no room for titles, so the chosen day is a list below them. */
-  const below = $derived(narrow && (view === "week" || view === "work"));
-  /** Chooses the day of what was pointed at in the hours, and marks it in the list. */
-  async function point(event: Occurrence | undefined, day: string) {
+  /** A day on a phone has its events as a list below the hours, as the week and month have. */
+  const below = $derived(narrow && shown === "day");
+  /** Leads from what the hours do not draw to the list below them. */
+  async function point() {
     unlink();
-    selected = day;
-    chosen = event && keyOf(event);
     await tick();
-    const row = root?.querySelector<HTMLElement>(
-      `[data-list] [data-event]${event ? '[aria-current="true"]' : ""}`,
-    );
+    const row = root?.querySelector<HTMLElement>("[data-list] [data-event]");
     row?.focus({ preventScroll: true });
     row?.closest("li")?.scrollIntoView({ block: "nearest" });
   }
@@ -790,7 +805,7 @@
 
   /** Back to where the person came from: the event, New event, or the chosen day. */
   function focusOn(opened: Opened | undefined, importing = false) {
-    // The list below a week comes first, because an event was opened there.
+    // The list below a day or a week comes first, because an event was opened there.
     const rows = ["[data-list] [data-event]", "[data-event]"].flatMap((rows) => [
       ...(root?.querySelectorAll<HTMLElement>(rows) ?? []),
     ]);
@@ -806,7 +821,7 @@
         root?.querySelector<HTMLElement>('[role="region"]'))
       : root?.querySelector<HTMLElement>(
           importing
-            ? "[data-import] button, [data-more] button"
+            ? "[data-more] button"
             : "[data-new] button",
         );
     target?.focus();
@@ -858,7 +873,7 @@
       problem = undefined;
     }
     ctx.signal.addEventListener("abort", end);
-    // The first time. In a narrow window a week has no room for titles.
+    // The first time. A narrow window starts with the day, which shows its hours.
     if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
@@ -937,23 +952,19 @@
       label={t.page.more}
       icon="more"
       items={[
-        ...(narrow
-          ? [
-              {
-                id: "import",
-                label: t.page.import,
-                disabled: !writable,
-                onselect: () => {
-                  openForm({ importing: true });
-                },
-              },
-              {
-                id: "refresh",
-                label: t.refresh,
-                onselect: () => void refresh(),
-              },
-            ]
-          : []),
+        {
+          id: "import",
+          label: t.page.import,
+          disabled: !writable,
+          onselect: () => {
+            openForm({ importing: true });
+          },
+        },
+        {
+          id: "refresh",
+          label: t.refresh,
+          onselect: () => void refresh(),
+        },
         {
           id: "connect",
           label: t.page.connect,
@@ -1059,30 +1070,16 @@
         {#if narrow && !problem}{@render add()}{/if}
       </div>
       <div class="actions">
-        {#if !problem}
+        {#if problem}
+          <Button variant="quiet" onclick={() => void refresh()}>{t.refresh}</Button>
+        {:else}
           <RadioGroup
             legend={t.views.legend}
             variant="chips"
-            options={views()}
-            value={view}
+            options={views().filter(({ value }) => !narrow || value !== "work")}
+            value={shown}
             onchange={show}
           />
-          {#if !narrow}
-            <span data-import>
-              <Button
-                variant="quiet"
-                disabled={!writable}
-                onclick={() => {
-                  openForm({ importing: true });
-                }}
-              >
-                {t.page.import}
-              </Button>
-            </span>
-          {/if}
-        {/if}
-        {#if !narrow || problem}
-          <Button variant="quiet" onclick={() => void refresh()}>{t.refresh}</Button>
         {/if}
         {#if !narrow && !problem}
           {@render more()}
@@ -1106,7 +1103,7 @@
         </p>
       {/if}
       <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
-        {#if view !== "month"}
+        {#if shown !== "month" && !strip}
           {#if opening}<Spinner label={t.page.opening} />{/if}
           {#if !events}<Spinner label={t.page.loading} />{/if}
           <Hours
@@ -1122,9 +1119,9 @@
             {chosen}
             {choose}
             enter={(day: string) => void enter(day)}
-            open={below ? point : pick}
+            open={pick}
             list={(day: string) => {
-              if (below) void point(undefined, day);
+              if (below) void point();
               else listing = day;
             }}
             add={writable ? addOn : undefined}
@@ -1138,6 +1135,7 @@
         {:else}
           <div class="view" aria-busy={!events}>
             <Month
+              {strip}
               {selected}
               {today}
               {firstDay}
@@ -1378,7 +1376,9 @@
     gap: var(--space-4);
   }
   @container calendar (inline-size >= 860px) {
+    /* The month takes the height the window has left, and scrolls where its rows do not fit. */
     .view {
+      flex: 1 0 auto;
       grid-template-columns: minmax(0, 1fr) 18rem;
       align-items: start;
     }

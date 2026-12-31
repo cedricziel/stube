@@ -10,6 +10,7 @@
     dateFormat,
     dayWords,
     type Occurrence,
+    week,
     weeks,
   } from "./month.ts";
   import { texts } from "./texts/index.ts";
@@ -27,6 +28,7 @@
     incomplete,
     places,
     choose,
+    strip = false,
   }: {
     /** The chosen day. Its month is shown. */
     selected: string;
@@ -42,12 +44,16 @@
     /** The calendars of this person, for the colour and the lock. */
     places: Calendar[];
     choose: (day: string) => void;
+    /** Only the week of the chosen day, for a window that has no room for hours. */
+    strip?: boolean;
   } = $props();
 
   const uid = $props.id();
   let grid: HTMLTableElement;
   const month = $derived(selected.slice(0, 7));
-  const rows = $derived(weeks(selected, firstDay));
+  const rows = $derived(
+    strip ? [week(selected, firstDay)] : weeks(selected, firstDay),
+  );
   const words = $derived(dayWords(locale));
   const short = $derived(dateFormat(locale, { weekday: "short" }));
   const weekday = $derived(dateFormat(locale, { weekday: "long" }));
@@ -55,24 +61,25 @@
 
   /** https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/examples/datepicker-dialog/ */
   function target(key: string) {
-    const week = rows.find((week) => week.includes(selected)) ?? [];
+    const row = rows.find((days) => days.includes(selected)) ?? [];
     switch (key) {
       case "ArrowLeft":
         return addDays(selected, -1);
       case "ArrowRight":
         return addDays(selected, 1);
+      // One week has nothing above or below, so these scroll the page.
       case "ArrowUp":
-        return addDays(selected, -7);
+        return strip ? undefined : addDays(selected, -7);
       case "ArrowDown":
-        return addDays(selected, 7);
+        return strip ? undefined : addDays(selected, 7);
       case "Home":
-        return week[0];
+        return row[0];
       case "End":
-        return week[6];
+        return row[6];
       case "PageUp":
-        return addMonths(selected, -1);
+        return strip ? addDays(selected, -7) : addMonths(selected, -1);
       case "PageDown":
-        return addMonths(selected, 1);
+        return strip ? addDays(selected, 7) : addMonths(selected, 1);
       default:
         return undefined;
     }
@@ -110,7 +117,7 @@
             role="gridcell"
             aria-selected={day === selected}
             data-day={day}
-            class:outside={!day.startsWith(month)}
+            class:outside={!strip && !day.startsWith(month)}
             class:today={day === today}
             class:selected={day === selected}
           >
@@ -176,7 +183,9 @@
     clip-path: inset(50%);
     padding: 0;
   }
+  /* Beside the list of the day it is as high as the window allows. */
   table {
+    align-self: stretch;
     width: 100%;
     table-layout: fixed;
     border-collapse: collapse;
@@ -189,7 +198,7 @@
   }
   td {
     position: relative;
-    height: 6rem;
+    height: 4.5rem;
     padding: var(--space-1);
     border: 1px solid var(--line);
     font: var(--type-meta);
