@@ -20,8 +20,9 @@ use axum::{
 };
 use http::{HeaderMap, Method, StatusCode as Status, Uri, header::CONTENT_TYPE};
 use stube_dav::{
-    Asked, Multistatus, PropName, Property, Response as Entry, Write, asked, ctag_name, file,
-    need_privileges, privileges, refusal,
+    Asked, Multistatus, PropName, Property, Response as Entry, Write, asked,
+    caldav::{CALDAV, Home},
+    ctag_name, file, need_privileges, privileges, refusal,
 };
 use stube_sdk::{
     AccountId, CoreProblem, ModuleCtx, Principal, PrincipalKind, Problem, ProtocolSpec,
@@ -32,7 +33,10 @@ const ME: &str = "/dav/calendar/me/";
 const HOUSEHOLD: &str = "/dav/calendar/household/";
 /// Everyone's own calendar has this address. Whose it is depends on who asks.
 const PRIVATE: &str = "/dav/calendar/private/";
-const CAL: &str = "urn:ietf:params:xml:ns:caldav";
+const PAGES: Home<'_> = Home {
+    me: ME,
+    calendars: HOME,
+};
 /// Where phones look for the colour of a calendar. No standard has one.
 const ICAL_NS: &str = "http://apple.com/ns/ical/";
 
@@ -179,44 +183,13 @@ async fn handle(
     }
 }
 
-/// What a phone needs to find its way, for a page or a calendar.
-fn page(label: &str, kind: &str) -> Vec<Property> {
-    vec![
-        Property::xml(PropName::dav("resourcetype"), kind),
-        Property::text(PropName::dav("displayname"), label),
-        Property::xml(
-            PropName::dav("current-user-principal"),
-            format!("<D:href>{ME}</D:href>"),
-        ),
-        Property::xml(
-            PropName::dav("principal-URL"),
-            format!("<D:href>{ME}</D:href>"),
-        ),
-        Property::xml(
-            PropName::new(CAL, "calendar-home-set"),
-            format!("<D:href>{HOME}</D:href>"),
-        ),
-    ]
-}
-
 fn colour_name() -> PropName {
     PropName::new(ICAL_NS, "calendar-color")
 }
 
 /// A calendar with its `name`, the `colour` that the caller sees, and what they may do.
 fn calendar(name: &str, colour: CalendarColour, edits: bool) -> Vec<Property> {
-    let kind = r#"<D:collection/><C:calendar xmlns:C="urn:ietf:params:xml:ns:caldav"/>"#;
-    let mut props = page(name, kind);
-    props.push(Property::xml(PropName::dav("supported-report-set"),
-        ["calendar-query","calendar-multiget"].map(|name|format!(r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#)).join("")));
-    props.push(Property::xml(
-        PropName::new(CAL, "supported-calendar-component-set"),
-        r#"<C:comp xmlns:C="urn:ietf:params:xml:ns:caldav" name="VEVENT"/>"#,
-    ));
-    props.push(Property::text(
-        PropName::new(CAL, "max-resource-size"),
-        stube_ical::MAX_BYTES.to_string(),
-    ));
+    let mut props = PAGES.calendar(name, "VEVENT", stube_ical::MAX_BYTES);
     props.push(Property::text(
         colour_name(),
         format!("#{:06X}FF", colour.edge()),
@@ -256,13 +229,15 @@ async fn find(
             let (_, tag, _) = found.ok_or(Status::NOT_FOUND)?;
             result.push(Entry::selected(path, file(&tag.to_string(), ICAL), &mode));
         }
-        None if path == ME => {
-            result.push(Entry::selected(path, page("Me", "<D:principal/>"), &mode));
-        }
+        None if path == ME => result.push(Entry::selected(
+            path,
+            PAGES.page("Me", "<D:principal/>"),
+            &mode,
+        )),
         None => {
             result.push(Entry::selected(
                 path,
-                page("Calendar", "<D:collection/>"),
+                PAGES.page("Calendar", "<D:collection/>"),
                 &mode,
             ));
             if deep {
@@ -496,5 +471,5 @@ fn needs(write: Write, path: &str) -> Response {
 }
 
 fn calendar_error(element: &str) -> Response {
-    refusal(CAL, element).into_response()
+    refusal(CALDAV, element).into_response()
 }
