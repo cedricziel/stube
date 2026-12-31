@@ -43,6 +43,7 @@ async fn seed_upgrade_rows(
     admin: &mut PgConnection,
     household: HouseholdId,
     account_id: Uuid,
+    outsider_id: Uuid,
     group_id: Uuid,
     folder: &ObjectRef,
 ) {
@@ -67,6 +68,24 @@ async fn seed_upgrade_rows(
     )
     .bind(household.uuid())
     .bind(account_id)
+    .execute(&mut *admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id, kind, username, display_name, created_at) \
+         VALUES ($1, 'person', $2, 'Outsider', now())",
+    )
+    .bind(outsider_id)
+    .bind(format!("outsider_{}", outsider_id.simple()))
+    .execute(&mut *admin)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.memberships (household_id, account_id, role, created_at) \
+         VALUES ($1, $2, 'member', now())",
+    )
+    .bind(household.uuid())
+    .bind(outsider_id)
     .execute(&mut *admin)
     .await
     .unwrap();
@@ -225,10 +244,20 @@ async fn approval_upgrade_keeps_members_and_groups() {
     let household = HouseholdId::new();
     let principal = user(household, "member");
     let account_id = principal.account_id().unwrap().uuid();
+    let outsider = user(household, "member");
+    let outsider_id = outsider.account_id().unwrap().uuid();
     let group_id = Uuid::now_v7();
     let folder = ObjectRef::new("files/folder", Uuid::now_v7());
     let mut admin = PgConnection::connect(test_db.admin_url()).await.unwrap();
-    seed_upgrade_rows(&mut admin, household, account_id, group_id, &folder).await;
+    seed_upgrade_rows(
+        &mut admin,
+        household,
+        account_id,
+        outsider_id,
+        group_id,
+        &folder,
+    )
+    .await;
 
     assert!(!approval_table_exists(&mut admin).await);
     let membership_before = membership_role(&mut admin, household, account_id).await;
@@ -240,6 +269,7 @@ async fn approval_upgrade_keeps_members_and_groups() {
     );
     let engine = Engine::without_cache(Arc::new(test_schema()));
     assert!(can_view_group_folder(&engine, db, household, &principal, &folder).await);
+    assert!(!can_view_group_folder(&engine, db, household, &outsider, &folder).await);
 
     let upgraded = migrate_approvals(db, authz_migrations).await;
     assert_eq!(
@@ -267,6 +297,7 @@ async fn approval_upgrade_keeps_members_and_groups() {
         1
     );
     assert!(can_view_group_folder(&engine, db, household, &principal, &folder).await);
+    assert!(!can_view_group_folder(&engine, db, household, &outsider, &folder).await);
     let migrated_again = migrate_approvals(db, authz_migrations).await;
     assert_eq!(migrated_again.applied, Vec::<(String, u32)>::new());
 }
