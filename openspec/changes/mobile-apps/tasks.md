@@ -750,5 +750,5 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 76. Hub: web pages follow the phone's text size (scopes `ui`, `app-files`)
 
 - [x] 76.1 The text styles of the web multiply by one text scale, and the page that hosts a module sets it from what Hub reports, within limits. Failing tests `text_follows_the_text_size_of_the_phone` in `clients/packages/stube_module/web/test/host.test.ts` and `text_and_fields_grow_with_the_text_scale` in `web/packages/ui/test/browser/text-scale.test.ts`.
-- [ ] 76.2 Hub on an iPhone reports its text size when a web page opens and when it changes. Every web page in Hub is looked at once at the largest setting.
+- [x] 76.2 Hub on an iPhone reports its text size when a web page opens and when it changes. Every web page in Hub is looked at once at the largest setting. Failing tests `files_follows_the_text_size_of_an_iphone` in `clients/apps/general/test/files_tab_test.dart` and `the_initials_stay_inside_their_circle` in `server/crates/stube-contacts/web/test/phone.test.ts`.
 - [ ] 76.3 Android: find out what its web view does with the phone's text size, then let the pages follow it there too. Until then nothing changes on Android.

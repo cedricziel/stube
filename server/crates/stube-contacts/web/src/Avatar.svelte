@@ -25,11 +25,12 @@
       draggable="false"
       onerror={() => (failed = photo)}
     />
-  {:else if letters}{letters}{:else}<Icon name="user" />{/if}
+  {:else if letters}<span class="letters">{letters}</span>{:else}<Icon name="user" />{/if}
 </span>
 
 <style>
   .avatar {
+    container-type: size;
     display: grid;
     flex: none;
     place-items: center;
@@ -48,6 +49,10 @@
     inline-size: 100%;
     block-size: 100%;
     object-fit: cover;
+  }
+  /* The circle keeps its size when the text grows, so its letters stop where they fill it. */
+  .letters {
+    font-size: min(1em, 46cqi);
   }
   .large {
     inline-size: var(--avatar, calc(var(--space-12) * 2));

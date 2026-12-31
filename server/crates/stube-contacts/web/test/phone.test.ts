@@ -52,6 +52,32 @@ test("large_text_keeps_the_form_apart", async () => {
   await sound(container);
 });
 
+test("the_initials_stay_inside_their_circle", async () => {
+  const fake = new Fake({ "max.vcf": person({ name: "Max Wood" }) }, route("max.vcf"));
+  const { container, view, press } = show(fake, 320);
+  await view.findByRole("button", { name: "Edit" });
+  const letters = () => {
+    const circle = [...container.querySelectorAll(".avatar")].find((one) => box(one).width > 0);
+    const text = document.createRange();
+    if (circle) text.selectNodeContents(circle);
+    const [glyphs] = text.getClientRects();
+    const inner = circle?.firstElementChild ?? circle;
+    return {
+      size: inner && parseFloat(getComputedStyle(inner).fontSize),
+      part: (glyphs?.width ?? Infinity) / (circle ? box(circle).width : 1),
+    };
+  };
+  expect(letters().size).toBe(32);
+  largeText();
+  expect(letters().part).toBeLessThanOrEqual(0.85);
+  largeText(1);
+  await press("Edit");
+  await view.findByLabelText("Day");
+  expect(letters().size).toBe(22);
+  largeText();
+  expect(letters().part).toBeLessThanOrEqual(0.85);
+});
+
 test("large_text_leaves_the_import_its_width", async () => {
   largeText();
   const { container, view, menu } = show(people(), 320);
