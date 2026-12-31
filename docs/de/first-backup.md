@@ -24,7 +24,7 @@ Wenn du dich zum ersten Mal auf einem Handy anmeldest, bietet die App das Einric
 3. Unter **Was gesichert wird** ist **Alle Fotos** gewählt. Mit **Ausgewählte Alben** sicherst du nur die Alben, die du ankreuzt.
 4. Unter **Ab wann gesichert wird** bedeutet **Von Anfang an** alle Fotos und Videos. Mit **Ab heute** bleiben die älteren auf dem Handy.
 5. Unter **Netzwerk** ist **Nur WLAN** gewählt. Du kannst auch mobile Daten erlauben.
-6. Unter **Akku und Videos** legst du fest, ob die Sicherung im Stromsparmodus anhält, ob sie nur beim Laden läuft und ob Videos dazugehören.
+6. Unter **Akku und Videos** legst du fest, ob **Im Energiesparmodus anhalten** gilt (auf dem iPhone heißt der Schalter **Im Stromsparmodus anhalten**), ob die Sicherung nur beim Laden läuft und ob Videos dazugehören.
 7. **Automatisch weiter sichern** ist eingeschaltet. Neue Fotos werden dann von selbst gesichert. Dein Handy entscheidet, wann, und das kann Stunden dauern.
 8. Wähle **Sicherung einrichten**. Die erste Sicherung beginnt.
 
@@ -41,7 +41,7 @@ Die Seite **Sicherung** zeigt, wie weit sie ist.
 
 Steht dort **Wartet auf Stube**, ist dein Server gerade nicht erreichbar. Die App wartet eine Weile und macht dann von selbst weiter. Hört sie auf, wähle später **Jetzt sichern**.
 
-Die Sicherung auf dem iPhone und auf Android wurde noch nicht auf echten Geräten geprüft. Lösche deshalb nichts von deinem Handy, nur weil es gesichert ist.
+Auf einem echten iPhone läuft die Sicherung, aber noch nicht jeder Fall wurde dort ausprobiert. Auf einem echten Android-Handy wurde sie noch nicht ausprobiert. Lösche deshalb nichts von deinem Handy, nur weil es gesichert ist.
 
 ## Prüfen, ob alles gesichert ist
 

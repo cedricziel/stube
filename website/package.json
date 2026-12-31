@@ -5,7 +5,7 @@
   "scripts": {
     "build": "node build.mjs",
     "compatibility": "node compatibility.mjs",
-    "test": "node --test compatibility.test.mjs"
+    "test": "node --test compatibility.test.mjs build.test.mjs"
   },
   "dependencies": {
     "github-slugger": "2.0.0",

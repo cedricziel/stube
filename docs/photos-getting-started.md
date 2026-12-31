@@ -195,9 +195,9 @@ If you start the backup from a day, older photos and videos on the phone are not
 
 Each phone needs its own folder name; if a name is taken, the form suggests the next free one.
 
-An iPhone sends each photo and video as the library holds it. For an item you edited, it sends the edited version you see in Photos; the unedited original is not saved. An item that cannot be read, for example one that is only in iCloud and does not download, is not counted as backed up, and the next run tries it again. A download from iCloud that already started can finish on mobile data if the phone leaves Wi-Fi meanwhile. Backup on an iPhone has not yet been checked on a real device.
+An iPhone sends each photo and video as the library holds it. For an item you edited, it sends the edited version you see in Photos; the unedited original is not saved. An item that cannot be read, for example one that is only in iCloud and does not download, is not counted as backed up, and the next run tries it again. A download from iCloud that already started can finish on mobile data if the phone leaves Wi-Fi meanwhile. Backup runs on a real iPhone, but not every case has been tried there.
 
-On Android, allow access to your photos, and also to where they were taken if Android asks: without that, only videos are backed up and photos wait. While a backup runs and the Backup screen is in front, the screen stays on. Backup on Android has not yet been checked on a real device.
+On Android, allow access to your photos, and also to where they were taken if Android asks: without that, only videos are backed up and photos wait. While a backup runs and the Backup screen is in front, the screen stays on. Backup on Android has not been tried on a real phone yet. Do not delete anything from your phone only because it is backed up.
 
 If you let Photos read only some items, the Backup screen never says that the backup is up to date. It says that the items you selected are backed up and that your other photos are not.
 

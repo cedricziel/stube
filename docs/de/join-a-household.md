@@ -95,7 +95,7 @@ Dein Handy fragt vielleicht nach Berechtigungen. [Wonach die Apps fragen und war
 - **Es wurde kein Passkey hinzugefügt.** Wähle noch einmal **Passkey erstellen und beitreten** oder verwende ein Passwort.
 - **Die Schaltfläche Passkey erstellen und beitreten fehlt.** Verwende stattdessen ein Passwort.
 
-Möchtest du selbst jemanden einladen? Wer den Haushalt besitzt oder verwaltet, folgt [Jemanden in den Haushalt einladen](../invite-someone.md) (auf Englisch).
+Möchtest du selbst jemanden einladen? Das können Haushaltsleitung und Admins. [Jemanden in den Haushalt einladen](../invite-someone.md) zeigt, wie (auf Englisch).
 
 <!-- contributors -->
 
