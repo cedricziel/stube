@@ -1558,7 +1558,7 @@ String _at(
 ) {
   final l10n = MaterialLocalizations.of(context);
   if (!at.isAfter(now)) return words.now;
-  final time = l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+  final time = clockWords(context, at);
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(at.year, at.month, at.day);
   return today == day
