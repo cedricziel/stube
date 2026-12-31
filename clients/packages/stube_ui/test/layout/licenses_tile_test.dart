@@ -18,6 +18,9 @@ void main() {
 
     expect(find.byType(LicensePage), findsOneWidget);
     expect(find.text('Stube Photos'), findsOneWidget);
+    // It looks like every other page.
+    final theme = Theme.of(tester.element(find.byType(LicensePage)));
+    expect(theme.cardColor, StubeTheme.light().scaffoldBackgroundColor);
   });
 
   testWidgets('the row is in the language of its screen', (tester) async {
