@@ -1779,30 +1779,171 @@ void main() {
     }
   });
 
-  testWidgets('hub_filter_errors_follow_language', (tester) async {
-    final seed = await _seedInventory(server);
+  /// Adds the column "Checked" to the inventory: yes for the drill, no for the saw.
+  Future<String> addChecked(_Seed seed) async {
     final api = _api(server);
-    final current = await api.getTable(id: seed.tableId);
-    await api.addTableField(
+    final before = await api.getTable(id: seed.tableId);
+    final table = await api.addTableField(
       id: seed.tableId,
-      ifMatch: current.etag,
+      ifMatch: before.etag,
       body: const NewTableField(kind: TableFieldKind.boolean, name: 'Checked'),
     );
+    final checked = table.fields.last.id;
+    for (final row in (await api.listTableRows(id: seed.tableId)).items) {
+      await api.editTableRow(
+        id: seed.tableId,
+        row: row.id,
+        ifMatch: '"${row.revision}"',
+        body: TablePatch(
+          cells: {checked: TableCellBoolean(value: row.id == seed.drillId)},
+        ),
+      );
+    }
     server.clearLog();
-    final language = ValueNotifier(StubeLanguage.english);
+    return checked;
+  }
+
+  testWidgets('hub_filter_errors_follow_language', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.german);
     addTearDown(language.dispose);
     await openHub(tester, languageListenable: language);
-    await openGrid(tester, seed);
-    await tapText(tester, 'Filter');
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    await tapText(tester, 'Filtern');
+    await tapText(tester, 'Price');
+    await tester.enterText(field('Gesuchter Wert'), '1.234');
+    server.queries.clear();
+    await tapText(tester, 'Anwenden');
+    expect(find.textContaining('Bitte ohne Tausenderpunkt'), findsOneWidget);
+    expect(server.queries, isEmpty);
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    expect(find.textContaining('Without a separator'), findsOneWidget);
+    expect(find.textContaining('Bitte ohne Tausenderpunkt'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_values_are_german', (tester) async {
+    final seed = await _seedInventory(server);
+    await addChecked(seed);
+    await openHub(
+      tester,
+      language: StubeLanguage.german,
+      size: const Size(390, 1600),
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    expect(
+      find.text(
+        'Price: 12,30 · Purchased: 20.12.2026 · Location: Garage · Checked: Ja',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Checked: Nein'), findsOneWidget);
+
+    int patches() => server.calls.where((c) => c.method == 'PATCH').length;
+    String typed(String label) =>
+        tester.widget<TextField>(field(label)).controller!.text;
+    await openRowEditor(tester, 'Drill');
+    expect([typed('Price'), typed('Purchased')], ['12,30', '20.12.2026']);
+    // Nothing changed, so nothing is sent.
+    await tapText(tester, 'Speichern', last: true);
+    expect(patches(), 0);
+
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Price'), '1.234,50');
+    await tester.enterText(field('Purchased'), '31.02.2027');
+    await tapText(tester, 'Speichern', last: true);
+    expect(find.textContaining('Bitte ohne Tausenderpunkt'), findsOneWidget);
+    expect(find.textContaining('Bitte mit Tag, Monat'), findsOneWidget);
+    expect(patches(), 0);
+
+    await tester.enterText(field('Price'), '-1234,050');
+    await tester.enterText(field('Purchased'), '5.1.2027');
+    await tester.pump();
+    expect(find.textContaining('Bitte '), findsNothing);
+    await tapText(tester, 'Speichern', last: true);
+    await settleOrFail(
+      tester,
+      done: () => find.textContaining('05.01.2027').evaluate().isNotEmpty,
+      what: 'saved row',
+    );
+    expect(find.textContaining('Price: -1234,050'), findsOneWidget);
+    final saved = await _api(server)
+        .getTableRow(id: seed.tableId, row: seed.drillId);
+    expect([
+      for (final cell in saved.cells.values) cell.toJson()['value'],
+    ], containsAll(['-1234.050', '2027-01-05']));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_yes_no_filter_is_a_choice', (tester) async {
+    final seed = await _seedInventory(server);
+    final checked = await addChecked(seed);
+    await openHub(
+      tester,
+      language: StubeLanguage.german,
+      size: const Size(390, 1600),
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    await tapText(tester, 'Filtern');
     await tapText(tester, 'Checked');
-    await tester.enterText(field('Value'), 'maybe');
-    await tapText(tester, 'Apply');
-    expect(find.text('Enter true or false.'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tapText(tester, 'Nein');
+    await tapText(tester, 'Anwenden');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isEmpty,
+      what: 'rows with no',
+    );
+    expect(find.text('Saw'), findsOneWidget);
+    var query = server.queries.last.queryParameters;
+    expect(query, containsPair('filter_field', checked));
+    expect(query, containsPair('filter_value', 'false'));
+
+    await tapText(tester, 'Filtern');
+    await tapText(tester, 'Price');
+    await tester.enterText(field('Gesuchter Wert'), '12,30');
+    await tapText(tester, 'Anwenden');
+    await settleOrFail(
+      tester,
+      done: () => find.text('Drill').evaluate().isNotEmpty,
+      what: 'rows with the price',
+    );
+    query = server.queries.last.queryParameters;
+    expect(query, containsPair('filter_value', '12.30'));
+    await tapText(tester, 'Filtern');
+    expect(
+      tester.widget<TextField>(field('Gesuchter Wert')).controller!.text,
+      '12,30',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_a_typed_number_keeps_its_value_in_a_new_language', (
+    tester,
+  ) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.german);
+    addTearDown(language.dispose);
+    await openHub(
+      tester,
+      languageListenable: language,
+      size: const Size(390, 1600),
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    await openRowEditor(tester, 'Drill');
+    await tester.enterText(field('Price'), '7,25');
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    String typed(String label) =>
+        tester.widget<TextField>(field(label)).controller!.text;
+    expect([typed('Price'), typed('Purchased')], ['7.25', '2026-12-20']);
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.text('Gib true oder false ein.'), findsOneWidget);
-    expect(find.text('Enter true or false.'), findsNothing);
+    expect([typed('Price'), typed('Purchased')], ['7,25', '20.12.2026']);
     expect(tester.takeException(), isNull);
   });
 
