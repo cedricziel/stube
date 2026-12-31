@@ -316,7 +316,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 #### Scenario: Invalid name
 
-- **WHEN** the name is 101 characters long or only spaces
+- **WHEN** the name is 101 characters long, shows nothing, breaks the line or turns the direction of the text around it
 - **THEN** the response is 400 with problem type `urn:stube:problem:validation` and pointer `/name`
 
 #### Scenario: Guest denied
@@ -328,6 +328,16 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 - **WHEN** Alice repeats the patch with the same `Idempotency-Key` and body
 - **THEN** the first response is replayed with `Idempotency-Replayed: true` and only one `updated` event exists
+
+#### Scenario: Retried after access ended
+
+- **WHEN** Bob repeats his patch with the same `Idempotency-Key` after the last photo of the person he could see is no longer shared with him
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, without the name
+
+#### Scenario: Last photo deleted at the same moment
+
+- **WHEN** Alice takes a person's name away while Anna deletes the last photo of that person
+- **THEN** no person without name and face is left: either the person is deleted, or Alice gets 404 and the name stays
 
 #### Scenario: Same result over REST and MCP
 

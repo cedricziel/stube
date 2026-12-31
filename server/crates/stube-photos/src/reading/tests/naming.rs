@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::listing::{ids, people as global_people};
 use super::seeing::{global, link};
 use super::*;
-use crate::test_support::through_album;
+use crate::test_support::{through_album, wait_for_lock_waiter};
 
 impl World {
     /// Asks for a change of `person` that was read at `revision`; the status and the answer.
@@ -85,6 +85,7 @@ async fn hidden_people_leave_the_list_and_keep_their_name() {
     let alice = world.member("owner").await;
     let anna = world.person(Some("Anna"), false).await;
     world.shows(anna, &alice).await;
+    world.person_events();
 
     let hide = json!({"hidden": true});
     let (status, hidden) = world.patch(&alice, anna, Some("\"1\""), &hide).await;
@@ -92,6 +93,11 @@ async fn hidden_people_leave_the_list_and_keep_their_name() {
     assert_eq!(hidden["hidden"], true);
     let listed = world.read(&alice, "/persons").await;
     assert_eq!(ids(&listed), Vec::<&str>::new());
+    let listed = world.read(&alice, "/persons?include_hidden=true").await;
+    assert_eq!(ids(&listed), global_people([anna]));
+    let data = people::state(2, true).to_string();
+    let hidden = (people::UPDATED.to_owned(), anna, data);
+    assert_eq!(world.person_events(), [hidden]);
 
     let show = json!({"hidden": false});
     let (status, _) = world.patch(&alice, anna, Some("\"2\""), &show).await;
@@ -131,6 +137,9 @@ async fn a_name_that_does_not_fit_is_refused() {
         (json!({"name": "a".repeat(101)}), "/name"),
         (json!({"name": "   "}), "/name"),
         (json!({"name": "An\u{0}na"}), "/name"),
+        (json!({"name": "An\u{2028}na"}), "/name"),
+        (json!({"name": "An\u{202e}na"}), "/name"),
+        (json!({"name": "\u{200b}"}), "/name"),
         (json!({"name": 1}), "/name"),
         (json!({"hidden": null}), "/hidden"),
         (json!({"cover": "x"}), "/cover"),
@@ -140,8 +149,13 @@ async fn a_name_that_does_not_fit_is_refused() {
         assert_eq!(status, 400, "{change}");
         assert_eq!(problem["errors"][0]["pointer"], pointer, "{problem}");
     }
-    let longest = json!({"name": "ä".repeat(100)});
-    assert_eq!(world.patch(&alice, anna, Some("*"), &longest).await.0, 200);
+    // The second one is spelled with a joiner that nobody sees.
+    for name in ["ä".repeat(100), "علی\u{200c}رضا".to_owned()] {
+        let (status, named) = world
+            .patch(&alice, anna, Some("*"), &json!({"name": name}))
+            .await;
+        assert_eq!((status, &named["name"]), (200, &json!(name)));
+    }
 }
 
 #[tokio::test]
@@ -190,6 +204,78 @@ async fn nobody_is_changed_while_faces_are_off() {
     assert_eq!(status, 409);
     assert_eq!(problem["type"], "urn:stube:problem:photos:faces-disabled");
     assert_eq!(world.patch(&guest, anna, Some("*"), &name).await.0, 403);
+    assert_eq!(
+        world.stored(anna).await,
+        (Some("Anna".to_owned()), false, 1)
+    );
+}
+
+#[tokio::test]
+async fn of_two_changes_at_once_the_second_is_refused() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(None, false).await;
+    world.shows(anna, &alice).await;
+    let mut first = begin(world.test_db.db(), world.home).await;
+    sqlx::query("UPDATE m_photos.ml_persons SET name = 'Anna', revision = 2 WHERE id = $1")
+        .bind(anna)
+        .execute(first.conn())
+        .await
+        .unwrap();
+
+    let name = json!({"name": "Hanna"});
+    let commit = async {
+        wait_for_lock_waiter(world.test_db.db(), "ml_persons").await;
+        first.commit().await.unwrap();
+    };
+    let (second, ()) = tokio::join!(world.patch(&alice, anna, Some("\"1\""), &name), commit);
+    assert_eq!(second.0, 412);
+    assert_eq!(
+        world.stored(anna).await,
+        (Some("Anna".to_owned()), false, 2)
+    );
+}
+
+#[tokio::test]
+async fn who_loses_the_name_while_the_last_photo_goes_is_deleted() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(Some("Anna"), false).await;
+    let photo = world.shows(anna, &alice).await;
+    let mut unnaming = begin(world.test_db.db(), world.home).await;
+    sqlx::query("UPDATE m_photos.ml_persons SET name = NULL, revision = 2 WHERE id = $1")
+        .bind(anna)
+        .execute(unnaming.conn())
+        .await
+        .unwrap();
+
+    let mut deletion = begin(world.test_db.db(), world.home).await;
+    let commit = async {
+        wait_for_lock_waiter(world.test_db.db(), "ml_persons").await;
+        unnaming.commit().await.unwrap();
+    };
+    tokio::join!(delete(&world, &mut deletion, photo), commit);
+    deletion.commit().await.unwrap();
+    let left = "SELECT count(*) FROM m_photos.ml_persons";
+    assert_eq!(world.count(left).await, 0);
+}
+
+#[tokio::test]
+async fn nobody_takes_the_name_of_a_person_whose_last_photo_goes() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(Some("Anna"), false).await;
+    let photo = world.shows(anna, &alice).await;
+    let mut deletion = begin(world.test_db.db(), world.home).await;
+    delete(&world, &mut deletion, photo).await;
+
+    let unnamed = json!({"name": null});
+    let commit = async {
+        wait_for_lock_waiter(world.test_db.db(), "ml_persons").await;
+        deletion.commit().await.unwrap();
+    };
+    let (changed, ()) = tokio::join!(world.patch(&alice, anna, Some("*"), &unnamed), commit);
+    assert_eq!(changed.0, 404);
     assert_eq!(
         world.stored(anna).await,
         (Some("Anna".to_owned()), false, 1)

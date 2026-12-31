@@ -17034,7 +17034,7 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                /** @description A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response. */
                 "Idempotency-Key"?: string;
                 /** @description The `ETag` of the person as last read; `*` takes any */
                 "If-Match": string;

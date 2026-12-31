@@ -2,8 +2,10 @@
 
 use std::collections::BTreeMap;
 
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::response::{IntoResponse as _, Response};
 use axum::routing::patch;
 use axum::{Extension, Json};
 use bytes::Bytes;
@@ -13,11 +15,10 @@ use stube_sdk::openapi::PartialSchema as _;
 use stube_sdk::openapi::openapi::path::{Operation, OperationBuilder, Parameter, ParameterIn};
 use stube_sdk::openapi::openapi::request_body::RequestBody;
 use stube_sdk::openapi::openapi::{Components, Content, Ref, RefOr, Required};
-use stube_sdk::route::{RouteMeta, RouteSpec, ScopeLevel};
+use stube_sdk::route::{IdempotencyMode, RouteMeta, RouteSpec, ScopeLevel};
 use stube_sdk::scope::TxScope;
 use stube_sdk::{
-    CoreProblem, ETag, FieldError, IdempotencyCompletion, IfMatch, ModuleCtx, Principal, Problem,
-    StoredResponse,
+    ETag, FieldError, IdempotencyCompletion, IfMatch, ModuleCtx, Principal, Problem, StoredResponse,
 };
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -61,7 +62,7 @@ impl PhotosUpdatePerson {
                 ("name", serde_json::Value::String(name)) => {
                     let name = name.trim();
                     let is_long = name.chars().count() > MAX_NAME;
-                    if name.is_empty() || is_long || name.chars().any(char::is_control) {
+                    if !name.chars().any(is_visible) || is_long || name.chars().any(breaks_line) {
                         let what = format!("a name is 1 to {MAX_NAME} characters in one line");
                         faults.push(FieldError::new("/name", what));
                     }
@@ -90,6 +91,24 @@ impl PhotosUpdatePerson {
     }
 }
 
+/// Whether `c` ends the line, or turns the text around it.
+fn breaks_line(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Whether `c` leaves something to see. A name may hold some that do not: Persian names and
+/// joined emoji need them.
+fn is_visible(c: char) -> bool {
+    !c.is_whitespace()
+        && !matches!(
+            c,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{206f}'
+                | '\u{2800}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 fn faces_disabled() -> Problem {
     Problem::module(
         crate::MODULE_ID,
@@ -97,6 +116,7 @@ fn faces_disabled() -> Problem {
         StatusCode::CONFLICT,
         "Face recognition is off",
     )
+    .not_replayable()
 }
 
 /// Changes a person whom the caller sees. `precondition` judges the revision that the change
@@ -117,25 +137,23 @@ async fn update(
     if !is_on {
         return Err(faces_disabled());
     }
+    // Locked before they are read: whoever deletes their last photo meanwhile waits, or is
+    // seen here.
+    sqlx::query("SELECT FROM m_photos.ml_persons WHERE household_id = $1 AND id = $2 FOR UPDATE")
+        .bind(tx.household())
+        .bind(person)
+        .execute(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     let (mut row, _) = find(store, &mut tx, principal, is_on, person).await?;
-    let current: Option<(Option<String>, bool, i64)> = sqlx::query_as(
-        "SELECT name, hidden, revision FROM m_photos.ml_persons \
-         WHERE household_id = $1 AND id = $2 FOR UPDATE",
-    )
-    .bind(tx.household())
-    .bind(person)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
-    let (name, hidden, revision) = current.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
-    precondition(revision)?;
+    let (name, hidden) = (row.name.clone(), row.hidden);
+    precondition(row.revision)?;
     row.name = match update.name {
         Some(NewName::Set(new)) => Some(new),
         Some(NewName::Clear) => None,
         None => name.clone(),
     };
     row.hidden = update.hidden.unwrap_or(hidden);
-    row.revision = revision;
     if (&row.name, row.hidden) != (&name, hidden) {
         row.revision = sqlx::query_scalar(
             "UPDATE m_photos.ml_persons SET name = $3, hidden = $4, updated_at = now(), \
@@ -154,20 +172,54 @@ async fn update(
     }
     let person = row.into_person()?;
     if let Some(completion) = completion {
-        let body = serde_json::to_vec(&person).map_err(|error| Problem::internal(&error))?;
-        let etag = format!("\"{}\"", person.revision);
-        let stored = StoredResponse {
-            status: StatusCode::OK.as_u16(),
-            headers: vec![
-                ("content-type".to_owned(), "application/json".to_owned()),
-                ("etag".to_owned(), etag),
-            ],
-            body: body.into(),
-        };
-        completion.complete(tx.conn(), &stored).await?;
+        completion.complete(tx.conn(), &stored(&person)?).await?;
     }
     tx.commit().await?;
     Ok(person)
+}
+
+/// Refuses a caller who may not change `person` any more, before an earlier answer is given again.
+async fn still_theirs(
+    store: &PhotosStore,
+    principal: &Principal,
+    person: Uuid,
+) -> Result<(), Problem> {
+    let ctx = store.ctx()?;
+    let scope = TxScope::from_principal(principal)?;
+    let is_on = faces_are_on(ctx, &scope).await?;
+    let mut tx = ctx.begin(&scope).await?;
+    gate(ctx, &mut tx, principal, "edit").await?;
+    if !is_on {
+        return Err(faces_disabled());
+    }
+    find(store, &mut tx, principal, is_on, person).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
+    let body = serde_json::to_vec(person).map_err(|error| Problem::internal(&error))?;
+    Ok(StoredResponse {
+        status: StatusCode::OK.as_u16(),
+        headers: vec![
+            ("content-type".to_owned(), "application/json".to_owned()),
+            ("etag".to_owned(), format!("\"{}\"", person.revision)),
+        ],
+        body: body.into(),
+    })
+}
+
+/// The stored answer, marked so that the gateway says it is an earlier one.
+fn again(stored: StoredResponse) -> Result<Response, Problem> {
+    let mut response = Response::builder().status(stored.status);
+    for (name, value) in &stored.headers {
+        response = response.header(name, value);
+    }
+    let mut response = response
+        .body(Body::from(stored.body.clone()))
+        .map_err(|error| Problem::internal(&error))?;
+    response.extensions_mut().insert(stored);
+    Ok(response)
 }
 
 pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
@@ -175,12 +227,17 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     let handler = move |State(_): State<ModuleCtx>,
                         principal: HouseholdPrincipal,
                         completion: Option<Extension<IdempotencyCompletion>>,
+                        replay: Option<Extension<StoredResponse>>,
                         Path(id): Path<Uuid>,
                         headers: HeaderMap,
                         if_match: IfMatch,
                         body: Bytes| {
         let store = store.clone();
         async move {
+            if let Some(Extension(stored)) = replay {
+                still_theirs(&store, &principal, id).await?;
+                return again(stored);
+            }
             let change = PhotosUpdatePerson::parse(&body)?;
             let completion = completion.map(|Extension(completion)| completion);
             let precondition = |revision: i64| {
@@ -191,7 +248,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
             };
             let completion = completion.as_ref();
             let person = update(&store, &principal, id, precondition, change, completion).await?;
-            Ok::<_, Problem>((tag(person.revision)?, Json(person)))
+            Ok::<_, Problem>((tag(person.revision)?, Json(person)).into_response())
         }
     };
     let mut components = Components::new();
@@ -208,7 +265,11 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
             update_operation(),
         )
         .with_components(components)
-        .with_meta(RouteMeta::rest(&Method::PATCH).with_scope(ScopeLevel::Write)),
+        .with_meta(
+            RouteMeta::rest(&Method::PATCH)
+                .with_scope(ScopeLevel::Write)
+                .with_idempotency(IdempotencyMode::ReplayAuthorized),
+        ),
     ]
 }
 
