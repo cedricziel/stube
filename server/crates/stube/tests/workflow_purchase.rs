@@ -2,10 +2,6 @@
 //! (household-workflows group 12d).
 #![cfg(all(feature = "tables", feature = "tasks", feature = "workflows"))]
 #![expect(clippy::unwrap_used, reason = "fixture failures abort the test")]
-#![expect(
-    dead_code,
-    reason = "shared helpers also serve the remaining workflow cases"
-)]
 
 #[path = "common/fixture.rs"]
 mod fixture;
@@ -24,11 +20,12 @@ use parity::Fixture;
 use serde_json::{Value, json};
 use setup::{
     Item, Job, LABEL, PATIENCE, PURCHASE, QUEUE, Receipt, ReceiptRow, RunState, World, begin_core,
-    pid, wait_until, wait_until_blocked,
+    pid, principal, wait_until, wait_until_blocked,
 };
+use stube_identity::accounts::Accounts;
 use stube_sdk::db::sqlx::{self, PgPool};
 use stube_sdk::events::EventId;
-use stube_sdk::{HouseholdId, Module, TxScope};
+use stube_sdk::{GlobalId, HouseholdId, Module, TxScope};
 use stube_workflows::Workflows;
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -431,6 +428,266 @@ async fn stopped_retry_says_the_item_may_exist() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn revocation_before_claim_stops_and_stays_stopped() {
+    for how in ["grant", "member", "list", "tasks", "tables"] {
+        let (mut world, run, job) = crossed().await;
+        match how {
+            "grant" => world.pantry.set_reader_grant(false).await,
+            "member" => {
+                Accounts::new(world.f.db().clone())
+                    .remove_member(
+                        world.home,
+                        world.pantry.owner.account_id().unwrap(),
+                        world.pantry.member.account_id().unwrap(),
+                    )
+                    .await
+                    .unwrap();
+            }
+            "list" => {
+                let deleted = world.f.rest(
+                    &world.token,
+                    "DELETE",
+                    &format!("/api/tasks/v1/lists/{}?revision=0", world.pantry.list),
+                    None,
+                );
+                assert_eq!(deleted.status, 200, "{}", deleted.text);
+            }
+            "tasks" => world.choose_module("tasks", false).await,
+            "tables" => world.choose_module("tables", false).await,
+            other => panic!("unknown revocation {other}"),
+        }
+        let worker = Worker::start(&world.f);
+        let finished = world.wait_job_terminal(job).await;
+        assert_eq!(finished.state, "dead", "{how}");
+        let state = world.run_state(world.home, run).await.unwrap();
+        assert_eq!(state.status, "stopped", "{how}");
+        assert!(!state.uncertain, "{how}");
+        assert!(
+            world.items(world.home, world.pantry.list).await.is_empty(),
+            "{how}"
+        );
+        if how == "grant" {
+            world.pantry.set_reader_grant(true).await;
+            world.requeue_job(job).await;
+            let again = world.wait_job_terminal(job).await;
+            assert_eq!(again.state, "dead", "a stopped run stays stopped");
+            let state = world.run_state(world.home, run).await.unwrap();
+            assert_eq!(state.status, "stopped");
+            assert!(world.items(world.home, world.pantry.list).await.is_empty());
+        }
+        worker.stop().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transient_failure_retries_with_the_same_key_then_gives_up() {
+    let (mut world, run, job) = crossed().await;
+    let key = world.execution_key(job).await;
+    install_item_faults(&world.admin, 2).await;
+    let worker = Worker::start(&world.f);
+    let finished = world.drive_retries(job).await;
+    assert_eq!(finished.state, "succeeded", "{finished:?}");
+    assert_eq!(finished.attempt, 3);
+    assert_eq!(finished.max_attempts, 5);
+    let state = world.run_state(world.home, run).await.unwrap();
+    assert_eq!(state.status, "succeeded");
+    assert!(!state.uncertain);
+    let items = world.items(world.home, world.pantry.list).await;
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].label, LABEL);
+    let receipts = world.action_receipts(world.home).await;
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0].execution_key, key);
+    assert_eq!(receipts[0].item_id, items[0].id);
+    assert_eq!(world.execution_key(job).await, key);
+    assert_eq!(world.execution_count(world.home).await, 1);
+    assert_opaque(&finished, LABEL, world.pantry.list, &["3", "2", "1"]);
+
+    // A fault that never recovers is bounded to the five attempts.
+    world.pantry.patch_stock("3").await;
+    world.pantry.patch_stock("2").await;
+    let receipts = world.pantry.receipts().await;
+    let next = *receipts
+        .iter()
+        .max_by_key(|receipt| receipt.revision)
+        .unwrap();
+    world.deliver(&world.pantry, &next).await.unwrap();
+    let run2 = world
+        .runs(world.home)
+        .await
+        .into_iter()
+        .map(|(id, _)| id)
+        .find(|id| *id != run)
+        .unwrap();
+    let job2 = world.job_for_run(world.home, run2).await;
+    let key2 = world.execution_key(job2).await;
+    install_item_faults(&world.admin, 999_999).await;
+    let finished2 = world.drive_retries(job2).await;
+    assert_eq!(finished2.state, "dead");
+    assert_eq!(finished2.attempt, 5);
+    assert_eq!(finished2.max_attempts, 5);
+    assert_eq!(finished2.error_code.as_deref(), Some("unavailable"));
+    assert_eq!(item_fault_calls(&world.admin).await, 5);
+    assert_eq!(world.execution_key(job2).await, key2);
+    assert_ne!(key2, key);
+    let state2 = world.run_state(world.home, run2).await.unwrap();
+    assert_eq!(state2.status, "failed");
+    assert!(state2.uncertain);
+    assert_eq!(world.items(world.home, world.pantry.list).await.len(), 1);
+    assert_eq!(world.action_receipts(world.home).await.len(), 1);
+    assert_opaque(&finished2, LABEL, world.pantry.list, &["3", "2", "1"]);
+    worker.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario proves isolation in both directions"
+)]
+async fn household_isolation() {
+    let mut world = World::new().await;
+    world.pantry.patch_stock("2").await;
+    let home_receipt = one_receipt(&world).await;
+    world.deliver(&world.pantry, &home_receipt).await.unwrap();
+    let home_run = world.runs(world.home).await[0].0;
+    let home_job = world.job_for_run(world.home, home_run).await;
+
+    let other_owner_account = world.f.stranger().await;
+    let other_member_account = world.f.stranger().await;
+    sqlx::query(
+        "UPDATE core.memberships SET role = 'owner' WHERE household_id = $1 AND account_id = $2",
+    )
+    .bind(world.other)
+    .bind(other_owner_account)
+    .execute(&world.admin)
+    .await
+    .unwrap();
+    let other_owner = principal(other_owner_account, world.other, &[]);
+    let other_member = principal(other_member_account, world.other, &["tasks:write"]);
+    let other_list = Uuid::now_v7();
+    let mut tx = begin_core(&world.f, world.other).await;
+    sqlx::query("INSERT INTO m_tasks.lists (household_id, id, name) VALUES ($1, $2, 'Other')")
+        .bind(world.other)
+        .bind(other_list)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let other_list_global = GlobalId::from_parts("tasks", "list", other_list).unwrap();
+    let mut other_pantry = world
+        .seed_pantry_for(
+            world.other,
+            &other_owner,
+            &other_member,
+            other_list,
+            other_list_global,
+            world.pantry.rule_id,
+            world.pantry.binding,
+            1,
+            "Other pantry rice",
+        )
+        .await;
+    other_pantry.patch_stock("2").await;
+    let other_receipt = other_pantry.receipts().await.remove(0);
+    world.deliver(&other_pantry, &other_receipt).await.unwrap();
+    let other_run = world.runs(world.other).await[0].0;
+    let other_job = world.job_for_run(world.other, other_run).await;
+    assert_ne!(home_run, other_run);
+
+    let foreign_in_other = world.insert_foreign_job(world.other, home_run).await;
+    let foreign_in_home = world.insert_foreign_job(world.home, other_run).await;
+
+    let worker = Worker::start(&world.f);
+    assert_eq!(world.wait_job_terminal(home_job).await.state, "succeeded");
+    assert_eq!(world.wait_job_terminal(other_job).await.state, "succeeded");
+    let dead_other = world.wait_job_terminal(foreign_in_other).await;
+    let dead_home = world.wait_job_terminal(foreign_in_home).await;
+    assert_eq!(dead_other.state, "dead");
+    assert_eq!(dead_home.state, "dead");
+    worker.stop().await;
+
+    let home_items = world.items(world.home, world.pantry.list).await;
+    assert_eq!(home_items.len(), 1);
+    assert_eq!(home_items[0].label, LABEL);
+    let other_items = world.items(world.other, other_list).await;
+    assert_eq!(other_items.len(), 1);
+    assert_eq!(other_items[0].label, "Other pantry rice");
+    assert_eq!(
+        world.action_receipts(world.home).await[0].list_id,
+        world.pantry.list
+    );
+    assert_eq!(
+        world.action_receipts(world.other).await[0].list_id,
+        other_list
+    );
+    assert_eq!(world.execution_count(world.home).await, 1);
+    assert_eq!(world.execution_count(world.other).await, 1);
+    assert_eq!(world.runs(world.home).await.len(), 1);
+    assert_eq!(world.runs(world.other).await.len(), 1);
+    assert_eq!(world.runs(world.home).await[0].0, home_run);
+    assert_eq!(world.runs(world.other).await[0].0, other_run);
+    assert_eq!(
+        world.run_state(world.home, home_run).await.unwrap().status,
+        "succeeded"
+    );
+    assert_eq!(
+        world
+            .run_state(world.other, other_run)
+            .await
+            .unwrap()
+            .status,
+        "succeeded"
+    );
+    assert_eq!(
+        world
+            .run_state(world.other, home_run)
+            .await
+            .map(|state| state.status),
+        None,
+        "another household's run is invisible"
+    );
+    assert_eq!(
+        world
+            .run_state(world.home, other_run)
+            .await
+            .map(|state| state.status),
+        None,
+        "another household's run is invisible"
+    );
+    assert_opaque(&dead_other, LABEL, world.pantry.list, &["3", "2"]);
+    assert_opaque(&dead_home, "Other pantry rice", other_list, &["3", "2"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn job_payload_and_error_code_carry_no_private_values() {
+    let mut world = World::with_values("9372", "9371", "Secret pantry label 42").await;
+    world.pantry.patch_stock("9370").await;
+    let receipt = one_receipt(&world).await;
+    world.deliver(&world.pantry, &receipt).await.unwrap();
+    let run = world.runs(world.home).await[0].0;
+    let job = world.job_for_run(world.home, run).await;
+    let created = world.job(job).await;
+    assert_opaque(
+        &created,
+        "Secret pantry label 42",
+        world.pantry.list,
+        &["9372", "9371", "9370"],
+    );
+    world.pantry.update_rule(1, false).await;
+    let worker = Worker::start(&world.f);
+    let finished = world.wait_job_terminal(job).await;
+    worker.stop().await;
+    assert_eq!(finished.state, "dead");
+    assert_opaque(
+        &finished,
+        "Secret pantry label 42",
+        world.pantry.list,
+        &["9372", "9371", "9370"],
+    );
+    assert!(world.items(world.home, world.pantry.list).await.is_empty());
+}
+
 impl World {
     pub(crate) async fn runs(&self, household: HouseholdId) -> Vec<(Uuid, i64)> {
         let scope = TxScope::for_job(household, "workflows.test");
@@ -530,6 +787,10 @@ impl World {
             );
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
+    }
+
+    pub(crate) async fn choose_module(&self, module: &str, enabled: bool) {
+        fixture::choose(&self.f, self.pantry.household, module, enabled).await;
     }
 
     pub(crate) async fn set_suspended(&self, suspended: bool) {
