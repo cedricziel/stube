@@ -11,7 +11,7 @@ const DID: Record<Activity["type"], string> = {
 };
 
 const items = (count: number): string =>
-  count === 1 ? "1 Element" : `${String(count)} Elemente`;
+  count === 1 ? "1 Objekt" : `${String(count)} Objekte`;
 /** One item by its name, or how many. */
 const what = (name: string | undefined, count: number): string =>
   count === 1 && name !== undefined ? `„${name}“` : items(count);
@@ -69,15 +69,15 @@ export const frame: FrameTexts = {
   },
   summary: {
     items: (count, more) =>
-      `${String(count)}${more ? "+" : ""} ${count === 1 && !more ? "Element" : "Elemente"}`,
+      `${String(count)}${more ? "+" : ""} ${count === 1 && !more ? "Objekt" : "Objekte"}`,
     selected: (count) => `${String(count)} ausgewählt`,
     gathering: (count) =>
-      `Alle Elemente werden geladen, bisher ${String(count)}`,
+      `Alle Objekte werden geladen, bisher ${String(count)}`,
     trashing: (count) =>
-      `${String(count)} Elemente werden in den Papierkorb gelegt`,
+      `${String(count)} Objekte werden in den Papierkorb gelegt`,
   },
   actionsFor: (name, count) =>
-    `Aktionen für ${name ?? `${String(count)} Elemente`}`,
+    `Aktionen für ${name ?? `${String(count)} Objekte`}`,
   previewOf: (name) => `Vorschau von ${name}`,
   unopened: (name) => `„${name}“ konnte nicht geöffnet werden.`,
   unsorted: "Der Ordner konnte nicht sortiert werden.",
@@ -98,15 +98,15 @@ export const frame: FrameTexts = {
     external: (name) =>
       `„${name}“ liegt auf einer Festplatte des Servers und lässt sich hier nicht ändern.`,
     externalItems: (one) =>
-      `${one ? "Dieses Element liegt auf einer Festplatte des Servers und lässt" : "Diese Elemente liegen auf einer Festplatte des Servers und lassen"} sich hier nicht ändern.`,
+      `${one ? "Dieses Objekt liegt auf einer Festplatte des Servers und lässt" : "Diese Objekte liegen auf einer Festplatte des Servers und lassen"} sich hier nicht ändern.`,
     searching: "Schließe die Suche, um einem Ordner Dateien hinzuzufügen.",
-    already: "Diese Elemente sind schon in diesem Ordner.",
+    already: "Liegt schon in diesem Ordner.",
     intoItself: (move) =>
       `Ein Ordner lässt sich nicht in sich selbst ${move ? "verschieben" : "kopieren"}.`,
-    noLonger: "Die ausgewählten Elemente sind nicht mehr in diesem Ordner.",
-    noAdding: (folder) => `Du darfst in „${folder}“ keine Dateien hinzufügen.`,
+    noLonger: "Die ausgewählten Objekte sind nicht mehr in diesem Ordner.",
+    noAdding: (folder) => `Du darfst zu „${folder}“ keine Dateien hinzufügen.`,
     noAddingNow: (folder) =>
-      `Du darfst in „${folder}“ keine Dateien mehr hinzufügen.`,
+      `Du darfst zu „${folder}“ keine Dateien mehr hinzufügen.`,
     gone: (folder) => `„${folder}“ gibt es nicht mehr.`,
     noAccess: (folder) => `Du hast keinen Zugriff mehr auf „${folder}“.`,
     unchecked: (folder) =>
@@ -115,11 +115,11 @@ export const frame: FrameTexts = {
   failed: (name, count, how, why) =>
     `${what(name, count)} ${could(count)} nicht ${how === "moved" ? "verschoben" : "kopiert"} werden. ${why === undefined ? "Die Verbindung ist abgebrochen." : `Der Server meldet: „${why}“`}`,
   move: {
-    title: "Verschieben …",
+    title: "Verschieben",
     from: (name, count, folder) => `${what(name, count)} aus „${folder}“`,
     choose: "Wähle einen Ordner als Ziel.",
     notItem: (name) => `Du darfst „${name}“ nicht verschieben.`,
-    notInto: (folder) => `Du darfst in „${folder}“ nichts hinzufügen.`,
+    notInto: (folder) => `Du darfst zu „${folder}“ nichts hinzufügen.`,
     here: "Hierher verschieben",
   },
   details: {
@@ -131,9 +131,9 @@ export const frame: FrameTexts = {
     unavailable: "Nicht verfügbar",
   },
   activity: {
-    title: "Zuletzt passiert",
+    title: "Letzte Aktivitäten",
     said: (who, did, item) =>
-      `${who ?? "Jemand"} hat ${item === undefined ? "das" : item === null ? "ein Element" : `„${item}“`} ${DID[did]}`,
+      `${who ?? "Jemand"} hat ${item === undefined ? "das" : item === null ? "ein Objekt" : `„${item}“`} ${DID[did]}`,
   },
   link: {
     title: "Link",
@@ -197,7 +197,7 @@ export const frame: FrameTexts = {
   },
   created: {
     hidden: (name) =>
-      `„${name}“ ist erstellt. Versteckte Elemente werden hier nicht angezeigt.`,
+      `„${name}“ ist erstellt. Versteckte Objekte werden hier nicht angezeigt.`,
     notListed: (name) =>
       `„${name}“ ist erstellt, aber die Liste konnte nicht aktualisiert werden.`,
     further: (name) =>
@@ -205,7 +205,7 @@ export const frame: FrameTexts = {
   },
   renamed: {
     hidden: (name) =>
-      `„${name}“ ist jetzt versteckt. Versteckte Elemente werden hier nicht angezeigt.`,
+      `„${name}“ ist jetzt versteckt. Versteckte Objekte werden hier nicht angezeigt.`,
     further: (name) => `„${name}“ steht jetzt weiter unten in der Liste.`,
   },
   trashed: (name, count) => `${what(name, count)} ${is(count)} im Papierkorb.`,
@@ -216,7 +216,7 @@ export const frame: FrameTexts = {
   copied: (name, count, folder) =>
     `${what(name, count)} ${was(count)} ${to(folder)} kopiert.`,
   cut: (name, count) =>
-    `${what(name, count)} ${is(count)} ausgeschnitten. Öffne einen Ordner und füge ${count === 1 ? "das Element" : "die Elemente"} dort ein.`,
+    `${what(name, count)} ${is(count)} ausgeschnitten. Öffne einen Ordner und füge ${count === 1 ? "das Objekt" : "die Objekte"} dort ein.`,
   copy: (name, count) =>
     `${what(name, count)} ${is(count)} kopiert. Öffne einen Ordner und füge die Kopie dort ein.`,
   note: {

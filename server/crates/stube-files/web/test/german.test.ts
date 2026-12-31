@@ -347,7 +347,7 @@ it("opens_a_folder_of_the_files_window_in_german", async () => {
   const { container } = show(App, {
     ctx: filesContext({ api: { ...SPACES, ...folder(home, [rent]) } }),
   });
-  await screen.findByText("1 Element");
+  await screen.findByText("1 Objekt");
   screen.getByRole("listbox", { name: "Eigene Dateien" });
   for (const name of ["Neuer Ordner", "Neue Notiz", "Hochladen", "Details"])
     screen.getByRole("button", { name });
@@ -371,10 +371,10 @@ it("says_in_german_where_items_went", () => {
     "„Miete.pdf“ wurde nach „Verträge“ verschoben.",
   );
   expect(formalFrame.trashed(undefined, 3)).toBe(
-    "3 Elemente sind im Papierkorb.",
+    "3 Objekte sind im Papierkorb.",
   );
   expect(formalFrame.cut("Miete.pdf", 1)).toBe(
-    "„Miete.pdf“ ist ausgeschnitten. Öffnen Sie einen Ordner und fügen Sie das Element dort ein.",
+    "„Miete.pdf“ ist ausgeschnitten. Öffnen Sie einen Ordner und fügen Sie das Objekt dort ein.",
   );
 });
 
@@ -393,19 +393,17 @@ it("moves_items_in_german", async () => {
     showHidden: false,
     onmoved: () => undefined,
   });
-  const dialog = await screen.findByRole("dialog", { name: "Verschieben …" });
+  const dialog = await screen.findByRole("dialog", { name: "Verschieben" });
   within(dialog).getByText("„Miete.pdf“ aus „Verträge“");
   within(dialog).getByRole("button", { name: "Hierher verschieben" });
-  await within(dialog).findByText(
-    "Diese Elemente sind schon in diesem Ordner.",
-  );
+  await within(dialog).findByText("Liegt schon in diesem Ordner.");
 
   const lost = [{ item: refOf(rent), error: new TypeError() }];
   expect(failureSentence(lost, "moved", formalFrame)).toBe(
     "„Miete.pdf“ konnte nicht verschoben werden. Die Verbindung ist abgebrochen.",
   );
   expect(cannotAdd(from, "Verträge", formalFrame.refused, false)).toBe(
-    "Sie dürfen in „Verträge“ keine Dateien hinzufügen.",
+    "Sie dürfen zu „Verträge“ keine Dateien hinzufügen.",
   );
 });
 
