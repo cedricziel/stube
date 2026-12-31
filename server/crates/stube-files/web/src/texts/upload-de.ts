@@ -12,8 +12,8 @@ export const upload: UploadTexts = {
     `Der Server nimmt den Ordnernamen „${name}“ nicht an. Er meldet: „${why}“. Benenne den Ordner um und füge ihn noch einmal hinzu.`,
   tooLarge: "Die Datei ist größer, als dieser Server erlaubt.",
   expired:
-    "Die geteilte Datei ist abgelaufen. Teile sie noch einmal mit Dateien.",
-  gone: "Die geteilte Datei ist nicht mehr verfügbar. Teile sie noch einmal mit Dateien.",
+    "Die geteilte Datei ist abgelaufen. Teile sie noch einmal mit der App „Dateien“.",
+  gone: "Die geteilte Datei ist nicht mehr verfügbar. Teile sie noch einmal mit der App „Dateien“.",
   noSpace: ({ extensions }) => {
     switch (extensions["scope"]) {
       case "account":
