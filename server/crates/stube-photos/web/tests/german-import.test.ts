@@ -67,4 +67,9 @@ describe("Importing a library in German", () => {
     for (const locale of ["en", "de"])
       for (const bytes of [2, 2_500_000]) expect(sizeText(bytes, locale), locale).not.toContain(" ");
   });
+
+  it("says_why_an_item_is_not_in_the_own_space", () => {
+    expect(importDe.shared(1)).toContain("oder weil es aus einem Ordner auf den Festplatten des Servers kommt.");
+    expect(importDeFormal.shared(2)).toContain("oder weil sie aus einem Ordner auf den Festplatten des Servers kommen.");
+  });
 });
