@@ -226,7 +226,7 @@ async fn admit(
     let Some(gate) = gate else {
         let always = always_asks(tool, entry.owner(), args, Some(Target { dispatch, ctx })).await;
         return if always || needs_confirmation(tool) {
-            Err(PipelineError::Problem(required(tool, None, always)))
+            Err(PipelineError::Problem(required(tool, None, always, None)))
         } else {
             Ok(None)
         };

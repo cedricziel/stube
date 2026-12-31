@@ -127,6 +127,10 @@ language: `ConsentRequest` carries the tag (module contract 1.58, additive). A m
 called by the name its navigation entry has in that language. The reason a protocol
 request is refused comes from the protocol and stays on an English page.
 
+The refusal that `/mcp` gives a client that cannot ask is English, but it names the choice on
+the consent page in the account's language. Without a chosen language the page follows the
+browser, which the refusal cannot know, so it names the choice in English and in German.
+
 The Apple setup file that the device setup page hands out is not a page and stays English.
 
 ## Data
