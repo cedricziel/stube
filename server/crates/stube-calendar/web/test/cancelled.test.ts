@@ -252,6 +252,53 @@ test("keeps a cancelled all-day bar visible at 360 pixels with a long title", as
 });
 
 test.each([
+  [600, "en-GB", "Cancelled"],
+  [900, "en-GB", "Cancelled"],
+  [600, "de-DE", "Abgesagt"],
+  [900, "de-DE", "Abgesagt"],
+])(
+  "keeps a cancelled one-day bar readable in the week at %i pixels in %s",
+  async (width, locale, word) => {
+    await page.viewport(width, 740);
+    await loadTexts(locale);
+    const fake = new Fake();
+    fake.last = "week";
+    fake.days = [
+      occurrence("School trip", "2027-03-17", "2027-03-18", {
+        id: sports,
+        cancelled: true,
+      }),
+    ];
+    const view = fake.open(locale);
+    const hours = found(
+      view.container.querySelector<HTMLElement>(".hours"),
+      "hours",
+    );
+    await waitFor(() => {
+      expect(hours.querySelector(".bar button[data-event]")).toBeTruthy();
+    });
+    const bar = found(
+      hours.querySelector<HTMLElement>(".bar button[data-event]"),
+      "all-day bar",
+    );
+    const strike = found(
+      bar.querySelector<HTMLElement>(".strike"),
+      "bar title",
+    );
+    const mark = found(
+      bar.querySelector<HTMLElement>(".cancelled-word"),
+      "cancelled word",
+    );
+    expect(lineThrough(strike), "bar title crossed out").toBe(true);
+    expect(strike.textContent.trim()).toBe("School trip");
+    expect(mark.textContent.trim()).toBe(word);
+    expect(bar.getAttribute("aria-label") ?? "").toMatch(new RegExp(word, "i"));
+    expect(strike.getBoundingClientRect().width, "title width").toBeGreaterThanOrEqual(10);
+    expect(mark.getBoundingClientRect().width, "label width").toBeGreaterThan(0);
+  },
+);
+
+test.each([
   ["de", "Abgesagt"],
   ["de-x-formal", "Abgesagt"],
 ])("says that an event is cancelled in %s", async (locale, word) => {

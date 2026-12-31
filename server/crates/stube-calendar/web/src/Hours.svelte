@@ -705,13 +705,16 @@
   }
   .over.cancelled-bar .strike {
     flex: 1 1 auto;
-    min-width: 0;
+    min-width: 1.5em;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .over.cancelled-bar .cancelled-word {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     margin-inline-start: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* A cut end has no corner. The words of the event say that it goes on. */
   .bar .before {
