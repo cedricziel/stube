@@ -160,3 +160,7 @@ About 150 lines of guide and results.
 ## 16. Nothing hidden in the hours
 
 - [x] 16.1 Start with "a day without today opens about an hour before its first event", "says that an event is later and scrolls to it" and "says how many events are earlier and follows the scrolling". Open the hours at the first event, and name the events outside them at each edge.
+
+## 17. A calendar that fits a phone
+
+- [x] 17.1 Start with "Week on a phone is a strip of seven days and the list of one", "a phone shows a kept work week as the week and keeps it for a wide window", "Day on a phone lists the day below the hours", "Import and Refresh are in the menu" and "a month of six weeks fits its window".

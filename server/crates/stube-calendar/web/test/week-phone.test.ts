@@ -53,33 +53,10 @@ async function open(width: number, as = "Week", fake = busy()) {
     );
   return { fake, view, hours, block, list, titles };
 }
-const form = (view: ReturnType<Fake["open"]>) => view.queryByRole("form");
-
-test.each(["Week", "Work week"])(
-  "%s on a phone lists the chosen day below the hours",
-  async (as) => {
-    const { view, block, list, titles } = await open(360, as);
-    expect(titles()).toEqual(["Fair", "Dentist"]);
-    expect(list()?.querySelector("h3")?.textContent).toBe(
-      "Wednesday, 17 March 2027",
-    );
-    await fireEvent.click(block(/^Training/));
-    expect(form(view)).toBeNull();
-    expect(titles()).toEqual(["Fair", "Training", "Dinner"]);
-    const marked = list()?.querySelector<HTMLElement>('[aria-current="true"]');
-    expect(marked?.textContent.trim()).toBe("Training");
-    await waitFor(() => {
-      expect(document.activeElement).toBe(marked);
-    });
-    const seen = marked?.getBoundingClientRect();
-    expect(seen?.top).toBeGreaterThanOrEqual(0);
-    expect(seen?.bottom).toBeLessThanOrEqual(740);
-    expect(await axeViolations(view.container)).toEqual([]);
-  },
-);
 
 test("an event of the list opens, and closes back to its row", async () => {
-  const { fake, view, block, list } = await open(360);
+  await page.viewport(360, 740);
+  const fake = busy();
   fake.event = () =>
     Response.json({
       ical: "",
@@ -95,27 +72,19 @@ test("an event of the list opens, and closes back to its row", async () => {
         notes: null,
       },
     });
-  await fireEvent.click(block(/^Training/));
+  const view = fake.open();
+  await fireEvent.click(view.getByRole("radio", { name: "Week" }));
+  await fireEvent.click(
+    await view.findByRole("button", { name: /^Thursday, 18 March 2027/ }),
+  );
+  const row = await view.findByRole("button", { name: /Training/ });
+  row.focus();
   await userEvent.keyboard("{Enter}");
   await view.findByRole("form", { name: "Training" });
   await fireEvent.click(view.getByRole("button", { name: "Cancel" }));
   await waitFor(() => {
-    expect(list()?.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.textContent.trim()).toBe("Training");
   });
-  expect(document.activeElement?.textContent.trim()).toBe("Training");
-});
-
-test("a bar over several days has its title, one of a single day does not", async () => {
-  const { block, hours } = await open(360);
-  expect(block(/^Fair/).innerText.trim()).toBe("Fair");
-  expect(block(/^Bins/).innerText.trim()).toBe("");
-  expect(hours.scrollWidth).toBe(hours.clientWidth);
-  // The title is not covered by the days that follow.
-  const levels = [...hours.querySelectorAll("[data-empty]")].map((above) =>
-    Number(getComputedStyle(above).zIndex),
-  );
-  expect(levels).toEqual([...levels].sort((a, b) => b - a));
-  expect(new Set(levels).size).toBe(7);
 });
 
 test("a wide week has no list, and its blocks open", async () => {

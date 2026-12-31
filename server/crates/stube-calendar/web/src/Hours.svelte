@@ -2,7 +2,7 @@
   import { Button, Icon } from "@stube/ui";
   import { onMount, tick } from "svelte";
   import { colours, isPrivate, type Calendar } from "./api.ts";
-  import { keyOf } from "./item-actions.ts";
+  import { keyOf, keysOf } from "./item-actions.ts";
   import { bars, blocks, DAY } from "./layout.ts";
   import {
     addDays,
@@ -221,10 +221,8 @@
     measure();
     await tick();
     const found = [...scroller.querySelectorAll<HTMLElement>(".block [data-event], [data-held]")];
-    const of = ({ dataset }: HTMLElement) =>
-      (dataset["event"] ?? dataset["held"] ?? "").split("\n");
     found
-      .find((each) => of(each).includes(keys[0] ?? ""))
+      .find((each) => keysOf(each).includes(keys[0] ?? ""))
       ?.focus({ preventScroll: true });
   }
 
@@ -280,7 +278,7 @@
 <!-- First of all listeners, so that a menu which this press closes is still open. -->
 <svelte:window onpointerdowncapture={onpointerdown} />
 
-<div class="frame" class:single={days.length === 1}>
+<div class="frame">
 {#if earlier.keys.length}
   <div class="edge" style:top="{cover}px">
     <Button size="sm" onclick={() => void reach(earlier)}>
@@ -351,7 +349,7 @@
                 }}
               >
                 {#if span}
-                  <span class="over" class:wide={span > 1} style:--span={span}>
+                  <span class="over" style:--span={span}>
                     {#if event.birthday}
                       <Icon name="birthday" size="sm" />
                     {:else if isPrivate(place(event))}
@@ -728,25 +726,6 @@
     border-radius: var(--radius-full);
     background: var(--danger);
     content: "";
-  }
-  /* A column is as wide as a finger here. The list below the hours says the titles. */
-  @container calendar (inline-size < 560px) {
-    .frame:not(.single) {
-      flex-basis: 20rem;
-      flex-shrink: 0;
-      min-height: 20rem;
-    }
-    .hours:not(.single) {
-      flex-basis: 20rem;
-      min-height: 20rem;
-      .clock {
-        width: 2.75rem;
-      }
-      .text,
-      .over:not(.wide) {
-        display: none;
-      }
-    }
   }
   /* The least block is half an hour: 44 pixels for a finger. */
   @media (pointer: coarse) {

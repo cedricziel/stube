@@ -63,7 +63,13 @@ SHALL name who sees the chosen one before saving.
 
 Calendar SHALL offer Day, Work week, Week and Month with Today, previous and next, and SHALL
 open with the last view that was used in that browser. Without one it SHALL open with Day
-below 560 pixels and Week from there on.
+below 560 pixels and Week from there on. Below 560 pixels it SHALL NOT offer Work week: a kept
+Work week shows as Week there, and stays kept for a wide window.
+
+#### Scenario: A kept work week on a phone
+
+- **WHEN** a member who uses Work week opens Calendar at 390 pixels, and later in a wide window
+- **THEN** the phone shows Week without a choice for Work week, and the wide window shows Work week
 
 #### Scenario: Move through time
 
@@ -215,9 +221,29 @@ without sideways scrolling of the page.
 
 #### Scenario: Week on a phone
 
-- **WHEN** a member taps an event in Week or Work week at 360 pixels
-- **THEN** its day is chosen, the list of that day is below the hours with the event marked and in view, and choosing it there opens it
-- **AND** an event over several days shows its title in the grid
+- **WHEN** a member opens Week at 360 pixels
+- **THEN** there is no hour grid: the seven days are in one row, each with the number of its events and a dot in the colour of up to three calendars, and the list of the chosen day is below
+- **AND** choosing a day lists it, and choosing an event in the list opens it
+
+#### Scenario: Keyboard in the week of a phone
+
+- **WHEN** a member uses the keyboard in that row
+- **THEN** one Tab reaches it, Left and Right move by a day and into the next week, Page Up and Page Down move by a week, and Up and Down are left to the page
+
+#### Scenario: Day on a phone
+
+- **WHEN** a member opens Day at 390 pixels
+- **THEN** the list of that day is below the hours, as below the week and the month, and choosing an event in the hours marks it in the list
+
+#### Scenario: Import and Refresh
+
+- **WHEN** a member opens Calendar at any width
+- **THEN** Import and Refresh are the first actions of **More actions**, and Import is unavailable when the member can change no calendar
+
+#### Scenario: A month in the window
+
+- **WHEN** a month of six weeks is shown in a window of 960 by 720 pixels
+- **THEN** no row is cut off, and beside the list of the day the month takes the height of the window; where the window is too low for the rows, the page scrolls
 
 #### Scenario: Whose events in Month
 
