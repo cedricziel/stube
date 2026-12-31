@@ -12,9 +12,15 @@ import 'covered_library.dart';
 import 'library_scan.dart';
 import 'library_source.dart';
 import 'overdue_backup.dart';
+import 'run_progress.dart';
 
 /// How long items wait with nothing saved before the phone says so (mobile-apps A42).
 const stuckNoticeAfter = overdueBackupAfter;
+
+/// Whether, as far as a run that goes knows, something is still to be saved: before the library
+/// is listed it may be.
+bool stillWaits(RunProgress progress) =>
+    progress.itemsLeft != 0 || progress.itemsWaiting > 0;
 
 /// What the notice says, in the language of the account. It names no file, account or count: it
 /// is read on a locked phone.

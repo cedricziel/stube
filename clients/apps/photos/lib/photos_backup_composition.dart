@@ -51,6 +51,7 @@ import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
 import 'backup/staging_space.dart';
+import 'backup/stuck_notice.dart';
 import 'device_word.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
@@ -549,7 +550,17 @@ base class PhotosBackup {
     if (going != null) observer?.call(going);
   }
 
+  /// Told when a run first saved something, and again when that leaves nothing waiting.
+  void Function(bool waiting)? onSaved;
+  bool? _told;
+
   void _relay(RunProgress progress) {
+    if (progress.itemsDone > 0) {
+      final waiting = stillWaits(progress);
+      if (waiting != _told) onSaved?.call(waiting);
+      _told = waiting;
+    }
+    if (progress.isFinal) _told = null;
     _going = progress.isFinal ? null : progress;
     _startWait.value = null;
     if (_kept) _card.show(progress);
@@ -938,6 +949,21 @@ base class PhotosBackup {
     } on Object {
       return _selected = null;
     }
+  }
+
+  /// What the notice for a stuck backup goes by now; null while a run goes.
+  Future<StuckReading?> stuckReading() async {
+    if (_closed || busy) return null;
+    return readStuck(
+      durable: directories.durableFor(
+        session.record.server,
+        session.record.accountId,
+      ),
+      scope: scope,
+      openLedger: _openLedger,
+      source: _source,
+      cancelled: () => _closed || busy,
+    );
   }
 
   /// How many items in this backup's range [ledger] does not hold as they are now, or null

@@ -1,5 +1,10 @@
 // The phone's side of the stuck notice without a phone: what is pending and what is shown.
 
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:photos/backup/account_scope.dart';
+import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/stuck_notice.dart';
 
 final class FakeStuckNotice implements StuckNoticePlatform {
@@ -46,3 +51,25 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   @override
   Future<void> showSettings() async => settingsOpened++;
 }
+
+/// Writes a finished backup setup of [scope] into [durable], sending videos too.
+void writeStuckSetup(Directory durable, AccountScope scope) =>
+    File('${durable.path}/$backupSetupFileName').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'server': scope.server,
+        'account': scope.account,
+        'state': 'complete',
+        'deviceId': '01a26f42-61de-7532-a567-24ef9be60008',
+        'deviceName': 'Phone',
+        'household': 'h1',
+        'since': null,
+        'confirmedAt': 0,
+        'policy': {
+          'cellular': 'never',
+          'pauseOnBatterySaver': true,
+          'onlyWhileCharging': false,
+          'includeVideos': true,
+        },
+      }),
+    );

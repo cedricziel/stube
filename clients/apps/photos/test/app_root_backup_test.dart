@@ -20,6 +20,7 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/run_progress.dart';
+import 'package:photos/backup/stuck_notice.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
@@ -32,6 +33,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/fake_native_uploads.dart';
 import 'support/app_fixture.dart';
+import 'support/fake_stuck_notice.dart';
 import 'support/identity_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
@@ -209,6 +211,7 @@ void main() {
   Future<void> enrol(
     AccountSession s, {
     int failed = 0,
+    int waiting = 0,
     String? stopped,
   }) async {
     final file = ledgerOf(s)..parent.createSync(recursive: true);
@@ -222,7 +225,7 @@ void main() {
       createdAt: _t0,
     );
     await ledger.recordScan('dev-1', [
-      for (var i = 0; i < failed; i++)
+      for (var i = 0; i < failed + waiting; i++)
         ScannedResource(localId: 'IMG_$i', resource: 'photo', modifiedAt: _t0),
     ]);
     for (var i = 0; i < failed; i++) {
@@ -263,6 +266,7 @@ void main() {
     PhotosBackup Function(AccountSession, bool Function())? backupBuilder,
     NativeUploads? nativeUploads,
     BackgroundTasks? backgroundTasks,
+    StuckNoticePlatform? stuckNotice,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -288,6 +292,7 @@ void main() {
         backupBuilder: backupBuilder,
         nativeUploads: nativeUploads,
         backgroundTasks: backgroundTasks,
+        stuckNotice: stuckNotice,
       ),
     );
     await settle(
@@ -435,6 +440,70 @@ void main() {
           },
         }),
       );
+
+  /// Alex with an item that waits, automatic backup on, the notice turned on, and the app open
+  /// until the notice is scheduled.
+  Future<(FakeStuckNotice, StuckNotice)> startWithNotice(
+    WidgetTester tester,
+  ) async {
+    await arrange(tester);
+    final fake = FakeStuckNotice();
+    final record = alex.record;
+    final notice = StuckNotice(
+      ledgerOf(alex).parent,
+      backupScopeFor(record.server, record.accountId),
+      fake,
+    );
+    await tester.runAsync(() async {
+      await enrol(alex, waiting: 1);
+      writeStuckSetup(notice.durable, notice.scope);
+      await notice.turnOn();
+    });
+    automaticSinceDays(alex);
+    await start(tester, silentNetwork(), stuckNotice: fake);
+    await settleOrFail(
+      tester,
+      done: () => fake.pending != null,
+      what: 'the notice to be scheduled',
+    );
+    return (fake, notice);
+  }
+
+  testWidgets('sign_out_takes_the_notice_back', (tester) async {
+    final (fake, notice) = await startWithNotice(tester);
+
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(ListTile, 'Sign out').evaluate().isNotEmpty,
+      what: 'the Sign out entry of the account menu',
+    );
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settleOrFail(
+      tester,
+      done: () => fake.pending == null,
+      what: 'the notice to be taken back',
+    );
+    expect(await tester.runAsync(notice.isOn), isFalse);
+  });
+
+  testWidgets('switching_account_takes_the_notice_back', (tester) async {
+    final (fake, notice) = await startWithNotice(tester);
+
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Bea'));
+    await settleOrFail(
+      tester,
+      done: () => fake.pending == null,
+      what: 'the notice to be taken back',
+    );
+    expect(await tester.runAsync(notice.isOn), isTrue);
+  });
 
   testWidgets('phone_reports_without_local_enrollment', (tester) async {
     await arrange(tester);

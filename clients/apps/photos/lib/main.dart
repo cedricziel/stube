@@ -14,6 +14,7 @@ import 'background_main.dart' show runBackgroundBackup;
 import 'backup/background_tasks.dart' show BackgroundTasks;
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'backup/native_uploads.dart' show NativeUploads;
+import 'backup/stuck_notice.dart' show StuckNoticePlatform;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/share_import_setup.dart' show ShareImportSetup, shareImportFor;
@@ -89,6 +90,7 @@ class StubeApp extends StatefulWidget {
     this.offerBackupAfterSignIn = false,
     this.nativeUploads,
     this.backgroundTasks,
+    this.stuckNotice,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
     super.key,
@@ -99,6 +101,9 @@ class StubeApp extends StatefulWidget {
 
   /// See [AppRoot.backgroundTasks].
   final BackgroundTasks? backgroundTasks;
+
+  /// See [AppRoot.stuckNotice].
+  final StuckNoticePlatform? stuckNotice;
 
   /// The client every server request goes through; the app makes its own when null.
   final http.Client? httpClient;
@@ -274,6 +279,7 @@ class _StubeAppState extends State<StubeApp> {
         offerBackupAfterSignIn: widget.offerBackupAfterSignIn,
         nativeUploads: widget.nativeUploads,
         backgroundTasks: widget.backgroundTasks,
+        stuckNotice: widget.stuckNotice,
       ),
     );
   }
