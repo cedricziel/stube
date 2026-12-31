@@ -1135,6 +1135,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       _viewed = asset;
       _advance = false;
       _removalNotice = null;
+      // If this one is refused too, it asks again.
+      _signInNeeded = false;
     });
     var shown = asset;
     final route = MaterialPageRoute<void>(
@@ -1291,6 +1293,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
     _videoRoute = route;
     _videoId = asset.id;
+    setState(() => _signInNeeded = false);
     unawaited(
       Navigator.of(context).push(route).whenComplete(() {
         _videoRoute = null;
@@ -2025,8 +2028,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   Widget _signInQuestion() {
     final says = AlbumWords.of(context);
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
     return Padding(
-      padding: AlbumPage.inset(context),
+      padding: AlbumPage.inset(context).copyWith(bottom: tokens.space4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

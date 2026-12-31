@@ -180,6 +180,7 @@ void main() {
       settleOrFail(tester, done: done, what: what);
 
   Future<void> openAlbum(WidgetTester tester) async {
+    await until(tester, () => shows('Albums'), 'the tabs');
     await tester.tap(find.text('Albums').last);
     await until(tester, () => shows('Summer'), 'the album list');
     await tester.tap(find.text('Summer'));
@@ -225,6 +226,52 @@ void main() {
     expect(server.refused.length, asked, reason: 'nothing asks in a loop');
   });
 
+  for (final (locale, title, says, button, size, scale) in [
+    (
+      const Locale('en'),
+      'Library',
+      _librarySays,
+      'Sign in again',
+      const Size(393, 852),
+      1.0,
+    ),
+    (
+      const Locale('de'),
+      'Mediathek',
+      'Melde dich noch einmal an, um deine Mediathek zu sehen.',
+      'Noch einmal anmelden',
+      const Size(320, 640),
+      2.0,
+    ),
+  ]) {
+    testWidgets('the refused library keeps the inset of its title, $locale at '
+        '${size.width.round()} wide', (tester) async {
+      tester.platformDispatcher.localesTestValue = [locale];
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearAllTestValues);
+      server.refuses = (_) => true;
+      await open(tester);
+      tester.view.physicalSize = size;
+      await until(tester, () => shows(says), 'the Library to say it');
+      await elapse(tester);
+
+      final inset = tester
+          .getTopLeft(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.text(title),
+            ),
+          )
+          .dx;
+      final message = tester.getRect(find.byType(StubeMessageBlock));
+      final signIn = tester.getRect(find.widgetWithText(FilledButton, button));
+      expect(message.left, inset);
+      expect(message.right, size.width - inset);
+      expect(signIn.left, inset);
+      expect(signIn.right, lessThanOrEqualTo(size.width - inset));
+    });
+  }
+
   testWidgets('a sign-in ended elsewhere signs out at once', (tester) async {
     await open(tester);
     await openAlbum(tester);
@@ -240,6 +287,14 @@ void main() {
 
     expect(phone.secrets.values[phone.secretKeyOf(subject)], isNull);
     expect(find.byType(SignInPanel), findsNothing);
+    await until(
+      tester,
+      () => shows(
+        'Signed out on this phone. '
+        'Choose an account to open or sign in again.',
+      ),
+      'the sign-in screen to say it',
+    );
   });
 
   testWidgets('a phone that keeps no tokens ends the account', (tester) async {
@@ -274,11 +329,40 @@ void main() {
       expect(find.byType(PhotosLibraryStillPreview), findsNothing);
       expect(find.byType(StubeMediaGrid), findsOneWidget);
       expect(find.text(_albumSays), findsOneWidget);
+      final button = find.widgetWithText(FilledButton, 'Sign in again');
+      expect(
+        tester.getRect(find.byType(StubeMediaTile).first).top -
+            tester.getRect(button).bottom,
+        greaterThanOrEqualTo(
+          Theme.of(tester.element(button)).extension<StubeTokens>()!.space4,
+        ),
+      );
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Sign in again'));
+      await tester.tap(button);
       await until(tester, () => shows(_dialogTitle), 'the question again');
     },
   );
+
+  for (final (kind, id) in [('photo', _photo), ('video', _video)]) {
+    testWidgets('opening a $kind clears the earlier sign-in message', (
+      tester,
+    ) async {
+      await open(tester);
+      await openAlbum(tester);
+      server.refuses = (url) => url.path.endsWith('/thumbnail/preview');
+      await openItem(tester, _photo);
+      await until(tester, () => shows(_dialogTitle), 'the sign-in question');
+      await cancelSignIn(tester);
+      expect(find.text(_albumSays), findsOneWidget);
+
+      server.refuses = (_) => false;
+      await openItem(tester, id);
+      await elapse(tester);
+
+      expect(find.text(_albumSays, skipOffstage: false), findsNothing);
+      expect(find.byType(SignInPanel), findsNothing);
+    });
+  }
 
   testWidgets('a refused video asks to sign in', (tester) async {
     await open(tester);
@@ -336,8 +420,10 @@ void main() {
     await elapse(tester);
     expect(find.byType(SignInPanel), findsNothing);
     expect(_Server.browser0.opened, hasLength(1));
+    expect(find.text(_albumSays, skipOffstage: false), findsNothing);
 
     await openAlbum(tester);
+    expect(find.text(_albumSays), findsNothing);
     await openItem(tester, _photo);
     await until(tester, () => shows(_dialogTitle), 'the question once more');
     await cancelSignIn(tester);

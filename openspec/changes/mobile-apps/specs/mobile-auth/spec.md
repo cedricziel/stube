@@ -213,8 +213,8 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 
 #### Scenario: Membership removed
 
-- **WHEN** the person was removed from the household and the refreshed token is still rejected with 401 `urn:stube:problem:unauthenticated`
-- **THEN** the account is signed out and the app shows "You no longer have access to this household"
+- **WHEN** the person was removed from the household, which revokes their refresh token families for it, so the app's refresh answers `invalid_grant`
+- **THEN** the account is signed out and the app asks to sign in again
 
 #### Scenario: Photos is refused although the sign-in has not ended
 
