@@ -130,6 +130,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "waiting-tries",
         sql: include_str!("../migrations/0025_waiting_tries.sql"),
     },
+    Migration {
+        version: 26,
+        name: "face_reading",
+        sql: include_str!("../migrations/0026_face_reading.sql"),
+    },
 ];
 
 #[cfg(test)]
@@ -141,7 +146,7 @@ mod tests {
     use crate::test_support::{begin, household, migrate, migrate_to, migrated};
 
     /// Every table the migrations create; the RLS test writes one row into each.
-    const TABLES: [&str; 24] = [
+    const TABLES: [&str; 26] = [
         "m_photos.assets",
         "m_photos.asset_overrides",
         "m_photos.asset_account_state",
@@ -161,6 +166,8 @@ mod tests {
         "m_photos.file_catch_up",
         "m_photos.ml_household_state",
         "m_photos.ml_asset_state",
+        "m_photos.ml_face_household_state",
+        "m_photos.ml_face_asset_state",
         "m_photos.ml_asset_embeddings",
         "m_photos.ml_persons",
         "m_photos.ml_faces",
@@ -226,6 +233,10 @@ mod tests {
             "INSERT INTO m_photos.ml_household_state (household_id, library_after) \
              VALUES (core.current_household(), $1)",
             "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+             VALUES (core.current_household(), $1, 1)",
+            "INSERT INTO m_photos.ml_face_household_state (household_id, library_after) \
+             VALUES (core.current_household(), $1)",
+            "INSERT INTO m_photos.ml_face_asset_state (household_id, asset_id, asset_revision) \
              VALUES (core.current_household(), $1, 1)",
             "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
              asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
@@ -330,6 +341,8 @@ mod tests {
         for statement in [
             "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
              VALUES (core.current_household(), $1, 1)",
+            "INSERT INTO m_photos.ml_face_asset_state (household_id, asset_id, asset_revision) \
+             VALUES (core.current_household(), $1, 1)",
             "INSERT INTO m_photos.ml_asset_embeddings (household_id, asset_id, model_key, \
              asset_revision, embedding) VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
             "INSERT INTO m_photos.ml_persons (household_id, id) \
@@ -371,6 +384,7 @@ mod tests {
 
         for (table, column) in [
             ("ml_asset_state", "asset_id"),
+            ("ml_face_asset_state", "asset_id"),
             ("ml_asset_embeddings", "asset_id"),
             ("ml_faces", "asset_id"),
             ("ml_face_rejections", "face_id"),
@@ -461,18 +475,18 @@ mod tests {
 
     /// The update meets a household whose photos were already read for the search.
     #[tokio::test]
-    async fn faces_arrive_beside_what_was_read_before() {
+    async fn faces_get_their_own_state_beside_what_was_read_before() {
         let test_db = TestDb::migrated().await.unwrap();
         let db = test_db.db();
-        migrate_to(db, 21).await.unwrap();
+        migrate_to(db, 25).await.unwrap();
         let home = household(db, "A").await;
         let mut tx = begin(db, home).await;
         let asset = insert_asset(&mut tx, Uuid::now_v7()).await.unwrap();
         for statement in [
-            "INSERT INTO m_photos.ml_household_state (household_id, library_after) \
-             VALUES (core.current_household(), $1)",
+            "INSERT INTO m_photos.ml_household_state (household_id, semantic_on, library_after) \
+             VALUES (core.current_household(), true, $1)",
             "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision, \
-             clip_needed) VALUES (core.current_household(), $1, 7, false)",
+             clip_needed, clip_failures) VALUES (core.current_household(), $1, 7, false, 5)",
         ] {
             sqlx::query(statement)
                 .bind(asset)
@@ -485,35 +499,22 @@ mod tests {
         migrate(db).await.unwrap();
 
         let mut tx = begin(db, home).await;
-        let (enabled, needed, clip, revision): (bool, bool, bool, i64) = sqlx::query_as(
-            "SELECT faces_enabled, faces_needed, clip_needed, asset_revision \
+        let read: (bool, Uuid, i64, bool, i16) = sqlx::query_as(
+            "SELECT is_on, library_after, asset_revision, needed, failures \
              FROM m_photos.ml_household_state JOIN m_photos.ml_asset_state USING (household_id)",
         )
         .fetch_one(tx.conn())
         .await
         .unwrap();
-        assert!(!enabled && !needed && !clip);
-        assert_eq!(revision, 7);
-    }
-
-    /// Nothing is looked for in a photo unless the household asked for it.
-    #[tokio::test]
-    async fn faces_are_off_until_somebody_turns_them_on() {
-        let test_db = migrated().await;
-        let db = test_db.db();
-        let home = household(db, "A").await;
-        fill(db, home).await;
-        let mut tx = begin(db, home).await;
-
-        let (enabled, needed): (bool, bool) = sqlx::query_as(
-            "SELECT faces_enabled, faces_needed FROM m_photos.ml_household_state \
-             JOIN m_photos.ml_asset_state USING (household_id)",
+        assert_eq!(read, (true, asset, 7, false, 5));
+        let faces: i64 = sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM m_photos.ml_face_household_state) \
+                  + (SELECT count(*) FROM m_photos.ml_face_asset_state)",
         )
         .fetch_one(tx.conn())
         .await
         .unwrap();
-
-        assert!(!enabled && !needed);
+        assert_eq!(faces, 0, "nobody has asked for faces");
     }
 
     #[tokio::test]
@@ -531,6 +532,8 @@ mod tests {
                  asset_revision, embedding) \
                  VALUES (core.current_household(), $1, 'm@1', 1, '{1,2}')",
                 "INSERT INTO m_photos.ml_asset_state (household_id, asset_id, asset_revision) \
+                 VALUES (core.current_household(), $1, 1)",
+                "INSERT INTO m_photos.ml_face_asset_state (household_id, asset_id, asset_revision) \
                  VALUES (core.current_household(), $1, 1)",
                 "INSERT INTO m_photos.ml_faces (household_id, id, asset_id, asset_revision, \
                  model_key, box, landmarks, score, quality, embedding, assignment) \

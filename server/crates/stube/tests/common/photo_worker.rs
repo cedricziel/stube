@@ -25,8 +25,9 @@ const DEADLINE: Duration = Duration::from_secs(30);
 
 pub(crate) async fn fake_worker() -> FakeWorker {
     let catalog = Catalog::embedded().unwrap();
-    let model = catalog.get(&MODEL.parse().unwrap()).unwrap();
-    FakeWorker::start(model).await.unwrap()
+    let model = |key: &str| catalog.get(&key.parse().unwrap()).unwrap().clone();
+    let models = vec![model(MODEL), model("faces-yunet-sface@1")];
+    FakeWorker::start_with(models).await.unwrap()
 }
 
 /// The worker that `STUBE_TEST_ML_URL` and `STUBE_TEST_ML_TOKEN` name, with the model [`MODEL`],
