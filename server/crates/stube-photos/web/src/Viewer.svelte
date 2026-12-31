@@ -963,7 +963,7 @@
           <span class="behind-more"><MenuButton label={texts.selection.more} icon="more" items={albumItems} /></span>
         {/if}
         {#each albumItems as item (item.id)}
-          <Button class="beside" variant="quiet" loading={item.disabled} onclick={item.onselect}>{item.label}</Button>
+          <Button class="beside" variant="quiet" loading={item.disabled === true} onclick={item.onselect}>{item.label}</Button>
         {/each}
         {#if canDownload && asset}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
