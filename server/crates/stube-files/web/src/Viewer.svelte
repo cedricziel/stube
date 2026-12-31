@@ -36,7 +36,8 @@
   import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
   import SourceText from "./SourceText.svelte";
-  import { noteTexts } from "./texts/note.ts";
+  import { windowTexts } from "./texts/context.ts";
+  import type { NoteTexts } from "./texts/note-en.ts";
 
   let {
     ctx,
@@ -51,7 +52,10 @@
     /** Set when the viewer is a preview over a window: its button closes it instead of going Back. */
     onclose?: (() => void) | undefined;
   } = $props();
-  const t = noteTexts();
+  const noteTexts = windowTexts()?.note;
+  /** Loaded with the first note, so that no folder waits for them. */
+  const loadNoteTexts = async (): Promise<NoteTexts> =>
+    noteTexts ?? (await import("./texts/note-en.ts")).note;
 
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -128,9 +132,10 @@
   });
   async function prepare(note: string, read: Read, ticks: Ticks | undefined): Promise<void> {
     try {
-      const [{ default: Pane }, { Desk }] = await Promise.all([
+      const [{ default: Pane }, { Desk }, t] = await Promise.all([
         import("./notes/NotePane.svelte"),
         import("./notes/desk.ts"),
+        loadNoteTexts(),
         // Here before the note changes over, so that the person sees no gap.
         import("./write/Writer.svelte"),
       ]);
@@ -169,9 +174,12 @@
   async function ticksOf(
     node: FileNode, read: Read, note: readonly NotePart[],
   ): Promise<Ticks> {
-    const { Ticks } = await import("./note-tick.ts");
+    const [{ Ticks }, texts] = await Promise.all([
+      import("./note-tick.ts"),
+      loadNoteTexts(),
+    ]);
     return new Ticks(ctx.api, node.name, read, note, {
-      texts: t,
+      texts,
       show: (base, other) => {
         if (shown.kind === "file" && shown.node.id === node.id)
           shown = { ...shown, body: base.text, ...(other !== undefined && { note: other }) };

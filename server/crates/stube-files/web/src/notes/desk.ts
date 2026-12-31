@@ -208,7 +208,7 @@ export class Desk {
   addingTo(id: string, say: (words: string) => void): Adding {
     const known = this.#adding.get(id);
     if (known) return known;
-    const adding = new Adding(this.#api, this, id, say);
+    const adding = new Adding(this.#api, this, id, say, this.#texts);
     this.#adding.set(id, adding);
     return adding;
   }

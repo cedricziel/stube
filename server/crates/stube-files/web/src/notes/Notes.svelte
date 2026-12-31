@@ -64,6 +64,7 @@
   untrack(() => {
     uploads.attach({
       api: ctx.api,
+      texts: n.upload,
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
