@@ -17327,7 +17327,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `faces-disabled`: faces are not recognised in this household */
+            /** @description `faces-disabled`: faces are not recognised in this household; `conflict`: the people got faces all the time, so try again */
             409: {
                 headers: {
                     [name: string]: unknown;

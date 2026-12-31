@@ -238,6 +238,50 @@ async fn a_face_that_joins_meanwhile_goes_along() {
 }
 
 #[tokio::test]
+async fn a_merge_locks_a_face_that_is_rejected_meanwhile() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let (anna, ben) = (
+        world.person(None, false).await,
+        world.person(None, false).await,
+    );
+    world.shows(anna, &alice).await;
+    world.shows(ben, &alice).await;
+    let stranger = world.face(vec![0.0; 128], None).await;
+    let mut rejecting = begin(world.test_db.db(), world.home).await;
+    sqlx::query(REJECT)
+        .bind(stranger)
+        .bind(ben)
+        .execute(rejecting.conn())
+        .await
+        .unwrap();
+
+    let sources = into(&[ben]);
+    let others = async {
+        wait_for_lock_waiter(world.test_db.db(), "ml_persons").await;
+        // As a grouping that found Anna for the stranger: it has the face, and then wants her.
+        let mut grouping = begin(world.test_db.db(), world.home).await;
+        sqlx::query("SELECT FROM m_photos.ml_faces WHERE id = $1 FOR NO KEY UPDATE")
+            .bind(stranger)
+            .execute(grouping.conn())
+            .await
+            .unwrap();
+        rejecting.commit().await.unwrap();
+        wait_for_lock_waiter(world.test_db.db(), "ml_faces").await;
+        let wanted = "SELECT FROM m_photos.ml_persons WHERE id = $1 FOR KEY SHARE";
+        let person = sqlx::query(wanted)
+            .bind(anna)
+            .execute(grouping.conn())
+            .await;
+        person.unwrap();
+        grouping.commit().await.unwrap();
+    };
+    let (merged, ()) = tokio::join!(world.merge(&alice, anna, &sources), others);
+    assert_eq!(merged.0, 200, "{}", merged.1);
+    assert_eq!(world.rejected_by(stranger).await, [anna]);
+}
+
+#[tokio::test]
 async fn no_empty_person_is_left_when_the_last_photo_goes_during_a_merge() {
     let world = World::with_faces_on().await;
     let alice = world.member("owner").await;

@@ -33,7 +33,7 @@ use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
 
 const MAX_SOURCES: usize = 50;
-/// How often a merge starts again because a face joined. The last time takes it as it is.
+/// How often a merge starts because faces joined while it waited.
 const ATTEMPTS: u32 = 5;
 
 /// Who is the same person.
@@ -106,8 +106,11 @@ async fn merge(
         }
         let locked = lock(&mut tx, sources, &everybody).await;
         let (names, are_all) = locked.map_err(|error| Problem::internal(&error))?;
-        if are_all || attempts.next() == Some(ATTEMPTS) {
+        if are_all {
             break (tx, names);
+        }
+        if attempts.next() == Some(ATTEMPTS) {
+            return Err(Problem::core(CoreProblem::Conflict).not_replayable());
         }
     };
     // Read last: what the caller sees may have changed while this waited.
@@ -158,17 +161,22 @@ async fn lock(
     sources: &[Uuid],
     everybody: &[Uuid],
 ) -> Result<(Vec<(Uuid, Option<String>)>, bool), sqlx::Error> {
-    let faces: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM m_photos.ml_faces f WHERE household_id = $1 \
-           AND (person_id = ANY($2) OR id IN ( \
-             SELECT face_id FROM m_photos.ml_face_rejections \
-             WHERE household_id = $1 AND person_id = ANY($2))) \
-         ORDER BY asset_id, id FOR UPDATE",
-    )
-    .bind(tx.household())
-    .bind(sources)
-    .fetch_all(tx.conn())
-    .await?;
+    macro_rules! faces {
+        ($lock:literal) => {
+            concat!(
+                "SELECT id FROM m_photos.ml_faces WHERE household_id = $1 \
+                   AND (person_id = ANY($2) OR id IN ( \
+                     SELECT face_id FROM m_photos.ml_face_rejections \
+                     WHERE household_id = $1 AND person_id = ANY($2)))",
+                $lock
+            )
+        };
+    }
+    let faces: Vec<Uuid> = sqlx::query_scalar(faces!(" ORDER BY asset_id, id FOR UPDATE"))
+        .bind(tx.household())
+        .bind(sources)
+        .fetch_all(tx.conn())
+        .await?;
     let names = sqlx::query_as(
         "SELECT id, name FROM m_photos.ml_persons \
          WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
@@ -177,13 +185,11 @@ async fn lock(
     .bind(everybody)
     .fetch_all(tx.conn())
     .await?;
-    let now: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM m_photos.ml_faces WHERE household_id = $1 AND person_id = ANY($2)",
-    )
-    .bind(tx.household())
-    .bind(sources)
-    .fetch_all(tx.conn())
-    .await?;
+    let now: Vec<Uuid> = sqlx::query_scalar(faces!(""))
+        .bind(tx.household())
+        .bind(sources)
+        .fetch_all(tx.conn())
+        .await?;
     let faces: BTreeSet<Uuid> = faces.into_iter().collect();
     Ok((names, now.iter().all(|face| faces.contains(face))))
 }
@@ -301,7 +307,10 @@ fn operation() -> Operation {
         )
         .response(
             "409",
-            problem_response("`faces-disabled`: faces are not recognised in this household"),
+            problem_response(
+                "`faces-disabled`: faces are not recognised in this household; `conflict`: the \
+                 people got faces all the time, so try again",
+            ),
         )
         .response("503", problem_response(TOO_LARGE))
         .build()
