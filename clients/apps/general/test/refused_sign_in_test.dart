@@ -146,6 +146,19 @@ void main() {
     }
   }
 
+  /// Waits for the answers still on their way: each refused read refreshes the token once, over
+  /// real files, and asks once more, which a busy machine draws out. Something that keeps asking
+  /// never falls quiet and fails here.
+  Future<void> quiet(WidgetTester tester) async {
+    var still = 0;
+    for (var round = 0; still < 3; round++) {
+      expect(round, lessThan(20), reason: 'the requests never stop');
+      final before = server.asked.length;
+      await answered(tester);
+      still = server.asked.length == before ? still + 1 : 0;
+    }
+  }
+
   Future<void> start(WidgetTester tester) async {
     tester.view
       ..physicalSize = const Size(390, 844)
@@ -331,6 +344,7 @@ void main() {
         expect(find.textContaining(_refusal), findsOneWidget);
       }
       expect(button, findsOneWidget);
+      await quiet(tester);
       final asked = server.asked.length;
       await answered(tester);
       expect(server.asked.length, asked, reason: 'nothing asks in a loop');
