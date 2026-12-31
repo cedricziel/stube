@@ -96,6 +96,7 @@ screen in German.
 - [x] 6.1e "opens a folder of the files window in german", "says in german where items went": the toolbar, the menus, the dialogs and the messages of the window of Files have German texts.
 - [x] 6.1f "moves items in german", "shows the details of an item in german", "says in german who else sees an item": moving, the details with their link and activity, downloading a folder, and who else sees an item have German texts.
 - [x] 6.1g "restores from the trash in german", "tells in german what was not restored", "saves shared files in german", "opens a shared link in german": restoring from the trash, saving what another app shared, and the window of a shared link have German texts.
+- [x] 6.1h "opens a file in german", "shows a document and a table in german", "speaks german in a german window", "a table keeps its name and its buttons on a small phone in german": the page of a file, a PDF, an office document and a table have German texts.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German

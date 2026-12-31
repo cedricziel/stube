@@ -18,7 +18,7 @@ export interface Letter {
   /** The tables that a workbook or a CSV file has instead of parts. */
   readonly sheets?: readonly Sheet[];
   /** What the text is without, said above it. */
-  readonly without?: string;
+  readonly without?: "layout" | "formulas";
   /** The document goes on after the last part. */
   readonly cut: boolean;
 }
@@ -36,8 +36,6 @@ export interface SheetRow {
 
 /** More paragraphs and cells than this would hold up the page that draws them. */
 const MOST_PARTS = 20_000;
-
-const LAYOUT = "Text only. Download the file for its layout and pictures.";
 
 /** The text of `file`, asked for until it is there; null when the server has none. */
 export async function readLetter(api: ApiAccess, file: FileNode, signal: AbortSignal): Promise<Letter | null> {
@@ -58,7 +56,7 @@ export function letterOf(blocks: readonly LetterBlock[], truncated: boolean): Le
   let count = 0;
   for (const block of blocks) {
     count += block.kind === "table" ? block.rows.reduce((cells, row) => cells + row.length + 1, 0) : 1;
-    if (count > MOST_PARTS) return { parts, cut: true, without: LAYOUT };
+    if (count > MOST_PARTS) return { parts, cut: true, without: "layout" };
     if (block.kind === "item") {
       lists = lists.filter(({ level }) => level <= block.level);
       let list = lists.at(-1);
@@ -84,7 +82,7 @@ export function letterOf(blocks: readonly LetterBlock[], truncated: boolean): Le
       parts.push({ is: `h${String(Math.min(6, block.level + 1))}` as Holder, parts: said(block.text) });
     else parts.push({ is: "p", parts: said(block.text) });
   }
-  return { parts, cut: truncated, without: LAYOUT };
+  return { parts, cut: truncated, without: "layout" };
 }
 
 /** The sheets of a workbook, which come as a name and a table each. */
@@ -114,7 +112,7 @@ export function workbookOf(blocks: readonly LetterBlock[], truncated: boolean): 
   }
   // After a cut, nobody knows what the last sheet holds.
   if (!cut) close();
-  return { parts: [], sheets, cut, without: "Values only. Download the file for its formulas and charts." };
+  return { parts: [], sheets, cut, without: "formulas" };
 }
 
 const widthOf = (rows: readonly (readonly string[])[]): number =>

@@ -1,10 +1,14 @@
 import { waitFor } from "@testing-library/dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "@testing-library/svelte";
 import { mount } from "./mount.ts";
 import { type FileNode, pathId } from "../src/api.ts";
 import { type Paper, PdfError, type PdfTrouble, openPdf } from "../src/pdf.ts";
+import PdfView from "../src/PdfView.svelte";
+import { texts } from "../src/texts/de.ts";
 import { axeViolations } from "./axe.ts";
 import { SPACES, fileId, filesContext, node, nodePath } from "./fixtures.ts";
+import WithTexts from "./WithTexts.svelte";
 
 /**
  * When Files draws a PDF and what it says when it cannot. The drawing needs a worker and a canvas,
@@ -66,6 +70,22 @@ describe("PDF preview", () => {
     expect(names).toEqual(["Previous page", "Next page", "Zoom out", "Fit to width, now 100 percent", "Zoom in"]);
     expect(el.querySelector("section[aria-busy=true]")?.getAttribute("aria-label")).toBe("Page 1 of 3");
     expect(await axeViolations(el)).toEqual([]);
+  });
+
+  it("speaks_german_in_a_german_window", async () => {
+    vi.mocked(openPdf).mockResolvedValue({ pages: 3, ratio: 1.4, page: () => new Promise(() => undefined) });
+    const inGerman = { texts, shows: PdfView, given: { bytes: new ArrayBuffer(5) } } as never;
+    const { container, unmount } = render(WithTexts, inGerman);
+    await says(container, "Seite 1 von 3");
+    const names = [...container.querySelectorAll("[role=toolbar] button")].map((button) => button.getAttribute("aria-label"));
+    expect(names).toEqual(["Vorherige Seite", "Nächste Seite", "Verkleinern", "An die Breite anpassen, jetzt 100 Prozent", "Vergrößern"]);
+    unmount();
+
+    vi.mocked(openPdf).mockRejectedValue(new PdfError("protected"));
+    await says(
+      render(WithTexts, inGerman).container,
+      "Diese PDF-Datei ist mit einem Passwort geschützt. Lade sie herunter, um sie zu öffnen.",
+    );
   });
 
   it("leaving_stops_the_reader", async () => {

@@ -28,10 +28,14 @@ import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
 import { window as formalWindow } from "../src/texts/notes-de-formal.ts";
 import { loadTexts } from "../src/texts/index.ts";
+import { paper as duPaper } from "../src/texts/paper-de.ts";
+import { paper as formalPaper } from "../src/texts/paper-de-formal.ts";
 import { trash as duTrash } from "../src/texts/trash-de.ts";
 import { trash as formalTrash } from "../src/texts/trash-de-formal.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
 import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
+import { viewer as duViewer } from "../src/texts/viewer-de.ts";
+import { viewer as formalViewer } from "../src/texts/viewer-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
 import SearchPane from "../src/SearchPane.svelte";
 import SaveToFiles from "../src/SaveToFiles.svelte";
@@ -39,6 +43,7 @@ import SharedCell from "../src/SharedCell.svelte";
 import Sidebar from "../src/Sidebar.svelte";
 import { placeLink } from "../src/places.ts";
 import { restoreErrorMessage, restoredMessage } from "../src/trash-restore.ts";
+import Viewer from "../src/Viewer.svelte";
 import ComingLine from "../src/write/ComingLine.svelte";
 import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
@@ -87,7 +92,9 @@ const FORMAL = {
   files: formalFiles,
   frame: formalFrame,
   handed: formalHanded,
+  paper: formalPaper,
   trash: formalTrash,
+  viewer: formalViewer,
 };
 
 it("opens_notes_in_german", async () => {
@@ -574,6 +581,54 @@ it("opens_a_shared_link_in_german", async () => {
   screen.getByRole("button", { name: "Als Raster anzeigen" });
 });
 
+it("opens_a_file_in_german", async () => {
+  const film = node(fileId(30), "Urlaub.xyz");
+  const { container } = show(Viewer, {
+    ctx: filesContext({
+      api: { [`GET /api/files/v1/nodes/${pathId(film.id)}`]: film },
+    }),
+    id: film.id,
+    onclose: () => undefined,
+  });
+  await screen.findByText(
+    "Diese Datei lässt sich hier nicht anzeigen. Laden Sie sie herunter, um sie zu öffnen.",
+  );
+  screen.getByRole("button", { name: "Vorschau schließen" });
+  screen.getByRole("button", { name: "Herunterladen" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("shows_a_document_and_a_table_in_german", async () => {
+  const letter = node(fileId(31), "Brief.docx", {
+    media_type:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+  const costs = node(fileId(32), "Kosten.csv", { media_type: "text/csv" });
+  const api = {
+    [`GET /api/files/v1/nodes/${pathId(letter.id)}`]: letter,
+    [`GET /api/files/v1/files/${pathId(letter.id)}/text`]: {
+      blocks: [{ kind: "paragraph", text: "Hallo Anna" }],
+      truncated: true,
+    },
+    [`GET /api/files/v1/nodes/${pathId(costs.id)}`]: costs,
+    [`GET /api/files/v1/files/${pathId(costs.id)}/content?disposition=inline`]:
+      () => new Response("Posten;Betrag\nMiete;950\n"),
+  };
+  const first = show(Viewer, { ctx: filesContext({ api }), id: letter.id });
+  await screen.findByText(
+    /^Hier steht nur der Text\. Laden Sie die Datei herunter/,
+  );
+  screen.getByText(
+    "Die Datei ist zu lang, um sie ganz anzuzeigen. Hier steht nur ihr Anfang.",
+  );
+  first.unmount();
+
+  show(Viewer, { ctx: filesContext({ api }), id: costs.id });
+  await screen.findByRole("table", { name: "Kosten.csv" });
+  fireEvent.click(screen.getByRole("button", { name: "Quelltext" }));
+  screen.getByRole("button", { name: "Tabelle" });
+});
+
 it("names_the_places_in_german", () => {
   show(Sidebar, {
     places: [
@@ -707,6 +762,8 @@ it("the_formal_texts_never_say_du", () => {
       around(duFrame),
       duHanded,
       duHanded.save.again(2, "expired"),
+      duPaper,
+      duViewer,
       duTrash,
       restoring(duTrash),
       askable(duWindow),
@@ -725,6 +782,8 @@ it("the_formal_texts_never_say_du", () => {
       around(formalFrame),
       formalHanded,
       formalHanded.save.again(2, "expired"),
+      formalPaper,
+      formalViewer,
       formalTrash,
       restoring(formalTrash),
       askable(formalWindow),
