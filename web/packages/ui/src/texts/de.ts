@@ -22,8 +22,8 @@ export const de: UiTexts = {
   },
   share: {
     title: (name) => `„${name}“ teilen`,
-    about: (kind, many) =>
-      `„Ansehen“ heißt, die ${many} zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Nur wer etwas angelegt hat (${kind}), kann es teilen, umbenennen oder löschen.`,
+    about: (_, many) =>
+      `„Ansehen“ heißt, die ${many} zu sehen. „Ändern“ heißt auch, sie hinzuzufügen, zu ändern und zu löschen. Teilen, umbenennen und löschen kann nur, wer es angelegt hat.`,
     see: "Ansehen",
     change: "Ändern",
     done: "Fertig",
