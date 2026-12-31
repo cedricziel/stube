@@ -1,0 +1,349 @@
+# Spec Delta
+
+## Purpose
+
+A person follows a calendar that a school, a club or another service publishes at an HTTPS
+address. Stube keeps it current, shows it beside their own events and never changes it.
+
+## ADDED Requirements
+
+### Requirement: Subscribe to a published calendar
+
+`POST /api/calendar/v1/subscriptions` and `calendar_subscribe` SHALL make an added calendar
+from an address, a name and an optional colour, and SHALL ask a background job to read the
+address. Only its owner SHALL see the calendar until they share it. It SHALL count for the 20
+added calendars of a person. The assistant's call SHALL be confirmed each time, also under a
+standing approval, with a question that names the server and not the address.
+
+#### Scenario: See a school event
+
+- **WHEN** a member subscribes to a synthetic feed with one school event through REST, and to a second one through MCP
+- **THEN** each answer is a calendar with `subscription.state` `waiting`, and after the job both calendars have their event, with the same fields in `GET /calendars` and `calendar_list_calendars`
+
+#### Scenario: Nobody else finds it
+
+- **WHEN** the household owner, an admin, another member, a guest or a member of another household uses the ID of that calendar or of its event through REST, MCP, CalDAV, search or `POST /api/v1/objects/resolve`
+- **THEN** each answer is the one for an unknown ID
+
+#### Scenario: Retried request
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** the first answer is returned and one calendar exists
+- **AND** a person who has lost the calendar since gets 404 `urn:stube:problem:not-found`
+
+#### Scenario: Refused
+
+- **WHEN** a guest or a caller without `calendar:write` and `calendar:read` subscribes
+- **THEN** the answer is 403 `urn:stube:problem:forbidden` and no request leaves the server
+- **AND** the 21st added calendar gets 507 `urn:stube:problem:insufficient-storage`
+- **AND** a standing approval of an assistant subscribes to nothing without a new yes
+
+### Requirement: Only public HTTPS addresses
+
+Stube SHALL read a feed only over HTTPS on port 443 and only from public internet addresses.
+It SHALL check the address and every redirect, and SHALL connect only to a network address
+that it checked. Private, local and other special addresses and the server's own networks
+SHALL be refused. A `webcal:` address SHALL be read as `https:`.
+
+#### Scenario: Refused at once
+
+- **WHEN** a member subscribes to an `http:` address, one with a user name or password, one on port 8443, `https://127.0.0.1/a.ics`, `https://[::1]/a.ics`, or one above 2,048 characters
+- **THEN** the answer is 400 `urn:stube:problem:validation` at `/address`, without the address in it, and nothing is stored
+
+#### Scenario: Name in the home network
+
+- **WHEN** the name in an address resolves only to `192.168.1.10`, or to an address in the server's own IPv6 network
+- **THEN** no connection is made, and the owner sees that Stube does not read this address
+
+#### Scenario: Redirect
+
+- **WHEN** a feed redirects to another public HTTPS address, to `http:`, to `https://10.0.0.5/` or four times in a row
+- **THEN** only the first is followed, and for the others no request reaches the target and the last good events stay
+
+### Requirement: Read a feed in the background only
+
+A feed SHALL be read about once an hour and when its owner asks through
+`POST /api/calendar/v1/calendars/{id}/refresh`, `calendar_refresh_calendar` or the screen.
+Every read SHALL happen in a job. Showing a page, listing events and a request from a phone
+SHALL cause no read. A request to refresh SHALL answer 202 before the feed is read.
+
+#### Scenario: Pages cause no request
+
+- **WHEN** a person lists calendars and events, opens an event, searches, and their phone refreshes over CalDAV
+- **THEN** the synthetic feed receives no request
+
+#### Scenario: Owner asks for a refresh
+
+- **WHEN** the owner asks once through REST and once through MCP
+- **THEN** both get the same calendar, and the job reads the feed
+- **AND** a request within a minute of the last attempt, or with the same `Idempotency-Key`, causes no second read
+
+#### Scenario: Others cannot ask
+
+- **WHEN** a person with whom the calendar is shared asks for a refresh
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, and for someone who cannot see it, or of another household, 404 `urn:stube:problem:not-found`, and the feed receives no request
+
+### Requirement: Follow changes without duplicates
+
+A refresh SHALL match an event by its `UID` and a changed day by its `RECURRENCE-ID`. It SHALL
+keep the ID of an event that is still in the feed, change only what differs and remove what a
+complete feed no longer has. A refresh SHALL take effect as a whole or not at all, and
+repeating it SHALL change nothing.
+
+#### Scenario: Changed start time
+
+- **WHEN** the feed moves the school event from 9:00 to 11:00 and a refresh ends
+- **THEN** the calendar has the event once, at 11:00, with the ID from before and a new revision
+
+#### Scenario: One day of a series
+
+- **WHEN** the feed moves one day of a weekly series, and moves it again later
+- **THEN** that day is shown once, at the last time, and the other days are unchanged
+
+#### Scenario: Removed event
+
+- **WHEN** a feed that still has other events no longer has an event
+- **THEN** the event is gone from REST, MCP, CalDAV, web, Hub and search
+
+#### Scenario: Interrupted or overlapping refresh
+
+- **WHEN** a job stops in the middle and runs again, or an older read ends after a newer one
+- **THEN** each event exists once and the events are those of the newer read
+
+#### Scenario: Other calendars stay as they are
+
+- **WHEN** a feed has an event with a `UID` that the household's calendar or somebody else's calendar has too
+- **THEN** that other event does not change, and nothing tells that it exists
+
+### Requirement: Show cancelled events as cancelled
+
+An event or a day with `STATUS:CANCELLED` SHALL stay in the list and carry `cancelled: true`
+over REST and MCP. Web and Hub SHALL show it crossed out with the word "Cancelled". This
+SHALL hold for every calendar. The answer for other events SHALL not change.
+
+#### Scenario: The school cancels
+
+- **WHEN** the feed marks the school event as cancelled
+- **THEN** it is shown once, crossed out and called cancelled for a screen reader too, and REST and MCP return `cancelled: true`
+
+#### Scenario: One cancelled day
+
+- **WHEN** one day of a series is cancelled
+- **THEN** only that day is shown as cancelled
+
+#### Scenario: Not the next event
+
+- **WHEN** the next event of today is cancelled
+- **THEN** the watch shows the next one that takes place
+
+#### Scenario: Without access
+
+- **WHEN** a person who cannot see the calendar asks for the days
+- **THEN** the cancelled event is not in the answer
+
+### Requirement: Keep the last good events
+
+When a read fails or its answer cannot be used, the stored events SHALL stay as they are.
+Everyone who sees the calendar SHALL learn that it is not current and when it was last
+refreshed. Only the owner SHALL learn the reason. The next good read SHALL end this state.
+
+#### Scenario: Source fails
+
+- **WHEN** the feed answers 500 or 404, does not answer in time, has a wrong certificate, or answers with a web page or half a file
+- **THEN** all events stay, and `subscription` has `state` `failing` and the time of the last success in `refreshed_at`, on REST, MCP, web and Hub
+
+#### Scenario: Suddenly empty
+
+- **WHEN** a calendar has events and the feed is a complete calendar without any event
+- **THEN** all events stay and the state is `failing` with the reason `empty` for the owner
+- **AND** a new subscription to an empty calendar is `current` with no events
+
+#### Scenario: One damaged event
+
+- **WHEN** one event of the feed is damaged and the others can be read
+- **THEN** the others are refreshed, the last good version of the damaged one stays, and the owner sees that one event could not be read
+
+#### Scenario: Working again
+
+- **WHEN** the feed answers well after a failure
+- **THEN** the events follow the feed and the state is `current`
+
+### Requirement: Bounded work
+
+A feed SHALL have at most 5 MiB and 5,000 events, and one read SHALL take at most 10 seconds,
+redirects included. A feed above a limit SHALL be refused as a whole. An event that repeats
+very often SHALL cost no more than one that was imported. A slow feed SHALL delay no other job.
+
+#### Scenario: Too large
+
+- **WHEN** a feed announces 6 MiB, sends 6 MiB without announcing it, has 5,001 events, or sends one byte each second
+- **THEN** the read ends at the limit, the last good events stay, and the owner sees the reason
+
+#### Scenario: Endless repetition
+
+- **WHEN** a feed has an event that repeats each second without an end
+- **THEN** it is shown as an event that repeats too often, and the other events of the week are listed
+
+### Requirement: Nobody changes a subscribed calendar
+
+No surface SHALL create, change, move, import or delete an event in a subscribed calendar, for
+any person. The owner SHALL keep what they can do with an added calendar itself: rename,
+recolour, share, hide and end it. `can_change` SHALL be false.
+
+#### Scenario: Every way to write
+
+- **WHEN** the owner, or a person with whom it is shared as "can change", creates, changes, deletes, imports or moves an event there or out of there through REST or MCP
+- **THEN** the answer is 403 `urn:stube:problem:forbidden` and nothing changes
+
+#### Scenario: On the phone
+
+- **WHEN** the owner's phone lists calendars and then saves and deletes an event there
+- **THEN** the calendar has only the privileges to read, each write gets 403 with `DAV:need-privileges`, and nothing changes
+
+#### Scenario: On the screens
+
+- **WHEN** the owner opens an event of the feed on the web or in Hub
+- **THEN** its fields are text, nothing offers to save, delete or move it, and the calendar is no choice for a new event or an import
+
+#### Scenario: Another household
+
+- **WHEN** a member of another household uses the same IDs
+- **THEN** the answer is 404 `urn:stube:problem:not-found`
+
+### Requirement: The address is a secret
+
+The address SHALL be stored only in sealed form. No answer, question, log line, trace, error,
+job, event, audit entry, search entry or export SHALL contain it, its path or its query. Only
+the owner SHALL learn the name of the server, and nobody SHALL be able to read the address
+again.
+
+#### Scenario: Look for a secret
+
+- **WHEN** a feed whose address has a secret in the path and in the query is subscribed to, read, redirected, fails, is shared and is exported, with logs at the finest level
+- **THEN** neither secret is in any table, log line, trace, answer, question or export
+
+#### Scenario: What others learn
+
+- **WHEN** a person with whom the calendar is shared lists calendars through REST and MCP
+- **THEN** they get its state and the time of the last success, and neither the server nor the reason of a failure
+
+#### Scenario: Another key
+
+- **WHEN** the sealed address can no longer be opened
+- **THEN** the events stay, no request leaves the server, and the owner is asked to enter the address again
+
+### Requirement: No alarms from a feed
+
+Alarms in a feed SHALL not be stored. An event of a subscribed calendar SHALL have no reminder
+on REST, MCP, web, Hub, CalDAV and in an export.
+
+#### Scenario: Feed with alarms
+
+- **WHEN** a shared feed has an event with an alarm, and every person's phone reads the calendar over CalDAV
+- **THEN** the text of the event has no `VALARM`, and its other lines are those of the feed
+
+#### Scenario: Reminder on a subscribed event
+
+- **WHEN** the owner sets a reminder on the event through REST, MCP or their phone
+- **THEN** the answer is 403 and nobody is reminded
+
+### Requirement: Follow a change of access
+
+Sharing, ending a share and hiding SHALL work as for every added calendar. A feed SHALL be
+read only while its owner is a member who can see the calendar. When the owner is gone for
+good or another person takes the calendar over, the address SHALL be deleted and the events
+SHALL stay.
+
+#### Scenario: Share and stop sharing
+
+- **WHEN** the owner shares the calendar and later ends the share
+- **THEN** the other person sees its events and later changes of the feed, and afterwards gets the answer for an unknown calendar on REST, MCP and CalDAV
+
+#### Scenario: What the owner is asked before sharing
+
+- **WHEN** the owner shares the calendar on the web, in Hub or through an assistant
+- **THEN** the question says that all events can be seen, also those marked private and those that the feed adds later, and offers or names only "can see"
+
+#### Scenario: Owner leaves or becomes a guest
+
+- **WHEN** the owner of a shared subscription leaves, is removed or becomes a guest
+- **THEN** the feed receives no request, the others keep the events with the state `stopped`, and the reads begin again when the owner is a member again
+
+#### Scenario: Someone takes it over
+
+- **WHEN** the owner's account is deleted and another person takes the calendar over
+- **THEN** the old address is gone, that person learns neither it nor the server, and the calendar stays `stopped` until they enter an address
+
+#### Scenario: Calendar app switched off
+
+- **WHEN** the household switches Calendar off
+- **THEN** the feed receives no request until it is on again
+
+### Requirement: End a subscription
+
+Deleting a subscribed calendar SHALL end the reads at once and SHALL remove only that calendar
+and its events in Stube. The source and every other calendar SHALL stay as they are. The owner
+SHALL be able to bring it back for 30 days. After that the sealed address SHALL be gone with it.
+
+#### Scenario: Unsubscribe
+
+- **WHEN** the owner ends the subscription through REST, MCP, web or Hub while a read is under way
+- **THEN** the calendar is unknown everywhere, the read stores nothing, the feed receives no further request, and an event with the same `UID` in Private stays
+
+#### Scenario: Bring it back
+
+- **WHEN** the owner restores it within 30 days
+- **THEN** only they see it, with the events and IDs from before, and the feed is read again
+
+#### Scenario: Not the owner
+
+- **WHEN** a person with whom it is shared ends it
+- **THEN** the answer is 403 `urn:stube:problem:forbidden`, and someone who cannot see it or is in another household gets 404 `urn:stube:problem:not-found`, and it stays
+
+#### Scenario: Retried end
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** the first answer is returned
+
+### Requirement: Enter a new address
+
+`PUT /api/calendar/v1/calendars/{id}/address` and `calendar_set_address` SHALL let the owner
+replace the address and SHALL ask for a read. Name, colour, shares and events SHALL stay. The
+rules for an address and the confirmation of an assistant's call SHALL be those of
+subscribing.
+
+#### Scenario: The school sends a new address
+
+- **WHEN** the owner enters the new address through REST and through MCP, and the feed has the same events
+- **THEN** both answers are the same, each event keeps its ID, the old address receives no further request, and the people who see the calendar stay the same
+
+#### Scenario: Retried change
+
+- **WHEN** the request is repeated with the same `Idempotency-Key`
+- **THEN** the first answer is returned and the feed is read once
+
+#### Scenario: Not the owner
+
+- **WHEN** a person who only sees the calendar, or a member of another household, sends an address
+- **THEN** the answer is 403 `urn:stube:problem:forbidden` for the first and 404 `urn:stube:problem:not-found` for the second, and the address stays
+
+#### Scenario: A calendar that is no subscription
+
+- **WHEN** the owner sends an address or a refresh for a calendar with their own events
+- **THEN** the answer is 400 `urn:stube:problem:validation` and nothing changes
+
+### Requirement: Take a subscribed calendar out
+
+Exports SHALL contain the last good events of a subscribed calendar as `.ics` files, under the
+rules for added calendars. They SHALL say that it is a subscription and when it was last
+refreshed. They SHALL contain neither the address nor the server.
+
+#### Scenario: Account export
+
+- **WHEN** the owner exports their account
+- **THEN** the archive has one file for each event, without alarms, and `calendar.json` with name, colour, `subscribed` and the time of the last success
+
+#### Scenario: Somebody else's export
+
+- **WHEN** another member exports their account, or the household is exported while only the owner sees the calendar
+- **THEN** nothing in the archive names it
