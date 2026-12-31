@@ -732,3 +732,8 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
 
 - [x] 72.1 A schedule the phone refused is asked for again on the return to the app and when the Backup screen opens, which also says so after a restart. Failing tests `a_refused_schedule_is_asked_again_on_the_return` in `clients/apps/photos/test/app_root_backup_test.dart` and `a phone that refuses the schedule says so at a later opening` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.
+
+## 74. Photos app: the scheduling warning says what to do (scope `app-photos`)
+
+- [x] 74.1 Where Background App Refresh is why an iPhone refused the schedule, the warning says so and, where the person can change it, opens the settings; Low Power Mode and unknown causes keep the general words. Failing tests `background_refresh_turned_off_is_named_with_the_way_to_it`, `background_refresh_that_cannot_be_turned_on_offers_no_settings` and `background_refresh_is_named_as_the_iphone_names_it` in `clients/apps/photos/test/photos_backup_automatic_tile_test.dart`, and `with Background App Refresh off, Backup leads to the settings` in `clients/apps/photos/test/photos_backup_page_run_test.dart`. Not compiled or run on a Mac: `backgroundRefreshIsNamedOnlyWhereItIsTheKnownCause` in `clients/apps/photos/ios/RunnerTests/BackgroundTasksTests.swift`.
+

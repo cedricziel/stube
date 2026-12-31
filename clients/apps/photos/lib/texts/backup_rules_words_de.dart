@@ -236,6 +236,10 @@ class GermanBackupRulesWords extends BackupRulesWords {
   String scheduleFailed(ScheduleFailure failure, String device) {
     final dein = '${_say('Dein', 'Ihr')} ${_noun(device)}';
     return switch (failure) {
+      ScheduleFailure.refreshDenied || ScheduleFailure.refreshRestricted =>
+        'Die Hintergrundaktualisierung ist für Stube Photos ausgeschaltet, '
+            'deshalb sichert ${_say('dein', 'Ihr')} ${_noun(device)} nur, '
+            'während die App geöffnet ist.',
       ScheduleFailure.schedule =>
         '$dein konnte die automatische Sicherung nicht einplanen. '
             '${_say('Nutze', 'Nutzen Sie')} „Jetzt sichern“. Stube Photos '

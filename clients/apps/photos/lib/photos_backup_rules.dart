@@ -5,9 +5,11 @@ import 'package:flutter/foundation.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup/automatic_backup.dart';
 import 'backup/library_source.dart' show LibraryAlbum;
 import 'device_word.dart';
 import 'photos_backup_album_choice.dart';
+import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_network_choice.dart';
 import 'photos_backup_settings_page.dart';
 import 'texts/backup_rules_words.dart';
@@ -53,6 +55,9 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   var _unreadable = false;
   var _saving = false;
   String? _said;
+
+  // The refusal [_said] is about, if it is about one.
+  ScheduleFailure? _saidFailure;
   var _failed = false;
   Future<List<SharedPhoneAlbum>>? _shared;
 
@@ -137,8 +142,9 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
   // What is said after a change that was saved.
   String? _after(bool settled) {
     final words = PhotosTexts.of(context).backupWords.rules;
+    _saidFailure = null;
     if (!settled) return words.mayStillFinish;
-    final failure = widget.settings.scheduleFailure?.call();
+    final failure = _saidFailure = widget.settings.scheduleFailure?.call();
     return failure == null ? null : words.scheduleFailed(failure, deviceWord());
   }
 
@@ -336,7 +342,11 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
                 ? StubeMessageBlock.error(message: words.notSaved)
                 : _said == null
                 ? const SizedBox.shrink()
-                : StubeMessageBlock.info(message: _said!),
+                : ScheduleNote(
+                    message: _said!,
+                    failure: _saidFailure,
+                    openSettings: widget.settings.openSettings,
+                  ),
           ),
         ],
       ],
