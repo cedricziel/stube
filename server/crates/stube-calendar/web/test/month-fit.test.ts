@@ -34,3 +34,21 @@ test.each([
   if (width > 1000)
     expect(table.getBoundingClientRect().bottom).toBeGreaterThan(height - 40);
 });
+
+test.each([1048, 1180, 1600])(
+  "the view chips stay where they are in every view at %i pixels",
+  async (width) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2027-09-29T10:00:00"));
+    await page.viewport(width, 740);
+    const view = new Fake().open();
+    const chips = await view.findByRole("radiogroup", { name: "View" });
+    const places: string[] = [];
+    for (const name of ["Day", "Work week", "Week", "Month"]) {
+      await fireEvent.click(view.getByRole("radio", { name }));
+      const { x, y } = chips.getBoundingClientRect();
+      places.push(`${String(Math.round(x))},${String(Math.round(y))}`);
+    }
+    expect(new Set(places)).toEqual(new Set([places[0]]));
+  },
+);

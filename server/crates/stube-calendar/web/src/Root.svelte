@@ -1069,7 +1069,7 @@
         />
         {#if narrow && !problem}{@render add()}{/if}
       </div>
-      <div class="actions">
+      <div class="actions second">
         {#if problem}
           <Button variant="quiet" onclick={() => void refresh()}>{t.refresh}</Button>
         {:else}
@@ -1306,6 +1306,15 @@
     align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
+  }
+  /* Under a title of any length, the choice of view keeps its place. */
+  header:not(.narrow) > .second {
+    flex-basis: 100%;
+  }
+  @container calendar (inline-size >= 70rem) {
+    header:not(.narrow) > .second {
+      flex-basis: auto;
+    }
   }
   h2,
   h3 {
