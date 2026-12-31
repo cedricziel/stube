@@ -10,7 +10,9 @@ use stube_sdk::ctx::{CapabilityError, ModuleCtx, ModuleCtxBuilder, ModuleMetrics
 use stube_sdk::events::{DeliveryTx, RecordMatch};
 use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs};
 use stube_sdk::records::{ComparisonApproval, ComparisonApprovals, ComparisonSource};
-use stube_sdk::{BoxFuture, Capability, GlobalId, HouseholdTx, Manifest, Principal, Problem};
+use stube_sdk::{
+    BoxFuture, Capability, GlobalId, HouseholdId, HouseholdTx, Manifest, Principal, Problem,
+};
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
 use wit_parser::{Handle, Resolve, Type, TypeDefKind, TypeId};
 
@@ -65,6 +67,85 @@ fn matched_enqueue_requires_host_receipt() {
     );
     let debug = format!("{first:?}");
     assert!(!debug.contains(&binding.to_string()) && !debug.contains(&row.to_string()));
+}
+
+#[test]
+fn match_origin_is_private_and_clone_bound() {
+    let (binding, row, household, event, approval) = (
+        uuid::Uuid::now_v7(),
+        global("records", "row"),
+        HouseholdId::new(),
+        uuid::Uuid::now_v7(),
+        uuid::Uuid::now_v7(),
+    );
+    let subscriber = "workflows.secret-consumer";
+    let first = RecordMatch::mint_with_origin(
+        binding,
+        7,
+        row.clone(),
+        3,
+        (household, event, subscriber, Some(approval)),
+    );
+    let clone = first.clone();
+    let separate = RecordMatch::mint_with_origin(
+        binding,
+        7,
+        row.clone(),
+        3,
+        (household, event, subscriber, Some(approval)),
+    );
+    assert_eq!(
+        first, separate,
+        "structural equality ignores the private mint"
+    );
+    assert_eq!(first, clone);
+    assert_eq!(clone.origin(), first.origin());
+    assert!(first.same_mint(&clone), "a clone keeps its host mint");
+    assert!(
+        !first.same_mint(&separate),
+        "an independently minted equal match must not share identity"
+    );
+    assert_eq!(
+        first.origin(),
+        Some((household, event, subscriber, Some(approval)))
+    );
+    assert_eq!(
+        separate.origin(),
+        Some((household, event, subscriber, Some(approval)))
+    );
+
+    let unapproved = RecordMatch::mint_with_origin(
+        binding,
+        7,
+        row.clone(),
+        3,
+        (household, event, subscriber, None),
+    );
+    assert_eq!(
+        first, unapproved,
+        "structural equality ignores private origin metadata"
+    );
+    assert_eq!(
+        unapproved.origin(),
+        Some((household, event, subscriber, None)),
+        "an unapproved crossing keeps its observation origin without authority"
+    );
+    let legacy = RecordMatch::mint(binding, 7, row.clone(), 3);
+    assert_eq!(legacy.origin(), None, "legacy mint has no private origin");
+
+    let debug = format!("{first:?}");
+    let hidden = [
+        binding.to_string(),
+        row.to_string(),
+        household.to_string(),
+        household.uuid().to_string(),
+        event.to_string(),
+        approval.to_string(),
+        subscriber.to_owned(),
+    ];
+    for value in hidden {
+        assert!(!debug.contains(&value), "{debug} leaked {value}");
+    }
 }
 
 #[test]

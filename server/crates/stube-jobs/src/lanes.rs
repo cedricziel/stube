@@ -322,7 +322,7 @@ async fn consume_record_matches(
     let Some((collection, revision)) = record_update_revision(event) else {
         return Ok(Vec::new());
     };
-    let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(Uuid, i64, i64, Option<Uuid>)> = sqlx::query_as(
         "DELETE FROM core.record_crossings AS crossing \
          USING core.record_comparisons AS comparison \
          WHERE crossing.household_id = $1 \
@@ -337,7 +337,8 @@ async fn consume_record_matches(
            AND crossing.revision = $6 \
            AND comparison.collection_id = $5 \
            AND comparison.consumer = $7 \
-         RETURNING comparison.binding_id, crossing.generation, crossing.revision",
+         RETURNING comparison.binding_id, crossing.generation, crossing.revision, \
+                   crossing.approval_id",
     )
     .bind(lane.household)
     .bind(event.id.uuid())
@@ -350,8 +351,14 @@ async fn consume_record_matches(
     .await?;
     Ok(rows
         .into_iter()
-        .map(|(binding, generation, revision)| {
-            RecordMatch::mint(binding, generation, event.subject.clone(), revision)
+        .map(|(binding, generation, revision, approval)| {
+            RecordMatch::mint_with_origin(
+                binding,
+                generation,
+                event.subject.clone(),
+                revision,
+                (lane.household, event.id.uuid(), &lane.subscriber, approval),
+            )
         })
         .collect())
 }
