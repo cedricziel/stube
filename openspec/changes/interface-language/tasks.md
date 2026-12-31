@@ -157,4 +157,6 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 ## 9. Guides in German
 
 - [x] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
-- [ ] 9.2 Run the proof from the proposal with `verify` and record it here.
+- [x] 9.2 Run the proof from the proposal with `verify` and record it here.
+
+  Run on 2026-12-31 against a server built from `main` (5576d4824). `verify` passed, without its two checks of the photo model worker. `interface-language-live.test.ts`: a person with a German browser joins, finds Stube and Settings in German with "du", chooses **Deutsch (Sie)**, reads the same screens with "Sie", then chooses English and reads them in English. `interface_language_live_test.dart`: Hub on a German phone does the same on its account page. Hub ran as a Flutter test on Linux, not on a phone, and signed in as the household's owner, not as the person who joined. Photos was not part of the proof; its widget tests cover its language choice. The joining guides now show how to choose the language.

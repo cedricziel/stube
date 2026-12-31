@@ -17,6 +17,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/cookie_store.dart';
 import 'support/fixture.dart';
+import 'support/live_session.dart';
 
 /// Runs only against a disposable server with two members and Tables opted in.
 /// From `clients/apps/general`:
@@ -779,56 +780,15 @@ Future<({AccountSessions sessions, AccountSession session})> _adopt(
   Map<String, dynamic> person,
   Phone phone,
 ) async {
-  final origin = Uri.parse(live.origin);
-  final documents = await tester.runAsync(() async {
-    final discovery = await live.client.get(
-      origin.resolve('/.well-known/stube'),
-    );
-    expect(discovery.statusCode, 200);
-    final openid = await live.client.get(
-      origin.resolve('/.well-known/openid-configuration'),
-    );
-    expect(openid.statusCode, 200);
-    return (
-      ServerInfo.fromJson(jsonDecode(discovery.body) as Map<String, dynamic>),
-      OpenIdMetadata.validated(
-        jsonDecode(openid.body) as Map<String, dynamic>,
-        expectedIssuer: origin,
-      ),
-    );
-  });
-  final info = documents!.$1;
-  final metadata = documents.$2;
-  final server = Server(origin: origin, info: info, metadata: metadata);
-  final hub = (person['hub'] as Map).cast<String, dynamic>();
-  final session = (person['session'] as Map).cast<String, dynamic>();
-  final expiresIn = hub['expires_in'] as int? ?? 3600;
-  final signed = SignInSucceeded(
-    tokens: TokenSet(
-      accessToken: hub['access_token'] as String,
-      refreshToken: hub['refresh_token'] as String,
-      expiresAt: DateTime.now().add(Duration(seconds: expiresIn)),
-      scopes: (hub['scope'] as String).split(' '),
+  final signed = (await tester.runAsync(
+    () => adoptLiveSession(
+      origin: live.origin,
+      person: person,
+      client: live.client,
+      phone: phone,
     ),
-    account: SignedInAccount(
-      subject: session['account_id'] as String,
-      sessionId: '',
-      name: session['display_name'] as String?,
-      household: session['household_id'] as String?,
-    ),
-  );
-  return (await tester.runAsync(() async {
-    await phone.accounts.create(recursive: true);
-    final sessions = AccountSessions(
-      base: phone.accounts,
-      secrets: phone.secrets,
-      hooks: const AccountSignOutHooks.none(),
-      httpClient: live.client,
-    );
-    final result = await sessions.adopt(server, signed);
-    expect(result, isA<SessionAdopted>(), reason: 'adopt the live Hub session');
-    return (sessions: sessions, session: (result as SessionAdopted).session);
-  }))!;
+  ))!;
+  return (sessions: signed.sessions, session: signed.session);
 }
 
 Future<void> _openHub(
