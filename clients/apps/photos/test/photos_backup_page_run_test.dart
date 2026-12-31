@@ -683,15 +683,14 @@ void main() {
   group('a backup from a day on', () {
     pageTest('never claims that older items are backed up', (tester) async {
       final backup = w.makeBackup();
-      await tester.runAsync(
-        () => w.register(backup, since: DateTime(2027, 1, 1)),
-      );
+      // The items are taken now, so the day has to lie ahead of every run of this test.
+      await tester.runAsync(() => w.register(backup, since: DateTime(2200)));
       await show(tester, backup);
       await untilShown(tester, _backUpNow, 'the status');
       await tester.tap(_backUpNow);
       await untilShown(
         tester,
-        find.text('Up to date from 1 Jan 2027'),
+        find.text('Up to date from 1 Jan 2200'),
         'the finished run',
       );
 
