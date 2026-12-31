@@ -169,6 +169,9 @@ async fn deliver_household_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
+    if lane.subscriber != sub.subscriber.name {
+        return Err(DeliverError::Mismatch);
+    }
     let source = ModuleTxSource::new(db.clone(), &sub.module)?;
     let mut position = lane.position;
     while position < lane.target {
@@ -205,7 +208,7 @@ async fn deliver_household_lane(
                 module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
         }
         let deliver = enabled || event.type_.starts_with("dev.stube.core.");
-        let comparison = trusted_comparison(sub, &event, lane);
+        let comparison = trusted_comparison(sub, &event);
         let suppress = comparison && event.automation_parent.is_some();
         if deliver && !suppress {
             let parent = if comparison {
@@ -269,9 +272,8 @@ async fn deliver_household_lane(
 }
 
 /// Whether this is a trusted live opt-in comparison delivery.
-fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent, lane: &Lane) -> bool {
+fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent) -> bool {
     sub.subscriber.record_matches
-        && lane.subscriber == sub.subscriber.name
         && sub
             .subscriber
             .name
@@ -324,6 +326,7 @@ async fn consume_record_matches(
         "DELETE FROM core.record_crossings AS crossing \
          USING core.record_comparisons AS comparison \
          WHERE crossing.household_id = $1 \
+           AND comparison.household_id = crossing.household_id \
            AND crossing.binding_id = comparison.binding_id \
            AND crossing.event_id = $2 \
            AND crossing.module = $3 \
