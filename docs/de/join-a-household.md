@@ -96,7 +96,7 @@ Dein Handy fragt vielleicht nach Berechtigungen. [Wonach die Apps fragen und war
 ## Die ersten Schritte
 
 - [Sichere die Fotos auf deinem Handy](first-backup.md).
-- [Füge Kalender und Kontakte auf deinem Gerät hinzu](../calendar/README.md#connect-a-phone) (auf Englisch).
+- [Füge Kalender und Kontakte auf deinem Gerät hinzu](connect-a-phone.md).
 - Dateien, die andere mit dir teilen, findest du in **Dateien** unter **Mit mir geteilt**. Siehe [Dateien in Hub](../general-modules.md#use-files-in-hub) (auf Englisch).
 
 ## Wenn etwas nicht klappt
@@ -107,7 +107,7 @@ Dein Handy fragt vielleicht nach Berechtigungen. [Wonach die Apps fragen und war
 - **Es wurde kein Passkey hinzugefügt.** Wähle noch einmal **Passkey erstellen und beitreten** oder verwende ein Passwort.
 - **Die Schaltfläche Passkey erstellen und beitreten fehlt.** Verwende stattdessen ein Passwort.
 
-Möchtest du selbst jemanden einladen? Das können Haushaltsleitung und Admins. [Jemanden in den Haushalt einladen](../invite-someone.md) zeigt, wie (auf Englisch).
+Möchtest du selbst jemanden einladen? Das können Haushaltsleitung und Admins. [Jemanden in den Haushalt einladen](invite-someone.md) zeigt, wie.
 
 <!-- contributors -->
 
