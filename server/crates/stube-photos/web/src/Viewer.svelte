@@ -9,7 +9,7 @@
   import { tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
   import { ProblemError, type ApiAccess } from "@stube/sdk";
-  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, Spinner } from "@stube/ui";
+  import { allowed, Button, Dialog, focusedElement, Icon, IconButton, MenuButton, Spinner, type MenuItem } from "@stube/ui";
   import AddToAlbum from "./AddToAlbum.svelte";
   import { clientOf } from "./client.ts";
   import { detailRows, fetchAsset, type AssetDetails } from "./asset.ts";
@@ -653,6 +653,16 @@
     onsetcover(asset.id);
   }
 
+  /** The album's two labelled buttons, which a narrow viewer offers behind "More" so the tools keep to two rows. */
+  const albumItems = $derived.by((): MenuItem[] => {
+    const list: MenuItem[] = [];
+    if (canSetCover && onsetcover && asset)
+      list.push({ id: "cover", label: texts.viewer.setCover, disabled: coverPending, onselect: coverNow });
+    if (canRemove && onremove && asset)
+      list.push({ id: "remove", label: texts.viewer.removeFromAlbum, danger: true, disabled: removeBusy, onselect: removeNow });
+    return list;
+  });
+
   function cancelDownloads(): void {
     for (const controller of downloads.values()) controller.abort();
     downloads.clear();
@@ -949,12 +959,15 @@
         {#if shareable === asset?.id}
           <IconButton label={texts.viewer.shareLink} icon="link" onclick={openLink} />
         {/if}
+        {#if albumItems.length > 0}
+          <span class="behind-more"><MenuButton label={texts.selection.more} icon="more" items={albumItems} /></span>
+        {/if}
         {#if canSetCover && onsetcover && asset}
-          <Button variant="quiet" loading={coverPending} onclick={coverNow}>{texts.viewer.setCover}</Button
+          <Button class="beside" variant="quiet" loading={coverPending} onclick={coverNow}>{texts.viewer.setCover}</Button
           >
         {/if}
         {#if canRemove && onremove && asset}
-          <Button variant="quiet" loading={removeBusy} onclick={removeNow}>{texts.viewer.removeFromAlbum}</Button
+          <Button class="beside" variant="quiet" loading={removeBusy} onclick={removeNow}>{texts.viewer.removeFromAlbum}</Button
           >
         {/if}
         {#if canDownload && asset}
@@ -1099,7 +1112,19 @@
     padding: 0;
     background: none;
   }
+  .behind-more {
+    display: none;
+  }
+  @container (max-width: 31rem) {
+    .behind-more {
+      display: contents;
+    }
+    .tools :global(.beside) {
+      display: none;
+    }
+  }
   .viewer-actions {
+    container-type: inline-size;
     flex: 1 1 auto;
     min-width: 0;
     display: flex;
