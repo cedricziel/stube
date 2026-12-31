@@ -325,6 +325,9 @@ fn left_out(file: &CalendarFile, public_only: bool) -> Vec<CalendarImportLeftOut
                 line: event.line(),
                 title: event.title().map(str::to_owned),
                 reason: Reason::Other,
+                uid: event.usable_uid().map(str::to_owned),
+                private: true,
+                event: true,
             })
             .collect();
         if !private.is_empty() {

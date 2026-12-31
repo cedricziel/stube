@@ -1,0 +1,48 @@
+#if canImport(FileProvider)
+    import FileProvider
+    import UniformTypeIdentifiers
+
+    /// What the system stores about an item.
+    final class ProviderItem: NSObject, NSFileProviderItem {
+        private let item: PlaceItem
+
+        init(_ item: PlaceItem) { self.item = item }
+
+        var itemIdentifier: NSFileProviderItemIdentifier { NSFileProviderItemIdentifier(item.id) }
+        var parentItemIdentifier: NSFileProviderItemIdentifier {
+            item.parent.map { NSFileProviderItemIdentifier($0) } ?? .rootContainer
+        }
+        var filename: String { item.name }
+        var contentType: UTType {
+            if item.kind == .folder { return .folder }
+            let ending = (item.name as NSString).pathExtension
+            return UTType(filenameExtension: ending) ?? item.mediaType.flatMap { UTType(mimeType: $0) } ?? .data
+        }
+        /// Reading only, until the extension can save.
+        var capabilities: NSFileProviderItemCapabilities {
+            item.kind == .folder ? [.allowsReading, .allowsContentEnumerating] : .allowsReading
+        }
+        var itemVersion: NSFileProviderItemVersion {
+            NSFileProviderItemVersion(
+                contentVersion: Data("\(item.contentVersion)".utf8), metadataVersion: Data(item.metadataVersion.utf8))
+        }
+        var documentSize: NSNumber? { item.size.map { NSNumber(value: $0) } }
+        var creationDate: Date? { item.created }
+        var contentModificationDate: Date? { item.modified }
+    }
+
+    /// The place itself, which holds the spaces.
+    final class RootItem: NSObject, NSFileProviderItem {
+        let filename: String
+
+        init(name: String) { filename = name }
+
+        var itemIdentifier: NSFileProviderItemIdentifier { .rootContainer }
+        var parentItemIdentifier: NSFileProviderItemIdentifier { .rootContainer }
+        var contentType: UTType { .folder }
+        var capabilities: NSFileProviderItemCapabilities { [.allowsReading, .allowsContentEnumerating] }
+        var itemVersion: NSFileProviderItemVersion {
+            NSFileProviderItemVersion(contentVersion: Data("0".utf8), metadataVersion: Data("0".utf8))
+        }
+    }
+#endif

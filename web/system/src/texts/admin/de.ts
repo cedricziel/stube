@@ -401,7 +401,7 @@ export const de: AdminTexts = {
       withoutCopy: (when, reason) =>
         `Achtung: Das letzte Update (${when}) lief ohne Kopie der Datenbank, weil sie nicht gemacht werden konnte: ${reason === null ? "kein Grund verzeichnet" : `„${reason}“`}.`,
     },
-    checkAgain: "Erneut prüfen",
+    checkAgain: "Noch einmal prüfen",
     recover: "So stellst du Stube wieder her",
     recoverSteps: [
       "Auch wenn ein Backup als gelungen verzeichnet ist, kann die Kopie inzwischen fehlen. Lass den alten Server ausgeschaltet. Wer den Server betreibt, prüft zuerst auf einem leeren Ersatzserver eine vertrauenswürdige Kopie vollständig und stellt sie dann mit dem getrennt aufbewahrten Schlüssel wieder her. Wenn einer der Schritte fehlschlägt, bleibt der Ersatzserver vom Netz.",

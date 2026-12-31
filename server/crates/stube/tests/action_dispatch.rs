@@ -3,6 +3,8 @@
 #![cfg(all(feature = "tables", feature = "tasks"))]
 #![expect(clippy::unwrap_used, reason = "fixture failures abort the test")]
 
+#[path = "common/fixture.rs"]
+mod fixture;
 #[path = "common/inprocess.rs"]
 mod inprocess;
 #[path = "common/net.rs"]
@@ -16,7 +18,8 @@ mod setup;
 
 use std::time::Duration;
 
-use setup::{ACTION, Case, LABEL, STRICT, begin, choose, pid, wait_until_blocked};
+use fixture::{begin, choose, pid, wait_until_blocked};
+use setup::{ACTION, Case, LABEL, STRICT};
 use stube_db::households::Households;
 use stube_identity::accounts::{AccountStatus, Accounts};
 use stube_sdk::actions::ActionError;

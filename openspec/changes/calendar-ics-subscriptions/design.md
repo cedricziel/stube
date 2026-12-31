@@ -182,7 +182,7 @@ Clients know its `kind`. A new kind would break lists of kinds that they hold on
 | `refreshed_at` | All who see it | The last success, or null |
 | `server` | Owner | The host name of the address, in ASCII form |
 | `answered_by` | Owner | The host name of the last answer, only when it is another one than `server` |
-| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `no_uid`, `private`, `empty` or `sealed` |
+| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `damaged`, `no_uid`, `private`, `empty` or `sealed` |
 | `skipped` | Owner | How many events could not be read |
 | `private` | Owner | How many events the feed marks as private. They are not stored |
 
@@ -335,27 +335,57 @@ no caller.
 | Known `UID`, same text | Nothing |
 | A changed day (`RECURRENCE-ID`) | Part of the text of its `UID`, which is replaced as a whole |
 | `STATUS:CANCELLED` | Stays, and is shown as cancelled, see decision 6 |
-| A stored `UID` that no event has, in a feed where every event has one | The event is deleted, and search forgets it |
+| A stored `UID` that no event has, in a feed whose structure is sound and where every event has one | The event is deleted, and search forgets it |
 | Any part of a `UID` is private | Nothing is stored. A stored event of that `UID` is deleted like a missing one. Counts once in `private` |
-| Damaged or too large, not private, and its one `UID` can be read | The stored event stays and counts in `skipped` |
-| Any event without one usable `UID` | A failure, `no_uid`. Nothing changes |
+| A closed event with a line fault, invalid text or too large, not private, and one usable `UID` | The stored event stays and counts in `skipped` |
+| A repeated event or day (`Reason::Repeated`) | The first one stays stored; the repeated one counts in `skipped` |
+| Structure damage: a line cannot be tied to one event | A failure, `damaged`. Nothing changes |
+| A closed event without one usable `UID`, including two different `UID` lines | A failure, `no_uid`. Nothing changes |
 | Only private events | A success. The stored events are deleted |
 | No event at all, private ones included, and Stube has some | A failure, `empty` |
 
-**An event without a usable `UID`** fails the whole refresh: no `UID`, an empty one, two different
-ones, or damage before the `UID` could be read. It may be a new event or any of the stored ones.
-If it were skipped, the stored one would look as if the feed had dropped it, and Stube would
-delete it. The import makes up a `UID` from a hash of the text. In a feed that hash would change
-with every edit, and a moved event would be a deleted and a new one. So nothing is stored, also
-not the good events beside it, and the last good events and their time stay. This check comes
-before the private events are left out, so a private event without a `UID` fails too. RFC 5545
-requires a `UID`, so a feed without one is broken at its source, and the owner reads that. Tasks
-and other parts that are no events do not count. The import keeps its rule.
+**A closed event without a usable `UID`** fails the whole refresh with `no_uid`, also when it
+has two different `UID` lines. A `UID` whose line is directly followed by a malformed line is
+unusable to a feed for its whole group, so a cut folded `UID` cannot name the wrong event. An
+event without an end is structure damage and fails as `damaged` before this. It may be a new
+event or any stored one. If skipped, Stube would think the feed dropped it and delete it. The
+import makes up a `UID` from a hash, which in a feed would change with every edit; so nothing
+is stored, the last good events and their time stay, and the owner reads that the feed has an
+event without a usable ID. Tasks and other parts that are no events do not count. A closed
+private event without a usable `UID` fails earlier as `private` when its mark cannot be
+assigned. The import keeps its rule.
 
-For the damaged ones, `LeftOut` of `stube-ical` learns the `UID`, or that there is no usable one.
-A feed that shrinks without
-being empty counts as true: a new school year looks like that. An empty one is kept until the
-feed has events again or the owner unsubscribes. No time limit decides that for them.
+**When structure is damaged.** `CalendarFile::structure_is_damaged()` is true only when a line
+cannot be tied to one event: a wrong or unexpected `END`, a part left open, a part of `PARTS`
+inside another part, a `BEGIN` without a value, a valid line with a name and a colon outside
+every calendar, a bare CR directly in the calendar, a `BEGIN` or `END` line read differently
+(trimmed value, leading byte order mark, or indented after a blank physical line), `DTSTART`,
+`DTEND`, `DURATION`, `RRULE`, `RDATE`, `EXDATE` or `RECURRENCE-ID` directly in the calendar, or
+a faulty closed `VTIMEZONE` with no readable `TZID`. An `End` line inside an open part whose
+trimmed value is neither an open name nor a known component (`VCALENDAR`, `PARTS`, `VALARM`,
+`STANDARD`, `DAYLIGHT`) is only a line fault of that part. `Begin: 9am`
+inside a part stays structure damage, because the reader cannot know what follows it. A closed
+part of an unknown kind inside an event is no damage. A line without a colon or with an invalid name, a bare CR inside a part, a
+second once-only property, an unknown top-level part and too many inner UIDs are not structure
+damage. Nor are a line without a colon after `END:VCALENDAR`, trailing blank lines, blank
+lines before a normal line, a byte order mark at the start of the file, an unknown valid
+property name or an unreadable rule value; the text is stored as it came.
+
+Such damage fails the whole refresh with `damaged`: nothing is stored, changed or deleted; the
+last good events and their time stay; and only the owner sees "This calendar cannot be read
+fully". A line fault belongs to the event whose part or used time zone contains it; a fault in
+a repeated part also belongs to the event it repeats. An event that names a zone neither
+defined nor known to `Clock::named` gets the line fault when its calendar has a faulty zone.
+`FileEvent::has_line_fault()` reports it, recorded once per top-level part. An event with a
+line fault, invalid text or too large, with one usable `UID`, is skipped, and the other events
+refresh. A repeated once-only property is no line fault. Checks run: `private` (the wider
+privacy damage flag, unchanged), then `damaged`, then `no_uid`, then the rest. A damaged file
+with a private mark still fails as `private`.
+
+For the events left out, `LeftOut` of `stube-ical` learns the `UID`, or that there is no usable
+one, whether it was an event, and whether it is private. A feed that shrinks without being empty
+counts as true: a new school year looks like that. An empty one is kept until the feed has
+events again or the owner unsubscribes. No time limit decides that for them.
 
 Everything is stored in one transaction with statements of 500 rows, as for an import. The
 rule of 500 rows for each transaction would show half a feed. The limits of 5 MiB and 5,000
@@ -386,6 +416,7 @@ in the meantime. The next good read removes it.
 which a private mark cannot be assigned to one event, and that has any mark other than `PUBLIC`.
 Such a refresh fails as a whole: no event is stored or removed, the stored events stay as they
 are, and the owner sees the reason `private`. This applies to groups 4 onwards.
+
 **No old copy stays in Stube.** The event is deleted in the transaction that stores the read, and
 search forgets it in the same one and not in a later job. REST, MCP and web read that table.
 CalDAV answers 404 for its address, and the changed tag of the collection makes a phone load the
@@ -412,8 +443,13 @@ looks for the next one.
 
 Stube rings nobody itself. A phone does, from a `VALARM` that it gets over CalDAV. In a shared
 subscription a stranger's file would decide when the phone of every family member rings. So
-the lines from `BEGIN:VALARM` to `END:VALARM` are taken out before the feed is compared and
-stored. Then no surface and no export has one, and there is no second place to forget.
+`stube-ical` reads lines plainly, as `Resource::parse` does, and takes the lines from
+`BEGIN:VALARM` to `END:VALARM` out of each accepted event before the feed compares and stores
+it. `without_alarms` returns `None` when `Resource::parse` refuses the result, or when a line
+left would be `BEGIN:VALARM` or `END:VALARM` once byte order marks and leading spaces are
+ignored; a feed counts `None` as a damaged event. An unclosed alarm stops at its event or the
+next calendar part, so it cannot hide a private mark or merge two events. Then no surface and
+no export has one, and there is no second place to forget.
 
 CalDAV shows the calendar as any other that the person can only see: `read` and no right to
 write, 403 with `DAV:need-privileges` for a write. It does not mark it as a subscription,

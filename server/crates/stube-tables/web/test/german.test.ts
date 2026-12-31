@@ -70,7 +70,7 @@ test("opens a table in German", async () => {
   expect(screen.getByRole("cell", { name: "Ja" })).toBeTruthy();
   for (const name of [
     "Alle Tabellen",
-    "Aktualisieren",
+    "Neu laden",
     "Exportieren",
     "Tabelle umbenennen",
     "Teilen",

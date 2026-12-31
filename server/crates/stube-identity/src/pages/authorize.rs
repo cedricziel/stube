@@ -830,8 +830,7 @@ async fn approve(
     let shown = answer
         .shown
         .get(&membership.household.to_string())
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+        .map_or_default(Vec::as_slice);
     if !scopes.iter().all(|s| shown.contains(s)) {
         return restart();
     }

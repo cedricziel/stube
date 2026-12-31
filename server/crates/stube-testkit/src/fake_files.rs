@@ -379,8 +379,7 @@ impl SnapshotSource for FilesSnapshot {
                 .collect();
             let next = (start + page.len() < total).then(|| {
                 page.last()
-                    .map(|record| record.subject.to_string())
-                    .unwrap_or_default()
+                    .map_or_default(|record| record.subject.to_string())
             });
             Ok(SnapshotPage::new(page, next))
         })

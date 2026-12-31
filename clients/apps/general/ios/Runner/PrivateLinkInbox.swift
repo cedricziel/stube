@@ -1,3 +1,8 @@
+#if os(macOS)
+  import FlutterMacOS
+#else
+  import Flutter
+#endif
 import Foundation
 
 /// Holds the newest `dev.stube.general:` link, or `/app/…` universal link, the system handed to
@@ -23,6 +28,26 @@ final class PrivateLinkInbox {
 
   private var pending: String?
   private var deliver: ((String) -> Void)?
+
+  /// Hands the `dev.stube.general:` link to Dart. Dart calls `ready` when it listens and gets the
+  /// link that arrived first; later links come as `link` calls. The link is a string and is never
+  /// logged here (mobile-apps task 26.1d).
+  func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "dev.stube.general/private_link",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "ready", let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let waiting = self.attach { link in
+        channel.invokeMethod("link", arguments: link)
+      }
+      result(waiting)
+    }
+  }
 
   /// Claims `url` when it uses this app's private-use scheme, so no other handler sees it, and
   /// passes it on, or keeps it until [attach]. Returns false for any other URL.
@@ -57,6 +82,21 @@ final class PrivateLinkInbox {
     hold(url.absoluteString, limit: Self.universalMaxLength)
     return true
   }
+
+  /// Takes the address of a page the person continues from another device through Handoff. It is
+  /// delivered as the private-use link for that address, so Dart checks both alike.
+  func acceptPage(_ url: URL) {
+    guard
+      let encoded = url.absoluteString.addingPercentEncoding(withAllowedCharacters: Self.unreserved)
+    else {
+      return
+    }
+    hold("\(Self.scheme):/open?url=\(encoded)", limit: Self.maxLength)
+  }
+
+  private static let unreserved = CharacterSet(
+    charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+  )
 
   private func hold(_ text: String, limit: Int) {
     guard text.utf8.count <= limit else {

@@ -22,6 +22,31 @@ pub(crate) async fn library_ids(
     principal: &Principal,
     max: u32,
 ) -> Result<Vec<Uuid>, Problem> {
+    asset_ids(tx, authz, principal, "library", max).await
+}
+
+/// The ids of every photo the caller may view, those of albums shared with them included, at
+/// most `max`.
+///
+/// # Errors
+///
+/// As [`library_ids`].
+pub(crate) async fn viewable_ids(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    max: u32,
+) -> Result<Vec<Uuid>, Problem> {
+    asset_ids(tx, authz, principal, "view", max).await
+}
+
+async fn asset_ids(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    permission: &str,
+    max: u32,
+) -> Result<Vec<Uuid>, Problem> {
     let mut cursor = None;
     let mut ids = Vec::new();
     loop {
@@ -29,7 +54,7 @@ pub(crate) async fn library_ids(
             .list_objects(
                 tx,
                 principal,
-                "library",
+                permission,
                 "photos/asset",
                 cursor.as_deref(),
                 AUTHZ_PAGE_SIZE,

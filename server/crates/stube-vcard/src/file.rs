@@ -439,7 +439,7 @@ fn complete<'a>(
     }
     let read = |value: Option<(String, bool)>| {
         let readable = value.filter(|(_, plain)| *plain);
-        readable.map(|(value, _)| value).unwrap_or_default()
+        readable.map_or_default(|(value, _)| value)
     };
     let text = |value| unescape(&read(value)).trim().to_owned();
     let no_parts = parts.is_none();
@@ -450,8 +450,7 @@ fn complete<'a>(
     }
     let company = split(&read(company), ';')
         .first()
-        .map(|name| part(name, ", "))
-        .unwrap_or_default();
+        .map_or_default(|name| part(name, ", "));
     if name.is_none() {
         let sources = [
             (joined(&read(parts)), Filled::Name),

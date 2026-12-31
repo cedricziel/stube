@@ -109,9 +109,7 @@ fn normalize_artist_names(
     separators: &[String],
 ) {
     if names.is_empty() {
-        *names = credit
-            .map(|credit| split_credit(credit, separators))
-            .unwrap_or_default();
+        *names = credit.map_or_default(|credit| split_credit(credit, separators));
     } else if from_credit && names.len() == 1 && !separators.is_empty() {
         *names = split_credit(&names[0], separators);
     }

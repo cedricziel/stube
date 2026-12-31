@@ -22,6 +22,7 @@
 
 /* Begin PBXBuildFile section */
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
+		27A100092F00000100000001 /* PageHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A1000A2F00000100000001 /* PageHandoffTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
 		33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC10F02044A3C60003C045 /* AppDelegate.swift */; };
 		33CC10F32044A3C60003C045 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F22044A3C60003C045 /* Assets.xcassets */; };
@@ -29,6 +30,8 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		B742FA6837C7A110B10F4332 /* CheckedCopy.swift in Sources */ = {isa = PBXBuildFile; fileRef = B742FA6837C7A110B10F4331 /* CheckedCopy.swift */; };
 		D31A5C7E40F2B8160C9E7712 /* FileChooser.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */; };
+		27A100032F00000100000001 /* PrivateLinkInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100042F00000100000001 /* PrivateLinkInbox.swift */; };
+		27A100072F00000100000001 /* PageHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100082F00000100000001 /* PageHandoff.swift */; };
 		A762FD6737C7A110B10F4332 /* OfflineSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */; };
 		C2589BE9A336DD15E2EC6B12 /* PhotosExport.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -67,6 +70,7 @@
 /* Begin PBXFileReference section */
 		331C80D5294CF71000263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
+		27A1000A2F00000100000001 /* PageHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PageHandoffTests.swift; path = ../../ios/RunnerTests/PageHandoffTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
 		33CC10ED2044A3C60003C045 /* general.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "general.app"; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -77,6 +81,8 @@
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		B742FA6837C7A110B10F4331 /* CheckedCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CheckedCopy.swift; sourceTree = "<group>"; };
 		D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileChooser.swift; sourceTree = "<group>"; };
+		27A100042F00000100000001 /* PrivateLinkInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrivateLinkInbox.swift; path = ../../ios/Runner/PrivateLinkInbox.swift; sourceTree = "<group>"; };
+		27A100082F00000100000001 /* PageHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PageHandoff.swift; path = ../../ios/Runner/PageHandoff.swift; sourceTree = "<group>"; };
 		A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineSnapshot.swift; sourceTree = "<group>"; };
 		C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosExport.swift; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
@@ -113,6 +119,7 @@
 			isa = PBXGroup;
 			children = (
 				331C80D7294CF71000263BE5 /* RunnerTests.swift */,
+				27A1000A2F00000100000001 /* PageHandoffTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -178,6 +185,8 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				B742FA6837C7A110B10F4331 /* CheckedCopy.swift */,
 				D31A5C7E40F2B8160C9E7711 /* FileChooser.swift */,
+				27A100042F00000100000001 /* PrivateLinkInbox.swift */,
+				27A100082F00000100000001 /* PageHandoff.swift */,
 				A762FD6737C7A110B10F4331 /* OfflineSnapshot.swift */,
 				C2589BE9A336DD15E2EC6B11 /* PhotosExport.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
@@ -359,6 +368,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */,
+				27A100092F00000100000001 /* PageHandoffTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -369,6 +379,8 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				B742FA6837C7A110B10F4332 /* CheckedCopy.swift in Sources */,
 				D31A5C7E40F2B8160C9E7712 /* FileChooser.swift in Sources */,
+				27A100032F00000100000001 /* PrivateLinkInbox.swift in Sources */,
+				27A100072F00000100000001 /* PageHandoff.swift in Sources */,
 				A762FD6737C7A110B10F4332 /* OfflineSnapshot.swift in Sources */,
 				C2589BE9A336DD15E2EC6B12 /* PhotosExport.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
@@ -414,7 +426,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/general.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/general";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Stube Hub.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Stube Hub";
 			};
 			name = Debug;
 		};
@@ -428,7 +440,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/general.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/general";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Stube Hub.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Stube Hub";
 			};
 			name = Release;
 		};
@@ -442,7 +454,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = dev.stube.general.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/general.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/general";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Stube Hub.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Stube Hub";
 			};
 			name = Profile;
 		};

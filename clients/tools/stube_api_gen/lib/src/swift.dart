@@ -24,12 +24,26 @@ const swiftOperations = {
   'getMusicAlbum',
   'listArtists',
   'getArtist',
+  'listSpaces',
+  'listFolderChildren',
+  'listSpaceChanges',
+  'batchStatNodes',
+  'downloadFile',
+  'createFile',
+  'createFolder',
+  'replaceFileContent',
+  'updateNode',
+  'trashNode',
 };
+
+/// Each asks a question that is too long for an address, so it needs no key.
+const _questions = {'batchStatNodes'};
 
 /// Emits the Swift client of the [operations] in [document], by file name.
 ///
-/// An operation is a `GET` that answers JSON or bytes, or a `POST` or `PUT` that sends JSON
-/// with an `Idempotency-Key` and answers JSON.
+/// An operation is a `GET` that answers JSON or bytes, or a change that sends an
+/// `Idempotency-Key`: a `POST`, `PUT` or `PATCH` with JSON that answers JSON, or a `DELETE`
+/// without either. A `POST` that only asks sends no key.
 Map<String, String> emitSwift(
   Map<String, Object?> document, {
   Set<String> operations = swiftOperations,
@@ -51,6 +65,9 @@ class _Swift {
   final _read = <String>{};
   final _sent = <String>{};
 
+  /// The schemas that have no name in the document, by the one given here.
+  final _inline = <String, Map<String, Object?>>{};
+
   String calls(Set<String> wanted) {
     final found = <String, String>{};
     for (final path in document.paths.entries) {
@@ -59,11 +76,9 @@ class _Swift {
         final id = operation['operationId'];
         if (!wanted.contains(id)) continue;
         final pointer = '#/paths/${path.key}/${method.key}';
-        if (!const {'get', 'post', 'put'}.contains(method.key)) {
-          throw UnsupportedSchema(
-            pointer,
-            'the Swift client only sends GET, POST and PUT',
-          );
+        const methods = {'get', 'post', 'put', 'patch', 'delete'};
+        if (!methods.contains(method.key)) {
+          throw UnsupportedSchema(pointer, 'the Swift client cannot send this');
         }
         found[id! as String] = _operation(
           id as String,
@@ -111,7 +126,7 @@ class _Swift {
               : '${_escaped(name)}.map { String(\$0) }';
           query.add('("$wire", $text)');
         case 'header':
-          // `Range` and the like: the caller sets them on the request.
+          // A change names its key and version below. The caller sets others, such as `Range`.
           continue;
         default:
           throw UnsupportedSchema('$pointer/$wire', 'unknown parameter place');
@@ -119,28 +134,40 @@ class _Swift {
       given.add('$name: ${_escaped(name)}');
     }
     final writes = method != 'get';
+    final deletes = method == 'delete';
+    final sent = <String>[];
     if (writes) {
-      final body = objectAt(
-        objectAt(objectAt(operation, 'requestBody'), 'content'),
-        'application/json',
-      );
-      final keyed = listAt(
-        operation,
-        'parameters',
-      ).any((raw) => (raw! as Map)['name'] == 'Idempotency-Key');
-      if (body.isEmpty || !keyed) {
-        throw UnsupportedSchema(
-          pointer,
-          'a change sends JSON with an Idempotency-Key',
-        );
+      final headers = {
+        for (final raw in listAt(operation, 'parameters'))
+          (raw! as Map)['name'],
+      };
+      final asks = _questions.contains(id);
+      if (!asks && !headers.contains('Idempotency-Key')) {
+        throw UnsupportedSchema(pointer, 'a change needs an Idempotency-Key');
       }
-      final type = _type(
-        objectAt(body, 'schema'),
-        '$pointer/requestBody',
-        into: _sent,
-      );
-      taken.addAll(['body: $type', 'key: String']);
-      given.addAll(['body: body', 'key: key']);
+      if (!deletes) {
+        final body = objectAt(
+          objectAt(objectAt(operation, 'requestBody'), 'content'),
+          'application/json',
+        );
+        final type = _type(
+          objectAt(body, 'schema'),
+          '$pointer/requestBody',
+          into: _sent,
+          name: '${id}Body',
+        );
+        taken.add('body: $type');
+        sent.add('body: body');
+      }
+      if (!asks) {
+        taken.add('key: String');
+        sent.add('key: key');
+        if (headers.contains('If-Match')) {
+          taken.add('ifMatch: String? = nil');
+          sent.add('ifMatch: ifMatch');
+        }
+      }
+      given.addAll(sent);
     }
     final segments = [
       for (final part in path.split('/').skip(1))
@@ -156,14 +183,18 @@ class _Swift {
       responses.containsKey('201') ? '201' : '200',
     );
     final json = objectAt(objectAt(answer, 'content'), 'application/json');
-    if (writes && json.isEmpty) {
-      throw UnsupportedSchema(pointer, 'a change answers JSON');
+    if (writes && json.isEmpty != deletes) {
+      throw UnsupportedSchema(pointer, 'only a DELETE answers without JSON');
     }
     final change = writes
-        ? '\n            .write("${method.toUpperCase()}", body: body, key: key)'
+        ? '\n            .write("${method.toUpperCase()}", ${sent.join(', ')})'
         : '';
     final out = StringBuffer()
-      ..write(json.isEmpty ? doc : _doc('The request `$id` sends.', '    '))
+      ..write(
+        json.isEmpty && !deletes
+            ? doc
+            : _doc('The request `$id` sends.', '    '),
+      )
       ..writeln(
         '    public func ${id}Request(${taken.join(', ')}) throws -> URLRequest {',
       )
@@ -171,19 +202,20 @@ class _Swift {
       ..writeln('            [${segments.join(', ')}],')
       ..writeln('            query: [${query.join(', ')}])$change')
       ..writeln('    }');
-    if (json.isEmpty) return out.toString();
-    final type = _type(
-      objectAt(json, 'schema'),
-      '$pointer/responses',
-      into: _read,
-    );
+    if (json.isEmpty && !deletes) return out.toString();
+    final (answers, sends) = deletes
+        ? ('', 'sendExpectingNothing')
+        : (
+            '-> ${_type(objectAt(json, 'schema'), '$pointer/responses', into: _read)} ',
+            'send',
+          );
     out
       ..writeln()
       ..write(doc)
       ..writeln(
-        '    public func $id(${taken.join(', ')}) async throws -> $type {',
+        '    public func $id(${taken.join(', ')}) async throws $answers{',
       )
-      ..writeln('        try await send(${id}Request(${given.join(', ')}))')
+      ..writeln('        try await $sends(${id}Request(${given.join(', ')}))')
       ..writeln('    }');
     return out.toString();
   }
@@ -194,7 +226,11 @@ class _Swift {
     for (final used in [_read, _sent]) {
       while (used.any((name) => !done.containsKey(name))) {
         for (final name in used.difference(done.keys.toSet())) {
-          done[name] = _model(name, document.schemas[name]!, into: used);
+          done[name] = _model(
+            name,
+            _inline[name] ?? document.schemas[name]!,
+            into: used,
+          );
         }
       }
     }
@@ -227,7 +263,12 @@ class _Swift {
     final members = <(String, String)>[];
     for (final wire in properties.keys) {
       final property = objectAt(properties, wire);
-      final type = _type(property, '$pointer/properties/$wire', into: into);
+      final type = _type(
+        property,
+        '$pointer/properties/$wire',
+        into: into,
+        name: '${name}_$wire',
+      );
       final optional = !required.contains(wire) && !type.endsWith('?');
       members.add((_camel(wire), '$type${optional ? '?' : ''}'));
       out
@@ -263,20 +304,27 @@ class _Swift {
 
   /// The Swift type of [schema]. Times and enums stay the text the server sent,
   /// so a value a newer server adds does not fail the whole answer.
-  /// Notes the schema it names in [into].
+  /// Notes the schema it names in [into]. An object without a name gets [name].
   String _type(
     Map<String, Object?> schema,
     String pointer, {
     Set<String>? into,
+    String? name,
   }) {
     if (isNullable(schema)) {
-      return '${_type(withoutNull(schema), pointer, into: into)}?';
+      return '${_type(withoutNull(schema), pointer, into: into, name: name)}?';
     }
     final ref = schema[r'$ref'];
     if (ref is String) {
-      document.resolve(ref);
+      final target = document.resolve(ref);
+      if (target['enum'] != null) return _type(target, pointer);
       final name = ApiDocument.refName(ref);
       into?.add(name);
+      return _pascal(name);
+    }
+    if (schema['type'] == 'object' && into != null && name != null) {
+      _inline[name] = schema;
+      into.add(name);
       return _pascal(name);
     }
     return switch (schema['type']) {

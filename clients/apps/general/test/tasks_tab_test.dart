@@ -225,10 +225,14 @@ void main() {
   late _Server server;
   late AccountSessions sessions;
   late AccountSession session;
+  final offers = <Uri?>[];
   setUp(() async {
     phone = await Phone.create();
     final home = HouseholdServer();
-    home.modules[homeId] = [navModule('tasks', 'Tasks', icon: 'list')];
+    home.modules[homeId] = [
+      navModule('tasks', 'Tasks', icon: 'list', routes: ['/tasks/lists/{id}']),
+    ];
+    offers.clear();
     home.extraManifestModules.add({
       'id': 'tasks',
       'version': '0.1.0',
@@ -269,6 +273,7 @@ void main() {
             httpClient: server,
             webSession: WebSessionCleanup(FakeCookieStore()),
             openInBrowser: (_) => fail('browser handoff'),
+            offerPage: (page) async => offers.add(page),
             onSignInAgain: () {},
             onSignedOut: (_, _) {},
           ),
@@ -1007,6 +1012,19 @@ void main() {
     await tap(t, 'Retry');
     expect(find.text('Undo'), findsOneWidget);
     expect(find.text(stale), findsNothing);
+  });
+
+  testWidgets('tasks_offers_the_open_list', (t) async {
+    await open(t);
+    const lists = '/app/tasks/lists/stube:tasks:list:';
+    expect(offers.last!.path, '${lists}home');
+    await newList(t);
+    await select(t, 'Shopping');
+    expect(offers.last!.path, '${lists}home');
+    server.queries.clear();
+    await select(t, 'Garden');
+    expect(offers.last!.path, '${lists}garden');
+    expect(server.queries.toSet(), hasLength(1), reason: 'only the new list');
   });
 
   testWidgets('another list never shows the previous rows', (t) async {

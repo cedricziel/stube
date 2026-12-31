@@ -343,6 +343,281 @@ public struct Disc: Decodable, Sendable {
     }
 }
 
+/// What changed in a space since a state: a `ChangeSet` for the API document.
+public struct FilesChanges: Decodable, Sendable {
+    /// The IDs of files and folders made since then.
+    public let created: [String]
+    /// The IDs of those that are gone, or that the caller may no longer view.
+    public let destroyed: [String]
+    /// Whether more changes follow from `new_state`.
+    public let hasMore: Bool
+    /// The state to ask with next time.
+    public let newState: String
+    /// The IDs of those that were there and changed.
+    public let updated: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case created = "created"
+        case destroyed = "destroyed"
+        case hasMore = "has_more"
+        case newState = "new_state"
+        case updated = "updated"
+    }
+}
+
+/// The live entries of a folder, each number stopping at 1000.
+public struct FilesChildCount: Decodable, Sendable {
+    /// Entries whose name starts with a dot. Left out once `shown` is at the cap: the total
+    /// is "that many or more" whatever they add, and counting them reads the whole folder.
+    public let hidden: Int?
+    /// Entries whose name does not start with a dot.
+    public let shown: Int
+
+    enum CodingKeys: String, CodingKey {
+        case hidden = "hidden"
+        case shown = "shown"
+    }
+}
+
+/// A folder's page and the space's change state at the time of the listing.
+public struct FilesChildren: Decodable, Sendable {
+    /// The live children, folders first.
+    public let items: [FilesNode]
+    /// The cursor of the next page; `null` on the last page.
+    public let nextCursor: String?
+    /// The space's current state, to pass to `GET /spaces/{id}/changes`.
+    public let state: String
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+        case nextCursor = "next_cursor"
+        case state = "state"
+    }
+}
+
+/// The body of `POST /files`: a file from a completed upload.
+public struct FilesNewFile: Encodable, Sendable {
+    /// The BLAKE3 hash of the uploaded blob.
+    public let blob: String
+    /// The media type; the upload's, the name's guess and `octet-stream` fill in.
+    public let mediaType: String?
+    /// When the file was last modified on the client.
+    public let modifiedAt: String?
+    /// The new file's name.
+    public let name: String
+    /// What to do when a live sibling holds the name.
+    public let onConflict: String?
+    /// The parent folder's global ID.
+    public let parent: String
+    /// Require a fresh creation in the caller's private Home.
+    public let privateHomeOnly: Bool?
+    /// Write nothing when the folder has a file of that name with these bytes that the caller may
+    /// view. The answer is `200` with that file, also for a hash the caller uploaded nothing of.
+    public let skipSame: Bool?
+
+    public init(blob: String, mediaType: String? = nil, modifiedAt: String? = nil, name: String, onConflict: String? = nil, parent: String, privateHomeOnly: Bool? = nil, skipSame: Bool? = nil) {
+        self.blob = blob
+        self.mediaType = mediaType
+        self.modifiedAt = modifiedAt
+        self.name = name
+        self.onConflict = onConflict
+        self.parent = parent
+        self.privateHomeOnly = privateHomeOnly
+        self.skipSame = skipSame
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blob = "blob"
+        case mediaType = "media_type"
+        case modifiedAt = "modified_at"
+        case name = "name"
+        case onConflict = "on_conflict"
+        case parent = "parent"
+        case privateHomeOnly = "private_home_only"
+        case skipSame = "skip_same"
+    }
+}
+
+/// The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`.
+public struct FilesNewFolder: Encodable, Sendable {
+    /// Like `mkdir -p`: reuse existing folders along `path` and answer 200.
+    public let ensure: Bool?
+    /// The new folder's name; with `parent`, creates one folder.
+    public let name: String?
+    /// The parent folder's global ID; with `name`, creates one folder.
+    public let parent: String?
+    /// A `/`-separated path below the space root; with `space` and `ensure`.
+    public let path: String?
+    /// Require a fresh creation in the caller's private Home.
+    public let privateHomeOnly: Bool?
+    /// `"home"` or a space id; with `path` and `ensure`, creates every missing folder.
+    public let space: String?
+
+    public init(ensure: Bool? = nil, name: String? = nil, parent: String? = nil, path: String? = nil, privateHomeOnly: Bool? = nil, space: String? = nil) {
+        self.ensure = ensure
+        self.name = name
+        self.parent = parent
+        self.path = path
+        self.privateHomeOnly = privateHomeOnly
+        self.space = space
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ensure = "ensure"
+        case name = "name"
+        case parent = "parent"
+        case path = "path"
+        case privateHomeOnly = "private_home_only"
+        case space = "space"
+    }
+}
+
+/// One folder or file as `/api/files/v1` returns it.
+public struct FilesNode: Decodable, Sendable {
+    /// Whether the bytes are readable now (an unavailable mount is not).
+    public let available: Bool
+    /// The BLAKE3 hash in hex; `null` for external files.
+    public let blake3: String?
+    /// What a folder holds; only a folder listing sets it.
+    public let childCount: FilesChildCount?
+    /// The content version (content `ETag`).
+    public let contentVersion: Int64
+    /// When the row was created.
+    public let createdAt: String
+    /// The node's global ID.
+    public let id: String
+    /// `folder` or `file`.
+    public let kind: String
+    /// The media type, when known.
+    public let mediaType: String?
+    /// When the row last changed.
+    public let modifiedAt: String
+    /// The account of the last change.
+    public let modifiedBy: String?
+    /// The name.
+    public let name: String
+    /// `managed` or `external`.
+    public let origin: String
+    /// Supplier, date and amount, when a person wrote them; only a listing and
+    /// `POST /nodes/stat` set it, and never for a share link.
+    public let paperwork: Paperwork?
+    /// The parent folder's global ID; `null` when it is invisible or the node is a root.
+    public let parent: String?
+    /// Whether the words on a scan were read; only a listing and `POST /nodes/stat` set it.
+    public let scanText: String?
+    /// The size in bytes; `null` for folders.
+    public let size: Int64?
+    /// The space the node belongs to.
+    public let space: String
+    /// The row version (metadata `ETag`).
+    public let version: Int64
+
+    enum CodingKeys: String, CodingKey {
+        case available = "available"
+        case blake3 = "blake3"
+        case childCount = "child_count"
+        case contentVersion = "content_version"
+        case createdAt = "created_at"
+        case id = "id"
+        case kind = "kind"
+        case mediaType = "media_type"
+        case modifiedAt = "modified_at"
+        case modifiedBy = "modified_by"
+        case name = "name"
+        case origin = "origin"
+        case paperwork = "paperwork"
+        case parent = "parent"
+        case scanText = "scan_text"
+        case size = "size"
+        case space = "space"
+        case version = "version"
+    }
+}
+
+/// The body of `POST /nodes/stat`.
+public struct FilesNodeIds: Encodable, Sendable {
+    /// The global IDs to stat.
+    public let ids: [String]
+
+    public init(ids: [String]) {
+        self.ids = ids
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ids = "ids"
+    }
+}
+
+/// The answer of `POST /nodes/stat`: the visible items and every other id unchanged.
+public struct FilesNodesFound: Decodable, Sendable {
+    /// The nodes the caller may view, in request order.
+    public let items: [FilesNode]
+    /// Missing and invisible ids alike, in request order.
+    public let notFound: [String]
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+        case notFound = "not_found"
+    }
+}
+
+public struct FilesPatchNode: Encodable, Sendable {
+    public let name: String?
+    public let onConflict: String?
+    public let parent: String?
+
+    public init(name: String? = nil, onConflict: String? = nil, parent: String? = nil) {
+        self.name = name
+        self.onConflict = onConflict
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name = "name"
+        case onConflict = "on_conflict"
+        case parent = "parent"
+    }
+}
+
+/// One space of the listing.
+public struct FilesSpace: Decodable, Sendable {
+    /// Who a shared space is for; left out for a home.
+    public let audience: String?
+    /// Whether the caller may change what the space holds. A folder inside it can still be
+    /// shared with them for editing when this is `false`. Older servers leave it out.
+    public let canEdit: Bool?
+    /// The space id.
+    public let id: String
+    /// Home, shared or a handed-over home.
+    public let kind: String
+    /// The display name; `null` for the caller's own home, which clients render "Home".
+    public let name: String?
+    /// The root folder's global ID, `stube:files:folder:<uuid>`.
+    public let root: String
+    /// The space's change collection state, to pass to `GET /spaces/{id}/changes`.
+    public let state: String
+
+    enum CodingKeys: String, CodingKey {
+        case audience = "audience"
+        case canEdit = "can_edit"
+        case id = "id"
+        case kind = "kind"
+        case name = "name"
+        case root = "root"
+        case state = "state"
+    }
+}
+
+/// The listing's body.
+public struct FilesSpaces: Decodable, Sendable {
+    /// The caller's spaces.
+    public let items: [FilesSpace]
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+    }
+}
+
 /// Embedded lyrics for a caller-visible track.
 public struct LyricsResponse: Decodable, Sendable {
     /// Language tag, when present in the source.
@@ -356,6 +631,26 @@ public struct LyricsResponse: Decodable, Sendable {
         case lang = "lang"
         case synced = "synced"
         case unsynced = "unsynced"
+    }
+}
+
+/// What a person wrote about a letter. Each value may be missing.
+public struct Paperwork: Decodable, Sendable {
+    /// The amount in the smallest unit of the currency: 8420 is 84.20 EUR, and 8420 JPY.
+    /// Below zero for a credit note.
+    public let amountMinor: Int64?
+    /// The ISO 4217 code of the currency, with an amount only.
+    public let currency: String?
+    /// The date on it, `YYYY-MM-DD`.
+    public let documentDate: String?
+    /// Who sent it, up to 200 characters.
+    public let supplier: String?
+
+    enum CodingKeys: String, CodingKey {
+        case amountMinor = "amount_minor"
+        case currency = "currency"
+        case documentDate = "document_date"
+        case supplier = "supplier"
     }
 }
 
@@ -691,5 +986,62 @@ public struct WeeklyChore: Decodable, Sendable {
         case repeatsOnPhone = "repeats_on_phone"
         case revision = "revision"
         case title = "title"
+    }
+}
+
+public struct ReplaceFileContentBody: Encodable, Sendable {
+    public let blob: String?
+    public let check: ReplaceFileContentBodyCheck?
+    public let guarded: ReplaceFileContentBodyGuarded?
+    public let mediaType: String?
+    public let modifiedAt: String?
+
+    public init(blob: String? = nil, check: ReplaceFileContentBodyCheck? = nil, guarded: ReplaceFileContentBodyGuarded? = nil, mediaType: String? = nil, modifiedAt: String? = nil) {
+        self.blob = blob
+        self.check = check
+        self.guarded = guarded
+        self.mediaType = mediaType
+        self.modifiedAt = modifiedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blob = "blob"
+        case check = "check"
+        case guarded = "guarded"
+        case mediaType = "media_type"
+        case modifiedAt = "modified_at"
+    }
+}
+
+public struct ReplaceFileContentBodyCheck: Encodable, Sendable {
+    public let name: String
+    public let parent: String
+
+    public init(name: String, parent: String) {
+        self.name = name
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name = "name"
+        case parent = "parent"
+    }
+}
+
+public struct ReplaceFileContentBodyGuarded: Encodable, Sendable {
+    public let blob: String
+    public let name: String
+    public let parent: String
+
+    public init(blob: String, name: String, parent: String) {
+        self.blob = blob
+        self.name = name
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blob = "blob"
+        case name = "name"
+        case parent = "parent"
     }
 }

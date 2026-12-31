@@ -34,7 +34,9 @@ pub use edit::{
     delete_following, details, details_following, first_day, new_reminders,
 };
 pub use fields::{End, Fault, Fields, Frequency, Point, Repeat, Rule, code, create, day};
-pub use file::{BadFile, CalendarFile, FileEvent, LeftOut, MAX_FILE_BYTES, Reason, digest};
+pub use file::{
+    BadFile, CalendarFile, FileEvent, LeftOut, MAX_FILE_BYTES, Reason, digest, without_alarms,
+};
 pub use found::{Words, nearest, words};
 pub use jiff::{
     Timestamp,

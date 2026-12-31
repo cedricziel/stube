@@ -41,7 +41,7 @@ const MAX_GUEST_UPLOADS: usize = 8;
 const STALL: Duration = Duration::from_secs(60);
 
 /// The longest one upload may take, however steadily it trickles.
-const LONGEST: Duration = Duration::from_secs(2 * 60 * 60);
+const LONGEST: Duration = Duration::from_hours(2);
 
 #[derive(Deserialize)]
 struct Submission {

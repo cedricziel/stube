@@ -47,7 +47,7 @@ export const de: Texts = {
     newBook: "Neues Adressbuch",
     deletedBooks: "Gelöschte Adressbücher",
     saveAsFile: (name) => `${name} als Datei speichern`,
-    refresh: "Aktualisieren",
+    refresh: "Neu laden",
     find: "Nach Name, Nummer, E-Mail oder Firma suchen",
     someBooks: (shown, all) =>
       `${String(shown)} von ${String(all)} Adressbüchern`,

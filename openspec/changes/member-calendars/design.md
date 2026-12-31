@@ -222,6 +222,7 @@ which a private mark cannot be assigned to one event, and that has any mark othe
 unless the person includes private events (decision 10). A file without any mark other
 than `PUBLIC` behaves as before. A byte order mark at the start of any line is stripped, so
 a joined calendar after one is read.
+
 ### 7. Library: `calcard-next`, with a guard in front
 
 `stube-ical` keeps its place as the only crate that knows the library.

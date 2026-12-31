@@ -6,7 +6,6 @@ unmaintained = "all"
 yanked = "deny"
 ignore = [
     { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; reached only through object_store (stube-blobs). Revisit when object_store drops it: https://github.com/cedricziel/stube/issues/164" },
-    { id = "RUSTSEC-2026-0542", reason = "humantime is unmaintained, not vulnerable; reached only through object_store (stube-blobs). Revisit when object_store drops it: https://github.com/cedricziel/stube/issues/164" },
     { id = "RUSTSEC-2024-0436", reason = "paste is a macro-only transitive dependency of Hugging Face tokenizers 0.22.2; cargo-deny reports no safe upgrade. Revisit when tokenizers replaces it." },
 ]
 
@@ -48,7 +47,28 @@ multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
 # Reads untrusted calendar data, so it stays behind the limits of `stube-ical`.
-deny = [{ crate = "calcard-next", wrappers = ["stube-ical"] }]
+deny = [
+    { crate = "calcard-next", wrappers = ["stube-ical"] },
+    # One version each. Our code passes their types to other crates, or they keep global state
+    # (a runtime, a subscriber): a second copy fails to compile with confusing errors, or
+    # compiles and does nothing. Other duplicates only warn, as mostly others cause them.
+    { crate = "axum", deny-multiple-versions = true },
+    { crate = "bytes", deny-multiple-versions = true },
+    { crate = "http", deny-multiple-versions = true },
+    { crate = "reqwest", deny-multiple-versions = true },
+    { crate = "rustls", deny-multiple-versions = true },
+    { crate = "serde", deny-multiple-versions = true },
+    { crate = "serde_json", deny-multiple-versions = true },
+    { crate = "sqlx", deny-multiple-versions = true },
+    { crate = "time", deny-multiple-versions = true },
+    { crate = "tokio", deny-multiple-versions = true },
+    { crate = "tower", deny-multiple-versions = true },
+    { crate = "tracing", deny-multiple-versions = true },
+    { crate = "tracing-core", deny-multiple-versions = true },
+    { crate = "url", deny-multiple-versions = true },
+    { crate = "utoipa", deny-multiple-versions = true },
+    { crate = "uuid", deny-multiple-versions = true },
+]
 
 [sources]
 unknown-registry = "deny"

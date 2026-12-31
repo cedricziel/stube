@@ -184,10 +184,7 @@ fn other_changes_keep_every_time() {
             if let Some(id) = &id {
                 let left = delete_day(&source, id, now()).unwrap();
                 for (zone, before) in ZONES.iter().zip(&before) {
-                    let after = left
-                        .as_deref()
-                        .map(|left| when(left, zone))
-                        .unwrap_or_default();
+                    let after = left.as_deref().map_or_default(|left| when(left, zone));
                     let mut expected = before.clone();
                     expected.retain(|day| day.0.as_ref() != Some(id));
                     assert_eq!(after, expected, "{id} {zone} {source}");
@@ -742,10 +739,7 @@ fn edits_of_random_events_keep_the_other_days() {
         let left = delete_day(&source, id.as_deref().unwrap(), now()).unwrap();
         for (zone, mut expected) in ZONES.into_iter().zip(before) {
             expected.retain(|day| day.0 != id);
-            let left = left
-                .as_deref()
-                .map(|left| when(left, zone))
-                .unwrap_or_default();
+            let left = left.as_deref().map_or_default(|left| when(left, zone));
             assert_eq!(left, expected, "{id:?} {source}");
         }
     }

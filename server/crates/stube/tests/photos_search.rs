@@ -978,7 +978,7 @@ async fn tampered_cursor_is_400_invalid_cursor_problem() {
     wait_for_hit(&f, &token, FIELDS[0], second).await;
 
     let page = |token: &str, query: &str, cursor: Option<&str>| {
-        let cursor = cursor.map(|c| format!("&cursor={c}")).unwrap_or_default();
+        let cursor = cursor.map_or_default(|c| format!("&cursor={c}"));
         let path = format!("{PHOTO_SEARCH}&query={query}&limit=1{cursor}");
         f.rest(token, "GET", &path, None)
     };
@@ -1127,13 +1127,12 @@ fn discovered_sources(f: &Fixture) -> Vec<String> {
     assert_eq!(reply.status, 200, "{}", reply.text);
     reply.body["search"]["source_types"]
         .as_array()
-        .map(|kinds| {
+        .map_or_default(|kinds| {
             kinds
                 .iter()
                 .map(|k| k.as_str().unwrap().to_owned())
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1572,7 +1571,7 @@ async fn hidden_scenario(f: &Fixture) -> Hidden {
 /// The answers of REST and `core_search` to one lexical query (browse without one) with
 /// `facets=kind,year`, as JSON.
 fn ask(f: &Fixture, who: &Caller, query: Option<&str>) -> [serde_json::Value; 2] {
-    let text = query.map(|q| format!("&query={q}")).unwrap_or_default();
+    let text = query.map_or_default(|q| format!("&query={q}"));
     let rest = f.rest(
         &who.rest,
         "GET",
@@ -2039,7 +2038,7 @@ async fn core_activity_tool_matches_rest_for_a_photo() {
 }
 
 fn browse(f: &Fixture, token: &str, cursor: Option<&str>) -> serde_json::Value {
-    let cursor = cursor.map(|c| format!("&cursor={c}")).unwrap_or_default();
+    let cursor = cursor.map_or_default(|c| format!("&cursor={c}"));
     let path = format!("{PHOTO_SEARCH}&limit=1&facets=kind,year{cursor}");
     let reply = f.rest(token, "GET", &path, None);
     assert_eq!(reply.status, 200, "{}", reply.text);

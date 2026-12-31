@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/app_root.dart' show generalOAuthApp;
+import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_module_context.dart';
 import 'package:general/modules/native_modules.dart';
@@ -207,6 +208,7 @@ void main() {
   late TablesServer server;
   late AccountSessions sessions;
   late AccountSession session;
+  final offers = <Uri?>[];
 
   setUp(() async {
     phone = await Phone.create();
@@ -221,7 +223,11 @@ void main() {
       german: 'Tabellen',
     );
     final tablesSurface = tablesModule['surface']! as Map<String, Object?>;
-    tablesSurface['routes'] = ['/tables', '/tables/table/{id}'];
+    tablesSurface['routes'] = [
+      '/tables',
+      '/tables/app/{id}',
+      '/tables/table/{id}',
+    ];
     tablesSurface['dynamic_apps'] = true;
     households.modules[homeId] = [tablesModule];
     // The G5 manifest entry: nav Tables/grid and module-qualified routes.
@@ -270,6 +276,7 @@ void main() {
     StubeLanguage language = StubeLanguage.english,
     ValueListenable<StubeLanguage>? languageListenable,
     bool dark = false,
+    IncomingLinks? links,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -298,6 +305,8 @@ void main() {
           webSession: WebSessionCleanup(FakeCookieStore()),
           nativeModules: hubModulesFor(registry, saveDialog: picker),
           openInBrowser: (_) => fail('browser handoff'),
+          offerPage: (page) async => offers.add(page),
+          incomingLinks: links,
           onSignInAgain: onSignInAgain ?? () {},
           onSignedOut: (_, _) {},
         ),
@@ -489,6 +498,29 @@ void main() {
 
     expect(find.text('No access to Tables'), findsOneWidget);
     expect(find.text('Sign in again'), findsNothing);
+  });
+
+  testWidgets('tables_offers_the_open_table', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester);
+    await openGrid(tester, seed);
+    final page = offers.last!;
+    expect(page.path, '/app/tables/table/${seed.tableId}');
+    await tester.tap(find.byTooltip('All tables'));
+    await tester.pumpAndSettle();
+    expect(offers.last!.path, '/app/tables');
+  });
+
+  testWidgets('a_malformed_app_page_offers_only_tables', (tester) async {
+    final links = IncomingLinks();
+    addTearDown(links.dispose);
+    final page = '${session.server.origin.origin}/app/tables/app/not-an-id';
+    links.offer('dev.stube.general:/open?url=${Uri.encodeComponent(page)}');
+    await openHub(tester, links: links);
+    await settle(tester, done: () => offers.isNotEmpty);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(offers.last!.path, '/app/tables');
   });
 
   testWidgets('hub_inventory_compact_and_wide', (tester) async {

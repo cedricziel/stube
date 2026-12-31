@@ -324,7 +324,7 @@ fn validate(new: &NewRule) -> Result<(), JoinRuleError> {
             }
         }
         MatchKind::Claim => {
-            let claim = new.claim.as_deref().map(str::trim).unwrap_or_default();
+            let claim = new.claim.as_deref().map_or_default(str::trim);
             if claim.is_empty() {
                 return Err(JoinRuleError::Validation {
                     pointer: "/claim",

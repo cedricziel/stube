@@ -23,6 +23,8 @@ class MainFlutterWindow: NSWindow {
     FileChooser.register(flutterViewController.engine.binaryMessenger, views: flutterViewController)
     registerOffline(messenger: flutterViewController.engine.binaryMessenger)
     registerStorage(messenger: flutterViewController.engine.binaryMessenger)
+    PrivateLinkInbox.shared.register(messenger: flutterViewController.engine.binaryMessenger)
+    PageHandoff.shared.register(messenger: flutterViewController.engine.binaryMessenger)
 
     let guest = FlutterMethodChannel(
       name: "dev.stube.general/guest",

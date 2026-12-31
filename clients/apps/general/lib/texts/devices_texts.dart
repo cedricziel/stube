@@ -1,5 +1,6 @@
 import 'package:stube_core/stube_core.dart' show StepUpProblem;
 
+import '../files_place.dart' show FilesPlaceFailure, FilesPlaceStatus;
 import 'members_texts.dart';
 
 /// The device whose steps are shown.
@@ -49,6 +50,9 @@ abstract class DevicesTexts {
 
   /// The page that connects a phone.
   String connectTitle(String app);
+
+  /// Names the app in the page where the title doesn't.
+  String? connectIntro(String app);
 
   /// Its values could not be read.
   String get phoneNotLoaded;
@@ -188,6 +192,33 @@ abstract class DevicesTexts {
   /// Goes on, and [replaces] a connection.
   String goOn({required bool replaces});
 
+  /// Shows Stube in the system's Files app.
+  String get filesPlace;
+
+  /// How that stands, in a word.
+  String filesPlaceState(FilesPlaceStatus status);
+
+  /// What it gives, or what became of it.
+  String filesPlaceMeaning(FilesPlaceStatus status);
+
+  /// What ends it.
+  String get filesPlaceEnds;
+
+  /// Why it did not work.
+  String filesPlaceFailed(FilesPlaceFailure failure);
+
+  /// Adds it.
+  String get turnOn;
+
+  /// Removes it.
+  String get turnOff;
+
+  /// Gives it a new sign-in.
+  String get signInAgain;
+
+  /// While it is added or removed.
+  String get connecting;
+
   /// The page of the sign-ins.
   String get sessions;
 
@@ -214,6 +245,12 @@ abstract class DevicesTexts {
 
   /// The same with the [client] and [when] it signed in.
   String signOutOf(String client, String when);
+
+  /// Asks before a device is signed out.
+  String signOutQuestion(String client, String when);
+
+  /// A day and a time on it.
+  String moment(String date, String time);
 
   /// Agrees to it, for a screen reader with what [signOutOf] says.
   String confirmSignOut([String? what]);
@@ -245,6 +282,8 @@ class EnglishDevicesTexts extends DevicesTexts {
   String get waitingForSignIn => 'Waiting for your sign-in';
   @override
   String connectTitle(String app) => 'Connect a phone to $app';
+  @override
+  String? connectIntro(String app) => null;
   @override
   String get phoneNotLoaded => 'Could not load what your phone needs.';
   @override
@@ -415,6 +454,42 @@ class EnglishDevicesTexts extends DevicesTexts {
   String goOn({required bool replaces}) =>
       replaces ? 'Replace and continue' : 'Continue';
   @override
+  String get filesPlace => 'Show in Files';
+  @override
+  String filesPlaceState(FilesPlaceStatus status) => switch (status) {
+    FilesPlaceStatus.on => 'On',
+    FilesPlaceStatus.ended => 'Signed out',
+    FilesPlaceStatus.busy => connecting,
+    FilesPlaceStatus.off || FilesPlaceStatus.unknown => 'Off',
+  };
+  @override
+  String filesPlaceMeaning(FilesPlaceStatus status) => switch (status) {
+    FilesPlaceStatus.on => 'Stube is in the Files app. Other apps find your files there too, for example to attach one to a mail.',
+    FilesPlaceStatus.ended =>
+      'The sign-in for the Files app ended, so it no longer shows your files.',
+    _ => "See your files and shared folders in this device's Files app, and attach them to a mail or a message without opening Hub.",
+  };
+  @override
+  String get filesPlaceEnds =>
+      'Signing out of Hub or switching the household turns it off.';
+  @override
+  String filesPlaceFailed(FilesPlaceFailure failure) => switch (failure) {
+    FilesPlaceFailure.outdated =>
+      'Your server needs an update before it can do this.',
+    FilesPlaceFailure.server =>
+      'The server did not allow it or did not answer. Try again.',
+    FilesPlaceFailure.device =>
+      'Could not change this in the Files app. Try again.',
+  };
+  @override
+  String get turnOn => 'Turn on';
+  @override
+  String get turnOff => 'Turn off';
+  @override
+  String get signInAgain => 'Sign in again';
+  @override
+  String get connecting => 'Connecting';
+  @override
   String get sessions => 'Sessions and devices';
   @override
   String get checkingSessions => 'Checking sessions';
@@ -434,6 +509,11 @@ class EnglishDevicesTexts extends DevicesTexts {
   @override
   String signOutOf(String client, String when) =>
       'Sign out $client signed in $when';
+  @override
+  String signOutQuestion(String client, String when) =>
+      'Sign out $client signed in $when?';
+  @override
+  String moment(String date, String time) => '$date $time';
   @override
   String confirmSignOut([String? what]) =>
       what == null ? 'Confirm sign out' : 'Confirm: $what';

@@ -357,10 +357,10 @@ mod tests {
         assert_eq!(config.path(data), Path::new("/data/blobs"));
         assert_eq!(config.staging_dir(data), Path::new("/data/staging"));
         assert_eq!(config.max_upload_size, Size(64 << 30));
-        assert_eq!(config.upload_expiry, Duration::from_secs(24 * 3600));
-        assert_eq!(config.claim_ttl, Duration::from_secs(24 * 3600));
-        assert_eq!(config.gc_grace, Duration::from_secs(7 * 86_400));
-        assert_eq!(config.scrub_interval, Duration::from_secs(30 * 86_400));
+        assert_eq!(config.upload_expiry, Duration::from_hours(24));
+        assert_eq!(config.claim_ttl, Duration::from_hours(24));
+        assert_eq!(config.gc_grace, Duration::from_hours(168));
+        assert_eq!(config.scrub_interval, Duration::from_hours(720));
         assert_eq!(config.scrub_rate.bytes_per_second, 50 << 20);
         assert_eq!(config.default_household_quota, Quota::Unlimited);
         assert_eq!(config.default_account_quota, Quota::Unlimited);
@@ -389,7 +389,7 @@ mod tests {
 
         assert_eq!(config.path(Path::new("/data")), Path::new("/srv/blobs"));
         assert_eq!(config.max_upload_size, Size(512 << 20));
-        assert_eq!(config.upload_expiry, Duration::from_secs(5400));
+        assert_eq!(config.upload_expiry, Duration::from_mins(90));
         assert_eq!(config.scrub_interval, Duration::ZERO);
         assert_eq!(config.scrub_rate.bytes_per_second, 10_000_000);
         assert_eq!(

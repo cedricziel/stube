@@ -265,6 +265,9 @@ abstract class HubTexts {
   /// Heads the backup report.
   String get backups;
 
+  /// The backup report could not be read.
+  String get backupStatusFailed;
+
   /// Reads the backup report after it failed.
   String get backupStatusAgain;
 

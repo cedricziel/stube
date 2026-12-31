@@ -100,7 +100,7 @@ test("says in German that the server refused", async () => {
   fake.denied = 403;
   await userEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
   await userEvent.click(
-    await screen.findByRole("menuitem", { name: "Aktualisieren" }),
+    await screen.findByRole("menuitem", { name: "Neu laden" }),
   );
   expect(text(await screen.findByRole("alert"))).toBe(
     "Das ging nicht: „Access revoked“",

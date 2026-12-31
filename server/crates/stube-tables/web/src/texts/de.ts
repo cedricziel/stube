@@ -28,7 +28,7 @@ export const de: Texts = {
     save: "Speichern",
     reload: "Neu laden",
     tryAgain: "Noch einmal versuchen",
-    refresh: "Aktualisieren",
+    refresh: "Neu laden",
     share: "Teilen",
   },
   tableName: "Name der Tabelle",

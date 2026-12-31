@@ -423,15 +423,13 @@ fn extract(root: &Node) -> Metadata {
             .and_then(|value| value.parse::<u8>().ok())
             .filter(|rating| *rating <= 5),
         regions: regions(root),
-        subjects: find(root, ns::DC, "subject")
-            .map(|node| {
-                list_items(node)
-                    .into_iter()
-                    .map(|item| clean(&item.text))
-                    .filter(|text| !text.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default(),
+        subjects: find(root, ns::DC, "subject").map_or_default(|node| {
+            list_items(node)
+                .into_iter()
+                .map(|item| clean(&item.text))
+                .filter(|text| !text.is_empty())
+                .collect()
+        }),
         document_id: property(root, ns::XMP_MM, "DocumentID"),
         revision: property(root, ns::STUBE, "revision").and_then(|value| value.parse().ok()),
         supplement: property(root, ns::STUBE, "supplement").as_deref() == Some("True"),

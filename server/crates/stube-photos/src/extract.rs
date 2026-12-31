@@ -329,8 +329,7 @@ pub(crate) async fn extract(
         .map_err(|_| retry("database"))?;
     let place = resolved
         .geo
-        .map(|geo| crate::place::find(geo.latitude, geo.longitude))
-        .unwrap_or_default();
+        .map_or_default(|geo| crate::place::find(geo.latitude, geo.longitude));
     let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
@@ -475,7 +474,7 @@ pub(crate) async fn extract(
             .dedup_key(format!(
                 "derive:{asset}:{}:{etag}:{}:{}",
                 row.content_version,
-                observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+                observed.map_or_default(|(f, _)| f.to_string()),
                 observed.map_or(0, |(_, v)| v),
             ));
         ctx.jobs()
@@ -2173,6 +2172,11 @@ pub(crate) mod tests {
         ctx
     }
 
+    fn sealed_cursors() -> stube_gateway::SealedCursors {
+        let (keys, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
+        stube_gateway::SealedCursors::new(Arc::new(stube_db::sealer::PgSealer::new(keys)))
+    }
+
     pub(crate) fn context_builder(
         config: serde_json::Value,
         db: &stube_db::Db,
@@ -2189,6 +2193,7 @@ pub(crate) mod tests {
             Capability::Events,
             Capability::Scratch,
             Capability::Search,
+            Capability::Authz,
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let jobs_service: Arc<dyn Jobs> = jobs;
@@ -2199,12 +2204,16 @@ pub(crate) mod tests {
             .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
+            .service::<dyn stube_sdk::authz::Authz>(
+                Capability::Authz,
+                Arc::new(crate::test_support::engine()),
+            )
             .service::<dyn Scratch>(Capability::Scratch, scratch_service)
             .search(Arc::new(crate::search::tests::Queue::default()))
             .content(content)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(modules)
-            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .cursors(Arc::new(sealed_cursors()))
     }
 
     pub(crate) fn exif_jpeg() -> Vec<u8> {

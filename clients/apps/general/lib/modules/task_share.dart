@@ -122,7 +122,7 @@ class _TaskSharePageState extends State<TaskSharePage> {
   Future<bool> _agrees(String title, String effect, String yes) async {
     // The dialog is outside the screen, which knows the language.
     final cancel = HubTexts.ofScreen(context).tasksTexts.cancel;
-    final agreed = await showDialog<bool>(
+    final agreed = await showStubeDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(title),

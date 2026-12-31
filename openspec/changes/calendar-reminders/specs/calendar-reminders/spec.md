@@ -37,7 +37,16 @@ programs understand. Stube itself SHALL NOT send them.
 ### Requirement: Keep what another app set
 
 The system SHALL show each reminder that rings, and SHALL keep the bytes of every alarm that a
-change does not name.
+change does not name. This SHALL NOT cover an event read from a subscription feed: Stube SHALL
+read and classify the original text first, then take its alarms out of each accepted event
+before it is compared and stored. An unclosed alarm SHALL stop at its event or the next
+calendar part.
+
+#### Scenario: A feed with alarms
+
+- **WHEN** a subscription feed has an event with an alarm
+- **THEN** the stored event has no `VALARM`, and its other lines are those of the feed
+- **AND** an alarm without an end does not hide a private mark or the next event
 
 #### Scenario: A time that is no choice
 
