@@ -277,9 +277,9 @@ fn created_response() -> ApiResponse {
 }
 
 /// `response` with the `ETag` header an album carries: its revision, quoted.
-fn with_etag(mut response: ApiResponse) -> ApiResponse {
+pub(crate) fn with_etag(mut response: ApiResponse) -> ApiResponse {
     let mut etag = Header::new(string_schema());
-    etag.description = Some("The album's revision, `\"<revision>\"`, for `If-Match`".to_owned());
+    etag.description = Some("The revision, `\"<revision>\"`, for `If-Match`".to_owned());
     response.headers.insert("ETag".to_owned(), etag.into());
     response
 }

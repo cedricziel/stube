@@ -292,7 +292,7 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 ### Requirement: Naming and hiding persons
 
-`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, honour `If-Match` with the person's revision, support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`. Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and keep attracting their faces so hidden people do not reappear as new persons.
+`PATCH /api/photos/v1/persons/{id}` and MCP `photos_update_person` SHALL accept a JSON Merge Patch with `name` (1 to 100 characters after trimming, or `null`) and `hidden` (boolean), require `edit` on the person, require `If-Match` with the person's revision (428 without it), support `Idempotency-Key`, and publish `dev.stube.photos.person.updated`.
 
 #### Scenario: Name a person
 
@@ -303,6 +303,16 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 - **WHEN** Bob patches with `If-Match` of an older revision
 - **THEN** the response is 412 with problem type `urn:stube:problem:precondition-failed`
+
+#### Scenario: Person the caller does not see
+
+- **WHEN** Bob patches a person who is only in photos he may not view
+- **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, whatever `If-Match` says, and nothing changes
+
+#### Scenario: Face recognition off
+
+- **WHEN** Alice patches a person while face recognition is off
+- **THEN** the response is 409 with problem type `urn:stube:problem:photos:faces-disabled`
 
 #### Scenario: Invalid name
 
@@ -323,6 +333,15 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 
 - **WHEN** Alice names a person through REST and another through `photos_update_person` with the same patch
 - **THEN** both return a person object of the same shape with the new name
+
+### Requirement: Hidden persons
+
+Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and keep attracting their faces so hidden people do not reappear as new persons.
+
+#### Scenario: Hide a person
+
+- **WHEN** Alice patches `{"hidden": true}`
+- **THEN** the list leaves the person out, `include_hidden=true` shows them with their name, and new photos of them make no new person
 
 ### Requirement: Merging persons
 

@@ -114,7 +114,7 @@ async fn thumbnail(
     tx.commit().await?;
     let row = row.ok_or_else(not_found)?;
     let mut tx = crate::assets::open_visible(ctx, &scope, principal, row.asset, false).await?;
-    gate(ctx, &mut tx, principal).await?;
+    gate(ctx, &mut tx, principal, "view").await?;
     tx.commit().await?;
     let [x, y, width, height] = row.place[..] else {
         return Err(Problem::core(CoreProblem::Internal));

@@ -118,6 +118,26 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     let path = format!("/api/photos/v1/faces/{found}/thumbnail");
     assert_eq!(f.rest(&as_bob, "GET", &path, None).status, 200);
 
+    // Bob names her for everybody, and a retry does not name her twice.
+    let path = format!(
+        "/api/photos/v1/persons/{}",
+        anna.rsplit(':').next().unwrap()
+    );
+    let read = f.rest(&as_bob, "GET", &path, None);
+    let revision = format!("\"{}\"", read.body["revision"]);
+    let headers = [
+        ("If-Match", revision),
+        ("Idempotency-Key", "\"name\"".to_owned()),
+    ];
+    let name = json!({"name": "Anna"}).to_string();
+    let named = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
+    assert_eq!(named.status, 200, "{}", named.text);
+    let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
+    assert_eq!((again.status, &again.body), (200, &named.body));
+    let read = f.rest(&owner, "GET", &path, None);
+    assert_eq!(read.body["name"], "Anna");
+    assert_eq!(read.body["revision"], named.body["revision"]);
+
     switch(false);
     assert_eq!(f.rest(&as_bob, "GET", &path, None).status, 404);
     assert_eq!(people(&f, f.account), Vec::<String>::new());

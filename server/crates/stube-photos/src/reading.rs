@@ -21,6 +21,7 @@ mod forget;
 mod library;
 mod people;
 mod people_api;
+mod people_edit;
 mod query;
 mod seed;
 mod work;
