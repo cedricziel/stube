@@ -31,9 +31,11 @@ There is no step-up, as with the web handoff: the Watch gets less than Hub alrea
 
 `POST /api/v1/me/watch-sign-ins` stores a row in `core.device_authorizations` for `stube-watch`, approved for this account and household, with a 60 second life. The Watch redeems it with the standard device grant. That reuses hashing, single use, expiry and the check that the member still has access. `stube-watch` is a preregistered public client that `/oauth/device_authorization` refuses. `DEVICE_SCOPES` stays as it is, and the Watch's scopes are a list of their own.
 
-A new column links the row to Hub's refresh family, so the family it becomes is linked as the web pages' is. `revoke_children` then ends it on sign-out, household switch and token theft.
+A new column links the row to Hub's refresh family, so the family it becomes is linked as the web pages' is. `revoke_children` then ends it on sign-out, household switch and token theft. A second column keeps when the access token that asked was issued, as `core.web_handoffs` does: a refresh retry ends the codes of earlier tokens too. The Watch's tokens carry `amr: ["device"]`, so they never count as a recent sign-in.
 
-The row has no user code. `user_code` is required today, so the migration makes it optional, with a check that a pending row always has one.
+Any code that is not good is `invalid_grant`, also an expired one. The device grant's `expired_token` stays for devices that wait for a person's answer.
+
+The row has no user code. `user_code` is required today, so the migration makes it optional, with a check that only a linked row goes without one.
 
 ### No automatic reconnection
 
@@ -69,7 +71,7 @@ The app asks the system for a background refresh about every 30 minutes and writ
 
 ### Data, events and portability
 
-One migration in `core`: the link column on `device_authorizations` and its optional `user_code`. No new events, no module schema, no change to `Module`, `ModuleCtx` or the Dart SDK contract. Exports do not change, because the Watch stores only a copy.
+One migration in `core`: the link and token time columns on `device_authorizations` and its optional `user_code`. No new events, no module schema, no change to `Module`, `ModuleCtx` or the Dart SDK contract. Exports do not change, because the Watch stores only a copy.
 
 ## Risks / Trade-offs
 
@@ -81,4 +83,4 @@ One migration in `core`: the link column on `device_authorizations` and its opti
 
 ## Migration Plan
 
-The server ships first. An older server answers 404 and the Watch keeps using the iPhone. An older Hub never sends a code. To roll back, remove the switch from Hub and end the `stube-watch` sign-ins. The changed table can stay: an older server always writes a user code and ignores the new column.
+The server ships first. An older server answers 404 and the Watch keeps using the iPhone. An older Hub never sends a code. To roll back, remove the switch from Hub and end the `stube-watch` sign-ins. An older server refuses to start on the changed database, as after any migration: restore the backup taken before the upgrade.

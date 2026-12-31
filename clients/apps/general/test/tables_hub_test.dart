@@ -1830,6 +1830,131 @@ void main() {
     return checked;
   }
 
+  testWidgets('hub_a_list_that_did_not_load_is_not_empty', (tester) async {
+    for (final (language, tables, failed, empty) in [
+      (
+        StubeLanguage.german,
+        'Tabellen',
+        'Die Tabellen konnten nicht geladen werden.',
+        'Noch keine Tabellen',
+      ),
+      (
+        StubeLanguage.english,
+        'Tables',
+        'Could not load the tables.',
+        'No tables yet',
+      ),
+    ]) {
+      server.failNextTableListTransport = true;
+      await openHub(tester, language: language);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text(tables),
+        ),
+      );
+      await settleOrFail(
+        tester,
+        done: () => find.text(failed).evaluate().isNotEmpty,
+        what: 'failed list',
+      );
+      expect(find.text(empty), findsNothing);
+      // Coming back reads again. A second failure still says nothing false.
+      server.failNextTableListTransport = true;
+      await backgroundAndBack(tester);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(failed), findsOneWidget);
+      expect(find.text(empty), findsNothing);
+      await backgroundAndBack(tester);
+      await settleOrFail(
+        tester,
+        done: () => find.text(empty).evaluate().isNotEmpty,
+        what: 'loaded empty list',
+      );
+      expect(find.text(failed), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+  });
+
+  testWidgets('hub_a_wrong_value_is_told_at_its_field', (tester) async {
+    final seed = await _seedInventory(server);
+    final language = ValueNotifier(StubeLanguage.germanFormal);
+    addTearDown(language.dispose);
+    await openHub(
+      tester,
+      languageListenable: language,
+      size: const Size(390, 1600),
+    );
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    await openRowEditor(tester, 'Drill');
+    String? wrong(String label) =>
+        tester.widget<TextField>(field(label)).decoration!.errorText;
+    int patches() => server.calls.where((c) => c.method == 'PATCH').length;
+
+    Future<void> save(String button) => tapText(tester, button, last: true);
+    for (final typed in ['abc', '007', '12,', '1 000', '1e5']) {
+      await tester.enterText(field('Price'), typed);
+      await save('Speichern');
+      expect(
+        wrong('Price'),
+        'Bitte eine Zahl, zum Beispiel 1234,50.',
+        reason: typed,
+      );
+    }
+    await tester.enterText(field('Price'), '1' * 257);
+    await tester.enterText(field('Name'), 'ä' * 32769);
+    await tester.enterText(field('Purchased'), '2026-02-31');
+    await save('Speichern');
+    expect(wrong('Price'), 'Das ist zu lang.');
+    expect(wrong('Name'), 'Das ist zu lang.');
+    expect(wrong('Purchased'), startsWith('Bitte mit Tag, Monat und Jahr'));
+    expect(wrong('Location'), isNull);
+
+    language.value = StubeLanguage.english;
+    await tester.pump();
+    await settle(tester);
+    expect(wrong('Name'), 'This is too long.');
+    await tester.enterText(field('Price'), 'abc');
+    await tester.enterText(field('Name'), 'ä' * 32768);
+    await tester.enterText(field('Purchased'), '20.12.2026');
+    await save('Save');
+    expect(wrong('Price'), 'Enter a number, for example 1234.50.');
+    expect(wrong('Name'), isNull);
+    expect(wrong('Purchased'), startsWith('With year, month and day'));
+    expect(patches(), 0);
+
+    await tester.enterText(field('Price'), '-0.50');
+    await tester.enterText(field('Name'), 'Drill');
+    await tester.enterText(field('Purchased'), '2024-02-29');
+    await save('Save');
+    await settleOrFail(tester, done: () => patches() == 1, what: 'saved row');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hub_a_name_is_refused_at_its_field', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(tester, language: StubeLanguage.german);
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    final before = server.calls.where((c) => c.method != 'GET').length;
+    String? wrong(String label) =>
+        tester.widget<TextField>(field(label)).decoration!.errorText;
+    await tapText(tester, 'Spalten');
+    await tapText(tester, 'Spalte hinzufügen');
+    await tester.enterText(field('Name der Spalte'), ' Price ');
+    await tapText(tester, 'Hinzufügen', last: true);
+    expect(
+      wrong('Name der Spalte'),
+      'Eine Spalte mit diesem Namen gibt es schon.',
+    );
+    await tester.enterText(field('Name der Spalte'), 'ü' * 129);
+    await tester.pump();
+    expect(wrong('Name der Spalte'), isNull);
+    await tapText(tester, 'Hinzufügen', last: true);
+    expect(wrong('Name der Spalte'), 'Der Name ist zu lang.');
+    expect(server.calls.where((c) => c.method != 'GET').length, before);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('hub_filter_errors_follow_language', (tester) async {
     final seed = await _seedInventory(server);
     final language = ValueNotifier(StubeLanguage.german);
@@ -2264,9 +2389,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('hub_notices_follow_language_and_keep_server_messages', (
-    tester,
-  ) async {
+  testWidgets('hub_notices_follow_language', (tester) async {
     final seed = await _seedInventory(server);
     final language = ValueNotifier(StubeLanguage.english);
     addTearDown(language.dispose);
@@ -2301,7 +2424,13 @@ void main() {
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.text('unavailable'), findsOneWidget);
+    expect(
+      find.text(
+        'Der Server antwortet nicht. Prüfe deine Verbindung und versuche es noch einmal.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('unavailable'), findsNothing);
     expect(find.text('Die Tabelle konnte nicht geladen werden.'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -3333,25 +3462,30 @@ void main() {
     await backgroundAndBack(tester);
     expect(server.tableListReplies, greaterThan(repliesBefore));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Could not load the table.'), findsOneWidget);
+    expect(find.text('Could not load the tables.'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
     expect(find.byType(StubeProblemView), findsNothing);
+    expect(find.text('No tables yet'), findsNothing);
 
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
     expect(
-      find.text('Die Tabelle konnte nicht geladen werden.'),
+      find.text('Die Tabellen konnten nicht geladen werden.'),
       findsOneWidget,
     );
-    expect(find.text('Could not load the table.'), findsNothing);
+    expect(find.text('Could not load the tables.'), findsNothing);
     expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
 
     final retryRepliesBefore = server.tableListReplies;
     await backgroundAndBack(tester);
     expect(server.tableListReplies, greaterThan(retryRepliesBefore));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Die Tabelle konnte nicht geladen werden.'), findsNothing);
+    expect(
+      find.text('Die Tabellen konnten nicht geladen werden.'),
+      findsNothing,
+    );
+    expect(find.text('Noch keine Tabellen'), findsOneWidget);
     expect(find.text('First aid'), findsWidgets);
     expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
     expect(find.byType(StubeProblemView), findsNothing);
@@ -3371,7 +3505,7 @@ void main() {
     await backgroundAndBack(tester);
     expect(server.tableListReplies, greaterThan(repliesBefore));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Could not load the table.'), findsOneWidget);
+    expect(find.text('Could not load the tables.'), findsOneWidget);
     expect(find.textContaining('Could not save'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
     expect(find.byType(StubeProblemView), findsNothing);
@@ -3380,7 +3514,7 @@ void main() {
     await backgroundAndBack(tester);
     expect(server.tableListReplies, greaterThan(retryRepliesBefore));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(find.text('Could not load the table.'), findsNothing);
+    expect(find.text('Could not load the tables.'), findsNothing);
     expect(find.textContaining('Could not save'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'First aid'), findsOneWidget);
 

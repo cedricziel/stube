@@ -35,7 +35,12 @@ use stube_workflows::Workflows;
 use uuid::Uuid;
 
 const MODULE: &str = "workflows";
-const SCOPES: [&str; 3] = ["core:read", "workflows:read", "workflows:write"];
+const SCOPES: [&str; 4] = [
+    "core:read",
+    "tasks:write",
+    "workflows:read",
+    "workflows:write",
+];
 const SCOPE: &str = "workflows:write";
 
 /// Installs Workflows schema in the fixture database without contributing its subscriber

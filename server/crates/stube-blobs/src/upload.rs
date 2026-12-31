@@ -28,7 +28,7 @@ use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::problem::FieldError;
 use stube_sdk::{
     AccountId, BlobHash, CoreProblem, HouseholdId, Problem, RouteMeta, RouteSpec, ScopeLevel,
-    TxScope,
+    TxScope, UPLOAD_SCOPE,
 };
 use uuid::Uuid;
 
@@ -193,7 +193,7 @@ fn create_operation() -> stube_sdk::openapi::openapi::path::Operation {
         .response(
             "403",
             problem_response(
-                "`forbidden`: the token lacks `core:write` or the principal has no account",
+                "`forbidden`: the token lacks `core:upload` or the principal has no account",
             ),
         )
         .response(
@@ -282,7 +282,7 @@ fn cancel_operation() -> stube_sdk::openapi::openapi::path::Operation {
         )
         .response(
             "403",
-            problem_response("`forbidden`: the token lacks `core:write`"),
+            problem_response("`forbidden`: the token lacks `core:upload`"),
         )
         .response(
             "404",
@@ -448,7 +448,7 @@ pub(crate) async fn create(
     headers: HeaderMap,
     body: Body,
 ) -> Result<Response, Problem> {
-    if !principal.scopes().has("core:write") {
+    if !principal.scopes().has(UPLOAD_SCOPE) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     let store = handle.get()?;
@@ -687,7 +687,7 @@ async fn cancel(
     principal: HouseholdPrincipal,
     Path(upload_id): Path<String>,
 ) -> Result<Response, Problem> {
-    if !principal.scopes().has("core:write") {
+    if !principal.scopes().has(UPLOAD_SCOPE) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     let store = handle.get()?;

@@ -16,7 +16,7 @@ mod setup;
 
 use std::time::Duration;
 
-use setup::{ACTION, Case, LABEL, STRICT, choose, pid, wait_until_blocked};
+use setup::{ACTION, Case, LABEL, STRICT, begin, choose, pid, wait_until_blocked};
 use stube_db::households::Households;
 use stube_identity::accounts::{AccountStatus, Accounts};
 use stube_sdk::actions::ActionError;
@@ -38,6 +38,20 @@ async fn change_job(case: &Case, job: JobId, sql: &'static str) {
 async fn request_cancel(case: &Case, job: JobId) {
     let sql = "UPDATE core.jobs SET cancel_requested = true WHERE id = $1";
     change_job(case, job, sql).await;
+}
+
+async fn suspend(case: &Case) {
+    let mut tx = case.f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.household_settings (household_id, suspended_at) \
+         VALUES ($1, now()) \
+         ON CONFLICT (household_id) DO UPDATE SET suspended_at = now()",
+    )
+    .bind(case.f.home)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -235,6 +249,64 @@ async fn household_deleted_after_the_claim_stops_the_action() {
     guard.commit().await.unwrap();
     assert_eq!(case.answer().await, Err(ActionError::Stopped));
     case.nothing_written().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn household_suspended_after_the_claim_stops_the_action() {
+    let case = Case::new().await;
+    let job = case.enqueue("{}").await;
+    let mut guard = case.f.admin_pool().await.begin().await.unwrap();
+    sqlx::query("LOCK TABLE core.record_executions IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *guard)
+        .await
+        .unwrap();
+    let pid = pid(&mut guard).await;
+    case.release(job).await;
+    wait_until_blocked(&mut guard, pid, 1).await;
+    suspend(&case).await;
+    guard.commit().await.unwrap();
+    assert_eq!(case.answer().await, Err(ActionError::Stopped));
+    case.nothing_written().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn lifted_suspension_never_revives_a_stopped_job() {
+    let case = Case::new().await;
+    let job = case.enqueue("{}").await;
+    suspend(&case).await;
+    case.release(job).await;
+    assert_eq!(case.answer().await, Err(ActionError::Stopped));
+    case.job_reaches(job, "dead").await;
+
+    let mut tx = case.f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.household_settings SET suspended_at = NULL WHERE household_id = $1")
+        .bind(case.f.home)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    assert_eq!(case.job(job).await.0, "dead");
+    case.nothing_written().await;
+    let mut tx = begin(&case.f, case.f.home).await;
+    let approvals: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.record_approvals WHERE household_id = $1")
+            .bind(case.f.home)
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+    tx.rollback().await.unwrap();
+    assert_eq!(approvals, 1);
+
+    let next = case.enqueue_next_crossing().await;
+    case.release(next).await;
+    assert_eq!(case.answer().await, Ok(()));
+    let (items, receipts) = case.written().await;
+    assert_eq!(items, vec![LABEL.to_owned()]);
+    assert_eq!(receipts.len(), 1);
+    case.job_reaches(next, "succeeded").await;
+    assert_eq!(case.job(job).await.0, "dead");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

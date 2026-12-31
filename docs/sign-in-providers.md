@@ -18,6 +18,30 @@ Your Stube server, not only your browser, has to reach the provider:
 
 A provider on your home network therefore needs a name that resolves to a public address from the Stube server.
 
+### When Stube runs in a container
+
+A container on a bridge network sees only its own interfaces, not the host's. Without a deny list Stube still refuses all private and local addresses: private, loopback, link-local and carrier-grade NAT addresses, and the networks the server itself sees. The two lists add the public addresses of the home that a container cannot see: its public IPv6 prefix, the router's public IPv4 address, another `/64` of the home and a reverse proxy on another machine.
+
+Set both in `deploy/compose/.env`, even without sign-in providers, because Stube also reads the description of an app that wants to connect, and somebody who is not signed in can choose that address. Write a single address with `/32` for IPv4 or `/128` for IPv6. Apply them with `docker compose up -d`:
+
+```dotenv
+STUBE_HTTP_OUTBOUND__DENY='["2a02:810d:1200::/56", "203.0.114.7/32"]'
+STUBE_IDENTITY__EGRESS_DENY='["2a02:810d:1200::/56", "203.0.114.7/32"]'
+```
+
+An older `compose.yaml` silently ignores these entries in `.env`. Use the new `compose.yaml`, or add these two lines to the `stube` service:
+
+```yaml
+      STUBE_HTTP_OUTBOUND__DENY:
+      STUBE_IDENTITY__EGRESS_DENY:
+```
+
+Until then, the built-in ranges stay refused, but the listed ones are not. Outside Compose, set the same variables in the server's environment, or `[http_outbound] deny` and `[identity] egress_deny` in `stube.toml`. A separate `stube worker` process reads the same variables as the server.
+
+Find your home's public IPv6 prefix on the host with `ip -6 addr show scope global`, or in the router's IPv6 settings or your internet provider's portal. A home connection usually receives a `/56`; the `/64` that the host uses is part of it. With host networking the container sees the host's `/64` and needs no entry for it, but the router's public IPv4 address still belongs in the list.
+
+When your internet provider changes the prefix, replace the old entry with the new one and restart Stube. A new prefix is not refused until it is added.
+
 ## 1. Register Stube at the provider
 
 Pick a short name, here `kanidm`: up to 32 lowercase letters, digits and hyphens, not starting with a hyphen. The redirect URL is `https://<your server>/login/federated/<short name>/callback`.

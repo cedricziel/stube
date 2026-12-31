@@ -471,7 +471,9 @@
           {@const title =
             list && t.launcher.firstLists[item.title] === text
               ? text
-              : item.title}
+              : item.line?.untitled
+                ? t.launcher.untitled
+                : item.title}
           {@const found = list ? "" : text}
           {@const icon =
             ICON_NAMES.find((name) => name === item.icon) ?? "search"}

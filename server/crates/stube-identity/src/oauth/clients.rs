@@ -10,7 +10,8 @@
 //! present, because it obtains tokens only in process through
 //! [`crate::web::WebTokenService`]; over HTTP it is `invalid_client`.
 //! `stube-tv` is the TV app, public too: it signs in with a device code, has
-//! no redirects and cannot switch households.
+//! no redirects and cannot switch households. `stube-watch` is Hub on Apple
+//! Watch: it redeems a code Hub asked for and cannot start a device request.
 //! `stube-cli` names the tokens the `stube` binary mints offline
 //! and has no redirects and no grants. First-party clients are rewritten at
 //! every start and cannot be deleted. Which redirects are claimed is part
@@ -35,6 +36,8 @@ pub const WEB_CLIENT_ID: &str = "stube-web";
 pub const WEB_CALLBACK_PATH: &str = "/bff/callback";
 /// The TV app's client ID.
 pub const TV_CLIENT_ID: &str = "stube-tv";
+/// The client ID of Hub on Apple Watch.
+pub const WATCH_CLIENT_ID: &str = "stube-watch";
 /// The command-line client ID.
 pub const CLI_CLIENT_ID: &str = "stube-cli";
 /// The path of `stube-app`'s claimed redirect, on the app-link host.
@@ -222,7 +225,7 @@ struct Seed {
     own_callback: bool,
 }
 
-const FIRST_PARTY: [Seed; 4] = [
+const FIRST_PARTY: [Seed; 5] = [
     Seed {
         id: APP_CLIENT_ID,
         name: "Stube",
@@ -263,6 +266,15 @@ const FIRST_PARTY: [Seed; 4] = [
     Seed {
         id: TV_CLIENT_ID,
         name: "Stube TV",
+        redirect_uris: &[],
+        claimed: &[],
+        grant_types: &[GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN],
+        auth_method: AUTH_NONE,
+        own_callback: false,
+    },
+    Seed {
+        id: WATCH_CLIENT_ID,
+        name: "Stube on Apple Watch",
         redirect_uris: &[],
         claimed: &[],
         grant_types: &[GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN],

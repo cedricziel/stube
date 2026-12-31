@@ -1,7 +1,7 @@
+package stube:core@1.62.0;
+
 // Previews of a module's files (change shared-thumbnails). The calling module, the
 // household and the principal are implicit in the host call context.
-package stube:core@1.61.0;
-
 interface thumbnails-types {
   record thumbnail-image { hash: string, width: u32, height: u32, data: list<u8> }
   // The longer side: 512 or 2048 pixels.

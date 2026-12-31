@@ -5,6 +5,7 @@ import 'contract.dart';
 import 'module_navigation_policy.dart';
 import 'module_routes.dart';
 import 'object_opener.dart';
+import 'object_saver.dart' show SaveTextTooLarge, encodeSaveText;
 import 'upload_claims.dart';
 
 /// The name of the JavaScript channel the host page posts to.
@@ -12,6 +13,16 @@ const bridgeChannelName = 'StubeBridge';
 
 /// The largest message the page may post; anything bigger is dropped.
 const _maxMessageLength = 256 * 1024;
+
+/// The largest encoded `objects.saveText` message; every other method keeps
+/// [_maxMessageLength].
+const _maxSaveTextMessageLength = 2 * 1024 * 1024;
+
+/// Saves a page-made table: its name and validated UTF-8 bytes.
+typedef SaveTextHandler = Future<bool> Function({
+  required String name,
+  required List<int> bytes,
+});
 
 /// The codes a page may fail with; any other code is read as `mount-failed`.
 const pageFailureCodes = {
@@ -62,6 +73,7 @@ final class ModuleBridgeHandlers {
     this.onOpenObject,
     this.onOpenModule,
     this.onSaveObject,
+    this.onSaveText,
     this.onProgress,
     this.onTakeUploads,
     this.onOpenLink,
@@ -121,6 +133,13 @@ final class ModuleBridgeHandlers {
   /// `failed` without its detail. One save runs at a time, so a second request
   /// is refused as `busy` instead of opening a second dialog.
   final Future<bool> Function(String id)? onSaveObject;
+
+  /// `ctx.objects.saveText`: saves validated [bytes] of a page-made `text/csv`
+  /// table under [name], answering whether the person saved it (false on
+  /// cancel). Only the name, exact type and up to 1 MiB of UTF-8 text arrive;
+  /// the app chooses the path. Shares [onSaveObject]'s one save at a time lock.
+  /// A table over the limit answers `too-large`.
+  final SaveTextHandler? onSaveText;
 
   /// `ctx.progress`: [state] is the validated state of [taskId], or null when
   /// the module ended the task (task 24.3b.2). Only a verified page's reports
@@ -199,7 +218,7 @@ final class ModuleBridge {
 
   /// Handles one page message; never throws.
   void receive(String raw) {
-    if (_closed || raw.length > _maxMessageLength) return;
+    if (_closed || raw.length > _maxSaveTextMessageLength) return;
     final Object? message;
     try {
       message = jsonDecode(raw);
@@ -213,6 +232,7 @@ final class ModuleBridge {
     if (id is! int || method is! String || args is! Map<String, Object?>) {
       return;
     }
+    if (raw.length > _maxMessageLength && method != 'objects.saveText') return;
     unawaited(_answer(id, method, args));
   }
 
@@ -406,6 +426,29 @@ final class ModuleBridge {
           throw const _Refusal('out-of-order', 'The module is not mounted');
         }
         return _saveObject(save, _objectIdOf(args['object']));
+      case 'objects.saveText':
+        final save = _window(_handlers.onSaveText, method);
+        if (!_ready) {
+          throw const _Refusal('out-of-order', 'The module is not mounted');
+        }
+        final name = _text(args, 'name', max: 1024);
+        final type = _text(args, 'type', max: 64);
+        final text = args['text'];
+        if (text is! String) {
+          throw const _Refusal('invalid-argument', 'text must be text');
+        }
+        final List<int> bytes;
+        try {
+          bytes = encodeSaveText(type, text);
+        } on SaveTextTooLarge {
+          throw const _Refusal('too-large', 'The table is too large to save');
+        } on ArgumentError {
+          throw const _Refusal(
+            'invalid-argument',
+            'Only valid UTF-8 text/csv is accepted',
+          );
+        }
+        return _saveText(save, name, bytes);
       case 'uploads.take':
         final take = _window(_handlers.onTakeUploads, method);
         if (!_verified || _ready || _uploadsAsked) {
@@ -475,14 +518,26 @@ final class ModuleBridge {
     Future<bool> Function(String id) save,
     String id,
   ) async {
-    if (_saving) throw const _Refusal('busy', 'A file is already being saved');
-    _saving = true;
     try {
-      return {'saved': await save(id)};
+      return await _oneSave(() => save(id));
     } on ObjectNotFound {
       throw const _Refusal('not-found', 'The object cannot be saved');
     } on ObjectNotSavable {
       throw const _Refusal('unsupported', 'This object has no file to save');
+    }
+  }
+
+  Future<Object?> _saveText(
+    SaveTextHandler save,
+    String name,
+    List<int> bytes,
+  ) => _oneSave(() => save(name: name, bytes: bytes));
+
+  Future<Object?> _oneSave(Future<bool> Function() save) async {
+    if (_saving) throw const _Refusal('busy', 'A file is already being saved');
+    _saving = true;
+    try {
+      return {'saved': await save()};
     } finally {
       _saving = false;
     }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Details, type Hit } from "../src/launcher/details.ts";
+import { resultLine } from "../src/launcher/line.ts";
 import { folderOf } from "../src/place.ts";
 import { loadTexts } from "../src/texts/index.ts";
 
@@ -113,6 +114,45 @@ describe("what a search row can say more", () => {
       expect(folderOf(mine)).toBe("Docs");
       expect(folderOf({ subtitle: "Home" })).toBe("Home");
       expect(folderOf({})).toBeUndefined();
+    } finally {
+      await loadTexts("en");
+    }
+  });
+
+  it("builds_the_line_of_an_event_and_a_contact_in_german", async () => {
+    const subtitle = "The line of the server";
+    const now = new Date("2026-12-31T12:00:00Z");
+    const shown = (line: NonNullable<Hit["line"]> | null, locale = "de") =>
+      resultLine(hit("calendar/event", 1, { subtitle, line }), locale, now);
+    const day = "2027-03-23";
+    const event = { day, time: "10:00", place: "household" };
+    expect(shown(event)).toBe(subtitle);
+    try {
+      for (const locale of ["de", "de-x-formal"]) {
+        await loadTexts(locale);
+        for (const [line, german] of [
+          [{ day: "2026-12-31", place: "private" }, "Do., 31. Dez. · Privat"],
+          [event, "Di., 23. März 2027, 10:00 · Haushalt"],
+          [
+            {
+              ...event,
+              zone: "Asia/Tokyo",
+              place: "named",
+              place_name: "Private",
+            },
+            "Di., 23. März 2027, 10:00 Asia/Tokyo · Private",
+          ],
+          [{ about: "Private", place: "private" }, "Private · Privat"],
+          [{ place: "household" }, "Haushalt"],
+          // An older server, and words this page does not know.
+          [null, subtitle],
+          [{}, subtitle],
+          [{ place: "planet" }, subtitle],
+          [{ place: "named" }, subtitle],
+          [{ day: "soon", place: "private" }, subtitle],
+        ] as const)
+          expect(shown(line, locale)).toBe(german);
+      }
     } finally {
       await loadTexts("en");
     }
