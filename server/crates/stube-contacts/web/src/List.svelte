@@ -1,14 +1,15 @@
 <script lang="ts">
-  import { Icon, ListView, type Point } from "@stube/ui";
+  import { Icon, LineHeights, ListView, type Point } from "@stube/ui";
   import type { Ref, Row } from "./api.ts";
   import Avatar from "./Avatar.svelte";
   import { texts } from "./texts/index.ts";
   import { letterOf } from "./words.ts";
 
   const ROW = 60;
-  /** What two lines of text need. More than a row has when the text is large. */
-  let lines = $state(0);
-  const rowHeight = $derived(Math.max(ROW, lines + 16));
+  /** What a line of text needs; two are more than a row has when the text is large. */
+  let body = $state(0);
+  let meta = $state(0);
+  const rowHeight = $derived(Math.max(ROW, body + meta + 16));
   let {
     rows,
     mark,
@@ -66,9 +67,7 @@
   onkeydowncapture={() => (keyed = true)}
   onpointerdowncapture={() => (keyed = false)}
 >
-  <span class="lines text" bind:clientHeight={lines} aria-hidden="true">
-    <span>&nbsp;</span><span class="about">&nbsp;</span>
-  </span>
+  <LineHeights bind:body bind:meta />
   <ListView
     label={texts().contacts}
     {items}
@@ -115,10 +114,6 @@
     position: relative;
     flex: 1 0 12rem;
     min-block-size: 0;
-  }
-  .lines {
-    position: absolute;
-    visibility: hidden;
   }
   .letter {
     flex: none;

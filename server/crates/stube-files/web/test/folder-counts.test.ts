@@ -45,7 +45,12 @@ afterEach(async () => {
 
 async function open(api: Record<string, unknown> = {}) {
   // jsdom has no layout, and a list draws only what its height holds.
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 600 });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.closest(".lines") ? 0 : 600;
+    },
+  });
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({

@@ -117,6 +117,7 @@ A module that ships a Flutter package (`stube_photos`) implements `NativeModule`
 | `RestoreDialog` | What a person deleted and can restore: name, content, last day. Says when it loads, is empty or failed.          |
 | `Tabs`        | Switching between views in one place; automatic activation.                                                        |
 | `Toolbar`     | A row of controls that is one tab stop, with arrow keys inside.                                                    |
+| `LineHeights` | What a line of text needs now, so that the rows of a list grow with large text.                                    |
 | `ListView`    | A virtualised list with single or multiple selection; one tab stop; can be a drag source.                          |
 | `GridView`    | The same as `ListView` laid out as a grid of tiles.                                                                |
 | `CoverGrid`   | Albums as tiles with a cover, a title and one line; each tile is a button, `onmenu` offers its actions.             |
