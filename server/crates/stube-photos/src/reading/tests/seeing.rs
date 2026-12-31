@@ -3,8 +3,9 @@
 use axum::Extension;
 use axum::Router;
 use axum::body::Body;
-use http::{Request, StatusCode};
+use http::{HeaderMap, Request, StatusCode};
 use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
+use stube_sdk::route::RouteSpec;
 use tower::ServiceExt as _;
 
 use super::*;
@@ -19,7 +20,7 @@ const NOT_FOUND: &str = "urn:stube:problem:not-found";
 
 impl World {
     /// A new photo in the library of `owner` that shows `person`.
-    async fn shows(&self, person: Uuid, owner: &Principal) -> Uuid {
+    pub(super) async fn shows(&self, person: Uuid, owner: &Principal) -> Uuid {
         let photo = self.library_photo("a photo").await;
         self.belongs(photo, owner).await;
         self.add_face(photo, person).await;
@@ -27,24 +28,37 @@ impl World {
     }
 
     async fn add_face(&self, photo: Uuid, person: Uuid) {
+        self.add_face_like(photo, Some(person), 1.0).await;
+    }
+
+    pub(super) async fn add_face_like(
+        &self,
+        photo: Uuid,
+        person: Option<Uuid>,
+        quality: f32,
+    ) -> Uuid {
+        let id = Uuid::now_v7();
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query(
             "INSERT INTO m_photos.ml_faces (household_id, id, asset_id, asset_revision, \
                model_key, box, landmarks, score, quality, embedding, person_id, assignment) \
-             VALUES ($1, $2, $3, 1, 'faces-yunet-sface@1', '{0,0,1,1}', \
-               array_fill(0.5::real, ARRAY[10]), 1, 1, array_fill(0::real, ARRAY[128]), $4, 'manual')",
+             VALUES ($1, $2, $3, 1, 'faces-yunet-sface@1', '{0,0,1,0.5}', \
+               array_fill(0.5::real, ARRAY[10]), 1, $5, array_fill(0::real, ARRAY[128]), $4, \
+               CASE WHEN $4 IS NULL THEN 'pending' ELSE 'manual' END)",
         )
         .bind(self.home)
-        .bind(Uuid::now_v7())
+        .bind(id)
         .bind(photo)
         .bind(person)
+        .bind(quality)
         .execute(tx.conn())
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        id
     }
 
-    async fn belongs(&self, photo: Uuid, owner: &Principal) {
+    pub(super) async fn belongs(&self, photo: Uuid, owner: &Principal) {
         let file = Uuid::now_v7();
         let account = owner.account_id().unwrap().uuid();
         let add = [
@@ -62,13 +76,13 @@ impl World {
         self.allow(owner, &add.map(TupleWrite::permanent)).await;
     }
 
-    async fn allow(&self, actor: &Principal, add: &[TupleWrite]) {
+    pub(super) async fn allow(&self, actor: &Principal, add: &[TupleWrite]) {
         let mut tx = begin(self.test_db.db(), self.home).await;
         engine().write(&mut tx, actor, add, &[]).await.unwrap();
         tx.commit().await.unwrap();
     }
 
-    async fn member(&self, role: &str) -> Principal {
+    pub(super) async fn member(&self, role: &str) -> Principal {
         member(self.test_db.db(), self.home, role).await
     }
 
@@ -105,7 +119,18 @@ impl World {
         } else {
             None
         };
-        let app = crate::http::routes(&hook)
+        let (status, _, body) = self.get(crate::http::routes(&hook), principal, path).await;
+        (status, body)
+    }
+
+    /// Reads `path` of `routes` as `principal`.
+    pub(super) async fn get(
+        &self,
+        routes: Vec<RouteSpec>,
+        principal: &Principal,
+        path: &str,
+    ) -> (StatusCode, HeaderMap, serde_json::Value) {
+        let app = routes
             .into_iter()
             .fold(Router::new(), |app, route| {
                 app.route(route.path, route.handler)
@@ -114,17 +139,27 @@ impl World {
             .with_state(self.reading.store.ctx().unwrap().clone());
         let request = Request::get(path).body(Body::empty()).unwrap();
         let response = app.oneshot(request).await.unwrap();
-        let status = response.status();
+        let (status, headers) = (response.status(), response.headers().clone());
         let body = axum::body::to_bytes(response.into_body(), 1 << 20).await;
-        (status, serde_json::from_slice(&body.unwrap()).unwrap())
+        let body = serde_json::from_slice(&body.unwrap()).unwrap();
+        (status, headers, body)
     }
+}
+
+pub(super) fn link(world: &World) -> Principal {
+    Principal::mint_link(
+        GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
+        world.home,
+        stube_sdk::principal::Jti::new("link"),
+        ["photos:read"].into_iter().collect(),
+    )
 }
 
 fn not_found() -> Result<Vec<Uuid>, String> {
     Err(NOT_FOUND.to_owned())
 }
 
-fn global(kind: &str, id: Uuid) -> String {
+pub(super) fn global(kind: &str, id: Uuid) -> String {
     GlobalId::from_parts("photos", kind, id)
         .unwrap()
         .to_string()
@@ -343,12 +378,7 @@ async fn person_filter_refuses_whom_the_caller_does_not_see() {
     world.belongs(photo, &guest).await;
     let other = household(world.test_db.db(), "Other").await;
     let stranger = member(world.test_db.db(), other, "owner").await;
-    let link = Principal::mint_link(
-        GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
-        world.home,
-        stube_sdk::principal::Jti::new("link"),
-        ["photos:read"].into_iter().collect(),
-    );
+    let link = link(&world);
     let person = global("person", anna);
 
     for path in ["/timeline/buckets", "/timeline/buckets/2026-01"] {

@@ -137,11 +137,11 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 #### Scenario: List persons
 
 - **WHEN** Alice reads `GET /api/photos/v1/persons`
-- **THEN** she gets the persons she may see, ordered by the number of their faces on assets she may view (descending) then ID, each with `id`, `name` (or null), `hidden`, `cover {face, asset, box}` and `revision`, paginated with `next_cursor`
+- **THEN** she gets the persons she may see, ordered by the number of photos in which she sees them (descending) then ID, each with `id`, `name` (or null), `hidden`, `cover {face, asset, box {x, y, width, height}}` and `revision`, paginated with `next_cursor`
 
 #### Scenario: Order does not reveal hidden faces
 
-- **WHEN** Anna has 5 faces on assets Bob may view and 50 on Alice's private assets, and Ben has 10 faces, all on assets Bob may view
+- **WHEN** Anna is in 5 photos Bob may view and in 50 of Alice's private photos, and Ben is in 10 photos, all of which Bob may view
 - **THEN** Bob's list orders Ben before Anna
 
 #### Scenario: Person only in private photos

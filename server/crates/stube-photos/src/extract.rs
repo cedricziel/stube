@@ -2173,6 +2173,11 @@ pub(crate) mod tests {
         ctx
     }
 
+    fn sealed_cursors() -> stube_gateway::SealedCursors {
+        let (keys, _) = stube_db::sealer::KeyRing::generate(1).unwrap();
+        stube_gateway::SealedCursors::new(Arc::new(stube_db::sealer::PgSealer::new(keys)))
+    }
+
     pub(crate) fn context_builder(
         config: serde_json::Value,
         db: &stube_db::Db,
@@ -2209,7 +2214,7 @@ pub(crate) mod tests {
             .content(content)
             .sealer(Arc::new(stube_testkit::fakes::NoSealer))
             .household_modules(modules)
-            .cursors(Arc::new(stube_testkit::fakes::NoCursors))
+            .cursors(Arc::new(sealed_cursors()))
     }
 
     pub(crate) fn exif_jpeg() -> Vec<u8> {

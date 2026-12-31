@@ -103,6 +103,13 @@ class PhotosApi {
     query: {'v': v?.toString(), 'include_hidden': includeHidden?.toString()},
   );
 
+  /// getPerson
+  Future<PhotosPerson> getPerson({required String id}) =>
+      _client.get<PhotosPerson>(
+        '/api/photos/v1/persons/${id}',
+        decode: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
+      );
+
   /// getPhotosStatus
   Future<PhotosStatus> getPhotosStatus() => _client.get<PhotosStatus>(
     '/api/photos/v1/status',
@@ -190,6 +197,16 @@ class PhotosApi {
     item: (json) => PhotosAlbumSummary.fromJson(json as Map<String, dynamic>),
   );
 
+  /// listAssetFaces
+  Future<PhotosAssetFaces> listAssetFaces({
+    required String id,
+    bool? includeHidden,
+  }) => _client.get<PhotosAssetFaces>(
+    '/api/photos/v1/assets/${id}/faces',
+    query: {'include_hidden': includeHidden?.toString()},
+    decode: (json) => PhotosAssetFaces.fromJson(json as Map<String, dynamic>),
+  );
+
   /// listLeftBehindAlbums
   Future<PhotosLeftBehindPage> listLeftBehindAlbums({
     String? cursor,
@@ -210,6 +227,63 @@ class PhotosApi {
     query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
     item: (json) =>
         PhotosLeftBehindAlbum.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersonFaces
+  Future<PhotosPersonFacePage> listPersonFaces({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.get<PhotosPersonFacePage>(
+    '/api/photos/v1/persons/${id}/faces',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    decode: (json) =>
+        PhotosPersonFacePage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersonFaces, all pages.
+  Stream<PhotosPersonFace> listPersonFacesAll({
+    required String id,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/photos/v1/persons/${id}/faces',
+    query: {'cursor': cursor?.toString(), 'limit': limit?.toString()},
+    item: (json) => PhotosPersonFace.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersons
+  Future<PhotosPersonPage> listPersons({
+    String? q,
+    bool? includeHidden,
+    String? cursor,
+    int? limit,
+  }) => _client.get<PhotosPersonPage>(
+    '/api/photos/v1/persons',
+    query: {
+      'q': q?.toString(),
+      'include_hidden': includeHidden?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    decode: (json) => PhotosPersonPage.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// listPersons, all pages.
+  Stream<PhotosPerson> listPersonsAll({
+    String? q,
+    bool? includeHidden,
+    String? cursor,
+    int? limit,
+  }) => _client.pages(
+    '/api/photos/v1/persons',
+    query: {
+      'q': q?.toString(),
+      'include_hidden': includeHidden?.toString(),
+      'cursor': cursor?.toString(),
+      'limit': limit?.toString(),
+    },
+    item: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
   );
 
   /// listPhoneBackups

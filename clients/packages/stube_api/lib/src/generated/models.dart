@@ -8562,6 +8562,48 @@ class PhotosAssetCamera {
   };
 }
 
+/// A face in a photo.
+class PhotosAssetFace {
+  const PhotosAssetFace({required this.box, required this.id, this.person});
+
+  factory PhotosAssetFace.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetFace(
+        box: PhotosFaceBox.fromJson(json['box'] as Map<String, dynamic>),
+        id: json['id'] as String,
+        person: json['person'] == null
+            ? null
+            : PhotosFaceOwner.fromJson(json['person'] as Map<String, dynamic>),
+      );
+
+  final PhotosFaceBox box;
+  final String id;
+  final PhotosFaceOwner? person;
+  Map<String, dynamic> toJson() => {
+    'box': box.toJson(),
+    'id': id,
+    if (person != null) 'person': person!.toJson(),
+  };
+}
+
+/// The faces in a photo.
+class PhotosAssetFaces {
+  const PhotosAssetFaces({required this.items});
+
+  factory PhotosAssetFaces.fromJson(Map<String, dynamic> json) =>
+      PhotosAssetFaces(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => PhotosAssetFace.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+      );
+
+  final List<PhotosAssetFace> items;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+  };
+}
+
 class PhotosAssetLocation {
   const PhotosAssetLocation({
     this.altitude,
@@ -8701,6 +8743,74 @@ class PhotosDownloadRequest {
     if (album != null) 'album': album!,
     if (assets != null) 'assets': assets!.map((item) => item).toList(),
   };
+}
+
+/// The place of a face as parts of the upright picture, from 0 to 1.
+class PhotosFaceBox {
+  const PhotosFaceBox({
+    required this.height,
+    required this.width,
+    required this.x,
+    required this.y,
+  });
+
+  factory PhotosFaceBox.fromJson(Map<String, dynamic> json) => PhotosFaceBox(
+    height: json['height'] as double,
+    width: json['width'] as double,
+    x: json['x'] as double,
+    y: json['y'] as double,
+  );
+
+  final double height;
+  final double width;
+  final double x;
+  final double y;
+  Map<String, dynamic> toJson() => {
+    'height': height,
+    'width': width,
+    'x': x,
+    'y': y,
+  };
+}
+
+/// A face and where it is.
+class PhotosFaceInPhoto {
+  const PhotosFaceInPhoto({
+    required this.asset,
+    required this.box,
+    required this.face,
+  });
+
+  factory PhotosFaceInPhoto.fromJson(Map<String, dynamic> json) =>
+      PhotosFaceInPhoto(
+        asset: json['asset'] as String,
+        box: PhotosFaceBox.fromJson(json['box'] as Map<String, dynamic>),
+        face: json['face'] as String,
+      );
+
+  final String asset;
+  final PhotosFaceBox box;
+  final String face;
+  Map<String, dynamic> toJson() => {
+    'asset': asset,
+    'box': box.toJson(),
+    'face': face,
+  };
+}
+
+/// Whose face it is.
+class PhotosFaceOwner {
+  const PhotosFaceOwner({required this.id, this.name});
+
+  factory PhotosFaceOwner.fromJson(Map<String, dynamic> json) =>
+      PhotosFaceOwner(
+        id: json['id'] as String,
+        name: json['name'] == null ? null : json['name'] as String,
+      );
+
+  final String id;
+  final String? name;
+  Map<String, dynamic> toJson() => {'id': id, if (name != null) 'name': name!};
 }
 
 /// What reads the photos, so that they are found by what they show.
@@ -8872,6 +8982,113 @@ class PhotosNewAlbum {
   Map<String, dynamic> toJson() => {
     if (description != null) 'description': description!,
     'title': title,
+  };
+}
+
+/// Someone whose face is in photos.
+class PhotosPerson {
+  const PhotosPerson({
+    required this.cover,
+    required this.hidden,
+    required this.id,
+    this.name,
+    required this.revision,
+  });
+
+  factory PhotosPerson.fromJson(Map<String, dynamic> json) => PhotosPerson(
+    cover: PhotosFaceInPhoto.fromJson(json['cover'] as Map<String, dynamic>),
+    hidden: json['hidden'] as bool,
+    id: json['id'] as String,
+    name: json['name'] == null ? null : json['name'] as String,
+    revision: json['revision'] as int,
+  );
+
+  final PhotosFaceInPhoto cover;
+  final bool hidden;
+  final String id;
+  final String? name;
+  final int revision;
+  Map<String, dynamic> toJson() => {
+    'cover': cover.toJson(),
+    'hidden': hidden,
+    'id': id,
+    if (name != null) 'name': name!,
+    'revision': revision,
+  };
+}
+
+/// A face of a person.
+class PhotosPersonFace {
+  const PhotosPersonFace({
+    required this.asset,
+    required this.assignment,
+    required this.box,
+    required this.id,
+  });
+
+  factory PhotosPersonFace.fromJson(Map<String, dynamic> json) =>
+      PhotosPersonFace(
+        asset: json['asset'] as String,
+        assignment: json['assignment'] as String,
+        box: PhotosFaceBox.fromJson(json['box'] as Map<String, dynamic>),
+        id: json['id'] as String,
+      );
+
+  final String asset;
+  final String assignment;
+  final PhotosFaceBox box;
+  final String id;
+  Map<String, dynamic> toJson() => {
+    'asset': asset,
+    'assignment': assignment,
+    'box': box.toJson(),
+    'id': id,
+  };
+}
+
+/// One page of the faces of a person.
+class PhotosPersonFacePage {
+  const PhotosPersonFacePage({required this.items, this.nextCursor});
+
+  factory PhotosPersonFacePage.fromJson(Map<String, dynamic> json) =>
+      PhotosPersonFacePage(
+        items: (json['items'] as List<dynamic>)
+            .map(
+              (item) => PhotosPersonFace.fromJson(item as Map<String, dynamic>),
+            )
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<PhotosPersonFace> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
+  };
+}
+
+/// One page of people.
+class PhotosPersonPage {
+  const PhotosPersonPage({required this.items, this.nextCursor});
+
+  factory PhotosPersonPage.fromJson(Map<String, dynamic> json) =>
+      PhotosPersonPage(
+        items: (json['items'] as List<dynamic>)
+            .map((item) => PhotosPerson.fromJson(item as Map<String, dynamic>))
+            .toList(),
+        nextCursor: json['next_cursor'] == null
+            ? null
+            : json['next_cursor'] as String,
+      );
+
+  final List<PhotosPerson> items;
+  final String? nextCursor;
+  Map<String, dynamic> toJson() => {
+    'items': items.map((item) => item.toJson()).toList(),
+    if (nextCursor != null) 'next_cursor': nextCursor!,
   };
 }
 

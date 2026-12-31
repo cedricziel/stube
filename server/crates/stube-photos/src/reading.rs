@@ -19,6 +19,7 @@ mod faces;
 mod forget;
 mod library;
 mod people;
+mod people_api;
 mod query;
 mod seed;
 mod work;
@@ -329,6 +330,9 @@ impl PhotoIntelligence for Reading {
             );
         }
         cluster::contribute(contributions, self);
+        for route in people_api::routes(&self.store) {
+            contributions.add(route);
+        }
         contributions.add(
             JobKind::new(FORGET, Arc::new(forget::Handler(self.clone())))
                 .priority(-1)

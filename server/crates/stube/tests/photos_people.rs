@@ -47,6 +47,17 @@ fn photos(f: &Fixture, account: AccountId, person: &str) -> Vec<String> {
     ids
 }
 
+/// The people that `account` gets listed.
+fn people(f: &Fixture, account: AccountId) -> Vec<String> {
+    let token = f.token_for(account, "user", SCOPES, "/api");
+    let reply = f.rest(&token, "GET", "/api/photos/v1/persons", None);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    let items = reply.body["items"].as_array().unwrap().iter();
+    items
+        .map(|item| item["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() {
     let fake = fake_worker().await;
@@ -72,6 +83,8 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     let found = "SELECT 'stube:photos:person:' || person_id FROM m_photos.ml_faces \
                  WHERE person_id IS NOT NULL GROUP BY person_id HAVING count(*) = 3";
     let anna = wait_for(&admin, found).await;
+    assert_eq!(people(&f, f.account), std::slice::from_ref(&anna));
+    assert_eq!(people(&f, bob), Vec::<String>::new());
 
     let all = photos(&f, f.account, &anna);
     assert_eq!(all.len(), 3);
@@ -94,8 +107,15 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     let passed_on = "SELECT asset_id::text FROM m_photos.album_grants";
     wait_for(&admin, passed_on).await;
     assert_eq!(photos(&f, bob, &anna), all[..1]);
+    assert_eq!(people(&f, bob), std::slice::from_ref(&anna));
+    let photo = all[0].rsplit(':').next().unwrap();
+    let as_bob = f.token_for(bob, "user", SCOPES, "/api");
+    let path = format!("/api/photos/v1/assets/{photo}/faces");
+    let faces = f.rest(&as_bob, "GET", &path, None);
+    assert_eq!(faces.body["items"][0]["person"]["id"], anna);
 
     switch(false);
+    assert_eq!(people(&f, f.account), Vec::<String>::new());
     assert_eq!(months(&f, f.account, &anna).status, 404);
     f.stop().await;
 }

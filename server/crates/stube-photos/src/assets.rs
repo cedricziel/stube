@@ -344,6 +344,18 @@ async fn visible_asset(
     Ok((tx, row))
 }
 
+/// A transaction in which the caller sees the asset `id`; see [`visible_asset`].
+pub(crate) async fn open_visible(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    id: Uuid,
+    include_hidden: bool,
+) -> Result<HouseholdTx, Problem> {
+    let (tx, _) = visible_asset(ctx, scope, principal, id, include_hidden).await?;
+    Ok(tx)
+}
+
 /// Whether `still` withholds `clip` from the caller: the still is live, its pair with the
 /// clip still holds (see `pair_holds!`) and the caller may view it. Otherwise the caller
 /// sees the clip as an ordinary video.

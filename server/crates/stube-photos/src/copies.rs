@@ -67,6 +67,16 @@ impl Listed {
         (!self.hidden[at]).then_some(shown)
     }
 
+    /// Every id the caller sees and has not hidden, and beside each the listed one that stands
+    /// for it.
+    pub(crate) fn seen(&self) -> (Vec<Uuid>, Vec<Uuid>) {
+        self.ids
+            .iter()
+            .chain(self.others.keys())
+            .filter_map(|id| Some((*id, self.seen_as(*id)?)))
+            .unzip()
+    }
+
     /// The listed ids among `ids`, with their flags.
     pub(crate) fn only(&self, ids: &[Uuid]) -> Listed {
         let mut listed = Listed::default();
