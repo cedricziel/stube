@@ -143,6 +143,8 @@ unicode-normalization = "0.1.26"
 url = "2.5.9"
 utoipa = "6.0.0"
 uuid = { version = "1.29.3", features = ["std"] }
+wasmtime = "52.0.1"
+wat = "1"
 webauthn-rs = "0.6.2"
 wit-parser = "0.264.0"
 zeroize = "1.9.2"

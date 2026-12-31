@@ -1,0 +1,25 @@
+[package]
+name = "stube-wasm"
+description = "Runs modules that were built outside Stube as WebAssembly components."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[package.metadata.stube]
+kind = "core"
+
+[dependencies]
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+wasmtime = { workspace = true, default-features = false, features = ["async", "component-model", "cranelift", "runtime", "std"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros"] }
+wat.workspace = true
+
+[lints]
+workspace = true
