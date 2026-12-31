@@ -59,6 +59,21 @@ export const note: NoteTexts = {
     gone: "Sie können diese Notiz nicht mehr öffnen.",
     viewOnly: "Sie können diese Notiz ansehen, aber nicht ändern.",
   },
+  rescue: {
+    ...du.rescue,
+    line: (title) =>
+      `Sie können die Notiz „${title}“ nicht mehr öffnen. Ihr nicht gespeicherter Text ist noch hier.`,
+    title: "Ihr nicht gespeicherter Text",
+    about: (title) =>
+      `Sie können die Notiz „${title}“ nicht mehr öffnen. Dieser Text ist nur auf diesem Gerät.`,
+    text: "Ihr Text",
+    copied: "Ihr Text ist kopiert. Er bleibt auch auf diesem Gerät.",
+    notCopied:
+      "Der Text konnte nicht kopiert werden. Markieren Sie ihn hier und kopieren Sie ihn selbst.",
+    noNotes:
+      "Sie können in diesem Notizbuch keine Notizen hinzufügen. Wählen Sie ein anderes.",
+    unsure: `Stube hat das nicht bestätigt. ${HERE} Versuchen Sie es noch einmal.`,
+  },
   notDeleted: (title) =>
     `„${title}“ wurde nicht gelöscht. Versuchen Sie es noch einmal.`,
   ticks: {
