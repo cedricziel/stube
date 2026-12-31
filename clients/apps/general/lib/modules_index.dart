@@ -593,6 +593,11 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
     super.dispose();
   }
 
+  /// False for a module without a name and a protocol: it has nothing a member could use yet, so
+  /// turning it on is not offered (web Admin → Apps leaves it out too).
+  static bool _isOffered(ModuleItem module) =>
+      moduleName(module) != null || module.protocols.isNotEmpty;
+
   Widget _shareAction(Uri url, ModuleItem module) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
@@ -612,7 +617,10 @@ class _ModulesIndexState extends State<ModulesIndex> with AddressSharing {
         ModuleBrowserRow.nameOf(module, context);
     final rows =
         widget.modules
-            .where((module) => module.enabled || turnOn != null)
+            .where(
+              (module) =>
+                  module.enabled || (turnOn != null && _isOffered(module)),
+            )
             .toList()
           ..sort((a, b) {
             if (a.enabled != b.enabled) return a.enabled ? -1 : 1;

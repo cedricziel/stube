@@ -49,7 +49,8 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   func refresh(
     list: String? = nil, canRetry: Bool = true, toggling item: Shopping.Page.Item? = nil,
-    adding: Bool = false
+    adding: Bool = false,
+    completing chore: Shopping.Page.Chore? = nil
   ) {
     guard active else { return }
     retry?.cancel()
@@ -70,6 +71,9 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
     let request: Shopping.Request
     if adding {
       guard let list, path.last == list, let edit = shopping.confirmAdd(list: list) else { return }
+      request = edit
+    } else if let chore {
+      guard let list, path.last == list, let edit = shopping.complete(chore, list: list) else { return }
       request = edit
     } else if let item {
       guard let list, path.last == list, let edit = shopping.toggle(item, list: list) else { return }
@@ -155,6 +159,9 @@ struct ShoppingView: View {
         status
         if let page = shopping.page, shopping.message == nil {
           Section {
+            NavigationLink(value: Shopping.assigned) {
+              Label("My due tasks", systemImage: "checklist")
+            }
             ForEach(page.lists) { list in
               NavigationLink(value: list.id) {
                 Label {
@@ -186,7 +193,12 @@ struct ShoppingView: View {
         List {
           status
           if let page = shopping.pageForList(id) {
-            if shopping.showsEmpty { Label("No items", systemImage: "tray") }
+            if let next = page.next {
+              Label("Next due \(Shopping.Page.Chore.dateLabel(next))", systemImage: "checkmark")
+            }
+            if shopping.showsEmpty {
+              Label(id == Shopping.assigned ? "Nothing due" : "No items", systemImage: "tray")
+            }
             if shopping.weeklyUnavailable {
               Text("Weekly tasks unavailable. Update and reopen Hub on iPhone, then refresh.")
                 .font(.footnote)
@@ -194,16 +206,19 @@ struct ShoppingView: View {
             if shopping.conflict {
               Text("List changed. Review before trying again.").font(.footnote)
             }
-            if shopping.unconfirmed != nil && !shopping.loading {
+            if (shopping.unconfirmed != nil || shopping.completion != nil) && !shopping.loading {
               Text("Change unconfirmed. Refresh or retry the item.").font(.footnote)
             }
-            AddItem(phone: phone, list: id)
+            if id != Shopping.assigned { AddItem(phone: phone, list: id) }
             TaskRows(page: page, phone: phone)
           } else if shopping.message == nil {
             ProgressView("Loading")
           }
         }
-        .navigationTitle(shopping.page?.lists.first { $0.id == id }?.name ?? "List")
+        .navigationTitle(
+          id == Shopping.assigned ? "My due tasks" :
+            shopping.page?.lists.first { $0.id == id }?.name ?? "List"
+        )
         .modifier(WatchControls(phone: phone, list: id))
         .onAppear {
           if shopping.pageForList(id) == nil { phone.refresh(list: id) }
@@ -226,6 +241,7 @@ struct ShoppingView: View {
     if let message = shopping.message {
       VStack(alignment: .leading) {
         Text(message)
+        if shopping.completion != nil { Text("Completion unconfirmed. Refresh to check.") }
         if let updated = shopping.updated {
           Text("Updated \(updated, style: .time)").font(.footnote)
         }
@@ -288,12 +304,11 @@ private struct TaskRows: View {
     .accessibilityHint(retry ? "Retry change" : item.checked ? "Undo check" : "Check off")
     .disabled(phone.shopping.loading || phone.shopping.message != nil ||
       phone.shopping.draft != nil || phone.shopping.addition != nil ||
-      (phone.shopping.unconfirmed != nil && !retry))
+      phone.shopping.completion != nil || (phone.shopping.unconfirmed != nil && !retry))
   }
 
   var body: some View {
     let remaining = page.remaining
-    let weekly = page.weekly
     let completed = page.completed
     if !remaining.isEmpty {
       Section("To do · \(remaining.count)") {
@@ -302,18 +317,8 @@ private struct TaskRows: View {
         }
       }
     }
-    if !weekly.isEmpty {
-      Section("Weekly · \(weekly.count)") {
-        ForEach(weekly) { chore in
-          VStack(alignment: .leading) {
-            Text(chore.title).font(.headline)
-            Label("Due \(chore.dueDate)", systemImage: "repeat")
-              .font(.footnote)
-              .foregroundStyle(.orange)
-          }
-          .accessibilityElement(children: .combine)
-        }
-      }
+    if page.chores?.isEmpty == false {
+      ChoreRows(page: page, phone: phone)
     }
     if !completed.isEmpty {
       Section("Done · \(completed.count)") {
@@ -355,7 +360,8 @@ private struct AddItem: View {
         Button("Cancel", role: .cancel) { phone.editDraft(nil) }
       } else {
         Button("Add item", systemImage: "plus") { phone.editDraft("") }
-          .disabled(shopping.loading || shopping.message != nil || shopping.unconfirmed != nil)
+          .disabled(shopping.loading || shopping.message != nil || shopping.unconfirmed != nil ||
+            shopping.completion != nil)
       }
     }
   }

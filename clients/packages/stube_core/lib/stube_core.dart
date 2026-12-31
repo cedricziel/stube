@@ -14,6 +14,7 @@ export 'package:stube_api/stube_api.dart'
         HouseholdMembers,
         RecentDeletion,
         AddShoppingItem,
+        CompleteChore,
         SetShoppingChecked,
         ShoppingItem,
         TasksApi,

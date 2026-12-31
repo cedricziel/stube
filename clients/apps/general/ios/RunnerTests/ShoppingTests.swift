@@ -278,6 +278,56 @@ extension ShoppingTests {
     reader.receive(["status": "denied"], for: fetch, at: now)
     #expect(reader.page == nil)
   }
+
+  @Test func lostCompletionAdvancesOnce() throws {
+    var reader = Shopping()
+    var assigned = response
+    assigned["selected"] = "assigned"
+    assigned["today"] = "2027-01-03"
+    assigned["items"] = []
+    assigned["chores"] = [["id": "c", "title": "Bins", "due_on": "2026-12-25", "list": "l"]]
+    let bridge = ShoppingBridge()
+    let reply = bridge.reply(assigned, generation: bridge.generation, paired: true)
+    let first = reader.begin()
+    reader.receive(response, for: first, at: now)
+    let fetch = reader.begin(list: "assigned")
+    reader.receive(reply, for: fetch, at: now)
+    let row = try #require(reader.page?.weekly.first)
+    let intent = reader.complete(row, list: "assigned")
+    let edit = try #require(intent)
+    #expect(edit.arguments["due"] == "2026-12-25")
+    #expect(edit.arguments["source"] == "l")
+    #expect(bridge.forward(edit.arguments, paired: true) { _, _ in })
+    let duplicate = reader.complete(row, list: "assigned")
+    #expect(duplicate == nil)
+    reader.disconnect(at: now)
+    #expect(reader.page?.chores == nil)
+    let refresh = reader.begin()
+    reader.receive(reply, for: refresh, at: now)
+    let retry = reader.complete(row, list: "assigned")
+    #expect(retry?.arguments == edit.arguments)
+    let conflict = reader.receive(["status": "conflict"], for: try #require(retry), at: now)
+    #expect(conflict)
+    let reconcile = reader.begin()
+    #expect(reconcile.arguments["chore"] == nil)
+    assigned["chores"] = [["id": "c", "title": "Bins", "due_on": "2027-01-01", "list": "l"]]
+    reader.receive(assigned, for: reconcile, at: now)
+    let stale = reader.complete(row, list: "assigned")
+    #expect(stale == nil)
+    #expect(reader.completion == nil)
+    let current = try #require(reader.page?.weekly.first)
+    let newIntent = reader.complete(current, list: "assigned")
+    let next = try #require(newIntent)
+    #expect(next.arguments["key"] != edit.arguments["key"])
+    assigned["next"] = "2027-01-08"
+    assigned["chores"] = []
+    let saved = bridge.reply(assigned, generation: bridge.generation, paired: true)
+    reader.receive(saved, for: next, at: now)
+    #expect(reader.page?.next == "2027-01-08")
+    #expect(reader.showsEmpty)
+    reader.disconnect(at: now)
+    #expect(reader.page?.next == nil)
+  }
 }
 
 extension ShoppingTests {

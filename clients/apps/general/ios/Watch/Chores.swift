@@ -1,0 +1,45 @@
+import SwiftUI
+
+struct ChoreRows: View {
+  let page: Shopping.Page
+  @ObservedObject var phone: Phone
+
+  var body: some View {
+    let weekly = page.weekly
+    let assigned = page.selected == Shopping.assigned
+    Section(assigned ? "Due · \(weekly.count)" : "Weekly · \(weekly.count)") {
+      ForEach(weekly) { chore in
+        if let source = chore.list, let list = page.selected {
+          let retry = phone.shopping.completion?.matches(chore) == true
+          Button {
+            phone.refresh(list: list, completing: chore)
+          } label: {
+            Label {
+              details(chore, list: assigned ? page.lists.first { $0.id == source }?.name : nil)
+            } icon: {
+              Image(systemName: retry ? "arrow.clockwise" : "circle").foregroundStyle(.mint)
+            }
+          }
+          .accessibilityHint(retry ? "Retry completion" : "Complete this occurrence")
+          .disabled(phone.shopping.loading || phone.shopping.message != nil ||
+            phone.shopping.draft != nil || phone.shopping.addition != nil ||
+            phone.shopping.unconfirmed != nil || (phone.shopping.completion != nil && !retry))
+        } else {
+          details(chore, list: nil)
+        }
+      }
+    }
+  }
+
+  private func details(_ chore: Shopping.Page.Chore, list: String?) -> some View {
+    let overdue = chore.dueOn < (page.today ?? "")
+    return VStack(alignment: .leading) {
+      Text(chore.title).font(.headline)
+      if let list { Text(list).font(.footnote).foregroundStyle(.secondary) }
+      Label(overdue ? "Overdue · \(chore.dueDate)" : "Due \(chore.dueDate)", systemImage: "repeat")
+        .font(.footnote)
+        .foregroundStyle(.orange)
+    }
+    .accessibilityElement(children: .combine)
+  }
+}

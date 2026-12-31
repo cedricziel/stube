@@ -311,6 +311,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         onAuthenticationFailure: _endSession,
       ),
       home,
+      session.record.accountId,
     );
     return reader.read(call.arguments as Map<Object?, Object?>);
   }

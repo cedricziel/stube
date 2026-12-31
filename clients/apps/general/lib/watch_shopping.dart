@@ -6,6 +6,8 @@ import 'package:http/http.dart' as http;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' show StubeClient;
 
+import 'watch_chores.dart';
+
 /// The paired iOS bridge is absent on older Hub installations.
 const watchChannel = OptionalMethodChannel('dev.stube.general/watch');
 
@@ -17,7 +19,18 @@ void watchSignedOut() {
 /// Handles shared shopping requests for one lifetime of a Hub household.
 final class WatchShopping {
   /// [api] must stop supplying credentials when the household stops being current.
-  WatchShopping(this.api, this.household);
+  WatchShopping(
+    this.api,
+    this.household,
+    this.accountId, {
+    this.now = DateTime.now,
+  });
+
+  /// Account authenticated by Hub, never supplied by the Watch.
+  final String accountId;
+
+  /// Local calendar clock for weekly assignments.
+  final DateTime Function() now;
 
   /// Hub's session-bound client.
   final StubeClient api;
@@ -57,6 +70,62 @@ final class WatchShopping {
           .where((row) => row.kind == 'shared')
           .toList();
       if (stale()) return {'status': 'reset'};
+      final today = now().toIso8601String().substring(0, 10);
+      final directory = {
+        'status': 'ok',
+        'context': _context,
+        'household': home['name'] as String,
+        'lists': [
+          for (final row in lists)
+            {'id': row.id, 'name': row.name, 'legacy': ?row.legacy},
+        ],
+      };
+      if (args.containsKey('chore')) {
+        final source = args['source'];
+        final key = args['key'];
+        if (source is! String ||
+            key is! String ||
+            (args['list'] != 'assigned' && args['list'] != source) ||
+            !lists.any((row) => row.id == source)) {
+          return {'status': 'denied'};
+        }
+        final rows = await tasks.listChoresAll(listId: source).toList();
+        if (stale()) return {'status': 'reset'};
+        final chore = rows.where((row) => row.id == args['chore']).firstOrNull;
+        if (chore == null || chore.assignee != accountId) {
+          return {'status': 'denied'};
+        }
+        if (chore.dueOn != args['due'] ||
+            !isDueAssignment(chore, accountId, today)) {
+          return {'status': 'conflict'};
+        }
+        final updated =
+            await TasksApi(api.forMutation(key, retryConflict: false))
+                .completeChore(
+                  id: chore.id,
+                  body: CompleteChore(dueOn: chore.dueOn, takeOver: false),
+                );
+        if (stale()) return {'status': 'reset'};
+        final result = await read({'context': _context, 'list': args['list']});
+        if (result['status'] == 'ok') result['next'] = updated.dueOn;
+        return result;
+      }
+      if (args['list'] == 'assigned') {
+        final rows = await assignedChores(
+          tasks,
+          lists.map((l) => l.id),
+          accountId,
+          today,
+        );
+        if (stale()) return {'status': 'reset'};
+        return {
+          ...directory,
+          'selected': 'assigned',
+          'items': <Object>[],
+          'today': today,
+          'chores': rows,
+        };
+      }
       final selected =
           args['list'] as String? ??
           lists.where((row) => row.legacy == 'shopping').firstOrNull?.id ??
@@ -119,18 +188,18 @@ final class WatchShopping {
           : await tasks.listChoresAll(listId: selected).toList();
       if (stale()) return {'status': 'reset'};
       return {
-        'status': 'ok',
-        'context': _context,
-        'household': home['name'] as String,
-        'lists': [
-          for (final row in lists)
-            {'id': row.id, 'name': row.name, 'legacy': ?row.legacy},
-        ],
+        ...directory,
+        'today': today,
         'selected': ?selected,
         'items': [for (final item in items) item.toJson()],
         'chores': [
           for (final chore in chores)
-            {'id': chore.id, 'title': chore.title, 'due_on': chore.dueOn},
+            {
+              'id': chore.id,
+              'title': chore.title,
+              'due_on': chore.dueOn,
+              if (isDueAssignment(chore, accountId, today)) 'list': selected!,
+            },
         ],
       };
     } on StubeProblem catch (e) {

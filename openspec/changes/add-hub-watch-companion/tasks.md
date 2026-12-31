@@ -44,9 +44,9 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 
 ## 3. Complete due chores
 
-- [ ] 3.1 Start with `assignedChoresAcrossPages`. Show due and overdue assignments, excluding unassigned, private and inaccessible entries.
-- [ ] 3.2 Start with `lostCompletionAdvancesOnce`. Complete the displayed date, test denial and conflict and check the next date across clients.
-- [ ] 3.3 Run Tasks parity and paired device tests, verify and applicable CI.
+- [x] 3.1 Start with `assignedChoresAcrossPages`. Show due and overdue assignments, excluding unassigned, private and inaccessible entries.
+- [x] 3.2 Start with `lostCompletionAdvancesOnce`. Complete the displayed date, test denial and conflict and check the next date on refresh.
+- [ ] 3.3 Compare the next date across clients. Run Tasks parity and paired device tests, verify and applicable CI.
 
 ## 4. Check Today
 

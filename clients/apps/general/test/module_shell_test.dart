@@ -200,7 +200,7 @@ void main() {
     expect(find.text('Music'), findsWidgets);
 
     list.items = [
-      module('music', enabled: false),
+      module('music', name: 'Music', enabled: false),
       module('files', name: 'Files'),
       module('photos', name: 'Photos', icon: 'photos'),
     ];
@@ -243,7 +243,7 @@ void main() {
     ) async {
       list.items = [
         module('files', name: 'Files'),
-        module('calendar', enabled: false),
+        module('calendar', name: 'Calendar', enabled: false),
       ];
       if (refreshFails) {
         list
@@ -342,7 +342,7 @@ void main() {
     (tester) async {
       list.items = [
         module('files', nav: false),
-        module('music', enabled: false),
+        module('music', name: 'Music', enabled: false),
       ];
       await open(tester);
       // open() left Home for Settings, the only other destination.

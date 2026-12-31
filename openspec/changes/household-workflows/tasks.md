@@ -65,7 +65,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12b. Keep the shopping write in the authorized transaction
 
-- [ ] 12b.1 After group 12, fail `shopping_action_preserves_parent`, `foreign_action_transaction_denied`, `viewer_cannot_add_shopping_item` and `waiting_purchase_rechecks_revoked_access` before using the supplied transaction for the existing Tasks access checks, item, search effect and action receipt. Recheck access after waiting and on replay. A denied attempt creates no item or receipt. Never fall back to a new transaction on failure. Preserve household-only destinations, ordinary calls, chosen-person sharing and takeover after an owner leaves.
+- [x] 12b.1 After group 12, fail `shopping_action_preserves_parent`, `foreign_action_transaction_denied`, `viewer_cannot_add_shopping_item` and `waiting_purchase_rechecks_revoked_access` before using the supplied transaction for the existing Tasks access checks, item, search effect and action receipt. Recheck access after waiting and on replay. A denied attempt creates no item or receipt. Never fall back to a new transaction on failure. Preserve household-only destinations, ordinary calls, chosen-person sharing and takeover after an owner leaves.
 
 ## 12c. Serialize dispatch with source and rule changes
 

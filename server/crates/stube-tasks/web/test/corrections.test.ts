@@ -1,8 +1,17 @@
 import { createTestContext } from "@stube/sdk/testing";
 import { render, fireEvent, cleanup, waitFor } from "@testing-library/svelte";
 import axe from "axe-core";
-import { afterEach, test, expect } from "vitest";
+import { afterEach, test, expect, beforeEach, vi } from "vitest";
 import Root from "../src/Root.svelte";
+import { press as press_, meta } from "./more.ts";
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T10:00:00"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 afterEach(cleanup);
 const sam = { id: "sam", display_name: "Sam", username: "sam", role: "member" };
@@ -143,13 +152,7 @@ function open(server: ReturnType<typeof household>) {
         view.getByRole("button", { name }),
       );
     });
-  const click = async (name: string) => {
-    const button = await view.findByRole("button", { name });
-    await waitFor(() => {
-      expect(button.hasAttribute("disabled")).toBe(false);
-    });
-    await fireEvent.click(button);
-  };
+  const click = (name: string) => press_(view, name);
   const fill = async (label: string, value: string) =>
     fireEvent.input(await view.findByLabelText(label), { target: { value } });
   return { ...view, click, fill, value, reread, focused };
@@ -186,7 +189,7 @@ test("correct a task", async () => {
   await fireEvent.click(view.getByRole("combobox", { name: "Assigned to" }));
   await fireEvent.click(view.getByRole("option", { name: "Alex" }));
   await view.click("Save");
-  await view.findByText("Weekly · Alex · 2026-12-29");
+  await view.findByText(meta("Weekly · Alex · Dec 29"));
   expect(server.writes[1]?.body).toEqual({
     title: "Recycling",
     due_on: "2026-12-29",
