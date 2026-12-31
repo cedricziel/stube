@@ -67,7 +67,7 @@ export const note: NoteTexts = {
   },
   action: {
     save: "Notiz speichern",
-    copy: "Kopie in „Home“ speichern",
+    copy: "Kopie in „Eigene Dateien“ speichern",
     discard: "Meine Änderungen verwerfen",
   },
   leave: {
@@ -92,7 +92,7 @@ export const note: NoteTexts = {
     saved: (name, moved) =>
       `„${name}“ ist gespeichert.${moved ? " Seit dem Öffnen wurde die Notiz umbenannt oder verschoben." : ""}`,
     copied: (name, home, updates) =>
-      `Dein Text ist als „${name}“ gespeichert${home ? ", in „Home“ im Ordner „Notes“" : ""}.${updates ? " „Notiz speichern“ ändert ab jetzt diese Datei." : ""}`,
+      `Dein Text ist als „${name}“ gespeichert${home ? ", in „Eigene Dateien“ im Ordner „Notes“" : ""}.${updates ? " „Notiz speichern“ ändert ab jetzt diese Datei." : ""}`,
     changedAlone: (name) =>
       `Jemand anderes hat „${name}“ geändert, seit du die Notiz geöffnet hast. Deshalb wurde nichts überschrieben. ${HERE} In ihrem Ordner kannst du keine Dateien hinzufügen. Speichere eine Kopie in deinem eigenen Ordner „Notes“.`,
     changedCopied: (name, copy, updates) =>

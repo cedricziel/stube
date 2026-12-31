@@ -10,7 +10,7 @@ export const dialogs: DialogTexts = {
   destination: "Ziel",
   up: "Eine Ebene höher",
   spaces: "Bereiche",
-  home: "Home",
+  home: "Eigene Dateien",
   openingSpace: "Bereich wird geöffnet …",
   loading: "Wird geladen …",
   noFolders: "Hier sind keine Ordner.",

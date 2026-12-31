@@ -9,8 +9,8 @@ export const upload: UploadTexts = {
   folderName: (name, why) =>
     `Der Server nimmt den Ordnernamen „${name}“ nicht an. Er meldet: „${why}“. Benennen Sie den Ordner um und fügen Sie ihn noch einmal hinzu.`,
   expired:
-    "Die geteilte Datei ist abgelaufen. Teilen Sie sie noch einmal mit Dateien.",
-  gone: "Die geteilte Datei ist nicht mehr verfügbar. Teilen Sie sie noch einmal mit Dateien.",
+    "Die geteilte Datei ist abgelaufen. Teilen Sie sie noch einmal mit der App „Dateien“.",
+  gone: "Die geteilte Datei ist nicht mehr verfügbar. Teilen Sie sie noch einmal mit der App „Dateien“.",
   noSpace: ({ extensions }) => {
     switch (extensions["scope"]) {
       case "account":
