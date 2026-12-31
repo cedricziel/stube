@@ -336,7 +336,8 @@ fn parse_feed(bytes: Vec<u8>) -> Result<Prepared, SubscriptionProblem> {
     let mut budget = Budget::new(WORK, MAX_STORED);
     let file = CalendarFile::read(bytes, &mut budget).map_err(|bad| match bad {
         BadFile::NotCalendar => SubscriptionProblem::NotCalendar,
-        BadFile::CutShort => SubscriptionProblem::Damaged,
+        BadFile::CutShort { private: true } => SubscriptionProblem::Private,
+        BadFile::CutShort { private: false } => SubscriptionProblem::Damaged,
         BadFile::TooLarge | BadFile::TooMuchWork => SubscriptionProblem::TooLarge,
     })?;
     if file.private_is_unclear() {

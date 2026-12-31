@@ -180,7 +180,7 @@ fn refused(reason: BadFile) -> Problem {
             CoreProblem::Validation,
             "This is not a calendar file (.ics).",
         ),
-        BadFile::CutShort => (
+        BadFile::CutShort { .. } => (
             CoreProblem::Validation,
             "The end of this file is missing. Save it again from the other calendar.",
         ),
