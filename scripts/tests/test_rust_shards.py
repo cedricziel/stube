@@ -22,6 +22,7 @@ class RustShards(unittest.TestCase):
             sorted([*" ".join(whole).split(), "rust-test-server"]), sorted(parts)
         )
         count = len(split)
+        self.assertGreater(count, 0)
         self.assertEqual(
             split,
             [
