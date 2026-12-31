@@ -1,5 +1,6 @@
 import "@stube/tokens/tokens.css";
-import { render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { axeViolations } from "../axe.ts";
@@ -7,6 +8,27 @@ import { tabbable } from "../../src/focus.ts";
 import DialogHarness from "./DialogHarness.svelte";
 
 describe("Dialog", () => {
+  it("one_asked_for_again_right_after_it_closed_stays_open", async () => {
+    render(DialogHarness);
+    const opener = screen.getByRole("button", { name: "Rename" });
+    await userEvent.click(opener);
+    const dialog = screen.getByRole<HTMLDialogElement>("dialog");
+
+    // What Escape does: closed at once, the `close` event a task later. The next click is
+    // handled before that task.
+    const closed = new Promise((done) => {
+      dialog.addEventListener("close", done, { once: true });
+    });
+    dialog.close();
+    await tick();
+    await fireEvent.click(opener);
+    await closed;
+    await tick();
+
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    expect(dialog.open).toBe(true);
+  });
+
   it("traps_focus_and_restores", async () => {
     render(DialogHarness);
     const opener = screen.getByRole("button", { name: "Rename" });

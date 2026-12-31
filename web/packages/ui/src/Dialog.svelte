@@ -57,6 +57,8 @@
   let dialog: HTMLDialogElement | undefined = $state();
   let cornerBox: HTMLElement | undefined = $state();
   let opener: Element | null = null;
+  /** Shown, and not yet heard of as closed. */
+  let shown = false;
   let release: (() => void) | undefined;
 
   $effect(() => {
@@ -67,6 +69,7 @@
       moveFocus(() => {
         node.showModal();
       });
+      shown = true;
       release = layerHook.open?.(() => {
         if (locked) return false;
         shut();
@@ -130,12 +133,28 @@
     };
   });
 
+  // The browser closes a dialog at once and sends `close` a task later. A click in between could
+  // ask for the dialog again, which the late event would undo, so the attribute says it first.
+  $effect(() => {
+    if (!dialog) return;
+    const watch = new MutationObserver(closed);
+    watch.observe(dialog, { attributeFilter: ["open"] });
+    return () => {
+      watch.disconnect();
+    };
+  });
+
   // Removing an open dialog fires no `close` event.
   $effect(() => () => {
-    if (opener) closed();
+    if (shown) finish();
   });
 
   function closed(): void {
+    if (shown && !dialog?.open) finish();
+  }
+
+  function finish(): void {
+    shown = false;
     release?.();
     release = undefined;
     open = false;
