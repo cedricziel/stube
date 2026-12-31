@@ -11,6 +11,7 @@ void main() {
   var calendar = 200, chores = 200;
   var due = '2027-03-27';
   var empty = false;
+  var cancelNext = false;
   Completer<void>? gate;
   final queries = <Map<String, String>>[];
   final api = StubeClient(
@@ -43,7 +44,11 @@ void main() {
           await gate?.future;
           if (calendar != 200) return http.Response('{}', calendar);
           final first = !query.containsKey('cursor');
-          Map<String, Object> event(String start, {bool allDay = false}) => {
+          Map<String, Object> event(
+            String start, {
+            bool allDay = false,
+            bool cancelled = false,
+          }) => {
             'id': 'series',
             'calendar': 'visible',
             'title': 'Lunch',
@@ -54,6 +59,7 @@ void main() {
             'first': false,
             'changed': true,
             'too_often': false,
+            if (cancelled) 'cancelled': true,
             'etag': 'etag',
             'place': 'Secret',
             'recurrence_id': 'original',
@@ -66,7 +72,14 @@ void main() {
                     event('2027-03-28T01:30:00+01:00'),
                   ]
                 : [
-                    if (!empty) event('2027-03-28T13:00:00+02:00'),
+                    if (cancelNext)
+                      event('2027-03-28T13:00:00+02:00', cancelled: true),
+                    if (!empty)
+                      event(
+                        cancelNext
+                            ? '2027-03-28T14:00:00+02:00'
+                            : '2027-03-28T13:00:00+02:00',
+                      ),
                     event('2027-03-29T00:00:00+02:00'),
                   ],
             if (first) 'next_cursor': 'more',
@@ -90,6 +103,7 @@ void main() {
     due = '2027-03-27';
     queries.clear();
     empty = false;
+    cancelNext = false;
     gate = null;
   });
 
@@ -113,6 +127,15 @@ void main() {
     expect(refreshed['chores'], isEmpty);
     expect(refreshed['event'], isNull);
     expect(refreshed['calendarAvailable'], true);
+  });
+
+  test('a cancelled event is no longer the next one', () async {
+    cancelNext = true;
+    final result = await read();
+    expect(result['event'], {
+      'title': 'Lunch',
+      'start': '2027-03-28T14:00:00+02:00',
+    });
   });
 
   test('deniedSectionClearsIndependently', () async {

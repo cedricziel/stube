@@ -8,7 +8,7 @@ use calcard_next::{
     common::{PartialDateTime, timezone::Tz},
     icalendar::{
         ICalendar, ICalendarComponent, ICalendarComponentType, ICalendarParameter,
-        ICalendarParameterName, ICalendarProperty, ICalendarValue,
+        ICalendarParameterName, ICalendarProperty, ICalendarStatus, ICalendarValue,
         dates::{CalendarErrorType, CalendarEvent, TimeOrDelta},
     },
 };
@@ -146,6 +146,8 @@ pub struct Occurrence {
     /// Set when the event repeats too often to list its days. This is then its first
     /// day, which may be before the window.
     pub too_often: bool,
+    /// Whether this day is cancelled (RFC 5545, section 3.8.1.11).
+    pub cancelled: bool,
 }
 
 /// The days of one stored event that fall into the window, in order. `None` when the
@@ -379,6 +381,9 @@ impl Days<'_> {
                 .is_some_and(|original| Some(original.timestamp()) == self.first),
             changed: event.recurrence_id.is_some() && series != Some(event.comp_id),
             too_often: false,
+            cancelled: status(part)
+                .or_else(|| main.and_then(status))
+                .unwrap_or(false),
         })
     }
 
@@ -467,6 +472,16 @@ fn start(part: &ICalendarComponent) -> Option<(&PartialDateTime, bool)> {
         Some(ICalendarValue::PartialDateTime(at)) => Some((at, entry.tz_id().is_some())),
         _ => None,
     }
+}
+
+fn status(part: &ICalendarComponent) -> Option<bool> {
+    let entry = part.property(&ICalendarProperty::Status)?;
+    Some(
+        entry
+            .values
+            .iter()
+            .any(|value| matches!(value, ICalendarValue::Status(ICalendarStatus::Cancelled))),
+    )
 }
 
 pub(crate) fn has_time(part: &ICalendarComponent) -> bool {

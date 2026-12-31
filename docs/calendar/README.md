@@ -117,6 +117,20 @@ events on each day, and below it the list of the chosen day. **Day** shows the h
 list below them: choose an event in the hours to find it in the list, and choose it there to
 open it.
 
+### Cancelled events
+
+An event that another calendar app marks as cancelled stays in your calendar. It is crossed
+out where its title is shown, and the list of the day labels it **Cancelled**; a screen reader
+hears that word too. Long titles are shortened in the month and in the hours. A cancelled
+all-day bar keeps the title wide enough to stay crossed out and lets the **Cancelled** label
+shrink; in narrow week columns the label itself may be shortened, while the strike-through and
+the event's accessible name still say it is cancelled. The month may show only the crossed-out
+title; the list of the day always has the full title and label. When only one day of a repeating
+event is cancelled, only that day is marked. The watch leaves a cancelled event out when it
+looks for the next one.
+
+![Calendar showing March 2027 with the day list of Thursday, March 18 showing School trip crossed out and labelled Cancelled, the month shortening its title, and the calendars at the left](cancelled.png)
+
 ### The month
 
 ![Calendar showing March 2027 with today, March 17, marked, titles on the days that have events with the colour of their calendar at the edge, a lock at private ones, a list of the four events of that day with the name of each calendar beside the month, and at the left New event and the calendars with a checkbox each: Private and Chess club under Only you, Household under Shared with the household, and New calendar](month.png)
@@ -187,7 +201,8 @@ Stube does not remind you of birthdays yet.
 
 The picture is the real page with synthetic events. To render it again, run `make web`,
 then this from the repository root, and copy `week-wide-light.png` to
-`docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
+`docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png`,
+`cancelled-wide-light.png` to `docs/calendar/cancelled.png`,
 `calendar-wide-light.png` to `docs/calendar/calendar.png`, `calendars-phone-light.png` to
 `docs/calendar/calendars.png`, `birthdays-wide-light.png` to `docs/calendar/birthdays.png`, `which-phone-light.png` to `docs/calendar/which.png` and
 `following-phone-light.png` to `docs/calendar/following.png`:
@@ -603,7 +618,8 @@ curl -G -H "Authorization: Bearer $TOKEN" https://stube.example/api/calendar/v1/
 Each item is one day of one event, in order of start. Pass `next_cursor` as `cursor` for
 the next page. `incomplete: true` means that the range was too much work for one answer
 and events are missing: ask for a shorter range. `too_often: true` marks an event that
-repeats too often to work out, answered once.
+repeats too often to work out, answered once. `cancelled: true` is present only when the
+event, or that day, has `STATUS:CANCELLED`; other days leave the field out.
 
 The corresponding MCP tools are `calendar_get_event`, `calendar_put_event`,
 `calendar_update_event`, `calendar_move_event` and `calendar_delete_event`. Pass `stube:calendar:event:{id}` as `id` and the quoted

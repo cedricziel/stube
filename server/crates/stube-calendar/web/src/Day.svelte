@@ -46,6 +46,8 @@
           type="button"
           data-event={keyOf(event)}
           aria-current={keyOf(event) === chosen ? "true" : undefined}
+          class:cancelled={event.cancelled}
+          aria-label={event.cancelled ? `${title}, ${t.cancelled}` : undefined}
           onclick={() => {
             open(event);
           }}
@@ -60,6 +62,9 @@
             {#if event.birthday}<Icon name="birthday" size="sm" />{/if}
             {place.name}
           </span>
+        {/if}
+        {#if event.cancelled}
+          <span class="mark cancelled-mark">{t.cancelled}</span>
         {/if}
         {#if event.changed}<span class="mark">{t.day.changed}</span>
         {:else if event.repeats && !event.too_often && !event.birthday}
@@ -113,12 +118,18 @@
     background: var(--ground);
     font: var(--type-label);
   }
+  button.cancelled {
+    text-decoration: line-through;
+  }
   .mark {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
     color: var(--accent-ink);
     font: var(--type-label);
+  }
+  .mark.cancelled-mark {
+    color: var(--danger);
   }
   /* The whole row opens the event, and the title names it. */
   li {
