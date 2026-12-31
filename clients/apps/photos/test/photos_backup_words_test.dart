@@ -85,7 +85,11 @@ void main() {
             hold.messageOn(platform, automatic: automatic),
             hold.itemLabelOn(platform, automatic: automatic),
           ].join(' ');
-          expect(words, isNot(matches(RegExp('server|[Pp]hone(?![a-z])'))));
+          // The approved refused sign-in words name the server: whoever runs it has to look.
+          final barred = hold == PhotosBackupHold.signInRefused
+              ? '[Pp]hone(?![a-z])'
+              : 'server|[Pp]hone(?![a-z])';
+          expect(words, isNot(matches(RegExp(barred))));
           expect(words, isNot(contains('{')), reason: hold.code);
         }
       }
