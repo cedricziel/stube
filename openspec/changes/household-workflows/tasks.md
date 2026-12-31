@@ -33,7 +33,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 7. Declare a trusted comparison subscriber
 
-- [ ] 7.1 Fail `comparison_subscriber_requires_capability_and_exact_event` and `record_match_contract_round_trips_wit` before declaring a live household comparison subscriber and host-minted read-only matches on the delivery transaction. Check SDK and WIT parity. Registration alone must never grant access to a binding.
+- [x] 7.1 Fail `comparison_subscriber_requires_capability_and_exact_event` and `record_match_contract_round_trips_wit` before declaring a live household comparison subscriber and host-minted read-only matches on the delivery transaction. Check SDK and WIT parity. Registration alone must never grant access to a binding.
 
 ## 8. Stop automation chains
 
