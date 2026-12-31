@@ -337,7 +337,9 @@ A refused or failed request rolls back and counts nothing. A repeated one gets t
 before this rule is asked. The 429 itself is not kept, so the same key works later. **Refresh
 now** within a minute of the last attempt, or while an immediate read is waiting, asks for no
 read, so it answers as usual and counts nothing. The hourly job never counts and is never
-stopped by the limit. It also deletes old rows of people who did not come back.
+stopped by the limit. It also deletes old rows of people who did not come back. After a night
+without power, or when a guest becomes a member again, a calendar can show `failing` for up to
+two hours until its next read; that is true and accepted.
 
 The rows belong to the person and not to a calendar, so deleting and subscribing again resets
 nothing. The limit holds for a person in one household, because each transaction acts in one.

@@ -2104,7 +2104,9 @@ impl Held {
     }
 
     async fn entered(&self) {
-        self.entered.acquire().await.unwrap().forget();
+        let permit = tokio::time::timeout(Duration::from_secs(8), self.entered.acquire()).await;
+        assert!(permit.is_ok(), "a held outbound request never began");
+        permit.unwrap().unwrap().forget();
     }
 
     fn release(&self) {
@@ -5658,6 +5660,20 @@ async fn a_dead_read_is_not_current() {
     let viewer = sub_item(&f, &ben, &id)["subscription"].clone();
     assert_eq!(viewer["state"], "current", "{viewer}");
 
+    let late = format!(
+        "UPDATE m_calendar.subscriptions
+         SET refreshed_at=now()-interval '3 hours 1 minute',
+             asked_at=now()-interval '3 hours 1 minute'
+         WHERE calendar_id='{calendar}'"
+    );
+    admin_run(&f, late).await;
+    let late = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert_eq!(late["state"], "failing", "{late}");
+    assert_eq!(late["problem"], "delayed", "{late}");
+    let viewer = sub_item(&f, &ben, &id)["subscription"].clone();
+    assert_eq!(viewer["state"], "failing", "{viewer}");
+    assert!(viewer.get("problem").is_none(), "{viewer}");
+
     f.admin_sql(&[
         "DROP TRIGGER refuse_events ON m_calendar.events",
         "DROP FUNCTION m_calendar.refuse_events()",
@@ -6460,6 +6476,15 @@ async fn restored_subscription_is_read_again() {
         subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
     let subject = format!("stube:core:account:{}", ben.account.uuid());
     share_calendar(&f, &anna, &id, &subject, "viewer");
+    admin_run(
+        &f,
+        format!(
+            "UPDATE m_calendar.subscriptions
+             SET refreshed_at=now()-interval '4 days', asked_at=now()-interval '4 days'
+             WHERE calendar_id='{calendar}'"
+        ),
+    )
+    .await;
     let before = snapshot(&f, f.home, &anna, &id, calendar).await;
     let asked_sql = "SELECT asked_at FROM m_calendar.subscriptions
                      WHERE household_id=$1 AND calendar_id=$2";
@@ -6617,7 +6642,7 @@ async fn set_address(f: &Fixture, calendar: Uuid, address: &str) {
     let pool = f.admin_pool().await;
     sqlx::query(
         "UPDATE m_calendar.subscriptions
-         SET address=$3,answered_by=NULL,problem=NULL,attempt=NULL,asked_at=now()
+         SET address=$3,answered_by=NULL,problem=NULL,asked_at=now()
          WHERE household_id=$1 AND calendar_id=$2",
     )
     .bind(f.home)
@@ -6907,6 +6932,11 @@ async fn address_is_gone_after_30_days() {
             .to_owned(),
     )
     .await;
+    let before_purge = snapshot(&f, f.home, &ben, &kept_id, kept).await;
+    assert!(
+        before_purge.sub.address.is_some(),
+        "the kept calendar lost its address while its owner could return"
+    );
     run_added(&f).await;
     let pool = f.admin_pool().await;
     let rows: Vec<(Uuid, Option<Uuid>)> = stube_sdk::db::sqlx::query_as(
@@ -6927,16 +6957,14 @@ async fn address_is_gone_after_30_days() {
     pool.close().await;
     assert_eq!(rows, vec![(kept, None)]);
     assert_eq!(left, 0, "the deleted subscription kept its address");
-    let before_hourly = snapshot(&f, f.home, &ben, &kept_id, kept).await;
-    assert!(before_hourly.sub.address.is_some());
-    run_hourly(&f).await;
-    wait_kind_jobs(&f, "calendar.feeds", 1).await;
     let after = snapshot(&f, f.home, &ben, &kept_id, kept).await;
     assert_eq!(after.sub.address, None);
     assert_eq!(after.sub.answered_by, None);
     assert_eq!(after.sub.attempt, None);
     assert_eq!(after.sub.problem, None);
-    assert_eq!(after.events, before_hourly.events);
+    assert_eq!(after.sub.skipped, 0);
+    assert_eq!(after.sub.withheld, 0);
+    assert_eq!(after.events, before_purge.events);
     assert_eq!(
         sub_item(&f, &ben, &kept_id)["subscription"]["state"],
         "stopped"
@@ -7197,6 +7225,28 @@ async fn export_has_events_and_no_address() {
     assert_eq!(solo_json["name"], "Solo", "{solo_json}");
     assert_eq!(solo_json["subscribed"], true, "{solo_json}");
     assert!(solo_json["refreshed_at"].is_string(), "{solo_json}");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_of_never_read_subscription_keeps_null_refreshed_at() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let hold = outbound.hold_ok(sports_feed(SPORTS, SPORTS_END, ""));
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    hold.entered().await;
+    let stored = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(stored.sub.refreshed_at, None);
+    let files = export_files(&f, &anna.callers.0, "account").await;
+    let about_path = format!("calendar/added/{calendar}/calendar.json");
+    let about: Value = serde_json::from_str(&files[&about_path]).unwrap();
+    assert_eq!(about["name"], "School", "{about}");
+    assert_eq!(about["subscribed"], true, "{about}");
+    assert!(about.get("refreshed_at").is_some(), "{about}");
+    assert_eq!(about["refreshed_at"], Value::Null, "{about}");
+    hold.release();
+    wait_feed_jobs(&f, 1).await;
     f.stop().await;
 }
 
