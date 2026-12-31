@@ -12,9 +12,15 @@ import 'covered_library.dart';
 import 'library_scan.dart';
 import 'library_source.dart';
 import 'overdue_backup.dart';
+import 'run_progress.dart';
 
 /// How long items wait with nothing saved before the phone says so (mobile-apps A42).
 const stuckNoticeAfter = overdueBackupAfter;
+
+/// Whether, as far as a run that goes knows, something is still to be saved: before the library
+/// is listed it may be.
+bool stillWaits(RunProgress progress) =>
+    progress.itemsLeft != 0 || progress.itemsWaiting > 0;
 
 /// What the notice says, in the language of the account. It names no file, account or count: it
 /// is read on a locked phone.
@@ -51,7 +57,7 @@ abstract interface class StuckNoticePlatform {
   Future<void> cancel();
 
   /// Opens the phone's notification settings of this app.
-  Future<void> openSettings();
+  Future<void> showSettings();
 }
 
 /// `dev.stube.photos/stuck_notice` (`StuckNotice.kt`, `StuckNotice.swift`). Where it is missing
@@ -94,7 +100,7 @@ final class MethodChannelStuckNotice implements StuckNoticePlatform {
   Future<void> cancel() => _asked('cancel');
 
   @override
-  Future<void> openSettings() => _asked('openSettings');
+  Future<void> showSettings() => _asked('showSettings');
 }
 
 /// What the phone knows now about whether backup gets anywhere.
@@ -289,13 +295,18 @@ final class StuckNotice {
     if (await isOn()) await _write(saved: saved, since: since);
   }
 
-  /// A run just saved something: the day starts again, also should the run never end.
-  Future<void> saved(StuckNoticeWords words, {required DateTime now}) async {
+  /// A run just saved something: the day starts again while [waiting] says something else
+  /// does, and otherwise there is nothing to tell. Also should the run never end.
+  Future<void> saved(
+    StuckNoticeWords words, {
+    required DateTime now,
+    required bool waiting,
+  }) async {
     final state = await _read();
     if (state == null) return;
     await phone.cancel();
-    await phone.schedule(stuckNoticeAfter, words);
-    await _write(saved: state.saved, since: now);
+    if (waiting) await phone.schedule(stuckNoticeAfter, words);
+    await _write(saved: state.saved, since: waiting ? now : null);
   }
 
   /// Takes it back while another account is shown; the switch stays.

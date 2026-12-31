@@ -550,13 +550,17 @@ base class PhotosBackup {
     if (going != null) observer?.call(going);
   }
 
-  /// Told once for each run that saved something.
-  VoidCallback? onSaved;
-  var _toldSaved = false;
+  /// Told when a run first saved something, and again when that leaves nothing waiting.
+  void Function(bool waiting)? onSaved;
+  bool? _told;
 
   void _relay(RunProgress progress) {
-    if (progress.itemsDone > 0 && !_toldSaved) onSaved?.call();
-    _toldSaved = !progress.isFinal && progress.itemsDone > 0;
+    if (progress.itemsDone > 0) {
+      final waiting = stillWaits(progress);
+      if (waiting != _told) onSaved?.call(waiting);
+      _told = waiting;
+    }
+    if (progress.isFinal) _told = null;
     _going = progress.isFinal ? null : progress;
     _startWait.value = null;
     if (_kept) _card.show(progress);

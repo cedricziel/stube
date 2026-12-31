@@ -250,7 +250,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 #### Scenario: The phone says when backup is stuck, only for a person who asked
 
-- **GIVEN** the Backup screen's switch for the notice, which is off until the person turns it on
+- **GIVEN** the Backup screen's switch for the notice, which is offered only while automatic backup is on and is off until the person turns it on
 - **WHEN** they turn it on
 - **THEN** the phone asks for permission to show notifications then and not before
 - **AND** when the permission is refused or later withdrawn, the switch shows off, says that notifications are off for Stube Photos and offers the phone's settings
@@ -261,6 +261,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **WHEN** photos or videos wait and nothing has been saved for 24 hours, counted from when Stube Photos last saw something saved or, when that is later, first saw something waiting
 - **THEN** the phone shows one notice, also while Stube Photos is not running, with no file name, album, account, server or count
 - **AND** no further notice comes until something is saved or nothing waits any more
+- **AND** a run that saves the last waiting item takes the notice back at once, also when the run is ended right after
 - **AND** nothing is shown when the last try stopped only for the phone itself (Wi-Fi, charger, battery saver, no network or roaming); items that failed, are too large or were left out do not count as waiting
 - **AND** signing out turns the switch off and takes back a pending or shown notice; switching to another account takes it back
 

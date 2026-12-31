@@ -288,10 +288,11 @@ Future<bool> runScheduledBackupFor(
           StubeLanguage.ofDevice(PlatformDispatcher.instance.locales),
     ).backupWords.rules,
   );
-  var saved = false;
-  Future<void> noticeSaved() async {
+  // What the notice was last told of what waits, once something is saved.
+  bool? told;
+  Future<void> noticeSaved(bool waiting) async {
     try {
-      await notice.saved(words(), now: now());
+      await notice.saved(words(), now: now(), waiting: waiting);
     } on Object {
       // The look after the run sets it.
     }
@@ -302,9 +303,11 @@ Future<bool> runScheduledBackupFor(
     final result = await start.run(
       origin: RunOrigin.scheduled,
       observer: (progress) {
-        if (saved || progress.itemsDone == 0) return;
-        saved = true;
-        noted = noticeSaved();
+        if (progress.itemsDone == 0) return;
+        final waiting = stillWaits(progress);
+        if (waiting == told) return;
+        told = waiting;
+        noted = noted.then((_) => noticeSaved(waiting));
       },
       cancel: cancel,
       // Android's task lives as long as this does. An iPhone's background time is too short

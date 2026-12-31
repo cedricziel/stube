@@ -54,7 +54,7 @@ object StuckNotice {
                         manager(app).cancel(ID)
                         result.success(true)
                     }
-                    "openSettings" -> {
+                    "showSettings" -> {
                         app.startActivity(
                             Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                                 .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)

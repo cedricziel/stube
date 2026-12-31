@@ -49,7 +49,7 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   }
 
   @override
-  Future<void> openSettings() async => settingsOpened++;
+  Future<void> showSettings() async => settingsOpened++;
 }
 
 /// Writes a finished backup setup of [scope] into [durable], sending videos too.

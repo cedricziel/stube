@@ -3613,10 +3613,14 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     made.openRunning.addListener(_openRunChanged);
     made.runEnds.listen((_) => _lookForStuck(session));
     made.automatic?.on.addListener(() => _lookForStuck(session));
-    made.onSaved = () => _onStuckNotice(() async {
+    made.onSaved = (waiting) => _onStuckNotice(() async {
       final notice = _stuckNoticeOf(directories, session.record);
       if (notice == null || !_isActiveSession(session)) return;
-      await notice.saved(_stuckWords, now: (widget.now ?? DateTime.now)());
+      await notice.saved(
+        _stuckWords,
+        now: (widget.now ?? DateTime.now)(),
+        waiting: waiting,
+      );
     });
     _backup = made;
     _backupSession = session;

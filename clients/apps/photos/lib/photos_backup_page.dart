@@ -89,7 +89,7 @@ class PhotosBackupPage extends StatefulWidget {
   /// What says that automatic backup is overdue, shown above "Back up now"; null for nothing.
   final Widget? overdueNotice;
 
-  /// The switch of the notice for a stuck backup, under the automatic switch.
+  /// The switch of the notice for a stuck backup, under the automatic switch while that is on.
   final Widget? stuckNotice;
 
   @override
@@ -943,9 +943,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                         control: backup.automatic!,
                         phone: deviceWord(),
                       ),
-                stuckNotice: backup.automatic == null
-                    ? null
-                    : widget.stuckNotice,
+                // Without automatic backup the notice never comes.
+                stuckNotice: backup.automatic?.on.value == true
+                    ? widget.stuckNotice
+                    : null,
               ),
         now: widget.now,
       );

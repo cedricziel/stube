@@ -113,7 +113,11 @@ void main() {
   // The world's files are real, so it is made and closed outside the test's fake clock.
   setUp(() => w = BackupWorld());
 
-  Widget pageFor(PhotosBackup backup, {ScreenAwake? screen}) => MaterialApp(
+  Widget pageFor(
+    PhotosBackup backup, {
+    ScreenAwake? screen,
+    Widget? stuckNotice,
+  }) => MaterialApp(
     theme: StubeTheme.light(),
     home: PhotosBackupPage(
       key: ValueKey(w.scope.account),
@@ -127,14 +131,19 @@ void main() {
       ),
       backup: backup,
       screen: screen ?? _Screen(),
+      stuckNotice: stuckNotice,
     ),
   );
 
-  Future<void> show(WidgetTester tester, PhotosBackup backup) async {
+  Future<void> show(
+    WidgetTester tester,
+    PhotosBackup backup, {
+    Widget? stuckNotice,
+  }) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(pageFor(backup));
+    await tester.pumpWidget(pageFor(backup, stuckNotice: stuckNotice));
   }
 
   Future<void> until(WidgetTester tester, bool Function() done, String what) =>
@@ -602,6 +611,36 @@ void main() {
           findsOneWidget,
         );
       }
+    });
+  });
+
+  group('the stuck notice switch', () {
+    pageTest('is offered only while automatic backup is on', (tester) async {
+      final backup = w.makeBackup(offerAutomatic: true);
+      await tester.runAsync(() => w.register(backup, automatic: null));
+      await show(
+        tester,
+        backup,
+        stuckNotice: const Text('stuck', key: ValueKey('stuck')),
+      );
+      await untilShown(tester, _backUpNow, 'the status');
+      final offered = find.byKey(const ValueKey('stuck'), skipOffstage: false);
+      final automatic = find.descendant(
+        of: find.byType(AutomaticBackupSwitchTile),
+        matching: find.byType(SwitchListTile),
+      );
+      bool ready() =>
+          automatic.evaluate().isNotEmpty &&
+          tester.widget<SwitchListTile>(automatic).onChanged != null;
+      await until(tester, ready, 'the switch');
+      expect(offered, findsNothing);
+
+      await tester.tap(automatic);
+      await untilShown(tester, offered, 'the notice switch');
+
+      await until(tester, ready, 'the choice to be saved');
+      await tester.tap(automatic);
+      await until(tester, () => offered.evaluate().isEmpty, 'it to go');
     });
   });
 
