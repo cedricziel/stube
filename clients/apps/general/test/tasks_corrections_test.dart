@@ -892,8 +892,8 @@ void main() {
 
     for (final (language, told) in [
       (StubeLanguage.english, 'Reopen it on your phone.'),
-      (StubeLanguage.german, 'Öffne sie auf dem Telefon wieder.'),
-      (StubeLanguage.germanFormal, 'Öffnen Sie sie auf dem Telefon wieder.'),
+      (StubeLanguage.german, 'Auf dem Handy wieder öffnen.'),
+      (StubeLanguage.germanFormal, 'Auf dem Handy wieder öffnen.'),
     ]) {
       testWidgets('says where a done repeat is reopened: $told', (t) async {
         server.items.single['repeats_on_phone'] = true;
