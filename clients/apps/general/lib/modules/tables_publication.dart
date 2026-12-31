@@ -70,59 +70,62 @@ class _RemoveAttempt {
 }
 
 extension _TablesPublicationCopy on _TablesCopy {
-  String get publishAsApp =>
-      german ? 'Als App veröffentlichen' : 'Publish as app';
-  String get publish => german ? 'Veröffentlichen' : 'Publish';
+  String get publishAsApp => german ? 'Als App anbieten' : 'Publish as app';
+  String get publish => german ? 'Anbieten' : 'Publish';
   String get removeApp => german ? 'App entfernen' : 'Remove app';
   String removeAppNamed(String name) =>
       german ? 'App „$name“ entfernen' : 'Remove app “$name”';
   String removeTitle(String name) =>
       german ? 'App „$name“ entfernen?' : 'Remove app “$name”?';
-  String get appName => german ? 'App-Name' : 'App name';
+  String get appName => german ? 'Name der App' : 'App name';
   String get icon => german ? 'Symbol' : 'Icon';
   String get checkingPublishedApps => german
-      ? 'Veröffentlichte Apps werden geprüft'
+      ? 'Es wird nachgesehen, ob es eine App gibt'
       : 'Checking published apps';
-  String get checkPublishedAppsAgain => german
-      ? 'Veröffentlichte Apps erneut prüfen'
-      : 'Check published apps again';
+  String get checkPublishedAppsAgain =>
+      german ? 'Noch einmal nach der App sehen' : 'Check published apps again';
   String get publishDescription => german
-      ? 'Alle, die diese Tabelle schon sehen können, finden die App in ihrer '
-            'App-Liste. Wenn du die App später entfernst, bleiben die Tabelle '
-            'und ihre Freigaben unverändert.'
+      ? 'Alle, die diese Tabelle schon sehen, finden die App bei ihren Apps. Wird die App später entfernt, bleibt die Tabelle geteilt, wie sie ist.'
       : 'Everyone who can already see this table will find the app in their '
             'launcher. Removing the app later keeps this table and its sharing '
             'unchanged.';
   String get removeDescription => german
-      ? 'Die App verschwindet aus den Launchers und ihr Link funktioniert '
-            'nicht mehr. Die Tabelle, ihre Zeilen und ihre Freigaben bleiben '
-            'unverändert.'
+      ? 'Die App verschwindet bei allen, und ihr Link führt nirgendwo mehr hin. Die Tabelle bleibt geteilt, wie sie ist.'
       : 'The app disappears from launchers and its link stops working. The '
             'table, its rows and its sharing stay unchanged.';
-  String get enterAppName =>
-      german ? 'Gib einen App-Namen ein.' : 'Enter an app name.';
+  String get enterAppName => german
+      ? _you('Gib der App einen Namen.', 'Geben Sie der App einen Namen.')
+      : 'Enter an app name.';
   String get appNameTooLong => german
-      ? 'Der App-Name darf höchstens 80 Zeichen haben.'
+      ? 'Der Name darf höchstens 80 Zeichen haben.'
       : 'Keep the app name to 80 characters or fewer.';
   String get appNameInvalid => german
-      ? 'Der App-Name enthält unzulässige Zeichen.'
+      ? 'Der Name enthält Zeichen, die nicht erlaubt sind.'
       : 'The app name contains characters that cannot be used.';
   String get unansweredPublish => german
-      ? 'Die Veröffentlichung konnte nicht bestätigt werden. Versuche es '
-            'erneut: Die App wird nur einmal angelegt.'
+      ? _you(
+          'Es ist nicht sicher, ob die App jetzt angeboten wird. Versuche es noch einmal: Sie wird nur einmal angelegt.',
+          'Es ist nicht sicher, ob die App jetzt angeboten wird. Versuchen Sie es noch einmal: Sie wird nur einmal angelegt.',
+        )
       : 'Could not confirm the app was published. Try again: it is made only '
             'once.';
   String get unansweredRemove => german
-      ? 'Das Entfernen konnte nicht bestätigt werden. Versuche es erneut. Die '
-            'App wird nur einmal entfernt.'
+      ? _you(
+          'Es ist nicht sicher, ob die App entfernt wurde. Versuche es noch einmal: Sie wird nur einmal entfernt.',
+          'Es ist nicht sicher, ob die App entfernt wurde. Versuchen Sie es noch einmal: Sie wird nur einmal entfernt.',
+        )
       : 'Could not confirm the removal. Try again. It is removed only once.';
   String get tooOldPublish => german
-      ? 'Diese Veröffentlichung ist zu alt, um sie zu wiederholen. Prüfe die '
-            'Apps und versuche es dann erneut.'
+      ? _you(
+          'Dieser Versuch ist zu lange her, um ihn zu wiederholen. Sieh erst bei den Apps nach, bevor du es noch einmal versuchst.',
+          'Dieser Versuch ist zu lange her, um ihn zu wiederholen. Sehen Sie erst bei den Apps nach, bevor Sie es noch einmal versuchen.',
+        )
       : 'This publish is too old to repeat. Check the apps before trying again.';
   String get tooOldRemove => german
-      ? 'Dieses Entfernen ist zu alt, um es zu wiederholen. Prüfe die '
-            'veröffentlichten Apps und versuche es dann erneut.'
+      ? _you(
+          'Dieser Versuch ist zu lange her, um ihn zu wiederholen. Sieh erst bei den Apps nach, bevor du es noch einmal versuchst.',
+          'Dieser Versuch ist zu lange her, um ihn zu wiederholen. Sehen Sie erst bei den Apps nach, bevor Sie es noch einmal versuchen.',
+        )
       : 'This removal is too old to repeat. Check the published apps before '
             'trying again.';
   String publishIconName(String value) => switch (value) {
