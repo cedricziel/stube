@@ -4,6 +4,7 @@
     Button,
     EmptyState,
     Icon,
+    LineHeights,
     ListView,
     Menu,
     Toolbar,
@@ -45,6 +46,9 @@
   const lifetime = new AbortController();
   const aborted = (): boolean => lifetime.signal.aborted;
   let host: HTMLElement | undefined = $state();
+  /** What a line of text needs now; more when the text is large. */
+  let body = $state(0);
+  let meta = $state(0);
   let selected = $state.raw<readonly string[]>([]);
   let removed = $state.raw<ReadonlySet<string>>(new Set());
   let busy = $state(false);
@@ -309,6 +313,7 @@
 
 <div class="place" role="presentation" tabindex="-1" bind:this={host}>
   <div class="list">
+    <LineHeights bind:body bind:meta />
     <ListView
       label={place.title}
       items={entries}
@@ -319,7 +324,7 @@
       onactivate={onopen}
       onkey={isTrash ? onkey : undefined}
       onmenu={(entry: Entry, at: Point) => askMenu(entry, at)}
-      rowHeight={56}
+      rowHeight={Math.max(56, body + meta + 16)}
       more={place.more}
       onmore={place.onmore}
       {empty}

@@ -2,6 +2,7 @@ import { cleanup, waitFor } from "@testing-library/svelte";
 import { afterEach, expect, test, vi } from "vitest";
 import { page } from "vitest/browser";
 import { arrow, iPhone, touchScreen } from "../../../../../web/packages/ui/test/iphone.ts";
+import { largeText } from "../../../../../web/packages/ui/test/large-text.ts";
 import { ada, entry, Fake, own, person, route, shop, show, sound } from "./fake.ts";
 
 afterEach(async () => {
@@ -14,17 +15,6 @@ afterEach(async () => {
   document.documentElement.removeAttribute("style");
 });
 
-/** Doubles the text, as the text size of a phone does in its web view. */
-function largeText() {
-  const root = document.documentElement;
-  for (const name of ["title", "body", "label", "meta", "display", "heading"]) {
-    const font = getComputedStyle(root).getPropertyValue(`--type-${name}`);
-    root.style.setProperty(
-      `--type-${name}`,
-      font.replace(/([\d.]+)px/, (_, size) => `${String(2 * Number(size))}px`),
-    );
-  }
-}
 const box = (element: Element) => element.getBoundingClientRect();
 const people = () => {
   const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop });
