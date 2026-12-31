@@ -43,7 +43,7 @@ impl World {
     }
 
     /// A face in a photo of its own, given to `person` by hand.
-    async fn face(&self, vector: Vec<f32>, person: Option<Uuid>) -> Uuid {
+    pub(super) async fn face(&self, vector: Vec<f32>, person: Option<Uuid>) -> Uuid {
         self.face_of(MODEL, vector, person).await
     }
 
@@ -102,7 +102,7 @@ impl World {
         tx.commit().await.unwrap();
     }
 
-    async fn unsettled(&self) -> Vec<Uuid> {
+    pub(super) async fn unsettled(&self) -> Vec<Uuid> {
         let ctx = self.reading.store.ctx().unwrap();
         let faces = cluster::next(ctx, &self.scope(), MODEL).await.unwrap();
         faces.into_iter().map(|face| face.id).collect()
@@ -538,7 +538,7 @@ impl World {
             .unwrap()
     }
 
-    async fn persons(&self) -> i64 {
+    pub(super) async fn persons(&self) -> i64 {
         self.count("SELECT count(*) FROM m_photos.ml_persons").await
     }
 }

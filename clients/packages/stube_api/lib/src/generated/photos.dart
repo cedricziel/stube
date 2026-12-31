@@ -335,6 +335,18 @@ class PhotosApi {
     body: body.toJson(),
   );
 
+  /// mergePersons
+  Future<PhotosPerson> mergePersons({
+    required String id,
+    String? ifMatch,
+    required PhotosMergePersons body,
+  }) => _client.post<PhotosPerson>(
+    '/api/photos/v1/persons/${id}/merge',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
+  );
+
   /// openDownload
   Future<Stream<List<int>>> openDownload({required String token}) =>
       _client.getStream('/api/photos/v1/downloads/${token}');

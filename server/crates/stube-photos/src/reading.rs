@@ -23,6 +23,7 @@ mod people;
 mod people_api;
 mod people_edit;
 mod people_mcp;
+mod people_merge;
 mod query;
 mod seed;
 mod work;

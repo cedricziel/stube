@@ -392,6 +392,16 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 - **WHEN** the merge is repeated with the same `Idempotency-Key`
 - **THEN** the first response is replayed and the faces are moved once
 
+#### Scenario: Faces the caller does not see
+
+- **WHEN** Bob merges two persons whom he sees, and one of them is also in a photo he may not view
+- **THEN** that face is moved too, and the response says nothing about it
+
+#### Scenario: Earlier corrections
+
+- **WHEN** B is merged into "Anna", somebody had said that a stranger's face is not B, and that a face of B is not "Anna"
+- **THEN** the stranger's face is not put into "Anna" later, and the face of B is Anna's
+
 #### Scenario: MCP confirmation and parity
 
 - **WHEN** an agent calls `photos_merge_persons` with the same arguments Alice used over REST, and the user confirms

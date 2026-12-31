@@ -110,7 +110,7 @@ fn is_visible(c: char) -> bool {
         )
 }
 
-fn faces_disabled() -> Problem {
+pub(super) fn faces_disabled() -> Problem {
     Problem::module(
         crate::MODULE_ID,
         "faces-disabled",
@@ -181,7 +181,7 @@ pub(super) async fn update(
 
 /// `person` as the caller sees them now, or the refusal of one who may not change them any more,
 /// before an earlier answer is given again.
-async fn still_theirs(
+pub(super) async fn still_theirs(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
@@ -199,7 +199,7 @@ async fn still_theirs(
     row.into_person()
 }
 
-fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
+pub(super) fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
     let body = serde_json::to_vec(person).map_err(|error| Problem::internal(&error))?;
     Ok(StoredResponse {
         status: StatusCode::OK.as_u16(),
@@ -220,7 +220,7 @@ pub(super) fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Pro
 
 /// The stored answer, marked so that the gateway says it is an earlier one. Its cover is that of
 /// `now`: the caller may not see the photo of the earlier one any more.
-fn again(stored: StoredResponse, now: &PhotosPerson) -> Result<Response, Problem> {
+pub(super) fn again(stored: StoredResponse, now: &PhotosPerson) -> Result<Response, Problem> {
     let mut body = stored.body.to_vec();
     if stored.status == StatusCode::OK.as_u16() {
         let mut person: serde_json::Value =
@@ -306,21 +306,21 @@ pub(super) fn tag(revision: i64) -> Result<ETag, Problem> {
     Ok(ETag::strong(revision))
 }
 
+pub(super) fn json_body(schema: &str) -> RequestBody {
+    let mut body = RequestBody::new();
+    body.required = Some(Required::True);
+    let content = Content::new(Some(RefOr::Ref(Ref::from_schema_name(schema))));
+    body.content
+        .insert("application/json".to_owned(), content.into());
+    body
+}
+
 fn update_operation() -> Operation {
     let mut if_match = Parameter::new("If-Match");
     if_match.parameter_in = ParameterIn::Header;
     if_match.required = Required::True;
     if_match.description = Some("The `ETag` of the person as last read; `*` takes any".to_owned());
     if_match.schema = Some(string_schema());
-    let mut body = RequestBody::new();
-    body.required = Some(Required::True);
-    body.content.insert(
-        "application/json".to_owned(),
-        Content::new(Some(RefOr::Ref(Ref::from_schema_name(
-            "PhotosUpdatePerson",
-        ))))
-        .into(),
-    );
     OperationBuilder::new()
         .operation_id(Some("updatePerson"))
         .tag("photos")
@@ -330,7 +330,7 @@ fn update_operation() -> Operation {
         ))
         .parameter(id_parameter("The local UUID of the person"))
         .parameter(if_match)
-        .request_body(Some(body))
+        .request_body(Some(json_body("PhotosUpdatePerson")))
         .response(
             "200",
             with_etag(json_response("The person", "PhotosPerson")),

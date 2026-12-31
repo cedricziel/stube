@@ -72,6 +72,34 @@ async fn anna_in_three_photos(f: &Fixture) -> String {
     wait_for(&f.admin_pool().await, found).await
 }
 
+/// Makes somebody of their own of the face in `photo`, and merges them into `anna` twice.
+async fn merging_twice_moves_a_face_once(f: &Fixture, anna: &str, photo: &str) {
+    let ben = uuid::Uuid::now_v7();
+    let mut admin = f.admin_pool().await.acquire().await.unwrap();
+    for statement in [
+        "INSERT INTO m_photos.ml_persons (household_id, id) \
+         SELECT household_id, $1 FROM m_photos.assets WHERE id::text = $2",
+        "UPDATE m_photos.ml_faces SET person_id = $1 WHERE asset_id::text = $2",
+    ] {
+        sqlx::query(statement)
+            .bind(ben)
+            .bind(photo.rsplit(':').next().unwrap())
+            .execute(&mut *admin)
+            .await
+            .unwrap();
+    }
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let anna = anna.rsplit(':').next().unwrap();
+    let path = format!("/api/photos/v1/persons/{anna}/merge");
+    let sources = json!({"sources": [format!("stube:photos:person:{ben}")]}).to_string();
+    let key = [("Idempotency-Key", "\"merge\"".to_owned())];
+    let merged = f.rest_with_headers(&owner, "POST", &path, &key, Some(&sources));
+    assert_eq!(merged.status, 200, "{}", merged.text);
+    let again = f.rest_with_headers(&owner, "POST", &path, &key, Some(&sources));
+    assert_eq!((again.status, &again.body), (200, &merged.body));
+    assert_eq!(again.headers["idempotency-replayed"], "true");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() {
     let fake = fake_worker().await;
@@ -152,6 +180,9 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     .await
     .unwrap();
     assert_eq!(updated, 1);
+
+    merging_twice_moves_a_face_once(&f, &anna, &all[2]).await;
+    assert_eq!(photos(&f, f.account, &anna), all);
 
     // Whoever does not see her any more does not get the earlier answer either.
     let share = shared.body["id"].as_str().unwrap();
