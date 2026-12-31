@@ -15,6 +15,7 @@ import 'package:photos/photos_pending_continue.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/pending_continue_fixture.dart';
+import 'support/app_fixture.dart';
 
 final _confirm = find.byKey(const ValueKey('photos-pending-continue-confirm'));
 final _leave = find.byKey(const ValueKey('photos-pending-continue-leave'));
@@ -94,6 +95,14 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(screen());
+    // The screen reads files before it shows anything, which on a loaded machine can outlast
+    // [settle]; a test that goes on too early taps a button that is not there yet, or changes
+    // what the first read sees.
+    await settleOrFail(
+      tester,
+      done: () => find.byType(StubeLoading).evaluate().isEmpty,
+      what: 'the saved setup to be read',
+    );
     await settle(tester);
   }
 
@@ -1006,7 +1015,14 @@ void main() {
       await prep(anna);
       await open(tester);
       final gate = householdGate = Completer<void>();
+      final asked = householdAsks;
       await tester.tap(_confirm);
+      // The record is read again before the household is asked: wait until it is out.
+      await settleOrFail(
+        tester,
+        done: () => householdAsks > asked,
+        what: 'the household to be asked at confirm',
+      );
       await settle(tester);
       expect(confirmed, isEmpty);
       return gate;
