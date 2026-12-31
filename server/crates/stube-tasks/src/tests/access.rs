@@ -56,7 +56,7 @@ async fn club(ctx: &ModuleCtx, owner: &Principal) -> Uuid {
 }
 
 /// Waits until this many statements of the database wait for a lock.
-async fn waiting(db: &TestDb, many: i64) {
+pub(super) async fn waiting(db: &TestDb, many: i64) {
     loop {
         let mut tx = db.db().instance_tx().await.unwrap();
         let waiting: i64 = sqlx::query_scalar(
@@ -73,7 +73,7 @@ async fn waiting(db: &TestDb, many: i64) {
     }
 }
 
-async fn in_time<T>(work: impl Future<Output = T>) -> T {
+pub(super) async fn in_time<T>(work: impl Future<Output = T>) -> T {
     let done = tokio::time::timeout(Duration::from_secs(20), work).await;
     done.expect("requests wait for each other")
 }
