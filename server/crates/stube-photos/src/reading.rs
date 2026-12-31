@@ -193,7 +193,7 @@ async fn forget_search(
 
 /// Stops looking for faces, or goes on with it. What was found stays. A batch that still runs
 /// loses its photos, so that nothing of it is stored even when faces are soon on again. The
-/// library is gone through once more then, for the photos that came or changed meanwhile.
+/// library is gone through once more then, in case a photo has no row yet.
 async fn switch_faces(tx: &mut HouseholdTx, on: bool) -> Result<(), JobOutcome> {
     let statement = if on {
         "UPDATE {households} SET is_on = true, library_after = NULL, library_read_at = NULL, \
