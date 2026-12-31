@@ -15,6 +15,7 @@ mod occurrences;
 mod reminders;
 mod save;
 mod search;
+mod subscriptions;
 mod take_over;
 mod target;
 mod transfer;
@@ -194,6 +195,11 @@ impl Module for Calendar {
                 version: 10,
                 name: "birthdays",
                 sql: include_str!("../migrations/0010_birthdays.sql"),
+            },
+            Migration {
+                version: 11,
+                name: "subscriptions",
+                sql: include_str!("../migrations/0011_subscriptions.sql"),
             },
         ]
     }

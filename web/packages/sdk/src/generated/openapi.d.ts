@@ -4549,6 +4549,7 @@ export interface components {
             /** @description Only for a deleted calendar: until when it can be restored (RFC 3339). */
             restorable_until?: string | null;
             seen_by: components["schemas"]["CalendarSeenBy"];
+            subscription?: components["schemas"]["SubscriptionInfo"] | null;
         };
         /**
          * @description Who a calendar is for.
@@ -7688,6 +7689,37 @@ export interface components {
             account: components["schemas"]["StorageLevel"];
             household?: components["schemas"]["StorageLevel"] | null;
         };
+        /** @description What the calendar lists say about a subscription. */
+        SubscriptionInfo: {
+            /** @description The host that answered last when it is another one, for the owner only. */
+            answered_by?: string | null;
+            /**
+             * Format: int64
+             * @description Private events that are not stored, for the owner only.
+             */
+            private?: number | null;
+            problem?: components["schemas"]["SubscriptionProblem"] | null;
+            /** @description The last success, RFC 3339, or null. */
+            refreshed_at: string | null;
+            /** @description The host of the address, ASCII, for the owner only. */
+            server?: string | null;
+            /**
+             * Format: int64
+             * @description Events that could not be read, for the owner only.
+             */
+            skipped?: number | null;
+            state: components["schemas"]["SubscriptionState"];
+        };
+        /**
+         * @description Why the last read failed, for the owner only.
+         * @enum {string}
+         */
+        SubscriptionProblem: "address" | "unreachable" | "answer" | "not_calendar" | "too_large" | "no_uid" | "private" | "empty" | "sealed";
+        /**
+         * @description How a subscription is doing.
+         * @enum {string}
+         */
+        SubscriptionState: "waiting" | "current" | "failing" | "stopped";
         /** @description One resolved object. */
         SummaryDto: {
             /** @description The client route that opens the object. */

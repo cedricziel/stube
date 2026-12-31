@@ -2213,6 +2213,17 @@
           },
           "seen_by": {
             "$ref": "#/components/schemas/CalendarSeenBy"
+          },
+          "subscription": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionInfo",
+                "description": "Only for a subscribed calendar: its state, and for its owner the servers and reason."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -10876,6 +10887,92 @@
           "account"
         ],
         "type": "object"
+      },
+      "SubscriptionInfo": {
+        "description": "What the calendar lists say about a subscription.",
+        "properties": {
+          "answered_by": {
+            "description": "The host that answered last when it is another one, for the owner only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "private": {
+            "description": "Private events that are not stored, for the owner only.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SubscriptionProblem",
+                "description": "Why the last read failed, for the owner only."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refreshed_at": {
+            "description": "The last success, RFC 3339, or null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "description": "The host of the address, ASCII, for the owner only.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "skipped": {
+            "description": "Events that could not be read, for the owner only.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/SubscriptionState"
+          }
+        },
+        "required": [
+          "state",
+          "refreshed_at"
+        ],
+        "type": "object"
+      },
+      "SubscriptionProblem": {
+        "description": "Why the last read failed, for the owner only.",
+        "enum": [
+          "address",
+          "unreachable",
+          "answer",
+          "not_calendar",
+          "too_large",
+          "no_uid",
+          "private",
+          "empty",
+          "sealed"
+        ],
+        "type": "string"
+      },
+      "SubscriptionState": {
+        "description": "How a subscription is doing.",
+        "enum": [
+          "waiting",
+          "current",
+          "failing",
+          "stopped"
+        ],
+        "type": "string"
       },
       "SummaryDto": {
         "description": "One resolved object.",

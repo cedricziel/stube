@@ -5,6 +5,7 @@ use crate::{
     birthdays::{self, Entry},
     database_error,
     fields::invalid,
+    subscriptions::{self, SubscriptionInfo},
 };
 use axum::{
     Json,
@@ -236,6 +237,9 @@ pub(crate) struct CalendarInfo {
     /// takes no events, and a birthday changes in its contact.
     #[serde(skip_serializing_if = "Option::is_none")]
     birthdays: Option<bool>,
+    /// Only for a subscribed calendar: its state, and for its owner the servers and reason.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) subscription: Option<SubscriptionInfo>,
 }
 
 impl CalendarInfo {
@@ -257,6 +261,7 @@ impl CalendarInfo {
             people: None,
             restorable_until: None,
             birthdays: Some(true),
+            subscription: None,
         }
     }
 }
@@ -346,6 +351,12 @@ impl Store {
         self.added.iter().find(|row| row.id == place.id)
     }
 
+    /// Whether the caller is the owner of an added calendar.
+    pub(crate) fn owns(&self, place: Place) -> bool {
+        self.row(place)
+            .is_some_and(|row| row.owner == Some(self.caller))
+    }
+
     /// Its name on every surface.
     pub(crate) fn name(&self, place: Place) -> &str {
         match place.kind {
@@ -423,6 +434,7 @@ impl Store {
             let count = counts.iter().find(|(id, _)| *id == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            let subscription = subscriptions::info(ctx, self, place).await?;
             let abandoned = self.row(place).is_some_and(|row| row.owner.is_none());
             let takes = abandoned && {
                 let refusal = ADDED.take_over_refusal(ctx, &mut self.tx, place.id, self.caller);
@@ -443,6 +455,7 @@ impl Store {
                 people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|error| Problem::internal(&error))?,
                 birthdays: None,
+                subscription,
             });
         }
         Ok(described)
@@ -552,17 +565,20 @@ pub(super) fn route() -> RouteSpec {
 }
 
 /// What a calendar in an answer needs, by name.
-pub(crate) fn schemas() -> [(&'static str, RefOr<Schema>); 4] {
-    [
+pub(crate) fn schemas() -> Vec<(&'static str, RefOr<Schema>)> {
+    vec![
         ("CalendarInfo", CalendarInfo::schema()),
         ("CalendarKind", CalendarKind::schema()),
         ("CalendarColour", CalendarColour::schema()),
         ("CalendarSeenBy", CalendarSeenBy::schema()),
     ]
+    .into_iter()
+    .chain(subscriptions::schemas())
+    .collect()
 }
 
 pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
-    let mut schemas = schemas().to_vec();
+    let mut schemas = schemas();
     schemas.push(("CalendarCollections", CalendarCollections::schema()));
     ToolSpec::builder(
         "list_calendars",

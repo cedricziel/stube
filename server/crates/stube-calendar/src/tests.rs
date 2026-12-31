@@ -16,7 +16,7 @@ use stube_sdk::{
     jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, ScheduleRequest},
     principal::{Jti, Role, Scopes},
 };
-use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer, NoSearch};
+use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSearch};
 
 /// As when Contacts is off.
 struct NoDates;
@@ -118,7 +118,9 @@ fn context(db: &TestDb) -> ModuleCtx {
     .service::<()>(Capability::Events, Arc::new(()))
     .service::<dyn stube_sdk::Dates>(Capability::Dates, Arc::new(NoDates))
     .search(Arc::new(NoSearch))
-    .sealer(Arc::new(NoSealer))
+    .sealer(Arc::new(stube_db::sealer::PgSealer::new(
+        stube_db::sealer::KeyRing::generate(1).unwrap().0,
+    )))
     .household_modules(Arc::new(AllModulesOn))
     .cursors(Arc::new(NoCursors))
     .build()
@@ -1017,6 +1019,90 @@ async fn existing_events_keep_calendar_and_etag() {
     // Nothing is made twice, also by the daily job.
     crate::COLLECTIONS.tidy(&ctx, &scope).await.unwrap();
     assert_eq!(all(&ctx, home, CALENDARS).await, before.1);
+}
+
+/// Both subscription tables are behind household isolation.
+#[tokio::test]
+async fn other_household_reads_no_subscription() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let other = homes.create("Other").await.unwrap().id;
+    let (calendar, request) = (Uuid::now_v7(), Uuid::now_v7());
+    let scope = TxScope::for_job(home, "calendar.test");
+    let mut tx = ctx.begin(&scope).await.unwrap();
+    sqlx::query(
+        "INSERT INTO calendars(household_id,id,account_id,added,name,colour)
+         VALUES ($1,$2,$3,true,'School','red')",
+    )
+    .bind(home)
+    .bind(calendar)
+    .bind(Uuid::now_v7())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO subscriptions(household_id,calendar_id,address) VALUES ($1,$2,$3)")
+        .bind(home)
+        .bind(calendar)
+        .bind(vec![1_u8; 48])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO subscription_requests(household_id,id,private_id,asked_at)
+         VALUES ($1,$2,$3,now())",
+    )
+    .bind(home)
+    .bind(request)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    for table in ["subscriptions", "subscription_requests"] {
+        let query = match table {
+            "subscriptions" => "SELECT count(*)::text FROM subscriptions",
+            _ => "SELECT count(*)::text FROM subscription_requests",
+        };
+        assert_eq!(all(&ctx, other, query).await, ["0"], "{table}");
+        assert_eq!(all(&ctx, home, query).await, ["1"], "{table}");
+    }
+}
+
+/// A sealed address opens only for the household and calendar that it was sealed for.
+#[tokio::test]
+async fn address_opens_only_for_its_calendar() {
+    let (db, ctx) = setup().await;
+    let homes = Households::new(db.db().clone());
+    let home = homes.create("Home").await.unwrap().id;
+    let other = homes.create("Other").await.unwrap().id;
+    let calendar = Uuid::now_v7();
+    let secret = "https://school.example/private/feed.ics?token=secret";
+    let sealed = crate::subscriptions::seal_address(&ctx, home.uuid(), calendar, secret).unwrap();
+    assert!(
+        !sealed
+            .windows(secret.len())
+            .any(|part| part == secret.as_bytes())
+    );
+    assert_eq!(
+        crate::subscriptions::open_address(&ctx, home.uuid(), calendar, &sealed).unwrap(),
+        secret
+    );
+    for (household, id) in [
+        (home.uuid(), Uuid::now_v7()),
+        (other.uuid(), calendar),
+        (other.uuid(), Uuid::now_v7()),
+    ] {
+        assert!(
+            crate::subscriptions::open_address(&ctx, household, id, &sealed).is_err(),
+            "{household} {id}"
+        );
+    }
+    let mut changed = sealed.clone();
+    changed[10] ^= 1;
+    assert!(crate::subscriptions::open_address(&ctx, home.uuid(), calendar, &changed).is_err());
+    // A value sealed for the address purpose does not open as a server name, and vice versa.
+    assert!(crate::subscriptions::open_server(&ctx, home.uuid(), calendar, &sealed).is_err());
 }
 
 /// An added calendar of this person: its row and who owns it.

@@ -2096,6 +2096,7 @@ class CalendarInfo {
     this.people,
     this.restorableUntil,
     required this.seenBy,
+    this.subscription,
   });
 
   factory CalendarInfo.fromJson(Map<String, dynamic> json) => CalendarInfo(
@@ -2123,6 +2124,11 @@ class CalendarInfo {
         ? null
         : json['restorable_until'] as String,
     seenBy: CalendarSeenBy.fromJson(json['seen_by'] as String),
+    subscription: json['subscription'] == null
+        ? null
+        : SubscriptionInfo.fromJson(
+            json['subscription'] as Map<String, dynamic>,
+          ),
   );
 
   final bool? birthdays;
@@ -2139,6 +2145,7 @@ class CalendarInfo {
   final List<String>? people;
   final String? restorableUntil;
   final CalendarSeenBy seenBy;
+  final SubscriptionInfo? subscription;
   Map<String, dynamic> toJson() => {
     if (birthdays != null) 'birthdays': birthdays!,
     if (calendarColour != null) 'calendar_colour': calendarColour!.toJson(),
@@ -2154,6 +2161,7 @@ class CalendarInfo {
     if (people != null) 'people': people!.map((item) => item).toList(),
     if (restorableUntil != null) 'restorable_until': restorableUntil!,
     'seen_by': seenBy.toJson(),
+    if (subscription != null) 'subscription': subscription!.toJson(),
   };
 }
 
@@ -10832,6 +10840,102 @@ class StorageUsage {
     'account': account.toJson(),
     if (household != null) 'household': household!.toJson(),
   };
+}
+
+/// What the calendar lists say about a subscription.
+class SubscriptionInfo {
+  const SubscriptionInfo({
+    this.answeredBy,
+    this.private,
+    this.problem,
+    required this.refreshedAt,
+    this.server,
+    this.skipped,
+    required this.state,
+  });
+
+  factory SubscriptionInfo.fromJson(Map<String, dynamic> json) =>
+      SubscriptionInfo(
+        answeredBy: json['answered_by'] == null
+            ? null
+            : json['answered_by'] as String,
+        private: json['private'] == null ? null : json['private'] as int,
+        problem: json['problem'] == null
+            ? null
+            : SubscriptionProblem.fromJson(json['problem'] as String),
+        refreshedAt: json['refreshed_at'] == null
+            ? null
+            : json['refreshed_at'] as String,
+        server: json['server'] == null ? null : json['server'] as String,
+        skipped: json['skipped'] == null ? null : json['skipped'] as int,
+        state: SubscriptionState.fromJson(json['state'] as String),
+      );
+
+  final String? answeredBy;
+  final int? private;
+  final SubscriptionProblem? problem;
+  final String? refreshedAt;
+  final String? server;
+  final int? skipped;
+  final SubscriptionState state;
+  Map<String, dynamic> toJson() => {
+    if (answeredBy != null) 'answered_by': answeredBy!,
+    if (private != null) 'private': private!,
+    if (problem != null) 'problem': problem!.toJson(),
+    'refreshed_at': refreshedAt,
+    if (server != null) 'server': server!,
+    if (skipped != null) 'skipped': skipped!,
+    'state': state.toJson(),
+  };
+}
+
+/// Why the last read failed, for the owner only.
+enum SubscriptionProblem {
+  address('address'),
+  unreachable('unreachable'),
+  answer('answer'),
+  notCalendar('not_calendar'),
+  tooLarge('too_large'),
+  noUid('no_uid'),
+  private('private'),
+  empty('empty'),
+  sealed_('sealed');
+
+  const SubscriptionProblem(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static SubscriptionProblem fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown SubscriptionProblem: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
+}
+
+/// How a subscription is doing.
+enum SubscriptionState {
+  waiting('waiting'),
+  current('current'),
+  failing('failing'),
+  stopped('stopped');
+
+  const SubscriptionState(this.wire);
+
+  /// The value as the server sends it.
+  final String wire;
+
+  /// Decodes a wire value.
+  static SubscriptionState fromJson(String value) => values.firstWhere(
+    (item) => item.wire == value,
+    orElse: () => throw FormatException('Unknown SubscriptionState: $value'),
+  );
+
+  /// Encodes the wire value.
+  String toJson() => wire;
 }
 
 /// One resolved object.
