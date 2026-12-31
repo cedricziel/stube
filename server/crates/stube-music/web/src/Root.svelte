@@ -696,6 +696,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-1);
+    /* Room for the bar of the held row, beside a hovered button. */
+    padding-inline-start: var(--space-1);
   }
   /* A bar and a fill, so that colour is not the only sign. */
   .held {
