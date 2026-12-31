@@ -20,6 +20,7 @@ mod resume;
 mod tests;
 mod texts;
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::LazyLock;
@@ -103,7 +104,12 @@ pub struct PagesConfig {
     pub public_url: Url,
     /// How the client IP is found.
     pub client_ip: ClientIpConfig,
+    /// What each module is called, for the pages that say what an application may do.
+    pub module_names: ModuleNames,
 }
+
+/// Module id, then BCP 47 tag, then the module's name in that language.
+pub type ModuleNames = BTreeMap<String, BTreeMap<String, String>>;
 
 impl PagesConfig {
     /// Pages at `public_url` behind no proxy.
@@ -112,7 +118,16 @@ impl PagesConfig {
         Self {
             public_url,
             client_ip: ClientIpConfig::default(),
+            module_names: ModuleNames::new(),
         }
+    }
+
+    /// The same pages behind `client_ip`, calling the modules `module_names`.
+    #[must_use]
+    pub fn with(mut self, client_ip: ClientIpConfig, module_names: ModuleNames) -> Self {
+        self.client_ip = client_ip;
+        self.module_names = module_names;
+        self
     }
 }
 

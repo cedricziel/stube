@@ -99,8 +99,8 @@ impl Home {
             fx.clock.clone(),
         )
         .with_apps(vec![
-            DeviceApp::new("calendar", "Calendar", Protocol::CalDav),
-            DeviceApp::new("contacts", "Contacts", Protocol::CardDav),
+            DeviceApp::new("calendar", "Calendar", Protocol::CalDav).named("de", "Kalender"),
+            DeviceApp::new("contacts", "Contacts", Protocol::CardDav).named("de", "Kontakte"),
             DeviceApp::new("old", "Old", Protocol::CalDav),
         ])
         .with_modules(Arc::new(modules.clone()));
@@ -192,6 +192,18 @@ impl Home {
 
     /// An answer of the setup page's routes to a browser with the origin `from`.
     async fn page(&self, method: Method, path: &str, from: &str, body: &str) -> Page {
+        self.page_in("en", method, path, from, body).await
+    }
+
+    /// The same, for a browser that asks for `language`.
+    async fn page_in(
+        &self,
+        language: &str,
+        method: Method,
+        path: &str,
+        from: &str,
+        body: &str,
+    ) -> Page {
         let pages = Pages::new(
             PagesConfig::new("https://home.example".parse().unwrap()),
             self.fx
@@ -203,6 +215,7 @@ impl Home {
             .method(method)
             .uri(path)
             .header(header::ORIGIN, from)
+            .header(header::ACCEPT_LANGUAGE, language)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .extension(axum::extract::ConnectInfo(std::net::SocketAddr::from((
                 [192, 0, 2, 10],
@@ -949,5 +962,57 @@ async fn a_failure_keeps_the_link() {
     assert_eq!(
         home.submit("/device-setup", &token).await.status,
         StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn device_setup_is_german_for_a_german_browser() {
+    let home = Home::new().await;
+    let get = async |method, path: &str, body: &str| {
+        home.page_in("de-DE", method, path, HOME, body).await
+    };
+    let page = get(Method::GET, "/device-setup", "").await;
+    for text in [
+        "<html lang=\"de\">",
+        "<h1>Dieses Gerät einrichten</h1>",
+        "Einrichtungsdatei laden",
+        "data-and=\"und\"",
+    ] {
+        assert!(page.text.contains(text), "{text}: {}", page.text);
+    }
+
+    let token = home.link("Phone", None).await;
+    let details = get(
+        Method::POST,
+        "/device-setup/details",
+        &format!("token={token}"),
+    )
+    .await;
+    assert!(
+        details.text.contains("\"Kalender\",\"Kontakte\""),
+        "{}",
+        details.text
+    );
+    let android = get(
+        Method::POST,
+        "/device-setup",
+        &format!("token={token}&to=davx5"),
+    )
+    .await;
+    for text in ["Weiter in DAVx5", "DAVx5 öffnen", "Kalender"] {
+        assert!(android.text.contains(text), "{text}: {}", android.text);
+    }
+
+    let dead = get(Method::POST, "/device-setup", "token=no").await;
+    assert!(
+        dead.text.contains("Dieser Link funktioniert nicht"),
+        "{}",
+        dead.text
+    );
+    let dead = get(Method::POST, "/device-setup/details", "token=no").await;
+    assert!(
+        dead.text.contains("Dieser Link funktioniert nicht."),
+        "{}",
+        dead.text
     );
 }

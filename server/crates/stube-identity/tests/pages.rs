@@ -1227,6 +1227,7 @@ async fn a_browser_without_passkeys_is_not_told_to_use_one() {
     }
 }
 
+/// `request` from a browser that prefers German.
 fn in_german(mut request: Request<Body>) -> Request<Body> {
     request.headers_mut().insert(
         header::ACCEPT_LANGUAGE,
@@ -1269,7 +1270,6 @@ async fn sign_in_is_german_for_a_german_browser() {
     );
 }
 
-/// `request` from a browser that prefers German.
 #[tokio::test]
 async fn account_security_is_german_for_a_german_browser() {
     let fx = Fixture::new().await;

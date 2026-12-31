@@ -1,16 +1,16 @@
 {% extends "base.html" %}
 {% block lang %}{{ t.lang }}{% endblock %}
-{% block title %}{% if first_party %}{{ t.proceed.title }}{% else %}Allow access{% endif %}{% endblock %}
+{% block title %}{% if first_party %}{{ t.proceed.title }}{% else %}{{ t.consent.title }}{% endif %}{% endblock %}
 {% block content %}
 {% if first_party %}
 <h1>{{ heading }}</h1>
 <p class="intro">{{ client_name }} {{ t.proceed.signs_in_as }} <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} {{ t.proceed.in_household }} <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} {{ t.proceed.in_chosen_household }}{% endif %}{{ t.proceed.sentence_end }}</p>
 {% else %}
-<h1>Allow {{ client_name }}?</h1>
-<p class="intro"><strong>{{ client_name }}</strong>{% if unverified %} (unverified){% endif %} wants access as <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} in <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} in the household you choose below{% endif %} and returns you to <strong>{{ redirect_host }}</strong>.</p>
-{% if unverified %}<p class="warning">Stube cannot verify who runs this application. Continue only if you trust it.</p>{% endif %}
+<h1>{{ (t.consent.question)(client_name) }}</h1>
+<p class="intro"><strong>{{ client_name }}</strong>{% if unverified %} {{ t.consent.unverified }}{% endif %} {{ t.consent.wants_access_as }} <strong>{{ display_name }}</strong> ({{ username }}){% if households.len() == 1 %} {{ t.consent.in_household }} <strong>{{ households[0].name }}</strong>{% else if households.len() > 1 %} {{ t.consent.in_chosen_household }}{% endif %} {{ t.consent.returns_you_to }} <strong>{{ redirect_host }}</strong>.</p>
+{% if unverified %}<p class="warning">{{ t.consent.cannot_verify }}</p>{% endif %}
 {% if !scopes.is_empty() %}
-<p>It will be able to:</p>
+<p>{{ t.consent.will_be_able }}</p>
 {% for group in scopes %}<h2>{{ group.title }}</h2>
 <ul class="scopes">
 {% for line in group.lines %}<li>{{ line }}</li>
@@ -19,11 +19,11 @@
 {% endif %}
 {% endif %}
 {% for block in consent %}<section class="consent">
-{% if households.len() > 1 %}<h2>In {{ block.household }}</h2>
-{% endif %}{% if block.renewal %}<p>You approved this agent here before. Confirm again to continue.</p>
+{% if households.len() > 1 %}<h2>{{ (t.consent.household_heading)(block.household) }}</h2>
+{% endif %}{% if block.renewal %}<p>{{ t.consent.approved_before }}</p>
 {% endif %}{% for section in block.sections %}<h3>{{ section.title }}</h3>
 <ul class="tools">
-{% for item in section.items %}<li{% if item.destructive %} class="warning"{% endif %}>{% if !item.label.is_empty() %}<strong>{{ item.label }}</strong>: {% endif %}{{ item.detail }}</li>
+{% for item in section.items %}<li{% if item.destructive %} class="warning"{% endif %}>{% if !item.label.is_empty() %}<strong{% if t.lang != "en" %} lang="en"{% endif %}>{{ item.label }}</strong>: {% endif %}{{ item.detail }}</li>
 {% endfor %}</ul>
 {% for choice in section.choices %}<label class="choice"><input type="checkbox" name="{{ choice.field }}" form="consent-form"{% if choice.checked %} checked{% endif %}> {{ choice.label }}</label>
 {% endfor %}{% endfor %}</section>
@@ -39,8 +39,8 @@
 {% endfor %}</fieldset>
 {% else %}{% for household in households %}<input type="hidden" name="household" value="{{ household.id }}">{% endfor %}
 {% endif %}
-<button type="submit" name="decision" value="allow" class="primary">{% if first_party %}{{ t.proceed.allow }}{% else %}Allow{% endif %}</button>
-<button type="submit" name="decision" value="deny">{% if first_party %}{{ t.proceed.cancel }}{% else %}Deny{% endif %}</button>
+<button type="submit" name="decision" value="allow" class="primary">{% if first_party %}{{ t.proceed.allow }}{% else %}{{ t.consent.allow }}{% endif %}</button>
+<button type="submit" name="decision" value="deny">{% if first_party %}{{ t.proceed.cancel }}{% else %}{{ t.consent.deny }}{% endif %}</button>
 <button type="submit" name="decision" value="switch" formnovalidate>{{ t.proceed.other_account }}</button>
 </form>
 {% endblock %}
