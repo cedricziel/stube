@@ -89,7 +89,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c2b-rejoin. Prove prior consent stays invalid
 
-- [ ] 12c2b-rejoin.1 After 12c2b, retain `fresh_approval_does_not_revive_earlier_receipts`, `reader_rejoin_purges_grant_and_requires_regrant_before_fresh_approval` and `owner_rejoin_restores_access_without_reviving_old_approval`. Invalidate approval on source or access loss and membership termination. Never revive pending authority on rejoin. Exercise owner and reader rejoin, grant revocation and reconfirmation. Verify membership removal in both commit orders with the delivery tests in 12c2c.
+- [ ] 12c2b-rejoin.1 After 12c2b, retain `fresh_approval_does_not_revive_earlier_receipts`, `reader_rejoin_purges_grant_and_requires_regrant_before_fresh_approval` and `owner_rejoin_restores_access_without_reviving_old_approval`. Invalidate approval on source or access loss and membership termination. Never revive pending authority on rejoin. Exercise owner and reader rejoin, grant revocation and reconfirmation. In `expired_reader_grant_denies_idempotent_confirmation_waiting_on_approval_lock`, block a repeat confirmation on the saved approval until the direct grant expires, then verify denial without changing the saved row. Verify membership removal in both commit orders with the delivery tests in 12c2c.
 
 ## 12c2c. Bind one execution to one Job
 
