@@ -48,6 +48,12 @@ export function satisfiesContract(range, version) {
   return patch >= wantPatch;
 }
 
+/** The most UTF-8 bytes of text a page may save; the app checks the same again. */
+export const SAVE_TEXT_MAX_BYTES = 1024 * 1024;
+
+/** The most UTF-16 code units of an encoded `objects.saveText` message, envelope included. */
+export const SAVE_TEXT_MAX_MESSAGE_LENGTH = 2 * 1024 * 1024;
+
 const MAX_UPLOAD_CLAIMS = 100;
 const CLAIM_NAME = /^[^/\\\u0000-\u001f\u007f]{1,255}$/;
 const CLAIM_TYPE = /^[^\s/]{1,127}\/[^\s/]{1,127}$/;
@@ -134,11 +140,14 @@ export function createTransport(channel) {
   };
   return {
     /** Resolves with the result; rejects with `BridgeUnavailableError` or the app's error. */
-    send(method, args = {}) {
+    send(method, args = {}, { maxLength } = {}) {
       const id = ++next;
+      const raw = stringify({ __proto__: null, id, method, args });
+      if (maxLength !== undefined && raw.length > maxLength)
+        return Promise.reject(Object.assign(new Error("The message is too large to send"), { code: "too-large" }));
       return new Promise((resolve, reject) => {
         pending.set(id, { method, resolve, reject });
-        post(stringify({ __proto__: null, id, method, args }));
+        post(raw);
       });
     },
     /** For calls whose contract has no result: reports a refusal instead of dropping it. */
@@ -341,6 +350,32 @@ export function createContext(deps) {
         const id = typeof idOrRef === "string" ? idOrRef : idOrRef?.id;
         return transport.send("objects.save", { object: id });
       },
+      // A page-made table: the tap is checked when saveText is called, then the page makes the
+      // text. Both the UTF-8 text and the encoded message are bounded before posting; the app
+      // checks the text again and owns the path.
+      ...(deps.saveText === true
+        ? {
+            saveText: async (request) => {
+              if (globalThis.navigator?.userActivation?.isActive === false)
+                throw Object.assign(new Error("A save needs a tap"), { code: "not-allowed" });
+              const { name, type, text } = request ?? {};
+              if (typeof name !== "string" || typeof type !== "string" || typeof text !== "function")
+                throw Object.assign(new Error("saveText takes a name, type and text"), { code: "invalid-argument" });
+              if (type !== "text/csv")
+                throw Object.assign(new Error("Only text/csv can be saved"), { code: "invalid-argument" });
+              const value = await text();
+              if (typeof value !== "string")
+                throw Object.assign(new Error("The text is not text"), { code: "invalid-argument" });
+              if (new TextEncoder().encode(value).byteLength > SAVE_TEXT_MAX_BYTES)
+                throw Object.assign(new Error("The table is too large to save"), { code: "too-large" });
+              return transport.send(
+                "objects.saveText",
+                { name, type, text: value },
+                { maxLength: SAVE_TEXT_MAX_MESSAGE_LENGTH },
+              );
+            },
+          }
+        : {}),
     },
     dnd: {
       // One module is visible at a time, so there is nothing to drag between.
@@ -540,6 +575,7 @@ export async function startHost(env) {
     module: config.module,
     contractVersion: config.contractVersion,
     folderArchives: config.folderArchives,
+    saveText: config.saveText,
     windowId: `w_${crypto.randomUUID()}`,
     session: () => session,
     api,

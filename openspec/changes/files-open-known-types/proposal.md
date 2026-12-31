@@ -74,4 +74,4 @@ None archived. The groups that change an agreed rule amend its open change in th
 
 ## Impact
 
-Files web and server, the core thumbnail service and `stube-sdk` (module contract, additive), `@stube/sdk` and `stube_module` (web contract 1.6.0, additive), Hub's iOS and macOS runners, a small reader program in the server image. No migration.
+Files web and server, the core thumbnail service and `stube-sdk` (module contract, additive), `@stube/sdk` and `stube_module` (web contract to the next free minor, 1.7.0 today, additive), Hub's iOS and macOS runners, a small reader program in the server image. No migration.
