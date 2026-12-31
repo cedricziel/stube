@@ -1,0 +1,141 @@
+import Foundation
+import Testing
+
+@testable import StubeFiles
+
+private actor System: SystemPlaces {
+    private(set) var names: [String: String] = [:]
+    private var drafts = false
+    private var refuses = false
+
+    func identifiers() -> [String] { names.keys.sorted() }
+    func add(_ identifier: String, name: String) throws {
+        if refuses { throw CocoaError(.featureUnsupported) }
+        names[identifier] = name
+    }
+    func remove(_ identifier: String) { names[identifier] = nil }
+    func hasDrafts(_ identifier: String) -> Bool { drafts }
+    func holdDraft(_ value: Bool) { drafts = value }
+    func refuse() { refuses = true }
+}
+
+private struct Rig {
+    let system = System()
+    let tokens = Tokens(["code", "code2"])
+    private let stores = Stores()
+
+    var keeper: PlaceKeeper {
+        PlaceKeeper(places: system) { [tokens, stores] in SignIn(store: stores.at($0), send: tokens.send) }
+    }
+
+    func token(_ owner: PlaceOwner) -> String? { stores.at(owner.identifier).token }
+    func lose(_ owner: PlaceOwner) throws { try stores.at(owner.identifier).save(nil) }
+}
+
+private final class Stores: @unchecked Sendable {
+    private let lock = NSLock()
+    private var all: [String: Memory] = [:]
+    func at(_ identifier: String) -> Memory {
+        lock.withLock {
+            let store = all[identifier] ?? Memory()
+            all[identifier] = store
+            return store
+        }
+    }
+}
+
+private let flat = PlaceOwner(account: "aBc_-1", household: "stube:core:household:flat")
+private let cabin = PlaceOwner(account: "aBc_-1", household: "stube:core:household:cabin")
+
+private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code") async throws {
+    try await rig.keeper.turnOn(code: code, server: "https://home.example", name: "Flat", owner: owner)
+}
+
+@Test func addsThePlaceWithItsSignIn() async throws {
+    let rig = Rig()
+    #expect(try await rig.keeper.state() == .off)
+    try await turnOn(rig)
+    #expect(try await rig.keeper.state() == .on(flat))
+    #expect(await rig.system.names == [flat.identifier: "Flat"])
+    #expect(rig.token(flat) == "r1")
+}
+
+@Test func anIdentifierHasOnlyWhatTheSystemTakes() {
+    #expect(flat.identifier.allSatisfy { $0.isHexDigit || $0 == "." })
+    #expect(PlaceOwner(identifier: flat.identifier) == flat)
+    #expect(PlaceOwner(identifier: "somebody else's") == nil)
+}
+
+@Test func aRefusedCodeAddsNothing() async throws {
+    let rig = Rig()
+    await #expect(throws: SignInError.codeRefused) { try await turnOn(rig, code: "old") }
+    #expect(try await rig.keeper.state() == .off)
+}
+
+@Test func aRefusingSystemLeavesNoSignIn() async throws {
+    let rig = Rig()
+    await rig.system.refuse()
+    await #expect(throws: CocoaError.self) { try await turnOn(rig) }
+    #expect(rig.token(flat) == nil)
+    #expect(rig.tokens.revoked == ["r1"])
+}
+
+@Test func anotherHouseholdReplacesIt() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    try await turnOn(rig, cabin, code: "code2")
+    #expect(try await rig.keeper.state() == .on(cabin))
+    #expect(await rig.system.names.count == 1)
+    #expect(rig.token(flat) == nil)
+}
+
+@Test func removesThePlaceWhenNothingWaits() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .off)
+    #expect(rig.token(flat) == nil)
+    #expect(rig.tokens.revoked == ["r1"])
+}
+
+@Test func keepsThePlaceWhileADraftWaits() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    await rig.system.holdDraft(true)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .ended(flat))
+    #expect(rig.token(flat) == nil)
+
+    await rig.system.holdDraft(false)
+    try await rig.keeper.tidy()
+    #expect(try await rig.keeper.state() == .off)
+}
+
+@Test func aDraftOfAnotherHouseholdNeverGetsTheNewSignIn() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    await rig.system.holdDraft(true)
+    try await turnOn(rig, cabin, code: "code2")
+    #expect(await rig.system.names.count == 2)
+    #expect(rig.token(flat) == nil)
+    #expect(try await rig.keeper.state() == .on(cabin))
+}
+
+@Test func tidyingKeepsAWorkingPlace() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    try await rig.keeper.tidy()
+    #expect(try await rig.keeper.state() == .on(flat))
+    try rig.lose(flat)
+    try await rig.keeper.tidy()
+    #expect(try await rig.keeper.state() == .off)
+}
+
+@Test func endsHereEvenWithoutTheServer() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    rig.tokens.goOffline(true)
+    try await rig.keeper.turnOff()
+    #expect(try await rig.keeper.state() == .off)
+    #expect(rig.token(flat) == nil)
+}

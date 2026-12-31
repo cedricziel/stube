@@ -20,10 +20,11 @@ public struct StubeClient: Sendable {
         self.session = session
     }
 
-    /// A form to send to the token endpoint of `origin`, still without a body and without a
-    /// bearer token. Throws `StubeClientError.origin` as `init` does.
-    public static func tokenRequest(origin: String) throws -> URLRequest {
-        guard let url = URL(string: try checked(origin) + "/oauth/token") else { throw StubeClientError.origin }
+    /// A form to send to the token endpoint of `origin`, or to the one that ends a token, still
+    /// without a body and without a bearer token. Throws `StubeClientError.origin` as `init` does.
+    public static func tokenRequest(origin: String, revoking: Bool = false) throws -> URLRequest {
+        guard let url = URL(string: try checked(origin) + (revoking ? "/oauth/revoke" : "/oauth/token"))
+        else { throw StubeClientError.origin }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpShouldHandleCookies = false

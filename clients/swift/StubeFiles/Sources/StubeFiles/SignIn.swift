@@ -88,6 +88,21 @@ public actor SignIn {
         }
     }
 
+    public func isSignedIn() throws -> Bool { try store.read() != nil }
+
+    /// Forgets the sign-in, then asks the server to end it. Without the server it still ends
+    /// here, and the member can end it under their sign-ins.
+    public func end() async throws {
+        access = nil
+        unsaved = nil
+        guard let stored = try store.read() else { return }
+        try store.save(nil)
+        var request = try StubeClient.tokenRequest(origin: stored.server, revoking: true)
+        request.timeoutInterval = 10
+        request.httpBody = Self.form([("client_id", Self.clientID), ("token", stored.refreshToken)])
+        _ = try? await send(request)
+    }
+
     /// A client with a working token. Ask for a `fresh` one when the server refused the last.
     public func client(fresh: Bool = false) async throws -> StubeClient {
         let access = try await current(fresh: fresh)
@@ -107,10 +122,13 @@ public actor SignIn {
 
     private func renew() async throws -> Access {
         access = nil
-        guard let stored = try unsaved ?? store.read() else { throw SignInError.ended }
+        let held = try store.read()
+        guard let stored = unsaved ?? held else { throw SignInError.ended }
         do {
             let (next, access) = try await ask(
                 stored.server, grant: "refresh_token", field: "refresh_token", stored.refreshToken)
+            // Hub ended or replaced the sign-in in the meantime, which must stay so.
+            guard try store.read() == held else { return try await renew() }
             unsaved = next
             try store.save(next)
             unsaved = nil
@@ -129,7 +147,7 @@ public actor SignIn {
     ) async throws -> (StoredSignIn, Access) {
         var request = try StubeClient.tokenRequest(origin: server)
         let fields = [("grant_type", grant), ("client_id", Self.clientID), (field, secret)]
-        request.httpBody = Data(fields.map { "\($0)=\(Self.escape($1))" }.joined(separator: "&").utf8)
+        request.httpBody = Self.form(fields)
         let (data, status) = try await send(request)
         guard status == 200 else {
             if status == 400, (try? JSONDecoder().decode(Refusal.self, from: data))?.error == "invalid_grant" {
@@ -145,6 +163,10 @@ public actor SignIn {
             Access(
                 server: server, token: answer.accessToken, expires: now().addingTimeInterval(answer.expiresIn))
         )
+    }
+
+    private static func form(_ fields: [(String, String)]) -> Data {
+        Data(fields.map { "\($0)=\(escape($1))" }.joined(separator: "&").utf8)
     }
 
     private static func escape(_ text: String) -> String {
