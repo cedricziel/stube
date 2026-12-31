@@ -338,7 +338,6 @@ class _TasksState extends State<_Tasks> {
   }
 
   Future<void> refresh({String? message}) async {
-    if (denied) return;
     if (busy) {
       refreshAgain = true;
       return;
@@ -346,6 +345,8 @@ class _TasksState extends State<_Tasks> {
     refreshAgain = false;
     setState(() {
       busy = true;
+      // Access can come back, so every read asks again.
+      denied = false;
       // Rows stay during a refresh, but never under another list.
       if (loaded != selected) dropRows();
       notice = message;
@@ -1670,6 +1671,12 @@ class _TasksState extends State<_Tasks> {
       return ModuleStatusPage(
         title: says.unavailable,
         description: says.unavailableMeaning,
+        actions: [
+          ModuleTryAgain(
+            label: says.tryAgain,
+            onPressed: () => unawaited(refresh()),
+          ),
+        ],
       );
     }
     final items = shopping;

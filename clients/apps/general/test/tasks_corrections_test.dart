@@ -1836,6 +1836,33 @@ void main() {
     });
   }
 
+  for (final (language, meaning) in [
+    (
+      StubeLanguage.german,
+      'Prüfe deinen Zugriff im Haushalt oder melde dich neu an.',
+    ),
+    (
+      StubeLanguage.germanFormal,
+      'Prüfen Sie Ihren Zugriff im Haushalt oder melden Sie sich neu an.',
+    ),
+  ]) {
+    testWidgets('a_refusal_can_be_tried_again_in_${language.name}', (t) async {
+      server.forbidden = true;
+      await open(t, language: language, textScale: 2);
+      t.view.physicalSize = const Size(320, 640);
+      await t.pumpAndSettle();
+      expect(find.text('Aufgaben nicht verfügbar'), findsOneWidget);
+      expect(find.text(meaning), findsOneWidget);
+      server.forbidden = false;
+      await press(t, find.text('Noch einmal versuchen'));
+      expect(t.takeException(), isNull);
+      expect(find.text('Aufgaben nicht verfügbar'), findsNothing);
+      t.view.physicalSize = const Size(320, 1600);
+      await t.pumpAndSettle();
+      expect(find.text('Mlik'), findsOneWidget);
+    });
+  }
+
   testWidgets('a task result opens its list', (t) async {
     server.hits = [
       _hit('list', 'Trip', _trip),

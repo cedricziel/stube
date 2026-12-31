@@ -11,6 +11,8 @@ class GermanTasksTexts extends TasksTexts {
   String get unavailableMeaning =>
       'Prüfe deinen Zugriff im Haushalt oder melde dich neu an.';
   @override
+  String get tryAgain => 'Noch einmal versuchen';
+  @override
   String get loading => 'Aufgaben werden geladen …';
   @override
   String get updating => 'Aufgaben werden aktualisiert';
@@ -22,7 +24,7 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String get refresh => 'Neu laden';
   @override
-  String get retry => 'Erneut versuchen';
+  String get retry => 'Noch einmal versuchen';
   @override
   String get cancel => 'Abbrechen';
   @override
