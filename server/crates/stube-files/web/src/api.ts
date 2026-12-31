@@ -624,13 +624,16 @@ export interface Opener {
 export async function listOpeners(
   api: ApiAccess,
   signal: AbortSignal,
+  locale: string,
 ): Promise<Opener[]> {
+  // An app's translated name is listed under its bare language.
+  const language = locale.split("-")[0]?.toLowerCase() ?? "";
   const { data } = await clientOf(api).GET("/api/v1/ui/manifest", { signal });
   return data.modules.flatMap(({ id, authorized, bundle, surface }) =>
     authorized && bundle
       ? surface.open_with.map((entry) => ({
           module: id,
-          name: surface.nav?.name ?? id,
+          name: surface.nav?.names?.[language] ?? surface.nav?.name ?? id,
           ...entry,
         }))
       : [],

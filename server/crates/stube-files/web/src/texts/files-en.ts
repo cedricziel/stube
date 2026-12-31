@@ -77,6 +77,8 @@ export const files = {
   },
   actions: {
     open: "Open",
+    /** The key that moves to Trash, as it is printed on the keyboard. */
+    deleteKey: "Delete",
     openWith: (app: string) => `Open with ${app}`,
     details: "Details",
     move: "Move to…",

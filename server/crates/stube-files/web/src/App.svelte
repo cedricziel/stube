@@ -737,7 +737,7 @@
   $effect(() => {
     if (openersRead || !shown.some((item) => item.kind === "file")) return;
     openersRead = true;
-    listOpeners(ctx.api, ctx.signal).then(
+    listOpeners(ctx.api, ctx.signal, ctx.session.locale).then(
       (all) => {
         openers = all;
       },
@@ -1127,10 +1127,6 @@
   function nameNote(name: string): Promise<void> {
     const parent = uploadTarget.folder;
     if (parent === null) return Promise.resolve();
-    if (/[/\\]/.test(name))
-      return Promise.reject(
-        clientProblem(w.note.badName, w.note.badNameAbout),
-      );
     note = {
       parent,
       label: dropLabel,

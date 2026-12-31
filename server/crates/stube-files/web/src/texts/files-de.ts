@@ -79,6 +79,7 @@ export const files: FilesTexts = {
   },
   actions: {
     open: "Öffnen",
+    deleteKey: "Entf",
     openWith: (app) => `Mit ${app} öffnen`,
     details: "Details",
     move: "Verschieben …",

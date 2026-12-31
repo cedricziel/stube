@@ -180,7 +180,7 @@
       {:else if iconed}<span class="no-icon"></span>{/if}
       {item.label}
       {#if item.hint}<span class="hint" aria-hidden="true">
-          {item.hint}
+          {item.keyLabel ?? item.hint}
         </span>{/if}
     </button>
   {/each}

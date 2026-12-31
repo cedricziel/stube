@@ -245,8 +245,6 @@ export const frame = {
   },
   note: {
     discardFirst: "Discard this draft before starting another note.",
-    badName: "Invalid name",
-    badNameAbout: "A name can't contain / or \\.",
   },
 };
 
