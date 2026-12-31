@@ -145,8 +145,8 @@ the server process sees on its own interfaces, and ranges that the operator deni
 Stube SHALL follow at most three redirects, also to another server. A request SHALL carry
 nothing of an earlier address: no `Referer`, cookie, credential, path or query. The form and the
 guide SHALL say that a feed can lead to another server. A final answer SHALL be a complete HTTP
-response within the limits, including `4xx` or `5xx`. When an answer comes from another server
-than the one in the address, its owner SHALL see its name, and nobody SHALL see its address.
+response within the limits, including `4xx` or `5xx`. When the final answer comes from another
+server than the one in the address, its owner SHALL see its name, and nobody SHALL see its address.
 
 #### Scenario: Another server
 

@@ -156,7 +156,7 @@ pub enum EgressError {
     /// The destination did not pass the address, host or request rules.
     #[error("the destination is not allowed ({0})")]
     DestinationNotAllowed(Reason),
-    /// DNS, connect, TLS or protocol failed.
+    /// DNS, connect, TLS or protocol failed, or the transfer was aborted.
     #[error("the upstream request failed")]
     UpstreamFailed,
     /// The whole call exceeded its timeout.
