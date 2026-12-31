@@ -128,6 +128,8 @@ class GermanTasksTexts extends TasksTexts {
   String get moveNotes =>
       'Was du auf dem Handy ergänzt hast, zum Beispiel Notizen, geht mit.';
   @override
+  String get editOnPhone => 'Name und Datum auf dem Handy ändern.';
+  @override
   String onPhone({required bool done}) =>
       done ? 'Auf dem Handy wieder öffnen.' : 'Auf dem Handy abhaken.';
   @override

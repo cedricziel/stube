@@ -7772,6 +7772,8 @@ export interface components {
             has_phone_notes?: boolean;
             /** Format: uuid */
             id: string;
+            /** @description True when it repeats in a way that only the phone's own app can go on with. It cannot be ticked off here. */
+            repeats_on_phone?: boolean;
             /** Format: int64 */
             revision?: number;
             title: string;

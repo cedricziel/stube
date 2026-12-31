@@ -242,9 +242,17 @@ tasks as `VTODO`. A change in Stube SHALL keep every line that Stube does not sh
 - **THEN** the task keeps its date and person, and **Complete** in Stube or a tick on the phone later skips that week
 - **AND** leaving out the week of the date moves the task on and gives it to nobody else
 
-#### Scenario: A week that Stube cannot show
+#### Scenario: One week that differs
 
-- **WHEN** a program gives one week from the date on another name, date or note and leaves it open, or changes all weeks from one on
+- **WHEN** a program gives one week from the date on another name, date or note and leaves it open
+- **THEN** the task stays weekly with its ID, name, date and person, says "Tick it off on your phone.", and **Complete** is refused with that answer over REST, MCP, on the web, in Hub and on the Watch
+- **AND** if it is the week of the date and has another date, the task shows that date
+- **AND** the person can change in Stube, and another name or date is refused with "Change its name and date on your phone."
+- **AND** when that week is done or says the same as the task again, the task goes on as before with the same person
+
+#### Scenario: Weeks that Stube cannot show
+
+- **WHEN** a program changes all weeks from one on, or one that the rule does not have
 - **THEN** the task is shown as one that only the phone can tick off, without a date and a person
 
 #### Scenario: Unknown, foreign, deleted or no longer shared

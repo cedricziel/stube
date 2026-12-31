@@ -1498,6 +1498,7 @@
                             : undefined,
                       }}
                       weekly={"title" in edited}
+                      onPhone={"title" in edited && !!edited.repeats_on_phone}
                       options={mine ? undefined : options}
                       lists={ordered
                         .filter(
@@ -1531,7 +1532,7 @@
                         )}
                         <small>
                           {t.task.due_on(mine ? undefined : name(item.assignee))}<em class={when.tone}>{when.text}</em>
-                        </small>{:else if item.repeats_on_phone && !looks}<small
+                        </small>{/if}{#if item.repeats_on_phone && !looks}<small
                           id="{uid}-phone-{item.id}"
                         >
                           {onPhone(item)}
@@ -1544,9 +1545,9 @@
                       disabled={blocked ||
                         !!editing ||
                         !!edited ||
-                        ("checked" in item && !!item.repeats_on_phone)}
+                        !!item.repeats_on_phone}
                       aria-label={t.complete.named(action, title)}
-                      aria-describedby={"checked" in item && item.repeats_on_phone
+                      aria-describedby={item.repeats_on_phone
                         ? `${uid}-phone-${item.id}`
                         : undefined}
                       onclick={() => {

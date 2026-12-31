@@ -150,18 +150,105 @@ async fn a_week_that_is_done_early_is_left_out_later() {
         now.text
     );
     assert!(!now.text.contains("RECURRENCE-ID") && !now.text.contains("EXDATE"));
+    f.stop().await;
+}
 
-    // A name for one week is something that Stube cannot show, so the phone goes on with it.
-    let other = "SUMMARY:Bins and paper\r\nRECURRENCE-ID;VALUE=DATE:20270202\r\n\
-                 DTSTART;VALUE=DATE:20270202\r\nDUE;VALUE=DATE:20270202\r\n";
-    let named = single(&now.text, &id, other);
-    let reply = put(&phone, &path, Some(&now.headers["etag"]), &named);
-    assert_eq!(reply.status, 204);
-    let found = anna.found(&f, chores).remove(0);
-    assert_eq!(
-        (&found["id"], &found["repeats_on_phone"], &found["checked"]),
-        (&json!(id), &json!(true), &json!(false))
+/// The file with another name and day for the week of this day in January 2027.
+fn differs(source: &str, uid: &str, day: &str, due: &str) -> String {
+    let lines = format!(
+        "SUMMARY:Bins and paper\r\nRECURRENCE-ID;VALUE=DATE:202701{day}\r\n\
+         DUE;VALUE=DATE:202701{due}\r\n"
     );
+    single(source, uid, &lines)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_week_that_differs_keeps_the_task_and_its_person() {
+    let f = setup().await;
+    let (anna, phone) = member(&f).await;
+    let (ben, _) = member(&f).await;
+    let chores = &anna.lists[1];
+    let task = anna.chore(&f, "Bins", ben.account, chores);
+    let (id, path) = (text(&task["id"]).to_owned(), file(&at(chores), &task));
+    let send = |body: &str| {
+        let tag = read(&phone, &path).headers["etag"].clone();
+        let reply = put(&phone, &path, Some(&tag), body);
+        assert_eq!(reply.status, 204, "{}", reply.text);
+        reply.headers.contains_key("etag")
+    };
+    let shows = |due: &str, who: &Person, flagged: bool| {
+        let expected = (
+            json!(id),
+            json!(format!("2027-01-{due}")),
+            json!(who.account),
+        );
+        assert_eq!(only(&f, &anna, chores), expected);
+        let listed = json!({"list_id": chores});
+        let listed = anna.tool(&f, "list_chores", &listed);
+        let rest = anna.found(&f, chores).remove(0);
+        assert_eq!(listed.structured()["items"][0], rest);
+        assert_eq!(
+            rest["repeats_on_phone"],
+            if flagged { json!(true) } else { Value::Null }
+        );
+        rest
+    };
+    // Nothing is changed in what came, so the phone need not read it again.
+    let differing = differs(&bins(&id), &id, "12", "14");
+    assert!(send(&differing));
+    let task = shows("05", &ben, true);
+
+    // Only the phone knows what comes next.
+    let tick = "Tick it off on your phone.";
+    let refused = complete(&f, &anna, &task);
+    assert_eq!(
+        (refused.status, &refused.body["title"]),
+        (409, &json!(tick))
+    );
+    let args = json!({"id": id, "due_on": "2027-01-05", "take_over": false});
+    let told = anna.tool(&f, "complete_chore", &args);
+    assert!(told.text.contains(tick), "{}", told.text);
+    let change = "Change its name and date on your phone.";
+    let edit = |title: &str, due: &str, who: &Person| json!({"title": title, "due_on": due, "assignee": who.account, "revision": task["revision"]});
+    let at_task = format!("/chores/{id}");
+    for body in [
+        edit("Paper", "2027-01-05", &ben),
+        edit("Bins", "2027-01-06", &ben),
+    ] {
+        let refused = anna.rest(&f, "PUT", &at_task, body.clone());
+        assert_eq!(
+            (refused.status, &refused.body["title"]),
+            (409, &json!(change))
+        );
+        let mut args = body;
+        args["id"] = json!(id);
+        let told = anna.tool(&f, "edit_chore", &args);
+        assert!(told.text.contains(change), "{}", told.text);
+    }
+    shows("05", &ben, true);
+    let given = anna.send(&f, "PUT", &at_task, edit("Bins", "2027-01-05", &anna));
+    assert_eq!(given["repeats_on_phone"], true);
+    shows("05", &anna, true);
+    assert_eq!(read(&phone, &path).text, differing);
+
+    // The week that differs is next, on its own day. After it the task is as before.
+    assert!(!send(&ticked(&differing, &id, "05")));
+    shows("14", &anna, true);
+    let now = read(&phone, &path).text;
+    assert!(now.contains("SUMMARY:Bins and paper\r\n"), "{now}");
+    let done = now.replace("SUMMARY:Bins and", "STATUS:COMPLETED\r\nSUMMARY:Bins and");
+    assert!(!send(&done));
+    let task = shows("19", &anna, false);
+    let now = read(&phone, &path).text;
+    assert!(!now.contains("RECURRENCE-ID"), "{now}");
+
+    // So it is when the phone takes the difference back.
+    send(&differs(&now, &id, "26", "27"));
+    shows("19", &anna, true);
+    send(&now);
+    shows("19", &anna, false);
+    assert_eq!(complete(&f, &anna, &task).status, 200);
+    shows("26", &anna, false);
     f.stop().await;
 }
 
@@ -192,7 +279,7 @@ async fn a_tick_that_was_stored_as_an_item_heals_with_the_next_write() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_tick_of_this_week_needs_the_right_to_change() {
+async fn a_single_week_needs_the_right_to_change() {
     let f = setup().await;
     let (anna, phone) = member(&f).await;
     let (ben, other) = member(&f).await;
@@ -200,21 +287,28 @@ async fn a_tick_of_this_week_needs_the_right_to_change() {
     let task = anna.chore(&f, "Bins", anna.account, &club);
     let (id, path) = (text(&task["id"]).to_owned(), file(&at(&club), &task));
     let tag = read(&phone, &path).headers["etag"].clone();
-    let sent = ticked(&bins(&id), &id, "05");
+    let bodies = [
+        ticked(&bins(&id), &id, "05"),
+        differs(&bins(&id), &id, "12", "14"),
+    ];
     let unknown = format!("{HOME}{}/{id}.ics", Uuid::now_v7());
     let refused = |phone: &Phone| {
-        let foreign = put(phone, &path, Some(&tag), &sent);
-        let missing = put(phone, &unknown, Some(&tag), &sent);
-        assert_eq!((foreign.status, foreign.text), (404, missing.text));
+        for sent in &bodies {
+            let foreign = put(phone, &path, Some(&tag), sent);
+            let missing = put(phone, &unknown, Some(&tag), sent);
+            assert_eq!((foreign.status, foreign.text), (404, missing.text));
+        }
     };
     refused(&other);
     let foreign = Phone::scoped_in(&f, f.other, f.stranger().await, &SCOPES).await;
     refused(&foreign);
     // Somebody who may only look.
     share(&f, &anna, &club, &ben);
-    let seen = put(&other, &path, Some(&tag), &sent);
-    assert_eq!(seen.status, 403);
-    assert!(seen.text.contains("need-privileges"), "{}", seen.text);
+    for sent in &bodies {
+        let seen = put(&other, &path, Some(&tag), sent);
+        assert_eq!(seen.status, 403);
+        assert!(seen.text.contains("need-privileges"), "{}", seen.text);
+    }
     let (_, due, person) = only(&f, &anna, &club);
     assert_eq!((due, person), (json!("2027-01-05"), json!(anna.account)));
     f.stop().await;

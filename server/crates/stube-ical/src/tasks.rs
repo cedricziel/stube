@@ -11,7 +11,7 @@ use crate::{
 use jiff::{Span, Timestamp, civil::Date, tz::TimeZone};
 use std::ops::Range;
 use stube_content_lines::{Line, fold, lines};
-pub use weeks::{Week, this_week};
+pub use weeks::{ThisWeek, Week, this_week};
 
 mod weeks;
 
@@ -39,8 +39,19 @@ pub enum TaskRepeat {
     /// Every week without an end, on the weekday of its date. Single weeks of it may be done
     /// or left out, as [`this_week`] says.
     Weekly,
+    /// As `Weekly`, but a single week has another name, date or note, which only the stored
+    /// text says.
+    Differs,
     /// In a way that only the stored text says.
     Other,
+}
+
+impl TaskRepeat {
+    /// Whether it has a date every week, also when a single week differs.
+    #[must_use]
+    pub const fn is_weekly(self) -> bool {
+        matches!(self, Self::Weekly | Self::Differs)
+    }
 }
 
 /// What Stube shows of one task.
@@ -110,7 +121,7 @@ pub fn change_task(source: &str, now: Timestamp, change: &TaskChange) -> Result<
     }
     let moved = match (change.due, task.due) {
         (Some(new), Some(old)) if new != old => {
-            if task.repeat != TaskRepeat::Weekly {
+            if !task.repeat.is_weekly() {
                 return Err(ONLY_WEEKLY.into());
             }
             file.move_days(&mut edits, old, new)?;
@@ -122,7 +133,7 @@ pub fn change_task(source: &str, now: Timestamp, change: &TaskChange) -> Result<
     if edits.is_empty() {
         return Ok(source.to_owned());
     }
-    if task.repeat == TaskRepeat::Weekly {
+    if task.repeat.is_weekly() {
         file.tidy(&mut edits, moved);
     }
     file.mark(&mut edits, now, moved.is_some());
@@ -385,7 +396,7 @@ impl<'a> File<'a> {
     fn is_more(&self, line: &Line<'_>) -> bool {
         let name = line.name().to_ascii_uppercase();
         let value = line.value().unwrap_or_default().trim();
-        let weekly = || self.repeat() == TaskRepeat::Weekly;
+        let weekly = || self.repeat().is_weekly();
         match name.as_str() {
             // [`separate_task`] takes `RELATED-TO` out.
             "UID" | "DTSTAMP" | "CREATED" | "LAST-MODIFIED" | "SEQUENCE" | "SUMMARY" | "STATUS"
@@ -415,11 +426,10 @@ impl<'a> File<'a> {
         };
         let one_rule =
             rules.next().is_none() && MORE_DAYS.iter().all(|name| self.first(name).is_none());
-        if one_rule && self.is_weekly(rule).unwrap_or(false) && self.has_plain_weeks() {
-            TaskRepeat::Weekly
-        } else {
-            TaskRepeat::Other
+        if !one_rule || !self.is_weekly(rule).unwrap_or(false) {
+            return TaskRepeat::Other;
         }
+        self.repeat_of_weeks()
     }
 
     /// Whether the rule says every week on the weekday of the date, for ever.

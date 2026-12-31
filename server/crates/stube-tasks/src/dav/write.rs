@@ -31,7 +31,8 @@ enum State {
 struct Entry {
     title: String,
     state: State,
-    /// The date of a weekly task. Any other one is to tick off.
+    /// The date of a weekly task, also of one whose single weeks only the phone goes on with.
+    /// Any other one is to tick off.
     due: Option<Date>,
     text: String,
     more: bool,
@@ -49,28 +50,28 @@ impl Entry {
         };
         let long = task.title.as_ref();
         let long = long.is_some_and(|title| title.chars().count() > 200);
-        let due = task.due.filter(|_| task.repeat == TaskRepeat::Weekly);
+        let week = this_week(source);
         let mut entry = Self {
             title,
             state: if task.done { State::Done } else { State::Open },
-            due,
+            due: week.map(|week| week.due),
             text: source.to_owned(),
             more: task.more || long,
-            repeats: task.repeat == TaskRepeat::Other,
+            repeats: matches!(task.repeat, TaskRepeat::Differs | TaskRepeat::Other),
         };
-        let week = due.and_then(|_| this_week(source));
-        if let Some((week, next)) = week.filter(|(week, _)| task.done || *week != Week::Open) {
-            let next = next?;
+        if let Some(week) = week.filter(|week| task.done || week.state != Week::Open) {
             let change = TaskChange {
                 done: Some(false),
-                due: Some(next),
+                due: Some(week.next?),
                 ..TaskChange::default()
             };
             entry.text = stube_ical::change_task(source, now, &change).ok()?;
-            entry.due = Some(next);
-            entry.more = long || Text::parse(&entry.text)?.more;
+            let now = Text::parse(&entry.text)?;
+            entry.due = Some(this_week(&entry.text)?.due);
+            entry.more = long || now.more;
+            entry.repeats = now.repeat == TaskRepeat::Differs;
             // Leaving a week out is not doing it.
-            entry.state = if task.done || week == Week::Done {
+            entry.state = if task.done || week.state == Week::Done {
                 State::MovedOn
             } else {
                 State::Open

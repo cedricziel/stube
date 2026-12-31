@@ -214,8 +214,12 @@ have their own words, and they do not speak of Private and Household.
   Done and left out weeks (`EXDATE`) after the date stay in the text, and the next date skips
   them, also with **Complete** on the web. Those that are over are taken out when the date
   moves. On another weekday none of them fits any more, so all go. A single week that is open
-  and says the same as the task says nothing. Any other makes the task one that only the phone
-  goes on with, as below. It then has no person, because only a weekly task has one.
+  and says the same as the task says nothing. One that says something else leaves the task
+  weekly, with its date and person, but only the phone goes on with it: Stube shows the name of
+  the task and cannot say what else applies to one week. If it is the week of the date, its own
+  date is shown, because the task is due then. Only the person can change in Stube, because the
+  phone does not know it. A change of all weeks from one on, or of a week that the rule does not
+  have, makes the task one to tick off, as below. It then has no person.
 - A weekly task that an older server kept as one to tick off, because of such a tick, becomes
   weekly again with the next write from the program. It then belongs to who writes it.
 - When a task gets to people who did not see it, the question adds "What you added on your
