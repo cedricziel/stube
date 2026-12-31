@@ -67,13 +67,21 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 12b.1 After group 12, fail `shopping_action_preserves_parent`, `foreign_action_transaction_denied`, `viewer_cannot_add_shopping_item` and `waiting_purchase_rechecks_revoked_access` before using the supplied transaction for the existing Tasks access checks, item, search effect and action receipt. Recheck access after waiting and on replay. A denied attempt creates no item or receipt. Never fall back to a new transaction on failure. Preserve household-only destinations, ordinary calls, chosen-person sharing and takeover after an owner leaves.
 
-## 12c. Serialize dispatch with source and rule changes
+## 12c. Hold source access through the target commit
 
-- [ ] 12c.1 After groups 10b and 12b, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys.
+- [ ] 12c.1 After groups 10b and 12b, fail `source_grant_serializes_with_action_commit` and `inactive_binding_denies_action` before adding the host Records check inside the supplied household transaction. Lock the collection before checking the live source, creator, registered consumer, row and active generation. Exercise both grant removal orders with database barriers. Reject a foreign household, stale or disabled binding and changed source. Keep these locks until the caller commits or rolls back.
+
+## 12c2. Bind approval to the crossing
+
+- [ ] 12c2.1 After 12c, fail `approval_cannot_move_to_another_crossing` before recording the host-approved rule generation, principal, scope ceiling, action and target with a single execution identity for each committed crossing. Protect the exact row, revision, consumer, household and Job. Require household isolation and atomic rollback of the handoff. Retain the same key on redelivery and lost acknowledgement. Invalidate approval on edit, disable, source loss, access loss or membership termination.
+
+## 12c3. Authorize the claimed Job
+
+- [ ] 12c3.1 After 12c2, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys.
 
 ## 12d. Execute an authorized shopping action
 
-- [ ] 12d.1 After group 12c, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Keep activation unavailable until this passes.
+- [ ] 12d.1 After group 12c3, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Keep activation unavailable until this passes.
 
 ## 13. Configure through REST and MCP
 
