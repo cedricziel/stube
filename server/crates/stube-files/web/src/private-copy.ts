@@ -1,10 +1,11 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
-import { INSUFFICIENT_STORAGE, noSpaceMessage } from "@stube/upload";
+import { INSUFFICIENT_STORAGE } from "@stube/upload";
 import { childrenNamed, appendUpload, startUpload, pathId, type FileNode } from "./api.ts";
 import { clientOf } from "./client.ts";
 import { hashInWorker } from "./hash.ts";
 import { inspect, manifest, type Preview, type Source } from "./nextcloud.ts";
 
+import type { ImportTexts } from "./texts/import-en.ts";
 import { withProgress, type Progress } from "./trial-progress.ts";
 
 interface RecordEntry extends Source {
@@ -152,23 +153,23 @@ export async function copyPrivate(
   });
 }
 
-export function copyProblem(error: unknown) {
+export function copyProblem(
+  error: unknown,
+  t: ImportTexts["problems"],
+  noSpace: (problem: ProblemError) => string,
+) {
   if (error instanceof ProblemError) {
-    if (error.type === "urn:stube:problem:files:name-conflict")
-      return "Name taken. Close and preview with another destination.";
-    if (error.type === INSUFFICIENT_STORAGE) return noSpaceMessage(error);
+    if (error.type === "urn:stube:problem:files:name-conflict") return t.taken;
+    if (error.type === INSUFFICIENT_STORAGE) return noSpace(error);
   }
   if (error instanceof Error) {
-    if (error.message === "Busy" || error.message === "Progress changed")
-      return "Another window has used this destination. Close and preview again.";
-    if (error.message === "Invalid progress" || error instanceof SyntaxError) return "Saved progress is damaged. Check Files and forget this record before starting again.";
-    if (error instanceof DOMException && ["SecurityError","QuotaExceededError"].includes(error.name)) return "Allow storage in a private browser profile with enough space for progress.";
-    if (error.message === "Expired retry")
-      return "The retry window expired. Check Files and choose a new destination.";
-    if (error.message === "Session changed") return "Sign back in to the original account and household.";
-    if (error.message === "Source changed") return "The source changed or could not be read. Preview again.";
-    if (error.message.includes("mismatch") || error.message === "Private copy changed")
-      return "Verification failed. Keep both copies and preview again.";
+    if (error.message === "Busy" || error.message === "Progress changed") return t.busy;
+    if (error.message === "Invalid progress" || error instanceof SyntaxError) return t.damaged;
+    if (error instanceof DOMException && ["SecurityError","QuotaExceededError"].includes(error.name)) return t.storage;
+    if (error.message === "Expired retry") return t.expired;
+    if (error.message === "Session changed") return t.session;
+    if (error.message === "Source changed") return t.changed;
+    if (error.message.includes("mismatch") || error.message === "Private copy changed") return t.mismatch;
   }
-  return "Check access, sharing and your connection. Earlier copies may now be visible.";
+  return t.other;
 }

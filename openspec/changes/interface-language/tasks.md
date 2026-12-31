@@ -103,6 +103,7 @@ screen in German.
 - [x] 6.1l "asks for files in german", "finds and imports a private bill in german": links with which other people send files, and private bills with their key and the import of a scan, have German texts.
 - [x] 6.1m "manages the folders of the server in german", "says in german what to do about a folder": folders on the server's disks, attaching and detaching them, and the banner above their files have German texts.
 - [x] 6.1n "tells_in_german_which_macs_sync_a_folder", "exports_a_folder_in_german": the sync of a folder with a computer, and copying a folder to a chosen place, have German texts.
+- [x] 6.1o "previews_and_copies_a_folder_in_german", "keeps the words of saved progress": the preview of a folder of another service, and its copy, have German texts.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German

@@ -6,6 +6,7 @@ import { exporting } from "./export-de-formal.ts";
 import { files } from "./files-de-formal.ts";
 import { frame } from "./frame-de-formal.ts";
 import { handed } from "./handed-de-formal.ts";
+import { importing } from "./import-de-formal.ts";
 import { letters } from "./letters-de-formal.ts";
 import { mounts } from "./mounts-de-formal.ts";
 import { note } from "./note-de-formal.ts";
@@ -26,6 +27,7 @@ export const texts: WindowTexts = {
   files,
   frame,
   handed,
+  importing,
   letters,
   mounts,
   note,
