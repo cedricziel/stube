@@ -1,5 +1,5 @@
-import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { forget, unsaved } from "@stube/kept";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { forget, placeOf, under, unsaved } from "@stube/kept";
 import { type Attempt, hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 
 const anna = { kind: "user", accountId: "anna", householdId: "home" } as const;
@@ -37,11 +37,12 @@ const here = async (who: Parameters<typeof unsaved>[0]): Promise<number> =>
 const texts = async (kept: Kept): Promise<string[]> =>
   (await kept.take()).map((one) => one.text.text).sort();
 
-/** Everything in the database, as it lies there. */
+/** Everything of Anna, as it lies there. Other test files leave keys in the same browser. */
 async function stored(): Promise<{
   keys: { id: string; key: CryptoKey }[];
   rows: Record<string, unknown>[];
 }> {
+  const mine = under((await placeOf(anna))?.owner ?? "");
   const db = await new Promise<IDBDatabase>((done, failed) => {
     const request = indexedDB.open("stube-notes");
     request.onsuccess = () => {
@@ -53,7 +54,7 @@ async function stored(): Promise<{
   });
   const read = (store: string): Promise<never[]> =>
     new Promise((done) => {
-      const request = db.transaction(store).objectStore(store).getAll();
+      const request = db.transaction(store).objectStore(store).getAll(mine);
       request.onsuccess = () => {
         done(request.result as never[]);
       };
@@ -76,19 +77,6 @@ const change = async (work: (rows: IDBObjectStore) => void): Promise<void> => {
   });
   db.close();
 };
-
-// Tests that open Notes leave a key in the same browser.
-beforeAll(async () => {
-  await new Promise<void>((done, failed) => {
-    const request = indexedDB.deleteDatabase("stube-notes");
-    request.onsuccess = () => {
-      done();
-    };
-    request.onerror = () => {
-      failed(request.error ?? new Error("failed"));
-    };
-  });
-});
 
 let said: ReturnType<typeof vi.spyOn>[] = [];
 beforeEach(() => {
