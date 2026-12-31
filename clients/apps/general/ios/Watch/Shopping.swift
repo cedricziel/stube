@@ -78,13 +78,14 @@ struct Shopping {
   private(set) var conflict = false
   private var context, selection: String?
   private var pending: (id: UUID, suspended: Bool)?
+  private(set) var face: FaceCount?
   private(set) var page: Page?
   private(set) var updated: Date?
   private(set) var message: String?
   var weeklyUnavailable: Bool { message == nil && page?.selected != nil && page?.chores == nil }
   var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
-  var deadline: Date? { updated?.addingTimeInterval(300) }
+  var deadline: Date? { updated?.addingTimeInterval(FaceCount.lifetime) }
 
   func pageForList(_ id: String) -> Page? {
     page?.selected == id ? page : nil
@@ -129,6 +130,7 @@ struct Shopping {
 
   mutating func disconnect(at now: Date) {
     pending = nil
+    face = nil
     message = "Offline"
     page?.chores = nil
     page?.lists.removeAll { $0.id != selection }
@@ -139,6 +141,7 @@ struct Shopping {
   }
 
   mutating func expire(at now: Date) {
+    if face?.value(at: now) == nil { face = nil }
     guard let deadline, now >= deadline else { return }
     page = nil
     updated = nil
@@ -155,6 +158,7 @@ struct Shopping {
       clear("Hub access changed. Refresh to reconnect.")
       return request.context != nil
     case "conflict" where request.change != nil:
+      face = nil
       unconfirmed = nil
       conflict = true
       return true
@@ -178,8 +182,13 @@ struct Shopping {
       selection = incoming.selected
       page = incoming
       updated = now
+      face = incoming.selected.map { _ in
+        FaceCount(
+          count: incoming.remaining.count, deadline: now.addingTimeInterval(FaceCount.lifetime))
+      }
       message = nil
     default:
+      face = nil
       close()
       unconfirmed = nil
       conflict = false

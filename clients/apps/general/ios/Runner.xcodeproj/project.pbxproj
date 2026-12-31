@@ -27,6 +27,11 @@
 		ABC261800000000000000041 /* Shopping.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000020 /* Shopping.swift */; };
 		ABC261800000000000000042 /* HubWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000021 /* HubWatch.swift */; };
 		ABC261800000000000000043 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000022 /* Assets.xcassets */; };
+		ABC261800000000000000130 /* FaceCount.swift */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000120 /* FaceCount.swift */; };
+		ABC261800000000000000131 /* FaceCount.swift */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000120 /* FaceCount.swift */; };
+		ABC261800000000000000132 /* FaceCount.swift */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000120 /* FaceCount.swift */; };
+		ABC261800000000000000133 /* HubComplication.swift */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000121 /* HubComplication.swift */; };
+		ABC261800000000000000134 /* HubComplication.appex */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000102 /* HubComplication.appex */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -43,6 +48,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = ABC261800000000000000001;
 			remoteInfo = HubWatch;
+		};
+		ABC261800000000000000110 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D;
+			proxyType = 1;
+			remoteGlobalIDString = ABC261800000000000000101;
+			remoteInfo = HubComplication;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -66,6 +78,15 @@
 			files = (
 				ABC261800000000000000040 /* HubWatch.app in Embed Watch Content */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ABC261800000000000000108 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (ABC261800000000000000134,);
+			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -99,6 +120,12 @@
 		ABC261800000000000000023 /* WatchHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHandler.swift; sourceTree = "<group>"; };
 		ABC261800000000000000024 /* ShoppingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShoppingTests.swift; sourceTree = "<group>"; };
 		ABC261800000000000000002 /* HubWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HubWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABC261800000000000000120 /* FaceCount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaceCount.swift; sourceTree = "<group>"; };
+		ABC261800000000000000121 /* HubComplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubComplication.swift; sourceTree = "<group>"; };
+		ABC261800000000000000106 /* Complication.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Complication.xcconfig; sourceTree = "<group>"; };
+		ABC261800000000000000122 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		ABC261800000000000000123 /* Shared.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Shared.entitlements; sourceTree = "<group>"; };
+		ABC261800000000000000102 /* HubComplication.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HubComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -140,6 +167,7 @@
 			children = (
 				9740EEB11CF90186004384FC /* Flutter */,
 				ABC261800000000000000003 /* Watch */,
+				ABC261800000000000000103 /* Complication */,
 				97C146F01CF9000F007C117D /* Runner */,
 				97C146EF1CF9000F007C117D /* Products */,
 				331C8082294A63A400263BE5 /* RunnerTests */,
@@ -151,6 +179,7 @@
 			children = (
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				ABC261800000000000000002 /* HubWatch.app */,
+				ABC261800000000000000102 /* HubComplication.appex */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 			);
 			name = Products;
@@ -180,11 +209,19 @@
 			isa = PBXGroup;
 			children = (
 				ABC261800000000000000020 /* Shopping.swift */,
+				ABC261800000000000000120 /* FaceCount.swift */,
+				ABC261800000000000000123 /* Shared.entitlements */,
 				ABC261800000000000000021 /* HubWatch.swift */,
 				ABC261800000000000000022 /* Assets.xcassets */,
 				ABC261800000000000000006 /* Watch.xcconfig */,
 			);
 			path = Watch;
+			sourceTree = "<group>";
+		};
+		ABC261800000000000000103 /* Complication */ = {
+			isa = PBXGroup;
+			children = (ABC261800000000000000121, ABC261800000000000000106, ABC261800000000000000122);
+			path = Complication;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -238,13 +275,25 @@
 			buildPhases = (
 				ABC261800000000000000004 /* Sources */,
 				ABC261800000000000000005 /* Resources */,
+				ABC261800000000000000108 /* Embed App Extensions */,
 			);
 			buildRules = ();
-			dependencies = ();
+			dependencies = (ABC261800000000000000109,);
 			name = HubWatch;
 			productName = HubWatch;
 			productReference = ABC261800000000000000002 /* HubWatch.app */;
 			productType = "com.apple.product-type.application";
+		};
+		ABC261800000000000000101 /* HubComplication */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = ABC261800000000000000107;
+			buildPhases = (ABC261800000000000000104,);
+			buildRules = ();
+			dependencies = ();
+			name = HubComplication;
+			productName = HubComplication;
+			productReference = ABC261800000000000000102;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -284,6 +333,7 @@
 			projectRoot = "";
 			targets = (
 				ABC261800000000000000001 /* HubWatch */,
+				ABC261800000000000000101 /* HubComplication */,
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 			);
@@ -371,6 +421,7 @@
 			files = (
 				ABC261800000000000000033 /* WatchHandler.swift in Sources */,
 				ABC261800000000000000030 /* Shopping.swift in Sources */,
+				ABC261800000000000000130 /* FaceCount.swift */,
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				27A100012F00000100000001 /* AuthenticationSessionCoordinator.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
@@ -384,8 +435,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				ABC261800000000000000041 /* Shopping.swift in Sources */,
+				ABC261800000000000000131 /* FaceCount.swift */,
 				ABC261800000000000000042 /* HubWatch.swift in Sources */,
 			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ABC261800000000000000104 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (ABC261800000000000000132, ABC261800000000000000133,);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
@@ -397,6 +455,7 @@
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
 		};
 		ABC261800000000000000009 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = ABC261800000000000000001 /* HubWatch */; targetProxy = ABC261800000000000000010 /* PBXContainerItemProxy */; };
+		ABC261800000000000000109 = {isa = PBXTargetDependency; target = ABC261800000000000000101; targetProxy = ABC261800000000000000110; };
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
@@ -742,6 +801,37 @@
 			};
 			name = Profile;
 		};
+		ABC261800000000000000150 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = ABC261800000000000000106 /* Complication.xcconfig */;
+			buildSettings = {
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+			};
+			name = Debug;
+		};
+		ABC261800000000000000151 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = ABC261800000000000000106 /* Complication.xcconfig */;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "Apple Distribution";
+				"CODE_SIGN_STYLE[sdk=watchos*]" = Manual;
+				"DEVELOPMENT_TEAM[sdk=watchos*]" = WPW3QSLZ2F;
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=watchos*]" = "match AppStore dev.stube.general.watchkitapp.complication";
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+			};
+			name = Release;
+		};
+		ABC261800000000000000152 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = ABC261800000000000000106 /* Complication.xcconfig */;
+			buildSettings = {
+				SDKROOT = watchos;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+			};
+			name = Profile;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -782,6 +872,12 @@
 				ABC261800000000000000051 /* Release */,
 				ABC261800000000000000052 /* Profile */,
 			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		ABC261800000000000000107 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (ABC261800000000000000150, ABC261800000000000000151, ABC261800000000000000152,);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};

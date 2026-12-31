@@ -176,6 +176,8 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch. On **Lists**, tap **Shopping** or **Chores** and turn the Digital Crown to scroll. **Weekly** shows recurring tasks with the earliest due dates first. Use the back button to switch lists. Private lists stay off the Watch.
 
+Add **Hub Tasks** to a circular complication slot on your watch face. Open a shared list on the Watch to show its unchecked one-time item count for up to five minutes. Weekly tasks are excluded. The checklist alone means the count is hidden or unavailable. Tap it to open Hub and refresh. Changes on your phone can take time to reach the face.
+
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 
 Tap the circular arrow to refresh. Tap a one-time item to check it off. Once Hub confirms the change, the item moves to **Done**. Tap it there to undo. If the result is uncertain, refresh and tap the retry arrow on the unchanged item. Complete recurring chores on your phone or the web. When offline, the open list can show one-time items for up to five minutes after the last refresh. Weekly tasks require a connection.

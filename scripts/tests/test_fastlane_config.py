@@ -480,6 +480,31 @@ class FastlaneConfigTest(unittest.TestCase):
         for workflow in (SIGNING_WORKFLOW, RELEASE_PLEASE_WORKFLOW):
             self.assertIn("xcrun --sdk watchos --show-sdk-path", workflow.read_text())
 
+    def test_complication_distribution(self):
+        bundle = "dev.stube.general.watchkitapp.complication"
+        for path in (MATCHFILE, FASTFILE, ROOT / "clients/apps/general/ios/Runner.xcodeproj/project.pbxproj"):
+            self.assertIn(bundle, path.read_text(), str(path))
+        script = """
+          data = JSON.parse(STDIN.read)
+          puts JSON.generate(SignedEntitlements.complication_problems(
+            data["info"], data["signed"], watch: data["watch"],
+            team_id: "TEAM", bundle_id: "hub.watch.complication"
+          ))
+        """
+        watch = {"CFBundleVersion": "23", "CFBundleShortVersionString": "1.2.3"}
+        info = {**watch, "CFBundleIdentifier": "hub.watch.complication",
+                "NSExtension": {"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}}
+        signed = {"application-identifier": "TEAM.hub.watch.complication",
+                  "com.apple.developer.team-identifier": "TEAM",
+                  "com.apple.security.application-groups": ["group.dev.stube.general.watch"]}
+        data = {"info": info, "signed": signed, "watch": watch}
+        self.assertEqual([], run_helper(script, json.dumps(data)))
+        for section in ("info", "signed"):
+            for key in data[section]:
+                with self.subTest(key=key):
+                    changed = {**data, section: {**data[section], key: "wrong"}}
+                    self.assertTrue(run_helper(script, json.dumps(changed)))
+
     def test_watch_distribution_identity(self):
         script = """
           data = JSON.parse(STDIN.read)
@@ -493,6 +518,7 @@ class FastlaneConfigTest(unittest.TestCase):
         info = {**phone, "CFBundleIdentifier": "hub.watchkitapp",
                 "WKCompanionAppBundleIdentifier": "hub"}
         signed = {"application-identifier": "TEAM.hub.watchkitapp",
+                  "com.apple.security.application-groups": ["group.dev.stube.general.watch"],
                   "com.apple.developer.team-identifier": "TEAM"}
         data = {"info": info, "signed": signed, "phone": phone}
         self.assertEqual([], run_helper(script, json.dumps(data)))

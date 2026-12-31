@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchConnectivity
+import WidgetKit
 
 @main
 struct HubWatch: App {
@@ -19,7 +20,17 @@ struct HubWatch: App {
 }
 
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
-  @Published private(set) var shopping = Shopping()
+  @Published private(set) var shopping = Shopping() {
+    didSet {
+      if shopping.face != oldValue.face { publishCount() }
+    }
+  }
+
+  private func publishCount() {
+    FaceCount.publish(shopping.face)
+    WidgetCenter.shared.reloadTimelines(ofKind: FaceCount.kind)
+  }
+
   @Published var path: [String] = []
   private var active = false
   private var retry: Task<Void, Never>?
@@ -28,6 +39,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   override init() {
     super.init()
+    publishCount()
     session.delegate = self
     session.activate()
   }

@@ -29,15 +29,32 @@ module SignedEntitlements
     problems
   end
 
-  def self.watch_problems(info, signed, phone:, team_id:, bundle_id:)
+  def self.watch_product_problems(info, signed, parent:, team_id:, bundle_id:)
     problems = identity_problems(signed, team_id: team_id, bundle_id: bundle_id)
     problems << "Watch bundle ID mismatch" unless info["CFBundleIdentifier"] == bundle_id
+    unless signed.is_a?(Hash) && signed["com.apple.security.application-groups"] == ["group.dev.stube.general.watch"]
+      problems << "#{bundle_id} must have the Watch App Group"
+    end
+    %w[CFBundleVersion CFBundleShortVersionString].each do |key|
+      problems << "#{bundle_id} #{key} must match its parent" if info[key].to_s.empty? || info[key] != parent[key]
+    end
+    problems
+  end
+
+  def self.watch_problems(info, signed, phone:, team_id:, bundle_id:)
+    problems = watch_product_problems(info, signed, parent: phone, team_id: team_id, bundle_id: bundle_id)
     parent = phone.fetch("CFBundleIdentifier", "")
     unless !parent.empty? && info["WKCompanionAppBundleIdentifier"] == parent
       problems << "Watch companion must reference Hub"
     end
-    %w[CFBundleVersion CFBundleShortVersionString].each do |key|
-      problems << "Watch #{key} must match Hub" if info[key].to_s.empty? || info[key] != phone[key]
+    problems
+  end
+
+  def self.complication_problems(info, signed, watch:, team_id:, bundle_id:)
+    problems = watch_product_problems(info, signed, parent: watch, team_id: team_id, bundle_id: bundle_id)
+    extension = info["NSExtension"]
+    unless extension.is_a?(Hash) && extension["NSExtensionPointIdentifier"] == "com.apple.widgetkit-extension"
+      problems << "Expected a WidgetKit extension"
     end
     problems
   end

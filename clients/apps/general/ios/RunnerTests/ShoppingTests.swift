@@ -65,6 +65,7 @@ struct ShoppingTests {
     reader.receive(["status": status], for: request, at: now)
     reader.receive(response, for: superseded, at: now)
     #expect(reader.page == nil)
+    #expect(reader.face == nil)
     let recovery = reader.begin()
     if status == "denied" || status == "unavailable" {
       #expect(recovery.arguments == ["context": "session"])
@@ -264,6 +265,7 @@ extension ShoppingTests {
     var saved = response
     saved["items"] = [["id": "i", "label": "Milk", "checked": true, "revision": 3]]
     reader.receive(saved, for: retry, at: now)
+    #expect(reader.face?.count == 0)
     let done = try #require(reader.page?.completed.first)
     let undoRequest = reader.toggle(done, list: "l")
     let undo = try #require(undoRequest)
@@ -277,5 +279,25 @@ extension ShoppingTests {
     #expect(fetch.arguments["item"] == nil)
     reader.receive(["status": "denied"], for: fetch, at: now)
     #expect(reader.page == nil)
+  }
+}
+
+extension ShoppingTests {
+  @Test func faceCountExpires() throws {
+    var reader = Shopping()
+    let request = reader.begin()
+    var mixed = response
+    mixed["chores"] = [["id": "c", "title": "Sweep", "due_on": "2026-01-01"]]
+    reader.receive(mixed, for: request, at: now)
+    reader.close()
+    let face = try #require(reader.face)
+    #expect(face.value(at: now) == 1)
+    #expect(face.value(at: now.addingTimeInterval(300)) == nil)
+    #expect(face.value(at: now.addingTimeInterval(-1)) == nil)
+    let fields =
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(face)) as? [String: Any]
+    #expect(Set(fields?.keys.map { $0 } ?? []) == ["count", "deadline"])
+    reader.disconnect(at: now)
+    #expect(reader.face == nil)
   }
 }
