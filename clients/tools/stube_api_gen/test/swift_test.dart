@@ -242,8 +242,7 @@ void main() {
 
   test('refuses_other_methods', () {
     for (final document in [
-      write(method: 'delete'),
-      write(method: 'patch'),
+      write(method: 'head'),
       write(body: false),
       write(key: false),
     ]) {
@@ -326,6 +325,108 @@ void main() {
     expect(models, contains('struct Found: Decodable, Sendable {'));
     expect(models, contains('public let kind: String\n'));
     expect(models, isNot(contains('struct Kind')));
+  });
+
+  test('changes and removes a file with its version', () {
+    final parameters = [
+      {
+        'in': 'path',
+        'name': 'id',
+        'required': true,
+        'schema': {'type': 'string'},
+      },
+      for (final name in ['If-Match', 'Idempotency-Key'])
+        {
+          'in': 'header',
+          'name': name,
+          'schema': {'type': 'string'},
+        },
+    ];
+    final file = {
+      'type': 'object',
+      'required': ['id'],
+      'properties': {
+        'id': {'type': 'string'},
+      },
+    };
+    final files = emitSwift(
+      {
+        'paths': {
+          '/api/x/v1/files/{id}': {
+            'patch': {
+              'operationId': 'patchFile',
+              'parameters': parameters,
+              'requestBody': {
+                'content': {
+                  'application/json': {
+                    'schema': {
+                      'type': 'object',
+                      'properties': {
+                        'name': {'type': 'string'},
+                        'check': {
+                          'type': 'object',
+                          'required': ['parent'],
+                          'properties': {
+                            'parent': {'type': 'string'},
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+              'responses': {
+                '200': {
+                  'content': {
+                    'application/json': {
+                      'schema': {r'$ref': '#/components/schemas/File'},
+                    },
+                  },
+                },
+              },
+            },
+            'delete': {
+              'operationId': 'dropFile',
+              'parameters': parameters,
+              'responses': {
+                '204': {'description': 'Gone'},
+              },
+            },
+          },
+        },
+        'components': {
+          'schemas': {'File': file},
+        },
+      },
+      operations: {'patchFile', 'dropFile'},
+    );
+    final calls = files['Operations.swift']!;
+    expect(
+      calls,
+      contains(
+        'func patchFile(id: String, body: PatchFileBody, key: String, '
+        'ifMatch: String? = nil) async throws -> File {',
+      ),
+    );
+    expect(
+      calls,
+      contains('.write("PATCH", body: body, key: key, ifMatch: ifMatch)'),
+    );
+    expect(
+      calls,
+      contains(
+        'func dropFile(id: String, key: String, ifMatch: String? = nil) '
+        'async throws {',
+      ),
+    );
+    expect(calls, contains('.write("DELETE", key: key, ifMatch: ifMatch)'));
+    expect(calls, contains('try await sendExpectingNothing(dropFileRequest('));
+    final models = files['Models.swift']!;
+    expect(
+      models,
+      contains('init(name: String? = nil, check: PatchFileBodyCheck? = nil) {'),
+    );
+    expect(models, contains('struct PatchFileBodyCheck: Encodable, Sendable'));
   });
 
   test('refuses what it cannot express', () {

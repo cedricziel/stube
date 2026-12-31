@@ -44,6 +44,32 @@ extension StubeClient {
         try await send(completeChoreRequest(id: id, body: body, key: key))
     }
 
+    /// The request `createFile` sends.
+    public func createFileRequest(body: FilesNewFile, key: String) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "files"],
+            query: [])
+            .write("POST", body: body, key: key)
+    }
+
+    /// Set private_home_only to true to require a fresh file under the caller’s private Home with on_conflict fail.
+    public func createFile(body: FilesNewFile, key: String) async throws -> FilesNode {
+        try await send(createFileRequest(body: body, key: key))
+    }
+
+    /// The request `createFolder` sends.
+    public func createFolderRequest(body: FilesNewFolder, key: String) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "folders"],
+            query: [])
+            .write("POST", body: body, key: key)
+    }
+
+    /// Set private_home_only to true to require a fresh folder under the caller’s private Home. Incompatible with ensure.
+    public func createFolder(body: FilesNewFolder, key: String) async throws -> FilesNode {
+        try await send(createFolderRequest(body: body, key: key))
+    }
+
     /// The content of a file, with its own media type. A file of a mount is not served.
     public func downloadFileRequest(id: String, disposition: String? = nil) throws -> URLRequest {
         try request(
@@ -263,6 +289,19 @@ extension StubeClient {
         try await send(listTracksRequest(cursor: cursor, limit: limit, q: q, file: file, sort: sort))
     }
 
+    /// The request `replaceFileContent` sends.
+    public func replaceFileContentRequest(id: String, body: ReplaceFileContentBody, key: String, ifMatch: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "files", id, "content"],
+            query: [])
+            .write("PUT", body: body, key: key, ifMatch: ifMatch)
+    }
+
+    /// Ordinary blob retries keep legacy replay behavior. Guarded retries recheck permission. Send exactly one form: blob with optional media_type and modified_at, check alone, or guarded alone. Both nested forms require the exact name, direct folder UUID in your Home and one quoted content version in If-Match. Omit Idempotency-Key for check. Only a fresh 204 permits upload. Repeat the conditions with guarded and the uploaded blob. Never fall back to blob after refusal.
+    public func replaceFileContent(id: String, body: ReplaceFileContentBody, key: String, ifMatch: String? = nil) async throws -> FilesNode {
+        try await send(replaceFileContentRequest(id: id, body: body, key: key, ifMatch: ifMatch))
+    }
+
     /// The request `setShoppingChecked` sends.
     public func setShoppingCheckedRequest(id: String, body: SetShoppingChecked, key: String) throws -> URLRequest {
         try request(
@@ -280,5 +319,30 @@ extension StubeClient {
         try request(
             ["api", "music", "v1", "tracks", id, "stream"],
             query: [("download", download.map { String($0) })])
+    }
+
+    /// The request `trashNode` sends.
+    public func trashNodeRequest(id: String, key: String, ifMatch: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "nodes", id],
+            query: [])
+            .write("DELETE", key: key, ifMatch: ifMatch)
+    }
+
+    /// Moves a file, or a folder with everything in it, to the trash of its space.
+    public func trashNode(id: String, key: String, ifMatch: String? = nil) async throws {
+        try await sendExpectingNothing(trashNodeRequest(id: id, key: key, ifMatch: ifMatch))
+    }
+
+    /// The request `updateNode` sends.
+    public func updateNodeRequest(id: String, body: FilesPatchNode, key: String, ifMatch: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "files", "v1", "nodes", id],
+            query: [])
+            .write("PATCH", body: body, key: key, ifMatch: ifMatch)
+    }
+
+    public func updateNode(id: String, body: FilesPatchNode, key: String, ifMatch: String? = nil) async throws -> FilesNode {
+        try await send(updateNodeRequest(id: id, body: body, key: key, ifMatch: ifMatch))
     }
 }

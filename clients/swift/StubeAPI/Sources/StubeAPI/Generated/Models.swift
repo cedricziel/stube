@@ -395,6 +395,83 @@ public struct FilesChildren: Decodable, Sendable {
     }
 }
 
+/// The body of `POST /files`: a file from a completed upload.
+public struct FilesNewFile: Encodable, Sendable {
+    /// The BLAKE3 hash of the uploaded blob.
+    public let blob: String
+    /// The media type; the upload's, the name's guess and `octet-stream` fill in.
+    public let mediaType: String?
+    /// When the file was last modified on the client.
+    public let modifiedAt: String?
+    /// The new file's name.
+    public let name: String
+    /// What to do when a live sibling holds the name.
+    public let onConflict: String?
+    /// The parent folder's global ID.
+    public let parent: String
+    /// Require a fresh creation in the caller's private Home.
+    public let privateHomeOnly: Bool?
+    /// Write nothing when the folder has a file of that name with these bytes that the caller may
+    /// view. The answer is `200` with that file, also for a hash the caller uploaded nothing of.
+    public let skipSame: Bool?
+
+    public init(blob: String, mediaType: String? = nil, modifiedAt: String? = nil, name: String, onConflict: String? = nil, parent: String, privateHomeOnly: Bool? = nil, skipSame: Bool? = nil) {
+        self.blob = blob
+        self.mediaType = mediaType
+        self.modifiedAt = modifiedAt
+        self.name = name
+        self.onConflict = onConflict
+        self.parent = parent
+        self.privateHomeOnly = privateHomeOnly
+        self.skipSame = skipSame
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blob = "blob"
+        case mediaType = "media_type"
+        case modifiedAt = "modified_at"
+        case name = "name"
+        case onConflict = "on_conflict"
+        case parent = "parent"
+        case privateHomeOnly = "private_home_only"
+        case skipSame = "skip_same"
+    }
+}
+
+/// The body of `POST /folders`: either `{parent, name}` or `{space, path, ensure}`.
+public struct FilesNewFolder: Encodable, Sendable {
+    /// Like `mkdir -p`: reuse existing folders along `path` and answer 200.
+    public let ensure: Bool?
+    /// The new folder's name; with `parent`, creates one folder.
+    public let name: String?
+    /// The parent folder's global ID; with `name`, creates one folder.
+    public let parent: String?
+    /// A `/`-separated path below the space root; with `space` and `ensure`.
+    public let path: String?
+    /// Require a fresh creation in the caller's private Home.
+    public let privateHomeOnly: Bool?
+    /// `"home"` or a space id; with `path` and `ensure`, creates every missing folder.
+    public let space: String?
+
+    public init(ensure: Bool? = nil, name: String? = nil, parent: String? = nil, path: String? = nil, privateHomeOnly: Bool? = nil, space: String? = nil) {
+        self.ensure = ensure
+        self.name = name
+        self.parent = parent
+        self.path = path
+        self.privateHomeOnly = privateHomeOnly
+        self.space = space
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ensure = "ensure"
+        case name = "name"
+        case parent = "parent"
+        case path = "path"
+        case privateHomeOnly = "private_home_only"
+        case space = "space"
+    }
+}
+
 /// One folder or file as `/api/files/v1` returns it.
 public struct FilesNode: Decodable, Sendable {
     /// Whether the bytes are readable now (an unavailable mount is not).
@@ -481,6 +558,24 @@ public struct FilesNodesFound: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case items = "items"
         case notFound = "not_found"
+    }
+}
+
+public struct FilesPatchNode: Encodable, Sendable {
+    public let name: String?
+    public let onConflict: String?
+    public let parent: String?
+
+    public init(name: String? = nil, onConflict: String? = nil, parent: String? = nil) {
+        self.name = name
+        self.onConflict = onConflict
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name = "name"
+        case onConflict = "on_conflict"
+        case parent = "parent"
     }
 }
 
@@ -891,5 +986,62 @@ public struct WeeklyChore: Decodable, Sendable {
         case repeatsOnPhone = "repeats_on_phone"
         case revision = "revision"
         case title = "title"
+    }
+}
+
+public struct ReplaceFileContentBody: Encodable, Sendable {
+    public let blob: String?
+    public let check: ReplaceFileContentBodyCheck?
+    public let guarded: ReplaceFileContentBodyGuarded?
+    public let mediaType: String?
+    public let modifiedAt: String?
+
+    public init(blob: String? = nil, check: ReplaceFileContentBodyCheck? = nil, guarded: ReplaceFileContentBodyGuarded? = nil, mediaType: String? = nil, modifiedAt: String? = nil) {
+        self.blob = blob
+        self.check = check
+        self.guarded = guarded
+        self.mediaType = mediaType
+        self.modifiedAt = modifiedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blob = "blob"
+        case check = "check"
+        case guarded = "guarded"
+        case mediaType = "media_type"
+        case modifiedAt = "modified_at"
+    }
+}
+
+public struct ReplaceFileContentBodyCheck: Encodable, Sendable {
+    public let name: String
+    public let parent: String
+
+    public init(name: String, parent: String) {
+        self.name = name
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name = "name"
+        case parent = "parent"
+    }
+}
+
+public struct ReplaceFileContentBodyGuarded: Encodable, Sendable {
+    public let blob: String
+    public let name: String
+    public let parent: String
+
+    public init(blob: String, name: String, parent: String) {
+        self.blob = blob
+        self.name = name
+        self.parent = parent
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case blob = "blob"
+        case name = "name"
+        case parent = "parent"
     }
 }

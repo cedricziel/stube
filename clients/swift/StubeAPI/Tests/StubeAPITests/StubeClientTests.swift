@@ -31,6 +31,7 @@ private final class Server: URLProtocol, @unchecked Sendable {
                 (201, #"{"id":"\#(uuid)","label":"Milk","checked":false,"revision":1}"#)
             case "changed.invalid":
                 (409, #"{"type":"urn:stube:problem:conflict","title":"Conflict","status":409}"#)
+            case "removed.invalid": (204, "")
             case "denied.invalid":
                 (403, #"{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}"#)
             case "proxy.invalid": (401, "<html>Sign in</html>")
@@ -168,11 +169,33 @@ func aKeyThatNeedsQuotingIsRefused(key: String) throws {
     #expect(followed == nil)
 }
 
+@Test func aChangeNamesTheVersionItStartedFrom() throws {
+    let request = try client("https://home.example").updateNodeRequest(
+        id: uuid, body: FilesPatchNode(name: "New.pdf"), key: "k", ifMatch: "\"3\"")
+    #expect(request.httpMethod == "PATCH")
+    #expect(request.value(forHTTPHeaderField: "If-Match") == "\"3\"")
+    #expect(try String(decoding: #require(request.httpBody), as: UTF8.self) == #"{"name":"New.pdf"}"#)
+}
+
+@Test func removingExpectsNoAnswer() async throws {
+    let request = try client("https://home.example").trashNodeRequest(id: uuid, key: "k")
+    #expect(request.httpMethod == "DELETE")
+    #expect(request.httpBody == nil)
+    #expect(request.value(forHTTPHeaderField: "If-Match") == nil)
+    try await client("https://removed.invalid").trashNode(id: uuid, key: "k")
+    let refusal = await refusal(of: "https://denied.invalid") { try await $0.trashNode(id: uuid, key: "k") }
+    #expect(refusal?.status == 403)
+}
+
 /// The server takes a key again only with the same bytes.
 @Test func aRepeatSendsTheSameBytes() throws {
     let api = try client("https://home.example")
     let bodies = try (0..<20).map { _ in
-        try api.addShoppingItemRequest(body: AddShoppingItem(label: "Milk", listId: uuid), key: "k").httpBody
+        try api.createFileRequest(
+            body: FilesNewFile(blob: "b", name: "n", onConflict: "fail", parent: "p", skipSame: true), key: "k"
+        ).httpBody
     }
-    #expect(Set(bodies) == [Data(#"{"label":"Milk","list_id":"\#(uuid)"}"#.utf8)])
+    #expect(Set(bodies).count == 1)
+    #expect(
+        try String(decoding: #require(bodies[0]), as: UTF8.self).hasPrefix(#"{"blob":"b","name":"n","on_conflict""#))
 }
