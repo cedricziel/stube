@@ -647,6 +647,10 @@
     color: var(--ink-muted);
   }
   @container viewer (inline-size < 560px) {
+    /* The name needs the room, and Details has the size. What a save says stays. */
+    .size:not([role]) {
+      display: none;
+    }
     /* The name keeps its line, and the buttons get one of their own, whatever the save says. */
     .many {
       flex-wrap: wrap;
