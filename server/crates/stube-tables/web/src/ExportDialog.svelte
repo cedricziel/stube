@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
-  import { ProblemError, type ModuleContext } from "@stube/sdk";
+  import type { ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Dialog } from "@stube/ui";
-  import { isDenied, problemFrom, type Table } from "./client.ts";
+  import { isDenied, problemFrom, refusal, type Table } from "./client.ts";
   import { archiveName, exportPath } from "./export.ts";
   import { texts } from "./texts/index.ts";
 
@@ -62,9 +62,7 @@
       });
       if (stopped(current)) return;
       if (!response.ok) {
-        const problem =
-          (await ProblemError.fromResponse(response, t.failed)) ??
-          new ProblemError({ title: t.failed }, response);
+        const problem = await refusal(response);
         if (stopped(current)) return;
         if (isDenied(problem)) {
           ondenied(problem);

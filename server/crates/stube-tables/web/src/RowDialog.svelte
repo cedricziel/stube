@@ -348,13 +348,15 @@
     }
   }
   title={base === undefined ? t.row.create : t.row.title}
-  description={!editable
-    ? base === undefined
-      ? t.row.cannotAdd
-      : t.row.cannotChange
-    : base === undefined
-      ? t.row.fillIn
-      : t.row.edit}
+  description={confirming
+    ? undefined
+    : !editable
+      ? base === undefined
+        ? t.row.cannotAdd
+        : t.row.cannotChange
+      : base === undefined
+        ? t.row.fillIn
+        : t.row.edit}
 >
   {#if confirming}
     <p role="alert">{t.row.removeAsk}</p>

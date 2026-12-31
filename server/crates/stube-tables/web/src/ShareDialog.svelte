@@ -231,7 +231,8 @@
         return false;
       }
       stale = true;
-      const reason = problem.detail ?? problem.title;
+      const reason =
+        error instanceof ProblemError ? (problem.detail ?? problem.title) : "";
       failed =
         reason === "" ? t.share.notRefreshed : t.share.notRefreshedWhy(reason);
       return false;

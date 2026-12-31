@@ -26,10 +26,14 @@ export function checkFilter(
   const text = raw.trim();
   if (!field || text === "") return { kind: "none" };
   if (field.kind === "boolean") {
+    const t = texts().filter;
     const lower = text.toLowerCase();
-    if (lower === "true" || lower === "false")
-      return { kind: "ready", filter: { field: field.id, value: lower } };
-    return { kind: "invalid", message: texts().filter.enterBoolean };
+    const value = [t.true, t.false].includes(lower)
+      ? String(lower === t.true)
+      : undefined;
+    if (value !== undefined)
+      return { kind: "ready", filter: { field: field.id, value } };
+    return { kind: "invalid", message: t.enterBoolean };
   }
   return { kind: "ready", filter: { field: field.id, value: text } };
 }
