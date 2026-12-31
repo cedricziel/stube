@@ -53,7 +53,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 11. Hand crossings to Jobs
 
-- [ ] 11.1 Fail `reordered_duplicate_delivery_one_run`, `enqueue_rollback_preserves_receipt` and `old_generation_cannot_select_new_input` before storing one run per crossing and enqueueing an opaque Job in the delivery transaction. Replay seeded private matches for revisions 5, 2, 5, 2. Require two runs through concurrent retries, restart and expiry of queue deduplication.
+- [x] 11.1 Fail `reordered_duplicate_delivery_one_run`, `enqueue_rollback_preserves_receipt` and `old_generation_cannot_select_new_input` before storing one run per crossing and enqueueing an opaque Job in the delivery transaction. Replay seeded private matches for revisions 5, 2, 5, 2. Require two runs through concurrent retries, restart and expiry of queue deduplication.
 
 ## 11b. Verify committed crossings through the household lane
 
