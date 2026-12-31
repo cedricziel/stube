@@ -8,7 +8,7 @@ Puts bytes into Files through blob storage's resumable uploads or MCP and gets t
 
 ### Requirement: Create a file from a completed upload
 
-`POST /api/files/v1/files {parent, name, blob, media_type?, on_conflict?, modified_at?}` SHALL create a managed file referencing the blob with BLAKE3 hash `blob` when the caller holds `edit` on the parent, has scopes `files:write` and `core:write`, and its account holds an unexpired claim on the blob from a completed upload; without a claim it SHALL answer 404 with problem type `urn:stube:problem:not-found`.
+`POST /api/files/v1/files {parent, name, blob, media_type?, on_conflict?, modified_at?}` SHALL create a managed file referencing the blob with BLAKE3 hash `blob` when the caller holds `edit` on the parent, has scopes `files:write` and `core:upload` (which `core:write` includes), and its account holds an unexpired claim on the blob from a completed upload; without a claim it SHALL answer 404 with problem type `urn:stube:problem:not-found`.
 
 #### Scenario: Guard a fresh private creation
 
@@ -33,7 +33,7 @@ Puts bytes into Files through blob storage's resumable uploads or MCP and gets t
 
 #### Scenario: Missing core write scope
 
-- **WHEN** a token with `files:write` but without `core:write` posts the request
+- **WHEN** a token with `files:write` but without `core:upload` posts the request
 - **THEN** the response is 403 with problem type `urn:stube:problem:forbidden`
 
 #### Scenario: Replace on conflict

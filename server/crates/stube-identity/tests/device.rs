@@ -15,6 +15,7 @@ use stube_identity::oauth::token::device::{Decided, UserCode};
 use stube_identity::tokens::verify::Resource;
 use stube_sdk::principal::Role;
 use time::Duration;
+use tower::ServiceExt as _;
 
 const SCOPES: &str = "photos:read music:read";
 
@@ -64,6 +65,8 @@ async fn scopes_stay_within_what_a_device_may_have() {
         "photos:write",
         "photos:read core:admin",
         "photos:read instance:admin",
+        "photos:read openid email",
+        "openid profile",
         "nonsense",
     ] {
         let answer = start(&tv.router, TV, scope).await;
@@ -82,6 +85,65 @@ async fn scopes_stay_within_what_a_device_may_have() {
     .await;
     assert_eq!(mcp.error(), Some("invalid_target"));
     assert_eq!(rows(&tv.fx).await, 0);
+}
+
+async fn userinfo(tv: &Tv, access_token: &str) -> (StatusCode, serde_json::Value) {
+    let request = http::Request::get("/oauth/userinfo")
+        .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+        .body(axum::body::Body::empty())
+        .unwrap();
+    let answer = tv.router.clone().oneshot(request).await.unwrap();
+    let status = answer.status();
+    let body = axum::body::to_bytes(answer.into_body(), 1 << 16)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&body).unwrap_or_default())
+}
+
+/// The TV says whose libraries it shows, and learns nothing else about them.
+#[tokio::test]
+async fn tv_may_read_whose_sign_in_it_has() {
+    let tv = Tv::new().await;
+    let scopes = "photos:read music:read openid profile";
+    let codes = Codes::of(&start(&tv.router, TV, scopes).await);
+    tv.approve(&codes).await;
+    let first = poll(&tv.router, TV, &codes.device).await;
+    assert_eq!(first.body["scope"], scopes);
+    let renewed = refresh(&tv.router, TV, &first.str("refresh_token")).await;
+    let token = renewed.str("access_token");
+
+    let (status, info) = userinfo(&tv, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        info,
+        serde_json::json!({
+            "sub": tv.account.to_string(),
+            "name": "alice",
+            "preferred_username": "alice",
+            "household_name": "Home",
+        })
+    );
+
+    Accounts::new(tv.fx.db().clone())
+        .set_status(tv.account, AccountStatus::Disabled)
+        .await
+        .unwrap();
+    let (status, info) = userinfo(&tv, &token).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(info.is_null(), "{info}");
+}
+
+/// A TV signed in before it could ask for the names does not get them.
+#[tokio::test]
+async fn tv_without_the_profile_scope_learns_no_name() {
+    let tv = Tv::new().await;
+    let codes = tv.start().await;
+    tv.approve(&codes).await;
+    let answer = poll(&tv.router, TV, &codes.device).await;
+    assert!(answer.body.get("id_token").is_none());
+    let (status, info) = userinfo(&tv, &answer.str("access_token")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(info.is_null(), "{info}");
 }
 
 /// A server without the Music module still lets the TV show the photos.

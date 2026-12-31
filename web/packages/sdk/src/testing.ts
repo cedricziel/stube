@@ -8,6 +8,7 @@ import type {
   ProgressState,
   Route,
   SaveResult,
+  SaveTextRequest,
   SessionInfo,
   ToastOptions,
   Unsubscribe,
@@ -29,6 +30,8 @@ export interface TestContextOptions {
   readonly pointerDrag?: boolean;
   /** Gives `ctx.objects.save` this behaviour; without it the member is absent, as on the web desktop. */
   readonly save?: (id: string | ObjectRef) => Promise<SaveResult>;
+  /** Gives `ctx.objects.saveText` this behaviour; without it the member is absent. */
+  readonly saveText?: (request: SaveTextRequest) => Promise<SaveResult>;
   /** Gives `ctx.api.streamUrl` this behaviour; without it the member is absent, as on the web desktop. */
   readonly streamUrl?: (path: string) => string | undefined;
 }
@@ -44,6 +47,8 @@ export interface TestCalls {
   readonly objects: (string | ObjectRef)[];
   /** Every `ctx.objects.save` request. */
   readonly saves: (string | ObjectRef)[];
+  /** Every `ctx.objects.saveText` request. */
+  readonly saveTexts: SaveTextRequest[];
   readonly background: [string, ...unknown[]][];
   /** `"<METHOD> <path>"` of every API request. */
   readonly api: string[];
@@ -79,10 +84,11 @@ export function createTestContext(
     openModule: [],
     objects: [],
     saves: [],
+    saveTexts: [],
     background: [],
     api: [],
   };
-  const { save, streamUrl } = options;
+  const { save, saveText, streamUrl } = options;
   const abort = new AbortController();
   const routeListeners = new Set<(route: Route) => void>();
   const closeGuards = new Set<() => boolean | Promise<boolean>>();
@@ -204,6 +210,14 @@ export function createTestContext(
             save: (idOrRef: string | ObjectRef) => {
               calls.saves.push(idOrRef);
               return save(idOrRef);
+            },
+          }
+        : {}),
+      ...(saveText
+        ? {
+            saveText: (request: SaveTextRequest) => {
+              calls.saveTexts.push(request);
+              return saveText(request);
             },
           }
         : {}),

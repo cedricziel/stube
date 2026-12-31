@@ -229,7 +229,7 @@ A rotated refresh token used to be dead at once, so a reply lost on a weak conne
 
 ### 5b. Device authorization grant
 
-`stube-tv` is a first-party public client, so the TV app needs no registration and hard-codes its ID. Anybody can use that ID, and a stranger can start a request and send somebody the link. The approval page can only ask the person to compare the code; what a wrong answer gives away is bounded by the scopes, which one list limits to reading photos and music.
+`stube-tv` is a first-party public client, so the TV app needs no registration and hard-codes its ID. Anybody can use that ID, and a stranger can start a request and send somebody the link. The approval page can only ask the person to compare the code; what a wrong answer gives away is bounded by the scopes, which one list limits to reading photos and music, and the names of the person and the household.
 
 Registered clients and metadata documents do not get the grant. Their names are free, so a stranger could ask for writing rights as "Stube TV". Before they get it, three things must be true: an administrator of the household or the instance has let the client in beforehand; the page shows its name as unverified and names every scope in each language; and `core:admin`, `instance:admin` and `/mcp` stay out of reach.
 

@@ -10,14 +10,17 @@
 //! In a household that lets faces be recognised, the same code also looks for them, with the
 //! worker's face model, in `photos.faces-detect` and with its own state (`work`). When that is
 //! switched off, nothing is looked for any more, and the faces found so far stay.
-//! `photos.faces-cluster` (`cluster`) gives the faces found to the people they belong to.
+//! `photos.faces-cluster` (`cluster`) gives the faces found to the people they belong to, and
+//! finds new people (`seed`).
 
 mod batch;
 mod cluster;
 mod faces;
 mod forget;
 mod library;
+mod people;
 mod query;
+mod seed;
 mod work;
 
 use std::sync::{Arc, OnceLock};
@@ -389,13 +392,33 @@ impl PhotoIntelligence for Reading {
         Box::pin(async move {
             let id = GlobalId::from_parts(crate::MODULE_ID, "asset", asset)
                 .map_err(|error| Problem::internal(&error))?;
-            let search = self.store.ctx()?.search();
-            search
+            self.store
+                .ctx()?
+                .search()
                 .map_err(|error| Problem::internal(&error))?
                 .remove(tx, &id, i64::MAX)
                 .await
                 .map_err(|error| Problem::internal(&error))
         })
+    }
+
+    fn people_in<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        asset: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+        Box::pin(async move {
+            let people = faces::people_in(tx, asset).await;
+            people.map_err(|error| Problem::internal(&error))
+        })
+    }
+
+    fn people_left<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        people: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<(), Problem>> {
+        Box::pin(async move { people::delete_emptied(self.store.ctx()?, tx, people).await })
     }
 
     fn status<'a>(

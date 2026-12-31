@@ -1,9 +1,9 @@
 //! The device authorization grant (RFC 8628): a TV asks for a code, a person
 //! answers on their phone, and the TV's next poll gets the tokens.
 //!
-//! Only first-party clients may use it, for [`DEVICE_SCOPES`]: anybody can
-//! start a request and send the link to somebody else, so the scopes bound
-//! what a wrong answer gives away.
+//! Only first-party clients may use it, for [`DEVICE_SCOPES`] and the names in
+//! [`NAME_SCOPES`]: anybody can start a request and send the link to somebody
+//! else, so the scopes bound what a wrong answer gives away.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -34,12 +34,14 @@ use super::{
 use crate::authn::ip::ClientIpConfig;
 use crate::authn::throttle::{Bucket, ThrottleError, ip_key};
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, fill_random};
-use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE};
+use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE, WATCH_CLIENT_ID};
 use crate::oauth::no_store;
 use crate::tokens::jwt::AMR_DEVICE;
 
-/// All a device may ever get.
+/// The libraries a device may open.
 pub const DEVICE_SCOPES: [&str; 2] = ["photos:read", "music:read"];
+/// What a device may have beside a library, to say whose it shows.
+pub const NAME_SCOPES: [&str; 2] = ["openid", "profile"];
 /// How long a person has to answer a request.
 pub const LIFETIME: Duration = Duration::minutes(10);
 /// The seconds between two polls, and what each poll that comes too early adds.
@@ -174,7 +176,7 @@ impl From<sqlx::Error> for DeviceError {
 /// The requests of devices and the people's answers.
 #[derive(Clone)]
 pub struct DeviceGrants {
-    endpoint: TokenEndpoint,
+    pub(super) endpoint: TokenEndpoint,
     modules: BTreeSet<String>,
     sealer: Arc<dyn Sealer>,
 }
@@ -221,6 +223,10 @@ impl DeviceGrants {
     async fn begin(&self, headers: &HeaderMap, form: &Form) -> Result<Response, Failure> {
         let client = self.endpoint.authenticate(headers, form).await?;
         may_ask(&client)?;
+        // Hub asks for the Watch's codes (`watch`), so no link can.
+        if client.id == WATCH_CLIENT_ID {
+            return Err(unauthorized_client());
+        }
         let resource = self.endpoint.api_resource();
         if form.get("resource")?.is_some_and(|r| r != resource) {
             return Err(oauth("invalid_target", "a device may only use the API"));
@@ -242,24 +248,36 @@ impl DeviceGrants {
         ))
     }
 
+    /// The address devices reach this server at.
+    pub(crate) fn issuer(&self) -> &str {
+        &self.endpoint.0.issuer
+    }
+
+    /// Whether this instance has the module that `scope` opens.
+    pub(super) fn has_module_of(&self, scope: &str) -> bool {
+        scope
+            .split_once(':')
+            .is_some_and(|(module, _)| self.modules.contains(module))
+    }
+
     /// The scopes in `requested`, without those of modules this instance lacks.
     fn scopes(&self, requested: &str) -> Result<Vec<String>, Failure> {
         let requested: BTreeSet<&str> = requested.split(' ').filter(|s| !s.is_empty()).collect();
-        if !requested.iter().all(|s| DEVICE_SCOPES.contains(s)) {
+        let known = |s: &&str| DEVICE_SCOPES.contains(s) || NAME_SCOPES.contains(s);
+        if !requested.iter().all(known) {
             return Err(oauth("invalid_scope", "a device may not have this scope"));
         }
-        let scopes: Vec<String> = DEVICE_SCOPES
+        let mut scopes: Vec<String> = DEVICE_SCOPES
             .into_iter()
             .filter(|s| requested.contains(s))
-            .filter(|s| {
-                s.split_once(':')
-                    .is_some_and(|(module, _)| self.modules.contains(module))
-            })
+            .filter(|s| self.has_module_of(s))
             .map(str::to_owned)
             .collect();
         if scopes.is_empty() {
             return Err(oauth("invalid_scope", "the request names no usable scope"));
         }
+        let names = NAME_SCOPES.into_iter().filter(|s| requested.contains(s));
+        scopes.extend(names.map(str::to_owned));
         Ok(scopes)
     }
 
@@ -504,6 +522,9 @@ impl TokenEndpoint {
         presented: &str,
     ) -> Result<Granted, Failure> {
         may_ask(client)?;
+        if client.id == WATCH_CLIENT_ID {
+            return self.watch_grant(client, presented).await;
+        }
         let not_valid = || invalid_grant("the device code is not valid");
         let code = OpaqueToken::parse(OpaqueKind::Bare, presented).ok_or_else(not_valid)?;
         let id = code.hash();

@@ -104,6 +104,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
     this.openModule,
     this.resolveObjects,
     this.saveObject,
+    this.saveText,
     this.folderArchives = false,
     this.progress,
     this._uploads,
@@ -169,6 +170,11 @@ final class ModuleWebViewHost extends ChangeNotifier {
 
   /// Whether [saveObject] accepts a folder ID for a ZIP archive.
   final bool folderArchives;
+
+  /// `ctx.objects.saveText`: saves validated bytes of a page-made `text/csv`
+  /// table through the platform dialog; null leaves the member out and answers
+  /// it `unavailable`. Only the name and the text come from the page.
+  final SaveTextHandler? saveText;
 
   /// Where `ctx.progress` reports go, for example
   /// `ModuleProgressStore.openSource`; null answers it `unavailable`.
@@ -378,6 +384,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
           locale: locale,
           uploadsPending: uploads != null,
           folderArchives: saveObject != null && folderArchives,
+          saveText: saveText != null,
           linkKey: linkKey,
         ),
       );
@@ -426,6 +433,10 @@ final class ModuleWebViewHost extends ChangeNotifier {
             ? null
             : (id, path) => _live(run) && openModule!(id, path),
         onSaveObject: saveObject == null ? null : (id) => _saveObject(run, id),
+        onSaveText: saveText == null
+            ? null
+            : ({required name, required bytes}) =>
+                  _saveText(run, name: name, bytes: bytes),
         onProgress: progress == null
             ? null
             : (taskId, state) {
@@ -518,6 +529,18 @@ final class ModuleWebViewHost extends ChangeNotifier {
   Future<bool> _saveObject(int run, String id) async {
     if (!_live(run)) throw StateError('The module was closed');
     final saved = await saveObject!(id);
+    if (!_live(run)) throw StateError('The module was closed');
+    return saved;
+  }
+
+  /// `ctx.objects.saveText` for a table in the session of [run].
+  Future<bool> _saveText(
+    int run, {
+    required String name,
+    required List<int> bytes,
+  }) async {
+    if (!_live(run)) throw StateError('The module was closed');
+    final saved = await saveText!(name: name, bytes: bytes);
     if (!_live(run)) throw StateError('The module was closed');
     return saved;
   }

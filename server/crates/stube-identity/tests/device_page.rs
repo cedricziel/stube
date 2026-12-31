@@ -2,7 +2,7 @@
 
 pub mod common;
 
-use common::device::{Codes, Tv, poll};
+use common::device::{Codes, Tv, poll, start};
 use common::oauth::{Answer, Browser, claims, refresh};
 use http::{Method, StatusCode};
 use stube_identity::accounts::Accounts;
@@ -98,6 +98,22 @@ async fn allowed_code_signs_the_device_in() {
     let answer = poll(&tv.router, TV, &codes.device).await;
     let (claims, _) = claims(&answer.str("access_token"), &tv.fx.jwks().await);
     assert_eq!(claims["hh"], home);
+}
+
+#[tokio::test]
+async fn the_page_says_that_the_device_learns_the_names() {
+    const NAMES: &str = "See your name and the name of your household";
+    let tv = Tv::new().await;
+    let browser = tv.browser().await;
+    let without = tv.start().await;
+    let page = enter(&browser, &without.user).await;
+    assert!(!page.body.contains(NAMES), "{}", page.body);
+
+    let scopes = "photos:read openid profile";
+    let codes = Codes::of(&start(&tv.router, TV, scopes).await);
+    let page = enter(&browser, &codes.user).await;
+    assert_eq!(page.body.matches("<li>").count(), 2, "{}", page.body);
+    assert!(page.body.contains(NAMES), "{}", page.body);
 }
 
 #[tokio::test]

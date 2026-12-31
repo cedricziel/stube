@@ -137,6 +137,25 @@ The web shell, the share page and the mobile General app SHALL implement every `
 - **WHEN** a host that has `ctx.objects.save` shows its save dialog and the person dismisses it
 - **THEN** the call resolves `{ saved: false }`, and the bundle shows neither a success nor an error
 
+### Requirement: A host may save text a page made
+
+`ctx.objects.saveText({ name, type: "text/csv", text })` MAY be present from 1.6.0, separate from ID-only `ctx.objects.save`. A host with it SHALL check the recent tap when called, then await `text()`, accept only `text/csv` up to 1 MiB of UTF-8, save it as a `.csv` in its own dialog, and resolve `{ saved: boolean }`, false on cancel quietly. The page SHALL NOT supply a path. A host without that dialog SHALL leave the member out; presence is the member, never the version.
+
+#### Scenario: A browser or older Hub keeps the hint
+
+- **WHEN** Files runs in a host without `ctx.objects.saveText`
+- **THEN** it keeps the browser download or its hint, even when the host reports a newer contract version
+
+#### Scenario: Too large never leaves the page
+
+- **WHEN** the awaited text exceeds 1 MiB of UTF-8
+- **THEN** `saveText` rejects with code `too-large` without sending a message or opening a dialog
+
+#### Scenario: Cancel is quiet
+
+- **WHEN** the person dismisses the save dialog
+- **THEN** the call resolves `{ saved: false }` and the bundle shows neither a success nor an error
+
 ### Requirement: A host may hand over completed uploads
 
 A `share` intent MAY carry `uploads` from contract 1.3.0: a readonly list of claims `{ name, type, blake3, size, claimExpiresAt }` for files the host already uploaded, which a module consumes without sending the bytes again. A claim SHALL NOT carry an upload id, a path or a URI. `files` stays valid, and a host with no uploads SHALL leave `uploads` out.

@@ -203,6 +203,7 @@ pub(super) struct Device {
     pub(super) it_may: &'static str,
     pub(super) photos: &'static str,
     pub(super) music: &'static str,
+    pub(super) names: &'static str,
     pub(super) allow: &'static str,
     pub(super) refuse: &'static str,
     pub(super) allowed: Message,

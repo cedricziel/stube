@@ -28,7 +28,7 @@ Non-goals: the installer, screens, background work and the other capabilities. T
 
 ### D2. The contract is the existing WIT package
 
-Add `types.wit` with the shared `problem` record, rename the imported type in `mcp.wit`, and add `wasm-module.wit`:
+Add `types.wit` with the shared `problem` record, rename the imported type in `mcp.wit`, and put the header comment of each file below its `package` line, because only one file may document the package. Then add `wasm-module.wit`:
 
 ```wit
 interface guest {

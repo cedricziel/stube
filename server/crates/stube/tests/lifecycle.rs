@@ -682,3 +682,64 @@ async fn media_worker_reads_source_without_a_files_queue() {
     .await
     .unwrap();
 }
+
+#[derive(Default, Clone)]
+struct OutboundWorker(Arc<Mutex<Option<ModuleCtx>>>);
+
+impl JobHandler for OutboundWorker {
+    fn run(&self, _: JobCtx, _: String) -> BoxFuture<'static, JobOutcome> {
+        Box::pin(async { JobOutcome::Done })
+    }
+}
+
+impl Module for OutboundWorker {
+    fn manifest(&self) -> Manifest {
+        Manifest::new("music", "1.0.0")
+            .contract("^1")
+            .capabilities(&[
+                Capability::Jobs,
+                Capability::HttpOutbound(stube_sdk::Hosts::Any),
+            ])
+    }
+
+    fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
+        contributions.add(JobKind::new("music.scan", Arc::new(self.clone())).queue("music"));
+        Ok(())
+    }
+
+    fn worker_context_ready(&self, ctx: ModuleCtx) -> Result<(), ModuleError> {
+        *self.0.lock().unwrap() = Some(ctx);
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn worker_gets_the_client_too() {
+    let db = TestDb::new().await.unwrap();
+    let dir = TempDir::new().unwrap();
+    let addr = format!("127.0.0.1:{}", closed_port());
+    let config = sources(&base_env(&db, &addr), &dir);
+    let running = serve(server::load(&config, Vec::new()).unwrap(), Router::new());
+    running.wait_ready(&addr).await;
+    running.shutdown().await.unwrap();
+
+    let module = OutboundWorker::default();
+    let loaded = server::load(&config, vec![Box::new(module.clone())]).unwrap();
+    let worker = stube::worker::Worker {
+        queues: vec!["music".into()],
+        concurrency: Some(1),
+    };
+    stube::worker::serve(loaded, &worker, async move {
+        let ctx = module.0.lock().unwrap().clone().unwrap();
+        let outbound = ctx.http_outbound().unwrap();
+        assert!(outbound.check("https://example.org/feed").is_ok());
+        assert_eq!(
+            outbound.check("https://127.0.0.1/"),
+            Err(stube_sdk::EgressError::DestinationNotAllowed(
+                stube_sdk::Reason::Address
+            ))
+        );
+    })
+    .await
+    .unwrap();
+}

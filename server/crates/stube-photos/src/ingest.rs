@@ -1348,7 +1348,12 @@ pub(crate) async fn delete_file(
         .release(tx, &owner, None)
         .await
         .map_err(|_| error_code("blob-release"))?;
+    let mut people = Vec::new();
     if let Some(hook) = hook {
+        people = hook
+            .people_in(tx, asset)
+            .await
+            .map_err(|_| error_code("intelligence-hook"))?;
         hook.asset_deleted(tx, asset)
             .await
             .map_err(|_| error_code("intelligence-hook"))?;
@@ -1382,13 +1387,29 @@ pub(crate) async fn delete_file(
         crate::search::free_clips(ctx, tx, &partners).await?;
         crate::pairing_job::enqueue_pair(ctx, tx, &partners).await?;
     }
+    publish_deleted(ctx, tx, owner, file, revision).await?;
+    if let Some(hook) = hook {
+        hook.people_left(tx, &people)
+            .await
+            .map_err(|_| error_code("intelligence-hook"))?;
+    }
+    Ok(())
+}
+
+async fn publish_deleted(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    asset: GlobalId,
+    file: &GlobalId,
+    revision: i64,
+) -> Result<(), ErrorCode> {
     ctx.events()
         .map_err(|_| error_code("events-unavailable"))?
         .publish(
             tx,
             NewEvent::new(
                 ASSET_DELETED,
-                owner,
+                asset,
                 serde_json::json!({"file": file}).to_string(),
             )
             .subject_version(revision + 1),

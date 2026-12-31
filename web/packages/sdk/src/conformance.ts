@@ -16,7 +16,7 @@ type Kind = "function" | "string" | "boolean" | "object";
 
 /**
  * `Kind`, `Kind | null` for members that are `null` when there is nothing to show, or
- * `Kind | undefined` for members a host may leave out (`objects.save`).
+ * `Kind | undefined` for members a host may leave out (`objects.save`, `objects.saveText`).
  */
 type Expect = Kind | `${Kind}?` | `${Kind}~`;
 
@@ -65,6 +65,7 @@ const NESTED = {
     resolve: "function",
     save: "function~",
     folderArchives: "boolean~",
+    saveText: "function~",
   } satisfies Members<ModuleContext["objects"]>,
   dnd: {
     pointerDrag: "boolean",

@@ -821,12 +821,14 @@ async fn rolled_back_delete_keeps_the_vector() {
 }
 
 async fn delete(world: &World, tx: &mut HouseholdTx, photo: Uuid) {
+    let people = world.reading.people_in(tx, photo).await.unwrap();
     world.reading.asset_deleted(tx, photo).await.unwrap();
     sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
         .bind(photo)
         .execute(tx.conn())
         .await
         .unwrap();
+    world.reading.people_left(tx, &people).await.unwrap();
 }
 
 #[tokio::test]
