@@ -281,8 +281,16 @@ final class FilesTarget implements BackupLinker {
 
   static const _photosPath = 'Photos';
 
+  Future<String>? _finding;
+
+  // Links that run at once share one lookup: two that both found no folder would both make it,
+  // and the one to record it second would be told it changed.
+  Future<String> _folder() => _finding ??= _findFolder().whenComplete(() {
+    _finding = null;
+  });
+
   /// The folder's id from the ledger, or the folder made (or found) and recorded.
-  Future<String> _folder() async {
+  Future<String> _findFolder() async {
     final device = await _pinnedDevice();
     final known = device.rootFolderId;
     if (known != null) {

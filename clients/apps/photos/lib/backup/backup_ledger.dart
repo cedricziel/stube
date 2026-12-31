@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:drift/isolate.dart' show DriftRemoteException;
 import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'account_scope.dart';
@@ -119,13 +120,15 @@ enum AdoptOutcome {
 /// field values in `toString`; do not log them. The ledger's own exceptions and
 /// keys print fixed codes only.
 final class BackupLedger {
-  BackupLedger._(this.scope, this._db);
+  BackupLedger._(this.scope, this._db, this._released);
 
   /// The server and account this ledger answers for.
   final AccountScope scope;
   final LedgerDatabase _db;
+  final Future<void>? _released;
 
-  /// Opens (creating on first use) the ledger on [executor].
+  /// Opens (creating on first use) the ledger on [executor]. [close] also waits for
+  /// [released], which completes when what serves the executor is gone.
   ///
   /// Throws [LedgerSchemaTooNew] when the file was written by a newer app and
   /// [LedgerScopeMismatch] when it already holds a device of another scope; any
@@ -134,11 +137,12 @@ final class BackupLedger {
   /// file is left untouched.
   static Future<BackupLedger> open(
     QueryExecutor executor,
-    AccountScope scope,
-  ) async {
+    AccountScope scope, {
+    Future<void>? released,
+  }) async {
     final db = LedgerDatabase(executor);
     try {
-      final foreign = await _mapDriverErrors(
+      final foreign = await mapLedgerDriverErrors(
         () =>
             (db.select(db.devices)
                   ..where(
@@ -159,7 +163,7 @@ final class BackupLedger {
       }
       rethrow;
     }
-    return BackupLedger._(scope, db);
+    return BackupLedger._(scope, db, released);
   }
 
   /// The underlying database, for sibling ledger code and tests.
@@ -1624,14 +1628,14 @@ final class BackupLedger {
   Future<T> _tx<T>(Future<T> Function() body) =>
       _guard(() => _db.transaction(body));
 
-  // No driver exception leaves the ledger (see _mapDriverErrors). Every write is one statement
-  // or one transaction, which drift rolls back when it fails, so it can be tried again.
-  Future<T> _guard<T>(Future<T> Function() write) => _mapDriverErrors(
+  // No driver exception leaves the ledger (see mapLedgerDriverErrors). Every write is one
+  // statement or one transaction, which drift rolls back when it fails, so it can be tried again.
+  Future<T> _guard<T>(Future<T> Function() write) => mapLedgerDriverErrors(
     () => whenLedgerUnlocked(write),
     (type) => LedgerWriteFailed(causeType: type),
   );
 
-  Future<T> _read<T>(Future<T> Function() read) => _mapDriverErrors(
+  Future<T> _read<T>(Future<T> Function() read) => mapLedgerDriverErrors(
     () => whenLedgerUnlocked(read),
     (type) => LedgerReadFailed(causeType: type),
   );
@@ -1696,23 +1700,37 @@ final class BackupLedger {
   });
 
   /// Closes the database.
-  Future<void> close() => _db.close();
+  Future<void> close() async {
+    await _db.close();
+    await _released;
+  }
 }
 
 /// How long a read or write waits for another connection's lock before it fails.
 const ledgerLockPatience = Duration(seconds: 5);
 
+/// What the driver threw, out of the wrapping that carries it here from the ledger's isolate.
+Object ledgerDriverCause(Object thrown) {
+  var cause = thrown;
+  while (cause is DriftRemoteException) {
+    cause = cause.remoteCause;
+  }
+  return cause;
+}
+
 /// Runs [body], and again while another connection holds the ledger's lock, for at most
 /// [ledgerLockPatience]. The pause between tries lets a connection of this isolate finish, which
-/// SQLite's own busy wait, on the calling thread, never does. [body] is one statement or one
-/// transaction, so that a try that met the lock left nothing behind.
+/// SQLite's own busy wait, on the thread that runs the statement, never does. [body] is one
+/// statement or one transaction, so that a try that met the lock left nothing behind.
 Future<T> whenLedgerUnlocked<T>(Future<T> Function() body) async {
   final clock = Stopwatch()..start();
   var pause = const Duration(milliseconds: 10);
   while (true) {
     try {
       return await body();
-    } on SqliteException catch (e) {
+    } on Object catch (thrown) {
+      final e = ledgerDriverCause(thrown);
+      if (e is! SqliteException) rethrow;
       // SQLITE_BUSY and SQLITE_LOCKED, whatever the extended code.
       final code = e.extendedResultCode & 0xff;
       if ((code != 5 && code != 6) ||
@@ -1727,11 +1745,10 @@ Future<T> whenLedgerUnlocked<T>(Future<T> Function() body) async {
   }
 }
 
-// Whatever the driver throws (SqliteException, DriftWrappedException,
-// DriftRemoteException from an isolate executor, a closed database) can carry a
-// statement and its values, so only a fixed code and the cause's type leave;
-// the stack trace stays.
-Future<T> _mapDriverErrors<T>(
+/// Runs [body]; whatever the driver throws (SqliteException, DriftWrappedException, a closed
+/// database, also wrapped by the ledger's isolate) can carry a statement and its values, so it
+/// leaves as [failure], with the cause's type only and the stack trace kept.
+Future<T> mapLedgerDriverErrors<T>(
   Future<T> Function() body,
   LedgerException Function(String causeType) failure,
 ) async {
@@ -1740,6 +1757,8 @@ Future<T> _mapDriverErrors<T>(
   } on LedgerException {
     rethrow;
   } on Object catch (cause, stack) {
-    Error.throwWithStackTrace(failure(cause.runtimeType.toString()), stack);
+    final driver = ledgerDriverCause(cause);
+    if (driver is LedgerException) Error.throwWithStackTrace(driver, stack);
+    Error.throwWithStackTrace(failure(driver.runtimeType.toString()), stack);
   }
 }

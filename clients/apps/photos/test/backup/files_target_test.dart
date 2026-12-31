@@ -123,6 +123,23 @@ void main() {
     expect(server.folderAt('Photos/Ada'), isNull);
   });
 
+  test('two_first_links_at_once_make_one_folder_and_both_succeed', () async {
+    final both = target();
+
+    final results = await Future.wait([
+      both.link(request()),
+      both.link(request(id: 2, name: 'IMG_2.jpg', blake3: _other)),
+    ]);
+
+    expect(results, everyElement(isA<Linked>()));
+    expect(await storedFolder(), server.folderAt('Photos/Pixel 8')!.id);
+    expect(
+      server.requests('POST', '/api/files/v1/folders'),
+      hasLength(2),
+      reason: 'Photos and the device folder, once',
+    );
+  });
+
   test('a_known_folder_is_not_ensured_again', () async {
     await target().link(request());
     await target().link(request(id: 2, name: 'IMG_2.jpg'));
