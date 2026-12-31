@@ -109,6 +109,7 @@ export class Desk {
   /** Texts from the device that nobody has open. */
   readonly #returned = new Set<string>();
   readonly #back: Promise<void>;
+  #looked = false;
   /** Texts from the device whose note the person cannot open any more. */
   readonly #gone = new SvelteMap<string, Draft>();
 
@@ -120,8 +121,8 @@ export class Desk {
     this.#back = this.#restore();
   }
 
-  async #restore(): Promise<void> {
-    for (const { id, held, gone } of (await this.#shelf?.back()) ?? []) {
+  async #restore(later = false): Promise<void> {
+    for (const { id, held, gone } of (await this.#shelf?.back(later)) ?? []) {
       const { draft, sent } = held;
       if (gone) {
         this.#gone.set(id, draft);
@@ -180,6 +181,9 @@ export class Desk {
   /** Saves the texts from the device that nobody has open. `told` hears what became of each. */
   async resume(told: (draft: Draft, report: Report) => void): Promise<void> {
     await this.#back;
+    // A window that went may have let its texts go since.
+    if (this.#looked) await this.#restore(true);
+    this.#looked = true;
     for (const id of [...this.#returned]) {
       const draft = this.#drafts.get(id);
       if (!draft || !this.#returned.has(id) || this.#running.has(id)) continue;

@@ -548,6 +548,50 @@ describe("the desk behind an open page", () => {
   });
 });
 
+it("a_text_that_becomes_free_later_is_saved_too", async () => {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  let fail = (): void => undefined;
+  let held = false;
+  let away = true;
+  api.fetch = async (path, init) => {
+    if (init?.method === "PUT" && held && away) throw new TypeError("no connection");
+    if (init?.method === "PUT" && !held) {
+      held = true;
+      await new Promise<void>((_, failed) => {
+        fail = () => {
+          failed(new TypeError("no answer"));
+        };
+      });
+    }
+    return fetch(path, init);
+  };
+  const first = open(server);
+  const note = await first.area();
+  write(note, "Beans in June");
+  saveNow(note);
+  await vi.waitFor(() => {
+    expect(held).toBe(true);
+  }, WAIT);
+  await first.unmount();
+  // The save of the window before still runs, so its text is not free yet.
+  const { ui } = open(server, "/");
+  await ui.findByRole("tree", undefined, WAIT);
+  await new Promise((done) => setTimeout(done, 400));
+  expect([await count(), garden(server)?.text]).toEqual([1, "Beans in May"]);
+  fail();
+  await vi.waitFor(async () => {
+    expect((await navigator.locks.query()).held).toEqual([]);
+  }, WAIT);
+  away = false;
+  await vi.waitFor(async () => {
+    window.dispatchEvent(new Event("online"));
+    expect(garden(server)?.text).toBe("Beans in June");
+    expect(await count()).toBe(0);
+  }, WAIT);
+});
+
 describe("a note the person cannot open any more", () => {
   const lost = async (status = 404) => {
     const server = filled();

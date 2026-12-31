@@ -105,8 +105,8 @@ export class Shelf {
     void navigator.storage.persist().catch(() => undefined);
   }
 
-  /** The person's texts that no window has. */
-  async back(): Promise<(Back & { readonly id: string })[]> {
+  /** The person's texts that no window has. `later`, notes may be open here with a text of their own. */
+  async back(later = false): Promise<(Back & { readonly id: string })[]> {
     const kept = await this.#kept;
     const found = await Promise.all(
       ((await kept?.take()) ?? []).map((one) => this.#find(one.id, one.text)),
@@ -115,7 +115,7 @@ export class Shelf {
       if (!one) return [];
       const file = one.held.draft.base.file;
       // A second text of the same note is saved as if from another window.
-      const id = one.gone || this.#records.has(file) ? one.record : file;
+      const id = later || one.gone || this.#records.has(file) ? one.record : file;
       this.#records.set(id, one.record);
       this.#there.add(id);
       return [{ ...one, id }];
