@@ -141,6 +141,9 @@ pub(crate) struct ContactBook {
     /// Only for one that a person added: the account whose it is. Missing once that is gone.
     #[serde(skip_serializing_if = "Option::is_none")]
     owner: Option<String>,
+    /// Only for one without an owner, and only when true: the caller can become its owner.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    can_take_over: Option<bool>,
     /// The other accounts that see it. Only when `seen_by` is `people`, and only for a caller
     /// who can change it, because they publish there.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -260,6 +263,12 @@ impl Books {
             let count = counts.iter().find(|(book, _)| *book == place.column());
             let until = self.row(place).and_then(Row::kept_until);
             let until = until.map(|until| until.format(&Rfc3339)).transpose();
+            let abandoned = self.row(place).is_some_and(|row| row.owner.is_none());
+            let takes = abandoned && {
+                let (ctx, tx) = (&self.ctx, &mut self.tx);
+                let refusal = ADDED.take_over_refusal(ctx, tx, place.id, self.caller);
+                refusal.await?.is_none()
+            };
             described.push(ContactBook {
                 id: place.global(),
                 kind: place.kind,
@@ -268,6 +277,7 @@ impl Books {
                 can_change: self.edits(place),
                 seen_by,
                 owner: self.row(place).and_then(|row| row.owner).map(person),
+                can_take_over: takes.then_some(true),
                 people: named.then(|| others.into_iter().map(person).collect()),
                 restorable_until: until.map_err(|e| Problem::internal(&e))?,
             });
@@ -308,9 +318,10 @@ impl Books {
         self.found_place(|place| place.id.to_string() == id)
     }
 
-    /// The same for a phone, which gets a refusal of its own where it can only look.
+    /// The same for a request that has a refusal of its own where the caller can only look.
     pub(crate) fn seen(&self, id: &str) -> Option<Place> {
-        self.places().find(|place| place.id.to_string() == id)
+        self.places()
+            .find(|place| place.id.to_string() == id || place.global() == id)
     }
 
     /// Every other request names its book through here, also one that is repeated. One that changes
@@ -448,7 +459,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     ToolSpec::builder(
         "list_books",
         "List address books",
-        "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete contacts there. With deleted it lists what contacts_restore_book can bring back.",
+        "List the address books that the person can read, with the ID that contacts_create_card needs. The shared book belongs to the household: every member except guests reads and changes its contacts. Nobody else sees the contacts of the private one. For each, seen_by says who sees it now and can_change whether the person can add, change and delete contacts there. One that a person added and that has no owner any more can be taken over when can_take_over is true. With deleted it lists what contacts_restore_book can bring back.",
     )
     .input_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean","description":DELETED}},"additionalProperties":false}))
     .output_schema(details::inline("ContactBooks", &schemas()))

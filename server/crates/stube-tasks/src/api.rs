@@ -107,6 +107,7 @@ pub(super) enum Write {
     Restore(Uuid),
     DeleteList(Uuid, Revision),
     RestoreList(Uuid),
+    TakeOver(Uuid),
     Move(Kind, Uuid, Move),
 }
 
@@ -155,17 +156,19 @@ impl Write {
             "move_chore" => Self::Move(Kind::Chore, id, parse(args)?),
             "undo_delete" => Self::Restore(id),
             "restore_list" => Self::RestoreList(id),
+            "take_over_list" => Self::TakeOver(id),
             "delete_list" => Self::DeleteList(id, parse(args)?),
             _ => return Err(Problem::core(CoreProblem::NotFound)),
         })
     }
 
-    /// Adding, deleting and restoring a list changes who has access. Only the list itself says
-    /// whether it is the household's, whose access stays, so those are held alone too.
+    /// Adding, deleting, restoring and taking over a list changes who has access. Only the
+    /// list itself says whether it is the household's, whose access stays, so those are held
+    /// alone too.
     fn hold(&self) -> Hold {
         match self {
             Self::Create(input) if input.kind.as_deref() == Some(ADDED.name()) => Hold::Alone,
-            Self::DeleteList(..) | Self::RestoreList(_) => Hold::Alone,
+            Self::DeleteList(..) | Self::RestoreList(_) | Self::TakeOver(_) => Hold::Alone,
             _ => Hold::Together,
         }
     }
@@ -174,7 +177,7 @@ impl Write {
     fn target(&self) -> Target {
         match self {
             Self::Create(_) => Target::NewList,
-            Self::Rename(id, _) | Self::RestoreList(id) => Target::List(*id),
+            Self::Rename(id, _) | Self::RestoreList(id) | Self::TakeOver(id) => Target::List(*id),
             Self::DeleteList(id, _) => Target::DeletedList(*id),
             Self::Assign(input) => Target::In(input.list_id),
             Self::Add(input) => Target::In(input.list_id),
@@ -279,6 +282,7 @@ impl Write {
                 search::sync(ctx, &mut store.tx, Indexed::List, id).await?;
                 json!(deleted)
             }
+            Self::TakeOver(id) => json!(lists::take_over(ctx, p, store, id).await?),
             Self::RestoreList(id) => json!(lists::restore(ctx, p, store, id).await?),
             Self::Move(kind, id, input) => moves::apply(ctx, store, (kind, id), &input).await?,
             Self::Restore(id) => {
@@ -379,7 +383,8 @@ pub(super) async fn write(
         | Write::Restore(..)
         | Write::Move(..)
         | Write::RestoreList(..)
-        | Write::DeleteList(..) => StatusCode::OK,
+        | Write::DeleteList(..)
+        | Write::TakeOver(..) => StatusCode::OK,
     };
     let item = input.apply(&ctx, &p, &mut store).await?;
     let mut tx = store.into_transaction();
@@ -423,8 +428,8 @@ pub(super) async fn call(
         }
         "create_list" | "rename_list" | "add_item" | "add_items" | "set_checked" | "add_chore"
         | "complete_chore" | "rename_item" | "edit_chore" | "delete_item" | "delete_chore"
-        | "clear_completed" | "undo_delete" | "delete_list" | "restore_list" | "move_item"
-        | "move_chore" => {
+        | "clear_completed" | "undo_delete" | "delete_list" | "restore_list" | "take_over_list"
+        | "move_item" | "move_chore" => {
             let input = Write::from_tool(action, args)?;
             let mut store = Store::holding(ctx, p, input.hold()).await?;
             if let Some(ToolReplay::Stored(value)) = call.replay() {
@@ -711,6 +716,7 @@ pub(super) fn list_schema() -> Value {
         "can_change":{"type":"boolean","description":"Whether the caller can change the tasks in it."},
         "seen_by":{"type":"string","description":"Who sees the list now. you: only the caller. household: everyone in the household except guests, also who joins later. people: the caller and others that its owner chose."},
         "owner":{"type":"string","description":"Only for an added list: the account whose it is. Missing once that is gone."},
+        "can_take_over":{"type":"boolean","description":"Only for an added list without an owner, and only when true: the caller can become its owner."},
         "people":{"type":"array","items":{"type":"string"},"description":"The other accounts that see it. Only when seen_by is people, and only for a caller who can change it."},
         "tasks":{"type":"integer","format":"int64","description":"Number of tasks in the list, completed ones too."},
         "restorable_until":{"type":"string","format":"date-time","description":"Only for a deleted list: until when it can be restored."}}})
@@ -761,7 +767,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
         ToolSpec::builder(
             "list_lists",
             "Task lists",
-            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones, and nobody else sees the private one. For an added one, seen_by says who sees it and can_change whether the person can change its tasks. Its owner shares it with core_share, as stube:tasks:added:ID. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
+            "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones, and nobody else sees the private one. For an added one, seen_by says who sees it and can_change whether the person can change its tasks. Its owner shares it with core_share, as stube:tasks:added:ID. One that has no owner any more can be taken over when can_take_over is true. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
         )
         .input_schema(query)
         .output_schema(page)
