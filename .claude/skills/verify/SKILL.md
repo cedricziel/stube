@@ -682,6 +682,13 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py ta
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
+Unsaved text on the device is checked in the same way: pages that reload or close without a connection, a save whose answer was lost, two tabs, a change by somebody else, a second member in the same browser, and a note that is deleted while its text waits.
+
+```bash
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-kept-live.test.ts
+```
+
 Moving notes in and out follows `docs/notes-in-and-out.md` in Chromium: upload a synthetic export, use it as a notebook, and take it out as a ZIP with the same files and dates. Run `make web` and `cargo build -p stube` first. `GUIDE_SHOTS=<folder>` draws the guide's pictures.
 
 ```sh
