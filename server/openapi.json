@@ -8680,6 +8680,23 @@
         ],
         "type": "object"
       },
+      "PhotosAssignFace": {
+        "additionalProperties": false,
+        "description": "Whose face it is.",
+        "properties": {
+          "person": {
+            "description": "The global id, `stube:photos:person:<uuid>`; `null` when it is not the person it was\ngiven to, nor anybody the caller could name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "person"
+        ],
+        "type": "object"
+      },
       "PhotosDownload": {
         "description": "What is coming, and where to get it.",
         "properties": {
@@ -9346,6 +9363,32 @@
         "required": [
           "id",
           "reason"
+        ],
+        "type": "object"
+      },
+      "PhotosSplitPerson": {
+        "additionalProperties": false,
+        "description": "Which faces of a person are somebody else.",
+        "properties": {
+          "faces": {
+            "description": "The global ids, `stube:photos:face:<uuid>`, of 1 to 500 faces of the person.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500,
+            "minItems": 1,
+            "type": "array"
+          },
+          "name": {
+            "description": "The name of the new person: 1 to 100 characters, trimmed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "faces"
         ],
         "type": "object"
       },
@@ -24758,6 +24801,144 @@
         ]
       }
     },
+    "/api/photos/v1/faces/{id}/person": {
+      "put": {
+        "description": "Says whose face it is, for the whole household. With `null` it is not the person it was given to, and Stube never gives it to them again. A person without a name who has no face left is gone.",
+        "operationId": "assignFace",
+        "parameters": [
+          {
+            "description": "The local UUID of the face",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosAssignFace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosAssetFace"
+                }
+              }
+            },
+            "description": "The face"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the pointer names the field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: guests change nobody"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the caller does not see the face or the person"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`faces-disabled`: faces are not recognised in this household"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
     "/api/photos/v1/faces/{id}/thumbnail": {
       "get": {
         "description": "The picture of one face in a photo the caller sees. The `ETag` changes with it.",
@@ -25465,6 +25646,152 @@
               }
             },
             "description": "`faces-disabled`: faces are not recognised in this household; `conflict`: the people got faces all the time, so try again"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/persons/{id}/split": {
+      "post": {
+        "description": "Makes a new person of some faces of a person, for the whole household, and answers them. A person without a name who has no face left is gone.",
+        "operationId": "splitPerson",
+        "parameters": [
+          {
+            "description": "The local UUID of the person",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosSplitPerson"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosPerson"
+                }
+              }
+            },
+            "description": "The new person",
+            "headers": {
+              "ETag": {
+                "description": "The revision, `\"<revision>\"`, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the pointer names the field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: guests change nobody"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the caller does not see the person or one of the faces"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`faces-disabled`: faces are not recognised in this household"
           },
           "422": {
             "content": {

@@ -99,6 +99,52 @@ pub(super) fn state(revision: i64, hidden: bool) -> serde_json::Value {
     serde_json::json!({"revision": revision, "hidden": hidden})
 }
 
+/// Finds that the caller, who sees the photos `seen`, does not see one of `people`.
+pub(super) async fn all_seen(
+    tx: &mut HouseholdTx,
+    seen: &[Uuid],
+    people: &[Uuid],
+) -> Result<(), Problem> {
+    let visible: i64 = sqlx::query_scalar(
+        "SELECT count(DISTINCT person_id) FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND person_id = ANY($2) AND asset_id = ANY($3)",
+    )
+    .persistent(false)
+    .bind(tx.household())
+    .bind(people)
+    .bind(seen)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if usize::try_from(visible) == Ok(people.len()) {
+        Ok(())
+    } else {
+        Err(Problem::core(CoreProblem::NotFound))
+    }
+}
+
+/// Says that `person`, who is locked, lost faces, or that they are gone with the last one.
+pub(super) async fn lost_faces(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    person: Uuid,
+    (revision, hidden): (i64, bool),
+) -> Result<(), Problem> {
+    delete_emptied(ctx, tx, &[person]).await?;
+    let is_there: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM m_photos.ml_persons WHERE household_id = $1 AND id = $2)",
+    )
+    .bind(tx.household())
+    .bind(person)
+    .fetch_one(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    if is_there {
+        publish(ctx, tx, UPDATED, person, &state(revision, hidden)).await?;
+    }
+    Ok(())
+}
+
 /// Deletes those of `people` who have no name and no face any more. A name is something that
 /// somebody entered, so who has one stays.
 pub(super) async fn delete_emptied(

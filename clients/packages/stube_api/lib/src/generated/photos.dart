@@ -23,6 +23,16 @@ class PhotosApi {
     decode: (json) => PhotosAddedAssets.fromJson(json as Map<String, dynamic>),
   );
 
+  /// assignFace
+  Future<PhotosAssetFace> assignFace({
+    required String id,
+    required PhotosAssignFace body,
+  }) => _client.put<PhotosAssetFace>(
+    '/api/photos/v1/faces/${id}/person',
+    body: body.toJson(),
+    decode: (json) => PhotosAssetFace.fromJson(json as Map<String, dynamic>),
+  );
+
   /// createAlbum
   Future<PhotosAlbum> createAlbum({
     String? ifMatch,
@@ -374,6 +384,18 @@ class PhotosApi {
     body: body.toJson(),
     decode: (json) =>
         PhotosSetStateResult.fromJson(json as Map<String, dynamic>),
+  );
+
+  /// splitPerson
+  Future<PhotosPerson> splitPerson({
+    required String id,
+    String? ifMatch,
+    required PhotosSplitPerson body,
+  }) => _client.post<PhotosPerson>(
+    '/api/photos/v1/persons/${id}/split',
+    body: body.toJson(),
+    ifMatch: ifMatch,
+    decode: (json) => PhotosPerson.fromJson(json as Map<String, dynamic>),
   );
 
   /// suggestAlbum

@@ -8719,6 +8719,19 @@ class PhotosAssetSources {
   };
 }
 
+/// Whose face it is.
+class PhotosAssignFace {
+  const PhotosAssignFace({required this.person});
+
+  factory PhotosAssignFace.fromJson(Map<String, dynamic> json) =>
+      PhotosAssignFace(
+        person: json['person'] == null ? null : json['person'] as String,
+      );
+
+  final String? person;
+  Map<String, dynamic> toJson() => {'person': person};
+}
+
 /// What is coming, and where to get it.
 class PhotosDownload {
   const PhotosDownload({
@@ -9403,6 +9416,26 @@ class PhotosSkippedAsset {
   final String id;
   final PhotosSkipReason reason;
   Map<String, dynamic> toJson() => {'id': id, 'reason': reason.toJson()};
+}
+
+/// Which faces of a person are somebody else.
+class PhotosSplitPerson {
+  const PhotosSplitPerson({required this.faces, this.name});
+
+  factory PhotosSplitPerson.fromJson(Map<String, dynamic> json) =>
+      PhotosSplitPerson(
+        faces: (json['faces'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+        name: json['name'] == null ? null : json['name'] as String,
+      );
+
+  final List<String> faces;
+  final String? name;
+  Map<String, dynamic> toJson() => {
+    'faces': faces.map((item) => item).toList(),
+    if (name != null) 'name': name!,
+  };
 }
 
 /// The answer for one asset.

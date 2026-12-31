@@ -416,6 +416,11 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 - **WHEN** Alice splits 3 faces off "Anna" with `name: "Lena"`
 - **THEN** the response is 201 with a new person "Lena" holding those 3 faces as `manual`, and `created` and `updated` events were published
 
+#### Scenario: All faces split off
+
+- **WHEN** Alice splits every face off a person without a name
+- **THEN** that person is gone and `deleted` was published; a person with a name stays
+
 #### Scenario: Face not in person
 
 - **WHEN** a listed face belongs to another person

@@ -459,10 +459,10 @@ Persons are household objects with no tuples. On top of `view`, every read appli
 | `DELETE /api/photos/v1/persons/{id}` | write, `Replay` | person `delete` + visible | `photos_delete_person` (destructive, `DeletesData`) |
 | `POST /api/photos/v1/persons/{id}/merge` | write, `ReplayAuthorized` | `edit` on target and sources, all visible | `photos_merge_persons` (destructive, `DeletesData`) |
 | `DELETE /api/photos/v1/faces` | write, `extra_scopes: [core:admin]`, `Replay` | household `manage`; 409 `faces-enabled` while the setting is on | none (REST only) |
-| `POST /api/photos/v1/persons/{id}/split` | write, `Replay` | person `edit`, `view` on each face's asset | `photos_split_person` |
+| `POST /api/photos/v1/persons/{id}/split` | write, `ReplayAuthorized` | person `edit`, `view` on each face's asset | `photos_split_person` |
 | `GET /api/photos/v1/persons/{id}/faces` (`cursor`, `limit` ≤ 200) | read | person visible; faces on viewable assets only | `photos_list_person_faces` (read-only) |
 | `GET /api/photos/v1/assets/{id}/faces` | read | `view` on the asset and on `photos/person` (guests 403, link principals 404); persons shown only when face recognition is on | `photos_list_asset_faces` (read-only) |
-| `PUT /api/photos/v1/faces/{id}/person` | write, `Replay` | `view` on the asset; `edit` and the visible-face rule on the old and the new person, else 404 | `photos_assign_face` (idempotent) |
+| `PUT /api/photos/v1/faces/{id}/person` | write, `ReplayAuthorized` | `view` on the asset; `edit` and the visible-face rule on the old and the new person, else 404 | `photos_assign_face` (idempotent) |
 | `GET /api/photos/v1/faces/{id}/thumbnail` (`size` 160 \| 320) | read | `view` on the asset and on `photos/person` (guests 403, link principals 404) | none (binary; clients load it by URL) |
 
 Scopes: reads need `photos:read`, writes `photos:write` (gateway `RequireScope`). Every tool sets `rest_counterpart` and has a `ParityCase`. Tool outputs carrying names are `OutputTrust::UserControlled`. Cursors are the gateway's sealed cursors (keyset `(visible photos, id)` for persons, `(quality, id)` for faces).
@@ -471,7 +471,7 @@ REST only, with reasons: `DELETE /faces` deletes a household's biometric data in
 
 Behaviour while face recognition is off: reads return empty lists and 404 for single persons; `GET /assets/{id}/faces` returns `[]`; mutations and `reprocess {target: faces}` / `recluster` answer 409 `faces-disabled`.
 
-Merge details: the target takes the first named source's name only if it has none; moved faces keep `auto`/`manual`; rejections pointing at sources are re-pointed to the target unless they would reject a face now in the target (then dropped). Split: faces must all belong to the path person (`validation` with pointer otherwise); they become `manual` in a new person. Assign `null`: face → pending, not settled and not tried, rejection inserted; the next `photos.ml-kick` starts `photos.faces-cluster`. `PATCH` uses JSON Merge Patch; unknown members → `validation`.
+Merge details: the target takes the first named source's name only if it has none; moved faces keep `auto`/`manual`; rejections pointing at sources are re-pointed to the target unless they would reject a face now in the target (then dropped). Split: faces must all belong to the path person (`validation` with pointer otherwise); they become `manual` in a new person. The person they were taken from keeps the revision and is `updated`, or is deleted when it has no name and no face left. Giving a face to a person by hand drops an earlier rejection of that person. Assign `null`: face → pending, not settled and not tried, rejection inserted; the next `photos.ml-kick` starts `photos.faces-cluster`. `PATCH` uses JSON Merge Patch; unknown members → `validation`.
 
 ### D13. Clustering and re-clustering
 
