@@ -131,7 +131,7 @@
   />
 </span>
 <Dialog bind:open title={words.title} onclose={clear}>
-  <div use:watchCancel>
+  <div class="review" use:watchCancel>
     {#if unavailable}
       <p role="status">{words.unavailable}</p>
     {:else if review && identity}
@@ -173,6 +173,10 @@
     .in-menu {
       display: contents;
     }
+  }
+  /* The title line the dialog sits in keeps its own words on one line. */
+  .review {
+    white-space: normal;
   }
   dl,
   dd {
