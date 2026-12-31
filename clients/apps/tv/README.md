@@ -38,6 +38,10 @@ Move left or right along the album covers to see a larger preview and the item c
 
 Open a photo and press Left or Right to browse the loaded photos. Press Play/Pause to start or pause a slideshow. Slides advance every six seconds and stop at the last loaded photo. At the last photo, press Play/Pause again to replay from the first loaded photo. Videos stay in the grid so you can choose when to play them. Press Back to return to the last photo you viewed. With VoiceOver, use the photo’s Actions menu to move between photos, play and pause the slideshow, or choose Replay slideshow at the last photo.
 
+## Listen to music
+
+Choose **Music** and select a track. Now Playing shows the cover and credits when available. Press Play/Pause on the remote or select the center control. Once the duration is known, use the buttons on either side to skip back or forward ten seconds. Select Replay at the end to listen again. Back stops playback and returns to the track list.
+
 ## Checks
 
 From the repository root on macOS with Xcode 27 and XcodeGen, run `make tv-check`. This builds the app from a temporary copy of its sources and verifies the simulator application identifier required for Keychain access. It removes the copy without launching a simulator.

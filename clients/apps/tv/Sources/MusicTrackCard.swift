@@ -4,15 +4,12 @@
 
     /// One Music list entry: authorized album artwork beside the track, artists and album.
     struct MusicTrackCard: View {
-        @Environment(Connection.self) private var connection
         let api: Media
         let track: Entry
-        @State private var image: UIImage?
-        @State private var failed = false
 
         var body: some View {
             HStack(spacing: 24) {
-                artwork
+                TrackArtwork(api: api, artwork: track.artwork)
                     .frame(width: 160, height: 160)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityHidden(true)
@@ -36,44 +33,63 @@
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .task(id: track.artwork) { await loadArtwork() }
             .accessibilityElement(children: .combine)
         }
+    }
 
-        private var artwork: some View {
+    /// Authenticated Music artwork shared by the track card and Now Playing.
+    struct TrackArtwork: View {
+        @Environment(Connection.self) private var connection
+        let api: Media
+        let artwork: String?
+        var onImage: (@MainActor (UIImage?) -> Void)?
+        @State private var image: UIImage?
+        @State private var failed = false
+
+        var body: some View {
             Rectangle().fill(.quaternary)
                 .overlay {
                     if let image {
                         Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
-                    } else if failed || track.artwork == nil {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 48, weight: .regular))
-                            .foregroundStyle(.secondary)
+                    } else if failed || artwork == nil {
+                        GeometryReader { proxy in
+                            Image(systemName: "music.note")
+                                .font(
+                                    .system(
+                                        size: min(proxy.size.width, proxy.size.height) * 0.3,
+                                        weight: .regular
+                                    )
+                                )
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
                     } else {
                         ProgressView()
                     }
                 }
                 .clipped()
+                .task(id: artwork) { await load() }
         }
 
-        private func loadArtwork() async {
-            guard let id = track.artwork else {
-                image = nil
-                failed = false
-                return
-            }
+        private func load() async {
+            image = nil
+            failed = false
+            onImage?(nil)
+            guard let id = artwork else { return }
             do {
                 let (data, _) = try await api.read(.artwork(id))
                 try Task.checkCancellation()
-                image = UIImage(data: data)
-                failed = image == nil
+                let loaded = UIImage(data: data)
+                image = loaded
+                failed = loaded == nil
+                onImage?(loaded)
             } catch MediaError.denied {
                 connection.denied(api)
             } catch {
-                if !Task.isCancelled {
-                    image = nil
-                    failed = true
-                }
+                guard !Task.isCancelled else { return }
+                image = nil
+                failed = true
+                onImage?(nil)
             }
         }
     }

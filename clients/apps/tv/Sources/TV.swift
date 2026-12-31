@@ -127,10 +127,7 @@ struct Shelf: View {
                             ForEach(items) { entry in
                                 if listing == .tracks {
                                     NavigationLink {
-                                        Playback(
-                                            stream: Stream(
-                                                api: api, route: .track(entry.id), connection: connection),
-                                            title: entry.displayTitle)
+                                        NowPlaying(api: api, track: entry, connection: connection)
                                     } label: {
                                         MusicTrackCard(api: api, track: entry)
                                     }
