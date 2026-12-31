@@ -3913,7 +3913,8 @@ async fn wait_advisory_waiters(f: &Fixture, wanted: i64) {
     loop {
         let pool = f.admin_pool().await;
         let waiting: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted",
+            "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
         )
         .fetch_one(&pool)
         .await
@@ -3969,7 +3970,7 @@ async fn one_feed_is_parsed_at_a_time() {
     outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
     read_again(&f, second).await;
     wait_requests(&outbound, 4).await;
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let (succeeded, dead) = feed_jobs(&f).await;
     assert_eq!(dead, 0);
     assert_eq!(

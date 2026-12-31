@@ -413,14 +413,15 @@ fn collect_entries(
             stays.insert(uid.to_owned());
             continue;
         }
-        let Some(text) = without_alarms(&file.resource(event)) else {
+        let source = file.resource(event);
+        if !work.take(&source) {
+            return Err(SubscriptionProblem::TooLarge);
+        }
+        let Some(text) = without_alarms(&source) else {
             skipped += 1;
             stays.insert(uid.to_owned());
             continue;
         };
-        if !work.take(&text) {
-            return Err(SubscriptionProblem::TooLarge);
-        }
         entries.push(Estored {
             uid: uid.to_owned(),
             digest: digest(&text),
