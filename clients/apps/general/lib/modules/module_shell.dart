@@ -311,6 +311,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         onAuthenticationFailure: _endSession,
       ),
       home,
+      session.record.accountId,
     );
     return reader.read(call.arguments as Map<Object?, Object?>);
   }
@@ -1198,16 +1199,18 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               ),
             )
           : offline && home != null
-          ? MacFolderPage(
-              storage: widget.sessions.durableFor(session),
-              session: session,
-              household: home,
-              httpClient: widget.httpClient,
-              isCurrent: () =>
-                  current() &&
-                  (widget.session.tokens.household ?? paired) == home,
-              onAuthenticationFailure: _endSession,
-              unconfirmed: confirmed == null,
+          ? StubeTranslated(
+              child: MacFolderPage(
+                storage: widget.sessions.durableFor(session),
+                session: session,
+                household: home,
+                httpClient: widget.httpClient,
+                isCurrent: () =>
+                    current() &&
+                    (widget.session.tokens.household ?? paired) == home,
+                onAuthenticationFailure: _endSession,
+                unconfirmed: confirmed == null,
+              ),
             )
           : phone != null
           ? StubeTranslated(

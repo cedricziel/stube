@@ -26,7 +26,7 @@ APPS = {
   general: {
     bundle_id: "dev.stube.general",
     watch_id: "dev.stube.general.watchkitapp",
-    complication_id: "dev.stube.general.watchkitapp.complication",
+    complication_id: "dev.stube.general.watchkitapp.hubtasks",
     title: "Stube Hub",
     description: "Stube Hub opens your files, photos, music, calendar, contacts and tasks on your own " \
                  "Stube server. You need an account on a Stube server to sign in.",

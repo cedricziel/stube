@@ -1,8 +1,9 @@
 import { createTestContext } from "@stube/sdk/testing";
-import { cleanup, fireEvent, render, waitFor, within } from "@testing-library/svelte";
+import { cleanup, render, waitFor, within } from "@testing-library/svelte";
 import { afterEach, expect, test } from "vitest";
 import Root from "../src/Root.svelte";
 import { lists } from "./fixtures.ts";
+import { press } from "./more.ts";
 
 afterEach(cleanup);
 
@@ -25,8 +26,7 @@ function open(refuses = false) {
   const host = { ...ctx, api: { ...ctx.api, fetch } };
   const { container } = render(Root, { ctx: host });
   const view = within(container);
-  const connect = async () =>
-    fireEvent.click(await view.findByRole("button", { name: "Connect a phone" }));
+  const connect = () => press(view, "Connect a phone");
   return { ctx, host, view, connect };
 }
 
@@ -54,5 +54,5 @@ test("connect_a_phone_opens_settings", async () => {
 test("connect_a_phone_needs_access", async () => {
   const { view } = open(true);
   await view.findByText("You no longer have access to this list.");
-  expect(view.queryByText("Connect a phone")).toBeNull();
+  expect(view.queryByRole("button", { name: "More actions" })).toBeNull();
 });

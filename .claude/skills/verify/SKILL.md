@@ -667,7 +667,7 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
 
 Run `python3 scripts/tests/test_fastlane_config.py` with Ruby on PATH. From `clients` on a signing Mac with the watchOS SDK, use `bundle exec fastlane ios general` to export a signed Hub IPA without uploading. The lane verifies the embedded Watch app, companion ID, team and versions. In GitHub Actions use **Apple signed archives** on main with **general** selected and **TestFlight** off. Keep the paired-device shopping test separate from archive verification.
 
-For Hub Tasks, register `dev.stube.general.watchkitapp.complication` and associate `group.dev.stube.general.watch` with that ID and `dev.stube.general.watchkitapp`. Regenerate the Watch App Store profile and create the extension profile in Match before signing. With Flutter configured, build from `clients/apps/general/ios` using `xcodebuild -project Runner.xcodeproj -target HubWatch -configuration Release -sdk watchos CODE_SIGNING_ALLOWED=NO build`. Check for `HubWatch.app/PlugIns/HubComplication.appex` and matching versions. On a synthetic pair check tap, privacy redaction, expiry and sign-out.
+For Hub Tasks, register `dev.stube.general.watchkitapp.hubtasks` and associate `group.dev.stube.general.watch` with that ID and `dev.stube.general.watchkitapp`. Regenerate the Watch App Store profile and create the extension profile in Match before signing. With Flutter configured, build from `clients/apps/general/ios` using `xcodebuild -project Runner.xcodeproj -target HubWatch -configuration Release -sdk watchos CODE_SIGNING_ALLOWED=NO build`. Check for `HubWatch.app/PlugIns/HubComplication.appex` and matching versions. On a synthetic pair check tap, privacy redaction, expiry and sign-out.
 
 ## Apple TV client
 

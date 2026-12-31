@@ -732,3 +732,7 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
 
 - [x] 72.1 A schedule the phone refused is asked for again on the return to the app and when the Backup screen opens, which also says so after a restart. Failing tests `a_refused_schedule_is_asked_again_on_the_return` in `clients/apps/photos/test/app_root_backup_test.dart` and `a phone that refuses the schedule says so at a later opening` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.
+
+## 73. Photos app: the sign-out question counts the phone (scope `app-photos`)
+
+- [x] 73.1 The sign-out question counts what no run has seen, as the Library's pill does, and says it cannot tell when the phone cannot be looked through. Failing tests `a_photo_no_run_has_seen_is_counted`, `it_claims_no_count_it_does_not_have`, `it_says_in_both_germans_that_it_does_not_know`, `a_number_the_record_knows_is_said_as_the_least_there_is`, `during_a_run_what_the_record_knows_is_still_said` and `a_second_read_that_fails_is_not_taken_for_nothing_waiting` in `clients/apps/photos/test/photos_sign_out_test.dart`.

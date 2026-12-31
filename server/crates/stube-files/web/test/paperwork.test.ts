@@ -736,6 +736,38 @@ describe("Download list", () => {
     });
   });
 
+  it("a_german_table_opens_in_a_german_spreadsheet", async () => {
+    const server = paperworkServer();
+    server.add("Strom; Gas, Wasser.pdf", {
+      supplier: "Süd; Nord, West",
+      document_date: "2026-11-03",
+      amount_minor: 1250,
+      currency: "EUR",
+    });
+    server.add("Miete.pdf", { amount_minor: 123456, currency: "EUR" });
+    server.add("Gutschrift.pdf", { amount_minor: -350, currency: "EUR" });
+    server.add("Dinar.pdf", { amount_minor: 1, currency: "KWD" });
+    server.add("Yen.pdf", { amount_minor: 8420, currency: "JPY" });
+    server.add("=1+1", {});
+    open(server, "/paperwork", true);
+    await waitFor(() => {
+      expect(rows()).toHaveLength(6);
+    });
+    fireEvent.click(page().getByRole("button", { name: "Liste herunterladen" }));
+    const [head, ...lines] = await savedLines();
+    expect(head).toBe('\uFEFF"Name";"Ordner";"Absender";"Datum";"Betrag";"Währung";"Link"');
+    expect(lines.pop()).toBe("");
+    const cells = lines.map((line) => line.slice(1, -1).split('";"'));
+    expect(cells.map((row) => row.slice(0, -1))).toEqual([
+      ["Strom; Gas, Wasser.pdf", "Eigene Dateien / Bills", "Süd; Nord, West", "2026-11-03", "12,50", "EUR"],
+      ["Miete.pdf", "Eigene Dateien / Bills", "", "", "1234,56", "EUR"],
+      ["Gutschrift.pdf", "Eigene Dateien / Bills", "", "", "-3,50", "EUR"],
+      ["Dinar.pdf", "Eigene Dateien / Bills", "", "", "0,001", "KWD"],
+      ["Yen.pdf", "Eigene Dateien / Bills", "", "", "8420", "JPY"],
+      ["'=1+1", "Eigene Dateien / Bills", "", "", "", ""],
+    ]);
+  });
+
   it("a page that fails leaves no half a file", async () => {
     const server = paperworkServer(1);
     server.add("1", {});
@@ -772,7 +804,7 @@ it("lists_paperwork_in_german", async () => {
   fireEvent.click(page().getByRole("button", { name: "Liste herunterladen" }));
   const [head, first] = await savedLines();
   expect(saved?.name).toBe("Unterlagen 2026.csv");
-  expect(head).toContain('"Name","Ordner","Absender","Datum","Betrag","Währung","Link"');
+  expect(head).toContain('"Name";"Ordner";"Absender";"Datum";"Betrag";"Währung";"Link"');
   expect(first).toContain('"Eigene Dateien / Bills"');
 
   fireEvent.input(page().getByLabelText("Unterlagen durchsuchen"), { target: { value: "miete" } });

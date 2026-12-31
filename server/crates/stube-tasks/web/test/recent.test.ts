@@ -1,9 +1,10 @@
 import { createTestContext } from "@stube/sdk/testing";
-import { cleanup, fireEvent, render, within } from "@testing-library/svelte";
+import { cleanup, render, within } from "@testing-library/svelte";
 import axe from "axe-core";
 import { afterEach, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import Root from "../src/Root.svelte";
+import { press as press_ } from "./more.ts";
 
 afterEach(async () => {
   cleanup();
@@ -65,8 +66,7 @@ function open(kind = "private") {
   }
   render(Root, { ctx: { ...ctx, api: { ...ctx.api, fetch } } });
   const view = within(document.body);
-  const click = async (name: string) =>
-    fireEvent.click(await view.findByRole("button", { name }));
+  const click = (name: string | RegExp) => press_(view, name);
   const show = async () => {
     await view.findByText("Your list is empty.");
     await click("Recently deleted");

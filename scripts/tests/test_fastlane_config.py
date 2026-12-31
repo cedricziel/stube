@@ -481,7 +481,7 @@ class FastlaneConfigTest(unittest.TestCase):
             self.assertIn("xcrun --sdk watchos --show-sdk-path", workflow.read_text())
 
     def test_complication_distribution(self):
-        bundle = "dev.stube.general.watchkitapp.complication"
+        bundle = "dev.stube.general.watchkitapp.hubtasks"
         for path in (MATCHFILE, FASTFILE, ROOT / "clients/apps/general/ios/Runner.xcodeproj/project.pbxproj"):
             self.assertIn(bundle, path.read_text(), str(path))
         script = """

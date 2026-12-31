@@ -21,6 +21,8 @@ const EVENTS: &str = "SELECT e.type, e.subject, e.envelope->'data', (e.envelope-
 const UPDATED_EVENTS: &str =
     "SELECT count(*) FROM core.events WHERE type = 'dev.stube.records.record.updated'";
 const BLOCKED_TIMEOUT: Duration = Duration::from_secs(5);
+const PANTRY: &str = "workflows.pantry";
+const OTHER: &str = "workflows.other";
 
 async fn fetch_receipts(conn: &mut sqlx::PgConnection, binding: Uuid) -> Vec<Receipt> {
     let query = sqlx::query_as(RECEIPTS).bind(binding);
@@ -78,10 +80,34 @@ impl Fixture {
 
     async fn try_bind(&self, source: &ComparisonSource, generation: i64) -> Result<(), Problem> {
         let binding = self.binding;
-        let call = self
-            .store
-            .bind_comparison(&self.house.admin, source, binding, generation);
+        let call =
+            self.store
+                .bind_comparison(&self.house.admin, source, binding, generation, PANTRY);
         call.await
+    }
+
+    async fn consumer_state(&self) -> (Option<String>, i64, Option<Uuid>) {
+        let mut tx = self.house.tx().await;
+        let query = sqlx::query_as(
+            "SELECT consumer, generation, collection_id FROM core.record_comparisons WHERE binding_id = $1",
+        );
+        let state = query.bind(self.binding).fetch_one(tx.conn()).await.unwrap();
+        tx.commit().await.unwrap();
+        state
+    }
+
+    async fn row_bindings(&self) -> i64 {
+        let mut tx = self.house.tx().await;
+        let query = sqlx::query_scalar(
+            "SELECT count(*) FROM core.record_comparisons WHERE module = 'tables' AND row_id = $1",
+        );
+        let count = query
+            .bind(self.source.row.uuid())
+            .fetch_one(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        count
     }
 
     async fn bind(&self, source: &ComparisonSource, generation: i64) {
@@ -180,12 +206,121 @@ async fn different_owner_with_reader_access_cannot_take_over_binding() {
     assert_eq!(before, fixture.expected_binding(&fixture.source, 1));
     let actor = &fixture.house.bob;
     let binding = fixture.binding;
-    let takeover = store.bind_comparison(actor, &fixture.source, binding, 2);
+    let takeover = store.bind_comparison(actor, &fixture.source, binding, 2, PANTRY);
     assert_hidden(takeover.await);
     assert_eq!(fixture.bound().await, before);
-    let disable = store.disable_comparison(actor, binding, 1);
+    let disable = store.disable_comparison(actor, binding, 1, PANTRY);
     assert_hidden(disable.await);
     assert_eq!(fixture.bound().await, before);
+}
+
+#[tokio::test]
+async fn another_consumer_cannot_rebind_or_disable() {
+    let fixture = Fixture::new().await.with_comparisons();
+    let source = fixture.source.clone();
+    let second = fixture.second_row().await;
+    let store = &fixture.store;
+    let admin = &fixture.house.admin;
+    let binding = fixture.binding;
+    let pantry = (Some(PANTRY.to_owned()), 1, Some(source.collection.uuid()));
+
+    fixture.bind(&source, 1).await;
+    assert_eq!(fixture.consumer_state().await, pantry);
+    fixture
+        .patch(source.row.uuid(), 1, edit(source.stock.uuid(), "2"))
+        .await;
+    let receipts = fixture.receipts().await;
+    assert_eq!(receipts.len(), 1, "initial crossing receipt");
+    let before = fixture.bound().await;
+    assert_eq!(before, fixture.expected_binding(&source, 1));
+
+    fixture.bind(&source, 1).await;
+    assert_eq!(fixture.bound().await, before);
+    assert_eq!(fixture.consumer_state().await, pantry);
+    assert_eq!(
+        fixture.receipts().await,
+        receipts,
+        "exact retry lost receipts"
+    );
+
+    assert_hidden(
+        store
+            .bind_comparison(admin, &source, binding, 1, OTHER)
+            .await,
+    );
+    assert_hidden(
+        store
+            .bind_comparison(admin, &second, binding, 2, OTHER)
+            .await,
+    );
+    assert_hidden(store.disable_comparison(admin, binding, 1, OTHER).await);
+    assert_eq!(fixture.bound().await, before);
+    assert_eq!(fixture.consumer_state().await, pantry);
+    assert_eq!(
+        fixture.receipts().await,
+        receipts,
+        "other consumer mutated receipts"
+    );
+
+    fixture.bind(&second, 2).await;
+    assert_eq!(fixture.bound().await, fixture.expected_binding(&second, 2));
+    assert_eq!(
+        fixture.consumer_state().await,
+        (Some(PANTRY.to_owned()), 2, Some(second.collection.uuid()))
+    );
+    store
+        .disable_comparison(admin, binding, 2, PANTRY)
+        .await
+        .unwrap();
+    let disabled = (Some(PANTRY.to_owned()), 2, None);
+    assert_eq!(fixture.consumer_state().await, disabled);
+    assert_hidden(
+        store
+            .bind_comparison(admin, &second, binding, 3, OTHER)
+            .await,
+    );
+    assert_hidden(store.disable_comparison(admin, binding, 2, OTHER).await);
+    assert_eq!(fixture.consumer_state().await, disabled);
+
+    fixture.bind(&second, 3).await;
+    assert_eq!(fixture.bound().await, fixture.expected_binding(&second, 3));
+    assert_eq!(
+        fixture.consumer_state().await,
+        (Some(PANTRY.to_owned()), 3, Some(second.collection.uuid()))
+    );
+    fixture
+        .patch(second.row.uuid(), 1, edit(second.stock.uuid(), "2"))
+        .await;
+    let legacy_receipts = fixture.receipts().await;
+    assert_eq!(legacy_receipts.len(), 1, "generation-three receipt");
+    let mut tx = fixture.house.tx().await;
+    let sql = "UPDATE core.record_comparisons SET consumer = NULL WHERE binding_id = $1";
+    let query = sqlx::query(sql).bind(binding);
+    query.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    let legacy = fixture.bound().await;
+    assert_eq!(legacy, fixture.expected_binding(&second, 3));
+    let legacy_state = (None, 3, Some(second.collection.uuid()));
+    assert_eq!(fixture.consumer_state().await, legacy_state);
+
+    assert_hidden(
+        store
+            .bind_comparison(admin, &second, binding, 3, PANTRY)
+            .await,
+    );
+    assert_hidden(
+        store
+            .bind_comparison(admin, &source, binding, 4, PANTRY)
+            .await,
+    );
+    assert_hidden(store.disable_comparison(admin, binding, 3, PANTRY).await);
+    assert_eq!(fixture.bound().await, legacy);
+    assert_eq!(fixture.consumer_state().await, legacy_state);
+    assert_eq!(
+        fixture.receipts().await,
+        legacy_receipts,
+        "legacy receipt lost"
+    );
 }
 
 #[tokio::test]
@@ -197,10 +332,16 @@ async fn disabled_binding_rejects_delayed_registration() {
     let admin = &fixture.house.admin;
     let binding = fixture.binding;
     let store = &fixture.store;
-    store.disable_comparison(admin, binding, 2).await.unwrap();
+    store
+        .disable_comparison(admin, binding, 2, PANTRY)
+        .await
+        .unwrap();
     assert_invalid(fixture.try_bind(&source, 1).await);
     assert_invalid(fixture.try_bind(&source, 2).await);
-    store.disable_comparison(admin, binding, 2).await.unwrap();
+    store
+        .disable_comparison(admin, binding, 2, PANTRY)
+        .await
+        .unwrap();
     let table = fixture.table;
     store
         .delete(admin, None, table, source.row.uuid(), 1)
@@ -256,7 +397,7 @@ async fn full_row_rejects_foreign_and_unknown_bindings_but_allows_exact_retry() 
     for _ in 1..16 {
         let binding = Uuid::now_v7();
         store
-            .bind_comparison(admin, &source, binding, 1)
+            .bind_comparison(admin, &source, binding, 1, PANTRY)
             .await
             .unwrap();
     }
@@ -265,17 +406,95 @@ async fn full_row_rejects_foreign_and_unknown_bindings_but_allows_exact_retry() 
     assert_eq!(granted.await.unwrap().revision, 5);
     let before = fixture.bound().await;
     assert_eq!(before, fixture.expected_binding(&source, 1));
+    let pantry = (Some(PANTRY.to_owned()), 1, Some(source.collection.uuid()));
+    assert_eq!(fixture.consumer_state().await, pantry);
+    assert_eq!(fixture.row_bindings().await, 16);
     let actor = &fixture.house.bob;
     let binding = fixture.binding;
-    let takeover = store.bind_comparison(actor, &source, binding, 2).await;
+    let takeover = store
+        .bind_comparison(actor, &source, binding, 2, PANTRY)
+        .await;
     let unknown = store
-        .bind_comparison(actor, &source, Uuid::now_v7(), 2)
+        .bind_comparison(actor, &source, Uuid::now_v7(), 2, PANTRY)
         .await;
     assert_invalid(takeover);
     assert_invalid(unknown);
     assert_eq!(fixture.bound().await, before);
+
+    let identical = |result: Result<(), Problem>| {
+        let error = result.unwrap_err();
+        assert_invalid(Err(error.clone()));
+        serde_json::to_value(&error).unwrap()
+    };
+    let other_existing = store
+        .bind_comparison(admin, &source, binding, 2, OTHER)
+        .await;
+    let other_unknown = store
+        .bind_comparison(admin, &source, Uuid::now_v7(), 2, OTHER)
+        .await;
+    assert_eq!(identical(other_existing), identical(other_unknown));
+    assert_eq!(fixture.bound().await, before);
+    assert_eq!(fixture.consumer_state().await, pantry);
+    assert_eq!(fixture.row_bindings().await, 16);
+
+    let mut tx = fixture.house.tx().await;
+    let legacy_sql = "UPDATE core.record_comparisons SET consumer = NULL WHERE binding_id = $1";
+    let query = sqlx::query(legacy_sql).bind(binding);
+    query.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    let legacy = (None, 1, Some(source.collection.uuid()));
+    assert_eq!(fixture.consumer_state().await, legacy);
+    let legacy_existing = store
+        .bind_comparison(admin, &source, binding, 2, PANTRY)
+        .await;
+    let legacy_unknown = store
+        .bind_comparison(admin, &source, Uuid::now_v7(), 2, PANTRY)
+        .await;
+    assert_eq!(identical(legacy_existing), identical(legacy_unknown));
+    assert_eq!(fixture.bound().await, before);
+    assert_eq!(fixture.consumer_state().await, legacy);
+    assert_eq!(fixture.row_bindings().await, 16);
+
+    let mut tx = fixture.house.tx().await;
+    let restore_sql = "UPDATE core.record_comparisons SET consumer = $2 WHERE binding_id = $1";
+    let query = sqlx::query(restore_sql).bind(binding).bind(PANTRY);
+    query.execute(tx.conn()).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(fixture.consumer_state().await, pantry);
     fixture.bind(&source, 1).await;
     assert_eq!(fixture.bound().await, before);
+    assert_eq!(fixture.consumer_state().await, pantry);
+    assert_eq!(fixture.row_bindings().await, 16);
+}
+
+#[tokio::test]
+async fn malformed_consumer_name_is_rejected() {
+    let fixture = Fixture::new().await.with_comparisons();
+    let source = fixture.source.clone();
+    fixture.bind(&source, 1).await;
+    let store = &fixture.store;
+    let admin = &fixture.house.admin;
+    let binding = fixture.binding;
+    let before = fixture.bound().await;
+    let pantry = (Some(PANTRY.to_owned()), 1, Some(source.collection.uuid()));
+    for consumer in [
+        "",
+        "pantry",
+        "workflows.",
+        ".pantry",
+        "workflows..pantry",
+        "Workflows.pantry",
+        "workflows.Pantry",
+        "workflows.1pantry",
+        "workflows.pan/try",
+    ] {
+        let bind = store.bind_comparison(admin, &source, binding, 2, consumer);
+        assert_invalid(bind.await);
+        let disable = store.disable_comparison(admin, binding, 1, consumer);
+        assert_invalid(disable.await);
+    }
+    assert_eq!(fixture.bound().await, before);
+    assert_eq!(fixture.consumer_state().await, pantry);
 }
 
 #[tokio::test]
@@ -353,7 +572,7 @@ async fn rapid_rearm_yields_two_receipts() {
     }
     fixture
         .store
-        .disable_comparison(&fixture.house.admin, fixture.binding, 11)
+        .disable_comparison(&fixture.house.admin, fixture.binding, 11, PANTRY)
         .await
         .unwrap();
     assert_eq!(fixture.receipts().await, Vec::<Receipt>::new());
@@ -428,7 +647,7 @@ async fn foreign_receipt_invisible() {
     let denied = store.patch(&foreign, None, table, row, 2, edit(stock, "4"));
     assert_hidden(denied.await.map(|_| ()));
     let binding = Uuid::now_v7();
-    let denied = store.bind_comparison(&foreign, &fixture.source, binding, 1);
+    let denied = store.bind_comparison(&foreign, &fixture.source, binding, 1, PANTRY);
     assert_hidden(denied.await);
     let mut tx = household_tx(&fixture.house.db, other).await;
     assert_eq!(

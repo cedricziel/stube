@@ -18,7 +18,7 @@ Keep the phone in a pocket during a shopping trip. Use the same session for due 
 
 ## Returning to a shared list
 
-Use the same selected list ID for both paginated Tasks reads. The phone sends only the weekly task ID, title and due date in an optional chores array. Older replies omit the array. This view mirrors the shared list in Hub, including future and unassigned weekly tasks. The separate Tasks summary filters by assignment and date.
+Use the same selected list ID for both paginated Tasks reads. The phone sends only the weekly task ID, title and due date in an optional chores array. Older replies omit the array. This view mirrors the shared list in Hub, including future and unassigned weekly tasks. The separate Tasks summary filters by assignment and date. For a due assignment, both views include the source list ID to enable completion. Hub rechecks the list, account and displayed date, then refreshes the originating view and returns the server-confirmed next date. Re-exporting the generated CompleteChore request from stube_core is additive and leaves the module contract version unchanged.
 
 Distinguish a brief inactive phase from leaving the app. Retain the current shopping view across a wrist dip within its existing lifetime. Refresh on return and reauthorize after backgrounding. A stale context can trigger one fresh discovery without the old selection. Never retry a denial as a different list.
 
@@ -49,4 +49,4 @@ Use two synthetic members and record build, simulator and physical results separ
 
 ## Watch face
 
-The Watch writes only an unchecked count and five-minute deadline as protected JSON in group.dev.stube.general.watch. Leave this aggregate available after closing the view. On known access loss or disconnect remove it and request a WidgetKit reload. Schedule a blank entry at expiry since reload timing and delivery of phone invalidations are system controlled. Use WidgetKit’s default tap to launch Hub and its privacy redaction. Sign dev.stube.general.watchkitapp.complication separately and enable the group only for the two watchOS targets.
+The Watch writes only an unchecked count and five-minute deadline as protected JSON in group.dev.stube.general.watch. Leave this aggregate available after closing the view. On known access loss or disconnect remove it and request a WidgetKit reload. Schedule a blank entry at expiry since reload timing and delivery of phone invalidations are system controlled. Use WidgetKit’s default tap to launch Hub and its privacy redaction. Sign dev.stube.general.watchkitapp.hubtasks separately and enable the group only for the two watchOS targets.

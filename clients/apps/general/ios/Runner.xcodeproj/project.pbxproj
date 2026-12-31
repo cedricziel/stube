@@ -26,6 +26,7 @@
 		ABC261800000000000000040 /* HubWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000002 /* HubWatch.app */; };
 		ABC261800000000000000041 /* Shopping.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000020 /* Shopping.swift */; };
 		ABC261800000000000000042 /* HubWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000021 /* HubWatch.swift */; };
+		ABC261800000000000000062 /* Chores.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000061 /* Chores.swift */; };
 		ABC261800000000000000043 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000022 /* Assets.xcassets */; };
 		ABC261800000000000000130 /* FaceCount.swift */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000120 /* FaceCount.swift */; };
 		ABC261800000000000000131 /* FaceCount.swift */ = {isa = PBXBuildFile; fileRef = ABC261800000000000000120 /* FaceCount.swift */; };
@@ -116,6 +117,7 @@
 		ABC261800000000000000006 /* Watch.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Watch.xcconfig; sourceTree = "<group>"; };
 		ABC261800000000000000020 /* Shopping.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shopping.swift; sourceTree = "<group>"; };
 		ABC261800000000000000021 /* HubWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HubWatch.swift; sourceTree = "<group>"; };
+		ABC261800000000000000061 /* Chores.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chores.swift; sourceTree = "<group>"; };
 		ABC261800000000000000022 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		ABC261800000000000000023 /* WatchHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchHandler.swift; sourceTree = "<group>"; };
 		ABC261800000000000000024 /* ShoppingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShoppingTests.swift; sourceTree = "<group>"; };
@@ -212,6 +214,7 @@
 				ABC261800000000000000120 /* FaceCount.swift */,
 				ABC261800000000000000123 /* Shared.entitlements */,
 				ABC261800000000000000021 /* HubWatch.swift */,
+				ABC261800000000000000061 /* Chores.swift */,
 				ABC261800000000000000022 /* Assets.xcassets */,
 				ABC261800000000000000006 /* Watch.xcconfig */,
 			);
@@ -437,6 +440,7 @@
 				ABC261800000000000000041 /* Shopping.swift in Sources */,
 				ABC261800000000000000131 /* FaceCount.swift */,
 				ABC261800000000000000042 /* HubWatch.swift in Sources */,
+				ABC261800000000000000062 /* Chores.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -817,7 +821,7 @@
 				"CODE_SIGN_IDENTITY[sdk=watchos*]" = "Apple Distribution";
 				"CODE_SIGN_STYLE[sdk=watchos*]" = Manual;
 				"DEVELOPMENT_TEAM[sdk=watchos*]" = WPW3QSLZ2F;
-				"PROVISIONING_PROFILE_SPECIFIER[sdk=watchos*]" = "match AppStore dev.stube.general.watchkitapp.complication";
+				"PROVISIONING_PROFILE_SPECIFIER[sdk=watchos*]" = "match AppStore dev.stube.general.watchkitapp.hubtasks";
 				SDKROOT = watchos;
 				SUPPORTED_PLATFORMS = "watchos watchsimulator";
 			};

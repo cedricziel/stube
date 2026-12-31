@@ -4,7 +4,8 @@ use http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
-    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, ModuleCtx, Principal, Problem,
+    BoxFuture, Contributions, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, Principal,
+    Problem,
     actions::{ActionCall, ActionDescriptor, ActionError, ActionHandler},
     db::sqlx,
 };
@@ -39,6 +40,7 @@ pub(crate) async fn execute(
     actor: &Principal,
     execution_key: &str,
     input: &Value,
+    supplied: Option<HouseholdTx>,
 ) -> Result<Uuid, Problem> {
     if !actor.scopes().has("tasks:write") {
         return Err(Problem::core(CoreProblem::Forbidden));
@@ -55,15 +57,17 @@ pub(crate) async fn execute(
         .map_err(|why| Problem::validation([FieldError::new("/label", why)]))?;
 
     // Holds back membership and access changes until this transaction commits.
-    let mut store = Store::holding(ctx, actor, Hold::Together)
-        .await
-        .map_err(|problem| {
-            // Nobody signs in for an action, so someone who left is only not allowed.
-            if problem.status() == StatusCode::UNAUTHORIZED {
-                return Problem::core(CoreProblem::Forbidden);
-            }
-            problem
-        })?;
+    let held = match supplied {
+        Some(tx) => Store::holding_in(ctx, actor, Hold::Together, tx).await,
+        None => Store::holding(ctx, actor, Hold::Together).await,
+    };
+    let mut store = held.map_err(|problem| {
+        // Nobody signs in for an action, so someone who left is only not allowed.
+        if problem.status() == StatusCode::UNAUTHORIZED {
+            return Problem::core(CoreProblem::Forbidden);
+        }
+        problem
+    })?;
     let account = store.caller.uuid();
     store.household()?;
 
@@ -143,7 +147,8 @@ impl ActionHandler for ShoppingAction {
         call: &'a ActionCall,
     ) -> BoxFuture<'a, Result<String, ActionError>> {
         Box::pin(async move {
-            let item = execute(ctx, call.actor(), call.execution_key(), call.input())
+            let tx = call.take_transaction()?;
+            let item = execute(ctx, call.actor(), call.execution_key(), call.input(), tx)
                 .await
                 .map_err(|problem| action_error(&problem))?;
             let id =
