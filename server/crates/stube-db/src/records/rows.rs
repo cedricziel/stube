@@ -134,6 +134,7 @@ impl RecordStore {
                 cells: BTreeMap::new(),
             }
         };
+        let previous = existing.map(|_| row.cells.clone());
         let mut changed = Vec::new();
         for (key, value) in edits {
             let field = table
@@ -155,6 +156,13 @@ impl RecordStore {
             changed.push(key);
         }
         let cells = encode(&row)?;
+        let crossings = match previous.as_ref() {
+            Some(previous) if self.comparisons => {
+                self.crossing_bindings(&mut tx, &table, row.id, previous, &row.cells)
+                    .await?
+            }
+            _ => Vec::new(),
+        };
         let kind = if existing.is_some() {
             sqlx::query(
                 "UPDATE core.record_rows SET cells = $4, revision = $5
@@ -185,7 +193,8 @@ impl RecordStore {
             self.attach(&mut tx, actor, id, row.id).await?;
             ChangeKind::Created
         };
-        self.publish(&mut tx, id, &row, kind, &changed).await?;
+        self.publish(&mut tx, id, &row, kind, &changed, &crossings)
+            .await?;
         Self::finish(tx, completion, row).await
     }
 
@@ -243,7 +252,7 @@ impl RecordStore {
             )
             .await?;
         let changed: Vec<_> = row.cells.keys().copied().collect();
-        self.publish(&mut tx, id, &row, ChangeKind::Destroyed, &changed)
+        self.publish(&mut tx, id, &row, ChangeKind::Destroyed, &changed, &[])
             .await?;
         Self::finish(
             tx,
@@ -263,6 +272,7 @@ impl RecordStore {
         row: &Row,
         kind: ChangeKind,
         changed: &[Uuid],
+        crossings: &[(Uuid, i64)],
     ) -> Result<(), Problem> {
         let suffix = match kind {
             ChangeKind::Created => "created",
@@ -285,10 +295,13 @@ impl RecordStore {
             data.to_string(),
         )
         .subject_version(row.revision);
-        self.events
+        let event = self
+            .events
             .publish(tx, event)
             .await
             .map_err(|e| Problem::internal(&e))?;
+        self.record_crossings(tx, row.id, row.revision, event, crossings)
+            .await?;
         self.changes
             .record(
                 tx,

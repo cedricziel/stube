@@ -41,6 +41,17 @@ const move = {
   tasks: 12,
   deletable: true,
 };
+const left = {
+  ...move,
+  id: "left",
+  name: "Gemeinsamer Garten",
+  owner: undefined,
+  seen_by: "people",
+  people: [ME],
+  deletable: false,
+  can_change: false,
+  can_take_over: true,
+};
 
 let handle: MountHandle | undefined;
 let el: HTMLElement;
@@ -60,7 +71,7 @@ async function open(route = "/shopping", locale = "de") {
   const ctx = createTestContext({ session: { accountId: ME, locale }, route });
   const answer = (path: string): unknown[] => {
     if (path.includes("deleted=true")) return [];
-    if (path.endsWith("/lists")) return [shopping, mine, move];
+    if (path.endsWith("/lists")) return [shopping, mine, move, left];
     if (path.includes("/members"))
       return [
         { id: ME, display_name: "Sam", username: "sam", role: "member" },
@@ -173,6 +184,21 @@ test("shares a list in German", async () => {
   within(asked).getByRole("button", { name: "Fertig" });
 });
 
+test("offers a list without an owner in German", async () => {
+  await page.viewport(320, 740);
+  document.body.style.margin = "0";
+  await open("/lists/left", "de-x-formal");
+  await screen.findByText(/Sie können sie nur ansehen oder übernehmen\./);
+  expect(el.scrollWidth).toBeLessThanOrEqual(320);
+  await press("Liste übernehmen");
+  const asked = await dialog();
+  expect(asked.textContent).toContain("„Gemeinsamer Garten“ übernehmen?");
+  expect(asked.textContent).toContain(
+    "Danach gehört sie Ihnen, und Sie können ihre Aufgaben ändern und sie teilen, umbenennen und löschen.",
+  );
+  within(asked).getByRole("button", { name: "Liste übernehmen" });
+});
+
 /** Everything it says to a person; the texts that take more than words get real values. */
 const spoken = ({
   audience,
@@ -181,6 +207,7 @@ const spoken = ({
   now,
   deleteList,
   leave,
+  takeOver,
   ...rest
 }: Texts) => [
   rest,
@@ -190,14 +217,19 @@ const spoken = ({
     people: [audience.people(undefined, []), audience.people(4, ["x"])],
   },
   { ...move, seen: "" },
+  { ...takeOver, about: "" },
   ...[true, false].flatMap((yes) => [
     move.seen({ by: "people", who: "x", others: yes }),
     move.seen({ by: "household", change: yes }),
     deleteList.about(1, yes),
     leave.household("x", yes),
+    audience.you(yes),
+    audience.ownerless(yes, !yes),
+    takeOver.about(yes),
   ]),
   move.seen({ by: "you" }),
-  leave.people("x", undefined),
+  leave.people("x", undefined, false),
+  leave.people("x", undefined, true),
   { ...recent, about: "", severalUntil: recent.severalUntil(["x"], 2, "x") },
   ...(["you", "owner", "guest", "all"] as const).map((who) =>
     recent.about(who),

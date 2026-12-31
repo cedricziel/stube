@@ -2790,6 +2790,7 @@ class ContactAddressChange {
 class ContactBook {
   const ContactBook({
     required this.canChange,
+    this.canTakeOver,
     required this.contacts,
     required this.id,
     required this.kind,
@@ -2802,6 +2803,9 @@ class ContactBook {
 
   factory ContactBook.fromJson(Map<String, dynamic> json) => ContactBook(
     canChange: json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     contacts: json['contacts'] as int,
     id: json['id'] as String,
     kind: ContactBookKind.fromJson(json['kind'] as String),
@@ -2819,6 +2823,7 @@ class ContactBook {
   );
 
   final bool canChange;
+  final bool? canTakeOver;
   final int contacts;
   final String id;
   final ContactBookKind kind;
@@ -2829,6 +2834,7 @@ class ContactBook {
   final ContactBookSeenBy seenBy;
   Map<String, dynamic> toJson() => {
     'can_change': canChange,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     'contacts': contacts,
     'id': id,
     'kind': kind.toJson(),
@@ -10957,6 +10963,7 @@ class TaskDeletion {
 class TaskList {
   const TaskList({
     this.canChange,
+    this.canTakeOver,
     this.deletable,
     required this.id,
     this.kind,
@@ -10972,6 +10979,9 @@ class TaskList {
 
   factory TaskList.fromJson(Map<String, dynamic> json) => TaskList(
     canChange: json['can_change'] == null ? null : json['can_change'] as bool,
+    canTakeOver: json['can_take_over'] == null
+        ? null
+        : json['can_take_over'] as bool,
     deletable: json['deletable'] == null ? null : json['deletable'] as bool,
     id: json['id'] as String,
     kind: json['kind'] == null ? null : json['kind'] as String,
@@ -10992,6 +11002,7 @@ class TaskList {
   );
 
   final bool? canChange;
+  final bool? canTakeOver;
   final bool? deletable;
   final String id;
   final String? kind;
@@ -11005,6 +11016,7 @@ class TaskList {
   final int? tasks;
   Map<String, dynamic> toJson() => {
     if (canChange != null) 'can_change': canChange!,
+    if (canTakeOver != null) 'can_take_over': canTakeOver!,
     if (deletable != null) 'deletable': deletable!,
     'id': id,
     if (kind != null) 'kind': kind!,

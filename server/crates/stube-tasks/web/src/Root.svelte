@@ -63,6 +63,8 @@
     item?: Row | undefined;
     /** What to say when the thing to change is gone. */
     gone?: string | undefined;
+    /** What to say when somebody else was faster to get it. */
+    taken?: string | undefined;
     /** An edit: a conflict keeps its form and what was typed. */
     keep?: boolean | undefined;
     /** It changes a list, not a task. */
@@ -106,6 +108,8 @@
     list?.kind === "added" && list.owner === ctx.session.accountId;
   /** Somebody else added it and lets this person see it. */
   const ofOther = (list?: List) => list?.kind === "added" && !owns(list);
+  /** Its owner has left, and the others go on using it. */
+  const ownerless = (list?: List) => list?.kind === "added" && !list.owner;
   const own = $derived(lists.filter(isMine));
   const chosen = $derived(lists.filter(isChosen));
   const shared = $derived(
@@ -133,6 +137,7 @@
   let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
   let sharing = $state.raw<List>();
   let leaving = $state.raw<List>();
+  let taking = $state.raw<List>();
   const idOf = (list: List) => "stube:tasks:added:" + list.id;
   const ownerOf = ({ owner }: List) => (owner ? names.get(owner) : undefined);
   const peopleOf = ({ people }: List) =>
@@ -816,6 +821,24 @@
       },
     });
   }
+  function takeOver({ id, name }: List) {
+    taking = undefined;
+    send(
+      (header) =>
+        client.POST("/api/tasks/v1/lists/{id}/take-over", {
+          params: { path: { id }, header },
+          signal: ctx.signal,
+        }),
+      {
+        gone: t.problems.listGone,
+        taken: t.takeOver.taken,
+        done: () => {
+          notice = { text: t.takeOver.done(name) };
+          return false;
+        },
+      },
+    );
+  }
   function saveName() {
     if (!editing || nameBlocked) return;
     const name = title.trim();
@@ -910,6 +933,11 @@
         message = t.problems.denied;
         editing = undefined;
         edited = undefined;
+        await refresh();
+        return;
+      }
+      if (status === 409 && write.taken) {
+        message = write.taken;
         await refresh();
         return;
       }
@@ -1101,6 +1129,8 @@
                   listName(l) +
                   (isMine(l)
                     ? t.mark.you
+                    : ownerless(l)
+                      ? t.mark.ownerless
                     : ofOther(l)
                       ? t.mark.from(ownerOf(l))
                       : isChosen(l)
@@ -1160,6 +1190,14 @@
             >
               {t.lists.share}
             </Button>{/if}
+          {#if selected?.can_take_over}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (taking = selected)}
+            >
+              {t.lists.takeOver}
+            </Button>{/if}
           {#if selected && shares.has(idOf(selected))}<Button
               variant="quiet"
               size="sm"
@@ -1181,13 +1219,15 @@
           {#if editing === "new"}
             <!-- The form asks who sees it. -->
           {:else if mine}
-            <Icon name="lock" size="sm" /> {t.audience.you}
+            <Icon name="lock" size="sm" /> {t.audience.you(!looks)}
           {:else if selected?.kind === "added"}
             <Icon name={isChosen(selected) ? "people" : "household"} size="sm" />
             {isChosen(selected)
               ? t.audience.chosen(peopleOf(selected))
               : t.audience.everyone}
-            {#if looks}
+            {#if ownerless(selected)}
+              <!-- Said below. -->
+            {:else if looks}
               {t.audience.onlyLook(ownerOf(selected))}
             {:else if ofOther(selected)}
               {t.audience.more(ownerOf(selected))}
@@ -1195,6 +1235,9 @@
           {:else if selected}
             <Icon name="household" size="sm" />
             {t.audience.edit(!!(own.length || chosen.length))}
+          {/if}
+          {#if editing !== "new" && ownerless(selected)}
+            {t.audience.ownerless(looks && !mine, !!selected?.can_take_over)}
           {/if}
         </p>
         {#if editing}
@@ -1568,7 +1611,7 @@
         }
         title={t.leave.title(list.name)}
         description={isChosen(list)
-          ? t.leave.people(list.name, ownerOf(list))
+          ? t.leave.people(list.name, ownerOf(list), ownerless(list))
           : t.leave.household(list.name, !looks)}
       >
         {#snippet actions()}
@@ -1580,6 +1623,31 @@
             }}
           >
             {t.lists.leave}
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
+    {#if taking}
+      {@const list = taking}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) taking = undefined;
+          }
+        }
+        title={t.takeOver.title(list.name)}
+        description={t.takeOver.about(changes(list))}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (taking = undefined)}>{t.cancel}</Button>
+          <Button
+            variant="primary"
+            onclick={() => {
+              takeOver(list);
+            }}
+          >
+            {t.lists.takeOver}
           </Button>
         {/snippet}
       </Dialog>
@@ -1652,6 +1720,7 @@
       {removeList}
       {owns}
       share={(list: List) => (sharing = list)}
+      takeOver={(list: List) => (taking = list)}
       leave={(list: List) =>
         shares.has(idOf(list)) ? () => (leaving = list) : undefined}
     />

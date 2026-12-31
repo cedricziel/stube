@@ -41,8 +41,8 @@ use store::{ADDED, HOUSEHOLD, PRIVATE, added_editors};
 mod tests;
 
 /// The same in every household, so that it does not tell whether anyone has a private task.
-const NOTE: &str = "Task lists that only their owner sees are not part of a household export. \
-Each member can export their own under their account.\n";
+const NOTE: &str = "Task lists that not everyone in the household can see are not part of a \
+household export. Each member can export their own under their account.\n";
 
 /// The household Tasks module.
 #[derive(Debug, Default)]
@@ -109,6 +109,7 @@ impl Module for Tasks {
             let (ctx, p) = (self.0.get()?, call.principal());
             match action {
                 "delete_list" => return Some(lists::question(ctx, p, args).await),
+                "take_over_list" => return Some(lists::take_over_question(ctx, p, args).await),
                 "core_share" | "core_update_share" => {
                     return Some(lists::gained(ctx, p, args).await);
                 }
@@ -174,6 +175,11 @@ impl Module for Tasks {
                 version: 11,
                 name: "deletion_seen_by",
                 sql: include_str!("../migrations/0011_deletion_seen_by.sql"),
+            },
+            Migration {
+                version: 12,
+                name: "taken_over_at",
+                sql: include_str!("../migrations/0012_taken_over_at.sql"),
             },
         ]
     }
@@ -265,6 +271,15 @@ impl ObjectResolver for Tasks {
 
 const FORMATS: &[ExportFormat] = &[ExportFormat::new("json", "RFC 8259", "json")];
 
+/// The lists with these IDs in a query, or none.
+fn named(ids: &[Uuid]) -> String {
+    let ids: Vec<_> = ids.iter().map(|id| format!("'{id}'::uuid")).collect();
+    if ids.is_empty() {
+        return "NULL::uuid".to_owned();
+    }
+    ids.join(",")
+}
+
 impl Exporter for Tasks {
     fn formats(&self) -> &'static [ExportFormat] {
         FORMATS
@@ -283,27 +298,34 @@ impl Exporter for Tasks {
                 ExportTarget::Household => {
                     let mut note = out.file("tasks/private.txt").await?;
                     note.write_all(NOTE.as_bytes())?;
+                    let mut seen = Vec::new();
+                    for row in ADDED.all(&mut tx).await? {
+                        if ADDED.seen_by_household(ctx, &mut tx, row.id).await? {
+                            seen.push(row.id);
+                        }
+                    }
+                    let seen = named(&seen);
                     (
                         None,
-                        HOUSEHOLD.to_owned(),
-                        "id IN (SELECT id FROM household_lists)".to_owned(),
+                        format!("({HOUSEHOLD} OR list_id IN ({seen}))"),
+                        format!("(id IN (SELECT id FROM household_lists) OR id IN ({seen}))"),
                     )
                 }
                 ExportTarget::Account(account) => {
                     let private = PRIVATE.private_of(ctx, &mut tx, account).await?;
-                    let mut own = Vec::from_iter(private.map(|id| format!("'{id}'")));
+                    let mut own = Vec::from_iter(private);
                     // Who else does a weekly task there is part of it.
                     let mut people = BTreeSet::from([account.uuid()]);
                     for row in ADDED.owned_by(ctx, &mut tx, account).await? {
                         if ADDED.may_export(ctx, &mut tx, account, row.id).await? {
-                            own.push(format!("'{}'", row.id));
+                            own.push(row.id);
                             people.extend(added_editors(ctx, &mut tx, row.id).await?);
                         }
                     }
                     if own.is_empty() {
                         return Ok(());
                     }
-                    let own = own.join(",");
+                    let own = named(&own);
                     (
                         Some(people),
                         format!("list_id IN ({own})"),

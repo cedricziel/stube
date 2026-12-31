@@ -39,16 +39,10 @@ class GermanBackupPageWords extends BackupPageWords {
       'zu versuchen.';
 
   @override
-  String to(String server) => 'nach $server';
+  String get onWifi => 'Im WLAN';
 
   @override
-  String get onWifi => 'im WLAN';
-
-  @override
-  String get onMobileData => 'über mobile Daten';
-
-  @override
-  String get charging => 'wird geladen';
+  String get onMobileData => 'Über mobile Daten';
 
   @override
   String get settingsNotOpened =>

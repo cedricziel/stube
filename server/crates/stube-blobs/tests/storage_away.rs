@@ -114,7 +114,7 @@ impl Server {
 }
 
 fn refused(result: &Result<BlobHash, BlobError>) -> bool {
-    matches!(result, Err(BlobError::Backend(_)))
+    matches!(result, Err(BlobError::Unavailable(_)))
 }
 
 async fn start(db: &TestDb, data: &tempfile::TempDir) -> BlobStore {
@@ -184,7 +184,7 @@ async fn several_contents_at_once_wait_for_the_disk_too() {
     let sent = blobs.put_all(&server.scope(), both(), None).await;
     server.mount();
 
-    assert!(matches!(sent, Err(BlobError::Backend(_))), "{sent:?}");
+    assert!(matches!(sent, Err(BlobError::Unavailable(_))), "{sent:?}");
     let metas = blobs.put_all(&server.scope(), both(), None).await.unwrap();
     assert_eq!(
         server.read(&metas[1].0.hash).await.as_deref(),
@@ -354,7 +354,7 @@ async fn cleaning_up_stops_while_the_disk_is_away() {
     server.unmount();
     let orphans = server.store.collect_orphans(&|| false).await;
 
-    assert!(matches!(orphans, Err(BlobError::Backend(_))));
+    assert!(matches!(orphans, Err(BlobError::Unavailable(_))));
 }
 
 #[tokio::test]
@@ -364,10 +364,10 @@ async fn a_file_is_not_called_damaged_while_the_disk_is_away() {
 
     server.unmount();
     let read = server.read(&hash).await;
-    assert!(matches!(read, Err(BlobError::Backend(_))), "{read:?}");
+    assert!(matches!(read, Err(BlobError::Unavailable(_))), "{read:?}");
     server.restart().await;
     let read = server.read(&hash).await;
-    assert!(matches!(read, Err(BlobError::Backend(_))), "{read:?}");
+    assert!(matches!(read, Err(BlobError::Unavailable(_))), "{read:?}");
     server.mount();
 
     assert_eq!(server.read(&hash).await.as_deref(), Ok(&b"holiday"[..]));

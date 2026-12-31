@@ -109,6 +109,15 @@ pub(crate) fn failed(context: &str, error: &(dyn Error + 'static)) -> BlobError 
     BlobError::Backend(format!("{context}: {error}"))
 }
 
+/// The error for a failed operation on the object store: a full disk as in [`failed`], or a
+/// storage that is away.
+pub(crate) fn store_failed(error: &object_store::Error) -> BlobError {
+    match failed("blob store", error) {
+        BlobError::Backend(message) => BlobError::Unavailable(message),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

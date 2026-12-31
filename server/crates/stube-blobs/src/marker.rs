@@ -8,6 +8,7 @@ use stube_sdk::{BlobError, BlobHash, HouseholdId};
 use uuid::Uuid;
 
 use crate::layout::object_key;
+use crate::space::store_failed;
 use crate::store::BlobStore;
 use crate::usage::backend;
 
@@ -33,7 +34,8 @@ impl BlobStore {
     ///
     /// # Errors
     ///
-    /// [`BlobError::Backend`], which callers answer as a temporary failure.
+    /// [`BlobError::Unavailable`] when it is another one or cannot be read, and
+    /// [`BlobError::Backend`] when the database fails.
     pub async fn check_storage(&self) -> Result<(), BlobError> {
         if !self.backend().is_marked() {
             return Ok(());
@@ -52,13 +54,15 @@ impl BlobStore {
     ///
     /// # Errors
     ///
-    /// [`BlobError::Backend`] when the storage is away, or was until now.
+    /// [`BlobError::Unavailable`] when the storage is away, or was until now.
     pub(crate) async fn confirm_lost(&self, key: &ObjectPath) -> Result<(), BlobError> {
         self.check_storage().await?;
         match self.backend().store().head(key).await {
             Err(object_store::Error::NotFound { .. }) => Ok(()),
-            Err(e) => Err(BlobError::Backend(e.to_string())),
-            Ok(_) => Err(BlobError::Backend("the storage was away until now".into())),
+            Err(e) => Err(store_failed(&e)),
+            Ok(_) => Err(BlobError::Unavailable(
+                "the storage was away until now".into(),
+            )),
         }
     }
 
@@ -91,7 +95,7 @@ impl BlobStore {
                     .store()
                     .put(&ObjectPath::from(MARKER), content)
                     .await
-                    .map_err(|e| crate::space::failed("blob store", &e))?;
+                    .map_err(|e| store_failed(&e))?;
                 id
             }
         };
@@ -100,13 +104,12 @@ impl BlobStore {
     }
 
     async fn marker(&self) -> Result<Marker, BlobError> {
-        let failed = |e: object_store::Error| BlobError::Backend(e.to_string());
         let found = match self.backend().store().get(&ObjectPath::from(MARKER)).await {
             Ok(found) => found,
             Err(object_store::Error::NotFound { .. }) => return Ok(Marker::Missing),
-            Err(e) => return Err(failed(e)),
+            Err(e) => return Err(store_failed(&e)),
         };
-        let bytes = found.bytes().await.map_err(failed)?;
+        let bytes = found.bytes().await.map_err(|e| store_failed(&e))?;
         let text = std::str::from_utf8(&bytes).map(str::trim);
         Ok(match text {
             Ok("") => Marker::Empty,
@@ -135,7 +138,7 @@ impl BlobStore {
             match self.backend().store().head(&key).await {
                 Ok(_) => return Ok(true),
                 Err(object_store::Error::NotFound { .. }) => {}
-                Err(e) => return Err(BlobError::Backend(e.to_string())),
+                Err(e) => return Err(store_failed(&e)),
             }
         }
         Ok(oldest.is_empty())
@@ -170,7 +173,7 @@ impl BlobStore {
 }
 
 fn away() -> BlobError {
-    BlobError::Backend(format!(
+    BlobError::Unavailable(format!(
         "this is not the storage of this server: {MARKER} is missing or names another one"
     ))
 }

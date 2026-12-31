@@ -45,6 +45,7 @@ export const en = {
     you: " · Only you",
     from: (owner: string | undefined) => ` · From ${owner ?? "someone else"}`,
     shared: " · Shared",
+    ownerless: " · Its owner has left",
   },
   lists: {
     new: "New list",
@@ -53,6 +54,7 @@ export const en = {
     share: "Share",
     shareNamed: "Share list",
     leave: "Leave list",
+    takeOver: "Take over list",
     open: "Open",
     deleted: "Deleted lists",
     choose: "Choose a list to see its tasks.",
@@ -64,7 +66,8 @@ export const en = {
   },
   audience: {
     people,
-    you: "Only you can see and edit the tasks in this list.",
+    you: (change: boolean) =>
+      `Only you can see ${change ? "and edit " : ""}the tasks in this list.`,
     chosen: (who: string) => `${who} can see the tasks in this list.`,
     everyone:
       "Everyone in this household except guests can see the tasks in this list.",
@@ -74,6 +77,9 @@ export const en = {
       `${owner ?? "Its owner"} lets you only look at it.`,
     more: (owner: string | undefined) =>
       `${owner ?? "Its owner"} can share it with more people.`,
+    /** `look`: the person cannot change it. `take`: the person can become its owner. */
+    ownerless: (look: boolean, take: boolean) =>
+      `${look ? "You can only look at it. " : ""}Its owner has left.${take ? " You can take it over." : ""}`,
   },
   form: {
     name: "List name",
@@ -202,10 +208,19 @@ export const en = {
   },
   leave: {
     title: (name: string) => `Leave “${name}”?`,
-    people: (name: string, owner: string | undefined) =>
-      `You no longer see “${name}” and its tasks, also on your phones. Only ${owner ?? "its owner"} can share it with you again.`,
+    people: (name: string, owner: string | undefined, ownerless: boolean) =>
+      `You no longer see “${name}” and its tasks, also on your phones. ${ownerless ? "It has no owner now who could share it with you again." : `Only ${owner ?? "its owner"} can share it with you again.`}`,
     household: (name: string, change: boolean) =>
       `This ends only the share with your name. You still see “${name}”, because the whole household has it${change ? ", but you may no longer be able to change it" : ""}.`,
+  },
+  /** A list whose owner has left gets a new one. */
+  takeOver: {
+    title: (name: string) => `Take over “${name}”?`,
+    /** `change`: the person can change its tasks already. */
+    about: (change: boolean) =>
+      `Its owner has left. You become its owner, so you can ${change ? "" : "change its tasks, and "}share, rename and delete it. Nobody else gets or loses access.`,
+    done: (name: string) => `The list “${name}” is yours now.`,
+    taken: "This list has an owner now.",
   },
   /** For the sharing panel. */
   share: { kind: "list", one: "task", many: "tasks" },

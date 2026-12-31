@@ -267,6 +267,13 @@ class TasksApi {
     decode: (json) => ShoppingItem.fromJson(json as Map<String, dynamic>),
   );
 
+  /// takeOverTaskList
+  Future<TaskList> takeOverTaskList({required String id}) =>
+      _client.post<TaskList>(
+        '/api/tasks/v1/lists/${id}/take-over',
+        decode: (json) => TaskList.fromJson(json as Map<String, dynamic>),
+      );
+
   /// undoTaskDeletion
   Future<RestoredTasks> undoTaskDeletion({required String id}) =>
       _client.post<RestoredTasks>(

@@ -29,6 +29,7 @@ export const de: Texts = {
     you: " · Nur du",
     from: (owner) => ` · Von ${owner ?? "einer anderen Person"}`,
     shared: " · Geteilt",
+    ownerless: " · Gehört niemandem mehr",
   },
   lists: {
     new: "Neue Liste",
@@ -37,6 +38,7 @@ export const de: Texts = {
     share: "Teilen",
     shareNamed: "Liste teilen",
     leave: "Liste verlassen",
+    takeOver: "Liste übernehmen",
     open: "Öffnen",
     deleted: "Gelöschte Listen",
     choose: "Wähle eine Liste, um ihre Aufgaben zu sehen.",
@@ -55,7 +57,8 @@ export const de: Texts = {
       const all = ["du", ...shown, ...(rest ? [more] : [])];
       return `${all.slice(0, -1).join(", ")} und ${all.at(-1) ?? ""}`;
     },
-    you: "Nur du kannst die Aufgaben in dieser Liste sehen und bearbeiten.",
+    you: (change) =>
+      `Nur du kannst die Aufgaben in dieser Liste sehen${change ? " und bearbeiten" : ""}.`,
     chosen: (who) => `Die Aufgaben in dieser Liste sehen: ${who}.`,
     everyone: `${everyone} können die Aufgaben in dieser Liste sehen.`,
     edit: (one) =>
@@ -63,6 +66,13 @@ export const de: Texts = {
     onlyLook: () => "Ändern kannst du hier nichts.",
     more: (owner) =>
       `${owner ?? "Wem die Liste gehört,"} kann sie mit weiteren Personen teilen.`,
+    ownerless: (look, take) => {
+      const can = [
+        ...(look ? ["nur ansehen"] : []),
+        ...(take ? ["übernehmen"] : []),
+      ];
+      return `Diese Liste gehört niemandem mehr.${can.length ? ` Du kannst sie ${can.join(" oder ")}.` : ""}`;
+    },
   },
   form: {
     name: "Name der Liste",
@@ -192,10 +202,17 @@ export const de: Texts = {
   },
   leave: {
     title: (name) => `„${name}“ verlassen?`,
-    people: (name, owner) =>
-      `Du siehst „${name}“ und die Aufgaben darin nicht mehr, auch nicht auf deinen Handys. ${owner ? `Nur ${owner}` : "Nur wem die Liste gehört,"} kann sie wieder mit dir teilen.`,
+    people: (name, owner, ownerless) =>
+      `Du siehst „${name}“ und die Aufgaben darin nicht mehr, auch nicht auf deinen Handys. ${ownerless ? "Die Liste gehört niemandem mehr, der sie wieder mit dir teilen könnte" : `${owner ? `Nur ${owner}` : "Nur wem die Liste gehört,"} kann sie wieder mit dir teilen`}.`,
     household: (name, change) =>
       `Damit endet nur die Freigabe mit deinem Namen. „${name}“ siehst du weiter, weil die Liste mit dem ganzen Haushalt geteilt ist${change ? ". Vielleicht kannst du sie dann nicht mehr ändern" : ""}.`,
+  },
+  takeOver: {
+    title: (name) => `„${name}“ übernehmen?`,
+    about: (change) =>
+      `Diese Liste gehört niemandem mehr. Danach gehört sie dir, und du kannst ${change ? "" : "ihre Aufgaben ändern und "}sie teilen, umbenennen und löschen. Für alle anderen bleibt alles gleich.`,
+    done: (name) => `Die Liste „${name}“ gehört jetzt dir.`,
+    taken: "Diese Liste gehört inzwischen jemandem.",
   },
   share: { kind: "Liste", one: "Aufgabe", many: "Aufgaben" },
   shareAbout:

@@ -214,6 +214,14 @@ impl Store {
         self.added.push(row);
     }
 
+    /// Notes that the caller became the owner of a list in this request.
+    pub(crate) fn owns(&mut self, list: Uuid) {
+        let caller = self.caller.uuid();
+        for row in self.added.iter_mut().filter(|row| row.id == list) {
+            (row.owner, row.edits) = (Some(caller), true);
+        }
+    }
+
     /// Whether it is no list of the household, so that search knows nothing about it.
     pub(crate) fn is_own(&self, list: Uuid) -> bool {
         self.is_private(list) || self.is_added(list)
@@ -390,24 +398,29 @@ impl Store {
     }
 
     async fn lists_of(&mut self, deletion: Uuid) -> Result<Vec<Option<Uuid>>, Problem> {
-        let found: Vec<(Option<Uuid>, bool)> = sqlx::query_as(
-            "SELECT list_id,coalesce($2=ANY(deletion_seen_by),false)
-             FROM shopping_items WHERE deletion_id=$1
-               AND (deleted_at IS NULL OR deleted_at > now() - interval '30 days')
-             UNION SELECT list_id,coalesce($2=ANY(deletion_seen_by),false)
-             FROM chores WHERE deletion_id=$1
-               AND (deleted_at IS NULL OR deleted_at > now() - interval '30 days')",
+        let found: Vec<(Option<Uuid>, bool, bool)> = sqlx::query_as(
+            "SELECT t.list_id,coalesce($2=ANY(t.seen_by),false),
+                 coalesce(l.taken_over_at>=t.deleted_at,false)
+             FROM (SELECT list_id,deleted_at,deletion_seen_by AS seen_by FROM shopping_items
+                   WHERE deletion_id=$1
+                   UNION ALL SELECT list_id,deleted_at,deletion_seen_by FROM chores
+                   WHERE deletion_id=$1) AS t LEFT JOIN lists AS l ON l.id=t.list_id
+             WHERE t.deleted_at IS NULL OR t.deleted_at > now() - interval '30 days'",
         )
         .bind(deletion)
         .bind(self.caller)
         .fetch_all(self.tx.conn())
         .await
         .map_err(failed)?;
-        let unseen = |(list, seen): &(_, bool)| !seen && self.is_others(*list);
+        // Who took a list over learns nothing that was deleted before they saw it.
+        let unseen =
+            |(list, seen, before): &(_, bool, bool)| !seen && (*before || self.is_others(*list));
         if found.iter().any(unseen) {
             return Err(missing());
         }
-        Ok(found.into_iter().map(|(list, _)| list).collect())
+        let mut lists: Vec<_> = found.into_iter().map(|(list, ..)| list).collect();
+        lists.dedup();
+        Ok(lists)
     }
 
     /// Returns the transaction for atomic reply storage and commit.

@@ -328,7 +328,7 @@ export const de: Texts = {
     leaveLast:
       "Du verlierst sofort den Zugriff auf die Inhalte. Das ist dein einziger Haushalt, deshalb wirst du abgemeldet.",
     leavePrivate:
-      "Wenn du nicht wieder beitrittst, werden dein privater Kalender, Kalender, die nur du siehst, deine privaten Kontakte und deine private Aufgabenliste nach 30 Tagen gelöscht. Bis dahin kann niemand sie lesen. Kalender, die du teilst, bleiben für alle, die sie sehen können.",
+      "Wenn du nicht wieder beitrittst, werden dein privater Kalender, deine privaten Kontakte, deine private Aufgabenliste und alle weiteren, die nur du siehst, nach 30 Tagen gelöscht. Bis dahin kann niemand sie lesen. Was du davon teilst, bleibt für alle, die es sehen können.",
     leaveAction: "Haushalt verlassen",
     leftSwitch: (household) =>
       `Du hast ${household ?? "den Haushalt"} verlassen. Wechsle zu einem anderen Haushalt, um Stube weiter zu verwenden.`,
@@ -402,7 +402,7 @@ export const de: Texts = {
     deleteFinal:
       "Das lässt sich nicht rückgängig machen. Exportiere deine Daten vorher, wenn du sie behalten willst.",
     deletePrivate:
-      "Dein privater Kalender, Kalender, die nur du siehst, deine privaten Kontakte und deine private Aufgabenliste werden sofort gelöscht, in jedem Haushalt. Kalender, die du teilst, bleiben für alle, die sie sehen können.",
+      "Dein privater Kalender, deine privaten Kontakte, deine private Aufgabenliste und alle weiteren, die nur du siehst, werden sofort gelöscht, in jedem Haushalt. Was du davon teilst, bleibt für alle, die es sehen können.",
     typeToConfirm: (username) => `Gib zur Bestätigung ${username} ein`,
     deleted: "Dein Konto wurde gelöscht.",
     signedOut: "Du bist überall abgemeldet.",

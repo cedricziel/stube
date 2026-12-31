@@ -17,7 +17,9 @@ export const deFormal: Texts = {
     ...de.audience,
     people: (others, named) =>
       de.audience.people(others, named).replace(/^du/, "Sie"),
-    you: "Nur Sie können die Aufgaben in dieser Liste sehen und bearbeiten.",
+    you: (change) => de.audience.you(change).replace("du kannst", "Sie können"),
+    ownerless: (look, take) =>
+      de.audience.ownerless(look, take).replace("Du kannst", "Sie können"),
     onlyLook: () => "Ändern können Sie hier nichts.",
   },
   form: {
@@ -77,10 +79,21 @@ export const deFormal: Texts = {
   },
   leave: {
     ...de.leave,
-    people: (name, owner) =>
-      `Sie sehen „${name}“ und die Aufgaben darin nicht mehr, auch nicht auf Ihren Handys. ${owner ? `Nur ${owner}` : "Nur wem die Liste gehört,"} kann sie wieder mit Ihnen teilen.`,
+    people: (name, owner, ownerless) =>
+      `Sie sehen „${name}“ und die Aufgaben darin nicht mehr, auch nicht auf Ihren Handys. ${ownerless ? "Die Liste gehört niemandem mehr, der sie wieder mit Ihnen teilen könnte" : `${owner ? `Nur ${owner}` : "Nur wem die Liste gehört,"} kann sie wieder mit Ihnen teilen`}.`,
     household: (name, change) =>
       `Damit endet nur die Freigabe mit Ihrem Namen. „${name}“ sehen Sie weiter, weil die Liste mit dem ganzen Haushalt geteilt ist${change ? ". Vielleicht können Sie sie dann nicht mehr ändern" : ""}.`,
+  },
+  takeOver: {
+    ...de.takeOver,
+    about: (change) =>
+      de.takeOver
+        .about(change)
+        .replace(
+          "gehört sie dir, und du kannst",
+          "gehört sie Ihnen, und Sie können",
+        ),
+    done: (name) => `Die Liste „${name}“ gehört jetzt Ihnen.`,
   },
   deletedLists: {
     ...de.deletedLists,
