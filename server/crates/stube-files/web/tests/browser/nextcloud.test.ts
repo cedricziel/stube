@@ -1,7 +1,7 @@
 import { BlobReader, BlobWriter, ZipWriter } from "@zip.js/zip.js/index-native.js";
 import { page, userEvent } from "vitest/browser";
 import { expect, it, vi } from "vitest";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 import {
   HOME,
   SPACES,

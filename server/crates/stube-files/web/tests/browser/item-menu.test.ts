@@ -10,7 +10,7 @@ import {
   session,
 } from "../../../../../../web/packages/ui/test/browser/touch.ts";
 import { pathId } from "../../src/api.ts";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 // The app loads this when a place is first shown, which on a busy machine can outlast the
 // wait for its rows.
 import "../../src/PlaceList.svelte";

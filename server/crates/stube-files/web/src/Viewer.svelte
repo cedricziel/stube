@@ -342,8 +342,11 @@
         if (id === from.id) goToHeading(article, link.heading);
         return;
       }
-      const { target } = await import("./note-follow.ts");
-      const found = await target(ctx.api, from, link, ctx.signal);
+      const [{ target }, texts] = await Promise.all([
+        import("./note-follow.ts"),
+        loadNoteTexts(),
+      ]);
+      const found = await target(ctx.api, from, link, texts, ctx.signal);
       if (id !== from.id) return;
       if ("id" in found) ctx.navigate(`/file/${found.id}`);
       else ctx.toast(found.says);

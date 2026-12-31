@@ -23,6 +23,14 @@ export const note = {
     saved: "Saved",
   },
   noConnection: "There is no connection.",
+  /** Links in a note that open nothing. */
+  links: {
+    outsideBook: "This link leads out of the notebook, so it does not open.",
+    outsideFolder: "This link leads out of the folder, so it does not open.",
+    noFile: (name: string) => `There is no file called ${name} here.`,
+    /** The same for a note that is missing and for one the person may not see. */
+    noNote: (name: string) => `There is no note called ${name} here.`,
+  },
   noEditor: "The editor could not be loaded. Reload the page to write.",
   page: {
     tooLong: "This note is too long to show here",

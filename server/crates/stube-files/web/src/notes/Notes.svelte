@@ -14,7 +14,7 @@
   } from "@stube/ui";
   import { onMount, tick, untrack } from "svelte";
   import { SvelteMap, SvelteSet } from "svelte/reactivity";
-  import { newKey, toProblem, trashNode } from "../api.ts";
+  import { newKey, trashNode } from "../api.ts";
   import {
     type Entry,
     type Notebook,
@@ -35,6 +35,7 @@
   import MovedBack from "./MovedBack.svelte";
   import { Desk, type Draft } from "./desk.ts";
   import { noteTexts } from "../texts/note.ts";
+  import { notesTexts } from "../texts/notes.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
   import Tags from "./Tags.svelte";
@@ -45,13 +46,14 @@
 
   const ROUTES = ["/book/{book}/note/{note}", "/book/{book}"];
   const LOOK_MS = 30_000;
-  const t = noteTexts();
-  const desk = new Desk(untrack(() => ctx.api), t);
+  const t = notesTexts();
+  const n = noteTexts();
+  const desk = new Desk(untrack(() => ctx.api), n);
   // The queue goes on once the window closes, as for Files.
   untrack(() => {
     uploads.attach({
       api: ctx.api,
-      texts: t.upload,
+      texts: n.upload,
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
@@ -118,10 +120,10 @@
   );
   const whoOf = (one: Notebook | undefined): string =>
     !one?.shared
-      ? "Only you can see this notebook"
+      ? t.who.alone
       : one.own
-        ? "Others can see this notebook too"
-        : "Shared with you";
+        ? t.who.others
+        : t.who.shared;
   /** A text that could not be saved, and whose notebook is gone. */
   const astray = $derived(books && desk.astray(books));
   const rows = $derived(current?.rows(open) ?? []);
@@ -131,12 +133,12 @@
   $effect(() => {
     ctx.window.setTitle(
       lost
-        ? "Notes"
+        ? t.title
         : fresh
-          ? "New note"
+          ? n.new
           : entry
             ? titleOf(entry.name)
-            : (book?.name ?? "Notes"),
+            : (book?.name ?? t.title),
     );
   });
 
@@ -209,7 +211,7 @@
       }
       books = found;
     } catch (error) {
-      if (!ctx.signal.aborted) problem = toProblem(error);
+      if (!ctx.signal.aborted) problem = t.problem(error);
     }
   }
 
@@ -228,7 +230,7 @@
     } catch (error) {
       if (ctx.signal.aborted || book?.id !== id) return;
       if (refused(error)) await close();
-      else if (!tree) problem = toProblem(error);
+      else if (!tree) problem = t.problem(error);
     }
   }
 
@@ -294,18 +296,18 @@
       deleted = { note: one, book: from };
     } catch (error) {
       if (ctx.signal.aborted) return;
-      const found = toProblem(error);
+      const found = t.problem(error);
       const title = titleOf(one.name);
       // Somebody else was faster, or the person has no access any more.
       if (found.status !== 404) {
         // A refusal is kept for its key, and would be given again.
         if (found.status < 500) sent = { id: "", key: "" };
-        ctx.toast(`${title} was not deleted. ${found.detail ?? found.title}`, {
+        ctx.toast(t.deleted.failed(title, found.detail ?? found.title), {
           kind: "error",
         });
         return;
       }
-      ctx.toast(`${title} is not here any more.`);
+      ctx.toast(t.deleted.before(title));
     }
     sent = { id: "", key: "" };
     made.delete(one.id);
@@ -360,7 +362,7 @@
   function follow(link: NoteLink | PathLink, from: string): void {
     if ("path" in link) {
       void followPath(link, from).catch((error: unknown) => {
-        if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+        if (!ctx.signal.aborted) ctx.toast(t.problem(error).title, { kind: "error" });
       });
       return;
     }
@@ -374,13 +376,13 @@
     const title = name.split("/").at(-1)?.trim() ?? name;
     if (!book?.can_edit) {
       // The same words for a note that is missing and for one the person may not see.
-      ctx.toast(`There is no note called ${title} here.`);
+      ctx.toast(n.links.noNote(title));
       return;
     }
     // The list leaves such a note out, so the link would never lead to it.
     if (name.split("/").some((part) => part.trim().startsWith("."))) {
       ctx.toast(
-        "Names that begin with a dot stay hidden. Change the link to start this note.",
+        t.hidden,
       );
       return;
     }
@@ -403,7 +405,7 @@
     const known = link.path.startsWith("/") ? undefined : tree.at(link.path, from);
     const found = known ?? (await fileAt(ctx.api, link.path, above, ctx.signal));
     if (route.path !== here) return;
-    if (typeof found !== "object") ctx.toast(unopened(link, found, "notebook"));
+    if (typeof found !== "object") ctx.toast(unopened(link, found, "notebook", n.links));
     else if (tree.get(found.id)) show(found.id, link.heading);
     // What was typed is saved first. The page says it when that fails.
     else if ((await settle()) && route.path === here) void ctx.openModule("files", `/file/${found.id}`);
@@ -415,7 +417,7 @@
     const day = dayOf(new Date());
     const found = current.resolve(`${DAILY}/${day}`, book.id);
     if (found && current.above(found.id).length === 1) show(found.id);
-    else if (!book.can_edit) ctx.toast("There is no note for today yet.");
+    else if (!book.can_edit) ctx.toast(t.noToday);
     else if (fresh === undefined || begun?.name !== `${day}.md`) {
       begun = {
         book: book.id,
@@ -477,7 +479,7 @@
     if (kept || warned) return true;
     warned = true;
     ctx.toast(
-      "A note could not be saved. Close the window again to leave without it.",
+      t.unsaved,
       {
         kind: "error",
       },
@@ -501,7 +503,7 @@
     ready().catch(() => {
       finding = false;
       if (!ctx.signal.aborted)
-        ctx.toast("The search could not be loaded. Try again.", {
+        ctx.toast(t.noSearch, {
           kind: "error",
         });
     });
@@ -523,10 +525,10 @@
   {#if problem && !books}
     <ProblemView {problem} onretry={() => void start()} />
   {:else if !books}
-    <div class="center"><Spinner label="Opening Notes" /></div>
+    <div class="center"><Spinner label={t.opening} /></div>
   {:else}
     {#if !narrow || !pane}
-      <nav aria-label="Notebook">
+      <nav aria-label={t.bar.label}>
         <header>
           <Books
             {ctx}
@@ -539,22 +541,22 @@
           />
           <span class="tools">
             <IconButton
-              tip="Open a note by its name or text (Ctrl or Cmd + O)"
-              label="Open a note"
+              tip={t.bar.openTip}
+              label={t.bar.open}
               icon="search"
               disabled={!current}
               onclick={find}
             />
             <IconButton
-              tip="The note for today"
-              label="Today"
+              tip={t.bar.todayTip}
+              label={t.bar.today}
               icon="calendar"
               disabled={!current}
               onclick={today}
             />
             {#if book?.can_edit}
               <IconButton
-                label="New note"
+                label={n.new}
                 icon="plus"
                 disabled={!current}
                 onclick={write}
@@ -565,21 +567,21 @@
         {#if book}<p class="people">{whoOf(book)}</p>{/if}
         {#if astray && astray[0] !== pane}
           <div class="astray" role="alert">
-            <p>A text is not saved, and its notebook is gone.</p>
+            <p>{t.astray}</p>
             <Button
               size="sm"
               onclick={() => {
                 rescue(astray);
               }}
             >
-              Show the text
+              {t.showText}
             </Button>
           </div>
         {/if}
         {#if problem}
           <ProblemView {problem} onretry={() => void (book && read(book.id))} />
         {:else if nowhere || lost}
-          <EmptyState icon="lock" title="You can't open this notebook">
+          <EmptyState icon="lock" title={t.closed}>
             {#snippet actions()}
               {#if first}
                 <Button
@@ -588,23 +590,22 @@
                     choose(first.id);
                   }}
                 >
-                  Open {first.name}
+                  {t.openBook(first.name)}
                 </Button>
               {/if}
             {/snippet}
           </EmptyState>
         {:else if !current}
-          <div class="center"><Spinner label="Opening notebook" /></div>
+          <div class="center"><Spinner label={t.openingBook} /></div>
         {:else if current.empty}
           <p class="empty">
-            No notes here yet. Markdown files you put in this folder in Files
-            show here too.
+            {t.none}
           </p>
         {:else}
           {#if tag === undefined}
             <div class="folders">
               <Folders
-                label="Notes in {book?.name ?? ''}"
+                label={t.bar.notesIn(book?.name ?? "")}
                 {rows}
                 current={note}
                 onopen={show}
@@ -674,8 +675,8 @@
         {:else if note && current}
           <EmptyState
             icon="file-text"
-            title="This note is not here"
-            description="It may have been moved, renamed or deleted."
+            title={t.gone}
+            description={t.goneAbout}
           >
             {#snippet actions()}
               {#if narrow && book}
@@ -684,21 +685,21 @@
                     choose(book.id);
                   }}
                 >
-                  Back to the notes
+                  {n.back}
                 </Button>
               {/if}
             {/snippet}
           </EmptyState>
         {:else if note && !nowhere && !lost}
-          <div class="center"><Spinner label="Opening note" /></div>
+          <div class="center"><Spinner label={n.opening} /></div>
         {:else if current}
           <EmptyState
             icon="file-text"
-            title={current.empty ? "Write your first note" : "Choose a note"}
+            title={current.empty ? t.first : t.choose}
           >
             {#snippet actions()}
               {#if current.empty && book?.can_edit}
-                <Button variant="primary" onclick={write}>Start writing</Button>
+                <Button variant="primary" onclick={write}>{t.start}</Button>
               {/if}
             {/snippet}
           </EmptyState>

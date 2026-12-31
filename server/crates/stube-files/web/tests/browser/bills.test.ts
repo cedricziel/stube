@@ -8,7 +8,7 @@ import {
   generateIdentity,
   identityToRecipient,
 } from "age-encryption";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 import { pathId } from "../../src/api.ts";
 import {
   HOME,

@@ -2,7 +2,8 @@
 import type { ApiAccess, ModuleContext } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { within } from "@testing-library/dom";
-import { mount } from "../src/index.ts";
+import { mount as mountWindow } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import type { Entry, Notebook } from "../src/notes/api.ts";
 import { fileId, folderId, problem } from "./fixtures.ts";
@@ -573,11 +574,12 @@ export function filled(): NotesServer {
   return server;
 }
 
-/** Mounts Notes and follows its own navigation, as a window does. */
-export function openNotes(
+/** A window that is not open yet, and follows its own navigation. */
+function notesWindow(
   server: NotesServer,
-  path = "/",
-  module: "notes" | "files" = "notes",
+  path: string,
+  module: "notes" | "files",
+  locale = "en",
 ) {
   const el = document.createElement("div");
   document.body.append(el);
@@ -595,6 +597,7 @@ export function openNotes(
   };
   const ctx: ModuleContext = {
     ...base,
+    session: { ...base.session, locale },
     api: server.api,
     navigate,
     onRouteChange: (cb) => {
@@ -611,7 +614,6 @@ export function openNotes(
       },
     ),
   };
-  const handle = mount(el, ctx);
   return {
     el,
     ctx,
@@ -623,8 +625,30 @@ export function openNotes(
       (await Promise.all([...guards].map(async (guard) => guard()))).every(
         Boolean,
       ),
-    unmount: () => handle.unmount(),
   };
+}
+
+/** Mounts Notes in English. */
+export function openNotes(
+  server: NotesServer,
+  path = "/",
+  module: "notes" | "files" = "notes",
+) {
+  const opened = notesWindow(server, path, module);
+  const handle = mount(opened.el, opened.ctx);
+  return { ...opened, unmount: () => handle.unmount() };
+}
+
+/** Mounts a window in the language `locale`. */
+export async function openNotesIn(
+  locale: string,
+  server: NotesServer,
+  path = "/",
+  module: "notes" | "files" = "notes",
+) {
+  const opened = notesWindow(server, path, module, locale);
+  const handle = await mountWindow(opened.el, opened.ctx);
+  return { ...opened, unmount: () => handle.unmount() };
 }
 
 export const notePath = (note: string, book = BOOK): string =>

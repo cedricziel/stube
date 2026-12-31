@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
+  import { notesTexts } from "../texts/notes.ts";
   import { IconButton } from "@stube/ui";
   import { onDestroy } from "svelte";
   import { type Tag, listTags, listTagged } from "./api.ts";
@@ -25,6 +26,8 @@
     /** The tag whose notes are listed. */
     tag: string | undefined;
   } = $props();
+
+  const t = notesTexts();
 
   /** The server reads a saved note within seconds. */
   const AGAIN_MS = 4000;
@@ -65,7 +68,7 @@
     <header>
       <h2 id={heading}>#{tag}</h2>
       <IconButton
-        label="Show all notes"
+        label={t.tags.all}
         icon="close"
         size="sm"
         onclick={() => {
@@ -76,7 +79,7 @@
     {#if rows?.length}
       <div class="list">
         <Folders
-          label="Notes with #{tag}"
+          label={t.tags.with(tag)}
           {rows}
           {current}
           {onopen}
@@ -84,20 +87,18 @@
         />
       </div>
     {:else if rows}
-      <p>No note here has this tag.</p>
+      <p>{t.tags.none}</p>
     {/if}
   </section>
 {:else if tags.length}
   <section class="tags" aria-labelledby={heading}>
-    <h2 id={heading}>Tags</h2>
+    <h2 id={heading}>{t.tags.title}</h2>
     <ul>
       {#each tags as one (one.tag)}
         <li>
           <button
             type="button"
-            aria-label="#{one.tag}, {one.notes} {one.notes === 1
-              ? 'note'
-              : 'notes'}"
+            aria-label={t.tags.one(one.tag, one.notes)}
             onclick={() => {
               tag = one.tag;
             }}
