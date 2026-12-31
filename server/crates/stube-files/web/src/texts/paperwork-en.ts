@@ -80,8 +80,11 @@ export const paperwork = {
     otherFolder: "Choose another folder",
     onlyYou: "Only you can see what's in here",
     whoUnknown: "Not known yet who can see what's in here",
-    notMade: (folder: string, why: string) =>
-      `The folder ${folder} could not be made: ${why}`,
+    /** `null`: the server gave no answer. */
+    notMade: (folder: string, why: string | null) =>
+      why === null
+        ? `The folder ${folder} could not be made. The connection was lost.`
+        : `The folder ${folder} could not be made: ${why}`,
     folderThere: (folder: string) =>
       `There is a folder ${folder} already. Check who can see it, then add the letter again.`,
     add: "Add letter",

@@ -37,6 +37,24 @@ describe("Table", () => {
     expect(screen.getByRole("status").textContent).toContain("1 selected");
   });
 
+  it("leaves out what a row does not have in a narrow window", async () => {
+    await page.viewport(390, 700);
+    render(TableHarness, {
+      rows: [
+        { id: "a", name: "Alpha", count: 3 },
+        { id: "b", name: "Beta", count: null },
+      ],
+    });
+    const labels = [...document.querySelectorAll<HTMLElement>("tbody dt")];
+    expect(labels.map((label) => label.checkVisibility())).toEqual([
+      true,
+      false,
+    ]);
+    const rows = [...document.querySelectorAll<HTMLElement>("tr.detail")];
+    expect(rows.map((row) => row.checkVisibility())).toEqual([true, false]);
+    await page.viewport(1000, 700);
+  });
+
   it("puts each total below its column, and lists them in a narrow window", async () => {
     await page.viewport(1000, 700);
     render(TableHarness, {

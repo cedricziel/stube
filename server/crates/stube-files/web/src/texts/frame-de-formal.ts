@@ -65,7 +65,7 @@ export const frame: FrameTexts = {
         ? "Nicht gespeichert. Prüfen Sie die Verbindung und versuchen Sie es noch einmal."
         : de.scans.notSaved(why),
     about:
-      "Die Suche findet dann auch gescannte PDF-Dateien, und zwar über die deutschen oder englischen Wörter darauf. Wenn Sie das ausschalten, werden die schon gelesenen Wörter gelöscht. Ihre Dateien bleiben, wie sie sind. Das gilt für alle im Haushalt.",
+      "Ist das eingeschaltet, findet die Suche auch gescannte PDF-Dateien über die deutschen oder englischen Wörter darauf. Wenn Sie das ausschalten, werden die schon gelesenen Wörter gelöscht. Ihre Dateien bleiben, wie sie sind. Das gilt für alle im Haushalt.",
   },
   note: {
     ...de.note,

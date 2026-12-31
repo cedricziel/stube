@@ -486,6 +486,10 @@
     overflow-wrap: anywhere;
     margin-inline-start: calc(-1 * var(--space-4));
   }
+  .name > :global(.button) {
+    justify-content: flex-start;
+    text-align: start;
+  }
   .actions {
     display: flex;
     align-items: center;
