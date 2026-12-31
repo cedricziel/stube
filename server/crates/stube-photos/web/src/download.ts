@@ -46,7 +46,10 @@ export function sizeText(count: number, locale?: string): string {
     unit: SIZE_UNITS[unit],
     unitDisplay: unit === 0 ? "long" : "short",
     maximumFractionDigits: 1,
-  }).format(value);
+  })
+    .format(value)
+    // A number and its unit never part at the end of a line.
+    .replaceAll(" ", "\u00a0");
 }
 
 /** What is coming. "About": things can change until the bytes are read. */
