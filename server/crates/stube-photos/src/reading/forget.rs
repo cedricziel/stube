@@ -54,7 +54,7 @@ async fn forget(reading: &Reading, job: &JobCtx) -> Result<(), JobOutcome> {
 /// Whether the reading has begun again since. Two of these jobs wait for each other here.
 async fn is_on(tx: &mut HouseholdTx) -> Result<bool, sqlx::Error> {
     let on: Option<bool> = sqlx::query_scalar(
-        "SELECT semantic_on FROM m_photos.ml_household_state WHERE household_id = $1 FOR UPDATE",
+        "SELECT is_on FROM m_photos.ml_household_state WHERE household_id = $1 FOR UPDATE",
     )
     .bind(tx.household())
     .fetch_optional(tx.conn())
