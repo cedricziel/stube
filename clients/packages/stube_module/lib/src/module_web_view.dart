@@ -260,6 +260,7 @@ final class ModuleWebViewHost extends ChangeNotifier {
       scheme: theme.scheme,
       contrast: theme.contrast,
       reducedMotion: theme.reducedMotion,
+      textScale: theme.textScale,
     );
   }
 

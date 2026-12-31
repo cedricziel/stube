@@ -154,7 +154,8 @@ final class WebModuleMount extends ChangeNotifier {
   void updateTheme(HostTheme theme) {
     if (theme.scheme == _theme.scheme &&
         theme.contrast == _theme.contrast &&
-        theme.reducedMotion == _theme.reducedMotion) {
+        theme.reducedMotion == _theme.reducedMotion &&
+        theme.textScale == _theme.textScale) {
       return;
     }
     _theme = theme;
