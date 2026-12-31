@@ -101,7 +101,7 @@ void main() {
       find.text('Auf diesem Gerät ist keine Sicherung eingerichtet'),
       findsOneWidget,
     );
-    expect(find.text('Erneut prüfen'), findsOneWidget);
+    expect(find.text('Noch einmal prüfen'), findsOneWidget);
   });
 
   testWidgets('not set up offers to look again, and looks again', (

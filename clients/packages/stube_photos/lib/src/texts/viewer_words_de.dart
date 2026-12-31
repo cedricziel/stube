@@ -139,7 +139,7 @@ class GermanViewerWords extends ViewerWords {
         'sehen; beenden Sie ihn hier.',
   );
   @override
-  String get tryAgain => 'Erneut versuchen';
+  String get tryAgain => 'Noch einmal versuchen';
   @override
   String get info => 'Fotoinfos';
   @override

@@ -268,7 +268,7 @@ void main() {
             for (final text in tester.widgetList<Text>(find.byType(Text)))
               text.data,
           ],
-          [...words, if (type != 'forbidden') 'Erneut versuchen'],
+          [...words, if (type != 'forbidden') 'Noch einmal versuchen'],
         );
         expect(find.text('Fehler-ID: abc'), findsOneWidget);
       }
@@ -297,7 +297,7 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Zu oft versucht'), findsOneWidget);
-    expect(find.text('Erneut versuchen in 30 s'), findsOneWidget);
+    expect(find.text('Noch einmal versuchen in 30 s'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 }

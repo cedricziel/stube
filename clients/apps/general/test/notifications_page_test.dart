@@ -284,7 +284,7 @@ void main() {
       find.text('Weitere Mitteilungen konnten nicht geladen werden.'),
       findsOneWidget,
     );
-    expect(find.text('Erneut versuchen'), findsOneWidget);
+    expect(find.text('Noch einmal versuchen'), findsOneWidget);
     notices.changeFailure = _down;
     final dismissed = find.byTooltip('Entfernen: 2 new photos, Hillside');
     await tester.scrollUntilVisible(
@@ -308,7 +308,7 @@ void main() {
     await open(tester, language: StubeLanguage.germanFormal);
     expect(said(tester), [
       'Die Mitteilungen konnten nicht geladen werden',
-      'Erneut versuchen',
+      'Noch einmal versuchen',
       'Mitteilungen',
     ]);
   });

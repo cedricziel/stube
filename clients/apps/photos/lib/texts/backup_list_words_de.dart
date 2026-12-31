@@ -134,7 +134,7 @@ class GermanBackupListWords extends BackupListWords {
   String get dismiss => 'Ausblenden';
 
   @override
-  String get tryAgain => 'Erneut versuchen';
+  String get tryAgain => 'Noch einmal versuchen';
 
   @override
   String loadingFromCloud(int percent) => 'Wird aus iCloud geladen: $percent %';
