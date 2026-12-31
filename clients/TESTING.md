@@ -308,6 +308,8 @@ Unbuilt in CI: build Photos for Android and, on a Mac, for iOS first. To see the
 - [ ] Turn the switch on: the system prompt appears then. Refuse it: the switch stays off and "Open settings" reaches the app's notification settings.
 - [ ] With the server unreachable and a new photo, leave Photos and lock the phone: one notice arrives after the delay, also with the app closed, and it names no file, account or count.
 - [ ] Reach the server again before the delay ends and let a backup run: no notice.
+- [ ] Tap the notice with Photos closed, in the background, and behind another page of Photos (Android: while it is in the recents): Backup opens, once.
+- [ ] Android only: after a tap, close Photos and open it from the recents: it opens as usual, not on Backup again. With a sign-in page open, a tap leaves it on top.
 - [ ] Sign out, and separately switch account, with a notice pending: none arrives.
 - [ ] Android only: restart the phone with a notice pending; it still arrives.
 

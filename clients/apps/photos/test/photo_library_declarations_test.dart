@@ -367,7 +367,12 @@ void main() {
         '.MainActivity',
         '.ShareReceiverActivity',
         'com.linusu.flutter_web_auth_2.CallbackActivity',
+        '.StuckNoticeTapActivity',
       ], reason: 'no alias; one activity takes the share and hands it on');
+      // A tap on the stuck notice (mobile-apps A42): for this app's own notice only.
+      final tap = components['.StuckNoticeTapActivity']!;
+      expect(tap, contains('android:exported="false"'));
+      expect(_filters(tap), isEmpty);
       final main = components['.MainActivity']!;
       expect(
         [for (final f in _filters(main)) f.actions],
@@ -390,7 +395,9 @@ void main() {
         _texts(activation),
         reason: 'exactly the recorded filters: images and videos, DEFAULT only',
       );
-      for (final f in _filters(components.values.last)) {
+      for (final f in _filters(
+        components['com.linusu.flutter_web_auth_2.CallbackActivity']!,
+      )) {
         expect(f.actions, ['VIEW'], reason: 'the sign-in callback only');
       }
       final xml = _withoutComments(photos);

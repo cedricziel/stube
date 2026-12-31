@@ -267,6 +267,8 @@ void main() {
     NativeUploads? nativeUploads,
     BackgroundTasks? backgroundTasks,
     StuckNoticePlatform? stuckNotice,
+    bool offerSetup = false,
+    Finder? until,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -293,12 +295,11 @@ void main() {
         nativeUploads: nativeUploads,
         backgroundTasks: backgroundTasks,
         stuckNotice: stuckNotice,
+        offerBackupAfterSignIn: offerSetup,
       ),
     );
-    await settle(
-      tester,
-      done: () => find.byType(PhotosLibraryNavigation).evaluate().isNotEmpty,
-    );
+    final shown = until ?? find.byType(PhotosLibraryNavigation);
+    await settle(tester, done: () => shown.evaluate().isNotEmpty);
   }
 
   Future<void> real_(WidgetTester tester, Duration d) =>
@@ -503,6 +504,98 @@ void main() {
       what: 'the notice to be taken back',
     );
     expect(await tester.runAsync(notice.isOn), isTrue);
+  });
+
+  group('a tap on the stuck notice', () {
+    final page = find.byType(PhotosBackupPage);
+
+    Future<void> shown(WidgetTester tester) => settleOrFail(
+      tester,
+      done: () => page.evaluate().isNotEmpty,
+      what: 'the Backup page',
+    );
+
+    testWidgets('opens_backup_when_the_app_was_closed', (tester) async {
+      await arrange(tester);
+      final fake = FakeStuckNotice()..tapped = true;
+      await start(tester, silentNetwork(), stuckNotice: fake);
+
+      await shown(tester);
+      expect(fake.tapped, isFalse);
+    });
+
+    testWidgets('opens_backup_over_what_the_app_shows', (tester) async {
+      await arrange(tester);
+      final fake = FakeStuckNotice();
+      await start(tester, silentNetwork(), stuckNotice: fake);
+      expect(page, findsNothing);
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+
+      fake.tap();
+      await shown(tester);
+      await tester.pumpAndSettle();
+      // A second tap does not stack a second page.
+      fake.tap();
+      await real_(tester, const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(PhotosBackupPage, skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opens_backup_on_return_from_the_background', (tester) async {
+      await arrange(tester);
+      final fake = FakeStuckNotice();
+      await start(tester, silentNetwork(), stuckNotice: fake);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      fake.tapped = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await shown(tester);
+    });
+
+    testWidgets('gives_way_to_the_setup_step', (tester) async {
+      await arrange(tester);
+      final durable = ledgerOf(alex).parent..createSync(recursive: true);
+      File('${durable.path}/backup-step-offered').createSync();
+      final fake = FakeStuckNotice()..tapped = true;
+      final step = find.byKey(const ValueKey('photos-backup-step'));
+      await start(
+        tester,
+        silentNetwork(),
+        stuckNotice: fake,
+        offerSetup: true,
+        until: step,
+      );
+      await real_(tester, const Duration(milliseconds: 200));
+
+      expect(step, findsOneWidget);
+      expect(page, findsNothing);
+      expect(fake.tapped, isFalse);
+    });
+
+    testWidgets('gives_way_to_the_first_sign_in', (tester) async {
+      platform(TargetPlatform.android);
+      phone = (await tester.runAsync(Phone.create))!;
+      addTearDown(phone.dispose);
+      final fake = FakeStuckNotice()..tapped = true;
+      final connect = find.byType(ServerConnectScreen);
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: silentNetwork(),
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          stuckNotice: fake,
+        ),
+      );
+      await settle(tester, done: () => connect.evaluate().isNotEmpty);
+      await real_(tester, const Duration(milliseconds: 200));
+
+      expect(page, findsNothing);
+      expect(fake.tapped, isFalse);
+    });
   });
 
   testWidgets('phone_reports_without_local_enrollment', (tester) async {

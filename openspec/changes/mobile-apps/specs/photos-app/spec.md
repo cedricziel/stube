@@ -265,6 +265,13 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** nothing is shown when the last try stopped only for the phone itself (Wi-Fi, charger, battery saver, no network or roaming); items that failed, are too large or were left out do not count as waiting
 - **AND** signing out turns the switch off and takes back a pending or shown notice; switching to another account takes it back
 
+#### Scenario: A tap on the notice opens Backup
+
+- **GIVEN** the notice is shown
+- **WHEN** the person taps it, with Stube Photos closed, in the background or open
+- **THEN** the Backup screen opens, once
+- **AND** when a sign-in or the backup setup step comes first, that page shows instead and the tap is forgotten
+
 #### Scenario: What the phone cannot know
 
 - **WHEN** Stube Photos has not run since photos were added (an iPhone decides whether an app runs in the background, and a force-stopped Android app does not run at all)

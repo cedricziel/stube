@@ -22,6 +22,26 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   var asked = 0;
   var settingsOpened = 0;
 
+  /// A tap on the notice that nobody has asked about yet.
+  var tapped = false;
+  void Function()? _listener;
+
+  /// The person taps the notice.
+  void tap() {
+    tapped = true;
+    _listener?.call();
+  }
+
+  @override
+  Future<bool> takeTap() async {
+    final was = tapped;
+    tapped = false;
+    return was;
+  }
+
+  @override
+  void listen(void Function()? tapped) => _listener = tapped;
+
   /// The pending notice's time has come.
   void fire() {
     pending = null;
