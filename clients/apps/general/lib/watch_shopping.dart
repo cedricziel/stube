@@ -224,6 +224,7 @@ final class WatchShopping {
               'title': chore.title,
               'due_on': chore.dueOn,
               if (canComplete(chore, accountId, today)) 'list': selected!,
+              if (chore.repeatsOnPhone == true) 'repeats_on_phone': true,
             },
         ],
       };

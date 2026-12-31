@@ -30,17 +30,29 @@
   let {
     ctx,
     place,
+    home,
     onopen,
   }: {
     ctx: ModuleContext;
     place: PlaceView;
+    /** The root folder of the person's own space. */
+    home?: string | undefined;
     onopen: (entry: Entry) => void;
   } = $props();
 
+  const { places } = filesTexts();
   const { open: openWord } = filesTexts().actions;
   const w = frameTexts();
   const t = trashTexts();
   const id = $props.id();
+
+  /** The server calls the person's own space "Home" in the path of what is in the trash. */
+  function detailOf({ detail, originalAncestorIds: above }: Entry): string {
+    const below = detail.indexOf("/");
+    return home !== undefined && above?.[0] === home && below >= 0
+      ? places.home + detail.slice(below)
+      : detail;
+  }
   const isTrash = $derived(place.key === "trash");
   const keys = new RestoreKeys();
   const lifetime = new AbortController();
@@ -334,7 +346,7 @@
           <Icon name={entry.icon} />
           <span class="text">
             <span class="name">{entry.name}</span>
-            <span class="detail">{entry.detail}</span>
+            <span class="detail">{detailOf(entry)}</span>
           </span>
           <span class="meta">{entry.meta}</span>
         </div>

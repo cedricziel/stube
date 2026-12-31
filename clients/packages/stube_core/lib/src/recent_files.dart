@@ -13,6 +13,7 @@ final class RecentFile {
     required this.icon,
     required this.changedAt,
     this.folder,
+    this.inOwnFiles = false,
   });
 
   /// The file's global id.
@@ -29,6 +30,10 @@ final class RecentFile {
 
   /// The folder it lies in, when the server says.
   final String? folder;
+
+  /// Whether it lies directly in the person's own space, which the server calls "Home" in
+  /// every language.
+  final bool inOwnFiles;
 }
 
 /// The files of the current household changed last, newest first: documents and text files
@@ -70,6 +75,9 @@ Future<List<RecentFile>> recentFiles({
           icon: item.icon,
           changedAt: changedAt.toLocal(),
           folder: item.subtitle?.split(' › ').last,
+          inOwnFiles:
+              (item.inOwnSpace ?? false) &&
+              !(item.subtitle ?? '').contains(' › '),
         ),
   ];
 }

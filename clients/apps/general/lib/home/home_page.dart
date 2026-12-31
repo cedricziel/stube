@@ -236,7 +236,9 @@ class _PickUp extends StatelessWidget {
               [
                 HubTexts.of(context)
                     .changed(_age(context, file.changedAt, now)),
-                ?file.folder,
+                ?(file.inOwnFiles
+                    ? HubTexts.of(context).ownFiles
+                    : file.folder),
               ].join(' \u00b7 '),
             ),
             onTap: () => open(file),

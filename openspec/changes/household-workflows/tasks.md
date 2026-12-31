@@ -105,15 +105,27 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c3. Authorize the claimed Job
 
-- [ ] 12c3.1 After 12c2c-membership, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys.
+- [x] 12c3.1 After 12c2c-membership, fail `revoked_before_write_blocks_dispatch` and `cancelled_action_rolls_back` before the host resolves the registered action and checks the live Job, approved generation, creator, household, scopes, module enablement and source access. Hold these checks through target commit. Exercise both commit orders with barriers, including grant removal and rule edits. Verify rollback on cancellation and connection loss. Never accept caller-supplied identity, authority or execution keys. In `dispatch_before_revocation_commits_the_action`, prove the other commit order. Keep the claim's heartbeat running while its action waits, in `waiting_action_keeps_its_lease`. Refuse a cancelled Job or a replaced claim at the commit in `guarded_commit_needs_the_current_uncancelled_claim`, and never report a replaced claim as final in `replaced_claim_is_unavailable_and_the_new_one_writes_once`. Stop for a disabled account and a deleted household in `disabled_account_stops_the_action` and `household_deleted_after_the_claim_stops_the_action`. Prove both orders of a role change in `action_keeps_the_role_it_locked_while_a_change_waits` and `action_that_waits_for_a_role_change_runs_with_the_new_role`. Deny a Job of another household in `job_without_its_own_execution_is_denied`, and run the same path in a separate worker in `standalone_worker_runs_the_approved_action`. No migration, WIT or contract version changes.
 
 ## 12d. Execute an authorized shopping action
 
 - [ ] 12d.1 After group 12c3, fail `disable_or_edit_cancels_pending` and `lost_ack_after_purchase_never_readds` through the worker before replacing the unavailable handler. Repeat the revocation cases through the worker. Test household isolation, terminal denial after grants return and bounded transient retries using the same execution key even after item removal. Extend `reordered_duplicate_delivery_one_run` to require exactly two unchecked shopping additions. Keep activation unavailable until this passes.
 
-## 13. Configure through REST and MCP
+## 13a. Let Workflows manage its own comparison
 
-- [ ] 13.1 Fail `rule_parity_approval_denial_and_replay` and `stale_edit_conflicts` before exposing rule operations through shared services and generated clients.
+- [ ] 13a.1 After 12c3, fail `comparison_management_defaults_closed` and `comparison_management_round_trips_wit` before adding check, bind and disable to `ComparisonApprovals` and WIT at the next coordinated contract minor. Each takes the member and the caller's household transaction. The check covers the source, the action, its target and its input. Existing implementations compile unchanged, because the new methods refuse by default. Update module and SDK guidance.
+
+## 13b. Serve comparison management from the host
+
+- [ ] 13b.1 After 13a, fail `rule_and_binding_roll_back_together`, `module_cannot_name_another_consumer` and `hidden_source_or_list_matches_missing` before giving a module with the capability a host service for check, bind, disable and confirm. Route a source to the Records store of the module that owns its collection, and require that module's opt-in. Accept only a comparison subscriber the calling module registered. Resolve the target as the signed-in member and validate the input with the registered action. Take scopes for the approval from the host. Keep the collection lock first. Test another household, another member's binding and a source in a module without opt-in.
+
+## 13c. Manage rules that stay off
+
+- [ ] 13c.1 After 13b, fail `rule_definition_parity_and_denial`, `rule_create_replays_once` and `stale_edit_conflicts` before exposing list, read, create, edit, turn off and delete through one service in REST and MCP. Store the chosen row, both fields and the target with the rule in a Workflows migration that also allows empty approved scopes while a rule is off. A rule starts off, with no binding, approval or effect. Reject a stale revision with 409. Return only a generic stopped state after source access ends, and still allow turning off and deletion. Extend export and purge to the new columns. Regenerate the clients.
+
+## 13d. Turn a rule on with consent
+
+- [ ] 13d.1 After 12d and 13c, fail `rule_activation_requires_confirmation`, `edit_of_active_rule_requires_new_approval` and `activation_failure_leaves_rule_off` before exposing activation through REST and MCP. The request names the revision the member reviewed. The MCP tool always asks for confirmation. Bind, approve and turn on in one transaction. An edit that changes the source, target or label starts a new generation and cancels pending work. Activation while stock is already low adds nothing.
 
 ## 14. Inspect and retry
 

@@ -2,10 +2,13 @@
 //! server and `stube worker` agree on them (D3).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use stube_sdk::contributions::AllContributions;
 use stube_sdk::jobs::JobKind;
+
+use crate::dispatch::ActionHost;
 
 /// A registered job kind and the module that owns it.
 #[derive(Debug, Clone)]
@@ -21,6 +24,8 @@ pub struct KindInfo {
 pub struct KindRegistry {
     kinds: BTreeMap<String, KindInfo>,
     default_off: BTreeSet<&'static str>,
+    /// Runs the approved actions of household jobs; without one they are denied.
+    action_host: Option<Arc<dyn ActionHost>>,
 }
 
 impl KindRegistry {
@@ -53,6 +58,15 @@ impl KindRegistry {
     /// Marks `module` as off for households that made no choice.
     pub fn default_off(&mut self, module: &'static str) {
         self.default_off.insert(module);
+    }
+
+    /// Lets household jobs of these kinds ask `host` for the action they were approved for.
+    pub fn run_actions(&mut self, host: Arc<dyn ActionHost>) {
+        self.action_host = Some(host);
+    }
+
+    pub(crate) fn action_host(&self) -> Option<Arc<dyn ActionHost>> {
+        self.action_host.clone()
     }
 
     /// The kind `name`, if registered.
@@ -122,8 +136,6 @@ impl KindRegistry {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use stube_sdk::BoxFuture;
     use stube_sdk::jobs::{JobCtx, JobHandler, JobKind, JobOutcome};
 

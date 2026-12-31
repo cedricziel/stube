@@ -175,7 +175,7 @@ test("opens without Save when I can only see it", async () => {
   view.getByText("Boxes");
   view.getByText(/Weekly · Bert/);
   view.getByText("Keys");
-  expect(view.queryByText(/on your phone\.$/)).toBeNull();
+  expect(view.queryByText(/in your reminders or calendar app\.$/)).toBeNull();
   for (const name of [/^Complete/, /^Edit/, /^Undo/, "Add", "Share", "Clear completed"])
     expect(view.queryByRole("button", { name })).toBeNull();
   expect(view.queryByLabelText("Task")).toBeNull();
@@ -188,7 +188,7 @@ test("changes tasks of others, and does not rename their list", async () => {
   const { view, press, dialog } = start({ ...others, people: [ANNA] });
   await view.findByText(/You and Anna can see the tasks.*Anna can share it with more people/s);
   view.getByRole("button", { name: "Complete Boxes" });
-  view.getByText("Tick it off on your phone.");
+  view.getByText("Tick it off in your reminders or calendar app.");
   const icon = view.getByRole("button", { name: "Undo Van" }).querySelector("use");
   expect(icon?.getAttribute("href")).toMatch(/#icon-undo$/);
   expect(await offered(view)).not.toContain("Edit list");

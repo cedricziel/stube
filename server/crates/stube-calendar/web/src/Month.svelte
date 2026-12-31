@@ -148,7 +148,14 @@
                     {:else if isPrivate(place)}
                       <Icon name="lock" size="sm" />
                     {/if}
-                    {event.title || texts().untitled}
+                    {#if event.cancelled}
+                      <span class="name cancelled">
+                        {event.title || texts().untitled}
+                      </span>
+                      <span class="cancelled-word">{texts().cancelled}</span>
+                    {:else}
+                      {event.title || texts().untitled}
+                    {/if}
                     <!-- The cake says it to those who see it. -->
                     {#if event.birthday}
                       <span class="said">{birthdayWords(event)}</span>
@@ -216,8 +223,9 @@
     box-shadow: inset 0 0 0 2px var(--accent);
   }
   button {
-    min-width: var(--space-6);
-    height: var(--space-6);
+    /* A circle around the number, also when that is large. */
+    min-width: max(var(--space-6), 1lh);
+    height: max(var(--space-6), 1lh);
     padding: 0;
     border: none;
     border-radius: var(--radius-full);
@@ -257,6 +265,13 @@
     border-radius: var(--radius-sm);
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .title .name.cancelled {
+    text-decoration: line-through;
+  }
+  .cancelled-word {
+    margin-inline-start: var(--space-1);
+    color: var(--ink-muted);
   }
   .title :global(svg) {
     width: 1em;

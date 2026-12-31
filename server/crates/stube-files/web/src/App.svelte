@@ -2105,7 +2105,7 @@
         {:else}
           {#key route.path}
             {#if PlaceList && place}
-              <PlaceList {ctx} {place} onopen={openEntry} />
+              <PlaceList {ctx} {place} home={spaces.find((s) => s.kind === "home")?.root} onopen={openEntry} />
             {/if}
           {/key}
         {/if}

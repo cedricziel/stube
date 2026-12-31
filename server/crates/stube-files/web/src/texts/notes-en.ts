@@ -48,7 +48,6 @@ export const window = {
     "Names that begin with a dot stay hidden. Change the link to start this note.",
   unsaved:
     "A note could not be saved. Close the window again to leave without it.",
-  noSearch: "The search could not be loaded. Try again.",
   deleted: {
     failed: (title: string, why: string) => `${title} was not deleted. ${why}`,
     before: (title: string) => `${title} is not here any more.`,

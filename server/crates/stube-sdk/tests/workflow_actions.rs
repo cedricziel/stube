@@ -92,6 +92,21 @@ fn reject_unregistered_action() {
     assert_eq!(errors[0].item, "files.some-action");
 }
 
+#[test]
+fn input_must_match_the_action_schema() {
+    let descriptor = Tasks::new(SHOPPING_ACTION, SHOPPING_SCHEMA, true).descriptor;
+    let valid = serde_json::json!({"list_id": "stube:tasks:list:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10", "label": "Oat milk"});
+    assert_eq!(descriptor.check_input(&valid), Ok(()));
+    for invalid in [
+        serde_json::json!({}),
+        serde_json::json!([]),
+        serde_json::json!({"list_id": 1, "label": "Oat milk"}),
+    ] {
+        let refused = descriptor.check_input(&invalid);
+        assert_eq!(refused, Err(ActionError::InvalidInput), "{invalid}");
+    }
+}
+
 fn principal(household: Option<HouseholdId>, account: Option<AccountId>) -> Principal {
     let principal = Principal::mint(PrincipalKind::User, Jti::new("session"), Scopes::default());
     let principal = account.map_or(principal.clone(), |id| principal.with_account_id(id));

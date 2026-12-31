@@ -53,7 +53,6 @@ export const window: NotesTexts = {
     "Namen, die mit einem Punkt beginnen, bleiben ausgeblendet. Ändere den Link, um diese Notiz anzulegen.",
   unsaved:
     "Eine Notiz konnte nicht gespeichert werden. Schließe das Fenster noch einmal, um es ohne sie zu verlassen.",
-  noSearch: "Die Suche konnte nicht geladen werden. Versuche es noch einmal.",
   deleted: {
     failed: (title, why) => `„${title}“ wurde nicht gelöscht. ${why}`,
     before: (title) => `„${title}“ ist nicht mehr hier.`,

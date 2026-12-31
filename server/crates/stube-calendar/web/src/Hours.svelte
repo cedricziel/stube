@@ -96,6 +96,7 @@
   function words(event: Occurrence, day: string, before: boolean, after: boolean) {
     return [
       event.title || t.untitled,
+      event.cancelled ? t.cancelled : undefined,
       when(event, day),
       place(event)?.name,
       event.place,
@@ -268,7 +269,12 @@
   <span class="text" class:short={height < 50}>
     <span class="title">
       {#if isPrivate(where)}<Icon name="lock" size="sm" />{/if}
-      {event.title || t.untitled}
+      {#if event.cancelled}
+        <span class="strike">{event.title || t.untitled}</span>
+        <span class="cancelled-word">{t.cancelled}</span>
+      {:else}
+        {event.title || t.untitled}
+      {/if}
     </span>
     <span>{when(event, day)}</span>
     {#if where && height >= (days.length === 1 ? 50 : 120)}<span>{where.name}</span>{/if}
@@ -349,13 +355,18 @@
                 }}
               >
                 {#if span}
-                  <span class="over" style:--span={span}>
+                  <span class="over" class:cancelled-bar={event.cancelled} style:--span={span}>
                     {#if event.birthday}
                       <Icon name="birthday" size="sm" />
                     {:else if isPrivate(place(event))}
                       <Icon name="lock" size="sm" />
                     {/if}
-                    {event.title || t.untitled}
+                    {#if event.cancelled}
+                      <span class="strike">{event.title || t.untitled}</span>
+                      <span class="cancelled-word">{t.cancelled}</span>
+                    {:else}
+                      {event.title || t.untitled}
+                    {/if}
                   </span>
                 {/if}
               </button>
@@ -476,9 +487,11 @@
     inset-block-end: 0;
   }
   .hours {
-    --hour: 3rem;
-    --line-height: 1.75rem;
-    --head: 3.25rem;
+    /* What holds words grows with them, and is never smaller than at the normal size. */
+    --grow: max(1, var(--text-scale, 1));
+    --hour: calc(3rem * var(--grow));
+    --line-height: calc(1.75rem * var(--grow));
+    --head: calc(3.25rem * var(--grow));
     display: flex;
     /* The columns are as high as a day, so that the row above the hours stays in view. */
     align-items: flex-start;
@@ -497,7 +510,7 @@
   }
   .clock {
     flex: none;
-    width: 3.5rem;
+    width: calc(3.5rem + 2.75rem * (var(--grow) - 1));
     color: var(--ink-muted);
   }
   .column {
@@ -622,7 +635,7 @@
     pointer-events: none;
   }
   .number {
-    min-width: var(--space-6);
+    min-width: max(var(--space-6), 1lh);
     border-radius: var(--radius-full);
     color: var(--ink);
     font: var(--type-label);
@@ -658,6 +671,14 @@
   .title {
     font: var(--type-label);
   }
+  .strike {
+    text-decoration: line-through;
+  }
+  .cancelled-word {
+    margin-inline-start: var(--space-1);
+    color: var(--ink-muted);
+    font: var(--type-meta);
+  }
   button :global(svg) {
     width: 1em;
     height: 1em;
@@ -678,6 +699,24 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     pointer-events: none;
+  }
+  .over.cancelled-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .over.cancelled-bar .strike {
+    flex: 1 1 auto;
+    min-width: 1.5em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .over.cancelled-bar .cancelled-word {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-inline-start: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   /* A cut end has no corner. The words of the event say that it goes on. */
   .bar .before {
@@ -731,7 +770,7 @@
   @media (pointer: coarse) {
     .single {
       --hour: 5.5rem;
-      --line-height: 2.75rem;
+      --line-height: max(2.75rem, calc(1.75rem * var(--grow)));
     }
   }
 </style>

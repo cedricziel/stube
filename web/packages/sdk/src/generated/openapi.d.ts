@@ -200,7 +200,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well */
+        /** @description Each day on which an event of the caller's calendars happens, and the birthdays of the contacts that they can see. These need `contacts:read` as well. A cancelled day has cancelled true */
         get: operations["listCalendarOccurrences"];
         put?: never;
         post?: never;
@@ -4416,6 +4416,8 @@ export interface components {
             birthday?: components["schemas"]["CalendarBirthday"] | null;
             /** @description The global ID of its calendar. */
             calendar: string;
+            /** @description Whether this day is cancelled. Only when true. */
+            cancelled?: boolean;
             /** @description Whether this day differs from its series. */
             changed: boolean;
             /** @description Not part of the event any more: for an all-day event, the day after its last. */
@@ -7207,6 +7209,11 @@ export interface components {
             icon: string;
             /** @description The object's global ID. */
             id: string;
+            /**
+             * @description `true` when `subtitle` is a path that starts in the caller's own space, so its first
+             *     part can be shown in the caller's language. Absent otherwise.
+             */
+            in_own_space?: boolean | null;
             /** @description The media type, when present. */
             mime?: string | null;
             /**
@@ -7388,6 +7395,11 @@ export interface components {
             icon: string;
             /** @description The object's global ID. */
             id: string;
+            /**
+             * @description `true` when `subtitle` is a path that starts in the caller's own space, so its first
+             *     part can be shown in the caller's language. Absent otherwise.
+             */
+            in_own_space?: boolean | null;
             /** @description The media type, when the object has content. */
             mime?: string | null;
             /** @description A secondary line. */
