@@ -15,7 +15,7 @@ Stube SHALL publish WIT files that resolve as one package and define a `wasm-mod
 - **THEN** the result is a component that the server accepts
 
 #### Scenario: Older component on a newer server
-- **WHEN** a component built for an earlier minor version of the same major contract is loaded
+- **WHEN** a component built for an earlier minor version from 1.63 on of the same major contract is loaded
 - **THEN** it runs without being rebuilt
 
 ### Requirement: Load from the operator's folder

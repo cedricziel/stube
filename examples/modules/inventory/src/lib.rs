@@ -115,7 +115,7 @@ impl Fields {
     }
 
     /// Each change to Records is saved at once, so a call that fails halfway leaves the first
-    /// ones behind. Whoever adds the next item completes the inventory.
+    /// ones behind. The owner completes the inventory by adding an item: only they may add fields.
     fn add_missing(inventory: &records::Collection) -> Result<Self, Problem> {
         let mut now = inventory.describe()?;
         for name in [NAME, PLACE] {
