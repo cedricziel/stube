@@ -236,4 +236,28 @@ class EnglishBackupRulesWords extends BackupRulesWords {
   String albumHoldsUp({required bool saidRestore}) =>
       'A shared album is holding up the check of your photos'
       '${saidRestore ? '' : ' after Stube was restored'}.';
+
+  @override
+  String get stuckSwitch => 'Tell me when backup is stuck';
+
+  @override
+  String get stuckSwitchNote =>
+      'One notification if photos wait and nothing is saved for a day. It only '
+      'knows photos Stube Photos has noticed, with automatic backup on.';
+
+  @override
+  String get stuckNotAllowed => 'Notifications are off for Stube Photos.';
+
+  @override
+  String get openNotificationSettings => 'Open settings';
+
+  @override
+  String get stuckChannel => 'Backup is stuck';
+
+  @override
+  String get stuckTitle => 'Backup is stuck';
+
+  @override
+  String get stuckBody =>
+      'Nothing has been saved for a day. Open Stube Photos to check.';
 }
