@@ -238,7 +238,7 @@ async fn approval_upgrade_keeps_members_and_groups() {
         group_before,
         (household.uuid(), "Group".to_owned(), account_id)
     );
-    let engine = Engine::new(Arc::new(test_schema()));
+    let engine = Engine::without_cache(Arc::new(test_schema()));
     assert!(can_view_group_folder(&engine, db, household, &principal, &folder).await);
 
     let upgraded = migrate_approvals(db, authz_migrations).await;
