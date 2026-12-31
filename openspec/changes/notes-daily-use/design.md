@@ -78,6 +78,7 @@ The dialog that the list of files opens saves when leaving and not while typing.
 - A save while writing does not read the notebook again. The look every 30 seconds does.
 - Text from another device replaces only what differs. The cursor stays in its words, and undo takes back only what was typed here.
 - Text taken back while a plain save is on its way ends as taken back: changes others made stay, no separate note is made for it, the saves already made stay as versions, and a refused undo says so once, drops its draft and shows the file as it is.
+- Text taken back after an unanswered save is sent after that save, which is tried again first with its own key, so one that never arrived can add two versions. An undo without an answer or space is tried again by itself. A copy already made before the undo remains.
 
 **The pause.** Measured on 29 December 2026. The typing is simulated: three people from fluent to halting, 20 hours each. The bytes, times and queries come from 1,100 real saves on a throwaway server on a busy host.
 

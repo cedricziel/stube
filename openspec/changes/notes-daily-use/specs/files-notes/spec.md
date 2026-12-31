@@ -143,10 +143,10 @@ Notes, and the page of a Markdown file in Files, SHALL save a changed note by it
 - **WHEN** a member takes back everything they typed before it was saved
 - **THEN** no version is made
 
-#### Scenario: Taken back while a save is on its way
+#### Scenario: Taken back while a save is on its way or unanswered
 
-- **WHEN** a member takes back a change while its save is on its way
-- **THEN** the note ends with the text taken back, changes others made stay, no separate note is made for it, and the saves already made stay as versions; if the undo is refused, Notes names the reason once and shows the file as it is
+- **WHEN** a member takes back a change while its save is on its way or unanswered
+- **THEN** the note ends with the text taken back, changes others made stay, no separate note is made for it, the saves already made stay as versions, and a copy already made before the undo remains. An unanswered save is sent again before the undo, so a save that never arrived can add two versions. An undo without an answer or space is tried again by itself. If the undo is refused while the note is open, Notes names the reason once and shows the file as it is.
 
 #### Scenario: No connection
 

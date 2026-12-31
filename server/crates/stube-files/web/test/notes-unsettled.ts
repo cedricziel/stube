@@ -51,7 +51,9 @@ export const settleAuto = async (): Promise<void> => {
 export const reason = (status: number): string =>
   status === 403
     ? "You can view this note but not change it."
-    : "You can no longer open this note.";
+    : status === 507
+      ? "There isn't enough storage space."
+      : "You can no longer open this note.";
 
 export interface Gate {
   readonly wait: Promise<void>;

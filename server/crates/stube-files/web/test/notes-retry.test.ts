@@ -1570,4 +1570,113 @@ describe("Unsettled plain saves", () => {
     expect(desk.unsettled(GARDEN, JUNE)).toBe(false);
   });
 
+  it("unsettled_reports_a_lost_save", async () => {
+    const server = fresh();
+    losePut(server);
+    const desk = newDesk(server);
+    expect(desk.unsettled(GARDEN, MAY)).toBe(false);
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    expect(desk.unsettled(GARDEN, JUNE)).toBe(true);
+    expect(desk.unsettled(GARDEN, MAY)).toBe(true);
+  });
+
+  it("undo_replay_after_a_lost_save_412_makes_no_copy", async () => {
+    const server = fresh();
+    let lose = true;
+    intercept(server, async (method, path, _init, go) => {
+      if (lose && isPut(method, path)) {
+        lose = false;
+        lost();
+      }
+      return go();
+    });
+    const desk = newDesk(server);
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    const theirs = JUNE.replace("June", "June THEIRS");
+    garden(server, theirs, 2);
+    const undone = await desk.save(GARDEN, draft(MAY));
+    expect(undone.unsure).toBeUndefined();
+    expect(undone.written).toBeUndefined();
+    expect(server.files.size).toBe(3);
+    expect(at(server)).toMatchObject({ text: theirs, version: 2 });
+    expect(server.writes.filter(({ method }) => method === "POST")).toEqual([]);
+    expect(
+      server.writes
+        .filter(({ method, path }) => isPut(method, path))
+        .map(({ text }) => text),
+    ).toEqual([JUNE]);
+    expect(await desk.left(GARDEN)).toBeUndefined();
+  });
+
+  it("save_all_replays_lost_save_then_saves_undo", async () => {
+    const server = fresh();
+    losePut(server);
+    const desk = newDesk(server);
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    desk.typed(GARDEN, draft(MAY));
+    desk.release(GARDEN, { file: GARDEN, etag: '"1"', text: MAY });
+    expect(await desk.saveAll()).toBe(true);
+    expect(await desk.left(GARDEN)).toBeUndefined();
+    expect(desk.waiting).toBe(false);
+    expectFile(server, MAY, 3);
+    expect(server.files.size).toBe(3);
+    const puts = server.writes.filter(({ method, path }) => isPut(method, path));
+    expect(puts.map(({ text, replay }) => [text, replay])).toEqual([
+      [JUNE, false],
+      [JUNE, true],
+      [MAY, false],
+    ]);
+    expect(puts[0]?.key).toBe(puts[1]?.key);
+    expect(puts[2]?.key).not.toBe(puts[1]?.key);
+  });
+
+  it("save_all_keeps_undo_after_an_unanswered_undo", async () => {
+    const server = fresh();
+    let puts = 0;
+    let dropped: string | null = null;
+    intercept(server, async (method, path, init, go) => {
+      if (!isPut(method, path)) return go();
+      puts += 1;
+      if (puts === 1) {
+        await go();
+        lost();
+      }
+      if (puts === 3) {
+        dropped = new Headers(init?.headers).get("idempotency-key");
+        lost();
+      }
+      return go();
+    });
+    const desk = newDesk(server);
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    desk.typed(GARDEN, draft(MAY));
+    desk.release(GARDEN, { file: GARDEN, etag: '"1"', text: MAY });
+    expect(await desk.saveAll()).toBe(false);
+    expect(puts).toBe(3);
+    expect(desk.waiting).toBe(true);
+    expect(await desk.left(GARDEN)).toMatchObject({ text: MAY });
+    expectFile(server, JUNE, 2);
+    expect(
+      server.writes
+        .filter(({ method, path }) => isPut(method, path))
+        .map(({ text, replay }) => [text, replay]),
+    ).toEqual([
+      [JUNE, false],
+      [JUNE, true],
+    ]);
+    expect(await desk.saveAll()).toBe(true);
+    expect(puts).toBe(4);
+    expect(desk.waiting).toBe(false);
+    expect(await desk.left(GARDEN)).toBeUndefined();
+    expectFile(server, MAY, 3);
+    expect(server.files.size).toBe(3);
+    const after = server.writes.filter(({ method, path }) => isPut(method, path));
+    expect(after.map(({ text, replay }) => [text, replay])).toEqual([
+      [JUNE, false],
+      [JUNE, true],
+      [MAY, false],
+    ]);
+    expect(after[2]?.key).toBe(dropped);
+    expect(after[2]?.key).not.toBe(after[1]?.key);
+  });
 });
