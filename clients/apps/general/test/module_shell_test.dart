@@ -949,6 +949,17 @@ void main() {
     });
   }
 
+  testWidgets('the_apps_are_loading_in_german', (tester) async {
+    await open(
+      tester,
+      client: MockClient((_) => Completer<http.Response>().future),
+      settled: false,
+      language: StubeLanguage.german,
+    );
+    expect(find.text('Wird geladen'), findsOneWidget);
+    expect(find.text('Loading'), findsNothing);
+  });
+
   testWidgets('a_refused_list_of_apps_asks_in_german_to_sign_in', (
     tester,
   ) async {
