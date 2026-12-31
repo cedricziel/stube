@@ -37,40 +37,75 @@ async fn restarted(h: &Harness) -> EventSubscriber {
     subscriber(&contributions)
 }
 
-async fn deliver(
-    h: &Harness,
-    sub: &EventSubscriber,
+#[derive(Clone, Copy)]
+struct Source {
     household: HouseholdId,
     binding: Uuid,
     generation: i64,
     row: Uuid,
+    collection: Uuid,
+    field: Uuid,
+}
+
+impl Source {
+    fn new(household: HouseholdId, binding: Uuid, generation: i64, row: Uuid) -> Self {
+        Self {
+            household,
+            binding,
+            generation,
+            row,
+            collection: Uuid::now_v7(),
+            field: Uuid::now_v7(),
+        }
+    }
+
+    fn event(&self, revision: i64) -> Update {
+        Update {
+            id: EventId::new(),
+            revision,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Update {
+    id: EventId,
     revision: i64,
+}
+
+async fn deliver(
+    h: &Harness,
+    sub: &EventSubscriber,
+    source: &Source,
+    update: &Update,
 ) -> Result<(), ErrorCode> {
-    let event_id = EventId::new();
-    let scope = TxScope::for_event(household, event_id.to_string());
+    let scope = TxScope::for_event(source.household, update.id.to_string());
     let tx = h.begin(&scope).await;
     let mut delivery = DeliveryTx::household(tx, scope);
-    let subject = GlobalId::from_parts("tables", "record", row).unwrap();
-    let collection = GlobalId::from_parts("tables", "collection", Uuid::now_v7()).unwrap();
+    let subject = GlobalId::from_parts("tables", "record", source.row).unwrap();
+    let collection = GlobalId::from_parts("tables", "collection", source.collection).unwrap();
     let data = json!({
         "collection_id": collection.to_string(),
-        "revision": revision,
-        "changed_field_ids": [Uuid::now_v7()],
+        "revision": update.revision,
+        "changed_field_ids": [source.field],
     });
     let event = EventEnvelope::new(
-        event_id,
-        household,
+        update.id,
+        source.household,
         "records",
         UPDATED,
         subject.clone(),
         data,
         stube_sdk::time::OffsetDateTime::now_utc(),
     )
-    .with_subject_version(Some(revision));
+    .with_subject_version(Some(update.revision));
     assert!(delivery.attach_record_matches(vec![RecordMatch::mint(
-        binding, generation, subject, revision,
+        source.binding,
+        source.generation,
+        subject,
+        update.revision,
     )]));
-    delivery.set_automation_parent(Some(event_id.uuid()));
+    delivery.set_automation_parent(Some(update.id.uuid()));
     if let Err(code) = sub.handler.handle(&mut delivery, &event).await {
         return Err(code);
     }
@@ -81,30 +116,19 @@ async fn deliver(
 async fn deliver_batch(
     h: &Harness,
     sub: &EventSubscriber,
-    household: HouseholdId,
-    binding: Uuid,
-    generation: i64,
-    row: Uuid,
-    revisions: &[i64],
+    source: &Source,
+    updates: &[Update],
 ) -> Result<(), ErrorCode> {
-    for &revision in revisions {
-        deliver(h, sub, household, binding, generation, row, revision).await?;
+    for update in updates {
+        deliver(h, sub, source, update).await?;
     }
     Ok(())
 }
 
-async fn race_batch(
-    h: &Harness,
-    sub: &EventSubscriber,
-    household: HouseholdId,
-    binding: Uuid,
-    generation: i64,
-    row: Uuid,
-    revisions: &[i64],
-) {
+async fn race_batch(h: &Harness, sub: &EventSubscriber, source: &Source, updates: &[Update]) {
     let (first, second) = tokio::join!(
-        deliver_batch(h, sub, household, binding, generation, row, revisions),
-        deliver_batch(h, sub, household, binding, generation, row, revisions),
+        deliver_batch(h, sub, source, updates),
+        deliver_batch(h, sub, source, updates),
     );
     assert!(first.is_ok() || second.is_ok(), "{first:?} {second:?}");
 }
@@ -224,8 +248,11 @@ async fn reordered_duplicate_delivery_one_run() {
     h.seed_rule_at(&h.principals[0], LABEL, binding, 1, true)
         .await;
     let sub = subscriber(&h.contributions);
+    let source = Source::new(home, binding, 1, row);
+    let (rev5, rev2) = (source.event(5), source.event(2));
+    assert_ne!(rev5.id, rev2.id);
 
-    race_batch(&h, &sub, home, binding, 1, row, &[5, 2, 5, 2]).await;
+    race_batch(&h, &sub, &source, &[rev5, rev2, rev5, rev2]).await;
     let first_runs = runs(&h, home).await;
     assert_eq!(first_runs.len(), 2, "expected one run per crossing");
     let mut revisions: Vec<i64> = first_runs.iter().map(|(_, revision)| *revision).collect();
@@ -238,7 +265,11 @@ async fn reordered_duplicate_delivery_one_run() {
     assert_eq!(expire_jobs(&h, home).await, 2);
 
     let restarted = restarted(&h).await;
-    race_batch(&h, &restarted, home, binding, 1, row, &[5, 2]).await;
+    let replay5 = source.event(5);
+    let replay2 = source.event(2);
+    assert_ne!(replay5.id, rev5.id);
+    assert_ne!(replay2.id, rev2.id);
+    race_batch(&h, &restarted, &source, &[replay5, replay2]).await;
     assert_eq!(runs(&h, home).await, first_runs);
     let after_jobs = jobs(&h, home).await;
     assert_eq!(after_jobs.len(), 2, "replay queued another job");
@@ -259,14 +290,16 @@ async fn enqueue_rollback_preserves_receipt() {
     h.seed_rule_at(&h.principals[0], LABEL, binding, 1, true)
         .await;
     let sub = subscriber(&h.contributions);
+    let source = Source::new(home, binding, 1, row);
+    let update = source.event(2);
 
     reject_purchase_jobs(&h, true).await;
-    assert!(deliver(&h, &sub, home, binding, 1, row, 2).await.is_err());
+    assert!(deliver(&h, &sub, &source, &update).await.is_err());
     assert!(runs(&h, home).await.is_empty());
     assert!(jobs(&h, home).await.is_empty());
 
     reject_purchase_jobs(&h, false).await;
-    deliver(&h, &sub, home, binding, 1, row, 2).await.unwrap();
+    deliver(&h, &sub, &source, &update).await.unwrap();
     let first_runs = runs(&h, home).await;
     assert_eq!(first_runs.len(), 1);
     assert_eq!(first_runs[0].1, 2);
@@ -276,7 +309,9 @@ async fn enqueue_rollback_preserves_receipt() {
     let job_id = first_jobs[0].0;
 
     assert_eq!(expire_jobs(&h, home).await, 1);
-    deliver(&h, &sub, home, binding, 1, row, 2).await.unwrap();
+    let replay = source.event(2);
+    assert_ne!(replay.id, update.id);
+    deliver(&h, &sub, &source, &replay).await.unwrap();
     assert_eq!(runs(&h, home).await, first_runs);
     let after_jobs = jobs(&h, home).await;
     assert_eq!(after_jobs.len(), 1);
@@ -296,24 +331,24 @@ async fn old_generation_cannot_select_new_input() {
         .seed_rule_at(&h.principals[0], LABEL, binding, 1, true)
         .await;
     let sub = subscriber(&h.contributions);
+    let source = Source::new(home, binding, 2, new_row);
+    let update = source.event(2);
 
     // The comparison rebinds to a new row at generation 2 while the rule is old.
-    deliver(&h, &sub, home, binding, 2, new_row, 2)
-        .await
-        .unwrap();
+    deliver(&h, &sub, &source, &update).await.unwrap();
     assert!(runs(&h, home).await.is_empty());
     assert!(jobs(&h, home).await.is_empty());
 
     update_rule(&h, home, rule.id, 2, "Edited pantry rice", false).await;
-    deliver(&h, &sub, home, binding, 2, new_row, 2)
-        .await
-        .unwrap();
+    deliver(&h, &sub, &source, &update).await.unwrap();
     assert!(runs(&h, home).await.is_empty());
     assert!(jobs(&h, home).await.is_empty());
 
     // Re-enabled at generation 2, a foreign household's identical binding still does nothing.
     update_rule(&h, home, rule.id, 2, "Edited pantry rice", true).await;
-    deliver(&h, &sub, other, binding, 2, other_row, 2)
+    let other_source = Source::new(other, binding, 2, other_row);
+    let other_update = other_source.event(2);
+    deliver(&h, &sub, &other_source, &other_update)
         .await
         .unwrap();
     assert!(runs(&h, home).await.is_empty());
@@ -322,9 +357,7 @@ async fn old_generation_cannot_select_new_input() {
     assert!(jobs(&h, other).await.is_empty());
 
     // The current generation and household act once.
-    deliver(&h, &sub, home, binding, 2, new_row, 2)
-        .await
-        .unwrap();
+    deliver(&h, &sub, &source, &update).await.unwrap();
     let home_runs = runs(&h, home).await;
     assert_eq!(home_runs.len(), 1);
     assert_eq!(home_runs[0].1, 2);
