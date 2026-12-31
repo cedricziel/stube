@@ -15,6 +15,10 @@ export interface HostPageOptions {
   readonly contractVersion?: string;
   /** The intent in the page's configuration; the app's page says only that a share is pending. */
   readonly intent?: Record<string, unknown>;
+  /** Whether the host offers `ctx.objects.saveText`; default true, as Hub on a phone. */
+  readonly saveText?: boolean;
+  /** The `session.locale` of the page. */
+  readonly locale?: string;
 }
 
 /** The page `HostPage.render` builds for the real shell import map and the real Files bundle. */
@@ -30,11 +34,13 @@ export function filesHostPage(options: HostPageOptions = {}): string {
     bridge: hostScript(),
     importMap,
     config: {
-      contractVersion: options.contractVersion ?? "1.5.0",
+      contractVersion: options.contractVersion ?? "1.6.0",
       folderArchives: true,
+      ...(options.saveText === false ? {} : { saveText: true }),
       module: { id: options.app ?? "files", version: "0.1.0" },
       bundle: { entry: at(bundle.entry), css: bundle.css.map(at), contract: bundle.contract },
       route: options.route ?? "/",
+      ...(options.locale ? { locale: options.locale } : {}),
       ...(options.intent ? { intent: options.intent } : {}),
       theme: { scheme: "light", contrast: "normal", reducedMotion: false },
     },

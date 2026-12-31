@@ -3,6 +3,8 @@ import SwiftUI
 struct AlbumViewer: View {
     let api: Media
     let onSelection: (String) -> Void
+    private var rest: (listing: Listing, cursor: String)?
+    @Environment(Connection.self) private var connection
     @State private var sequence: PhotoSequence
     @State private var showCue = true
     @State private var cue = 0
@@ -11,6 +13,14 @@ struct AlbumViewer: View {
         self.api = api
         self.onSelection = onSelection
         _sequence = State(initialValue: PhotoSequence(items: items, start: start))
+    }
+
+    /// A shuffled show of `items`, joined by the pages of `listing` from `cursor` on.
+    init(api: Media, shuffling items: [Entry], listing: Listing, cursor: String?) {
+        self.api = api
+        onSelection = { _ in }
+        rest = cursor.map { (listing, $0) }
+        _sequence = State(initialValue: PhotoSequence(shuffling: items))
     }
 
     var body: some View {
@@ -50,13 +60,39 @@ struct AlbumViewer: View {
             guard !Task.isCancelled, sequence.timedSlide == slide, sequence.advance() else { return }
             reveal()
         }
+        .task { await loadRest() }
+        .onChange(of: sequence.isPlaying, initial: true) { _, playing in
+            UIApplication.shared.isIdleTimerDisabled = playing
+        }
         .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
             sequence.stop()
             if let id = sequence.currentId { onSelection(id) }
         }
     }
 
+    private func loadRest() async {
+        guard let rest else { return }
+        var cursor: String? = rest.cursor
+        while let next = cursor {
+            do {
+                let page = try await api.page(rest.listing, cursor: next)
+                try Task.checkCancellation()
+                sequence.add(page.items)
+                cursor = page.nextCursor
+            } catch MediaError.denied {
+                if !Task.isCancelled { connection.denied(api) }
+                return
+            } catch {
+                return
+            }
+        }
+    }
+
     private var viewerStatus: Text {
+        if sequence.endless {
+            return Text(sequence.isPlaying ? "Shuffled show, playing" : "Shuffled show, paused")
+        }
         let position = sequence.position
         let count = sequence.count
         switch sequence.status {
@@ -81,7 +117,7 @@ struct AlbumViewer: View {
         VStack {
             Spacer()
             HStack(spacing: 16) {
-                Text("\(sequence.position) of \(sequence.count)")
+                if !sequence.endless { Text("\(sequence.position) of \(sequence.count)") }
                 if sequence.count > 1 {
                     Label(playbackTitle, systemImage: playbackIcon)
                 }

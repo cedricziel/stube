@@ -10,6 +10,16 @@ const filesPlaceChannel = OptionalMethodChannel(
   'dev.stube.general/files_place',
 );
 
+/// Asks the native side. The system can hang while it adds or removes a place, so the page does
+/// not wait for ever; the next reading shows what came of it.
+Future<Object?> _ask(String method, [Map<String, Object?>? arguments]) =>
+    filesPlaceChannel
+        .invokeMethod<Object?>(method, arguments)
+        .timeout(
+          const Duration(seconds: 45),
+          onTimeout: () => throw PlatformException(code: 'timeout'),
+        );
+
 /// Takes Stube out of the Files app because nobody is signed in to Hub.
 Future<void> endFilesPlace() async {
   if (defaultTargetPlatform != TargetPlatform.iOS) return;
@@ -110,9 +120,7 @@ final class FilesPlace extends ChangeNotifier {
     final run = ++_run;
     bool overtaken() => run != _run || _disposed || !isCurrent();
     try {
-      final found = await filesPlaceChannel.invokeMapMethod<String, Object?>(
-        'state',
-      );
+      final found = await _ask('state') as Map<Object?, Object?>?;
       if (overtaken()) return;
       var status = switch (found?['status']) {
         'on' => FilesPlaceStatus.on,
@@ -124,7 +132,7 @@ final class FilesPlace extends ChangeNotifier {
           status == FilesPlaceStatus.on || status == FilesPlaceStatus.ended;
       if (there &&
           (found?['household'] != household || found?['account'] != account)) {
-        await filesPlaceChannel.invokeMethod<void>('turnOff');
+        await _ask('turnOff');
         if (overtaken()) return;
         status = FilesPlaceStatus.off;
       }
@@ -145,7 +153,7 @@ final class FilesPlace extends ChangeNotifier {
       final name = (await core.getHousehold()).name;
       final code = (await core.createFilesProviderSignIn()).code;
       if (!isCurrent()) return;
-      await filesPlaceChannel.invokeMethod<void>('turnOn', {
+      await _ask('turnOn', {
         'code': code,
         'server': '$server',
         'name': name,
@@ -176,7 +184,7 @@ final class FilesPlace extends ChangeNotifier {
     _run++;
     _show(FilesPlaceStatus.busy);
     try {
-      await filesPlaceChannel.invokeMethod<void>('turnOff');
+      await _ask('turnOff');
       _show(FilesPlaceStatus.off);
     } on PlatformException {
       _show(before, FilesPlaceFailure.device);

@@ -13,7 +13,7 @@
             ZStack {
                 // An empty view would never appear, so the queue would not start.
                 Color.black.ignoresSafeArea()
-                if let stream = connection.music { Player(api: api, stream: stream) }
+                if let stream = connection.music { Player(api: api, connection: connection, stream: stream) }
             }
             .toolbar(.hidden, for: .tabBar)
             .onAppear {
@@ -46,7 +46,10 @@
     /// Full-screen audio player for one track or a whole album: artwork, credits, progress and transport.
     private struct Player: View {
         let api: Media
+        let connection: Connection
         @ObservedObject var stream: Stream
+        @State private var lyrics: Lyrics?
+        @State private var reading = false
         @State private var backdrop: UIImage?
         @FocusState private var playFocused: Bool
 
@@ -63,18 +66,41 @@
                     }
                 } else {
                     HStack(spacing: 80) {
-                        TrackArtwork(api: api, artwork: stream.track?.artwork, onImage: { backdrop = $0 })
-                            .frame(width: 560, height: 560)
-                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                            .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
-                            .accessibilityHidden(true)
+                        ZStack {
+                            let shown = reading ? lyrics : nil
+                            // Stays in place under the lyrics, because it also loads the backdrop.
+                            TrackArtwork(api: api, artwork: stream.track?.artwork, onImage: { backdrop = $0 })
+                                .frame(width: 560, height: 560)
+                                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                                .shadow(color: .black.opacity(0.55), radius: 40, y: 24)
+                                .opacity(shown == nil ? 1 : 0)
+                                .accessibilityHidden(true)
+                            if let shown {
+                                LyricsView(lyrics: shown, current: shown.current(at: stream.elapsed))
+                                    .frame(width: 800).focusSection()
+                            }
+                        }
                         details
                     }
                     .padding(80)
                 }
             }
             .environment(\.colorScheme, .dark)
+            .task(id: stream.track?.id) { await loadLyrics() }
             .onPlayPauseCommand { if !stream.failed { stream.togglePlayback() } }
+        }
+
+        private func loadLyrics() async {
+            lyrics = nil
+            guard let id = stream.track?.id else { return }
+            do {
+                let found = try await api.lyrics(id)
+                if !Task.isCancelled { lyrics = found }
+            } catch MediaError.denied {
+                if !Task.isCancelled { connection.denied(api) }
+            } catch {
+                // The music goes on without them.
+            }
         }
 
         private var backdropView: some View {
@@ -121,6 +147,16 @@
                 }
                 progress
                 controls
+                if lyrics != nil {
+                    Button {
+                        reading.toggle()
+                    } label: {
+                        Label(reading ? "Hide lyrics" : "Lyrics", systemImage: "quote.bubble")
+                    }
+                    // Full width, so that Down from any control reaches it.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .focusSection()
+                }
             }
             .frame(maxWidth: 720, alignment: .leading)
         }

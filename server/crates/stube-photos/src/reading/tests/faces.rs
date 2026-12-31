@@ -26,7 +26,7 @@ impl World {
         *self.settings.0.lock().unwrap() = settings(search, faces);
     }
 
-    async fn photo_with(&self, faces: &[(&str, [f32; 4])]) -> Uuid {
+    pub(super) async fn photo_with(&self, faces: &[(&str, [f32; 4])]) -> Uuid {
         self.photo_of(with_faces(PICTURE, faces)).await
     }
 
@@ -36,7 +36,7 @@ impl World {
         self.queued_job(DETECT, "process").is_some()
     }
 
-    async fn detect(&self) -> JobOutcome {
+    pub(super) async fn detect(&self) -> JobOutcome {
         let mut handler = batch::Handler::new(self.reading.clone(), Work::Faces);
         handler.patience = Duration::ZERO;
         handler.run(self.job(DETECT), "{}".to_owned()).await
@@ -96,7 +96,7 @@ impl World {
     }
 
     /// Gives `asset` a new picture with `faces` and finds them.
-    async fn change(&self, asset: Uuid, faces: &[(&str, [f32; 4])]) {
+    pub(super) async fn change(&self, asset: Uuid, faces: &[(&str, [f32; 4])]) {
         let other = self.library_photo_of(with_faces(PICTURE, faces)).await;
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query(

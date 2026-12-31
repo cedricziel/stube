@@ -1,0 +1,94 @@
+# Tasks
+
+One group is one PR. Start each task with the failing test it names. Record results from simulators and from real devices separately in #3437.
+
+## 1. What a member may change
+
+- [x] 1.1 Add `can_edit` to the space listing. Prove with `a_space_says_whether_the_caller_may_change_it` in `server/crates/stube-files/tests/spaces.rs`.
+
+This lets every client show a viewer's space as read-only.
+
+## 2. Uploading without wider rights
+
+- [x] 2.1 Add the scope `core:upload`, included in `core:write`, and ask for it on the upload, blob check and attach routes. Prove with `write_access_to_the_core_includes_uploading_and_not_the_reverse` in `stube-sdk`, `create_needs_only_the_upload_scope_beside_its_own` in `server/crates/stube-files/tests/uploads.rs` and `the_upload_scope_opens_uploads_and_nothing_else` in `server/crates/stube/tests/blobs.rs`.
+
+This unblocks a sign-in that can save files and nothing else.
+
+## 3. The sign-in on the server
+
+Requires group 2, and group 1 "A sign-in for the Watch on the server" of `hub-watch-direct-connection`.
+
+- [x] 3.1 Preregister `stube-files-provider` and turn the Watch's code into one function with a client and a scope list. Prove with failing tests in `server/crates/stube-identity/tests/files_provider_sign_in.rs`: `it_cannot_start_a_request`, `it_gets_only_files_and_uploads` and `a_hub_that_only_reads_gives_only_reading`. The Watch's tests stay green unchanged.
+- [x] 3.2 Add `POST /api/v1/me/files-provider-sign-ins`. Prove with failing tests in the same file: `only_hub_starts_a_sign_in`, `a_code_works_once`, `a_code_of_the_watch_is_refused`, `signing_out_of_hub_ends_it`, `ending_it_keeps_hub`, `a_new_one_replaces_the_last` and `nobody_ends_that_of_another_member`.
+- [x] 3.3 Run `make api-client` and add the flow to the `verify` skill. The server names the sign-in in one language, as it names every other one.
+
+The sign-in can be created, listed and ended.
+
+## 4. The shared Swift package reads
+
+- [ ] 4.1 Generate the read operations the package needs into `StubeAPI`, including `POST /nodes/stat`. Prove with a failing test in `clients/tools/stube_api_gen/test/swift_test.dart`.
+- [ ] 4.2 Add `clients/swift/StubeFiles` with items, listings and changes. Prove with failing Swift tests: `spacesAreTheTopLevel`, `viewerItemsAreReadOnly`, `mountedFilesAreLeftOut`, `pagesUntilTheEnd`, `changesSpanSpaces`, `lostSpaceIsDeleted`, `expiredStateListsAgain`, `deniedNodeDisappears`, `aFileMovedToAnotherSpaceStays`, `aTokenStaysShortWithManySpaces` and `aDownloadNeverMixesVersions`.
+- [ ] 4.3 Redeem, store and renew the sign-in. Prove with failing Swift tests: `redeemsOnce`, `oneRenewalAtATime`, `storesBeforeUse` and `endedSignInStopsAsking`.
+- [ ] 4.4 Run the package's tests in CI for changed paths, on Linux where the types allow it.
+
+This unblocks both extensions.
+
+## 5. Browse and open on iPhone and iPad
+
+Requires groups 3 and 4.
+
+- [ ] 5.1 Add the extension target, its Keychain group and the principal class with listing and whole-file downloads. Prove with the failing test `opensThroughTheSystem`, which reads a file through the registered place on a simulator. Check on a real device that read-only items appear.
+- [x] 5.2 Add **Show in Files** to Hub's settings, in English and German, with its states: off, connecting, on, server needs an update, ended. Prove with failing widget tests in `clients/apps/general/test/files_place_test.dart`, including sign-out and household switch.
+- [ ] 5.3 End access without losing a draft. Prove with failing Swift tests `removesThePlaceWhenNothingWaits` and `keepsThePlaceWhileADraftWaits`.
+- [x] 5.4 Add the extension to the signing lanes and their entitlement checks. Prove with failing tests for `signed_entitlements.rb`. The owner creates the identifiers and profiles.
+- [ ] 5.5 Attach a document from a shared space to a mail on a real iPhone, end the sign-in on the web, and record both in #3437. Write the guide.
+
+A member attaches a Stube document to a mail without opening Hub.
+
+## 6. Finder on the Mac
+
+Requires group 5.
+
+- [ ] 6.1 Add the macOS extension target with the same package. Prove by building it and running the package's tests for macOS.
+- [ ] 6.2 Add **Show in Finder** to Hub, with the state for the approval in System Settings. Prove with failing widget tests `showsTheWayToSystemSettings` and `turnsOffWithoutAServer`.
+- [ ] 6.3 Keep unsent drafts when the place is removed, and name their folder. Prove with the failing test `namesTheFolderOfUnsentDrafts`.
+- [ ] 6.4 Open a document from Finder on a real Mac and record it. Extend the guide.
+
+A member opens shared documents from Finder.
+
+## 7. Save
+
+Requires group 5.
+
+- [ ] 7.1 Generate `POST`, `PUT`, `PATCH` and `DELETE` for the Files operations into `StubeAPI`, sharing the work of group 2 of `hub-watch-direct-connection`. Prove with failing tests in `swift_test.dart`.
+- [ ] 7.2 Upload in resumable parts and create or replace the file. Prove with failing Swift tests: `resumesAfterADrop`, `lostReplyAddsOneVersion`, `takenNameCollides`, `equalBytesAreAdopted` and `helperFilesStayLocal`.
+- [ ] 7.3 Keep both drafts. Prove with failing Swift tests: `staleDraftIsSavedBeside`, `refusedDraftIsKept` and `conflictTwiceMakesTwoCopies`.
+- [ ] 7.4 Rename, move, create folders and trash. Prove with failing Swift tests: `renameKeepsTheItem`, `lostRenameShowsTheServersName`, `trashNeverDeletes` and `spacesCannotBeChanged`.
+- [ ] 7.5 Run the proof from the proposal against a throwaway server with two members, then on a real Mac, and record both.
+
+Two members change the same document, and both drafts exist.
+
+## 8. Previews, keep downloaded and the trash
+
+Requires group 7.
+
+- [ ] 8.1 Show previews, and offer **Keep Downloaded** on the Mac. Prove with failing Swift tests: `previewsComeFromTheServer`, `noPreviewIsNoError` and `keptFolderDownloadsItsFiles`.
+- [ ] 8.2 Show the trash and restore from it. Prove with failing Swift tests: `trashShowsWhatTheServerHolds` and `restoreReturnsToItsFolder`.
+
+A member prepares a folder for a flight.
+
+## 9. Large files, search and Open in Hub
+
+Requires group 7.
+
+- [ ] 9.1 Read parts of a file on the Mac. Prove with failing Swift tests: `readsOnlyThePartAskedFor` and `changedFileStartsAgain`.
+- [ ] 9.2 Search the place on macOS 26 and later. Prove with failing Swift tests: `searchMatchesTheApi` and `searchShowsNothingHidden`.
+- [ ] 9.3 Add **Open in Hub**. Prove with a failing widget test for a file that is gone.
+
+A member finds a file in Finder and opens its versions in Hub.
+
+## Workflow follow-up
+
+- Decide about **Offline folder** after a week of use on two real Macs, in #1824.
+- Folders shared one by one and Android are separate changes under #3437.
+- Run the focused checks and the `verify` skill before every PR, and pass every applicable required CI check.

@@ -200,6 +200,23 @@ void main() {
     expect(server.filesPlaceCodes, hasLength(2));
   }, variant: _iphone);
 
+  testWidgets('a_system_that_never_answers_does_not_hold_the_page', (
+    tester,
+  ) async {
+    native.holdTurnOn = Completer();
+    await openSettings(tester);
+    await tap(tester, 'Show in Files');
+    await tester.tap(find.text('Turn on'));
+    await settle(tester, done: () => native.changes.isNotEmpty);
+    await tester.pump(const Duration(minutes: 1));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Could not change this'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNotNull,
+    );
+  }, variant: _iphone);
+
   testWidgets('an_ended_sign_in_can_be_renewed', (tester) async {
     native
       ..place = placeOf(homeId)

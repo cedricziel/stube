@@ -67,6 +67,28 @@ extension StubeClient {
             query: [("size", size.map { String($0) })])
     }
 
+    /// The request `getTimelineBucket` sends.
+    public func getTimelineBucketRequest(key: String, view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets", key],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func getTimelineBucket(key: String, view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketContents {
+        try await read(getTimelineBucketRequest(key: key, view: view, kind: kind))
+    }
+
+    /// The request `getTrackLyrics` sends.
+    public func getTrackLyricsRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "tracks", id, "lyrics"],
+            query: [])
+    }
+
+    public func getTrackLyrics(id: String) async throws -> LyricsResponse {
+        try await read(getTrackLyricsRequest(id: id))
+    }
+
     /// The request `listAlbumAssets` sends.
     public func listAlbumAssetsRequest(id: String, cursor: String? = nil, limit: Int? = nil, newSince: String? = nil) throws -> URLRequest {
         try request(
@@ -147,6 +169,17 @@ extension StubeClient {
     /// The caller's Home, made on first use, the shared spaces the caller may view, and the homes of former members that were handed over.
     public func listSpaces() async throws -> FilesSpaces {
         try await read(listSpacesRequest())
+    }
+
+    /// The request `listTimelineBuckets` sends.
+    public func listTimelineBucketsRequest(view: String? = nil, kind: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "photos", "v1", "timeline", "buckets"],
+            query: [("view", view), ("kind", kind)])
+    }
+
+    public func listTimelineBuckets(view: String? = nil, kind: String? = nil) async throws -> PhotosTimelineBucketList {
+        try await read(listTimelineBucketsRequest(view: view, kind: kind))
     }
 
     /// The request `listTracks` sends.

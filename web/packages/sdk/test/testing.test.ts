@@ -42,6 +42,23 @@ describe("createTestContext", () => {
     expect(ctx.calls.saves).toEqual(["stube:files:file:1"]);
   });
 
+  it("records_saves_text_only_when_the_host_has_it", async () => {
+    expect("saveText" in createTestContext().objects).toBe(false);
+
+    const ctx = createTestContext({
+      saveText: () => Promise.resolve({ saved: true }),
+    });
+    const request = {
+      name: "Paperwork.csv",
+      type: "text/csv" as const,
+      text: () => Promise.resolve('"Name"\r\n'),
+    };
+    await expect(ctx.objects.saveText?.(request)).resolves.toEqual({
+      saved: true,
+    });
+    expect(ctx.calls.saveTexts).toEqual([request]);
+  });
+
   it("serves_api_fixtures_and_404_problems", async () => {
     const ctx = createTestContext({
       api: { "GET /api/files/v1/folders/42": { name: "Photos" } },
