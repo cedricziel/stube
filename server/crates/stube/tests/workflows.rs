@@ -2,6 +2,8 @@
 #![cfg(feature = "workflows")]
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+#[path = "common/fixture.rs"]
+mod fixture;
 #[path = "workflows/handoff.rs"]
 mod handoff;
 #[path = "common/inprocess.rs"]
@@ -28,7 +30,6 @@ use stube_sdk::jobs::Jobs;
 use stube_sdk::{
     AccountId, AllContributions, BoxFuture, Capability, GlobalId, HouseholdId, HouseholdTx, Jti,
     Manifest, Migration, Module, Principal, PrincipalKind::User, Problem, Role, Scopes, TxScope,
-    TxSource,
 };
 use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
 use stube_workflows::Workflows;
@@ -137,11 +138,7 @@ impl ExportSink for Archive {
 
 impl Harness {
     async fn begin(&self, scope: &TxScope) -> HouseholdTx {
-        ModuleTxSource::new(self.f.db().clone(), MODULE)
-            .unwrap()
-            .begin(scope)
-            .await
-            .unwrap()
+        fixture::begin_module(self.f.db(), MODULE, scope).await
     }
 
     async fn seed_rule(&self, owner: &Principal, label: &str) -> Rule {

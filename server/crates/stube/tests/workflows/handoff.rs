@@ -403,7 +403,7 @@ async fn reordered_duplicate_delivery_one_run() {
     enable_workflows(&h, home).await;
     let binding = Uuid::now_v7();
     let rule = h.seed_rule_at(&actor, LABEL, binding, 1, true).await;
-    let stock = PantryStock::new(&h, actor).await;
+    let stock = PantryStock::new(&h.f, actor.clone()).await;
     let mut row = stock.insert_row().await;
     stock
         .bind_approved(&h, row.id, rule.global, binding, 1)
@@ -482,7 +482,7 @@ async fn concurrent_deliveries_of_one_receipt_one_run() {
     enable_workflows(&h, home).await;
     let binding = Uuid::now_v7();
     let rule = h.seed_rule_at(&actor, LABEL, binding, 1, true).await;
-    let stock = PantryStock::new(&h, actor).await;
+    let stock = PantryStock::new(&h.f, actor.clone()).await;
     let mut row = stock.insert_row().await;
     stock
         .bind_approved(&h, row.id, rule.global, binding, 1)
@@ -511,7 +511,7 @@ async fn enqueue_rollback_preserves_receipt() {
     let actor = h.principals[0].clone();
     let binding = Uuid::now_v7();
     let rule = h.seed_rule_at(&actor, LABEL, binding, 1, true).await;
-    let stock = PantryStock::new(&h, actor).await;
+    let stock = PantryStock::new(&h.f, actor.clone()).await;
     let mut row = stock.insert_row().await;
     stock
         .bind_approved(&h, row.id, rule.global, binding, 1)
@@ -567,7 +567,7 @@ async fn old_generation_cannot_select_new_input() {
     enable_workflows(&h, home).await;
     let binding = Uuid::now_v7();
     let rule = h.seed_rule_at(&actor, LABEL, binding, 1, true).await;
-    let stock = PantryStock::new(&h, actor).await;
+    let stock = PantryStock::new(&h.f, actor.clone()).await;
     let mut old_row = stock.insert_row().await;
     let mut new_row = stock.insert_row().await;
     stock
@@ -608,7 +608,7 @@ async fn old_generation_cannot_select_new_input() {
         .unwrap();
     assert_no_work(&h, home).await;
 
-    let other_stock = PantryStock::new(&h, h.principals[2].clone()).await;
+    let other_stock = PantryStock::new(&h.f, h.principals[2].clone()).await;
     let mut other_row = other_stock.insert_row().await;
     let other_rule = GlobalId::from_parts("workflows", "rule", Uuid::now_v7()).unwrap();
     other_stock
@@ -647,10 +647,10 @@ async fn unapproved_crossing_leaves_no_run_or_job() {
     enable_workflows(&h, home).await;
     let binding = Uuid::now_v7();
     h.seed_rule_at(&actor, LABEL, binding, 1, true).await;
-    let stock = PantryStock::new(&h, actor).await;
+    let stock = PantryStock::new(&h.f, actor.clone()).await;
     let mut row = stock.insert_row().await;
     let source = stock.source(row.id);
-    stock.bind(&source, binding, 1).await;
+    stock.bind(&actor, &source, binding, 1, PANTRY).await;
     stock.patch(&mut row, "2").await;
     let crossing = receipts(&h, home, binding, row.id).await;
     assert_eq!(crossing.len(), 1);
@@ -669,7 +669,7 @@ async fn refused_rule_does_not_block_another_rule() {
     let home = h.f.home;
     let actor = h.principals[0].clone();
     enable_workflows(&h, home).await;
-    let stock = PantryStock::new(&h, actor.clone()).await;
+    let stock = PantryStock::new(&h.f, actor.clone()).await;
     let mut row = stock.insert_row().await;
     let refused_binding = Uuid::now_v7();
     let approved_binding = Uuid::now_v7();
@@ -685,7 +685,9 @@ async fn refused_rule_does_not_block_another_rule() {
         .bind_approved(&h, row.id, approved.global.clone(), approved_binding, 1)
         .await;
     let source = stock.source(row.id);
-    stock.bind(&source, refused_binding, 1).await;
+    stock
+        .bind(&actor, &source, refused_binding, 1, PANTRY)
+        .await;
     stock.patch(&mut row, "2").await;
 
     let good = receipts(&h, home, approved_binding, row.id).await;
