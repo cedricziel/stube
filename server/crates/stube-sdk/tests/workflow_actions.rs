@@ -351,7 +351,13 @@ fn collect_sub(
 }
 
 fn refused(result: Result<Collected, Vec<ContributionError>>) {
-    let errors = result.expect_err("comparison subscriber must be refused");
+    let Err(errors) = result else {
+        panic!("comparison subscriber must be refused");
+    };
+    assert!(
+        !errors.is_empty(),
+        "comparison subscriber must report errors"
+    );
     assert!(
         errors.iter().all(|error| error.kind == "event-subscriber"),
         "{errors:?}"
