@@ -144,7 +144,9 @@ _TablesText? _nameProblem(String name, {required _TablesText ifEmpty}) {
 
 /// Why the server refused, in the language of [copy].
 String _problemText(_TablesCopy copy, StubeProblem problem) {
-  if (copy.german) return problemWordsIn(copy.language, problem);
+  if (copy.german || problem.type == 'urn:stube:problem:unauthenticated') {
+    return problemWordsIn(copy.language, problem);
+  }
   final errors = problem.extensions['errors'];
   if (errors is List) {
     for (final item in errors) {
