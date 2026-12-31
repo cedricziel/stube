@@ -355,7 +355,7 @@
                 }}
               >
                 {#if span}
-                  <span class="over" style:--span={span}>
+                  <span class="over" class:cancelled-bar={event.cancelled} style:--span={span}>
                     {#if event.birthday}
                       <Icon name="birthday" size="sm" />
                     {:else if isPrivate(place(event))}
@@ -697,6 +697,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     pointer-events: none;
+  }
+  .over.cancelled-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--space-1);
+  }
+  .over.cancelled-bar .strike {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .over.cancelled-bar .cancelled-word {
+    flex: none;
+    margin-inline-start: 0;
   }
   /* A cut end has no corner. The words of the event say that it goes on. */
   .bar .before {

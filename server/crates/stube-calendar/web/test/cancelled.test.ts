@@ -209,6 +209,48 @@ test("shows cancelled events crossed out in hours and all-day bars", async () =>
   expect(await axeViolations(view.container)).toEqual([]);
 });
 
+test("keeps a cancelled all-day bar visible at 360 pixels with a long title", async () => {
+  await page.viewport(360, 740);
+  const fake = new Fake();
+  fake.last = "day";
+  fake.days = [
+    occurrence(
+      "A very long school trip title that keeps going and going all day",
+      "2027-03-17",
+      "2027-03-18",
+      { id: sports, cancelled: true },
+    ),
+  ];
+  const view = fake.open();
+  const hours = await view.findByRole("region", { name: "Hours" });
+  await waitFor(() => {
+    expect(hours.querySelector(".bar button[data-event]")).toBeTruthy();
+  });
+  const bar = found(
+    hours.querySelector<HTMLElement>(".bar button[data-event]"),
+    "all-day bar",
+  );
+  const mark = found(
+    bar.querySelector<HTMLElement>(".cancelled-word"),
+    "bar cancelled word",
+  );
+  const strike = found(
+    bar.querySelector<HTMLElement>(".strike"),
+    "bar title",
+  );
+  const bounds = bar.getBoundingClientRect();
+  const word = mark.getBoundingClientRect();
+  expect(lineThrough(strike), "bar title crossed out").toBe(true);
+  expect(mark.textContent.trim()).toBe("Cancelled");
+  expect(word.width, "cancelled word visible").toBeGreaterThan(0);
+  expect(word.left).toBeGreaterThanOrEqual(bounds.left);
+  expect(word.right, "cancelled word inside the bar").toBeLessThanOrEqual(
+    bounds.right + 1,
+  );
+  expect(strike.scrollWidth).toBeGreaterThan(strike.clientWidth);
+  expect(await axeViolations(view.container)).toEqual([]);
+});
+
 test.each([
   ["de", "Abgesagt"],
   ["de-x-formal", "Abgesagt"],

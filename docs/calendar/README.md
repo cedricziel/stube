@@ -121,10 +121,11 @@ open it.
 
 An event that another calendar app marks as cancelled stays in your calendar. It is crossed
 out where its title is shown, and the list of the day labels it **Cancelled**; a screen reader
-hears that word too. Long titles are shortened in the month, so the month may show only the
-crossed-out title; the list of the day always has the full title and the label. When only one
-day of a repeating event is cancelled, only that day is marked. The watch leaves a cancelled
-event out when it looks for the next one.
+hears that word too. Long titles are shortened in the month and in the hours. A cancelled
+all-day bar keeps its **Cancelled** label visible beside the shortened title, while the month
+may show only the crossed-out title; the list of the day always has the full title and the
+label. When only one day of a repeating event is cancelled, only that day is marked. The watch
+leaves a cancelled event out when it looks for the next one.
 
 ![Calendar showing March 2027 with the day list of Thursday, March 18 showing School trip crossed out and labelled Cancelled, the month shortening its title, and the calendars at the left](cancelled.png)
 
