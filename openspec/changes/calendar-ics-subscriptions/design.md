@@ -386,6 +386,7 @@ in the meantime. The next good read removes it.
 which a private mark cannot be assigned to one event, and that has any mark other than `PUBLIC`.
 Such a refresh fails as a whole: no event is stored or removed, the stored events stay as they
 are, and the owner sees the reason `private`. This applies to groups 4 onwards.
+
 **No old copy stays in Stube.** The event is deleted in the transaction that stores the read, and
 search forgets it in the same one and not in a later job. REST, MCP and web read that table.
 CalDAV answers 404 for its address, and the changed tag of the collection makes a phone load the

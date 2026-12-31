@@ -1093,3 +1093,31 @@ fn a_damaged_file_with_a_private_mark_marks_every_event() {
     assert_eq!(file.events().len(), 2);
     assert!(file.events().iter().all(FileEvent::is_private));
 }
+
+#[test]
+fn open_parts_stop_at_one_hundred() {
+    // The depth counts every open component, including the calendar itself.
+    let nested = |depth: usize, private: bool| {
+        let mut source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n".to_owned();
+        if private {
+            source.push_str("CLASS:PRIVATE\r\n");
+        }
+        for _ in 1..depth {
+            source.push_str("BEGIN:X-NESTED\r\n");
+        }
+        for _ in 1..depth {
+            source.push_str("END:X-NESTED\r\n");
+        }
+        source.push_str("END:VCALENDAR\r\n");
+        source
+    };
+    for private in [false, true] {
+        let file = open(&nested(100, private)).unwrap();
+        assert_eq!(file.private_is_unclear(), private);
+        assert_eq!(
+            open(&nested(101, private)).unwrap_err(),
+            BadFile::TooLarge,
+            "private={private}"
+        );
+    }
+}

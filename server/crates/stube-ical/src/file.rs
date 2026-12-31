@@ -13,6 +13,8 @@ pub const MAX_FILE_BYTES: usize = 32 << 20;
 pub(crate) const MAX_COMPONENTS: usize = 50_000;
 /// The most `UID` lines in parts within other parts, such as alarms. More count as damage.
 pub(crate) const MAX_INNER_UIDS: usize = 200_000;
+/// The most components that can be open at once, including the calendar itself.
+const MAX_OPEN_PARTS: usize = 100;
 /// What a part names at most once, besides the names that [`Open::read`] keeps.
 const ONCE: [&str; 15] = [
     "COMPLETED",
@@ -688,6 +690,9 @@ impl Outline {
             }
             let name = raw_name.to_ascii_uppercase();
             let value = line.value().unwrap_or_default().trim().to_ascii_uppercase();
+            if name == "BEGIN" && stack.len() >= MAX_OPEN_PARTS {
+                return Err(BadFile::TooLarge);
+            }
             if !stack.is_empty() && name == "BEGIN" && value == "VCALENDAR" {
                 return Err(BadFile::CutShort);
             }
