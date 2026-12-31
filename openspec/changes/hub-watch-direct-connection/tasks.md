@@ -4,10 +4,10 @@ One group is one PR. Start each task with the failing test it names. Record simu
 
 ## 1. A sign-in for the Watch on the server
 
-- [ ] 1.1 Preregister `stube-watch` with its own scope list and refuse it at `/oauth/device_authorization`. Prove with failing tests in `server/crates/stube-identity/tests/watch_sign_in.rs`: `the_watch_cannot_start_a_request`, `the_tv_still_gets_no_tasks` and `the_watch_gets_only_tasks_and_calendar`.
-- [ ] 1.2 Add the migration and `POST /api/v1/me/watch-sign-ins`. Prove with failing tests in the same file: `only_hub_starts_a_sign_in`, `a_code_works_once`, `a_code_expires_after_a_minute`, `a_retry_makes_a_new_code`, `lost_access_kills_the_code` and `no_code_reaches_the_log`.
-- [ ] 1.3 Link the new family to Hub's. Prove with failing tests: `signing_out_of_hub_ends_the_watch`, `switching_households_ends_the_watch`, `ending_the_watch_keeps_hub` and `nobody_ends_the_watch_of_another_member`.
-- [ ] 1.4 Run `make api-client` and `make api-check`, and add the flow to the `verify` skill. Prove by running the skill against a throwaway server.
+- [x] 1.1 Preregister `stube-watch` with its own scope list and refuse it at `/oauth/device_authorization`. Prove with failing tests in `server/crates/stube-identity/tests/watch_sign_in.rs`: `the_watch_cannot_start_a_request`, `the_tv_still_gets_no_tasks` and `the_watch_gets_only_tasks_and_calendar`.
+- [x] 1.2 Add the migration and `POST /api/v1/me/watch-sign-ins`. Prove with failing tests in the same file: `only_hub_starts_a_sign_in`, `a_code_works_once`, `a_code_expires_after_a_minute`, `a_retry_makes_a_new_code`, `too_many_codes_are_refused`, `lost_access_kills_the_code` and `a_refresh_retry_kills_the_code`, and with `no_code_reaches_the_log` in `watch_log.rs`, which needs a process of its own.
+- [x] 1.3 Link the new family to Hub's. Prove with failing tests: `signing_out_of_hub_ends_the_watch`, `switching_households_ends_the_watch`, `ending_the_watch_keeps_hub` and `nobody_ends_the_watch_of_another_member`.
+- [x] 1.4 Run `make api-client` and `make api-check`, and add the flow to the `verify` skill. Prove by running the skill against a throwaway server.
 
 This unblocks the switch in group 3. The Watch sign-in can be created, listed and ended.
 

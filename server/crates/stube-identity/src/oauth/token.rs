@@ -58,6 +58,7 @@ mod exchange;
 mod handoff;
 mod revocation;
 mod rotation;
+pub(crate) mod watch;
 
 use exchange::{Exchange, Subject};
 

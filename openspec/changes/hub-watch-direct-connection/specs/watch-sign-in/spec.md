@@ -8,7 +8,7 @@ Give a member's Apple Watch its own limited sign-in from Hub on the iPhone, with
 
 ### Requirement: Hub starts a sign-in for the Watch
 
-`POST /api/v1/me/watch-sign-ins` SHALL accept only a bearer token of client `stube-app` and SHALL return a single-use code valid for at most 60 seconds. The code SHALL be bound to the account, household and sign-in of that token, stored only as a hash and never logged. No MCP tool SHALL create or return one.
+`POST /api/v1/me/watch-sign-ins` SHALL accept only a bearer token of client `stube-app` and SHALL return a single-use code valid for at most 60 seconds. The answer SHALL name the server's public address. The code SHALL be bound to the account, household and sign-in of that token, stored only as a hash and never logged. An account SHALL get at most 10 codes per minute. No MCP tool SHALL create or return one.
 
 #### Scenario: Turn it on
 
@@ -31,6 +31,11 @@ Give a member's Apple Watch its own limited sign-in from Hub on the iPhone, with
 - **WHEN** Hub repeats the request with the same `Idempotency-Key` after a lost reply
 - **THEN** a second code is returned, the unused first one expires within 60 seconds, and at most one sign-in is redeemed from each code.
 
+#### Scenario: Too many codes
+
+- **WHEN** an account asks for an eleventh code within a minute
+- **THEN** the response is 429 with problem type `urn:stube:problem:rate-limited` and a `Retry-After` header, and no code exists.
+
 #### Scenario: Server without this feature
 
 - **WHEN** the server answers 404 because it is older
@@ -52,7 +57,7 @@ The token endpoint SHALL redeem the code only for client `stube-watch`, once, in
 
 #### Scenario: Access lost before redemption
 
-- **WHEN** the member signs out of Hub, is removed from the household or is disabled after the code was made
+- **WHEN** the member signs out of Hub, switches it to another household, is removed from the household or is disabled after the code was made, or Hub had to repeat a refresh because the reply was lost
 - **THEN** redeeming it returns `invalid_grant`.
 
 ### Requirement: The Watch gets only what it shows

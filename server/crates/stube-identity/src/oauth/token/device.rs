@@ -34,7 +34,7 @@ use super::{
 use crate::authn::ip::ClientIpConfig;
 use crate::authn::throttle::{Bucket, ThrottleError, ip_key};
 use crate::crypto::{OpaqueKind, OpaqueToken, RandomError, fill_random};
-use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE};
+use crate::oauth::clients::{Client, ClientError, ClientKind, GRANT_DEVICE_CODE, WATCH_CLIENT_ID};
 use crate::oauth::no_store;
 use crate::tokens::jwt::AMR_DEVICE;
 
@@ -174,7 +174,7 @@ impl From<sqlx::Error> for DeviceError {
 /// The requests of devices and the people's answers.
 #[derive(Clone)]
 pub struct DeviceGrants {
-    endpoint: TokenEndpoint,
+    pub(super) endpoint: TokenEndpoint,
     modules: BTreeSet<String>,
     sealer: Arc<dyn Sealer>,
 }
@@ -221,6 +221,10 @@ impl DeviceGrants {
     async fn begin(&self, headers: &HeaderMap, form: &Form) -> Result<Response, Failure> {
         let client = self.endpoint.authenticate(headers, form).await?;
         may_ask(&client)?;
+        // Hub asks for the Watch's codes (`watch`), so no link can.
+        if client.id == WATCH_CLIENT_ID {
+            return Err(unauthorized_client());
+        }
         let resource = self.endpoint.api_resource();
         if form.get("resource")?.is_some_and(|r| r != resource) {
             return Err(oauth("invalid_target", "a device may only use the API"));
@@ -242,6 +246,18 @@ impl DeviceGrants {
         ))
     }
 
+    /// The address devices reach this server at.
+    pub(crate) fn issuer(&self) -> &str {
+        &self.endpoint.0.issuer
+    }
+
+    /// Whether this instance has the module that `scope` opens.
+    pub(super) fn has_module_of(&self, scope: &str) -> bool {
+        scope
+            .split_once(':')
+            .is_some_and(|(module, _)| self.modules.contains(module))
+    }
+
     /// The scopes in `requested`, without those of modules this instance lacks.
     fn scopes(&self, requested: &str) -> Result<Vec<String>, Failure> {
         let requested: BTreeSet<&str> = requested.split(' ').filter(|s| !s.is_empty()).collect();
@@ -251,10 +267,7 @@ impl DeviceGrants {
         let scopes: Vec<String> = DEVICE_SCOPES
             .into_iter()
             .filter(|s| requested.contains(s))
-            .filter(|s| {
-                s.split_once(':')
-                    .is_some_and(|(module, _)| self.modules.contains(module))
-            })
+            .filter(|s| self.has_module_of(s))
             .map(str::to_owned)
             .collect();
         if scopes.is_empty() {
@@ -504,6 +517,9 @@ impl TokenEndpoint {
         presented: &str,
     ) -> Result<Granted, Failure> {
         may_ask(client)?;
+        if client.id == WATCH_CLIENT_ID {
+            return self.watch_grant(client, presented).await;
+        }
         let not_valid = || invalid_grant("the device code is not valid");
         let code = OpaqueToken::parse(OpaqueKind::Bare, presented).ok_or_else(not_valid)?;
         let id = code.hash();
