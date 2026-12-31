@@ -58,10 +58,16 @@ struct Shopping {
     }
   }
 
+  struct Addition {
+    let label: String
+    let key = UUID().uuidString
+  }
+
   struct Request {
     let id = UUID()
     let context, list: String?
     var change: Change?
+    var addition: Addition?
     var arguments: [String: String] {
       var values = ["context": context, "list": list].compactMapValues { $0 }
       if let change {
@@ -70,8 +76,31 @@ struct Shopping {
         values["revision"] = String(change.revision)
         values["key"] = change.key
       }
+      if let addition {
+        values["label"] = addition.label
+        values["key"] = addition.key
+      }
       return values
     }
+  }
+
+  var draft: String?
+  private(set) var addition: Addition?
+  var reviewLabel: String { draft?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+  var validLabel: Bool {
+    (1...200).contains(reviewLabel.unicodeScalars.count) && !reviewLabel.contains("\0")
+  }
+
+  mutating func confirmAdd(list: String) -> Request? {
+    guard !loading, message == nil, unconfirmed == nil, pageForList(list) != nil,
+      addition != nil || validLabel
+    else { return nil }
+    conflict = false
+    addition = addition ?? Addition(label: reviewLabel)
+    draft = nil
+    var request = begin(list: list)
+    request.addition = addition
+    return request
   }
 
   private(set) var unconfirmed: Change?
@@ -99,7 +128,7 @@ struct Shopping {
   }
 
   mutating func toggle(_ item: Page.Item, list: String) -> Request? {
-    guard !loading, message == nil, let page = pageForList(list),
+    guard !loading, message == nil, draft == nil, addition == nil, let page = pageForList(list),
       page.items.contains(where: {
         $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
       }), unconfirmed?.matches(item) != false
@@ -121,6 +150,8 @@ struct Shopping {
   }
 
   mutating func close() {
+    draft = nil
+    addition = nil
     pending = nil
     page = nil
     updated = nil
@@ -129,17 +160,20 @@ struct Shopping {
 
   mutating func disconnect(at now: Date) {
     pending = nil
+    draft = nil
     message = "Offline"
     page?.chores = nil
     page?.lists.removeAll { $0.id != selection }
     if selection == nil || now >= (deadline ?? .distantPast) {
-      page = nil
-      updated = nil
+      close()
+      message = "Offline"
     }
   }
 
   mutating func expire(at now: Date) {
     guard let deadline, now >= deadline else { return }
+    draft = nil
+    addition = nil
     page = nil
     updated = nil
   }
@@ -154,7 +188,8 @@ struct Shopping {
     case "reset":
       clear("Hub access changed. Refresh to reconnect.")
       return request.context != nil
-    case "conflict" where request.change != nil:
+    case "conflict" where request.change != nil || request.addition != nil:
+      addition = nil
       unconfirmed = nil
       conflict = true
       return true
@@ -173,7 +208,12 @@ struct Shopping {
       if let change = unconfirmed, !incoming.items.contains(where: change.matches) {
         unconfirmed = nil
       }
-      if selection != incoming.selected { conflict = false }
+      if selection != incoming.selected {
+        conflict = false
+        draft = nil
+        addition = nil
+      }
+      if request.addition != nil { addition = nil }
       context = incoming.context
       selection = incoming.selected
       page = incoming
@@ -201,7 +241,8 @@ struct ShoppingBridge {
   ) -> Bool {
     guard paired, let arguments = message as? [String: String],
       arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }) ||
-        (Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"]
+        ((Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"] ||
+          Set(arguments.keys) == ["context", "list", "label", "key"])
           && UUID(uuidString: arguments["key"] ?? "") != nil),
       arguments.isEmpty || arguments["context"]?.isEmpty == false
     else { return false }

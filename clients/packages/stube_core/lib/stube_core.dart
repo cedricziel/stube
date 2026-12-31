@@ -13,6 +13,7 @@ export 'package:stube_api/stube_api.dart'
         HouseholdMember,
         HouseholdMembers,
         RecentDeletion,
+        AddShoppingItem,
         SetShoppingChecked,
         ShoppingItem,
         TasksApi,

@@ -279,3 +279,78 @@ extension ShoppingTests {
     #expect(reader.page == nil)
   }
 }
+
+extension ShoppingTests {
+  @Test func confirmedMilkAppearsOnce() throws {
+    var reader = Shopping()
+    reader.receive(response, for: reader.begin(), at: now)
+    reader.draft = "  Milk "
+    #expect(reader.reviewLabel == "Milk")
+    let refresh = reader.begin()
+    #expect(refresh.arguments["label"] == nil)
+    reader.receive(response, for: refresh, at: now)
+    reader.draft = nil
+    #expect(reader.confirmAdd(list: "l") == nil)
+    reader.draft = "   "
+    #expect(reader.confirmAdd(list: "l") == nil)
+    reader.draft = "  Milk "
+    #expect(reader.confirmAdd(list: "b") == nil)
+    let confirmed = reader.confirmAdd(list: "l")
+    let add = try #require(confirmed)
+    #expect(reader.draft == nil)
+    #expect(reader.confirmAdd(list: "l") == nil)
+    let bridge = ShoppingBridge()
+    let accepted = bridge.forward(add.arguments, paired: true) { args, _ in
+      #expect(args["label"] == "Milk")
+      #expect(args["list"] == "l")
+      #expect(args["context"] == "session")
+      #expect(UUID(uuidString: args["key"] ?? "") != nil)
+    }
+    #expect(accepted)
+    reader.disconnect(at: now)
+    #expect(reader.confirmAdd(list: "l") == nil)
+    let reconnect = reader.begin()
+    #expect(reconnect.arguments["label"] == nil)
+    reader.receive(response, for: reconnect, at: now)
+    let resend = reader.confirmAdd(list: "l")
+    let retry = try #require(resend)
+    #expect(retry.arguments == add.arguments)
+    reader.receive(response, for: retry, at: now)
+    #expect(reader.addition == nil)
+    #expect(reader.confirmAdd(list: "l") == nil)
+  }
+
+  @Test func addStaysInTheReviewedList() throws {
+    var reader = Shopping()
+    reader.receive(response, for: reader.begin(), at: now)
+    reader.draft = "Milk"
+    var bakery = response
+    bakery["selected"] = "b"
+    reader.receive(bakery, for: reader.begin(list: "b"), at: now)
+    #expect(reader.draft == nil)
+    #expect(reader.confirmAdd(list: "b") == nil)
+    reader.draft = "Bread"
+    let request = reader.confirmAdd(list: "b")
+    let add = try #require(request)
+    let refresh = reader.receive(["status": "conflict"], for: add, at: now)
+    #expect(refresh)
+    #expect(reader.addition == nil)
+    #expect(reader.begin().arguments["label"] == nil)
+    reader.clear()
+    reader.receive(bakery, for: add, at: now)
+    #expect(reader.page == nil)
+  }
+
+  @Test(arguments: ["denied", "reset", "signedOut"])
+  func rejectedAddClearsRetry(status: String) throws {
+    var reader = Shopping()
+    reader.receive(response, for: reader.begin(), at: now)
+    reader.draft = "Milk"
+    let confirmed = reader.confirmAdd(list: "l")
+    let add = try #require(confirmed)
+    reader.receive(["status": status], for: add, at: now)
+    #expect(reader.page == nil)
+    #expect(reader.addition == nil)
+    #expect(reader.draft == nil)
+  }
+}

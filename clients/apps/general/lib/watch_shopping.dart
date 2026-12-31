@@ -64,6 +64,27 @@ final class WatchShopping {
       if (selected != null && !lists.any((row) => row.id == selected)) {
         return {'status': 'denied'};
       }
+      if (args.containsKey('label')) {
+        final label = args['label'];
+        final key = args['key'];
+        if (selected == null ||
+            args['list'] != selected ||
+            args.length != 4 ||
+            label is! String ||
+            label.trim().isEmpty ||
+            label.contains('\u0000') ||
+            label.runes.length > 200 ||
+            key is! String ||
+            key.isEmpty) {
+          return {'status': 'denied'};
+        }
+        final edit = TasksApi(api.forMutation(key, retryConflict: false));
+        await edit.addShoppingItem(
+          body: AddShoppingItem(label: label, listId: selected),
+        );
+        if (stale()) return {'status': 'reset'};
+        return await read({'context': _context, 'list': selected});
+      }
       final items = selected == null
           ? <ShoppingItem>[]
           : await tasks.listShoppingAll(listId: selected).toList();

@@ -37,7 +37,7 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 
 ## 2. Finish shopping on the Watch
 
-- [ ] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.
+- [x] 2.1 Start with `confirmedMilkAppearsOnce`. Add text and system dictation, cancellation, confirmation and same-key retry after a lost reply. Test denied adds.
 - [x] 2.2 Start with `checkAndUndoRespectRevision`. Implement check and undo, testing disconnected, denied, conflicting and retried actions.
 - [ ] 2.2a Compare check and undo with a second shopper's refreshed web view on a paired Watch.
 - [ ] 2.3 Run Shopping parity and paired device tests, verify and applicable CI.
