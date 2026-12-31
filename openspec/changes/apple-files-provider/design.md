@@ -42,11 +42,11 @@ The extension implements the replicated File Provider protocol: the system owns 
 
 An item's identifier is its global ID, so a rename or move keeps it. The root lists the spaces: a space's folder has the identifier of its root folder, and its name is the space's name, or **Home**. Nothing can be created, renamed or trashed at the top level, because a space is made in Hub.
 
-The content version is `content_version` and the metadata version is `version`. External nodes, whose bytes the server does not hand out, are left out of listings.
+The content version is `content_version` and the metadata version is `version`. A download asks for the content version it was told, so that new bytes are never stored under an old version. External nodes, whose bytes the server does not hand out, are left out of listings.
 
 ### Changes
 
-The sync anchor is a small JSON document: a format number and the change state of every space, by space ID. For a change request the extension asks each space for what changed since its state, reads those nodes in batches of 100, and reports nodes it can no longer view as deleted. A space that disappeared is reported as deleted, a new one as an added folder. When a space answers 410 `cannot-calculate-changes`, the anchor counts as expired and the system lists again. That is also what happens after every change of visibility, because the ACL epoch is part of the state.
+An anchor is a small JSON document: a format number and the change state of every space, by space ID. The extension keeps the last 20 as files and gives the system a short token for each, because the system takes an anchor of more than 500 bytes for expired, which three spaces already reach. A token without a file is expired too. For a change request the extension asks each space for what changed since its state, reads those nodes in batches of 100, and reports nodes it can no longer view as deleted. It asks about nodes that a space reports as gone as well, because a file that moved to another space is gone from its old one. A space that disappeared is reported as deleted, a new one as an added folder. When a space answers 410 `cannot-calculate-changes`, the anchor counts as expired and the system lists again. That is also what happens after every change of visibility, because the ACL epoch is part of the state.
 
 An anchor holds IDs and states, never names.
 
