@@ -4053,6 +4053,8 @@ async fn failure_keeps_events_and_last_success() {
     assert_eq!(before.events.len(), 1);
     let good = sports_feed(SPORTS, SPORTS_END, "");
     let half = good.replace("END:VCALENDAR\r\n", "");
+    let private_half =
+        sports_feed(SPORTS, SPORTS_END, "CLASS:PRIVATE\r\n").replace("END:VCALENDAR\r\n", "");
     let damaged = feed(&school(
         "broken@example",
         "Broken",
@@ -4099,6 +4101,11 @@ async fn failure_keeps_events_and_last_success() {
             "half a file",
             Ok(OutboundResponse::new(200, half, "school.example")),
             "damaged",
+        ),
+        (
+            "half a private file",
+            Ok(OutboundResponse::new(200, private_half, "school.example")),
+            "private",
         ),
         (
             "structure damage",
@@ -5075,6 +5082,36 @@ async fn feed_above_a_limit_changes_nothing() {
         "{}",
         after_count.listed
     );
+
+    let mut repeated = String::new();
+    for n in 0..5_000 {
+        repeated.push_str(&school(
+            &format!("many-{n}@example"),
+            "Many",
+            SPORTS,
+            SPORTS_END,
+            "",
+        ));
+    }
+    repeated.push_str(&school(
+        "many-0@example",
+        "Repeated",
+        SPORTS,
+        SPORTS_END,
+        "",
+    ));
+    outbound.ok(feed(&repeated));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 4).await;
+    let after_repeated = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after_repeated.events.len(), before.events.len());
+    assert_eq!(after_repeated.events, before.events);
+    assert_eq!(after_repeated.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(
+        after_repeated.listed["problem"], "too_large",
+        "{}",
+        after_repeated.listed
+    );
     f.stop().await;
 }
 
@@ -5319,6 +5356,13 @@ async fn retried_refresh_reads_once() {
         (404, NOT_FOUND),
         "{}",
         lost.text
+    );
+    let lost_tool = f.mcp_call(&anna.callers.1, "calendar_refresh_calendar", &args);
+    assert_eq!(
+        lost_tool.tool_problem()["type"],
+        NOT_FOUND,
+        "{}",
+        lost_tool.text
     );
     f.stop().await;
 }
@@ -5666,6 +5710,10 @@ async fn a_dead_read_is_not_current() {
     f.stop().await;
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario checks every table, answer, question, error and log line"
+)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn feed_secret_is_nowhere() {
     let log = Log::start();
@@ -5716,6 +5764,7 @@ async fn feed_secret_is_nowhere() {
         "",
         &Value::Null,
     );
+    assert_eq!(export.status, 200, "{}", export.text);
     answers.push(export.text.clone());
 
     let bad = subscribe_with(

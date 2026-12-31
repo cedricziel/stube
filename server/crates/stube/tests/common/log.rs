@@ -20,6 +20,10 @@ impl Log {
             );
             let _ = tracing_subscriber::fmt()
                 .with_env_filter(filter)
+                .with_span_events(
+                    tracing_subscriber::fmt::format::FmtSpan::NEW
+                        | tracing_subscriber::fmt::format::FmtSpan::CLOSE,
+                )
                 .with_writer(move || Log(Arc::clone(&writer)))
                 .try_init();
             buffer
