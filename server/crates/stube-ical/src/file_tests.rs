@@ -37,6 +37,12 @@ fn event(lines: &str) -> String {
     format!("BEGIN:VEVENT\r\n{lines}END:VEVENT\r\n")
 }
 
+fn calendar_resource(parts: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Export//EN\r\n{parts}END:VCALENDAR\r\n"
+    )
+}
+
 fn simple(uid: &str, more: &str) -> String {
     event(&format!(
         "UID:{uid}\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n{more}"
@@ -684,8 +690,12 @@ fn many_uids_in_inner_parts_ask_for_every_event() {
         ));
         open(&wrap(&format!("{public}{bad}"))).unwrap()
     };
-    assert!(!with(MAX_INNER_UIDS).private_is_unclear());
-    assert!(with(MAX_INNER_UIDS + 1).private_is_unclear());
+    let maximum = with(MAX_INNER_UIDS);
+    assert!(!maximum.private_is_unclear());
+    assert!(!maximum.structure_is_damaged());
+    let exceeded = with(MAX_INNER_UIDS + 1);
+    assert!(exceeded.private_is_unclear());
+    assert!(!exceeded.structure_is_damaged());
 }
 
 #[test]
@@ -1092,4 +1102,909 @@ fn a_damaged_file_with_a_private_mark_marks_every_event() {
     assert!(file.private_is_unclear());
     assert_eq!(file.events().len(), 2);
     assert!(file.events().iter().all(FileEvent::is_private));
+}
+
+#[test]
+fn open_parts_stop_at_one_hundred() {
+    // The depth counts every open component, including the calendar itself.
+    let nested = |depth: usize, private: bool| {
+        let mut source = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\n".to_owned();
+        if private {
+            source.push_str("CLASS:PRIVATE\r\n");
+        }
+        for _ in 1..depth {
+            source.push_str("BEGIN:X-NESTED\r\n");
+        }
+        for _ in 1..depth {
+            source.push_str("END:X-NESTED\r\n");
+        }
+        source.push_str("END:VCALENDAR\r\n");
+        source
+    };
+    for private in [false, true] {
+        let file = open(&nested(100, private)).unwrap();
+        assert_eq!(file.private_is_unclear(), private);
+        assert_eq!(
+            open(&nested(101, private)).unwrap_err(),
+            BadFile::TooLarge,
+            "private={private}"
+        );
+    }
+}
+
+#[test]
+fn alarms_are_taken_out_and_nothing_else() {
+    let kept = simple(
+        "kept",
+        "SUMMARY:Remember VALARM and BEGIN:VALARM\r\nX-TEXT:BEGIN:VALAR\r\n M\r\n",
+    );
+    let alarmed = simple(
+        "one",
+        "SUMMARY:One\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n\
+         DESCRIPTION:Folded\r\n  alarm line\r\nBEGIN:X-ALARM\r\nX-FIELD:1\r\n\
+         END:X-ALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nEND:VALARM\r\n\
+         TRIGGER:-PT15M\r\nEND:VALARM\r\nX-AFTER:kept\r\n",
+    );
+    let clean = simple("one", "SUMMARY:One\r\nX-AFTER:kept\r\n");
+    // An alarm without END:VALARM is removed up to the event's END:VEVENT; that close stays.
+    let open = simple(
+        "open",
+        "SUMMARY:Open\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\n",
+    );
+    let open_clean = simple("open", "SUMMARY:Open\r\n");
+    assert_eq!(
+        without_alarms(&calendar_resource(&kept)),
+        Some(calendar_resource(&kept))
+    );
+    assert_eq!(
+        without_alarms(&calendar_resource(&alarmed)),
+        Some(calendar_resource(&clean))
+    );
+    assert_eq!(
+        without_alarms(&calendar_resource(&open)),
+        Some(calendar_resource(&open_clean))
+    );
+    let lf = calendar_resource(&alarmed).replace("\r\n", "\n");
+    assert_eq!(without_alarms(&lf), None, "Resource::parse refuses LF");
+    let marked = calendar_resource(&alarmed).replacen("BEGIN:VALARM", "\u{feff}BEGIN:VALARM", 1);
+    assert_eq!(without_alarms(&marked), None);
+    let spaced = calendar_resource(&alarmed).replacen("BEGIN:VALARM", " \u{feff}BEGIN:VALARM", 1);
+    assert_eq!(without_alarms(&spaced), None);
+}
+
+#[test]
+fn without_alarms_only_returns_safe_event_text() {
+    let m = "\u{feff}";
+    let header = "UID:one\r\nDTSTAMP:20270101T000000Z\r\n";
+    let start = "DTSTART:20270301T090000Z\r\n";
+    let rows: Vec<(&str, String, Option<String>)> = vec![
+        (
+            "marked end",
+            format!(
+                "{header}SUMMARY:One\r\n{start}BEGIN:VALARM\r\nACTION:DISPLAY\r\n\
+                 {m}END:VALARM\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
+            ),
+            None,
+        ),
+        (
+            "marked other end",
+            format!(
+                "{header}SUMMARY:One\r\n{start}BEGIN:VALARM\r\n\
+                 {m}END:VTODO\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\n"
+            ),
+            None,
+        ),
+        (
+            "marked nested begin",
+            format!(
+                "{header}BEGIN:VALARM\r\n{m}BEGIN:VALARM\r\nACTION:DISPLAY\r\n\
+                 TRIGGER:-PT5M\r\nEND:VALARM\r\nSUMMARY:One\r\n{start}"
+            ),
+            None,
+        ),
+        (
+            "marked end before rrule and another marked begin",
+            format!(
+                "{header}{start}BEGIN:VALARM\r\nACTION:DISPLAY\r\n\
+                 {m}END:VALARM\r\nRRULE:FREQ=DAILY;COUNT=5\r\n\
+                 {m}BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM\r\n"
+            ),
+            None,
+        ),
+        (
+            "marked unclosed begin",
+            format!("{header}{m}BEGIN:VALARM\r\nSUMMARY:One\r\n{start}"),
+            None,
+        ),
+        (
+            "folded marked begin and end",
+            format!(
+                "{header}{m}BEGIN:VAL\r\n ARM\r\n{m}END\r\n :VALARM\r\n\
+                 SUMMARY:One\r\n{start}"
+            ),
+            None,
+        ),
+        (
+            "marked parameters",
+            format!(
+                "{header}{m}BEGIN;X=1:VALARM\r\n{m}END;X=1:VALARM\r\n\
+                 SUMMARY:One\r\n{start}"
+            ),
+            None,
+        ),
+        (
+            "marked rrule",
+            format!("{header}SUMMARY:One\r\n{m}RRULE:FREQ=WEEKLY\r\n{start}"),
+            None,
+        ),
+    ];
+    for (name, body, expected) in rows {
+        let source = calendar_resource(&event(&body));
+        let expected = expected.map(|body| calendar_resource(&event(&body)));
+        match (without_alarms(&source), expected) {
+            (Some(text), Some(expected)) => {
+                assert!(Resource::parse(&text).is_some(), "{name}: {text}");
+                assert_eq!(text, expected, "{name}");
+            }
+            (None, None) => {}
+            (Some(text), None) => panic!("{name}: expected None, got {text}"),
+            (None, Some(_)) => panic!("{name}: expected cleaned event text"),
+        }
+    }
+}
+
+#[test]
+fn left_out_event_names_its_uid() {
+    let source = wrap(
+        &[
+            simple("repeated", "SUMMARY:First\r\n"),
+            simple("repeated", "SUMMARY:Again\r\n"),
+            event("UID:damaged\r\nSUMMARY:Broken\r\n"),
+            "BEGIN:VTODO\r\nUID:task\r\nEND:VTODO\r\n".to_owned(),
+            "BEGIN:VEVENT\r\nUID:unclosed\r\nSUMMARY:No end\r\n".to_owned()
+                + &simple("after", "SUMMARY:After\r\n"),
+        ]
+        .concat(),
+    );
+    let file = open(&source).unwrap();
+    let named: Vec<_> = file
+        .left_out()
+        .iter()
+        .map(|part| (part.uid.as_deref(), part.reason))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (Some("repeated"), Reason::Repeated),
+            (Some("damaged"), Reason::Unreadable),
+            (Some("task"), Reason::Task),
+            (Some("unclosed"), Reason::Unreadable),
+        ]
+    );
+}
+
+#[test]
+fn event_without_one_uid_is_told_apart() {
+    let head = "DTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\nSUMMARY:One\r\n";
+    let one = |lines: &str| event(&format!("{lines}{head}"));
+
+    let missing = open(&wrap(&one(""))).unwrap();
+    assert_eq!(missing.events().len(), 1);
+    assert_eq!(missing.events()[0].usable_uid(), None);
+    assert!(missing.events()[0].uid().starts_with("import-"));
+    assert_eq!(missing.left_out().len(), 0);
+
+    let repeated_missing = open(&wrap(&(one("") + &one("")))).unwrap();
+    assert_eq!(repeated_missing.events()[0].usable_uid(), None);
+    assert_eq!(repeated_missing.left_out()[0].reason, Reason::Repeated);
+    assert_eq!(repeated_missing.left_out()[0].uid, None);
+
+    let empty = open(&wrap(&one("UID:\r\n"))).unwrap();
+    assert!(empty.events().is_empty());
+    assert_eq!(empty.left_out()[0].reason, Reason::Unreadable);
+    assert_eq!(empty.left_out()[0].uid, None);
+
+    let two = open(&wrap(&one("UID:one\r\nUID:two\r\n"))).unwrap();
+    assert!(two.events().is_empty());
+    assert_eq!(two.left_out()[0].reason, Reason::Unreadable);
+    assert_eq!(two.left_out()[0].uid, None);
+
+    let same = open(&wrap(&one("UID:one\r\nUID:one\r\n"))).unwrap();
+    assert!(same.events().is_empty());
+    assert_eq!(same.left_out()[0].reason, Reason::Unreadable);
+    assert_eq!(same.left_out()[0].uid.as_deref(), Some("one"));
+
+    let before = open(&wrap(
+        &("BEGIN:VEVENT\r\nBEGIN:X-A\r\nUID:hidden\r\n".to_owned()
+            + &simple("after", "SUMMARY:After\r\n")),
+    ))
+    .unwrap();
+    let part = before
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Unreadable)
+        .unwrap();
+    assert_eq!(part.uid, None, "damage before the UID");
+    assert_eq!(before.events()[0].usable_uid(), Some("after"));
+
+    let after = open(&wrap(
+        &("BEGIN:VEVENT\r\nUID:one\r\n".to_owned() + &simple("after", "SUMMARY:After\r\n")),
+    ))
+    .unwrap();
+    let part = after
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Unreadable)
+        .unwrap();
+    assert_eq!(part.uid.as_deref(), Some("one"), "damage after the UID");
+    assert_eq!(after.events()[0].usable_uid(), Some("after"));
+
+    let folded = open(&wrap(&event(
+        "UID:on\r\n\r\n e\r\nDTSTAMP:20270101T000000Z\r\n\
+         DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+    )))
+    .unwrap();
+    assert_eq!(folded.events().len(), 1);
+    assert_eq!(folded.events()[0].uid(), "on");
+    assert_eq!(folded.events()[0].usable_uid(), None);
+    assert_eq!(
+        Resource::parse(&folded.resource(&folded.events()[0]))
+            .unwrap()
+            .uid(),
+        "one"
+    );
+
+    for uid in ["on\te", "caf\u{fffd}"] {
+        let source = wrap(&event(&format!(
+            "UID:{uid}\r\nDTSTAMP:20270101T000000Z\r\n\
+             DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n"
+        )));
+        let file = open(&source).unwrap();
+        assert_eq!(file.events().len(), 1, "uid={uid:?}");
+        assert_eq!(file.events()[0].usable_uid(), None, "uid={uid:?}");
+    }
+}
+
+#[test]
+fn import_still_names_an_event_without_uid() {
+    let source = wrap(&event(
+        "DTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+    ));
+    let file = open(&source).unwrap();
+    let event = &file.events()[0];
+    assert_eq!(event.usable_uid(), None);
+    assert!(event.uid().starts_with("import-"));
+    assert!(event.uid().ends_with("@stube"));
+    assert_eq!(file.left_out().len(), 0);
+    let resource = file.resource(event);
+    assert!(resource.contains(&format!("UID:{}", event.uid())));
+    assert!(Resource::parse(&resource).is_some());
+}
+
+#[test]
+fn left_out_event_says_that_it_is_private() {
+    let repeated = open(&wrap(
+        &(simple("one", "SUMMARY:One\r\n") + &simple("one", "SUMMARY:Again\r\nCLASS:PRIVATE\r\n")),
+    ))
+    .unwrap();
+    let part = repeated
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Repeated)
+        .unwrap();
+    assert_eq!(part.uid.as_deref(), Some("one"));
+    assert!(part.private);
+
+    let shared = open(&wrap(
+        &(simple("one", "SUMMARY:One\r\nCLASS:PRIVATE\r\n") + &simple("one", "SUMMARY:Again\r\n")),
+    ))
+    .unwrap();
+    let part = shared
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Repeated)
+        .unwrap();
+    assert_eq!(part.uid.as_deref(), Some("one"));
+    assert!(part.private, "another part made its UID private");
+
+    let public = open(&wrap(
+        &(simple("one", "SUMMARY:One\r\n") + &simple("one", "SUMMARY:Again\r\n")),
+    ))
+    .unwrap();
+    let part = public
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Repeated)
+        .unwrap();
+    assert!(!part.private);
+
+    let unclear = open(&wrap(
+        &(simple("pub", "SUMMARY:First\r\n")
+            + &simple("pub", "SUMMARY:Again\r\n")
+            + "BEGIN:VTODO\r\nUID:task\r\nEND:VTODO\r\n"
+            + "BEGIN:VEVENT\r\nUID:secret\r\nSUMMARY:Secret\r\nCLASS:PRIVATE\r\n"
+            + &simple("after", "SUMMARY:After\r\n")),
+    ))
+    .unwrap();
+    assert!(unclear.private_is_unclear());
+    assert!(unclear.left_out().iter().all(|part| part.private));
+
+    let tabbed = open(&wrap(
+        &(event(
+            "UID:a\tb\r\nDTSTAMP:20270101T000000Z\r\n\
+               DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+        ) + &event(
+            "UID:a\tb\r\nDTSTAMP:20270101T000000Z\r\n\
+                 DTSTART:20270301T090000Z\r\nSUMMARY:Again\r\nCLASS:PRIVATE\r\n",
+        )),
+    ))
+    .unwrap();
+    let part = tabbed
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Repeated)
+        .unwrap();
+    assert_eq!(part.uid, None);
+    assert!(part.private, "privacy uses the raw UID");
+}
+
+#[test]
+fn a_damaged_uid_is_not_named() {
+    let tail = b"\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+                 SUMMARY:One\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    let mut invalid_utf8 = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\n\
+                           PRODID:-//Example//Export//EN\r\nBEGIN:VEVENT\r\nUID:caf"
+        .to_vec();
+    invalid_utf8.push(0xe9);
+    invalid_utf8.extend_from_slice(tail);
+    let file = open_bytes(&invalid_utf8).unwrap();
+    let part = file
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Unreadable)
+        .unwrap();
+    assert_eq!(part.uid, None, "invalid UTF-8");
+
+    let bare_cr = wrap(&event(
+        "UID:one\rSUMMARY:x\r\nDTSTAMP:20270101T000000Z\r\n\
+         DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+    ));
+    let file = open(&bare_cr).unwrap();
+    let part = file
+        .left_out()
+        .iter()
+        .find(|part| part.reason == Reason::Unreadable)
+        .unwrap();
+    assert_eq!(part.uid, None, "bare CR");
+
+    for (name, uid) in [("NUL", "one\0"), ("replacement", "caf\u{fffd}")] {
+        let source = wrap(
+            &(format!("BEGIN:VEVENT\r\nUID:{uid}\r\nSUMMARY:One\r\n")
+                + &simple("after", "SUMMARY:After\r\n")),
+        );
+        let file = open(&source).unwrap();
+        let part = file
+            .left_out()
+            .iter()
+            .find(|part| part.reason == Reason::Unreadable)
+            .unwrap();
+        assert_eq!(part.uid, None, "{name}");
+    }
+}
+
+#[test]
+fn structure_damage_is_told_apart() {
+    let good = simple("good", "SUMMARY:Good\r\n");
+    let lost = simple("lost", "SUMMARY:Lost\r\n");
+    let series = simple("one", "SUMMARY:Series\r\nRRULE:FREQ=DAILY;COUNT=2\r\n");
+    let changed = "BEGIN:VEVENT\r\nUID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+                   RECURRENCE-ID:20270302T090000Z\r\nDTSTART:20270302T090000Z\r\n\
+                   SUMMARY:Changed\r\nEND:VEVENT\r\n";
+    let head = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Export//EN\r\n";
+    let tail = "UID:lost\r\nDTSTAMP:20270101T000000Z\r\n\
+                DTSTART:20270301T090000Z\r\nSUMMARY:Lost\r\nEND:VEVENT\r\n";
+    let mut invalid_begin = head.as_bytes().to_vec();
+    invalid_begin.push(0xe9);
+    invalid_begin.extend_from_slice(format!("{good}END:VCALENDAR\r\n").as_bytes());
+    let cases = [
+        (
+            "misspelt begin",
+            wrap(&(good.clone() + &format!("BEGINVEVENT\r\n{tail}"))).into_bytes(),
+        ),
+        (
+            "lost begin",
+            wrap(&(good.clone() + &format!("\u{fffd}BEGIN:VEVENT\r\n{tail}"))).into_bytes(),
+        ),
+        (
+            "after early end",
+            format!("{head}{good}END:VCALENDAR\r\n{lost}").into_bytes(),
+        ),
+        (
+            "broken changed day begin",
+            wrap(&(series.clone() + &changed.replacen("BEGIN:VEVENT", "BEGIN:VEVNT", 1)))
+                .into_bytes(),
+        ),
+        (
+            "unclosed changed day",
+            format!(
+                "{head}{series}{}END:VCALENDAR\r\n",
+                changed.strip_suffix("END:VEVENT\r\n").unwrap()
+            )
+            .into_bytes(),
+        ),
+        (
+            "changed day after early end",
+            format!("{head}{series}END:VCALENDAR\r\n{changed}").into_bytes(),
+        ),
+        ("invalid byte hides begin", invalid_begin),
+    ];
+    for (name, source) in cases {
+        let file = open_bytes(&source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert!(file.structure_is_damaged(), "{name}");
+    }
+
+    let missing_start = open(&wrap(&event("UID:one\r\nSUMMARY:One\r\n"))).unwrap();
+    assert!(!missing_start.structure_is_damaged());
+    assert_eq!(missing_start.left_out()[0].reason, Reason::Unreadable);
+
+    let mut invalid_title = wrap(&simple("one", "SUMMARY:caf\r\n")).into_bytes();
+    let at = invalid_title
+        .windows(3)
+        .position(|window| window == b"caf")
+        .unwrap()
+        + 3;
+    invalid_title.insert(at, 0xe9);
+    let invalid_title = open_bytes(&invalid_title).unwrap();
+    assert!(!invalid_title.structure_is_damaged());
+    assert_eq!(invalid_title.left_out()[0].reason, Reason::Unreadable);
+}
+
+#[test]
+fn characters_that_change_the_reading_are_structure_damage() {
+    let series = simple("one", "SUMMARY:Series\r\nRRULE:FREQ=DAILY;COUNT=2\r\n");
+    let changed = "BEGIN:VEVENT\r\nUID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+                   RECURRENCE-ID:20270302T090000Z\r\nDTSTART:20270302T090000Z\r\n\
+                   SUMMARY:Changed\r\nEND:VEVENT\r\n";
+    let simple_source = wrap(&simple("one", "SUMMARY:One\r\n"));
+    for whitespace in [" ", "\t", "\u{a0}", "\u{2003}"] {
+        for (where_, source) in [
+            (
+                "begin before",
+                simple_source.replacen("BEGIN:VEVENT", &format!("BEGIN:{whitespace}VEVENT"), 1),
+            ),
+            (
+                "begin after",
+                simple_source.replacen("BEGIN:VEVENT", &format!("BEGIN:VEVENT{whitespace}"), 1),
+            ),
+            (
+                "end before",
+                simple_source.replacen("END:VEVENT", &format!("END:{whitespace}VEVENT"), 1),
+            ),
+            (
+                "end after",
+                simple_source.replacen("END:VEVENT", &format!("END:VEVENT{whitespace}"), 1),
+            ),
+        ] {
+            let file =
+                open(&source).unwrap_or_else(|error| panic!("{whitespace:?} {where_}: {error:?}"));
+            assert!(file.structure_is_damaged(), "{whitespace:?} {where_}");
+        }
+    }
+    let trimmed_changed =
+        wrap(&(series.clone() + &changed.replacen("BEGIN:VEVENT", "BEGIN:VEVENT ", 1)));
+    assert!(open(&trimmed_changed).unwrap().structure_is_damaged());
+
+    for name in [
+        "DTSTART",
+        "DTEND",
+        "DURATION",
+        "RRULE",
+        "RDATE",
+        "EXDATE",
+        "RECURRENCE-ID",
+    ] {
+        let source = wrap(&format!(
+            "{}{name}:20270301T090000Z\r\n",
+            simple("one", "SUMMARY:One\r\n")
+        ));
+        let file = open(&source).unwrap();
+        assert!(file.structure_is_damaged(), "{name}");
+    }
+
+    let flag_only = wrap(&format!(
+        "{}DTSTART:20270301T090000Z\r\n",
+        simple("one", "SUMMARY:One\r\nCLASS:PRIVATE\r\n")
+    ));
+    let flag_only = open(&flag_only).unwrap();
+    assert!(flag_only.structure_is_damaged());
+    assert!(!flag_only.private_is_unclear());
+}
+
+#[test]
+fn repeated_or_odd_lines_are_not_structure_damage() {
+    let good = simple("good", "SUMMARY:Good\r\n");
+    let duplicate_prodid = wrap(&good).replacen(
+        "PRODID:-//Example//Export//EN\r\n",
+        "PRODID:-//Example//Export//EN\r\nPRODID:-//Other//Export//EN\r\n",
+        1,
+    );
+    for (name, source) in [
+        (
+            "invalid name",
+            wrap(&simple("one", "SUMMARY:One\r\nRR@LE:FREQ=WEEKLY\r\n")),
+        ),
+        ("second PRODID", duplicate_prodid),
+        (
+            "duplicate SUMMARY",
+            wrap(&simple("one", "SUMMARY:One\r\nSUMMARY:Two\r\n")),
+        ),
+        (
+            "unknown top-level part",
+            wrap(&(good.clone() + "BEGIN:VTASK\r\nX-A:1\r\nEND:VTASK\r\n")),
+        ),
+        (
+            "part of RFC 9073 in an event",
+            wrap(&simple(
+                "one",
+                "SUMMARY:One\r\nBEGIN:VLOCATION\r\nUID:place\r\nNAME:Hall\r\nEND:VLOCATION\r\n",
+            )),
+        ),
+        (
+            "bare CR",
+            wrap(&event(
+                "UID:one\rDTSTAMP:20270101T000000Z\r\n\
+                 DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+            )),
+        ),
+    ] {
+        let file = open(&source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert!(!file.structure_is_damaged(), "{name}");
+    }
+
+    for (name, source) in [
+        ("trailing blank lines", format!("{}\r\n\r\n", wrap(&good))),
+        (
+            "blank lines before normal line",
+            wrap(&event(
+                "UID:one\r\n\r\nDTSTAMP:20270101T000000Z\r\n\
+                 DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+            )),
+        ),
+        (
+            "byte order mark at file start",
+            format!("\u{feff}{}", wrap(&good)),
+        ),
+    ] {
+        let file = open(&source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        assert!(!file.structure_is_damaged(), "{name}");
+    }
+    assert!(!open(&wrap(&good)).unwrap().structure_is_damaged());
+}
+
+#[test]
+fn left_out_event_says_whether_it_was_an_event() {
+    let repeated = open(&wrap(
+        &(simple("one", "SUMMARY:One\r\n") + &simple("one", "SUMMARY:Again\r\n")),
+    ))
+    .unwrap();
+    assert!(repeated.left_out()[0].event);
+
+    let task = open(&wrap("BEGIN:VTODO\r\nUID:task\r\nEND:VTODO\r\n")).unwrap();
+    assert!(!task.left_out()[0].event);
+
+    for (name, part) in [
+        ("unclosed VTIMEZONE", "BEGIN:VTIMEZONE\r\nTZID:X\r\n"),
+        ("unclosed VTODO", "BEGIN:VTODO\r\nSUMMARY:Task\r\n"),
+    ] {
+        let source = wrap(&(part.to_owned() + &simple("after", "SUMMARY:After\r\n")));
+        let file = open(&source).unwrap();
+        let left = file
+            .left_out()
+            .iter()
+            .find(|part| part.reason == Reason::Unreadable)
+            .unwrap();
+        assert!(!left.event, "{name}");
+        assert_eq!(left.uid, None, "{name}");
+    }
+}
+
+#[test]
+fn time_zone_line_faults_belong_to_events() {
+    let zone = |fault: &str| {
+        format!(
+            "BEGIN:VTIMEZONE\r\nTZID:Custom\r\n{fault}BEGIN:STANDARD\r\n\
+             DTSTART:19700101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n\
+             END:STANDARD\r\nEND:VTIMEZONE\r\n"
+        )
+    };
+    let using_event = event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+         DTSTART;TZID=Custom:20270301T090000\r\nSUMMARY:One\r\n",
+    );
+    let used = open(&wrap(&(zone("RR@LE:bad\r\n") + &using_event))).unwrap();
+    assert!(!used.structure_is_damaged());
+    assert_eq!(used.events().len(), 1);
+    assert!(used.events()[0].has_line_fault());
+
+    let unused = open(&wrap(
+        &(zone("RR@LE:bad\r\n") + &simple("one", "SUMMARY:One\r\n")),
+    ))
+    .unwrap();
+    assert!(!unused.structure_is_damaged());
+    assert_eq!(unused.events().len(), 1);
+    assert!(!unused.events()[0].has_line_fault());
+
+    let hidden = open(&wrap(
+        &("BEGIN:VTIMEZONE\r\nTZID\r\nTZOFFSETFROM:+0100\r\nEND:VTIMEZONE\r\n".to_owned()
+            + &simple("one", "SUMMARY:One\r\n")),
+    ))
+    .unwrap();
+    assert!(hidden.structure_is_damaged());
+}
+
+#[test]
+fn line_faults_are_marked_per_event() {
+    let no_colon = open(&wrap(&simple(
+        "one",
+        "SUMMARY:One\r\nDESCRIPTION:First\r\nSecond\r\n",
+    )))
+    .unwrap();
+    assert!(!no_colon.structure_is_damaged());
+    assert!(no_colon.events().is_empty());
+    assert_eq!(no_colon.left_out()[0].reason, Reason::Unreadable);
+
+    let with_colon = open(&wrap(&simple(
+        "one",
+        "SUMMARY:One\r\nDESCRIPTION:First\r\nSecond:part\r\n",
+    )))
+    .unwrap();
+    assert!(!with_colon.structure_is_damaged());
+    assert_eq!(with_colon.events().len(), 1);
+    assert!(!with_colon.events()[0].has_line_fault());
+
+    let paragraph = open(&wrap(&simple(
+        "one",
+        "SUMMARY:One\r\nDESCRIPTION:First\r\n\r\n Second line\r\n",
+    )))
+    .unwrap();
+    assert!(!paragraph.structure_is_damaged());
+    assert_eq!(paragraph.events().len(), 1);
+    assert!(paragraph.events()[0].has_line_fault());
+
+    let indented_after_blank = open(&wrap(&event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         SUMMARY:One\r\n\r\n RRULE:FREQ=DAILY;COUNT=5\r\n",
+    )))
+    .unwrap();
+    assert!(!indented_after_blank.structure_is_damaged());
+    assert_eq!(indented_after_blank.events().len(), 1);
+    assert!(indented_after_blank.events()[0].has_line_fault());
+
+    let bom_line = open(&wrap(&event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\n\u{feff}SUMMARY:One\r\n\
+         DTSTART:20270301T090000Z\r\n",
+    )))
+    .unwrap();
+    assert!(!bom_line.structure_is_damaged());
+    assert_eq!(bom_line.events().len(), 1);
+    assert!(bom_line.events()[0].has_line_fault());
+
+    // Same UID: one unreadable part named "one". Different UIDs: one unreadable part with no UID.
+    let broken = |first: &str, second: &str| {
+        wrap(&format!(
+            "BEGIN:VEVENT\r\nUID:{first}\r\nDTSTAMP:20270101T000000Z\r\n\
+             DTSTART:20270301T090000Z\r\nSUMMARY:One\r\nENDVEVENT\r\nBEGINVEVENT\r\n\
+             UID:{second}\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270302T090000Z\r\n\
+             SUMMARY:Two\r\nEND:VEVENT\r\n"
+        ))
+    };
+    let same = open(&broken("one", "one")).unwrap();
+    assert!(!same.structure_is_damaged());
+    assert!(same.events().is_empty());
+    assert_eq!(same.left_out().len(), 1);
+    assert_eq!(same.left_out()[0].reason, Reason::Unreadable);
+    assert_eq!(same.left_out()[0].uid.as_deref(), Some("one"));
+
+    let different = open(&broken("one", "two")).unwrap();
+    assert!(!different.structure_is_damaged());
+    assert!(different.events().is_empty());
+    assert_eq!(different.left_out().len(), 1);
+    assert_eq!(different.left_out()[0].reason, Reason::Unreadable);
+    assert_eq!(different.left_out()[0].uid, None);
+
+    let neighbour = open(&wrap(
+        &(simple("bad", "SUMMARY:Bad\r\nRR@LE:FREQ=WEEKLY\r\n")
+            + &simple("good", "SUMMARY:Good\r\n")),
+    ))
+    .unwrap();
+    assert!(!neighbour.structure_is_damaged());
+    assert_eq!(neighbour.events().len(), 2);
+    let bad = neighbour
+        .events()
+        .iter()
+        .find(|event| event.uid() == "bad")
+        .unwrap();
+    let good = neighbour
+        .events()
+        .iter()
+        .find(|event| event.uid() == "good")
+        .unwrap();
+    assert!(bad.has_line_fault());
+    assert!(!good.has_line_fault());
+}
+
+#[test]
+fn a_cut_uid_is_not_usable_to_a_feed() {
+    let cut = |tail: &str, day: &str, title: &str| {
+        format!(
+            "BEGIN:VEVENT\r\nUID:040000000000000000000000000000000000000000000000000000000000\r\n\
+             {tail}\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:{day}T090000Z\r\n\
+             SUMMARY:{title}\r\nEND:VEVENT\r\n"
+        )
+    };
+    let file = open(&wrap(
+        &(cut("1", "20270301", "One") + &cut("2", "20270302", "Two")),
+    ))
+    .unwrap();
+    assert!(!file.structure_is_damaged());
+    assert!(file.events().is_empty());
+    assert_eq!(file.left_out().len(), 2);
+    assert!(file.left_out().iter().all(|part| part.uid.is_none()));
+
+    let cut_bom = open(&wrap(&event(
+        "UID:on\r\n\u{feff}DTSTAMP:20270101T000000Z\r\n\
+         DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n",
+    )))
+    .unwrap();
+    assert!(!cut_bom.structure_is_damaged());
+    assert_eq!(cut_bom.events().len(), 1);
+    assert_eq!(cut_bom.events()[0].usable_uid(), None);
+    assert!(cut_bom.events()[0].has_line_fault());
+}
+
+#[test]
+fn a_fault_in_a_repeated_part_reaches_the_event() {
+    let series = simple("one", "SUMMARY:Series\r\n");
+    for (name, bad_line) in [
+        ("invalid recurrence name", "RECURRENCE@ID:20270302T090000Z"),
+        ("missing colon", "RECURRENCE-ID"),
+    ] {
+        let changed = event(&format!(
+            "UID:one\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+             {bad_line}\r\nSUMMARY:Again\r\n"
+        ));
+        for (order, source) in [
+            ("before", wrap(&(changed.clone() + &series))),
+            ("after", wrap(&(series.clone() + &changed))),
+        ] {
+            let file = open(&source).unwrap();
+            assert!(!file.structure_is_damaged(), "{name} {order}");
+            assert!(
+                file.events().iter().all(FileEvent::has_line_fault),
+                "{name} {order}"
+            );
+            if order == "after" || name == "invalid recurrence name" {
+                assert_eq!(file.events().len(), 1, "{name} {order}");
+                assert!(file.events()[0].has_line_fault(), "{name} {order}");
+            } else {
+                assert!(file.events().is_empty(), "{name} {order}");
+                assert_eq!(file.left_out()[0].reason, Reason::Unreadable);
+            }
+            assert_eq!(
+                file.left_out()
+                    .iter()
+                    .filter(|part| part.reason == Reason::Repeated)
+                    .count(),
+                1,
+                "{name} {order}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_undefined_zone_uses_a_faulty_zone_fault() {
+    for (name, tzid_line) in [
+        ("line break cut", "TZID:Custom Long\r\nName"),
+        ("bare CR cut", "TZID:Custom Long\rName"),
+    ] {
+        let zone = format!(
+            "BEGIN:VTIMEZONE\r\n{tzid_line}\r\nBEGIN:STANDARD\r\n\
+             DTSTART:19700101T000000\r\nTZOFFSETFROM:+0100\r\nTZOFFSETTO:+0100\r\n\
+             END:STANDARD\r\nEND:VTIMEZONE\r\n"
+        );
+        let using = event(
+            "UID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+             DTSTART;TZID=Custom Long Name:20270301T090000\r\nSUMMARY:One\r\n",
+        );
+        let file = open(&wrap(&(zone + &using))).unwrap();
+        assert!(!file.structure_is_damaged(), "{name}");
+        assert_eq!(file.events().len(), 1, "{name}");
+        assert!(file.events()[0].has_line_fault(), "{name}");
+    }
+}
+
+#[test]
+fn an_end_property_is_a_fault_and_a_begin_remains_structure() {
+    let end_property = open(&wrap(&event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         DESCRIPTION:Party\r\nStart: 9am\r\nEnd: 5pm\r\n",
+    )))
+    .unwrap();
+    assert!(!end_property.structure_is_damaged());
+    assert!(end_property.events().is_empty());
+    assert_eq!(end_property.left_out()[0].reason, Reason::Unreadable);
+
+    let begin_property = open(&wrap(&event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         DESCRIPTION:Party\r\nBegin: 9am\r\nEnd: 5pm\r\n",
+    )))
+    .unwrap();
+    assert!(begin_property.structure_is_damaged());
+}
+
+#[test]
+fn bare_cr_in_the_calendar_and_lines_after_the_end() {
+    let good = simple("good", "SUMMARY:Good\r\n");
+    let bare_cr = wrap(&format!("X-NOTE:a\rb\r\n{good}"));
+    assert!(open(&bare_cr).unwrap().structure_is_damaged());
+
+    let comment = format!("{}\u{1a}\r\n", wrap(&good));
+    assert!(!open(&comment).unwrap().structure_is_damaged());
+
+    let named = format!("{}X-SERVER: hello\r\n", wrap(&good));
+    assert!(open(&named).unwrap().structure_is_damaged());
+}
+
+#[test]
+fn missing_fault_and_uid_cases() {
+    let series = simple("one", "SUMMARY:Series\r\nRRULE:FREQ=DAILY;COUNT=2\r\n");
+    let changed_fault = "BEGIN:VEVENT\r\nUID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+                         RECURRENCE-ID:20270302T090000Z\r\nDTSTART:20270302T090000Z\r\n\
+                         RR@LE:FREQ=WEEKLY\r\nSUMMARY:Changed\r\nEND:VEVENT\r\n";
+    let changed = open(&wrap(&(series.clone() + changed_fault))).unwrap();
+    assert!(!changed.structure_is_damaged());
+    assert_eq!(changed.events().len(), 1);
+    assert!(changed.events()[0].has_line_fault());
+
+    let head = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Example//Export//EN\r\n";
+    let indented_begin = format!(
+        "{head}\r\n BEGIN:VEVENT\r\nUID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+         DTSTART:20270301T090000Z\r\nSUMMARY:One\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    assert!(open(&indented_begin).unwrap().structure_is_damaged());
+    let indented_end = format!(
+        "{head}BEGIN:VEVENT\r\nUID:one\r\nDTSTAMP:20270101T000000Z\r\n\
+         DTSTART:20270301T090000Z\r\nSUMMARY:One\r\n\r\n END:VEVENT\r\nEND:VCALENDAR\r\n"
+    );
+    assert!(open(&indented_end).unwrap().structure_is_damaged());
+
+    let repeated_cr = event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         SUMMARY:Again\rX:y\r\n",
+    );
+    let series_one = simple("one", "SUMMARY:Series\r\n");
+    let cr = open(&wrap(&(series_one.clone() + &repeated_cr))).unwrap();
+    assert!(!cr.structure_is_damaged());
+    assert_eq!(cr.events().len(), 1);
+    assert!(cr.events()[0].has_line_fault());
+
+    let empty_begin_calendar = wrap("BEGIN:\r\nEND:\r\n");
+    assert!(open(&empty_begin_calendar).unwrap().structure_is_damaged());
+    let empty_begin_part = wrap(&event(
+        "UID:one\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         BEGIN:\r\nEND:\r\nSUMMARY:One\r\n",
+    ));
+    assert!(open(&empty_begin_part).unwrap().structure_is_damaged());
+
+    let repeated_bad_uid = event(
+        "UID:one\r\nUID:two\r\nDTSTAMP:20270101T000000Z\r\nDTSTART:20270301T090000Z\r\n\
+         SUMMARY:Again\r\n",
+    );
+    let bad = open(&wrap(&(series_one + &repeated_bad_uid))).unwrap();
+    assert!(!bad.structure_is_damaged());
+    assert_eq!(bad.events().len(), 1);
+    assert_eq!(bad.events()[0].usable_uid(), None);
+    assert_eq!(bad.left_out()[0].reason, Reason::Repeated);
+    assert_eq!(bad.left_out()[0].uid, None);
 }
