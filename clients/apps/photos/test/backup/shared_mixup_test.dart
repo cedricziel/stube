@@ -5,12 +5,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
-import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/backup_stage.dart';
 import 'package:photos/backup/content_time.dart';
 import 'package:photos/backup/covered_library.dart';
+import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/library_source.dart';
 
 const _scope = AccountScope(server: 'https://home.example', account: 'ada');
@@ -107,6 +107,8 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late BackupLedger ledger;
   late Directory folder;
+  // The ledgers' files, apart from the folder the copies are staged in.
+  late Directory ledgers;
   late _Library library;
   late Map<String, String> sent;
   late List<Set<String>> readAgain;
@@ -116,7 +118,11 @@ void main() {
     sent = {};
     readAgain = [];
     folder = Directory.systemTemp.createTempSync('shared_mixup');
-    ledger = await BackupLedger.open(NativeDatabase.memory(), _scope);
+    ledgers = Directory.systemTemp.createTempSync('shared_mixup_ledgers');
+    ledger = await createBackupLedger(
+      File('${ledgers.path}/ledger.db'),
+      _scope,
+    );
     await ledger.registerDevice(
       id: 'dev-1',
       owner: _scope,
@@ -128,6 +134,7 @@ void main() {
   tearDown(() async {
     await ledger.close();
     folder.deleteSync(recursive: true);
+    ledgers.deleteSync(recursive: true);
   });
 
   AssetKey key(String id, [String resource = 'photo']) =>
@@ -183,7 +190,10 @@ void main() {
     final probe = Directory('${folder.path}/probe')..createSync();
     String? hash;
     int? size;
-    final other = await BackupLedger.open(NativeDatabase.memory(), _scope);
+    final other = await createBackupLedger(
+      File('${ledgers.path}/other.db'),
+      _scope,
+    );
     await other.registerDevice(
       id: 'dev-1',
       owner: _scope,
