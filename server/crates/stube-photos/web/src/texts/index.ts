@@ -5,6 +5,7 @@ import type { AlbumPhotosTexts } from "./album-photos-en.ts";
 import type { AlbumsTexts } from "./albums-en.ts";
 import { en } from "./en.ts";
 import type { ImportTexts } from "./import-en.ts";
+import type { MountedTexts } from "./mounted-en.ts";
 import type { PhonesTexts } from "./phones-en.ts";
 import type { UploadTexts } from "./upload-en.ts";
 
@@ -14,6 +15,7 @@ export type PhotosTexts = typeof en & { albums?: AlbumsTexts; albumPage?: AlbumP
   phones?: PhonesTexts;
   imports?: ImportTexts;
   upload?: UploadTexts;
+  mounted?: MountedTexts;
 };
 
 /** Under which a window hands its texts to the components inside it. */
