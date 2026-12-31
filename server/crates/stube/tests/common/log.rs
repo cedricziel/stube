@@ -15,9 +15,11 @@ impl Log {
             let writer = Arc::clone(&buffer);
             // The same target caps as the server, so the finest level is read without
             // transport and MCP message records that repeat whole bodies.
-            let filter = tracing_subscriber::EnvFilter::new(
-                "trace,hyper_util=warn,hyper=warn,h2=warn,reqwest=warn,rustls=warn,rmcp=warn",
-            );
+            let quiet: Vec<_> = stube::telemetry::QUIET_TARGETS
+                .iter()
+                .map(|target| format!("{target}=warn"))
+                .collect();
+            let filter = tracing_subscriber::EnvFilter::new(format!("trace,{}", quiet.join(",")));
             let _ = tracing_subscriber::fmt()
                 .with_env_filter(filter)
                 .with_span_events(

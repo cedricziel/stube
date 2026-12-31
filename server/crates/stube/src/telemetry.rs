@@ -242,10 +242,11 @@ fn record_caps(level: LevelFilter) -> Targets {
     Targets::new()
         .with_default(LevelFilter::TRACE)
         .with_target(EXIF_PARSER, level)
-        .with_targets(TRANSPORT_TARGETS.map(|target| (target, LevelFilter::WARN)))
+        .with_targets(QUIET_TARGETS.map(|target| (target, LevelFilter::WARN)))
 }
 
-const TRANSPORT_TARGETS: [&str; 6] = ["hyper_util", "hyper", "h2", "reqwest", "rustls", "rmcp"];
+/// Libraries whose trace and debug records repeat transport details or whole tool answers.
+pub const QUIET_TARGETS: [&str; 6] = ["hyper_util", "hyper", "h2", "reqwest", "rustls", "rmcp"];
 
 /// Spans and events of the export path itself (gRPC, HTTP/2, `OpenTelemetry`'s own
 /// logs) are never traced: exporting them would make every export produce more to
@@ -798,9 +799,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn mcp_message_records_are_capped() {
+    fn quiet_targets_are_capped_at_trace_and_debug() {
         let filter = record_caps(LevelFilter::WARN);
-        assert!(!filter.would_enable("rmcp::service", &tracing::Level::TRACE));
+        for level in [tracing::Level::TRACE, tracing::Level::DEBUG] {
+            assert!(!filter.would_enable("rmcp::service", &level));
+            assert!(!filter.would_enable("hyper::proto", &level));
+            assert!(!filter.would_enable("rustls::client", &level));
+        }
         assert!(filter.would_enable("stube_calendar::feed", &tracing::Level::TRACE));
     }
 

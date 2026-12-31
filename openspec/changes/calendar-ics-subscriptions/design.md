@@ -496,7 +496,9 @@ shown" and, apart from it, "1 event could not be read". When another server answ
 owner reads "example.org, answered by files.example.net". After 429 the page says when they can
 ask again and keeps what was typed. The owner's menu has **Refresh now**, **New
 address**, rename, colour, share and **Unsubscribe**. After a subscription or a press the page
-asks `GET /calendars` again for up to 30 seconds, which reads what the job stored. The share
+asks `GET /calendars` again for up to 30 seconds, which reads what the job stored. A client
+cannot always tell that a requested read is done; when the 30 seconds are over the page shows
+what it has. The share
 panel offers only "can see". The form clears the address when it closes. Existing components
 of `@stube/ui` and the calendar's `Naming` form are enough. German and formal German follow.
 

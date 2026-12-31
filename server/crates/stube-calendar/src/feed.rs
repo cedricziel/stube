@@ -526,27 +526,29 @@ async fn finish(
         .await
         .map_err(database_error)?;
     }
-    match result {
-        Ok(done) if !done.prepared.has_events => {
-            let household = tx.household().uuid();
-            let stored: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM events
-                 WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
-            )
-            .bind(household)
-            .bind(place.column())
-            .fetch_one(tx.conn())
-            .await
-            .map_err(database_error)?;
-            if stored > 0 {
+    let empty = matches!(&result, Ok(done) if !done.prepared.has_events);
+    let result = if empty {
+        let household = tx.household().uuid();
+        let stored: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM events
+             WHERE household_id=$1 AND calendar_id IS NOT DISTINCT FROM $2",
+        )
+        .bind(household)
+        .bind(place.column())
+        .fetch_one(tx.conn())
+        .await
+        .map_err(database_error)?;
+        match result {
+            Ok(done) if stored > 0 => {
                 drop(done.slot);
-                store_failure(&mut tx, place, attempt, SubscriptionProblem::Empty).await?;
-            } else if let Some(problem) =
-                store_success(ctx, &mut tx, place, attempt, done.prepared, &done.slot).await?
-            {
-                store_failure(&mut tx, place, attempt, problem).await?;
+                Err(SubscriptionProblem::Empty)
             }
+            other => other,
         }
+    } else {
+        result
+    };
+    match result {
         Ok(done) => {
             if let Some(problem) =
                 store_success(ctx, &mut tx, place, attempt, done.prepared, &done.slot).await?
