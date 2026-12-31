@@ -38,12 +38,53 @@ standing approval, with a question that names the server and not the address.
 - **AND** the 21st added calendar gets 507 `urn:stube:problem:insufficient-storage`
 - **AND** a standing approval of an assistant subscribes to nothing without a new yes
 
+### Requirement: Limit what one person can cause
+
+Subscribing, entering a new address, restoring a subscription and refreshing by hand SHALL
+share one limit: at most 10 requests that ask for a read in any 60 minutes, for each person in
+a household, over all their subscriptions and all clients. The next one SHALL get 429 with
+`Retry-After` before anything is changed or queued. Ending a subscription SHALL give nothing
+back and SHALL never be limited.
+
+#### Scenario: Eleventh request
+
+- **WHEN** a member has subscribed, changed an address, restored and refreshed 10 times within the hour, over several calendars and partly through an assistant, and tries each of the four once more
+- **THEN** each answer is 429 `urn:stube:problem:rate-limited` with the seconds until the oldest of the 10 is an hour old in `Retry-After`, and an assistant reads the same time in the text
+- **AND** no calendar, address or restore is stored, no job is queued and the feed receives no request
+
+#### Scenario: Delete and subscribe again
+
+- **WHEN** that member ends all their subscriptions and subscribes again
+- **THEN** the subscriptions end and the new one gets 429
+
+#### Scenario: The hour rolls
+
+- **WHEN** the oldest of the 10 requests is an hour old
+- **THEN** one more request is accepted, also with the `Idempotency-Key` that got 429
+
+#### Scenario: What counts once and what does not
+
+- **WHEN** an accepted request is repeated with the same `Idempotency-Key`, a request is refused, or a refresh by hand causes no read because the last one was less than a minute ago
+- **THEN** the repetition counts no second time and the other two count nothing, also when the 10 are used up
+
+#### Scenario: Two at the same moment
+
+- **WHEN** 9 are used and two requests arrive together
+- **THEN** one is accepted and the other gets 429
+
+#### Scenario: Other people and the hourly read
+
+- **WHEN** one member has used up their 10
+- **THEN** another member, and a member of another household, can still subscribe, and the hourly reads of every calendar go on
+- **AND** a person who may not refresh a calendar gets 403 or 404 as before, and never 429
+
 ### Requirement: Only public HTTPS addresses
 
 Stube SHALL read a feed only over HTTPS on port 443 and only from public internet addresses.
 It SHALL check the address and every redirect, and SHALL connect only to a network address
-that it checked. Private, local and other special addresses and the server's own networks
-SHALL be refused. A `webcal:` address SHALL be read as `https:`.
+that it checked. It SHALL refuse private, local and other special addresses, the networks that
+the server process sees on its own interfaces, and ranges that the operator denies. A
+`webcal:` address SHALL be read as `https:`.
 
 #### Scenario: Refused at once
 
@@ -52,8 +93,13 @@ SHALL be refused. A `webcal:` address SHALL be read as `https:`.
 
 #### Scenario: Name in the home network
 
-- **WHEN** the name in an address resolves only to `192.168.1.10`, or to an address in the server's own IPv6 network
+- **WHEN** the name in an address resolves only to `192.168.1.10`, to a public IPv6 address in the /64 of an interface that the server process sees, or to an address in a range that the operator denies
 - **THEN** no connection is made, and the owner sees that Stube does not read this address
+
+#### Scenario: Server in a container
+
+- **WHEN** an operator reads how to run Stube in a container
+- **THEN** the guide says that the container may not see the home's public IPv6 network, that Stube then cannot refuse it by itself, and how to deny the prefix of the home
 
 #### Scenario: Redirect
 
@@ -77,6 +123,11 @@ SHALL cause no read. A request to refresh SHALL answer 202 before the feed is re
 - **WHEN** the owner asks once through REST and once through MCP
 - **THEN** both get the same calendar, and the job reads the feed
 - **AND** a request within a minute of the last attempt, or with the same `Idempotency-Key`, causes no second read
+
+#### Scenario: Too many requests
+
+- **WHEN** the owner has used up the 10 requests of the hour and the last attempt is more than a minute ago
+- **THEN** the answer is 429 `urn:stube:problem:rate-limited` with `Retry-After`, and no job is queued
 
 #### Scenario: Others cannot ask
 
@@ -114,6 +165,51 @@ repeating it SHALL change nothing.
 
 - **WHEN** a feed has an event with a `UID` that the household's calendar or somebody else's calendar has too
 - **THEN** that other event does not change, and nothing tells that it exists
+
+### Requirement: Never store private events of a feed
+
+Stube SHALL store no part of an event whose `CLASS` is anything but `PUBLIC`: `PRIVATE`,
+`CONFIDENTIAL` and unknown values. A missing `CLASS` SHALL mean public. When any part of a
+`UID` is private, its whole series SHALL be left out. This SHALL hold for every subscription,
+shared or not. Only the owner SHALL learn how many events are left out for this reason, each
+`UID` counted once and apart from events that could not be read.
+
+#### Scenario: Private events in a new subscription
+
+- **WHEN** a member who shares with nobody subscribes to a feed with one event without `CLASS`, one `PUBLIC`, one `PRIVATE`, one `CONFIDENTIAL` and one `X-SECRET`
+- **THEN** the first two are there, `subscription.private` is 3 and `subscription.skipped` is 0 for the owner over REST and MCP, and web and Hub say "3 private events are not shown"
+- **AND** no title, text, time or `UID` of the three is in any table, log line, answer or export
+
+#### Scenario: One private day
+
+- **WHEN** a weekly series is public and two of its changed days are `PRIVATE`, or the feed repeats a part of it as `PRIVATE`
+- **THEN** no day of the series is stored and `private` is 1
+
+#### Scenario: A public event becomes private
+
+- **WHEN** an event that was visible, found by search and copied to a phone is `PRIVATE` in the next good read
+- **THEN** it is gone from REST, MCP, web, Hub, search and `objects/resolve`, a new export does not have it, its CalDAV address is 404, and the calendar's tag changes so that the phone drops its copy
+- **AND** a person with whom the calendar is shared, and the owner, get the answer for an unknown event
+
+#### Scenario: Private and damaged
+
+- **WHEN** an event that was visible comes back marked `PRIVATE` and is also damaged or too large
+- **THEN** its stored version is removed and it counts in `private` only
+
+#### Scenario: Only private events remain
+
+- **WHEN** a calendar has events and the feed now has only private ones
+- **THEN** the read is a success: every stored event is removed, the state is `current`, `refreshed_at` is new, and the owner sees how many are not shown
+
+#### Scenario: Public again
+
+- **WHEN** the event is public in a later read
+- **THEN** it is there once
+
+#### Scenario: Others do not learn of them
+
+- **WHEN** a person with whom the calendar is shared lists calendars through REST, MCP, web and Hub
+- **THEN** neither the number nor a hint of private events is in the answer, and someone who cannot see the calendar, or is in another household, gets the answer for an unknown one
 
 ### Requirement: Show cancelled events as cancelled
 
@@ -154,7 +250,7 @@ refreshed. Only the owner SHALL learn the reason. The next good read SHALL end t
 
 #### Scenario: Suddenly empty
 
-- **WHEN** a calendar has events and the feed is a complete calendar without any event
+- **WHEN** a calendar has events and the feed is a complete calendar without any event, not even a private one
 - **THEN** all events stay and the state is `failing` with the reason `empty` for the owner
 - **AND** a new subscription to an empty calendar is `current` with no events
 
@@ -262,7 +358,8 @@ SHALL stay.
 #### Scenario: What the owner is asked before sharing
 
 - **WHEN** the owner shares the calendar on the web, in Hub or through an assistant
-- **THEN** the question says that all events can be seen, also those marked private and those that the feed adds later, and offers or names only "can see"
+- **THEN** the question says that all events can be seen, also those that the feed adds later, and offers or names only "can see"
+- **AND** it does not say that events marked private can be seen, because none is there, and says nothing of their number
 
 #### Scenario: Owner leaves or becomes a guest
 
@@ -294,6 +391,7 @@ SHALL be able to bring it back for 30 days. After that the sealed address SHALL 
 
 - **WHEN** the owner restores it within 30 days
 - **THEN** only they see it, with the events and IDs from before, and the feed is read again
+- **AND** when their 10 requests of the hour are used up, the answer is 429 `urn:stube:problem:rate-limited` and it stays deleted and restorable
 
 #### Scenario: Not the owner
 
@@ -322,6 +420,11 @@ subscribing.
 - **WHEN** the request is repeated with the same `Idempotency-Key`
 - **THEN** the first answer is returned and the feed is read once
 
+#### Scenario: Too many requests
+
+- **WHEN** the owner has used up the 10 requests of the hour
+- **THEN** the answer is 429 `urn:stube:problem:rate-limited` with `Retry-After`, and the old address stays in use
+
 #### Scenario: Not the owner
 
 - **WHEN** a person who only sees the calendar, or a member of another household, sends an address
@@ -341,7 +444,7 @@ refreshed. They SHALL contain neither the address nor the server.
 #### Scenario: Account export
 
 - **WHEN** the owner exports their account
-- **THEN** the archive has one file for each event, without alarms, and `calendar.json` with name, colour, `subscribed` and the time of the last success
+- **THEN** the archive has one file for each stored event, without alarms and without a word or number about private events, and `calendar.json` with name, colour, `subscribed` and the time of the last success
 
 #### Scenario: Somebody else's export
 

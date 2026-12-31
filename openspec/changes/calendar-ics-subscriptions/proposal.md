@@ -36,7 +36,12 @@ give the same answers.
   event looks like any other.
 - The address is treated as a password. It is sealed, never returned, logged or exported, and
   only the owner learns the name of the server.
+- An event that the feed marks as anything but public is never stored, also while nobody else
+  sees the calendar. The owner sees only how many there are.
 - Alarms in the feed are left out. No phone rings because of a subscription.
+- The owner can enter a new address when the school sends one. This is in the first release.
+- A person can ask for at most 10 reads in an hour, over all their subscriptions. The hourly
+  reads do not count.
 - The core gets the first part of the guarded client for outgoing requests that
   [`notifications-and-outbound`](../notifications-and-outbound/design.md) planned. No mail,
   push or notification comes with it.
@@ -51,7 +56,7 @@ give the same answers.
 
 ### Modified Capabilities
 
-None in `openspec/specs`. Three unarchived changes are amended when their part is built, see
+None in `openspec/specs`. Four unarchived changes are amended when their part is built, see
 [Spec amendments](design.md#spec-amendments).
 
 ## Impact
@@ -85,6 +90,7 @@ Standards: RFC 5545 (iCalendar: `UID`, `RECURRENCE-ID`, `STATUS`), RFC 4791 and 
 - Publishing a calendar of Stube as a feed.
 - Changing an event of a feed, answering an invitation in it, or copying single events out.
 - Plain HTTP, other ports than 443, and addresses in the home network.
+- Showing private events of a feed to its owner, or choosing to store them.
 - Mail, Web Push, notifications about changes, and reminders for a feed.
 - Conditional requests (`ETag`, `If-Modified-Since`) and intervals that the feed suggests.
 - Limits and options of the guarded client that this change does not use, see design

@@ -84,8 +84,19 @@ interface http-outbound {
 `notifications-and-outbound`: they also refuse the server's own networks. A home with public
 IPv6 has a NAS at a global address, and a list of private ranges alone would let a feed reach
 it. The rule reads each interface at every lookup and refuses its address and, for IPv6, its
-/64. Other prefixes of the home belong in `[http_outbound] deny`. The host adds
-`identity.egress_deny` to it, so an operator who has set that one is protected here too.
+/64.
+
+**The limit of that rule: it knows only the interfaces that the server process sees.** In a
+container on a bridge network these are the container's own. The home's public /64 is on the
+host, so the rule does not find it, and a feed could name a NAS there. The same holds behind a
+reverse proxy on another machine, for a second /64 of the home and for the router's public
+IPv4 address. Stube cannot tell from inside that something is missing. `[http_outbound] deny`
+closes the gap: the operator lists the prefix that the provider gave the home, often a /56.
+With host networking the /64 is visible and needs no entry. When the provider changes the
+prefix, the entry has to change too. The operator guide must say all of this, with an example
+and a way to look the prefix up, in the pull request that brings the client. Private and
+unique-local ranges are refused everywhere and need no entry. The host adds
+`identity.egress_deny` to the list, so an operator who has set that one is protected here too.
 
 **Which client.** `reqwest` with a resolver that returns only checked addresses, as in
 Identity. It connects to nothing else, so a second answer of a name server is never used. The
@@ -115,12 +126,27 @@ CREATE TABLE subscriptions (
     attempted_at timestamptz,
     refreshed_at timestamptz, -- the last success
     problem text,             -- one of the fixed reasons. null: none
-    skipped integer NOT NULL DEFAULT 0,
+    skipped integer NOT NULL DEFAULT 0,  -- events that could not be read
+    withheld integer NOT NULL DEFAULT 0, -- private events, of which nothing is kept
     PRIMARY KEY (household_id, calendar_id),
     FOREIGN KEY (household_id, calendar_id) REFERENCES calendars (household_id, id)
         ON DELETE CASCADE
 );
 SELECT core.enable_tenant_isolation('subscriptions');
+-- When a person asked for a read, for the limit of an hour. It hangs on their private
+-- calendar and not on the subscription, so that deleting one gives nothing back.
+CREATE TABLE subscription_requests (
+    household_id uuid NOT NULL,
+    id uuid NOT NULL,
+    private_id uuid NOT NULL,
+    asked_at timestamptz NOT NULL,
+    PRIMARY KEY (household_id, id),
+    FOREIGN KEY (household_id, private_id) REFERENCES calendars (household_id, id)
+        ON DELETE CASCADE
+);
+CREATE INDEX subscription_requests_recent
+    ON subscription_requests (household_id, private_id, asked_at);
+SELECT core.enable_tenant_isolation('subscription_requests');
 ```
 
 The calendar keeps the type `calendar/added` and its row in `calendars`, so shares, colours,
@@ -137,6 +163,7 @@ Clients know its `kind`. A new kind would break lists of kinds that they hold on
 | `server` | Owner | The host name of the address, in ASCII form |
 | `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `empty` or `sealed` |
 | `skipped` | Owner | How many events could not be read |
+| `private` | Owner | How many events the feed marks as private. They are not stored |
 
 **Read-only.** `Place` gets `subscribed`. `edits()` and `editable()` are then false for
 everyone, and every write asks one of them. A caller who may write and not read finds no
@@ -150,7 +177,8 @@ It is sealed with `ctx.sealer()` for the purpose `stube/calendar/feed-address/v1
 household and calendar as context. A copy of the row in another calendar does not open. It is
 opened in the job, and for the server name in the owner's list.
 
-It is never returned, also not to its owner. A person who has lost it finds it at the school.
+Only the owner sees the server, and nobody sees more. The address is never returned, also not
+to its owner. A person who has lost it finds it at the school.
 A screen, an assistant's memory or a screenshot could otherwise carry it on. The path and the
 query never appear in a route of ours, so no access log has them. The job's payload is the
 calendar ID. The audit and replay of MCP keep a keyed hash of the arguments. The replay of
@@ -187,6 +215,30 @@ The hourly job also deletes the address of a calendar without an owner, and taki
 deletes it at once. A failed read is not repeated before the next hour. Only a failure of our
 own database is.
 
+**Ten requests in an hour.** Subscribing, a new address, a restore and **Refresh now** each make
+the server send a request to a place that a person chose. One rule covers the four, in one
+function that each calls after access and input are checked and before it changes or queues
+anything:
+
+1. The transaction holds the household lock, as every change of a calendar does. So two
+   requests of one person count one after the other.
+2. It deletes the person's rows that are older than 60 minutes and counts the rest. With 10
+   it answers 429 `rate-limited`, with `Retry-After` until the oldest is 60 minutes old. The
+   time is the clock after the lock and not the start of the transaction.
+3. Otherwise it adds a row, in the same transaction as the change, the job and the kept answer.
+
+A refused or failed request rolls back and counts nothing. A repeated one gets the kept answer
+before this rule is asked. The 429 itself is not kept, so the same key works later. **Refresh
+now** within a minute of the last attempt, or while an immediate read is waiting, asks for no
+read, so it answers as usual and counts nothing. The hourly job never counts and is never
+stopped by the limit. It also deletes old rows of people who did not come back.
+
+The rows belong to the person and not to a calendar, so deleting and subscribing again resets
+nothing. The limit holds for a person in one household, because each transaction acts in one.
+Someone in two households has it in each. MCP has no header for the wait, so the text of the
+problem names it too. The limit of the gateway stays as it is: it counts requests to Stube, and
+this one counts requests that Stube sends.
+
 ### 5. What a refresh does with the events
 
 The code of the import splits the feed and compares each event by a digest that ignores
@@ -201,8 +253,10 @@ no caller.
 | A changed day (`RECURRENCE-ID`) | Part of the text of its `UID`, which is replaced as a whole |
 | `STATUS:CANCELLED` | Stays, and is shown as cancelled, see decision 6 |
 | `UID` missing | The event is deleted, and search forgets it |
-| `UID` there, but damaged or too large | The stored event stays and counts in `skipped` |
-| No event at all, and Stube has some | A failure, `empty` |
+| Any part of a `UID` is private | Nothing is stored. A stored event of that `UID` is deleted like a missing one. Counts once in `private` |
+| `UID` there, but damaged or too large, and not private | The stored event stays and counts in `skipped` |
+| Only private events | A success. The stored events are deleted |
+| No event at all, private ones included, and Stube has some | A failure, `empty` |
 
 For the damaged ones, `LeftOut` of `stube-ical` learns the `UID`. A feed that shrinks without
 being empty counts as true: a new school year looks like that. An empty one is kept until the
@@ -216,9 +270,33 @@ imports, so an import never waits for a school.
 **Repetition** is not unrolled when it is stored. The limits of `stube-ical` for one event and
 the budget of each answer hold, as for an imported event.
 
-**Private events.** An import leaves events marked private out of a shared calendar. A
-subscription keeps them, since the owner chose to share all of it. The question before a share
-says so, and that later events are included.
+**Private events.** They are never stored, whoever sees the calendar. Otherwise a later share
+would show them, and a rule at that moment would come too late for search and phones. Public is
+only a missing `CLASS` or `PUBLIC`, in any case of letters. RFC 5545, section 3.8.1.3, asks to
+treat an unknown value as private, and an empty one counts as unknown.
+
+The choice is made for a whole `UID`, before anything is compared. One private day says that
+the series has something to hide, and leaving out only that day would show the original time of
+it. The reader of `stube-ical` must therefore remember "private" for each part it closes: also
+for a part that it drops as repeated, one that is damaged or too large, and one with two
+`CLASS` lines of which any is private. Today the last line wins and a repeated part is dropped
+before it is looked at. That is changed for a feed and for an import alike, where it only leaves
+more out. A read that fails as a whole tells nothing about single events, so the last good ones
+stay, also one that has become private in the meantime. The next good read removes it.
+
+**No old copy stays in Stube.** The event is deleted in the transaction that stores the read, and
+search forgets it in the same one and not in a later job. REST, MCP and web read that table.
+CalDAV answers 404 for its address, and the changed tag of the collection makes a phone load the
+list again and drop its copy. An export reads the table when it runs. No answer that is kept for
+a repeated request holds an event of a feed. What Stube cannot call back is named in the guide:
+an archive that somebody made before, a backup, and a phone that has not been online since.
+
+The number tells the owner why something is missing, and nothing else about it. Others do not
+get it, because it says that there is something to ask about.
+
+**The question before a share** says that all events can be seen and that events which the feed
+adds later are included. The sentence "also those marked private" of `several-calendars` is left
+out for a subscription, since it would be wrong.
 
 ### 6. Cancelled
 
@@ -254,7 +332,9 @@ and goes with them. A route of its own would do the same with other words. The q
 
 **New calendar** gets a second choice beside it, **Subscribe to a calendar**, with address,
 name and colour. The list says "Subscribed" under the name, and the state in words when it is
-not current: "Last refreshed yesterday at 14:07". The owner's menu has **Refresh now**, **New
+not current: "Last refreshed yesterday at 14:07". The owner also reads "3 private events are not
+shown" and, apart from it, "1 event could not be read". After 429 the page says when they can
+ask again and keeps what was typed. The owner's menu has **Refresh now**, **New
 address**, rename, colour, share and **Unsubscribe**. After a subscription or a press the page
 asks `GET /calendars` again for up to 30 seconds, which reads what the job stored. The share
 panel offers only "can see". The form clears the address when it closes. Existing components
@@ -262,8 +342,8 @@ of `@stube/ui` and the calendar's `Naming` form are enough. German and formal Ge
 
 ### Data, events and exports
 
-Owned: the table `subscriptions` in the schema of Calendar. CloudEvents, activity and audit:
-none new. The jobs `calendar.feeds` and `calendar.feed` are not shown to the household. On
+Owned: the tables `subscriptions` and `subscription_requests` in the schema of Calendar.
+CloudEvents, activity and audit: none new. The jobs `calendar.feeds` and `calendar.feed` are not shown to the household. On
 disk nothing changes. Exports hold each event as RFC 5545 text, and `calendar.json` gets
 `subscribed` and `refreshed_at`. A restored instance needs its master key to read the
 addresses. Without it the reason is `sealed`, and the events are there.
@@ -277,28 +357,32 @@ tag of the collection.
   what following means. The guide says it, and the user agent names no instance.
 - [A program stamps every event anew on each download, in more than `DTSTAMP`] → All events
   get new revisions each hour, and phones load them again. It is bounded by 5,000 events.
-  Decide about `LAST-MODIFIED` when a real feed shows it.
+  Look at `LAST-MODIFIED` when a real feed shows it.
 - [Text of a feed can carry instructions for an assistant] → The answers stay marked as
   controlled by others, as for imported events.
 - [A public name of the home, on IPv4, leads back through the router] → The router's address
   belongs in `[http_outbound] deny`, as the operator guide says for sign-in.
+- [Stube in a container does not see the home's public IPv6 network] → The operator denies the
+  prefix. The guide says so where the container is set up. See decision 1.
+- [Someone who tries out several addresses reaches 10 requests] → The page says when the next one
+  is possible. The hourly read goes on.
 - [Libraries log more than we do] → One test reads all log lines at the finest level.
 - [A publisher makes up new UIDs for each download] → Events are replaced and not doubled.
   Their IDs and links change.
 
 ## Migration Plan
 
-`0011_subscriptions.sql` adds one table and touches no row. The number is taken when group 4
-is merged. **Rollback:** end the subscriptions or export them, restore the backup from before
+`0011_subscriptions.sql` adds two tables and touches no row. The number 0011 is reserved for this
+change. **Rollback:** end the subscriptions or export them, restore the backup from before
 the upgrade and start the previous binary, which refuses a newer schema. A binary that ignored
 the table would let people edit subscribed events.
 
-Groups 1 to 3 can be merged one by one. Groups 4 to 7 are merged together, so that no version
-stores an address that nobody can end cleanly. The first release with a visible subscription
-has group 8.
+Groups 1 to 3 can be merged one by one. Groups 4 to 8 are merged together, so that no version
+stores an address that nobody can end or replace, or sends requests without a limit. The
+screens follow in groups 9 and 10, and the form to subscribe comes last. The first release is
+groups 1 to 10.
 
-SDK: additive, contract 1.58. If another change takes that version first, this one takes the
-next.
+SDK: additive, contract 1.58, which is reserved for this change.
 
 ## Spec amendments
 
@@ -308,21 +392,27 @@ To be written in the pull request that builds each part, with the reason:
   first, system root certificates, URL as text, `check`), D13 (this slice), and in its tasks
   what is left of groups 1 and 4 to 7. Its spec keeps every requirement.
 - `several-calendars`, groups 4 and 7 here: feeds are no longer a non-goal, `can_change` is
-  false for the owner of a subscription, and what taking one over does to the address.
+  false for the owner of a subscription, the question before a share of one, and what taking one
+  over does to the address.
+- `member-calendars`, group 3 here: an import counts an event as private when any `CLASS` line or
+  a repeated part says so.
 - `calendar-reminders`, group 3 here: "keep what another app set" does not cover a feed.
 
-## Open Questions
+## Roadmap decisions
 
-These are for the roadmap. The plan is complete with the recommended answers. Another answer
-changes only the group in the last column.
+Decided on December 31, 2026. No product question is open.
 
-| Question for the product | Recommendation, as planned | Group |
+| Question | Decision | Group |
 | --- | --- | --- |
-| How often is a feed read? | Once an hour. A change on the morning itself still arrives, and a school's server hardly notices | 5 |
-| Is a cancelled event shown or left out? | Shown, crossed out. Leaving it out looks like a mistake of Stube | 3 |
-| Do past events stay when a feed only publishes the next weeks? | No. Stube shows what the feed has. Look again when a family misses them | 5 |
-| Does an empty feed ever empty the calendar? | No. The owner decides by unsubscribing | 6 |
-| Can other people than the owner press Refresh now? | No, since it is the owner's address. The hour is enough for them | 6 |
-| What becomes of a shared subscription when its owner leaves? | It stays with its last events and is no longer read. The address was the leaver's | 5, 7 |
-| May an operator allow a feed from the home network? | Not in the first version. Take 7.2 of `notifications-and-outbound` when a household names such a feed | none |
-| Does Stube tell people about a moved or cancelled event? | Not yet. It needs a rule for whom and how often. Decide after the first weeks of use | none |
+| Who sees the address? | Nobody again after it is entered. The owner sees the server's name only, and others not even that | 4 |
+| How often is a feed read? | Once an hour | 5 |
+| Are private events of a feed stored? | Never, also when nobody else sees the calendar. The owner sees their number | 5 |
+| Is a cancelled event shown or left out? | Shown, crossed out | 3 |
+| Do past events stay when a feed only publishes the next weeks? | No. Stube shows what the feed has | 5 |
+| Does an empty feed ever empty the calendar? | No. The owner decides by unsubscribing. A feed with only private events is not empty | 5, 6 |
+| Can other people than the owner press Refresh now? | No | 6 |
+| How often can one person cause a read? | 10 times in 60 minutes, over all subscriptions | 8 |
+| What becomes of a shared subscription when its owner leaves? | It stays with its last events and is no longer read | 7 |
+| Can the owner replace the address in the first release? | Yes, before the screens are there | 8 |
+| May an operator allow a feed from the home network? | Not in the first version | none |
+| Does Stube tell people about a moved or cancelled event? | Not yet | none |
