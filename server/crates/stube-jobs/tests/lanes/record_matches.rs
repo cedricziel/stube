@@ -354,9 +354,9 @@ async fn wrong_collection_keeps_receipt() {
 
     let info = subs.get(PANTRY).unwrap();
     assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Advanced);
-    let seen = probe.0.lock().unwrap().clone();
-    assert_eq!(seen.len(), 4, "not all events delivered");
-    for (_, _, _, matches) in &seen {
+    let observations = probe.0.lock().unwrap().clone();
+    assert_eq!(observations.len(), 4, "not all events delivered");
+    for (_, _, _, matches) in &observations {
         assert!(matches.is_empty(), "invalid collection matched");
     }
     let mut remaining = receipts(&fx, a).await;

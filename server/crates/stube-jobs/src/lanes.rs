@@ -169,11 +169,6 @@ async fn deliver_household_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
-    if lane.subscriber != sub.subscriber.name
-        || !has_module_prefix(&sub.module, &sub.subscriber.name)
-    {
-        return Err(DeliverError::Mismatch);
-    }
     let source = ModuleTxSource::new(db.clone(), &sub.module)?;
     let mut position = lane.position;
     while position < lane.target {
@@ -210,7 +205,7 @@ async fn deliver_household_lane(
                 module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
         }
         let deliver = enabled || event.type_.starts_with("dev.stube.core.");
-        let comparison = trusted_comparison(sub, &event);
+        let comparison = trusted_comparison(sub, &event, lane);
         let suppress = comparison && event.automation_parent.is_some();
         if deliver && !suppress {
             let parent = if comparison {
@@ -274,8 +269,14 @@ async fn deliver_household_lane(
 }
 
 /// Whether this is a trusted live opt-in comparison delivery.
-fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent) -> bool {
+fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent, lane: &Lane) -> bool {
     sub.subscriber.record_matches
+        && lane.subscriber == sub.subscriber.name
+        && sub
+            .subscriber
+            .name
+            .strip_prefix(&sub.module)
+            .is_some_and(|rest| rest.starts_with('.') && rest.len() > 1)
         && !sub.subscriber.backfill
         && sub.subscriber.scope == SubscriberScope::Household
         && sub.subscriber.patterns.len() == 1
@@ -284,50 +285,29 @@ fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent) -> bool {
         && event.module == "records"
 }
 
-/// Whether `name` is a subscriber name under the registered `module` prefix.
-fn has_module_prefix(module: &str, name: &str) -> bool {
-    name.strip_prefix(module)
-        .and_then(|rest| rest.strip_prefix('.'))
-        .is_some_and(|rest| {
-            !rest.is_empty()
-                && rest.split('.').all(|segment| {
-                    segment
-                        .as_bytes()
-                        .first()
-                        .is_some_and(u8::is_ascii_lowercase)
-                        && segment.bytes().all(|byte| {
-                            byte.is_ascii_lowercase()
-                                || byte.is_ascii_digit()
-                                || matches!(byte, b'_' | b'-')
-                        })
-                })
-        })
-}
-
-/// The positive revision of a well-formed Records row update, matching both its
-/// subject version and its payload.
-fn record_update_revision(event: &StoredEvent) -> Option<i64> {
+/// The collection and positive revision of a well-formed Records row update, matching
+/// both its subject version and its payload.
+fn record_update_revision(event: &StoredEvent) -> Option<(Uuid, i64)> {
     if event.type_ != COMPARISON_EVENT
         || event.module != "records"
         || event.subject.type_name() != "record"
     {
         return None;
     }
-    if let Some(collection) = event
+    let collection = event
         .data
         .get("collection_id")
         .and_then(serde_json::Value::as_str)
-    {
-        let collection: stube_sdk::GlobalId = collection.parse().ok()?;
-        if collection.module() != event.subject.module() || collection.type_name() != "collection" {
-            return None;
-        }
+        .and_then(|collection| collection.parse::<stube_sdk::GlobalId>().ok())?;
+    if collection.module() != event.subject.module() || collection.type_name() != "collection" {
+        return None;
     }
     let revision = event
         .data
         .get("revision")
         .and_then(serde_json::Value::as_i64)?;
-    (revision > 0 && event.subject_version == Some(revision)).then_some(revision)
+    (revision > 0 && event.subject_version == Some(revision))
+        .then_some((collection.uuid(), revision))
 }
 
 /// Consume this delivery's private receipts for its registered consumer, returning
@@ -337,14 +317,13 @@ async fn consume_record_matches(
     event: &StoredEvent,
     lane: &Lane,
 ) -> Result<Vec<RecordMatch>, DeliverError> {
-    let Some(revision) = record_update_revision(event) else {
+    let Some((collection, revision)) = record_update_revision(event) else {
         return Ok(Vec::new());
     };
     let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
         "DELETE FROM core.record_crossings AS crossing \
          USING core.record_comparisons AS comparison \
          WHERE crossing.household_id = $1 \
-           AND comparison.household_id = $1 \
            AND crossing.binding_id = comparison.binding_id \
            AND crossing.event_id = $2 \
            AND crossing.module = $3 \
@@ -352,21 +331,16 @@ async fn consume_record_matches(
            AND crossing.row_id = $4 \
            AND comparison.row_id = $4 \
            AND crossing.generation = comparison.generation \
-           AND crossing.generation > 0 \
-           AND comparison.generation > 0 \
-           AND crossing.revision = $5 \
-           AND crossing.revision > 0 \
-           AND comparison.collection_id IS NOT NULL \
-           AND comparison.row_id IS NOT NULL \
-           AND comparison.stock_field_id IS NOT NULL \
-           AND comparison.minimum_field_id IS NOT NULL \
-           AND comparison.consumer = $6 \
+           AND crossing.revision = $6 \
+           AND comparison.collection_id = $5 \
+           AND comparison.consumer = $7 \
          RETURNING comparison.binding_id, crossing.generation, crossing.revision",
     )
     .bind(lane.household)
     .bind(event.id.uuid())
     .bind(event.subject.module())
     .bind(event.subject.uuid())
+    .bind(collection)
     .bind(revision)
     .bind(&lane.subscriber)
     .fetch_all(delivery.conn())
