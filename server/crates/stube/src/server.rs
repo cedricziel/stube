@@ -1292,6 +1292,12 @@ pub async fn serve(
         );
     }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
+    let actions = crate::actions::Actions {
+        db: services.db.clone(),
+        kinds: Arc::clone(&services.kind_registry),
+        contributions: Arc::clone(&contributions),
+        contexts: snapshot_contexts.get().cloned().unwrap_or_default(),
+    };
     let snapshot_pager = Arc::new(ContributionSnapshotPager {
         contributions: Arc::clone(&contributions),
         contexts: snapshot_contexts,
@@ -1307,6 +1313,7 @@ pub async fn serve(
     );
     let mut runtime_kinds = (*services.kind_registry).clone();
     runtime_kinds.register(stube_sdk::CORE_ID, backfill.kind());
+    runtime_kinds.run_actions(Arc::new(actions));
     let runtime_kinds = Arc::new(runtime_kinds);
     // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
     let jobs = stube_jobs::runtime::Runtime::start(
