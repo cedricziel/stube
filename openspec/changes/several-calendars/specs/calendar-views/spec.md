@@ -108,19 +108,47 @@ events beside each other and SHALL show all-day events in a row above the hours.
 ### Requirement: Begin at the present time
 
 Day, Work week and Week SHALL open an hour before the present time when today is one of their
-days, and in the morning otherwise. A person who has the page open SHALL be left where they
+days. Otherwise they SHALL open an hour before the first event that starts on one of them, and
+shortly before 07:00 when none does. A person who has the page open SHALL be left where they
 are, until they choose **Today**.
 
 #### Scenario: Afternoon
 
 - **WHEN** a member opens Day at 14:20
-- **THEN** the hours start at 13:20, and the next day starts in the morning
+- **THEN** the hours start at 13:20
 - **AND** a line marks the present time without crossing the words of an event
+
+#### Scenario: Another day
+
+- **WHEN** a member moves to a day whose first event starts at 15:00, and on to a day without events
+- **THEN** the first opens at 14:00 and the second shortly before 07:00
 
 #### Scenario: Back after hours
 
 - **WHEN** a member comes back at 20:00 to a page that is open since the morning
 - **THEN** the hours do not move by themselves, and **Today** brings the present time into view, also when today is chosen already
+
+### Requirement: Say what lies above and below
+
+While timed events are wholly above or below the hours in view, Day, Work week and Week SHALL
+say at that edge how many there are, with a button that brings the nearest one into view and
+moves the focus to it.
+
+#### Scenario: An evening event in the morning
+
+- **WHEN** a member opens today's Day at 10:00, and an event is at 20:00
+- **THEN** a button at the lower edge says that one more event is later
+- **AND** choosing it shows the event with the focus on it, and the button is gone
+
+#### Scenario: Scrolled past the morning
+
+- **WHEN** two events lie above the hours in view
+- **THEN** a button at the upper edge says so, and it goes when they are scrolled into view
+
+#### Scenario: Events that the member cannot see
+
+- **WHEN** an event of a calendar that was not shared with the member lies outside the hours in view
+- **THEN** it is not counted, as it is not among the member's events
 
 ### Requirement: Add an event at an empty hour
 

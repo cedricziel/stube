@@ -150,6 +150,10 @@ export const en = {
     changed: "changed",
     repeats: "repeats",
     more: (count: number, day: string) => `${String(count)} more on ${day}`,
+    earlier: (count: number) =>
+      `${String(count)} more ${count === 1 ? "event" : "events"} earlier`,
+    later: (count: number) =>
+      `${String(count)} more ${count === 1 ? "event" : "events"} later`,
   },
   /** The question which days of an event to open. */
   which: {

@@ -157,6 +157,10 @@ export const de: Texts = {
     changed: "geändert",
     repeats: "wiederholt sich",
     more: (count, day) => `${String(count)} weitere am ${day}`,
+    earlier: (count) =>
+      `${String(count)} ${count === 1 ? "weiterer Termin" : "weitere Termine"} früher`,
+    later: (count) =>
+      `${String(count)} ${count === 1 ? "weiterer Termin" : "weitere Termine"} später`,
   },
   which: {
     description: "Dieser Termin wiederholt sich. Was möchtest du öffnen?",

@@ -46,7 +46,8 @@ test("today opens an hour before now, another day in the morning", async () => {
   expect(top(view)).toBeCloseTo(12.33, 1);
   await press(view, "Next day");
   await view.findByRole("button", { name: /^Early/ });
-  expect(top(view)).toBeCloseTo(6.75, 1);
+  // An hour before the first event of that day.
+  expect(top(view)).toBeCloseTo(7, 1);
   await press(view, "Today");
   await view.findByRole("button", { name: /^Clinic/ });
   await waitFor(() => {
