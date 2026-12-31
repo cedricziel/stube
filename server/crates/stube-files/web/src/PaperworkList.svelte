@@ -74,8 +74,12 @@
   const { fields, title } = paperworkTexts();
   const t = lettersTexts();
 
-  /** Hub saves only files that Stube has, by their ID, and no table that a page made. */
-  const inBrowser = untrack(() => ctx.objects.save === undefined);
+  /** Hub saves a table only where the host offers `saveText`; a browser always downloads it. */
+  const saveText = untrack(() => {
+    const objects = ctx.objects;
+    return objects.saveText === undefined ? undefined : objects.saveText.bind(objects);
+  });
+  const offersDownload = untrack(() => !ctx.objects.save || saveText !== undefined);
 
   let choices = $state.raw<Awaited<ReturnType<typeof choicesOf>>>({ years: [], bare: false });
   let pages = $state.raw<PaperworkPages>();
@@ -266,32 +270,55 @@
     take(pages);
   }
 
+  async function tableFor(wanted: Filter, by: Order | null): Promise<string> {
+    const [all, spaces] = await Promise.all([
+      new PaperworkPages(ctx.api, wanted, signal).all(),
+      readSpaces(),
+    ]);
+    return await tableOf(
+      ctx,
+      by ? sorted(all, by, formats.collator) : all,
+      spaces,
+      places,
+      t.head,
+      signal,
+    );
+  }
+
   async function download(): Promise<void> {
     if (saving) return;
     saving = true;
     // The person may choose another year or order while this runs.
     const [wanted, by] = [filter, order];
+    const name = `${t.file(wanted.year)}.csv`;
+    const status = { readFailed: false };
+    const make = async (): Promise<string> => {
+      try {
+        return await tableFor(wanted, by);
+      } catch (error) {
+        status.readFailed = true;
+        throw error;
+      }
+    };
     try {
-      const [all, spaces] = await Promise.all([
-        new PaperworkPages(ctx.api, wanted, signal).all(),
-        readSpaces(),
-      ]);
-      const table = await tableOf(
-        ctx,
-        by ? sorted(all, by, formats.collator) : all,
-        spaces,
-        places,
-        t.head,
-        signal,
-      );
-      saveBlob(
-        new Blob([table], { type: "text/csv;charset=utf-8" }),
-        `${t.file(wanted.year)}.csv`,
-      );
+      if (saveText) {
+        await saveText({ name, type: "text/csv", text: make });
+      } else {
+        saveBlob(new Blob([await make()], { type: "text/csv;charset=utf-8" }), name);
+      }
     } catch (error) {
       if (signal.aborted) return;
       console.error(error);
-      ctx.toast(t.notSaved, { kind: "error" });
+      const code =
+        typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      ctx.toast(
+        status.readFailed
+          ? t.notSaved
+          : code === "too-large"
+            ? t.tooLarge(wanted.year !== "")
+            : t.couldNotSave,
+        { kind: "error" },
+      );
     } finally {
       saving = false;
     }
@@ -333,7 +360,7 @@
         }}
       />
     </div>
-    {#if inBrowser}
+    {#if offersDownload}
       <Button
         loading={saving}
         disabled={problem !== null || !current || rows.length === 0}
@@ -347,7 +374,7 @@
   </div>
   <p class="cut" role="status">
     {#if shown?.cut}
-      {t.cut(BEST, inBrowser, year !== "")}
+      {t.cut(BEST, offersDownload, year !== "")}
     {/if}
   </p>
   {#if problem}
