@@ -402,7 +402,16 @@ impl RecordStore {
         .bind(&approval.input)
         .execute(tx.conn())
         .await
-        .map_err(|e| Problem::internal(&e))?;
+        .map_err(|e| match &e {
+            sqlx::Error::Database(err)
+                if err.code().as_deref() == Some("P0001")
+                    && err.message()
+                        == "shared approval requires an exact direct reader or editor grant" =>
+            {
+                hidden()
+            }
+            _ => Problem::internal(&e),
+        })?;
         Ok(())
     }
 
