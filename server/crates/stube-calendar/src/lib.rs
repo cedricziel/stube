@@ -7,6 +7,7 @@ mod deleted;
 mod display;
 mod edit;
 mod export;
+mod feed;
 mod fields;
 mod import;
 mod index;
@@ -88,6 +89,7 @@ impl Module for Calendar {
         COLLECTIONS.contribute(c, self.0.clone());
         ADDED.contribute(c, self.0.clone());
         display::contribute(c, self.0.clone());
+        feed::contribute(c, self.0.clone());
         index::contribute(c, self.0.clone());
         search::contribute(c, &self.0);
         for tool in api::tools().map_err(|e| stube_sdk::ModuleError(e.to_string()))? {

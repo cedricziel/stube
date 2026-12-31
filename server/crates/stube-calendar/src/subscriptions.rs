@@ -362,6 +362,7 @@ async fn create(
         .map_err(database_error)?;
     let id = row.id;
     let edits = row.edits;
+    crate::feed::ask(ctx, &mut store.tx, id).await?;
     store.added.push(row);
     store.subscribed.insert(id);
     let place = Place::subscribed(id, CalendarKind::Added, edits);
