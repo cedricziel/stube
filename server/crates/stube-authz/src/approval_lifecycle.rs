@@ -253,7 +253,7 @@ async fn natural_expiry_then_in_place_renewal_denies_old_consent() {
     .bind(seed.binding)
     .execute(tx.conn())
     .await
-    .expect_err("expired direct grant must reject approval update");
+    .unwrap_err();
     let db_error = error
         .as_database_error()
         .expect("approval update must fail in PostgreSQL");

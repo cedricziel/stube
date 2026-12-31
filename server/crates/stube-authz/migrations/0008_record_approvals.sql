@@ -51,7 +51,7 @@ BEGIN
        AND t.relation IN ('reader', 'editor')
        AND t.subject_type = 'core/account' AND t.subject_id = NEW.creator_id
        AND t.subject_relation IS NULL
-       AND (t.expires_at IS NULL OR t.expires_at > now())
+       AND (t.expires_at IS NULL OR t.expires_at > clock_timestamp())
   ) THEN
     RAISE EXCEPTION 'shared approval requires an exact direct reader or editor grant';
   END IF;
