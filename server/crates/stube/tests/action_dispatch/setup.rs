@@ -129,10 +129,13 @@ impl JobHandler for Purchase {
 
 pub(crate) struct Case {
     pub(crate) f: Fixture,
+    pub(crate) records: Arc<RecordStore>,
+    pub(crate) owner: Principal,
     pub(crate) member: Principal,
     pub(crate) source: ComparisonSource,
     pub(crate) binding: Uuid,
     pub(crate) list: Uuid,
+    pub(crate) table_revision: i64,
     pub(crate) event: Uuid,
     pub(crate) approval: Uuid,
     sent: mpsc::UnboundedSender<Ran>,
@@ -185,6 +188,7 @@ fn gid(module: &str, kind: &str, id: Uuid) -> GlobalId {
 struct Bound {
     records: RecordStore,
     source: ComparisonSource,
+    revision: i64,
     binding: Uuid,
 }
 
@@ -214,7 +218,7 @@ async fn bound(f: &Fixture, owner: &Principal, member: &Principal) -> Bound {
         .find(|listed| listed.id == table.id)
         .unwrap()
         .revision;
-    records
+    let revision = records
         .grant(
             owner,
             None,
@@ -224,7 +228,8 @@ async fn bound(f: &Fixture, owner: &Principal, member: &Principal) -> Bound {
             Some(Grant::Reader),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .revision;
     let source = ComparisonSource {
         collection: gid("tables", "collection", table.id),
         row: gid("tables", "record", row.id),
@@ -239,6 +244,7 @@ async fn bound(f: &Fixture, owner: &Principal, member: &Principal) -> Bound {
     Bound {
         records,
         source,
+        revision,
         binding,
     }
 }
@@ -286,6 +292,13 @@ impl Case {
             choose(&f, household, "tables", true).await;
         }
         let owner = principal(f.new_member().await, f.home, &[]);
+        let mut tx = f.db().instance_tx().await.unwrap();
+        sqlx::query("UPDATE core.memberships SET role = 'owner' WHERE account_id = $1")
+            .bind(owner.account_id().unwrap())
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
         let member = principal(f.account, f.home, scopes);
         let token = f.token("user", "core:read tasks:read tasks:write", "/api", f.home);
         let made = f.rest(
@@ -331,10 +344,13 @@ impl Case {
         tx.rollback().await.unwrap();
         Self {
             f,
+            records: Arc::new(made.records),
+            owner,
             member,
             source: made.source,
             binding: made.binding,
             list,
+            table_revision: made.revision,
             event,
             approval,
             sent,
