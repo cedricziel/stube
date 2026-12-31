@@ -1,4 +1,4 @@
-.PHONY: check fmt lint test rust-check machete swift-check dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
+.PHONY: check fmt lint test rust-check machete swift-check tv-check dart-check dart-check-packages dart-check-general dart-check-photos check-dart-visuals deny architecture spec-check semver web web-browsers web-check tokens tokens-check tokens-import deploy-check postgres-compatibility-check openapi api-client api-check
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
@@ -149,6 +149,39 @@ api-check:
 # The Swift client, on macOS or Linux. Not part of `check`, because it needs Swift 6.
 swift-check:
 	cd clients/swift/StubeAPI && swift test
+
+# Stube TV's signed simulator build, on macOS with Xcode 27 and XcodeGen. Builds a
+# disposable copy outside the repository and never launches a simulator or runs tests.
+tv-check:
+	@set -eu; \
+	if [ "$$(uname -s)" != Darwin ]; then echo "tv-check needs macOS" >&2; exit 1; fi; \
+	if ! xcodebuild -version | grep -Eq '^Xcode 27([.]|$$)'; then echo "tv-check needs Xcode 27" >&2; exit 1; fi; \
+	if ! command -v xcodegen >/dev/null 2>&1; then echo "tv-check needs XcodeGen" >&2; exit 1; fi; \
+	work=$$(mktemp -d); \
+	trap 'rm -rf "$$work"' EXIT HUP INT TERM; \
+	mkdir -p "$$work/clients/apps" "$$work/clients/swift"; \
+	cp -R clients/apps/tv "$$work/clients/apps/tv"; \
+	cp -R clients/swift/StubeAPI "$$work/clients/swift/StubeAPI"; \
+	rm -rf "$$work/clients/apps/tv/StubeTV.xcodeproj" \
+		"$$work/clients/apps/tv/.build" "$$work/clients/apps/tv/.swiftpm" \
+		"$$work/clients/swift/StubeAPI/.build" "$$work/clients/swift/StubeAPI/.swiftpm"; \
+	(cd "$$work/clients/apps/tv" && xcodegen generate); \
+	arch=$$(uname -m); \
+	xcodebuild -project "$$work/clients/apps/tv/StubeTV.xcodeproj" -scheme StubeTV -configuration Debug \
+		-destination "generic/platform=tvOS Simulator" \
+		ARCHS="$$arch" ONLY_ACTIVE_ARCH=YES -jobs 2 \
+		CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=WPW3QSLZ2F \
+		-derivedDataPath "$$work/build" build; \
+	binary="$$work/build/Build/Products/Debug-appletvsimulator/StubeTV.app/StubeTV"; \
+	test -x "$$binary" || { echo "tv-check: missing built binary $$binary" >&2; exit 1; }; \
+	actual=$$(xcrun dyld_info -section __TEXT __entitlements "$$binary" \
+		| sed -n 's/^0x[[:xdigit:]]*: //p' | xxd -r -p \
+		| plutil -extract application-identifier raw - 2>/dev/null || true); \
+	expected=WPW3QSLZ2F.dev.getstube.tv; \
+	if [ "$$actual" != "$$expected" ]; then \
+		echo "tv-check: expected application-identifier $$expected, got '$$actual'" >&2; exit 1; \
+	fi; \
+	echo "tv-check: signed simulator binary carries $$actual"
 
 # Design tokens (design D19): docs/design/tokens.json is the only place values are edited.
 tokens: web

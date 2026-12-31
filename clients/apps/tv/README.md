@@ -34,4 +34,6 @@ If you created an access token for an earlier TV build, revoke it under **Settin
 
 ## Checks
 
+From the repository root on macOS with Xcode 27 and XcodeGen, run `make tv-check`. It builds a disposable copy of this app and its Swift dependency outside the repository with Debug tvOS simulator signing for team `WPW3QSLZ2F`, verifies the binary's simulator `application-identifier` is `WPW3QSLZ2F.dev.getstube.tv`, and removes the copy. It does not launch a simulator or use your Keychain.
+
 Run `swift test` on macOS for request, authorization, paging and AVFoundation checks. The playback fixture uses one second of silence and makes no network requests.
