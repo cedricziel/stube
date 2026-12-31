@@ -204,6 +204,7 @@ void main() {
         find.textContaining('Stube Photos reads your photos'),
         findsOneWidget,
       );
+      expect(find.textContaining('never changes or deletes'), findsOneWidget);
       expect(fake.requests, isEmpty);
       await tester.tap(_allow);
       await tester.pump();
