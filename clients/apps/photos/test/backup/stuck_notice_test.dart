@@ -146,6 +146,46 @@ void main() {
     expect(phone.pending, const Duration(hours: 24));
   });
 
+  test('a_schedule_that_fails_is_tried_again_by_the_next_look', () async {
+    await notice.turnOn();
+    phone.fails = true;
+    await expectLater(look(_waiting, 0), throwsA(isA<PlatformException>()));
+
+    phone.fails = false;
+    await look(_waiting, 30);
+    expect(phone.pending, const Duration(hours: 24));
+  });
+
+  test('a_run_that_cannot_plan_anew_leaves_nothing_planned', () async {
+    await notice.turnOn();
+    await look(_waiting, 0);
+    phone.fails = true;
+    await expectLater(
+      notice.saved(_words, now: _at(20), waiting: true),
+      throwsA(isA<PlatformException>()),
+    );
+
+    // The plan of hour 0 was taken back, so its time passing tells nobody.
+    phone.fails = false;
+    await look(_waiting, 30);
+    expect(phone.pending, const Duration(hours: 24));
+  });
+
+  test('nothing_is_planned_or_told_while_notifications_are_off', () async {
+    await notice.turnOn();
+    await look(_waiting, 0);
+
+    phone.allows = false;
+    await look(_waiting, 1);
+    expect(phone.pending, isNull);
+    await notice.saved(_words, now: _at(2), waiting: true);
+    expect(phone.pending, isNull);
+
+    phone.allows = true;
+    await look(_waiting, 40);
+    expect(phone.pending, const Duration(hours: 24));
+  });
+
   test('turning_it_off_takes_it_back', () async {
     await notice.turnOn();
     await look(_waiting, 0);

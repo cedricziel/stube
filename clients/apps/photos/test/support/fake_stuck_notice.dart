@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/stuck_notice.dart';
@@ -22,6 +23,9 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   var asked = 0;
   var settingsOpened = 0;
 
+  /// Scheduling fails, as iOS does when it does not authorize the app.
+  var fails = false;
+
   /// The pending notice's time has come.
   void fire() {
     pending = null;
@@ -39,6 +43,7 @@ final class FakeStuckNotice implements StuckNoticePlatform {
 
   @override
   Future<void> schedule(Duration delay, StuckNoticeWords words) async {
+    if (fails) throw PlatformException(code: 'schedule_failed');
     pending = delay;
   }
 
