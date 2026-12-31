@@ -1,0 +1,136 @@
+import Foundation
+import StubeAPI
+
+/// Why the place cannot answer, beside an error of the connection or the server.
+public enum PlaceError: Error, Equatable {
+    /// It does not exist, or the member may not view it. The server does not say which.
+    case gone
+    /// The anchor is too old, or what the member may view changed: the system has to list again.
+    case expired
+}
+
+/// Part of a folder. `next` asks for the rest.
+public struct PlacePage: Sendable {
+    public let items: [PlaceItem]
+    public let next: String?
+}
+
+/// What changed since an anchor. With `more`, the rest follows from the new `anchor`.
+public struct PlaceChanges: Sendable {
+    public let updated: [PlaceItem]
+    public let deleted: [String]
+    public let anchor: PlaceAnchor
+    public let more: Bool
+}
+
+/// Answers what the Files app and Finder ask about a household's files. Keeps no index: the
+/// system stores the items, and the server is asked each time.
+public actor FilesPlace {
+    /// The most IDs the server takes at once.
+    private static let batch = 100
+
+    private let homeName: String
+    private let client: @Sendable () async throws -> StubeClient
+    private var spaces: [FilesSpace] = []
+
+    /// `client` is asked before every request, so it can renew the sign-in.
+    public init(homeName: String, client: @escaping @Sendable () async throws -> StubeClient) {
+        self.homeName = homeName
+        self.client = client
+    }
+
+    public func topLevel() async throws -> [PlaceItem] {
+        try await readSpaces().map { PlaceItem($0, homeName: homeName) }
+    }
+
+    public func children(of folder: String, after cursor: String?) async throws -> PlacePage {
+        let page = try await missingIsGone {
+            try await client().listFolderChildren(id: Self.local(folder), cursor: cursor, limit: 200)
+        }
+        return PlacePage(items: try await items(page.items), next: page.nextCursor)
+    }
+
+    public func item(_ id: String) async throws -> PlaceItem {
+        guard let item = try await find([id]).first else { throw PlaceError.gone }
+        return item
+    }
+
+    /// Where the place stands now. Changes from here on come from `changes(since:)`.
+    public func anchor() async throws -> PlaceAnchor {
+        PlaceAnchor(try await readSpaces())
+    }
+
+    /// Reads one page of changes, of one space.
+    public func changes(since anchor: PlaceAnchor) async throws -> PlaceChanges {
+        let current = try await readSpaces()
+        var next = PlaceAnchor(current)
+        let lost = anchor.spaces.filter { next.spaces[$0.key] == nil }.map(\.value.root)
+        // A new space starts at its current state, because the system lists it when it is opened.
+        let behind = anchor.spaces.filter { id, known in next.spaces[id].map { $0.state != known.state } ?? false }
+            .sorted { $0.key < $1.key }
+        for (id, known) in behind { next.spaces[id] = known }
+        // Always all spaces, because no change state tells of a new name.
+        let tops = current.map { PlaceItem($0, homeName: homeName) }
+        guard let (id, known) = behind.first else {
+            return PlaceChanges(updated: tops, deleted: lost, anchor: next, more: false)
+        }
+
+        let page: FilesChanges
+        do {
+            page = try await missingIsGone { try await client().listSpaceChanges(id: id, since: known.state) }
+        } catch let error as StubeResponseError where error.status == 410 {
+            throw PlaceError.expired
+        } catch PlaceError.gone {
+            // Lost since the listing above. The next request leaves it out.
+            throw PlaceError.expired
+        }
+        next.spaces[id]?.state = page.newState
+        // A file that moved to another space counts as destroyed in its old one.
+        let roots = Set(current.map(\.root))
+        let ids = Set(page.created + page.updated + page.destroyed).subtracting(roots).sorted()
+        let found = try await find(ids)
+        return PlaceChanges(
+            updated: tops + found, deleted: lost + Set(ids).subtracting(found.map(\.id)).sorted(), anchor: next,
+            more: page.hasMore || behind.count > 1)
+    }
+
+    /// Those of `ids` that the member may view and the place shows.
+    private func find(_ ids: [String]) async throws -> [PlaceItem] {
+        var found: [FilesNode] = []
+        for start in stride(from: 0, to: ids.count, by: Self.batch) {
+            let some = Array(ids[start..<min(start + Self.batch, ids.count)])
+            found += try await client().batchStatNodes(body: FilesNodeIds(ids: some)).items
+        }
+        return try await items(found)
+    }
+
+    /// Leaves out mounted files, whose bytes the server does not hand out, and folders that
+    /// were shared alone, because they lie in no space the member can open.
+    private func items(_ nodes: [FilesNode]) async throws -> [PlaceItem] {
+        let nodes = nodes.filter { $0.origin == "managed" }
+        if nodes.contains(where: { node in !spaces.contains { $0.id == node.space } }) { _ = try await readSpaces() }
+        return nodes.compactMap { node in
+            guard let space = spaces.first(where: { $0.id == node.space }) else { return nil }
+            if node.id == space.root { return PlaceItem(space, homeName: homeName) }
+            return node.parent.map { PlaceItem(node, parent: $0, canEdit: space.mayEdit) }
+        }
+    }
+
+    private func readSpaces() async throws -> [FilesSpace] {
+        spaces = try await client().listSpaces().items
+        return spaces
+    }
+
+    private func missingIsGone<Answer: Sendable>(_ ask: () async throws -> Answer) async throws -> Answer {
+        do {
+            return try await ask()
+        } catch let error as StubeResponseError where error.status == 404 {
+            throw PlaceError.gone
+        }
+    }
+
+    /// The UUID of a global ID, which the paths of the Files API take.
+    private static func local(_ id: String) -> String {
+        id.split(separator: ":").last.map(String.init) ?? id
+    }
+}

@@ -1,0 +1,170 @@
+import Foundation
+import StubeAPI
+
+#if canImport(FoundationNetworking)
+    import FoundationNetworking
+#endif
+
+/// A Files server in memory, reached under a host of its own, so tests can run at the same time.
+final class FakeServer: @unchecked Sendable {
+    struct Node {
+        var id: String
+        var name: String
+        var parent: String?
+        var space: String
+        var origin = "managed"
+        var version = 1
+    }
+
+    struct Changes {
+        var created: [String] = []
+        var updated: [String] = []
+        var destroyed: [String] = []
+        var newState: String
+        var hasMore = false
+    }
+
+    struct Space {
+        var id: String
+        var name: String?
+        var canEdit = true
+        var state = "s1"
+        /// By the state the client holds. No entry answers 410.
+        var changes: [String: Changes] = [:]
+        var root: String { folder("root-\(id)") }
+    }
+
+    private let lock = NSLock()
+    private let host = "\(UUID().uuidString.lowercased()).invalid"
+    private var spaces: [Space] = []
+    private var nodes: [Node] = []
+    private var seen: [String] = []
+
+    init(spaces: [Space], nodes: [Node] = []) {
+        self.spaces = spaces
+        self.nodes = nodes
+        Router.lock.withLock { Router.servers[host] = self }
+    }
+
+    deinit { Router.lock.withLock { Router.servers[host] = nil } }
+
+    var requests: [String] { lock.withLock { seen } }
+
+    func change(_ edit: (inout [Space], inout [Node]) -> Void) {
+        lock.withLock { edit(&spaces, &nodes) }
+    }
+
+    func client() throws -> StubeClient {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [Router.self]
+        return try StubeClient(origin: "https://\(host)", token: "secret", session: URLSession(configuration: config))
+    }
+
+    fileprivate func answer(_ request: URLRequest) -> (Int, Any) {
+        lock.withLock {
+            let url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
+            let query = Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            let path = url.path.split(separator: "/").dropFirst(3).map(String.init)
+            seen.append(path.joined(separator: "/"))
+            switch (path.first, path.last) {
+            case ("spaces", "spaces"): return (200, ["items": spaces.map(json)])
+            case ("spaces", "changes"):
+                guard let space = spaces.first(where: { $0.id == path[1] }) else { return problem(404, "not-found") }
+                guard let changes = space.changes[query["since"]!] else {
+                    return problem(410, "cannot-calculate-changes")
+                }
+                return (
+                    200,
+                    [
+                        "created": changes.created, "updated": changes.updated, "destroyed": changes.destroyed,
+                        "new_state": changes.newState, "has_more": changes.hasMore,
+                    ]
+                )
+            case ("folders", "children"):
+                let id = folder(path[1])
+                guard nodes.contains(where: { $0.parent == id }) || spaces.contains(where: { $0.root == id }) else {
+                    return problem(404, "not-found")
+                }
+                let children = nodes.filter { $0.parent == id }
+                let start = Int(query["cursor"] ?? "0")!
+                let end = min(start + 2, children.count)
+                return (
+                    200,
+                    [
+                        "items": children[start..<end].map(json), "state": "s1",
+                        "next_cursor": end < children.count ? "\(end)" : NSNull(),
+                    ]
+                )
+            case ("nodes", "stat"):
+                let ids = (try? JSONDecoder().decode([String: [String]].self, from: body(of: request)))?["ids"] ?? []
+                guard ids.count <= 100 else { return problem(400, "validation") }
+                let found = nodes.filter { ids.contains($0.id) }
+                return (
+                    200,
+                    [
+                        "items": found.map(json),
+                        "not_found": ids.filter { id in !found.contains { $0.id == id } },
+                    ]
+                )
+            default: return problem(404, "not-found")
+            }
+        }
+    }
+
+    private func json(_ space: Space) -> [String: Any] {
+        [
+            "id": space.id, "kind": space.name == nil ? "home" : "shared", "name": space.name ?? NSNull(),
+            "root": space.root, "state": space.state, "can_edit": space.canEdit,
+        ]
+    }
+
+    private func json(_ node: Node) -> [String: Any] {
+        let isFile = node.id.contains(":file:")
+        return [
+            "id": node.id, "kind": isFile ? "file" : "folder", "space": node.space, "parent": node.parent ?? NSNull(),
+            "name": node.name, "size": isFile ? 5 : NSNull(), "media_type": NSNull(),
+            "created_at": "2026-01-02T03:04:05Z", "modified_at": "2026-01-02T03:04:05.678901Z",
+            "modified_by": NSNull(), "version": node.version, "content_version": 7, "origin": node.origin,
+            "blake3": NSNull(), "available": true,
+        ]
+    }
+
+    private func problem(_ status: Int, _ type: String) -> (Int, Any) {
+        (status, ["type": "urn:stube:problem:\(type)", "title": type, "status": status])
+    }
+}
+
+func folder(_ name: String) -> String { "stube:files:folder:\(name)" }
+func file(_ name: String) -> String { "stube:files:file:\(name)" }
+
+/// Apple's Foundation hands a protocol the body as a stream.
+private func body(of request: URLRequest) -> Data {
+    if let body = request.httpBody { return body }
+    guard let stream = request.httpBodyStream else { return Data() }
+    stream.open()
+    defer { stream.close() }
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 {
+        data.append(contentsOf: buffer[..<count])
+    }
+    return data
+}
+
+private final class Router: URLProtocol, @unchecked Sendable {
+    static let lock = NSLock()
+    nonisolated(unsafe) static var servers: [String: FakeServer] = [:]
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        let url = request.url!
+        let server = Self.lock.withLock { Self.servers[url.host!] }
+        let (status, body) = server?.answer(request) ?? (500, [String: String]())
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
