@@ -2164,6 +2164,10 @@ impl Outbound {
         hold
     }
 
+    fn response(&self, status: u16, body: impl Into<String>, host: &str) {
+        self.push(Ok(OutboundResponse::new(status, body.into(), host)), None);
+    }
+
     fn fail(&self, error: EgressError) {
         self.push(Err(error), None);
     }
@@ -4823,5 +4827,180 @@ async fn no_uid_reason_shows_no_title() {
         assert!(!text.contains(body), "{text}");
     }
     assert_nowhere(&f, &[title, body]).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn owner_sees_the_server_that_answered() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.response(
+        200,
+        sports_feed(SPORTS, SPORTS_END, ""),
+        "files.example.net",
+    );
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let good = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert_eq!(good["server"], "school.example", "{good}");
+    assert_eq!(good["answered_by"], "files.example.net", "{good}");
+    assert_eq!(tool_sub_item(&f, &anna, &id), good);
+    let refreshed = good["refreshed_at"].clone();
+
+    outbound.response(404, "missing", "cdn.example.net");
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let failed = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert_eq!(failed["state"], "failing", "{failed}");
+    assert_eq!(failed["problem"], "answer", "{failed}");
+    assert_eq!(failed["refreshed_at"], refreshed, "{failed}");
+    assert_eq!(failed["answered_by"], "cdn.example.net", "{failed}");
+    assert_eq!(tool_sub_item(&f, &anna, &id), failed);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn answer_from_the_first_server_clears_it() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.response(
+        200,
+        sports_feed(SPORTS, SPORTS_END, ""),
+        "files.example.net",
+    );
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    assert_eq!(
+        sub_item(&f, &anna, &id)["subscription"]["answered_by"],
+        "files.example.net"
+    );
+
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert!(after.get("answered_by").is_none(), "{after}");
+    assert_eq!(after["server"], "school.example", "{after}");
+    assert_eq!(tool_sub_item(&f, &anna, &id), after);
+    let stored = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(stored.sub.answered_by, None);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_answer_keeps_the_last_server() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.response(
+        200,
+        sports_feed(SPORTS, SPORTS_END, ""),
+        "files.example.net",
+    );
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+
+    outbound.fail(EgressError::UpstreamFailed);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.sub.answered_by, before.sub.answered_by);
+    assert!(after.sub.answered_by.is_some());
+    let listed = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert_eq!(listed["state"], "failing", "{listed}");
+    assert_eq!(listed["answered_by"], "files.example.net", "{listed}");
+    assert_eq!(tool_sub_item(&f, &anna, &id), listed);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn incomplete_answer_keeps_the_last_server() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    outbound.response(
+        200,
+        sports_feed(SPORTS, SPORTS_END, ""),
+        "files.example.net",
+    );
+    let (id, calendar) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let cases = [
+        ("aborted", EgressError::UpstreamFailed, "unreachable"),
+        ("oversized", EgressError::ResponseTooLarge, "too_large"),
+        ("timed out", EgressError::UpstreamTimeout, "unreachable"),
+    ];
+    let mut jobs = 1;
+    for (label, error, problem) in cases {
+        outbound.fail(error);
+        read_again(&f, calendar).await;
+        jobs += 1;
+        wait_feed_jobs(&f, jobs).await;
+        let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+        assert_eq!(after.sub.answered_by, before.sub.answered_by, "{label}");
+        assert_eq!(after.events, before.events, "{label}");
+        assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+        let listed = sub_item(&f, &anna, &id)["subscription"].clone();
+        assert_eq!(listed["problem"], problem, "{label}: {listed}");
+        assert_eq!(listed["answered_by"], "files.example.net", "{label}");
+        assert_eq!(tool_sub_item(&f, &anna, &id), listed, "{label}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nobody_else_sees_the_server_that_answered() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
+    outbound.response(
+        200,
+        sports_feed(SPORTS, SPORTS_END, ""),
+        "files.example.net",
+    );
+    let (id, _) = start_subscription_job(&f, &anna);
+    wait_feed_jobs(&f, 1).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let owner = sub_item(&f, &anna, &id);
+    assert_eq!(
+        owner["subscription"]["answered_by"], "files.example.net",
+        "{owner}"
+    );
+    let viewer = sub_item(&f, &ben, &id);
+    assert!(
+        viewer["subscription"].get("answered_by").is_none(),
+        "{viewer}"
+    );
+    assert!(viewer["subscription"].get("server").is_none(), "{viewer}");
+    assert!(!viewer.to_string().contains("files.example.net"));
+    assert!(!viewer.to_string().contains("school.example"));
+    let tool = ben.tool(&f, "list_calendars", &json!({}));
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    assert!(!tool.text.contains("files.example.net"));
+    assert!(!tool.text.contains("school.example"));
+    let found = tool.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap();
+    assert_eq!(&found["subscription"], &viewer["subscription"]);
+    assert!(!carol.listed(&f).iter().any(|item| item["id"] == id));
     f.stop().await;
 }

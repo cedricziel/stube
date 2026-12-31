@@ -84,6 +84,44 @@ pub(crate) fn open_address(
     String::from_utf8(plain).map_err(|_| SealError::Invalid)
 }
 
+/// Seals the name of a server that answered, for its own calendar.
+///
+/// # Errors
+/// [`Problem`] internal when the instance cannot seal.
+pub(crate) fn seal_server(
+    ctx: &ModuleCtx,
+    household: Uuid,
+    calendar: Uuid,
+    server: &str,
+) -> Result<Vec<u8>, Problem> {
+    ctx.sealer()
+        .seal(
+            SERVER_PURPOSE,
+            &context(household, calendar),
+            server.as_bytes(),
+        )
+        .map_err(|_| Problem::core(CoreProblem::Internal))
+}
+
+/// The sealed name to keep for a complete answer from `host`: `None` when it came from the
+/// server of `address`.
+///
+/// # Errors
+/// [`Problem`] internal when the instance cannot seal.
+pub(crate) fn answered_by(
+    ctx: &ModuleCtx,
+    household: Uuid,
+    calendar: Uuid,
+    address: &str,
+    host: &str,
+) -> Result<Option<Vec<u8>>, Problem> {
+    if host_of(address).is_some_and(|server| server.eq_ignore_ascii_case(host)) {
+        Ok(None)
+    } else {
+        seal_server(ctx, household, calendar, host).map(Some)
+    }
+}
+
 /// Opens the sealed name of the last answering server.
 ///
 /// # Errors

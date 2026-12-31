@@ -196,13 +196,24 @@ impl Source for Prepared {
     }
 }
 
-enum Outcome {
-    Success { prepared: Prepared, slot: Slot },
-    Failure(SubscriptionProblem),
+struct Done {
+    prepared: Prepared,
+    slot: Slot,
+}
+
+struct Outcome {
+    result: Result<Done, SubscriptionProblem>,
+    /// The complete answer's server: outer `None` when there was no complete answer,
+    /// inner `None` when it was the server of the address.
+    answered: Option<Option<Vec<u8>>>,
 }
 
 enum Fetched {
-    Answer { status: u16, body: Vec<u8> },
+    Answer {
+        status: u16,
+        body: Vec<u8>,
+        host: String,
+    },
     Refused(SubscriptionProblem),
 }
 
@@ -222,28 +233,49 @@ async fn read(
 
     let household = scope.household().uuid();
     let outcome = match subscriptions::open_address(ctx, household, calendar, &start.sealed) {
-        Err(_) => Outcome::Failure(SubscriptionProblem::Sealed),
+        Err(_) => Outcome {
+            result: Err(SubscriptionProblem::Sealed),
+            answered: None,
+        },
         Ok(address) => match fetch(ctx, &address).await {
-            Fetched::Refused(problem) => Outcome::Failure(problem),
-            Fetched::Answer { status, body } if (200..300).contains(&status) => {
-                let permit = Arc::clone(slots)
-                    .acquire_owned()
+            Fetched::Refused(problem) => Outcome {
+                result: Err(problem),
+                answered: None,
+            },
+            Fetched::Answer { status, body, host } => {
+                let answered = Some(subscriptions::answered_by(
+                    ctx, household, calendar, &address, &host,
+                )?);
+                if !(200..300).contains(&status) {
+                    Outcome {
+                        result: Err(SubscriptionProblem::Answer),
+                        answered,
+                    }
+                } else {
+                    let permit = Arc::clone(slots)
+                        .acquire_owned()
+                        .await
+                        .map_err(|_| Problem::core(CoreProblem::Internal))?;
+                    let slot: Slot = Arc::new(permit);
+                    let held = Arc::clone(&slot);
+                    let parsed = tokio::task::spawn_blocking(move || {
+                        let _held = held;
+                        parse_feed(body)
+                    })
                     .await
                     .map_err(|_| Problem::core(CoreProblem::Internal))?;
-                let slot: Slot = Arc::new(permit);
-                let held = Arc::clone(&slot);
-                let parsed = tokio::task::spawn_blocking(move || {
-                    let _held = held;
-                    parse_feed(body)
-                })
-                .await
-                .map_err(|_| Problem::core(CoreProblem::Internal))?;
-                match parsed {
-                    Ok(prepared) => Outcome::Success { prepared, slot },
-                    Err(problem) => Outcome::Failure(problem),
+                    match parsed {
+                        Ok(prepared) => Outcome {
+                            result: Ok(Done { prepared, slot }),
+                            answered,
+                        },
+                        Err(problem) => Outcome {
+                            result: Err(problem),
+                            answered,
+                        },
+                    }
                 }
             }
-            Fetched::Answer { .. } => Outcome::Failure(SubscriptionProblem::Answer),
         },
     };
     finish(ctx, job, scope, calendar, start.attempt, outcome).await
@@ -317,6 +349,7 @@ async fn fetch(ctx: &ModuleCtx, address: &str) -> Fetched {
         Ok(response) => Fetched::Answer {
             status: response.status,
             body: response.body.to_vec(),
+            host: response.host,
         },
         Err(error) => Fetched::Refused(match error {
             EgressError::DestinationNotAllowed(_) | EgressError::TooManyRedirects => {
@@ -462,8 +495,23 @@ async fn finish(
         return Ok(());
     }
     let place = Place::new(calendar, CalendarKind::Added, false);
-    let outcome = match outcome {
-        Outcome::Success { prepared, slot } if !prepared.has_events => {
+    let Outcome { result, answered } = outcome;
+    if let Some(sealed) = &answered {
+        let household = tx.household().uuid();
+        sqlx::query(
+            "UPDATE subscriptions SET answered_by=$3
+             WHERE household_id=$1 AND calendar_id=$2 AND attempt=$4",
+        )
+        .bind(household)
+        .bind(calendar)
+        .bind(sealed.as_deref())
+        .bind(attempt)
+        .execute(tx.conn())
+        .await
+        .map_err(database_error)?;
+    }
+    match result {
+        Ok(done) if !done.prepared.has_events => {
             let household = tx.household().uuid();
             let stored: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM events
@@ -475,23 +523,22 @@ async fn finish(
             .await
             .map_err(database_error)?;
             if stored > 0 {
-                drop(slot);
-                Outcome::Failure(SubscriptionProblem::Empty)
-            } else {
-                Outcome::Success { prepared, slot }
-            }
-        }
-        other => other,
-    };
-    match outcome {
-        Outcome::Success { prepared, slot } => {
-            if let Some(problem) =
-                store_success(ctx, &mut tx, place, attempt, prepared, &slot).await?
+                drop(done.slot);
+                store_failure(&mut tx, place, attempt, SubscriptionProblem::Empty).await?;
+            } else if let Some(problem) =
+                store_success(ctx, &mut tx, place, attempt, done.prepared, &done.slot).await?
             {
                 store_failure(&mut tx, place, attempt, problem).await?;
             }
         }
-        Outcome::Failure(problem) => {
+        Ok(done) => {
+            if let Some(problem) =
+                store_success(ctx, &mut tx, place, attempt, done.prepared, &done.slot).await?
+            {
+                store_failure(&mut tx, place, attempt, problem).await?;
+            }
+        }
+        Err(problem) => {
             store_failure(&mut tx, place, attempt, problem).await?;
         }
     }
