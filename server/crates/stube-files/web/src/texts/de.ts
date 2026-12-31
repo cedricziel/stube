@@ -5,8 +5,10 @@ import { frame } from "./frame-de.ts";
 import { handed } from "./handed-de.ts";
 import { note } from "./note-de.ts";
 import { window } from "./notes-de.ts";
+import { paper } from "./paper-de.ts";
 import { trash } from "./trash-de.ts";
 import { versions } from "./versions-de.ts";
+import { viewer } from "./viewer-de.ts";
 
 export const texts: WindowTexts = {
   dialogs,
@@ -15,6 +17,8 @@ export const texts: WindowTexts = {
   handed,
   note,
   notes: window,
+  paper,
   trash,
   versions,
+  viewer,
 };

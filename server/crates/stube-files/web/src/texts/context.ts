@@ -5,8 +5,10 @@ import type { FrameTexts } from "./frame-en.ts";
 import type { HandedTexts } from "./handed-en.ts";
 import type { NoteTexts } from "./note-en.ts";
 import type { NotesTexts } from "./notes-en.ts";
+import type { PaperTexts } from "./paper-en.ts";
 import type { TrashTexts } from "./trash-en.ts";
 import type { VersionsTexts } from "./versions-en.ts";
+import type { ViewerTexts } from "./viewer-en.ts";
 
 /** The texts of a window that is not in English, by the part of it that shows them. */
 export interface WindowTexts {
@@ -17,7 +19,9 @@ export interface WindowTexts {
   readonly files: FilesTexts;
   readonly frame: FrameTexts;
   readonly handed: HandedTexts;
+  readonly paper: PaperTexts;
   readonly trash: TrashTexts;
+  readonly viewer: ViewerTexts;
 }
 
 /**
