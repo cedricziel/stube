@@ -1,3 +1,4 @@
+import { tick } from "svelte";
 import { afterEach, describe, expect, it } from "vitest";
 import { waitFor } from "@testing-library/svelte";
 import { page, userEvent } from "vitest/browser";
@@ -27,6 +28,8 @@ const json = (body: unknown) =>
     headers: { "content-type": "application/json", etag: '"x"' },
   });
 
+const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
 const mounted: (() => void)[] = [];
 afterEach(async () => {
   for (const cleanup of mounted.splice(0)) cleanup();
@@ -49,6 +52,8 @@ async function openAlbum(width: number) {
     module: { id: "photos", version: "0.1.0" },
     route: `/albums/${encodeURIComponent(ALBUM)}`,
   });
+  // A preview that loads, so that only a test decides when it fails.
+  ctx.api.mediaUrl = () => PIXEL;
   const state = { cover: id(1) as string | null, title: "Summer", revision: 1 };
   const patches: Patch[] = [];
   ctx.api.fetch = (target, init) => {
@@ -198,6 +203,33 @@ describe("The album actions of the viewer on a phone", () => {
       expect(server.state.cover).toBe(id(2));
     });
     expect(document.activeElement).toBe(button("More"));
+  });
+});
+
+describe("The menu of the viewer on a phone", () => {
+  it("keeps_the_focus_when_the_picture_behind_it_fails_so_enter_still_chooses", async () => {
+    const server = await openViewerOnSecond(320);
+    const preview = viewer()?.querySelector<HTMLImageElement>("img.preview");
+    if (!preview) throw new Error("no preview");
+    await waitFor(() => {
+      expect(button("More").getBoundingClientRect().height).toBeGreaterThan(0);
+    });
+    button("More").focus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button(NAME));
+    });
+
+    // The viewer loses its zoom with the picture, and looks for a focus that was left without a control.
+    preview.dispatchEvent(new Event("error"));
+    await tick();
+    await tick();
+
+    expect(document.activeElement).toBe(button(NAME));
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => {
+      expect(server.state.cover).toBe(id(2));
+    });
   });
 });
 
