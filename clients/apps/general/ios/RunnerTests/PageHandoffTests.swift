@@ -1,7 +1,11 @@
 import Foundation
 import Testing
 
-@testable import Runner
+#if os(macOS)
+  @testable import Stube_Hub
+#else
+  @testable import Runner
+#endif
 
 /// Offering the open page and taking one from another device. Dart checks the address.
 @MainActor
@@ -27,7 +31,9 @@ struct PageHandoffTests {
     #expect(offered.userInfo?.isEmpty ?? true)
     #expect(offered.isEligibleForHandoff)
     #expect(!offered.isEligibleForSearch)
-    #expect(!offered.isEligibleForPrediction)
+    #if os(iOS)
+      #expect(!offered.isEligibleForPrediction)
+    #endif
     #expect(!offered.isEligibleForPublicIndexing)
 
     handoff.offer(nil)

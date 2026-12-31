@@ -1,3 +1,8 @@
+#if os(macOS)
+  import FlutterMacOS
+#else
+  import Flutter
+#endif
 import Foundation
 
 /// Holds the newest `dev.stube.general:` link, or `/app/…` universal link, the system handed to
@@ -23,6 +28,26 @@ final class PrivateLinkInbox {
 
   private var pending: String?
   private var deliver: ((String) -> Void)?
+
+  /// Hands the `dev.stube.general:` link to Dart. Dart calls `ready` when it listens and gets the
+  /// link that arrived first; later links come as `link` calls. The link is a string and is never
+  /// logged here (mobile-apps task 26.1d).
+  func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "dev.stube.general/private_link",
+      binaryMessenger: messenger
+    )
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "ready", let self else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let waiting = self.attach { link in
+        channel.invokeMethod("link", arguments: link)
+      }
+      result(waiting)
+    }
+  }
 
   /// Claims `url` when it uses this app's private-use scheme, so no other handler sees it, and
   /// passes it on, or keeps it until [attach]. Returns false for any other URL.
