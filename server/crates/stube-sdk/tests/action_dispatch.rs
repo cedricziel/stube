@@ -126,14 +126,14 @@ fn alias_target(resolve: &Resolve, ty: Type) -> Type {
     }
 }
 
-fn result_parts(resolve: &Resolve, ty: Type) -> (Option<Type>, Option<Type>) {
+fn result_parts(resolve: &Resolve, ty: Type) -> Option<(Option<Type>, Option<Type>)> {
     let Type::Id(id) = alias_target(resolve, ty) else {
-        panic!("expected a result type");
+        return None;
     };
     let TypeDefKind::Result(result) = &resolve.types[id].kind else {
-        panic!("expected a result type");
+        return None;
     };
-    (result.ok, result.err)
+    Some((result.ok, result.err))
 }
 
 fn interface<'a>(resolve: &'a Resolve, package: PackageId, name: &str) -> &'a Interface {
@@ -158,6 +158,7 @@ fn action_dispatch_contract_round_trips_wit() {
     let types = interface(&resolve, package, "action-types");
     let call = types.types["action-call"];
     let error = types.types["action-error"];
+    let job = types.types["job"];
     let transaction = *types.types.get("action-transaction").unwrap();
     assert!(
         matches!(&resolve.types[transaction].kind, TypeDefKind::Resource),
@@ -182,7 +183,7 @@ fn action_dispatch_contract_round_trips_wit() {
     let Some(result) = take.result else {
         panic!("take-transaction must return a result");
     };
-    let (ok, err) = result_parts(&resolve, result);
+    let (ok, err) = result_parts(&resolve, result).unwrap();
     let Some(Type::Id(option)) = ok else {
         panic!("take-transaction must return option<action-transaction>");
     };
@@ -224,12 +225,13 @@ fn action_dispatch_contract_round_trips_wit() {
         matches!(&resolve.types[*owner].kind, TypeDefKind::Resource),
         "dispatch-action must hang off an opaque job resource"
     );
+    assert_eq!(*owner, job, "dispatch-action belongs to the job handle");
     assert_ne!(*owner, call, "dispatch-action belongs to the job handle");
     assert_eq!(dispatch.params.len(), 1, "dispatch-action takes only self");
     let Some(result) = dispatch.result else {
         panic!("dispatch-action must return a result");
     };
-    let (ok, err) = result_parts(&resolve, result);
+    let (ok, err) = result_parts(&resolve, result).unwrap();
     assert!(
         ok.is_none(),
         "dispatch-action returns result<_, action-error>"
