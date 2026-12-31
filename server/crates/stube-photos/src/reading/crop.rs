@@ -33,6 +33,8 @@ const SIZES: [u32; 2] = [160, 320];
 /// How much of the picture around a face is shown with it.
 const MARGIN: f32 = 1.3;
 const QUALITY: u8 = 80;
+/// Raise it when the same face gives another picture than before.
+const VERSION: u32 = 1;
 /// How many previews are decoded at a time: a page of people asks for many at once.
 static DECODERS: Semaphore = Semaphore::const_new(2);
 
@@ -45,8 +47,7 @@ struct SizeQuery {
 struct FaceRow {
     asset: Uuid,
     place: Vec<f32>,
-    /// `None` while the photo has no preview.
-    preview: Option<String>,
+    preview: String,
 }
 
 pub(super) fn route(store: &PhotosStore) -> RouteSpec {
@@ -77,13 +78,13 @@ async fn thumbnail(
     condition: &IfNoneMatch,
 ) -> Result<Response, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
+    if principal.kind() == PrincipalKind::Link {
+        return Err(not_found());
+    }
     let size = size.unwrap_or(SIZES[0]);
     if !SIZES.contains(&size) {
         let error = FieldError::new("/size", "must be 160 or 320");
         return Err(Problem::validation([error]));
-    }
-    if principal.kind() == PrincipalKind::Link {
-        return Err(not_found());
     }
     let ctx = store.ctx()?;
     let scope = TxScope::from_principal(principal)?;
@@ -91,12 +92,19 @@ async fn thumbnail(
         return Err(not_found());
     }
     let mut tx = ctx.begin(&scope).await?;
+    // A preview from after the face was found may show somebody else in its place.
     let row: Option<FaceRow> = sqlx::query_as(
         "SELECT f.asset_id AS asset, f.box AS place, d.blob_hash AS preview \
-         FROM m_photos.ml_faces f LEFT JOIN m_photos.derivatives d \
+         FROM m_photos.ml_faces f \
+         JOIN m_photos.assets a \
+           ON a.household_id = f.household_id AND a.id = f.asset_id AND a.state = 'ready' \
+         JOIN m_photos.derivatives d \
            ON d.household_id = f.household_id AND d.asset_id = f.asset_id \
           AND d.variant = 'preview' AND d.format = 'jpeg' \
-         WHERE f.household_id = $1 AND f.id = $2",
+         WHERE f.household_id = $1 AND f.id = $2 AND NOT EXISTS ( \
+           SELECT FROM m_photos.ml_face_asset_state s \
+           WHERE s.household_id = f.household_id AND s.asset_id = f.asset_id \
+             AND s.asset_revision > f.asset_revision)",
     )
     .bind(tx.household())
     .bind(face)
@@ -113,20 +121,24 @@ async fn thumbnail(
     };
     let place = [x, y, width, height];
 
-    let tag = tag(&row.preview.ok_or_else(not_found)?, place, size)?;
+    let tag = tag(&row.preview, place, size)?;
     let mut response = match condition.check(&tag) {
         Err(IfNoneMatchFailed::NotModified(response)) => response.into_response(),
         Err(IfNoneMatchFailed::PreconditionFailed(problem)) => return Err(problem),
         Ok(()) => {
-            let _turn = DECODERS
+            let turn = DECODERS
                 .acquire()
                 .await
                 .map_err(|error| Problem::internal(&error))?;
-            let preview = store.preview(&scope, row.asset).await?;
-            let picture = tokio::task::spawn_blocking(move || cut(&preview, place, size))
-                .await
-                .map_err(|error| Problem::internal(&error))?
-                .map_err(|error| Problem::internal(&error))?;
+            let preview = store.preview_at(&scope, row.asset, &row.preview).await?;
+            let picture = tokio::task::spawn_blocking(move || {
+                // Ends with the work, which goes on when the caller hangs up.
+                let _turn = turn;
+                cut(&preview, place, size)
+            })
+            .await
+            .map_err(|error| Problem::internal(&error))?
+            .map_err(|error| Problem::internal(&error))?;
             let jpeg = HeaderValue::from_static("image/jpeg");
             (tag, [(header::CONTENT_TYPE, jpeg)], picture).into_response()
         }
@@ -143,7 +155,7 @@ async fn thumbnail(
 fn tag(preview: &str, place: [f32; 4], size: u32) -> Result<ETag, Problem> {
     let [x, y, width, height] = place.map(f32::to_bits);
     ETag::new(format!(
-        "{preview}-{x:08x}{y:08x}{width:08x}{height:08x}-{size}"
+        "{preview}-{x:08x}{y:08x}{width:08x}{height:08x}-{size}-{VERSION}"
     ))
     .ok_or_else(|| Problem::core(CoreProblem::Internal))
 }

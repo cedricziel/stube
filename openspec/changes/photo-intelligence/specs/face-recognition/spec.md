@@ -222,6 +222,11 @@ A caller SHALL see the faces of people only on assets that they may `view` and t
 - **WHEN** Alice requests a thumbnail of a face on an asset she may view
 - **THEN** the response is 200 `image/jpeg`, 160 × 160 pixels
 
+#### Scenario: Changed photo
+
+- **WHEN** a photo was turned and its faces are not found again yet
+- **THEN** a thumbnail of its faces answers 404, and never shows another person
+
 #### Scenario: Thumbnail the client has
 
 - **WHEN** Alice requests it again with its `ETag` in `If-None-Match`
