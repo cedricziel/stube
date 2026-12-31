@@ -9,6 +9,8 @@ mod inprocess;
 mod net;
 #[path = "parity/mod.rs"]
 mod parity;
+#[path = "action_dispatch/races.rs"]
+mod races;
 #[path = "action_dispatch/setup.rs"]
 mod setup;
 
