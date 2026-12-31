@@ -5,6 +5,8 @@ slug: permissions
 
 # What the apps ask for, and why
 
+[Auf Deutsch](de/app-permissions.md)
+
 This page is about iPhone and Android phones. It covers **Stube Photos** and **Stube Hub**.
 
 If you are new to Stube, start with [Join a household](join-a-household.md).
