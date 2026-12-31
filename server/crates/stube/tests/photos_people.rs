@@ -72,7 +72,8 @@ async fn anna_in_three_photos(f: &Fixture) -> String {
     wait_for(&f.admin_pool().await, found).await
 }
 
-/// Takes the face in `photo` out of `anna` and back again. Each request is sent twice, as after
+/// Takes the face in `photo` out of `anna` and back again, and at last deletes it with a person
+/// of its own. Each request is sent twice, as after
 /// an answer that got lost, and happens once.
 fn corrections_happen_once(f: &Fixture, anna: &str, photo: &str) {
     let owner = f.token("user", SCOPES, "/api", f.home);
@@ -107,6 +108,20 @@ fn corrections_happen_once(f: &Fixture, anna: &str, photo: &str) {
     let path = format!("/api/photos/v1/{assign}");
     let back = f.rest(&owner, "PUT", &path, Some(json!({"person": anna})));
     assert_eq!(back.body["person"]["id"], anna, "{}", back.text);
+
+    let split = json!({"faces": [face]});
+    let key = [("Idempotency-Key", "\"once\"".to_owned())];
+    let path = format!("/api/photos/v1/persons/{}/split", local(anna));
+    let new = f.rest_with_headers(&owner, "POST", &path, &[], Some(&split.to_string()));
+    let new = new.body["id"].as_str().unwrap();
+    let path = format!("/api/photos/v1/persons/{}", local(new));
+    for replayed in [None, Some("true")] {
+        let gone = f.rest_with_headers(&owner, "DELETE", &path, &key, None);
+        assert_eq!((gone.status, gone.text.as_str()), (204, ""));
+        let header = gone.headers.get("idempotency-replayed");
+        assert_eq!(header.map(String::as_str), replayed);
+    }
+    assert_eq!(people(f, f.account), [anna]);
 }
 
 /// Bob says that the one face he sees is `anna`, and then that it is somebody new. While he does
@@ -228,7 +243,8 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
 
     corrections_happen_once(&f, &anna, &all[2]);
     let corrections = bob_corrects(&f, &as_bob, &anna, found);
-    assert_eq!(photos(&f, f.account, &anna), all);
+    // The face in the third one went with the person whom it was given to.
+    assert_eq!(photos(&f, f.account, &anna), all[..2]);
 
     // Whoever does not see her any more does not get the earlier answer either.
     let share = shared.body["id"].as_str().unwrap();

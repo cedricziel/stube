@@ -25158,6 +25158,115 @@
       }
     },
     "/api/photos/v1/persons/{id}": {
+      "delete": {
+        "description": "Deletes a person with the name and all faces, for the whole household. The photos stay, and Stube does not look for these faces in them again. This cannot be undone. Only who manages the household may do it.",
+        "operationId": "deletePerson",
+        "parameters": [
+          {
+            "description": "The local UUID of the person",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters).",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The person is deleted"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: the caller does not manage the household"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the caller does not see the person"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`faces-disabled`: faces are not recognised in this household; `conflict`: the person got faces all the time, so try again"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      },
       "get": {
         "description": "One person, hidden or not. The `ETag` is the revision.",
         "operationId": "getPerson",

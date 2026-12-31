@@ -212,8 +212,9 @@ async fn faces_are_written_while_the_search_is_off() {
 async fn suppressed_box_is_discarded() {
     let world = faces_only().await;
     let photo = world.photo_with(&[ANNA, BEN]).await;
-    let removed = "INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-                   VALUES (core.current_household(), $1, $1, '{0.12,0.22,0.2,0.3}')";
+    let removed = "INSERT INTO m_photos.ml_face_suppressions \
+                     (household_id, asset_id, id, box, asset_revision) \
+                   VALUES (core.current_household(), $1, $1, '{0.12,0.22,0.2,0.3}', 1)";
     world.run(removed, photo).await;
     world.kick().await;
 
@@ -442,8 +443,9 @@ fn pending() -> (Option<String>, String) {
 const REMOVE_ANNA: &str = "WITH gone AS (DELETE FROM m_photos.ml_faces \
        WHERE asset_id = $1 AND person_id = \
          (SELECT id FROM m_photos.ml_persons WHERE name = 'Anna') RETURNING *) \
-     INSERT INTO m_photos.ml_face_suppressions (household_id, asset_id, id, box) \
-     SELECT household_id, asset_id, id, box FROM gone";
+     INSERT INTO m_photos.ml_face_suppressions \
+       (household_id, asset_id, id, box, asset_revision) \
+     SELECT household_id, asset_id, id, box, asset_revision FROM gone";
 
 #[tokio::test]
 async fn rotation_keeps_person() {

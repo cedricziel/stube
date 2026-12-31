@@ -61,6 +61,10 @@ class PhotosApi {
   Future<void> deleteLeftBehindAlbum({required String id}) =>
       _client.delete<void>('/api/photos/v1/albums/left-behind/${id}');
 
+  /// deletePerson
+  Future<void> deletePerson({required String id}) =>
+      _client.delete<void>('/api/photos/v1/persons/${id}');
+
   /// getAlbum
   Future<PhotosAlbum> getAlbum({required String id}) =>
       _client.get<PhotosAlbum>(

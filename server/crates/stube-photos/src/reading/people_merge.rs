@@ -32,7 +32,7 @@ use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
 
 const MAX_SOURCES: usize = 50;
-/// How often a merge starts because faces joined while it waited.
+/// How often a change of all faces of somebody starts because faces joined while it waited.
 const ATTEMPTS: u32 = 5;
 
 /// Who is the same person.
@@ -76,25 +76,10 @@ async fn merge(
     completion: Option<&IdempotencyCompletion>,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
-    let is_on = faces_are_on(ctx, scope).await?;
     let everybody: BTreeSet<Uuid> = sources.iter().copied().chain([target]).collect();
     let everybody = Vec::from_iter(everybody);
-    let mut attempts = 1..=ATTEMPTS;
-    let (mut tx, names) = loop {
-        let mut tx = ctx.begin(scope).await?;
-        gate(ctx, &mut tx, principal, "edit").await?;
-        if !is_on {
-            return Err(faces_disabled());
-        }
-        let locked = lock(&mut tx, sources, &everybody).await;
-        let (names, are_all) = locked.map_err(|error| Problem::internal(&error))?;
-        if are_all {
-            break (tx, names);
-        }
-        if attempts.next() == Some(ATTEMPTS) {
-            return Err(Problem::core(CoreProblem::Conflict).not_replayable());
-        }
-    };
+    let (mut tx, names) =
+        begin_with_faces(ctx, scope, principal, "edit", (sources, &everybody)).await?;
     // Read last: what the caller sees may have changed while this waited.
     let (_, seen) = store.seen(&mut tx, principal).await?;
     people::all_seen(&mut tx, &seen.seen().0, &everybody).await?;
@@ -122,6 +107,34 @@ async fn merge(
     Ok(person)
 }
 
+/// The names of people who are locked, as far as they have one.
+type Names = Vec<(Uuid, Option<String>)>;
+
+/// Begins a change of all faces of `sources` by a caller with `permission`: these faces and
+/// `everybody` are locked. Whether the caller sees them is not known yet.
+pub(super) async fn begin_with_faces(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    principal: &Principal,
+    permission: &str,
+    (sources, everybody): (&[Uuid], &[Uuid]),
+) -> Result<(HouseholdTx, Names), Problem> {
+    let is_on = faces_are_on(ctx, scope).await?;
+    for _ in 0..ATTEMPTS {
+        let mut tx = ctx.begin(scope).await?;
+        gate(ctx, &mut tx, principal, permission).await?;
+        if !is_on {
+            return Err(faces_disabled());
+        }
+        let locked = lock(&mut tx, sources, everybody).await;
+        let (names, are_all) = locked.map_err(|error| Problem::internal(&error))?;
+        if are_all {
+            return Ok((tx, names));
+        }
+    }
+    Err(Problem::core(CoreProblem::Conflict).not_replayable())
+}
+
 /// Locks the faces that a merge changes or that were said not to be one of `sources`, and then
 /// `everybody`, in this order (D11). Gives their names, and whether that were all faces: one may
 /// have joined while this waited. Locking that one now could end in a deadlock.
@@ -129,7 +142,7 @@ async fn lock(
     tx: &mut HouseholdTx,
     sources: &[Uuid],
     everybody: &[Uuid],
-) -> Result<(Vec<(Uuid, Option<String>)>, bool), sqlx::Error> {
+) -> Result<(Names, bool), sqlx::Error> {
     macro_rules! faces {
         ($lock:literal) => {
             concat!(
