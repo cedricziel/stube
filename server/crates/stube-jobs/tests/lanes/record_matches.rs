@@ -302,3 +302,69 @@ async fn foreign_receipt_never_claimed() {
         "foreign receipt claimed"
     );
 }
+
+#[tokio::test]
+async fn wrong_collection_keeps_receipt() {
+    let _guard = SERIAL.lock().await;
+    let fx = Fixture::new().await;
+    let a = fx.household("A").await;
+    let column_ids = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let row_event = Uuid::now_v7();
+    seed_records(&fx, a, "tables", column_ids, row_event).await;
+
+    let probe = Probe(Arc::default(), false);
+    let mut subs = Subscriptions::new();
+    let subscriber =
+        EventSubscriber::new(PANTRY, [UPDATED], Arc::new(probe.clone())).record_matches();
+    subs.register("workflows", subscriber).unwrap();
+    register(&fx, &subs).await;
+
+    let wrong = GlobalId::from_parts("tables", "collection", Uuid::now_v7()).unwrap();
+    let data = [
+        json!({"revision": 2, "changed_field_ids": [column_ids.1]}),
+        json!({"collection_id": "malformed", "revision": 2, "changed_field_ids": [column_ids.1]}),
+        json!({"collection_id": 42, "revision": 2, "changed_field_ids": [column_ids.1]}),
+        json!({"collection_id": wrong.to_string(), "revision": 2, "changed_field_ids": [column_ids.1]}),
+    ];
+    let mut crossings = Vec::new();
+    for data in data {
+        let subject = GlobalId::from_parts("tables", "record", row_event).unwrap();
+        let event = NewEvent::new(UPDATED, subject, data.to_string()).subject_version(2);
+        let mut tx = fx.tx("core", a).await;
+        let event = ModuleEvents::records()
+            .publish(&mut tx, event)
+            .await
+            .unwrap()
+            .uuid();
+        tx.commit().await.unwrap();
+        crossings.push((event, 1, 2));
+    }
+    let binding = Uuid::now_v7();
+    let seed = (
+        binding,
+        1,
+        Some(PANTRY),
+        "tables",
+        row_event,
+        crossings.clone(),
+    );
+    seed_binding(&fx, a, column_ids, &seed).await;
+    sequence_all(&fx).await;
+    route_all(&fx, &subs).await;
+
+    let info = subs.get(PANTRY).unwrap();
+    assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Advanced);
+    let seen = probe.0.lock().unwrap().clone();
+    assert_eq!(seen.len(), 4, "not all events delivered");
+    for (_, _, _, matches) in &seen {
+        assert!(matches.is_empty(), "invalid collection matched");
+    }
+    let mut remaining = receipts(&fx, a).await;
+    remaining.sort_unstable();
+    let mut wanted: Vec<_> = crossings
+        .iter()
+        .map(|&(event, _, _)| (binding, event))
+        .collect();
+    wanted.sort_unstable();
+    assert_eq!(remaining, wanted, "invalid collection consumed receipt");
+}
