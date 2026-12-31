@@ -11,6 +11,7 @@ import 'package:stube_module/module_web_view.dart'
         UiManifestFailure;
 import 'package:stube_module/stube_module.dart' as host;
 
+import '../dynamic_apps.dart';
 import '../modules_index.dart';
 import 'native_module_context.dart';
 
@@ -141,6 +142,10 @@ final class NativeModuleMount extends ChangeNotifier {
   ModuleHostMode get mode => !_retired && _phase == NativeMountPhase.ready
       ? ModuleHostMode.native
       : ModuleHostMode.browser;
+
+  /// Whether Hub shows only the way to the browser. A dynamic app has none.
+  bool get opensInBrowser =>
+      _phase == NativeMountPhase.browser && !isDynamicAppPath(pendingPath);
 
   /// Tells the module the app's theme.
   void updateTheme(host.ThemeState theme) {

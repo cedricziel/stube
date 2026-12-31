@@ -184,6 +184,9 @@ const _filesId = 'files';
 /// Modules that can run in the embedded web host.
 const _webModules = {'files', 'notes', 'calendar', 'music', 'contacts'};
 
+/// Modules whose own page has a search.
+const _searchesInPage = {'files', 'notes', 'music', 'contacts', 'photos'};
+
 class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The household's modules as last read, or null before the first read and after a list that
   /// can no longer be used. The Modules screen follows it.
@@ -646,6 +649,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       _mounts[module.id]?.mode ??
       _nativeMounts[module.id]?.mode ??
       ModuleHostMode.browser;
+
+  /// Whether the page of the module [id] is the way to the browser, which has the app's name on it.
+  bool _opensInBrowser(String id) {
+    if (widget.nativeModules.containsKey(id)) {
+      return _nativeMounts[id]?.opensInBrowser ?? false;
+    }
+    if (widget.loadHostPage != null && _webModules.contains(id)) {
+      return _mounts[id]?.opensInBrowser ?? false;
+    }
+    return true;
+  }
 
   WebModuleMount _mountFor(String id) {
     final existing = _mounts[id];
@@ -2613,6 +2627,11 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           id: module.id,
           label: module.name,
           icon: module.icon,
+          titled:
+              !_opensInBrowser(module.id) &&
+              // The page of Contacts has its name as a heading.
+              !(module.id == 'contacts' &&
+                  _hostModeOf(byId[module.id]!) == ModuleHostMode.web),
           // A hosted module's webview stays mounted while another destination is open.
           // Constant, so the pages keep one place in the tree while one is built or dropped.
           keepAlive: hosted(module) || native(module),
@@ -2679,8 +2698,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       StubeTranslated(
         child: StubeScaffold(
           actions: [
-            // Home has a tile for it.
-            if (searchable.isNotEmpty)
+            // Home has a tile for it. A wide window has one search to a page.
+            if (searchable.isNotEmpty &&
+                !(StubeScaffold.isWide(context) &&
+                    // Settings has a row for it.
+                    (_open == _settingsId ||
+                        _searchesInPage.contains(_open) &&
+                            !_opensInBrowser(_open))))
               IconButton(
                 tooltip: says.searchHousehold,
                 onPressed: _searchHousehold,
