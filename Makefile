@@ -146,9 +146,10 @@ api-check:
 	diff -ru packages/stube_api/lib/src/generated "$$tmp/generated"; \
 	diff -ru swift/StubeAPI/Sources/StubeAPI/Generated "$$tmp/swift"
 
-# The Swift client, on macOS or Linux. Not part of `check`, because it needs Swift 6.
+# The Swift packages, on macOS or Linux. Not part of `check`, because it needs Swift 6.
 swift-check:
 	cd clients/swift/StubeAPI && swift test
+	cd clients/swift/StubeFiles && swift test
 
 # Stube TV's signed simulator build, on macOS with Xcode 27 and XcodeGen. Builds a
 # disposable copy outside the repository and never launches a simulator or runs tests.
