@@ -1,6 +1,6 @@
 //! Generation approvals are host-only rows bound to one exact active comparison.
 use super::super::assert_hidden;
-use super::{Fixture, OTHER, PANTRY, released, wait_until_blocked};
+use super::{Fixture, OTHER, PANTRY, edit, released, wait_until_blocked};
 use crate::testing::{household, household_tx};
 use serde_json::{Value, json};
 use sqlx::Connection as _;
@@ -14,6 +14,9 @@ const REQUIRED: &[&str] = &["tasks:write"];
 const APPROVAL: &str =
     "SELECT to_jsonb(a) FROM core.record_approvals a WHERE household_id = $1 AND binding_id = $2";
 const RLS: &str = "SELECT (SELECT relforcerowsecurity FROM pg_class WHERE oid = 'core.record_approvals'::regclass) AND (SELECT count(*) FROM core.record_approvals) = 0";
+const RECEIPTS: &str = "SELECT approval_id FROM core.record_crossings WHERE household_id = $1 AND binding_id = $2 ORDER BY revision";
+const LEAVE: &str = "DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2";
+const REJOIN: &str = "INSERT INTO core.memberships (household_id, account_id, role, created_at) VALUES ($1, $2, 'member', now())";
 
 fn gid(module: &str, type_name: &str) -> GlobalId {
     GlobalId::from_parts(module, type_name, Uuid::now_v7()).unwrap()
@@ -57,6 +60,16 @@ async fn ready() -> Fixture {
     fixture
 }
 
+async fn ready_owner() -> Fixture {
+    let fixture = Fixture::new().await.with_comparisons();
+    let owner = &fixture.house.admin;
+    let bound = fixture
+        .store
+        .bind_comparison(owner, &fixture.source, fixture.binding, 1, PANTRY);
+    bound.await.unwrap();
+    fixture
+}
+
 async fn confirm_with(
     fixture: &Fixture,
     actor: &Principal,
@@ -95,6 +108,16 @@ async fn approval_row(fixture: &Fixture) -> Option<Value> {
     row
 }
 
+async fn receipt_approvals(fixture: &Fixture) -> Vec<Option<Uuid>> {
+    let mut tx = fixture.house.tx().await;
+    let sql = sqlx::query_scalar(RECEIPTS)
+        .bind(fixture.house.home)
+        .bind(fixture.binding);
+    let rows: Vec<Option<Uuid>> = sql.fetch_all(tx.conn()).await.unwrap();
+    tx.rollback().await.unwrap();
+    rows
+}
+
 fn approval_id(row: &Value) -> Uuid {
     let raw = row["approval_id"].as_str().unwrap();
     Uuid::parse_str(raw).unwrap()
@@ -107,6 +130,16 @@ fn approved_scopes(row: &Value) -> Vec<String> {
 fn assert_scope_ceiling(row: &Value) {
     let expected: Vec<String> = REQUIRED.iter().map(|scope| (*scope).to_owned()).collect();
     assert_eq!(approved_scopes(row), expected);
+}
+
+async fn leave_and_rejoin(fixture: &Fixture, actor: &Principal) {
+    let account = actor.account_id().unwrap();
+    let mut tx = fixture.house.db.db().instance_tx().await.unwrap();
+    for sql in [LEAVE, REJOIN] {
+        let query = sqlx::query(sql).bind(fixture.house.home).bind(account);
+        query.execute(tx.conn()).await.unwrap();
+    }
+    tx.commit().await.unwrap();
 }
 
 fn forbid(result: Done) {
@@ -285,6 +318,96 @@ async fn approval_cannot_move_to_another_generation() {
 }
 
 #[tokio::test]
+async fn revoked_grant_purges_approval_and_fresh_confirmation_is_distinct() {
+    let fixture = ready().await;
+    let actor = scoped(&fixture.house.bob, &["tasks:write"]);
+    let approval_spec = approval(&fixture, 1);
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let old_id = approval_id(&approval_row(&fixture).await.unwrap());
+
+    assert_eq!(grant(&fixture, 5, None).await, 6);
+    assert!(approval_row(&fixture).await.is_none());
+    assert_hidden(confirm_with(&fixture, &actor, &approval_spec, REQUIRED).await);
+    assert_eq!(grant(&fixture, 6, Some(Role::Reader)).await, 7);
+    assert!(approval_row(&fixture).await.is_none());
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let fresh = approval_row(&fixture).await.unwrap();
+    assert_ne!(approval_id(&fresh), old_id);
+    assert_scope_ceiling(&fresh);
+}
+
+#[tokio::test]
+async fn fresh_approval_does_not_revive_earlier_receipts() {
+    let fixture = ready().await;
+    let actor = scoped(&fixture.house.bob, &["tasks:write"]);
+    let approval_spec = approval(&fixture, 1);
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let old_id = approval_id(&approval_row(&fixture).await.unwrap());
+    let row = fixture.source.row.uuid();
+    let stock = fixture.source.stock.uuid();
+    let revision = fixture.patch(row, 1, edit(stock, "2")).await;
+    assert_eq!(receipt_approvals(&fixture).await, vec![Some(old_id)]);
+
+    assert_eq!(grant(&fixture, 5, None).await, 6);
+    assert!(approval_row(&fixture).await.is_none());
+    let revision = fixture.patch(row, revision, edit(stock, "4")).await;
+    let revision = fixture.patch(row, revision, edit(stock, "2")).await;
+    assert_eq!(receipt_approvals(&fixture).await, vec![Some(old_id), None]);
+
+    assert_eq!(grant(&fixture, 6, Some(Role::Reader)).await, 7);
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let fresh = approval_row(&fixture).await.unwrap();
+    let fresh_id = approval_id(&fresh);
+    assert_ne!(fresh_id, old_id);
+    assert_eq!(receipt_approvals(&fixture).await, vec![Some(old_id), None]);
+    let revision = fixture.patch(row, revision, edit(stock, "4")).await;
+    fixture.patch(row, revision, edit(stock, "2")).await;
+    assert_eq!(
+        receipt_approvals(&fixture).await,
+        vec![Some(old_id), None, Some(fresh_id)]
+    );
+}
+
+#[tokio::test]
+async fn reader_rejoin_purges_grant_and_requires_regrant_before_fresh_approval() {
+    let fixture = ready().await;
+    let actor = scoped(&fixture.house.bob, &["tasks:write"]);
+    let approval_spec = approval(&fixture, 1);
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let old_id = approval_id(&approval_row(&fixture).await.unwrap());
+
+    leave_and_rejoin(&fixture, &fixture.house.bob).await;
+    assert!(approval_row(&fixture).await.is_none());
+    let grants = fixture
+        .store
+        .grants(&fixture.house.admin, fixture.table)
+        .await
+        .unwrap();
+    assert_eq!(grants, Vec::<Grant>::new());
+    assert_hidden(confirm_with(&fixture, &actor, &approval_spec, REQUIRED).await);
+    assert!(approval_row(&fixture).await.is_none());
+
+    assert_eq!(grant(&fixture, 5, Some(Role::Reader)).await, 6);
+    assert!(approval_row(&fixture).await.is_none());
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let fresh = approval_row(&fixture).await.unwrap();
+    assert_ne!(approval_id(&fresh), old_id);
+    assert_scope_ceiling(&fresh);
+}
+
+#[tokio::test]
 async fn expired_reader_grant_denies_confirmation_waiting_on_collection_lock() {
     let fixture = ready().await;
     let actor = scoped(&fixture.house.bob, &["tasks:write"]);
@@ -358,6 +481,95 @@ async fn expired_reader_grant_denies_confirmation_waiting_on_collection_lock() {
 
     assert_hidden(released(pending).await);
     assert!(approval_row(&fixture).await.is_none());
+}
+
+#[tokio::test]
+async fn owner_rejoin_restores_access_without_reviving_old_approval() {
+    let fixture = ready_owner().await;
+    let actor = scoped(&fixture.house.admin, &["tasks:write"]);
+    let approval_spec = approval(&fixture, 1);
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let old_id = approval_id(&approval_row(&fixture).await.unwrap());
+
+    leave_and_rejoin(&fixture, &fixture.house.admin).await;
+    assert!(approval_row(&fixture).await.is_none());
+    fixture
+        .store
+        .check_comparison(&fixture.house.admin, &fixture.source)
+        .await
+        .unwrap();
+    assert!(approval_row(&fixture).await.is_none());
+
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let fresh = approval_row(&fixture).await.unwrap();
+    assert_ne!(approval_id(&fresh), old_id);
+    assert_scope_ceiling(&fresh);
+}
+
+#[tokio::test]
+async fn expired_reader_grant_denies_idempotent_confirmation_waiting_on_approval_lock() {
+    let fixture = ready().await;
+    let actor = scoped(&fixture.house.bob, &["tasks:write"]);
+    let approval_spec = approval(&fixture, 1);
+    confirm_with(&fixture, &actor, &approval_spec, REQUIRED)
+        .await
+        .unwrap();
+    let saved = approval_row(&fixture).await.unwrap();
+    let tuple_id = Uuid::parse_str(saved["tuple_id"].as_str().unwrap()).unwrap();
+
+    let expiry: String = {
+        let mut expiry_tx = fixture.house.tx().await;
+        let expiry: String = sqlx::query_scalar(
+            "UPDATE core.authz_tuples
+             SET expires_at = clock_timestamp() + interval '2 seconds'
+             WHERE household_id = $1 AND id = $2
+             RETURNING expires_at::text",
+        )
+        .bind(fixture.house.home)
+        .bind(tuple_id)
+        .fetch_one(expiry_tx.conn())
+        .await
+        .unwrap();
+        expiry_tx.commit().await.unwrap();
+        expiry
+    };
+
+    let mut blocker = fixture.house.tx().await;
+    let lock = sqlx::query(
+        "SELECT binding_id FROM core.record_approvals
+         WHERE household_id = $1 AND binding_id = $2 FOR UPDATE",
+    );
+    lock.bind(fixture.house.home)
+        .bind(fixture.binding)
+        .execute(blocker.conn())
+        .await
+        .unwrap();
+    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(blocker.conn())
+        .await
+        .unwrap();
+
+    let pending = {
+        let fixture = fixture.clone();
+        tokio::spawn(async move { confirm_with(&fixture, &actor, &approval_spec, REQUIRED).await })
+    };
+    wait_until_blocked(blocker.conn(), pid, 1).await;
+    let remaining = sqlx::query(
+        "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM ($1::timestamptz - clock_timestamp()))) + 0.05)",
+    );
+    remaining
+        .bind(&expiry)
+        .execute(blocker.conn())
+        .await
+        .unwrap();
+    blocker.commit().await.unwrap();
+
+    assert_hidden(released(pending).await);
+    assert_eq!(approval_row(&fixture).await.as_ref(), Some(&saved));
 }
 
 #[tokio::test]
