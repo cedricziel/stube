@@ -16,6 +16,7 @@ use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 use stube::wasm_modules::{Found, find};
 use stube::{config::Sources, server};
+use stube_sdk::db::sqlx;
 use stube_sdk::{AccountId, HouseholdId, Module};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -212,6 +213,44 @@ async fn action_parity_over_rest_and_mcp() {
         shelf.rest(other, "list_items", &input),
         shelf.mcp(other, "list_items", &input),
     ]);
+    shelf.f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn removal_waits_for_the_members_yes() {
+    let shelf = Shelf::on().await;
+    let me = shelf.f.account;
+    let other = shelf.member().await;
+    sqlx::query("UPDATE core.mcp_approvals SET unattended_writes = false")
+        .execute(&shelf.f.admin_pool().await)
+        .await
+        .unwrap();
+    let made = shelf.mcp(me, "new_list", &json!({"title": "Pantry"}));
+    let list = json!({"id": made.structured()["id"]});
+    shelf.done(
+        "share_list",
+        &json!({"id": list["id"], "account": other, "role": "reader"}),
+    );
+
+    let token = shelf.f.token_for(me, "agent", SCOPES, "/mcp");
+    let remove = |answer: Value| {
+        let input = json!({"id": list["id"], "account": other, "idempotency_key": Uuid::now_v7()});
+        shelf
+            .f
+            .mcp_answered(&token, "shelf_unshare_list", &input, &answer)
+    };
+    let declined = remove(json!({"action": "decline"}));
+    assert_eq!(
+        declined.body["result"]["_meta"]["dev.stube/problem"]["type"],
+        "urn:stube:problem:mcp:confirmation-declined",
+        "{}",
+        declined.text
+    );
+    assert_eq!(shelf.rest(other, "list_items", &list).status, 200);
+
+    let agreed = remove(json!({"action": "accept", "content": {"confirm": true}}));
+    assert_eq!(agreed.structured(), &json!({}), "{}", agreed.text);
+    assert_eq!(shelf.rest(other, "list_items", &list).status, 404);
     shelf.f.stop().await;
 }
 
