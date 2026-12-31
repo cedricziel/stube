@@ -323,7 +323,8 @@
         !active ||
         active === document.body ||
         !dialog?.contains(active) ||
-        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0);
+        // A menu's items are reached by the arrow keys, so they are out of the Tab order by design.
+        (active !== dialog && active instanceof HTMLElement && active.tabIndex < 0 && !active.closest("[role='menu']"));
       if (stranded) dialog?.focus();
     });
   });
