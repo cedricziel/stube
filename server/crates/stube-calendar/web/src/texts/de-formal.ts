@@ -34,7 +34,7 @@ export const deFormal: Texts = {
     changedMeanwhile: (title) =>
       `„${title}“ wurde inzwischen geändert. Sehen Sie es sich an und versuchen Sie es noch einmal.`,
     openFailed: (title) =>
-      `„${title}“ konnte nicht geöffnet werden. Aktualisieren Sie die Ansicht und versuchen Sie es noch einmal.`,
+      `„${title}“ konnte nicht geöffnet werden. Laden Sie die Ansicht neu und versuchen Sie es noch einmal.`,
     contactFailed: (title) =>
       `Der Kontakt „${title}“ konnte nicht geöffnet werden. Versuchen Sie es noch einmal.`,
     cannotTakeOver: (name) => `„${name}“ können Sie jetzt nicht übernehmen.`,

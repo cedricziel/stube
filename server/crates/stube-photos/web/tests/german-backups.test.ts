@@ -37,7 +37,7 @@ describe("Phone backups in German", () => {
     const dialog = within(await screen.findByRole("dialog", { name: "Handy-Sicherungen" }));
     expect(await dialog.findByRole("heading", { name: /^Handy 0000b2 · / })).toBeTruthy();
     expect(dialog.getByText(/12 gesichert · 1 fehlgeschlagen · 2 warten · 0 übersprungen · 0 in geteilten Alben nicht lesbar/)).toBeTruthy();
-    expect(dialog.getByRole("button", { name: "Aktualisieren" })).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Neu laden" })).toBeTruthy();
     expect(dialog.getByRole("button", { name: "Schließen" })).toBeTruthy();
   });
 

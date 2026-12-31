@@ -10,7 +10,7 @@ export const versions: VersionsTexts = {
   cancel: "Abbrechen",
   back: "Zurück",
   tryAgain: "Noch einmal versuchen",
-  refresh: "Versionen aktualisieren",
+  refresh: "Versionen neu laden",
   more: "Weitere Versionen anzeigen",
   now: "Jetzt",
   show: "Ansehen",
@@ -53,7 +53,7 @@ export const versions: VersionsTexts = {
     unread: "Die früheren Versionen konnten nicht geladen werden.",
     moreUnread: "Weitere Versionen konnten nicht geladen werden.",
     changed:
-      "Die Datei wurde geändert. Aktualisiere die Versionen, bevor du eine wiederherstellst.",
+      "Die Datei wurde geändert. Lade die Versionen neu, bevor du eine wiederherstellst.",
     full: "Der Speicherplatz ist voll. Es wurde nichts geändert.",
     unsure:
       "Das Wiederherstellen wurde nicht bestätigt. Versuche es noch einmal.",

@@ -27,7 +27,7 @@ function words(polite: boolean): PhonesTexts {
     counts: (done, failed, queued, skipped, unread) =>
       `${String(done)} gesichert · ${String(failed)} fehlgeschlagen · ${String(queued)} ${queued === 1 ? "wartet" : "warten"} · ${String(skipped)} übersprungen · ${String(unread)} in geteilten Alben nicht lesbar`,
     explain: `Gezählt wird nur, was die Sicherung umfasst und lesen darf. Um fehlende Objekte anzusehen oder es noch einmal zu versuchen, ${say("öffne", "öffnen Sie")} „Sicherung“ auf dem jeweiligen Handy.`,
-    refresh: "Aktualisieren",
+    refresh: "Neu laden",
     close: "Schließen",
   };
 }
