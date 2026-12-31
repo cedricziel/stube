@@ -53,3 +53,8 @@ them, and SHALL leave the stored names as they are.
 - **WHEN** a member with German texts opens Tasks and nobody renamed the first lists
 - **THEN** they are called Einkaufen and Hausarbeit, and Private is called Privat
 - **AND** a renamed list keeps its name, and other clients and tools still read the stored one
+
+#### Scenario: Editing a first list
+
+- **WHEN** a member with German on edits an untouched first list and saves without changing the name
+- **THEN** the field shows the German name and no rename is sent

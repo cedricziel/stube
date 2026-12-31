@@ -694,7 +694,7 @@
   }
   function editList(list: List) {
     editing = list;
-    title = list.name;
+    title = listName(list);
     changed = "";
     focusNext = "[data-editor] input";
   }
@@ -863,7 +863,11 @@
           },
         },
       );
-    else {
+    else if (name === listName(editing)) {
+      // Saved as shown. A first list keeps its stored name behind the German one.
+      focusNext = MORE;
+      editing = undefined;
+    } else {
       const { id, revision } = editing;
       send(
         (header) =>

@@ -32,8 +32,10 @@ const list = (legacy: string, name: string) => ({
 });
 
 function open(route: string, locale: string, items: object[], name?: string) {
-  const fetch = (path: string) =>
-    Promise.resolve(
+  const writes: string[] = [];
+  const fetch = (path: string, init?: RequestInit) => {
+    if ((init?.method ?? "GET") !== "GET") writes.push(path);
+    return Promise.resolve(
       Response.json({
         items: path.endsWith("/lists")
           ? [
@@ -46,11 +48,12 @@ function open(route: string, locale: string, items: object[], name?: string) {
         next_cursor: null,
       }),
     );
+  };
   const ctx = createTestContext({ session: { locale }, route });
   const { container } = render(Root, {
     ctx: { ...ctx, api: { ...ctx.api, fetch } },
   });
-  return { ctx, container, view: within(container) };
+  return { ctx, container, view: within(container), writes };
 }
 
 const chore = (id: string, due_on: string) => ({
@@ -96,6 +99,32 @@ test("shows untouched first lists in German and leaves renamed ones", async () =
   cleanup();
   const renamed = open("/shopping", "de", [], "Markt");
   await renamed.view.findByRole("heading", { level: 2, name: "Markt" });
+});
+
+test("edits a first list under its German name and renames nothing by itself", async () => {
+  await loadTexts("de");
+  await page.viewport(1100, 800);
+  const { view, writes } = open("/shopping", "de", []);
+  await view.findByRole("heading", { level: 2, name: "Einkaufen" });
+  await fireEvent.click(view.getByRole("button", { name: "Weitere Aktionen" }));
+  await fireEvent.click(
+    await view.findByRole("menuitem", { name: "Liste bearbeiten" }),
+  );
+  const name = await view.findByRole<HTMLInputElement>("textbox", {
+    name: "Name der Liste",
+  });
+  expect(name.value).toBe("Einkaufen");
+  const save = view.getByRole<HTMLButtonElement>("button", {
+    name: "Speichern",
+  });
+  await waitFor(() => {
+    expect(save.disabled).toBe(false);
+  });
+  await fireEvent.click(save);
+  await waitFor(() => {
+    expect(view.queryByRole("textbox", { name: "Name der Liste" })).toBeNull();
+  });
+  expect(writes).toEqual([]);
 });
 
 test("keeps the list's actions in one menu and the bottom quiet", async () => {
