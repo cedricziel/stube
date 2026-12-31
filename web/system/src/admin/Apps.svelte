@@ -13,6 +13,8 @@
   interface App {
     readonly id: string;
     readonly name: string;
+    /** False for a module that is off and has nothing a member could use yet. */
+    readonly offered: boolean;
     enabled: boolean;
     /** Ids of the apps whose content this one may read. */
     readonly reads: readonly string[];
@@ -37,6 +39,7 @@
     apps = items.map((m) => ({
       id: m.id,
       name: m.names?.[t.language] ?? m.name ?? m.id,
+      offered: m.enabled || m.name !== undefined || m.protocols.length > 0,
       enabled: m.enabled,
       // `files/file` is read from Files: the type's prefix is the owning module.
       reads: [
@@ -102,7 +105,7 @@
     <p class="error" role="alert">{failure}</p>
   {/if}
   <ul class="list card">
-    {#each apps as app (app.id)}
+    {#each apps.filter((a) => a.offered) as app (app.id)}
       <li class="row">
         <div class="text">
           <Switch
