@@ -66,6 +66,18 @@ void main() {
   tearDown(() => phone.dispose());
 
   HostPageAssets? assets;
+  setUp(() => assets = null);
+
+  /// Hub can show Files itself.
+  void hostFiles() {
+    WebViewPlatform.instance = HostWebViewPlatform();
+    const host = '../../packages/stube_module/assets/host';
+    assets = HostPageAssets(
+      template: File('$host/host.html').readAsStringSync(),
+      bridge: File('$host/host.js').readAsStringSync(),
+    );
+  }
+
   Future<void> open(
     WidgetTester tester, {
     Size size = const Size(390, 844),
@@ -362,12 +374,7 @@ void main() {
       type: 'files/folder',
       deepLink: '/files/folder/$folder',
     );
-    WebViewPlatform.instance = HostWebViewPlatform();
-    const host = '../../packages/stube_module/assets/host';
-    assets = HostPageAssets(
-      template: File('$host/host.html').readAsStringSync(),
-      bridge: File('$host/host.js').readAsStringSync(),
-    );
+    hostFiles();
     notices
       ..items = [notice(1, subject: folder)]
       ..unread = 1;
@@ -527,6 +534,7 @@ void main() {
   });
 
   testWidgets('the_search_is_in_german', (tester) async {
+    hostFiles();
     households.modules[homeId] = [
       navModule('photos', 'Photos', icon: 'photos', german: 'Fotos'),
       navModule('files', 'Files', icon: 'folder', german: 'Dateien'),
