@@ -23,7 +23,7 @@ The web shell, the general app and how modules ship UI to them are defined by th
 
 ## Apple TV
 
-The Flutter workspace has no tvOS target. In `clients/apps/tv` use SwiftUI system styles, native focus and AVKit. Use PhoneCode for the QR code, address and matching short code. Use FeaturedAlbum for the focused cover and AlbumViewer for full-screen stills. Keep Photos and Music requests in Media and playback in Stream. Generate the project with XcodeGen and run `swift test` on macOS.
+The Flutter workspace has no tvOS target. In `clients/apps/tv` use SwiftUI system styles, native focus and AVKit. Use PhoneCode for the QR code, address and matching short code. Use FeaturedAlbum for the focused cover and AlbumViewer for full-screen stills. Use NowPlaying for tracks and keep video in AVKit. Share the Music cover between the list and player. Keep Photos and Music requests in Media and playback in Stream. Generate the project with XcodeGen and run `swift test` on macOS.
 
 ## Where things go
 

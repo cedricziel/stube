@@ -6,5 +6,5 @@
 
 ## 2. Now Playing on Apple TV
 
-- [ ] 2.1 Use the playback tests above and the existing artwork denial fixtures. Share the Music cover and connect the track destination. Check the signed build, review sample layouts and update the guide.
+- [x] 2.1 Use the playback tests above and the existing artwork denial fixtures. Share the Music cover and connect the track destination. Check the signed build, review sample layouts and update the guide.
 - [ ] 2.2 Run Swift tests, spec-check, the verify skill and applicable CI checks.
