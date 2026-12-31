@@ -176,6 +176,12 @@ From `clients/apps/general`, run `flutter test test/tasks_tab_test.dart test/tas
 
 Sign in to Hub on your paired iPhone and select your household. Open Hub on the Watch. On **Lists**, tap **Shopping** or **Chores** and turn the Digital Crown to scroll. **Weekly** shows recurring tasks with the earliest due dates first. Use the back button to switch lists. Private lists stay off the Watch.
 
+If Hub is missing on the Watch, open the Watch app on the paired iPhone and install Hub under **My Watch → Available Apps**. Open Hub on the iPhone again after signing in or switching households.
+
+Choose **Lists → Today** to see the next timed event starting today on a calendar you show, plus weekly chores assigned to you that are due or overdue in shared lists. Today uses the iPhone’s local time. Tap a chore to open its shared list. Go back to Today to see what’s still due.
+
+If Calendar or Tasks is unavailable, you can still use the other section. Today hides events and chores when the Watch loses its connection. Bring the iPhone nearby, check that Hub can reach your server and tap the circular arrow to refresh.
+
 Scroll to the bottom of **Lists** to check the version and build installed on your Watch. If weekly tasks are unavailable, update Hub on your iPhone and open it again.
 
 To add a one-time item, tap **Add item**, then **Item name**. Dictate using the Watch microphone or enter text. Check the name shown below the field. Tap the field to correct it, **Cancel** to discard it or **Confirm add** to send it to the open list.

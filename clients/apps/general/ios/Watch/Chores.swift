@@ -6,10 +6,14 @@ struct ChoreRows: View {
 
   var body: some View {
     let weekly = page.weekly
-    let assigned = page.selected == Shopping.assigned
+    let today = page.selected == Shopping.todayRoute
+    let assigned = today || page.selected == Shopping.assigned
     Section(assigned ? "Due · \(weekly.count)" : "Weekly · \(weekly.count)") {
       ForEach(weekly) { chore in
-        if let source = chore.list, let list = page.selected {
+        if today, let source = chore.list {
+          NavigationLink(value: source) { details(chore, list: nil) }
+            .accessibilityHint("Open shared list")
+        } else if let source = chore.list, let list = page.selected {
           let retry = phone.shopping.completion?.matches(chore) == true
           Button {
             phone.refresh(list: list, completing: chore)

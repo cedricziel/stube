@@ -331,6 +331,51 @@ extension ShoppingTests {
 }
 
 extension ShoppingTests {
+  @Test func nextVisibleOccurrenceToday() throws {
+    let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+    let instant = try Date("2027-03-27T23:30:00Z", strategy: .iso8601)
+    let request = ShoppingBridge.todayWindow(at: instant, zone: berlin)
+    #expect(request["from"] == "2027-03-28")
+    #expect(request["to"] == "2027-03-29")
+    #expect(request["zone"] == berlin.identifier)
+    let bridge = ShoppingBridge()
+    #expect(!bridge.forward(["list": "today", "zone": "UTC"], paired: true) { _, _ in })
+    let sent = bridge.forward(["list": "today"], paired: true) { args, _ in
+      #expect(args["zone"] == TimeZone.current.identifier)
+    }
+    #expect(sent)
+  }
+
+  @Test func deniedSectionClearsIndependently() throws {
+    let bridge = ShoppingBridge()
+    var reader = Shopping()
+    let first = reader.begin(list: "today")
+    var day: [String: Any] = [
+      "context": "session", "household": "Home", "status": "ok",
+      "selected": "today", "items": [], "lists": [], "zone": "Europe/Berlin",
+      "calendarAvailable": true, "event": ["title": "Lunch", "start": "2027-03-28T13:00:00+02:00"],
+      "chores": [["id": "w", "list": "l", "title": "Bins", "due_on": "2027-03-27"]],
+    ]
+    let nearMidnight = try Date("2027-03-28T21:59:30Z", strategy: .iso8601)
+    let reply = bridge.reply(day, generation: bridge.generation, paired: true)
+    reader.receive(reply, for: first, at: nearMidnight)
+    #expect(reader.deadline == nearMidnight.addingTimeInterval(30))
+    #expect(reader.page?.weekly.first?.list == "l")
+    let stale = reader.begin(list: "today")
+    let list = reader.begin(list: "l")
+    reader.receive(response, for: list, at: now)
+    let back = reader.begin(list: "today")
+    day["chores"] = nil
+    reader.receive(day, for: back, at: now)
+    reader.receive(response, for: stale, at: now)
+    #expect(reader.page?.chores == nil)
+    #expect(reader.page?.event?.title == "Lunch")
+    reader.disconnect(at: now)
+    #expect(reader.page == nil)
+  }
+}
+
+extension ShoppingTests {
   @Test func confirmedMilkAppearsOnce() throws {
     var reader = Shopping()
     reader.receive(response, for: reader.begin(), at: now)

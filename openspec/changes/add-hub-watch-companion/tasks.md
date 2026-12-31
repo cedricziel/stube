@@ -50,6 +50,6 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 
 ## 4. Check Today
 
-- [ ] 4.1 Start with `nextVisibleOccurrenceToday`. Handle recurrence, hidden calendars, local midnight and daylight saving. Link due work to Tasks and refresh after completion.
-- [ ] 4.2 Start with `deniedSectionClearsIndependently`. Cover partial failures, empty days and late replies. Document pairing and recovery in the household guide.
+- [x] 4.1 Start with `nextVisibleOccurrenceToday`. Handle recurrence, hidden calendars, local midnight and daylight saving. Link due work to Tasks and refresh after completion.
+- [x] 4.2 Start with `deniedSectionClearsIndependently`. Cover partial failures, empty days and late replies. Document pairing and recovery in the household guide.
 - [ ] 4.3 Run Calendar parity and Watch tests, the stube-ui visual review and physical locked-phone journey. Record REST, MCP, web, Hub and Watch results including denied variants in #2618. Run verify and pass all applicable required CI checks.

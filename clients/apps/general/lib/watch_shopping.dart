@@ -7,6 +7,7 @@ import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart' show StubeClient;
 
 import 'watch_chores.dart';
+import 'watch_today.dart';
 
 /// The paired iOS bridge is absent on older Hub installations.
 const watchChannel = OptionalMethodChannel('dev.stube.general/watch');
@@ -51,8 +52,15 @@ final class WatchShopping {
   void end() => _ended = true;
 
   /// The context is an opaque generation identifier, never a server credential.
-  Future<Map<String, Object>> read(Map<Object?, Object?> args) async {
-    if (_ended || (args.isNotEmpty && args['context'] != _context)) {
+  Future<Map<String, Object>> read(
+    Map<Object?, Object?> args, {
+    bool tasksEnabled = true,
+    bool calendarEnabled = true,
+  }) async {
+    final todayRequest = args['list'] == 'today';
+    final discovery =
+        args.isEmpty || todayRequest && !args.containsKey('context');
+    if (_ended || !discovery && args['context'] != _context) {
       return {'status': 'reset'};
     }
     final request = ++_request;
@@ -64,6 +72,22 @@ final class WatchShopping {
       );
       final home = manifest['household'] as Map<String, dynamic>;
       if (stale() || home['id'] != household) return {'status': 'reset'};
+      if (todayRequest) {
+        final summary = await watchToday(
+          api,
+          accountId,
+          args,
+          tasksEnabled: tasksEnabled,
+          calendarEnabled: calendarEnabled,
+        );
+        if (stale()) return {'status': 'reset'};
+        return {
+          'status': 'ok',
+          'context': _context,
+          'household': home['name'] as String,
+          ...summary,
+        };
+      }
       final tasks = TasksApi(api);
       final lists = await tasks
           .listTaskListsAll()
