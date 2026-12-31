@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
 import 'package:photos/backup_pill.dart';
+import 'package:photos/photos_backup_mobile_data.dart';
 import 'package:photos/photos_backup_onboarding.dart';
 import 'package:photos/photos_backup_status.dart';
 import 'package:photos/photos_backup_status_screen.dart';
@@ -173,6 +174,7 @@ void main() {
               ),
               notRecorded: 0,
               onRetryFailed: () {},
+              onUseMobileData: (_, _) {},
             ),
           ),
         ),
@@ -180,6 +182,43 @@ void main() {
       await tester.pump();
 
       expectReadable(tester);
+    });
+  }
+
+  for (final language in StubeLanguage.values) {
+    testWidgets('the_mobile_data_question_is_whole, ${language.name}', (
+      tester,
+    ) async {
+      useLargeTextPhone(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          builder: (_, child) =>
+              StubeLanguageScope(language: language, child: child!),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => askForMobileData(
+                context,
+                words: PhotosTexts.inLanguage(language).backupWords,
+                items: 915,
+                photos: 900,
+              ),
+              child: const Text('ask'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('ask'));
+      await tester.pumpAndSettle();
+
+      expectReadable(tester);
+      final allow = find.widgetWithText(
+        FilledButton,
+        PhotosTexts.inLanguage(language).backupWords.headline.allowMobileData,
+      );
+      await tester.ensureVisible(allow);
+      await tester.pumpAndSettle();
+      expect(allow.hitTestable(), findsOneWidget);
     });
   }
 

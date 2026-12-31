@@ -15,7 +15,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
-import 'package:photos/backup/backup_policy.dart' show CellularUse, NetworkLink;
+import 'package:photos/backup/backup_policy.dart'
+    show BackupPolicy, CellularUse, NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/current_household.dart';
@@ -653,6 +654,133 @@ void main() {
 
       expect(find.text('All photos and videos backed up'), findsNothing);
       expect(w.filed(), isEmpty);
+    });
+  });
+
+  group('mobile data', () {
+    final use = find.byKey(const ValueKey('photos-backup-use-mobile-data'));
+
+    Future<BackupPolicy?> saved(WidgetTester tester) async {
+      BackupPolicy? policy;
+      await tester.runAsync(() async {
+        policy = await savedBackupPolicy(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        );
+      });
+      return policy;
+    }
+
+    /// A run the person started on Wi-Fi, which goes away while a new photo and a new video
+    /// are being read, so it waits with them still to send.
+    Future<void> waiting(WidgetTester tester) async {
+      w.source.items = [
+        ...w.source.items,
+        backupWorldPhoto('c'),
+        LibraryAsset(
+          localId: 'v',
+          kind: LibraryKind.video,
+          originalName: 'v.mp4',
+          modifiedAt: DateTime(2027, 1, 1),
+          takenAt: DateTime(2027, 1, 1),
+        ),
+      ];
+      // The server has their content, so an item that may go is filed at once.
+      w.files.claimed
+        ..add(backupWorldHash('c'))
+        ..add(backupWorldHash('v'));
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      w.source
+        ..hold = Completer<void>()
+        ..reached = Completer<void>();
+      // The run sits out the missing Wi-Fi until the test lets its wait pass.
+      w.sleepGate = Completer<void>();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'a read');
+      w.link = NetworkLink.cellular;
+      w.source.hold!.complete();
+      w.source.hold = null;
+      await untilShown(tester, use, 'the offer of mobile data');
+      await tester.ensureVisible(use);
+      await tester.pump();
+    }
+
+    pageTest('a_press_on_mobile_data_offers_it_and_confirming_sends', (
+      tester,
+    ) async {
+      w.source.items = [...w.source.items, backupWorldPhoto('c')];
+      w.files.claimed.add(backupWorldHash('c'));
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      // No Wi-Fi from the start and no automatic backup: the run ends at once.
+      w.link = NetworkLink.cellular;
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, use, 'the offer of mobile data');
+      await tester.ensureVisible(use);
+      await tester.pump();
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      await tester.tap(find.widgetWithText(FilledButton, 'Use mobile data'));
+      await until(
+        tester,
+        () => w.filed().contains('c.jpg'),
+        'the new photo to be sent',
+      );
+
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+    });
+
+    pageTest('use_mobile_data_changes_nothing_on_cancel', (tester) async {
+      await waiting(tester);
+      final before = w.filed();
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      expect(
+        find.textContaining(RegExp('photos? (is|are) waiting')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Videos keep waiting'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect((await saved(tester))?.cellular, CellularUse.never);
+      expect(w.filed(), before);
+      expect(use, findsOneWidget);
+      w.sleepGate!.complete();
+    });
+
+    pageTest('videos_stay_waiting_after_mobile_data_is_confirmed', (
+      tester,
+    ) async {
+      await waiting(tester);
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      await tester.tap(find.widgetWithText(FilledButton, 'Use mobile data'));
+      // The wait passes only once the rule is saved, as it would in real time.
+      for (var turn = 0; turn < 200; turn++) {
+        if ((await saved(tester))?.cellular == CellularUse.photos) break;
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+      w.sleepGate!.complete();
+      await until(
+        tester,
+        () => w.filed().contains('c.jpg'),
+        'the new photo to be sent',
+      );
+
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+      expect(w.filed(), isNot(contains('v.mp4')));
+      expect(w.source.opened, isNot(contains('v')));
+      expect(use, findsNothing);
     });
   });
 

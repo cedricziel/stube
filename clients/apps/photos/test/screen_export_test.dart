@@ -908,6 +908,7 @@ Widget _backup({required bool paused, BackupItemPictures? pictures}) =>
         ),
         pictures: pictures,
         onRetryFailed: () {},
+        onUseMobileData: paused ? (_, _) {} : null,
         notRecorded: 0,
         now: () => DateTime(2026, 6, 12, 9),
         destination: paused ? null : 'On Wi-Fi',

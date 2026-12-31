@@ -664,6 +664,7 @@ final class PhotosBackupStatus {
     this.sentCount = 0,
     this.unreadSharedCount = 0,
     this.savedCount,
+    this.waitingPhotoCount,
     this.heldSince,
   }) : waitingCount = waitingCount ?? waiting.length,
        failedCount = failedCount ?? failed.length,
@@ -752,6 +753,9 @@ final class PhotosBackupStatus {
   /// Items the record holds as backed up; null when that is not known.
   final int? savedCount;
 
+  /// The waiting items that are not videos; null when that is not known.
+  final int? waitingPhotoCount;
+
   /// When the app saw the backup start to wait or pause; null when it did not see it.
   final DateTime? heldSince;
 
@@ -786,6 +790,7 @@ final class PhotosBackupStatus {
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
     savedCount: savedCount,
+    waitingPhotoCount: waitingPhotoCount,
     heldSince: heldSince,
   );
 
@@ -824,6 +829,7 @@ final class PhotosBackupStatus {
     sentCount: sentCount,
     unreadSharedCount: unreadSharedCount,
     savedCount: savedCount,
+    waitingPhotoCount: waitingPhotoCount,
     heldSince: heldSince,
   );
 
