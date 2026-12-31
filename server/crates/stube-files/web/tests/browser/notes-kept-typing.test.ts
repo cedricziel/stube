@@ -620,17 +620,34 @@ describe("a note the person cannot open any more", () => {
     expect(made[0]?.[1].parent).toBe(BOOK);
   });
 
-  it("without_access_the_words_can_be_copied", async () => {
-    const { ui, dialog, server } = await lost();
+  it("without_access_the_words_can_be_copied_and_stay", async () => {
+    const { dialog, server } = await lost();
     const writing = vi
       .spyOn(navigator.clipboard, "writeText")
       .mockRejectedValueOnce(new Error("no"));
     await userEvent.click(dialog.getByRole("button", { name: "Copy text" }));
     await dialog.findByRole("alert", undefined, WAIT);
-    expect(await count()).toBe(1);
     writing.mockResolvedValueOnce();
     await userEvent.click(dialog.getByRole("button", { name: "Copy text" }));
     expect(writing).toHaveBeenLastCalledWith("Beans in June");
+    await new Promise((done) => setTimeout(done, 300));
+    expect(await count()).toBe(1);
+    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in June");
+    expect(server.writes).toEqual([]);
+  });
+
+  it("the_words_are_deleted_only_after_a_question", async () => {
+    const { ui, dialog, server } = await lost();
+    const ask = () =>
+      userEvent.click(dialog.getByRole("button", { name: "Delete from this device" }));
+    await ask();
+    await dialog.findByText(/Stube has no other copy of it/, undefined, WAIT);
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    expect((cancel.getRootNode() as Document | ShadowRoot).activeElement).toBe(cancel);
+    await userEvent.click(cancel);
+    expect(await count()).toBe(1);
+    await ask();
+    await userEvent.click(dialog.getByRole("button", { name: "Delete" }));
     await isKept(0);
     expect(ui.queryByRole("button", { name: "Show my text" })).toBeNull();
     expect(server.writes).toEqual([]);
