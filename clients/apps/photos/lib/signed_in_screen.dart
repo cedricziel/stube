@@ -550,6 +550,8 @@ class _SignedInScreenState extends State<SignedInScreen> {
     late final DialogRoute<bool> route;
     route = DialogRoute<bool>(
       context: context,
+      barrierLabel: StubeTranslated.materialOf(context)
+          .modalBarrierDismissLabel,
       builder: (context) => StubeTranslated(
         child: Builder(
           builder: (context) => StubeConfirmDialog(

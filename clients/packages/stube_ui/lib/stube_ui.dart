@@ -26,6 +26,7 @@ export 'src/layout/stube_scaffold.dart';
 export 'src/layout/stube_scroll_when_tall.dart';
 export 'src/layout/stube_selection.dart';
 export 'src/layout/stube_settings_tiles.dart';
+export 'src/layout/stube_sheet_route.dart';
 export 'src/layout/touch_target.dart';
 export 'src/media/media_duration.dart';
 export 'src/media/stube_media_grid.dart';

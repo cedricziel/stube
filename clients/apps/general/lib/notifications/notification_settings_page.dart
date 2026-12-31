@@ -55,6 +55,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   Future<void> _set(String id, {required bool inApp}) async {
     final messenger = ScaffoldMessenger.of(context);
     final failure = HubTexts.of(context).settingNotChanged;
+    final shared = StubeTexts.of(context);
     setState(() {
       _saving.add(id);
       _show(id, inApp);
@@ -72,7 +73,12 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
       if (mounted) setState(() => _show(id, !inApp));
       // Said also after going back, but not to whoever is signed in once these are dropped.
       if (widget.controller.disposed || !messenger.mounted) return;
-      showStubeToast(messenger, failure, kind: StubeToastKind.error);
+      showStubeToast(
+        messenger,
+        failure,
+        kind: StubeToastKind.error,
+        says: shared,
+      );
     } finally {
       if (mounted) setState(() => _saving.remove(id));
     }

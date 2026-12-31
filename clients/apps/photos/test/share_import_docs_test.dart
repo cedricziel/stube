@@ -5,7 +5,6 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photos/import/share_sheet.dart';
 import 'package:photos/texts/import_words.dart';
 import 'package:photos/texts/share_words.dart';
 
@@ -26,7 +25,7 @@ void main() {
 
   test('share_guide_uses_the_words_the_sheet_and_the_queue_use', () {
     const sheet = EnglishShareWords();
-    expect(text, contains(shareSheetTitle));
+    expect(text, contains(sheet.title));
     expect(text, contains(sheet.libraryOnly));
     expect(text, contains(sheet.mobileData));
     const page = EnglishImportWords();

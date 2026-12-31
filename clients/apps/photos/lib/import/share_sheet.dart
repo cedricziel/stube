@@ -149,9 +149,6 @@ final class ShareConfirmation {
   final bool cellular;
 }
 
-/// What the confirmation sheet is called, in English.
-const shareSheetTitle = 'Add to Stube Photos';
-
 /// The confirmation sheet of a share (task 3.2, design D5, D7, D10, D11).
 ///
 /// It names the account, server and household and the items left out, offers the library only or

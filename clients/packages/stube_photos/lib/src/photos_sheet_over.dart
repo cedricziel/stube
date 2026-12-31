@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_ui/stube_ui.dart';
 
 /// [sheet] in a modal bottom sheet over [child] for as long as one is given.
 ///
@@ -60,17 +61,10 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
     }
     final shown = _shown = ValueNotifier(sheet);
     final navigator = Navigator.of(context, rootNavigator: true);
-    final strings = MaterialLocalizations.of(context);
     final route = _SheetRoute(
-      capturedThemes: InheritedTheme.capture(
-        from: context,
-        to: navigator.context,
-      ),
-      barrierLabel: strings.scrimLabel,
-      barrierOnTapHint: strings.scrimOnTapHint(strings.bottomSheetLabel),
+      context: context,
+      rootNavigator: true,
       modalBarrierColor: Theme.of(context).colorScheme.scrim,
-      isScrollControlled: true,
-      useSafeArea: true,
       // A drag would close it without asking.
       enableDrag: false,
       builder: (_) => ValueListenableBuilder<Widget>(
@@ -107,15 +101,12 @@ class _PhotosSheetOverState extends State<PhotosSheetOver> {
   Widget build(BuildContext context) => widget.child;
 }
 
-class _SheetRoute extends ModalBottomSheetRoute<void> {
+class _SheetRoute extends StubeSheetRoute<void> {
   _SheetRoute({
+    required super.context,
     required super.builder,
-    required super.isScrollControlled,
-    super.capturedThemes,
-    super.barrierLabel,
-    super.barrierOnTapHint,
+    super.rootNavigator,
     super.modalBarrierColor,
-    super.useSafeArea,
     super.enableDrag,
   });
 

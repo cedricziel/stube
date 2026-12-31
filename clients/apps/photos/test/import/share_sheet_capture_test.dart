@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/import/album_guard.dart';
 import 'package:photos/import/share_sheet.dart';
+import 'package:photos/texts/share_words.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import '../support/bundled_font.dart';
@@ -151,7 +152,7 @@ void main() {
         // What a screen shows: the sheet's own words and the made-up names, nothing else.
         // The sheet with a chosen album is scrolled past its top.
         if (scene.choose == null) {
-          expect(find.text(shareSheetTitle), findsOneWidget);
+          expect(find.text(const EnglishShareWords().title), findsOneWidget);
           expect(find.textContaining('3 items, '), findsOneWidget);
         }
         expect(

@@ -10,6 +10,8 @@ class GermanTexts extends StubeTexts {
   const GermanTexts();
 
   @override
+  String get close => 'Schließen';
+  @override
   String get connectToYours => 'Mit deinem Stube verbinden';
   @override
   String get haveInvitation => 'Ich habe einen Einladungslink';

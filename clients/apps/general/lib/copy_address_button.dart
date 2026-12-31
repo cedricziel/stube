@@ -80,6 +80,7 @@ class CopyAddressButton extends StatelessWidget {
       ScaffoldMessenger.of(context),
       copied ? success : failure,
       kind: copied ? StubeToastKind.success : StubeToastKind.error,
+      says: StubeTexts.ofScreen(context),
     );
   }
 
