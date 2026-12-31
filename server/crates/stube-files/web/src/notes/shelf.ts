@@ -22,6 +22,11 @@ export interface Held {
   readonly draft: Based;
   readonly sent?: Sent | undefined;
 }
+interface Back {
+  readonly held: Held;
+  /** The person cannot open the note any more. */
+  readonly gone?: true;
+}
 
 /** Typing is written once it stops for this long. */
 const REST_MS = 300;
@@ -100,8 +105,8 @@ export class Shelf {
     void navigator.storage.persist().catch(() => undefined);
   }
 
-  /** The person's texts that no window has. A note that is gone keeps its text on the device. */
-  async back(): Promise<{ readonly id: string; readonly held: Held }[]> {
+  /** The person's texts that no window has. `later`, notes may be open here with a text of their own. */
+  async back(later = false): Promise<(Back & { readonly id: string })[]> {
     const kept = await this.#kept;
     const found = await Promise.all(
       ((await kept?.take()) ?? []).map((one) => this.#find(one.id, one.text)),
@@ -110,10 +115,10 @@ export class Shelf {
       if (!one) return [];
       const file = one.held.draft.base.file;
       // A second text of the same note is saved as if from another window.
-      const id = this.#records.has(file) ? one.record : file;
+      const id = later || one.gone || this.#records.has(file) ? one.record : file;
       this.#records.set(id, one.record);
       this.#there.add(id);
-      return [{ id, held: one.held }];
+      return [{ ...one, id }];
     });
   }
 
@@ -169,12 +174,11 @@ export class Shelf {
     return { file, etag, hash: await hash };
   }
 
-  async #find(record: string, kept: KeptText): Promise<{ record: string; held: Held } | undefined> {
+  async #find(record: string, kept: KeptText): Promise<(Back & { record: string }) | undefined> {
     const { attempt, book, parent, name, text } = kept;
     const began = attempt?.base ?? kept.base;
     if (!began) return undefined;
     const found = await find(this.#ctx.api, text, began, this.#ctx.signal);
-    if (found.kind === "no-access") return undefined;
     if (found.kind === "saved" && !attempt) {
       await (await this.#kept)?.drop(record);
       return undefined;
@@ -183,6 +187,7 @@ export class Shelf {
     // Without an answer the version it began from is still safe to name: a newer one refuses it.
     const base = found.kind === "goes-on" ? found.base : { file, etag };
     const draft = { base, book, parent, name, text };
+    if (found.kind === "no-access") return { record, held: { draft }, gone: true };
     if (!attempt) return { record, held: { draft } };
     // The server knows this very request by its key, so its version stays as it was sent.
     const sent: Sent = {

@@ -129,6 +129,9 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.3 Start with "opens a table in German". Show Tables in German on the web.
 - [x] 8.3b Start with "shows numbers and dates the German way and keeps every digit". Tables in German shows and reads numbers with a decimal comma and shows dates as "02.11.2026". A number with a point for thousands is refused at the field. What is stored and exported stays the same.
 
+- [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
+- [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.
+
 ## 9. Guides in German
 
 - [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German. Remove the sentence about apps that are still in English.
