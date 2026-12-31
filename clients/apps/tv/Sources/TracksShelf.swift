@@ -56,6 +56,7 @@
                     } description: {
                         Text("No tracks match “\(title)”. Try another title or clear the search.")
                     }
+                    .frame(maxWidth: .infinity)
                 } else {
                     LazyVGrid(columns: [.init(.adaptive(minimum: 600))], spacing: 48) {
                         ForEach(browser.items) { entry in

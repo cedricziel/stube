@@ -679,6 +679,8 @@ With a synthetic track, check artwork and a missing cover, pause and resume with
 
 On Music, check searching by part of a title keeps typing local until submission, Clear returns to title order, paging and retry keep the search, an unmatched title shows the empty state, and the remote reaches the search field, Search and Clear.
 
+In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
+
 ## Verify notes on every surface
 
 This test makes a notebook with the API, writes into it with an assistant, and works on it on the desktop and in the page Hub loads. It renames a note and checks that all four see the same. It moves a note and takes the move back on the desktop, in that page and with the assistant. A second member then sees only the notebook shared with them, also in search and in the notes that link to a note, and nothing after the access ends. The folder leaves Notes unchanged. CI skips it, like the ones above.

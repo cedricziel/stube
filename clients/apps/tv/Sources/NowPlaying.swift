@@ -8,7 +8,7 @@
         let track: Entry
         @StateObject private var stream: Stream
         @State private var backdrop: UIImage?
-        @Namespace private var transportFocus
+        @FocusState private var playFocused: Bool
 
         init(api: Media, track: Entry, connection: Connection) {
             self.api = api
@@ -34,6 +34,7 @@
                 }
             }
             .environment(\.colorScheme, .dark)
+            .toolbar(.hidden, for: .tabBar)
             .onAppear { stream.play() }
             .onDisappear { stream.stop() }
             .onPlayPauseCommand { if !stream.failed { stream.togglePlayback() } }
@@ -114,11 +115,11 @@
                 transport("Back 10 seconds", "gobackward.10") { stream.skip(seconds: -10) }
                     .disabled(stream.duration == nil)
                 transport(playTitle, playIcon) { stream.togglePlayback() }
-                    .prefersDefaultFocus(true, in: transportFocus)
+                    .focused($playFocused)
                 transport("Forward 10 seconds", "goforward.10") { stream.skip(seconds: 10) }
                     .disabled(stream.duration == nil)
             }
-            .focusScope(transportFocus)
+            .defaultFocus($playFocused, true)
         }
 
         private func transport(
