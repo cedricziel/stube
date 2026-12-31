@@ -281,9 +281,12 @@ the step failed. Running the step first avoids that.
 The Compose commands above stop the old server before the new one starts. In a
 manually managed or multi-process install, stop every old server and worker
 before the new server starts migrations. Do not let old and new writers run at
-the same time once core/jobs migration 7 is applied: it adds `automation_parent`
-to the keyed-job uniqueness, so an old binary's keyed job enqueues fail. To roll
-back, restore the pre-upgrade copy with the older version as in [Go back](#go-back).
+the same time once core/jobs migration 7 is applied: it changes the `jobs_dedup`
+index, and the old binary's shared `INSERT` still names the three-column
+`ON CONFLICT (household_id, kind, dedup_key)`, which can no longer be inferred,
+so every old-binary job enqueue fails, including requests without a dedup key.
+To roll back, restore the pre-upgrade copy with the older version as in
+[Go back](#go-back).
 
 `--no-deps` leaves the database service alone, so the step uses the database
 that already runs, whatever image it has. A new database image of the same

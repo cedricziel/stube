@@ -3,9 +3,10 @@
 -- envelopes never include it and modules supply none.
 --
 -- Rollback, after stopping this binary and every worker (do not roll back as a
--- rolling mix: the previous binary's
--- `ON CONFLICT (household_id, kind, dedup_key)` no longer matches the four-column
--- `jobs_dedup` index, so its keyed enqueues fail):
+-- rolling mix: the previous binary's shared `INSERT` uses
+-- `ON CONFLICT (household_id, kind, dedup_key)`, which no longer matches the
+-- four-column `jobs_dedup` index and cannot be inferred, so every enqueue from an
+-- old binary fails, including requests without a dedup key):
 --   1. Wait for running marked jobs to stop, then cancel scheduled/pending marked
 --      rows so the old three-column unique index can be rebuilt without duplicates:
 --        UPDATE core.jobs SET state = 'cancelled', error_code = 'cancelled',
