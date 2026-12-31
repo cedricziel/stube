@@ -8,7 +8,7 @@ Lets any part of the system render an object of any module from its global ID (s
 
 ### Requirement: Modules resolve their own object types
 
-A module SHALL be able to contribute one resolver per object type it owns that turns global IDs into summaries with `id`, `type`, `title`, optional `subtitle`, `icon` (a name from the shared icon set), optional `mime`, `updated_at`, `deep_link` (a client route) and optional `web_url`. Only one resolver per type SHALL exist.
+A module SHALL be able to contribute one resolver per object type it owns that turns global IDs into summaries with `id`, `type`, `title`, optional `subtitle`, optional `in_own_space`, `icon` (a name from the shared icon set), optional `mime`, `updated_at`, `deep_link` (a client route) and optional `web_url`. Only one resolver per type SHALL exist. `in_own_space` SHALL be `true` when `subtitle` is a path that starts in the own space of the person asking, and absent otherwise, so that a client can name that space in the person's language; `subtitle` itself SHALL NOT change with the language.
 
 #### Scenario: Summary of a contact
 

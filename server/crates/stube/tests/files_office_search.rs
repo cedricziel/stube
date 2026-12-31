@@ -227,6 +227,9 @@ async fn the_owner_and_a_sharee_find_it_and_a_third_member_does_not() {
     let sharee = (member_token(&w.f, sharee), sharee);
     let seen = wait_for_hit(&w.f, &sharee.0, "Zaunpfosten", id).await;
     assert_eq!(seen["snippet"], hit["snippet"]);
+    // Only the owner's path starts in their own space.
+    assert_eq!(hit["in_own_space"], true);
+    assert_eq!(seen.get("in_own_space"), None);
     w.finds_nothing(&member_token(&w.f, third), "Zaunpfosten");
 
     // The core checks `view` when the query runs: no reindex in between.
@@ -266,9 +269,10 @@ async fn rest_and_mcp_find_the_same_document() {
     let mcp = w.f.mcp_call(&agent, "core_search", &query);
     let items = mcp.structured()["items"].as_array().unwrap().clone();
     assert_eq!(items.len(), 1, "{}", mcp.text);
-    for field in ["id", "title", "snippet"] {
+    for field in ["id", "title", "subtitle", "snippet"] {
         assert_eq!(items[0][field], rest[field], "{field}");
     }
+    assert_eq!(items[0]["in_own_space"], true);
 
     let other = w.f.new_member().await;
     w.f.approve_account(other).await;

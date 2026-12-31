@@ -9982,6 +9982,7 @@ class SearchItem {
     required this.deepLink,
     required this.icon,
     required this.id,
+    this.inOwnSpace,
     this.mime,
     required this.score,
     required this.snippet,
@@ -9996,6 +9997,9 @@ class SearchItem {
     deepLink: json['deep_link'] as String,
     icon: json['icon'] as String,
     id: json['id'] as String,
+    inOwnSpace: json['in_own_space'] == null
+        ? null
+        : json['in_own_space'] as bool,
     mime: json['mime'] == null ? null : json['mime'] as String,
     score: json['score'] as double,
     snippet: json['snippet'] as String,
@@ -10009,6 +10013,7 @@ class SearchItem {
   final String deepLink;
   final String icon;
   final String id;
+  final bool? inOwnSpace;
   final String? mime;
   final double score;
   final String snippet;
@@ -10021,6 +10026,7 @@ class SearchItem {
     'deep_link': deepLink,
     'icon': icon,
     'id': id,
+    if (inOwnSpace != null) 'in_own_space': inOwnSpace!,
     if (mime != null) 'mime': mime!,
     'score': score,
     'snippet': snippet,
@@ -10471,6 +10477,7 @@ class SummaryDto {
     required this.deepLink,
     required this.icon,
     required this.id,
+    this.inOwnSpace,
     this.mime,
     this.subtitle,
     required this.title,
@@ -10483,6 +10490,9 @@ class SummaryDto {
     deepLink: json['deep_link'] as String,
     icon: json['icon'] as String,
     id: json['id'] as String,
+    inOwnSpace: json['in_own_space'] == null
+        ? null
+        : json['in_own_space'] as bool,
     mime: json['mime'] == null ? null : json['mime'] as String,
     subtitle: json['subtitle'] == null ? null : json['subtitle'] as String,
     title: json['title'] as String,
@@ -10494,6 +10504,7 @@ class SummaryDto {
   final String deepLink;
   final String icon;
   final String id;
+  final bool? inOwnSpace;
   final String? mime;
   final String? subtitle;
   final String title;
@@ -10504,6 +10515,7 @@ class SummaryDto {
     'deep_link': deepLink,
     'icon': icon,
     'id': id,
+    if (inOwnSpace != null) 'in_own_space': inOwnSpace!,
     if (mime != null) 'mime': mime!,
     if (subtitle != null) 'subtitle': subtitle!,
     'title': title,

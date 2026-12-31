@@ -10,7 +10,10 @@ use common::{
 };
 use stube_db::testing::TestDb;
 use stube_sdk::authz::{ObjectRef, SubjectRef};
-use stube_sdk::{GlobalId, HouseholdId, ModuleCtx, ObjectResolver, Principal, TxScope};
+use stube_sdk::{
+    GlobalId, HouseholdId, HouseholdTx, ModuleCtx, ObjectResolver, ObjectSummary, Principal,
+    TxScope,
+};
 use uuid::Uuid;
 
 fn gid(kind: &str, id: Uuid) -> GlobalId {
@@ -243,9 +246,18 @@ async fn somebody_elses_file_is_marked() {
 
 /// The subtitle `who` reads for the node `id`.
 async fn subtitle(ctx: &ModuleCtx, who: &Principal, kind: &str, id: Uuid) -> Option<String> {
+    seen(ctx, who, kind, id).await.subtitle
+}
+
+/// Whether the path `who` reads for the node `id` starts in their own space.
+async fn own(ctx: &ModuleCtx, who: &Principal, kind: &str, id: Uuid) -> bool {
+    seen(ctx, who, kind, id).await.in_own_space
+}
+
+async fn seen(ctx: &ModuleCtx, who: &Principal, kind: &str, id: Uuid) -> ObjectSummary {
     let scope = TxScope::from_principal(who).unwrap();
     let ids = [gid(kind, id)];
-    let found = match kind {
+    let mut found = match kind {
         "file" => stube_files::resolvers::FileResolver.resolve(ctx, &scope, &ids),
         "folder" => stube_files::resolvers::FolderResolver.resolve(ctx, &scope, &ids),
         _ => stube_files::resolvers::MountResolver.resolve(ctx, &scope, &ids),
@@ -253,7 +265,7 @@ async fn subtitle(ctx: &ModuleCtx, who: &Principal, kind: &str, id: Uuid) -> Opt
     .await
     .unwrap();
     assert_eq!(found.len(), 1, "{kind} {id} resolves");
-    found[0].subtitle.clone()
+    found.remove(0)
 }
 
 /// Alice's `Home/Contracts/Flat/2026/lease.pdf`.
@@ -316,6 +328,42 @@ impl Nested {
     }
 }
 
+/// A shared space called `name` that every member may view: its id and its root.
+async fn shared_space(tx: &mut HouseholdTx, n: &Nested, name: &str) -> (Uuid, Uuid) {
+    let (space, root) = (Uuid::now_v7(), Uuid::now_v7());
+    sqlx::query(
+        "INSERT INTO m_files.spaces (household_id, id, kind, name, name_key, root_id) \
+         VALUES (core.current_household(), $1, 'shared', $2, lower($2), $3)",
+    )
+    .bind(space)
+    .bind(name)
+    .bind(root)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin) \
+         VALUES (core.current_household(), $1, 'folder', $2, $3, lower($3), 'managed')",
+    )
+    .bind(root)
+    .bind(space)
+    .bind(name)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    grant(
+        tx,
+        &n.alice,
+        vec![(
+            ObjectRef::new("files/folder", root),
+            "viewer",
+            SubjectRef::new("core/household", n.household.uuid()).with_relation("edit"),
+        )],
+    )
+    .await;
+    (space, root)
+}
+
 #[tokio::test]
 async fn an_own_file_three_folders_deep_shows_its_whole_path() {
     let n = nested().await;
@@ -348,6 +396,45 @@ async fn in_a_shared_folder_no_name_above_the_share_shows() {
         Some("Flat › 2026")
     );
     assert_eq!(subtitle(&n.ctx, &n.bob, "folder", n.flat).await, None);
+}
+
+#[tokio::test]
+async fn only_the_own_space_of_the_caller_is_marked() {
+    let n = nested().await;
+    for (kind, id) in [("file", n.lease), ("folder", n.flat), ("folder", n.root)] {
+        assert!(own(&n.ctx, &n.alice, kind, id).await, "{kind} {id}");
+    }
+
+    n.share_with_bob("folder", n.flat).await;
+    assert!(!own(&n.ctx, &n.bob, "file", n.lease).await);
+
+    // All of Alice's space is shared: the path starts at its root, but not in Bob's space.
+    n.share_with_bob("folder", n.root).await;
+    assert_eq!(
+        subtitle(&n.ctx, &n.bob, "file", n.lease).await.as_deref(),
+        Some("Home › Contracts › Flat › 2026")
+    );
+    for (kind, id) in [("file", n.lease), ("folder", n.root)] {
+        assert!(!own(&n.ctx, &n.bob, kind, id).await, "{kind} {id}");
+    }
+}
+
+#[tokio::test]
+async fn a_shared_space_named_home_is_not_the_own_space() {
+    let n = nested().await;
+    let file = {
+        let mut tx = begin(n.db.db(), n.household).await;
+        let (space, root) = shared_space(&mut tx, &n, "Home").await;
+        let file = linked_file(&mut tx, &n.alice, space, root, "plan.pdf").await;
+        tx.commit().await.unwrap();
+        file
+    };
+
+    for who in [&n.alice, &n.bob] {
+        let seen = seen(&n.ctx, who, "file", file).await;
+        assert_eq!(seen.subtitle.as_deref(), Some("Home"));
+        assert!(!seen.in_own_space);
+    }
 }
 
 #[tokio::test]
@@ -458,35 +545,7 @@ async fn a_group_space_is_named_only_to_who_may_view_its_root() {
     let guest = member(n.db.db(), n.household, "guest").await;
     let file = {
         let mut tx = begin(n.db.db(), n.household).await;
-        let (space, root) = (Uuid::now_v7(), Uuid::now_v7());
-        sqlx::query(
-            "INSERT INTO m_files.spaces (household_id, id, kind, name, name_key, root_id) \
-             VALUES (core.current_household(), $1, 'shared', 'Family', 'family', $2)",
-        )
-        .bind(space)
-        .bind(root)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO m_files.nodes (household_id, id, kind, space_id, name, name_key, origin) \
-             VALUES (core.current_household(), $1, 'folder', $2, 'Family', 'family', 'managed')",
-        )
-        .bind(root)
-        .bind(space)
-        .execute(tx.conn())
-        .await
-        .unwrap();
-        grant(
-            &mut tx,
-            &n.alice,
-            vec![(
-                ObjectRef::new("files/folder", root),
-                "viewer",
-                SubjectRef::new("core/household", n.household.uuid()).with_relation("edit"),
-            )],
-        )
-        .await;
+        let (space, root) = shared_space(&mut tx, &n, "Family").await;
         let taxes = linked_folder(&mut tx, &n.alice, space, root, "Taxes").await;
         let deep = linked_folder(&mut tx, &n.alice, space, taxes, "2025").await;
         let file = linked_file(&mut tx, &n.alice, space, deep, "return.pdf").await;

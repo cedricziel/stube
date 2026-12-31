@@ -50,6 +50,10 @@ pub struct SearchItem {
     /// A secondary line, when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
+    /// `true` when `subtitle` is a path that starts in the caller's own space, so its first
+    /// part can be shown in the caller's language. Absent otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub in_own_space: Option<bool>,
     /// The shared icon name.
     pub icon: String,
     /// The media type, when present.
@@ -75,6 +79,7 @@ impl SearchItem {
             type_name: summary.type_name,
             title: summary.title,
             subtitle: summary.subtitle,
+            in_own_space: summary.in_own_space,
             icon: summary.icon,
             mime: summary.mime,
             updated_at: summary.updated_at,

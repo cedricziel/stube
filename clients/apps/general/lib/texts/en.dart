@@ -269,6 +269,8 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get recentFiles => 'Pick up where you left off';
   @override
+  String get ownFiles => 'Home';
+  @override
   String changed(String age) => 'Changed · $age';
   @override
   String ago(Duration gap) => switch (gap) {

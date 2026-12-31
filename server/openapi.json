@@ -9999,6 +9999,13 @@
             "description": "The object's global ID.",
             "type": "string"
           },
+          "in_own_space": {
+            "description": "`true` when `subtitle` is a path that starts in the caller's own space, so its first\npart can be shown in the caller's language. Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "mime": {
             "description": "The media type, when present.",
             "type": [
@@ -10517,6 +10524,13 @@
           "id": {
             "description": "The object's global ID.",
             "type": "string"
+          },
+          "in_own_space": {
+            "description": "`true` when `subtitle` is a path that starts in the caller's own space, so its first\npart can be shown in the caller's language. Absent otherwise.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "mime": {
             "description": "The media type, when the object has content.",

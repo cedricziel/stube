@@ -7207,6 +7207,11 @@ export interface components {
             icon: string;
             /** @description The object's global ID. */
             id: string;
+            /**
+             * @description `true` when `subtitle` is a path that starts in the caller's own space, so its first
+             *     part can be shown in the caller's language. Absent otherwise.
+             */
+            in_own_space?: boolean | null;
             /** @description The media type, when present. */
             mime?: string | null;
             /**
@@ -7388,6 +7393,11 @@ export interface components {
             icon: string;
             /** @description The object's global ID. */
             id: string;
+            /**
+             * @description `true` when `subtitle` is a path that starts in the caller's own space, so its first
+             *     part can be shown in the caller's language. Absent otherwise.
+             */
+            in_own_space?: boolean | null;
             /** @description The media type, when the object has content. */
             mime?: string | null;
             /** @description A secondary line. */

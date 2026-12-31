@@ -282,6 +282,8 @@ class GermanHubTexts extends HubTexts {
   @override
   String get recentFiles => 'Mach weiter, wo du warst';
   @override
+  String get ownFiles => 'Eigene Dateien';
+  @override
   String changed(String age) => 'Geändert · $age';
   @override
   String ago(Duration gap) => switch (gap) {
