@@ -16,7 +16,6 @@ use parity::{Fixture, Reply};
 use serde_json::{Value, json};
 use stube::wasm_modules::{Found, find};
 use stube::{config::Sources, server};
-use stube_sdk::db::sqlx;
 use stube_sdk::{AccountId, HouseholdId, Module};
 use tempfile::TempDir;
 use uuid::Uuid;
@@ -221,10 +220,10 @@ async fn removal_waits_for_the_members_yes() {
     let shelf = Shelf::on().await;
     let me = shelf.f.account;
     let other = shelf.member().await;
-    sqlx::query("UPDATE core.mcp_approvals SET unattended_writes = false")
-        .execute(&shelf.f.admin_pool().await)
-        .await
-        .unwrap();
+    shelf
+        .f
+        .admin_sql(&["UPDATE core.mcp_approvals SET unattended_writes = false"])
+        .await;
     let made = shelf.mcp(me, "new_list", &json!({"title": "Pantry"}));
     let list = json!({"id": made.structured()["id"]});
     shelf.done(
@@ -241,7 +240,7 @@ async fn removal_waits_for_the_members_yes() {
     };
     let declined = remove(json!({"action": "decline"}));
     assert_eq!(
-        declined.body["result"]["_meta"]["dev.stube/problem"]["type"],
+        declined.tool_problem()["type"],
         "urn:stube:problem:mcp:confirmation-declined",
         "{}",
         declined.text
