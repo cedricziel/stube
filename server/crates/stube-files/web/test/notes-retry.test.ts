@@ -1428,3 +1428,94 @@ describe("Lost notes in the page", () => {
     });
   });
 });
+
+describe("Releasing a taken-back draft", () => {
+  it("release_keeps_a_draft_while_its_save_runs", async () => {
+    const server = fresh();
+    let reject: (() => void) | undefined;
+    let started = (): void => undefined;
+    const reached = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    intercept(server, async (method, path, _init, go) => {
+      if (isPut(method, path) && reject === undefined)
+        return new Promise<Response>((_, no) => {
+          reject = () => {
+            no(new TypeError("Failed to fetch"));
+          };
+          started();
+        });
+      return go();
+    });
+    const desk = newDesk(server);
+    const saving = desk.save(GARDEN, draft(JUNE));
+    await reached;
+    desk.release(GARDEN);
+    reject?.();
+    await saving;
+    expect(await desk.left(GARDEN)).toMatchObject({ text: JUNE });
+  });
+
+  it("release_keeps_a_draft_after_a_lost_answer", async () => {
+    const server = fresh();
+    let lose = true;
+    intercept(server, async (method, path, _init, go) => {
+      if (lose && isPut(method, path)) {
+        lose = false;
+        lost();
+      }
+      return go();
+    });
+    const desk = newDesk(server);
+    expect(await desk.save(GARDEN, draft(JUNE))).toMatchObject({ unsure: true });
+    desk.release(GARDEN);
+    expect(await desk.left(GARDEN)).toMatchObject({ text: JUNE });
+  });
+
+  it("release_keeps_a_draft_when_a_saved_version_is_unknown", async () => {
+    const server = fresh();
+    server.etags = false;
+    const desk = newDesk(server);
+    expect((await desk.save(GARDEN, draft(JUNE))).written?.base).toBeUndefined();
+    desk.hold(GARDEN, draft(JULY));
+    desk.release(GARDEN);
+    expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
+  });
+
+  it("release_keeps_a_draft_when_a_copy_version_is_unknown", async () => {
+    const server = fresh();
+    intercept(server, async (method, path, _init, go) => {
+      const response = await go();
+      if (isNew(method, path)) {
+        const copy = [...server.files.values()].find((one) => one.name === "Garden (1).md");
+        if (copy) {
+          copy.text = "THEIRS\n\nWater daily";
+          copy.version += 1;
+        }
+      }
+      return response;
+    });
+    const desk = newDesk(server);
+    garden(server, JUNE, 2);
+    const saved = await desk.save(GARDEN, draft(JULY));
+    expect(saved.written).toMatchObject({ name: "Garden (1).md" });
+    expect(saved.written?.base).toBeUndefined();
+    desk.hold(GARDEN, draft(JULY));
+    desk.release(GARDEN);
+    expect(await desk.left(GARDEN)).toMatchObject({ text: JULY });
+  });
+
+  it("release_forgets_a_new_files_known_version_draft", async () => {
+    const server = filled();
+    const desk = newDesk(server);
+    const saved = await desk.save("n", note(SHOP));
+    expect(saved.written?.copy).toBeDefined();
+    expect(saved.written?.base?.text).toBe(SHOP);
+    desk.hold("n", note(SHOP_MINE));
+    desk.release("n");
+    expect(await desk.left("n")).toBeUndefined();
+    const later = await desk.save("n", note(SHOP_MINE));
+    expect(later.written?.copy).toBe(saved.written?.copy);
+    expectShopping(server, SHOP_MINE, 2);
+  });
+});
