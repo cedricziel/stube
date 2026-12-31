@@ -31,7 +31,7 @@ impl ContributionValidator for Accept {
     }
 }
 
-fn tasks_contributions() -> AllContributions {
+pub(super) fn tasks_contributions() -> AllContributions {
     let mut validators = Validators::new();
     stube_gateway::register_validators(&mut validators);
     validators.register::<ToolSpec>(Box::new(Accept)).unwrap();
