@@ -10,7 +10,11 @@ const read = (...patterns: string[]): string =>
 const names = (text: string, pattern: RegExp): Set<string> =>
   new Set(Array.from(text.matchAll(pattern), (match) => match[1] ?? ""));
 
-const tokens = names(read("web/packages/tokens/dist/*.css"), /(--[\w-]+)\s*:/g);
+// With what the tokens read themselves, such as `var(--text-scale, 1)`.
+const tokens = names(
+  read("web/packages/tokens/dist/*.css"),
+  /(--[\w-]+)\s*[:,]/g,
+);
 /** Every folder with components: the shared ones, the shell, the system screens and each module. */
 const folders = globSync(
   ["web/packages/*/src", "web/*/src", "server/crates/*/web/src"],

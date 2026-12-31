@@ -898,7 +898,11 @@
   }
   .moment {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+    /* Large text needs more room, so the time goes below its date earlier. */
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(min(calc(9rem * max(1, var(--text-scale, 1))), 100%), 1fr)
+    );
     align-items: start;
     gap: var(--space-3);
   }
