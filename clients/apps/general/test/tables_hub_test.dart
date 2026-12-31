@@ -1620,7 +1620,7 @@ void main() {
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.text('Speichern abgebrochen.'), findsOneWidget);
+    expect(find.text('Es wurde nichts gespeichert.'), findsOneWidget);
     expect(find.text('Save cancelled.'), findsNothing);
 
     language.value = StubeLanguage.english;
@@ -1673,7 +1673,7 @@ void main() {
     await tester.pump();
     await settle(tester);
     expect(
-      find.textContaining('Die Freigabe konnte nicht aktualisiert werden'),
+      find.textContaining('Es konnte nicht nachgesehen werden'),
       findsOneWidget,
     );
     expect(find.textContaining('Sharing could not be refreshed'), findsNothing);
@@ -1685,7 +1685,7 @@ void main() {
       tester,
       done: () =>
           find.text('Sam Reed').evaluate().isNotEmpty &&
-          find.text('Bearbeiter').evaluate().isNotEmpty &&
+          find.text('Ändern').evaluate().isNotEmpty &&
           find.text('Neu laden').evaluate().isEmpty,
       what: 'reload share after language switch',
     );
@@ -1721,6 +1721,61 @@ void main() {
       await tapText(tester, panel);
       expectWholeChips(tester);
       expect(tester.takeException(), isNull, reason: panel);
+    }
+  });
+
+  testWidgets('hub_tables_speak_with_sie', (tester) async {
+    final seed = await _seedInventory(server);
+    await openHub(
+      tester,
+      language: StubeLanguage.germanFormal,
+      size: const Size(390, 3000),
+    );
+    void formal(String where) {
+      expect(tester.takeException(), isNull, reason: where);
+      expectGerman(tester, formal: true);
+    }
+
+    await openGrid(tester, seed, navLabel: 'Tabellen');
+    formal('the table');
+    for (final panel in ['Filtern', 'Sortieren', 'Spalten']) {
+      await tapText(tester, panel);
+      formal(panel);
+    }
+    await tapText(tester, 'Teilen');
+    expect(find.textContaining('sobald Sie sie mit ihnen'), findsOneWidget);
+    formal('sharing');
+    await tapText(tester, 'Schließen');
+    await tapText(tester, 'Neue Zeile');
+    expect(find.textContaining('Tragen Sie ein'), findsOneWidget);
+    formal('a new row');
+  });
+
+  test('every_sentence_with_du_has_one_with_sie', () {
+    final direct = RegExp(
+      r'\b(du|dein\w*|dir|dich|versuche|prüfe|gib|sieh|speichere|wähle|lege|'
+      r'öffne|füge|lade|ändere|trage)\b',
+      caseSensitive: false,
+    );
+    final quoted = RegExp(r"'([^'\n]*)'");
+    for (final name in ['tables_copy', 'tables_publication']) {
+      final source = File('lib/modules/$name.dart').readAsStringSync();
+      final paired = RegExp(r'_you\(([^)]*)\)', dotAll: true);
+      for (final pair in paired.allMatches(source)) {
+        final words = [
+          for (final m in quoted.allMatches(pair.group(1)!)) m.group(1)!,
+        ];
+        // The parameters of the function itself hold no words.
+        if (words.isEmpty) continue;
+        expect(words, hasLength(2));
+        expect(words.first, matches(direct));
+        expect(words.last, isNot(matches(direct)));
+        expect(words.last, matches(RegExp(r'\b(Sie|Ihnen|Ihre)\b')));
+      }
+      final alone = source.replaceAll(paired, '');
+      for (final m in quoted.allMatches(alone)) {
+        expect(m.group(1), isNot(matches(direct)));
+      }
     }
   });
 
@@ -1771,23 +1826,28 @@ void main() {
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.text('Gib einen Tabellennamen ein.'), findsOneWidget);
+    expect(find.text('Gib der Tabelle einen Namen.'), findsOneWidget);
     expect(find.text('Enter a table name.'), findsNothing);
 
-    await tester.enterText(field('Tabellenname'), 'First aid');
+    await tester.enterText(field('Name der Tabelle'), 'First aid');
     server.lostCreateReplies = 2;
-    await tapText(tester, 'Tabelle erstellen');
+    await tapText(tester, 'Tabelle anlegen');
     await settleOrFail(
       tester,
-      done: () =>
-          find.textContaining('Speichern nicht möglich').evaluate().isNotEmpty,
+      done: () => find
+          .textContaining('Das konnte nicht gespeichert werden')
+          .evaluate()
+          .isNotEmpty,
       what: 'lost create reply in German',
     );
     language.value = StubeLanguage.english;
     await tester.pump();
     await settle(tester);
     expect(find.textContaining('Could not save'), findsOneWidget);
-    expect(find.textContaining('Speichern nicht möglich'), findsNothing);
+    expect(
+      find.textContaining('Das konnte nicht gespeichert werden'),
+      findsNothing,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -1805,7 +1865,7 @@ void main() {
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.text('Gib einen Tabellennamen ein.'), findsOneWidget);
+    expect(find.text('Gib der Tabelle einen Namen.'), findsOneWidget);
     expect(find.text('Enter a table name.'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -1823,7 +1883,7 @@ void main() {
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.text('Gib einen Spaltennamen ein.'), findsOneWidget);
+    expect(find.text('Gib der Spalte einen Namen.'), findsOneWidget);
     expect(find.text('Enter a column name.'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -1857,14 +1917,14 @@ void main() {
     await tester.pump();
     await settle(tester);
     expect(
-      find.textContaining('Jemand anderes hat diese Tabelle geändert'),
+      find.textContaining('Jemand hat diese Tabelle inzwischen geändert'),
       findsOneWidget,
     );
     expect(
       find.textContaining('Someone else changed this table'),
       findsNothing,
     );
-    expect(find.text('Neueste laden'), findsOneWidget);
+    expect(find.text('Neuen Stand laden'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1899,7 +1959,7 @@ void main() {
     await tester.pump();
     await settle(tester);
     expect(
-      find.textContaining('Jemand anderes hat diese Zeile geändert'),
+      find.textContaining('Jemand hat diese Zeile inzwischen geändert'),
       findsOneWidget,
     );
     expect(find.textContaining('Someone else changed this row'), findsNothing);
@@ -1920,7 +1980,10 @@ void main() {
     language.value = StubeLanguage.german;
     await tester.pump();
     await settle(tester);
-    expect(find.textContaining('Speichern nicht möglich'), findsOneWidget);
+    expect(
+      find.textContaining('Das konnte nicht gespeichert werden'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Could not save'), findsNothing);
     expect(tester.takeException(), isNull);
   });
