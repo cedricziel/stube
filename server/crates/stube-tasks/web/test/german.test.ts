@@ -1,3 +1,4 @@
+import "../../../../../web/packages/tokens/dist/tokens.css";
 import type { MountHandle } from "@stube/sdk";
 import { createTestContext } from "@stube/sdk/testing";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
@@ -50,6 +51,7 @@ afterEach(async () => {
   await handle?.unmount();
   handle = undefined;
   el.remove();
+  document.body.removeAttribute("style");
   await loadTexts("en");
   await page.viewport(360, 740);
 });
@@ -71,6 +73,13 @@ async function open(route = "/shopping", locale = "de") {
           title: "Tonne",
           due_on: "2027-01-05",
           assignee: ANNA,
+          revision: 1,
+        },
+        {
+          id: "bath",
+          title: "Badezimmer putzen",
+          due_on: "2027-01-08",
+          assignee: null,
           revision: 1,
         },
       ];
@@ -111,6 +120,29 @@ test("opens a task list in German", async () => {
   screen.getByRole("button", { name: "Milch: Erledigen" });
   screen.getByRole("button", { name: "Brot: Wieder öffnen" });
   expect(await axeViolations(el)).toEqual([]);
+});
+
+/** How many lines the text of an element takes. */
+const linesOf = (element: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  return new Set([...range.getClientRects()].map((box) => Math.round(box.top)))
+    .size;
+};
+
+test.each([320, 390])("breaks no word on a phone %i wide", async (width) => {
+  await page.viewport(width, 740);
+  document.body.style.margin = "0";
+  await open();
+  const task = await screen.findByText("Badezimmer putzen");
+  const title = screen.getByRole("heading", { name: "Einkaufen" });
+  expect(linesOf(title)).toBe(1);
+  const [name] = task.childNodes;
+  const line = document.createElement("i");
+  name?.replaceWith(line);
+  line.append("Badezimmer putzen");
+  expect(linesOf(line)).toBe(1);
+  expect(el.scrollWidth).toBeLessThanOrEqual(width);
 });
 
 test("asks in German before others see a task", async () => {
