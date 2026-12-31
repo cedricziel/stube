@@ -17,7 +17,9 @@ import WithTexts from "../../test/WithTexts.svelte";
 
 it("the_list_of_paperwork_fits_a_small_phone_in_german", async () => {
   await page.viewport(320, 640);
-  const letter = node(fileId(5), "Brief 12. Dezember.pdf");
+  // Fonts differ between computers: this leaves room for wider ones.
+  document.body.style.letterSpacing = "0.05em";
+  const letter = node(fileId(5), "Nebenkostenabrechnung_2026.pdf");
   const ctx = filesContext({
     session: { locale: "de-x-formal" },
     route: "/paperwork",
@@ -58,11 +60,15 @@ it("the_list_of_paperwork_fits_a_small_phone_in_german", async () => {
     shows: App as never,
     given: { ctx },
   });
-  await ui.findByRole("button", {
-    name: "Angaben zu „Brief 12. Dezember.pdf“ ergänzen",
-  });
+  // The list loads on first use, which can take over a second on a busy machine.
+  await ui.findByRole(
+    "button",
+    { name: "Angaben zu „Nebenkostenabrechnung_2026.pdf“ ergänzen" },
+    { timeout: 10_000 },
+  );
   // A table that is too wide widens the list, and with it the search field.
   const list = ui.getByRole("group", { name: "Unterlagen" });
   expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(320);
+  document.body.style.letterSpacing = "";
   ui.unmount();
 });

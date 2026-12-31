@@ -482,6 +482,8 @@
   /* The name stands above its own values, as the button has no visible edge. */
   .name {
     display: block;
+    /* A long name breaks before it widens the list. */
+    overflow-wrap: anywhere;
     margin-inline-start: calc(-1 * var(--space-4));
   }
   .actions {
