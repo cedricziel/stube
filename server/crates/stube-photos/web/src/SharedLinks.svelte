@@ -133,8 +133,11 @@
     padding: 0;
     list-style: none;
   }
+  /* A long "End link" goes below rather than squeeze the name and the date. */
   li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-3);
     padding-block: var(--space-2);
@@ -154,7 +157,7 @@
   }
   .who {
     display: grid;
-    flex: 1;
+    flex: 1 1 12rem;
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }
