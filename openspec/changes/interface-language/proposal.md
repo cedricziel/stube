@@ -57,13 +57,15 @@ with the crate, package or module that shows them.
 - **Standards:** BCP 47 language tags, RFC 4647 lookup, `Accept-Language` from RFC 9110.
   The German "Sie" is the private-use tag `de-x-formal`, because no registered subtag
   means it.
-- **SDK:** an optional map of translated names on a navigation entry. Additive.
+- **SDK:** an optional map of translated names on a navigation entry, and optional category
+  names and title sentences on a notification kind (module contract 1.60). Additive.
 
 ## Non-goals
 
 - Languages other than German and English. The catalogues allow them.
 - What people write themselves: file names, albums, event titles, household names.
-- Notifications, emails, exports, log messages, and the texts of MCP tools. They stay
-  English. Clients translate the errors they know by the problem `type`.
+- Emails, exports, log messages, and the texts of MCP tools. They stay English. Clients
+  translate the errors they know by the problem `type`. The titles of notifications are
+  translated when they are read ([design D8](design.md#d8-notices)).
 - A language choice on pages before sign-in. They follow the browser.
 - A service or file format for outside translators. Nobody has asked for one.

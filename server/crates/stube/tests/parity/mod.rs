@@ -997,6 +997,15 @@ impl Fixture {
         )
     }
 
+    /// [`Self::rest`] for a client that asks for the languages `accept`.
+    pub fn rest_in(&self, token: &str, path: &str, accept: &str) -> Reply {
+        let headers = [
+            ("Authorization".to_owned(), format!("Bearer {token}")),
+            ("Accept-Language".to_owned(), accept.to_owned()),
+        ];
+        request(&self.addr, "GET", path, &headers, None)
+    }
+
     /// A REST call without credentials, as a share-link redemption makes.
     pub fn rest_anonymous(&self, method: &str, path: &str, body: Option<Value>) -> Reply {
         let body = body.map(|body| body.to_string());

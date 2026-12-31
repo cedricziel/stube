@@ -13,7 +13,7 @@ use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber
 use stube_sdk::jobs::{
     EnqueueRequest, ErrorCode, JobCtx, JobHandler, JobKind, JobOutcome, JobPayload,
 };
-use stube_sdk::notify::{NewNotification, NotificationKind, NotifyError};
+use stube_sdk::notify::{NewNotification, NotificationKind, NotifyError, Sentence};
 use stube_sdk::{AccountId, BoxFuture, GlobalId, HouseholdTx, JobError, ModuleCtx, Problem};
 use time::OffsetDateTime;
 use uuid::Uuid;
@@ -103,7 +103,7 @@ async fn tell_of_share(
         let mut notice = NewNotification::new(
             account_id(account)?,
             SHARED_KIND,
-            "An album was shared with you",
+            shared_sentence().write(1),
         )
         .subject(share.object.clone())
         .dedup_key(id.to_string());
@@ -136,17 +136,37 @@ async fn viewers(
         .collect())
 }
 
+/// "1 new photo" or "{n} new photos", and how Stube says it in German.
+fn added_sentence() -> Sentence {
+    Sentence::counted("1 new photo", "{n} new photos").counted_in(
+        "de",
+        "1 neues Foto",
+        "{n} neue Fotos",
+    )
+}
+
+fn shared_sentence() -> Sentence {
+    Sentence::new("An album was shared with you")
+        .in_language("de", "Ein Album wurde mit dir geteilt")
+        .in_language("de-x-formal", "Ein Album wurde mit Ihnen geteilt")
+}
+
+fn added_kind() -> NotificationKind {
+    NotificationKind::new(KIND, "photos-albums", "New photos in shared albums")
+        .category_in("de", "Neue Fotos in geteilten Alben")
+        .sentence(added_sentence())
+}
+
+fn shared_kind() -> NotificationKind {
+    NotificationKind::new(SHARED_KIND, "sharing", "Shared with you")
+        .category_in("de", "Mit dir geteilt")
+        .category_in("de-x-formal", "Mit Ihnen geteilt")
+        .sentence(shared_sentence())
+}
+
 pub(crate) fn contribute(contributions: &mut Contributions, context: Arc<OnceLock<ModuleCtx>>) {
-    contributions.add(NotificationKind::new(
-        KIND,
-        "photos-albums",
-        "New photos in shared albums",
-    ));
-    contributions.add(NotificationKind::new(
-        SHARED_KIND,
-        "sharing",
-        "Shared with you",
-    ));
+    contributions.add(added_kind());
+    contributions.add(shared_kind());
     contributions.add(EventSubscriber::new(
         SHARED_KIND,
         ["dev.stube.core.share.created"],
@@ -363,10 +383,7 @@ async fn send(
         .fetch_all(tx.conn())
         .await
         .map_err(internal)?;
-        let title = match new.len() {
-            1 => "1 new photo".to_owned(),
-            count => format!("{count} new photos"),
-        };
+        let title = added_sentence().write(new.len() as u64);
         let mut notice = NewNotification::new(account_id(account)?, KIND, title)
             .subject(subject.clone())
             .dedup_key(format!("{album}:{}", micros(burst.start)));
@@ -737,6 +754,11 @@ pub(crate) mod tests {
         assert_eq!(sent.len(), 1, "{sent:?}");
         assert_eq!(sent[0].recipient, id(&world.bob));
         assert_eq!(sent[0].kind, SHARED_KIND);
+        // The title as written is one that the kind knows how to say.
+        assert_eq!(
+            shared_kind().title_in(sent[0].title.clone(), "de"),
+            "Ein Album wurde mit dir geteilt"
+        );
         assert_eq!(sent[0].title, "An album was shared with you");
         assert_eq!(sent[0].body, "");
         assert_eq!(sent[0].actor, Some(id(&world.alice)));
@@ -807,6 +829,8 @@ pub(crate) mod tests {
 
         let others = World::everyone(&[&world.bob, &world.carol], "13 new photos");
         assert_eq!(world.told(), others);
+        let written = world.told()[0].1.clone();
+        assert_eq!(added_kind().title_in(written, "de"), "13 neue Fotos");
         assert_eq!(world.queued().len(), 1, "the fourteenth is told later");
     }
 
@@ -819,6 +843,8 @@ pub(crate) mod tests {
 
         let others = World::everyone(&[&world.alice, &world.bob], "1 new photo");
         assert_eq!(world.told(), others);
+        let written = world.told()[0].1.clone();
+        assert_eq!(added_kind().title_in(written, "de"), "1 neues Foto");
     }
 
     #[tokio::test]

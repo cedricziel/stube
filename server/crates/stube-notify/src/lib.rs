@@ -7,6 +7,7 @@ use stube_sdk::Migration;
 mod export;
 pub mod http;
 pub mod kinds;
+mod language;
 mod lifecycle;
 pub mod preferences;
 pub mod prefs;

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use stube_sdk::authz::ObjectRef;
 use stube_sdk::events::{DeliveryTx, EventEnvelope, EventHandler, EventSubscriber};
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::notify::{NewNotification, NotificationKind, NotifyError};
+use stube_sdk::notify::{NewNotification, NotificationKind, NotifyError, Sentence};
 use stube_sdk::{AccountId, BoxFuture, Contributions, GlobalId, HouseholdTx, ModuleCtx, Problem};
 use uuid::Uuid;
 
@@ -86,10 +86,9 @@ async fn tell(
     let notify = ctx.notify().map_err(|error| Problem::internal(&error))?;
     let newly = share.newly_viewing.iter().filter_map(|who| account_of(who));
     for account in newly.filter(|account| Some(*account) != sharer && viewers.contains(account)) {
-        let mut notice =
-            NewNotification::new(account_id(account)?, KIND, "A folder was shared with you")
-                .subject(share.object.clone())
-                .dedup_key(id.to_string());
+        let mut notice = NewNotification::new(account_id(account)?, KIND, sentence().write(1))
+            .subject(share.object.clone())
+            .dedup_key(id.to_string());
         if let Some(sharer) = sharer {
             notice = notice.actor(account_id(sharer)?);
         }
@@ -102,8 +101,22 @@ async fn tell(
     Ok(())
 }
 
+/// The title, and how Stube says it in German.
+fn sentence() -> Sentence {
+    Sentence::new("A folder was shared with you")
+        .in_language("de", "Ein Ordner wurde mit dir geteilt")
+        .in_language("de-x-formal", "Ein Ordner wurde mit Ihnen geteilt")
+}
+
+fn kind() -> NotificationKind {
+    NotificationKind::new(KIND, "sharing", "Shared with you")
+        .category_in("de", "Mit dir geteilt")
+        .category_in("de-x-formal", "Mit Ihnen geteilt")
+        .sentence(sentence())
+}
+
 pub(crate) fn contribute(contributions: &mut Contributions, context: &crate::jobs::Slot) {
-    contributions.add(NotificationKind::new(KIND, "sharing", "Shared with you"));
+    contributions.add(kind());
     contributions.add(EventSubscriber::new(
         KIND,
         ["dev.stube.core.share.created"],
@@ -357,6 +370,11 @@ mod tests {
         assert_eq!(world.told(), sorted(&[&world.bob]));
         let sent = &world.sent()[0];
         assert_eq!(sent.kind, KIND);
+        // The title as written is one that the kind knows how to say.
+        assert_eq!(
+            kind().title_in(sent.title.clone(), "de"),
+            "Ein Ordner wurde mit dir geteilt"
+        );
         assert_eq!(sent.subject, Some(world.gid()));
         assert_eq!(sent.actor, Some(id(&world.alice)));
     }

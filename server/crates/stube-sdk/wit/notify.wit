@@ -1,7 +1,7 @@
 // Notifications (change notifications-and-outbound, design D13). The calling module is
 // implicit in the host call context: it may send only kinds with its own prefix, which it
 // declares as `notification-kind` contributions. The household transaction is implicit too.
-package stube:core@1.59.0;
+package stube:core@1.60.0;
 
 interface notify-types {
   // Plain text. `title` and `body` name no object and no person. `recipient` and `actor`
@@ -14,6 +14,20 @@ interface notify-types {
     subject: option<string>,
     actor: option<string>,
     dedup-key: option<string>,
+  }
+  // A title that a kind writes, in one language. `other` takes `{n}` for the count.
+  record words { one: string, other: string }
+  // The English words a notification stores, and the same in other languages by BCP 47
+  // tag. The core translates a stored title when it reads it.
+  record sentence { english: words, translations: list<tuple<string, words>> }
+  // What a `notification-kind` contribution carries.
+  record notification-kind {
+    kind: string,
+    category: string,
+    category-title: string,
+    default-in-app: bool,
+    category-names: list<tuple<string, string>>,
+    sentences: list<sentence>,
   }
   variant send-outcome { stored(string), deduplicated(string), suppressed }
   variant notify-error {

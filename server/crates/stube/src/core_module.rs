@@ -179,8 +179,8 @@ impl CoreTools {
     ) -> Result<Value, Problem> {
         let query = serde_json::from_value(args)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-        let list =
-            stube_notify::http::list(self.context()?, &self.notify, principal, &query).await?;
+        let list = stube_notify::http::list(self.context()?, &self.notify, principal, &query, None)
+            .await?;
         serde_json::to_value(list).map_err(|error| Problem::internal(&error))
     }
 

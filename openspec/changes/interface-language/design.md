@@ -115,6 +115,23 @@ language of its own screen, and logs and assistants need one stable text. A tran
 screen has texts for the problem types it can meet, and a general one for the others that
 also shows the server's text.
 
+### D8. Notices
+
+A notification stores the English title that its module wrote. The list and the preferences
+say it in the reader's language: the account's `language` if set, else `Accept-Language`.
+Nothing new is stored, so notices written before are translated too.
+
+A `NotificationKind` declares its `category_in` names and its `sentence`s: the English words,
+with a form for one and one for any other count, and the same in other languages. The module
+writes the title from the sentence. `de` serves `de-x-formal` unless the kind has its own.
+German counts have a point between the thousands. A title that no sentence of its kind wrote
+is shown as stored. When the English words of a kind change, the old sentence stays on the
+kind after the new one. Names of albums, folders and people come from `subject` and `actor`
+and stay as they are.
+
+`core_list_notifications` answers in English, as the texts of MCP tools do. Sentences are
+plain data and map to the WIT record `notification-kind`.
+
 ## One language on a page
 
 A page or screen is in one language throughout. One that is translated only in part stays
