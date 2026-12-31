@@ -235,13 +235,75 @@ describe("Add paperwork in the real Files bundle in the host page", () => {
     expect((await names.allTextContents()).map((name) => name.trim())).toEqual(["Electricity November.pdf", "Water 2026.pdf"]);
     for (const text of ["Stadtwerke", "Nov 3, 2026", "€84.20"])
       await page.getByText(text).filter({ visible: true }).waitFor();
-    // The app cannot save a table that the page made.
-    await page.getByText("To download this list, open Files in a browser.").waitFor();
-    expect(await page.getByRole("button", { name: "Download list" }).count()).toBe(0);
+    await page.getByRole("button", { name: "Download list" }).waitFor();
+    expect(await page.getByText("To download this list, open Files in a browser.").count()).toBe(0);
     for (const control of await page.locator("table button, .paperwork button, .paperwork input").filter({ visible: true }).all()) {
       const box = (await control.boundingBox())!;
       expect(box.x >= 0 && box.x + box.width <= COMPACT.width).toBe(true);
     }
     expect(host.errors).toEqual([]);
+  });
+
+  it("saves_the_paperwork_table_on_a_phone", async () => {
+    const host = await openFilesHost(browser, backend, COMPACT, (message) =>
+      message.method === "objects.saveText" ? { result: { saved: true } } : undefined,
+    );
+    page = host.page;
+    await page.getByRole("button", { name: "More" }).tap();
+    await page.getByRole("menuitem", { name: "Paperwork", exact: true }).tap();
+    await page.getByRole("button", { name: "Dentist.pdf", exact: true }).waitFor();
+    await page.getByRole("combobox", { name: "Year" }).tap();
+    await page.getByRole("option", { name: "2026" }).tap();
+    await page.getByRole("button", { name: "Dentist.pdf", exact: true }).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Download list" }).tap();
+
+    await expect.poll(() => host.posted.filter((message) => message.method === "objects.saveText").length).toBe(1);
+    const message = host.posted.find((each) => each.method === "objects.saveText")!;
+    expect(Object.keys(message.args).sort()).toEqual(["name", "text", "type"]);
+    expect(message.args["name"]).toBe("Paperwork 2026.csv");
+    expect(message.args["type"]).toBe("text/csv");
+    const text = message.args["text"] as string;
+    expect(text.startsWith('\uFEFF"Name","Folder","Sender","Date","Amount","Currency","Link"\r\n')).toBe(true);
+    expect(text).toContain('"Electricity November.pdf"');
+    expect(text).toContain('"Water 2026.pdf"');
+    expect(text).toContain('"84.20"');
+    expect(host.errors).toEqual([]);
+  });
+
+  it("the_paperwork_list_fits_in_german_at_360_px", async () => {
+    const german = await startBackend({ hostPage: filesHostPage({ route: "/paperwork", locale: "de-x-formal" }), api });
+    try {
+      const host = await openFilesHost(browser, german, { width: 360, height: 740, hasTouch: true });
+      page = host.page;
+      await page.getByRole("button", { name: "Electricity November.pdf", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Liste herunterladen" }).waitFor();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+      for (const control of await page
+        .locator("table button, .paperwork button, .paperwork input, .paperwork [role=combobox]")
+        .filter({ visible: true })
+        .all()) {
+        const box = (await control.boundingBox())!;
+        expect(box.x >= 0 && box.x + box.width <= 360).toBe(true);
+      }
+      expect(host.errors).toEqual([]);
+    } finally {
+      await german.close();
+    }
+  });
+
+  it("an_older_hub_keeps_the_hint", async () => {
+    const older = await startBackend({ hostPage: filesHostPage({ contractVersion: "1.5.0", saveText: false }), api });
+    try {
+      const host = await openFilesHost(browser, older, COMPACT);
+      page = host.page;
+      await page.getByRole("button", { name: "More" }).tap();
+      await page.getByRole("menuitem", { name: "Paperwork", exact: true }).tap();
+      await page.getByRole("button", { name: "Electricity November.pdf", exact: true }).waitFor();
+      await page.getByText("To download this list, open Files in a browser.").waitFor();
+      expect(await page.getByRole("button", { name: "Download list" }).count()).toBe(0);
+      expect(host.errors).toEqual([]);
+    } finally {
+      await older.close();
+    }
   });
 });
