@@ -347,6 +347,9 @@ abstract class PhotosTexts {
   /// Sign-out: backup stops.
   String get signOutStopsBackup;
 
+  /// Sign-out: whether everything is backed up cannot be told.
+  String get signOutUncounted;
+
   /// Sign-out: what is in Stube stays.
   String get signOutKeeps;
 

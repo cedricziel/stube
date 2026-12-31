@@ -330,6 +330,10 @@ class EnglishPhotosTexts extends PhotosTexts {
       'Nothing is backed up while you’re signed out.';
 
   @override
+  String get signOutUncounted =>
+      'Stube Photos can’t tell whether everything is backed up. Signing out doesn’t delete anything here, and nothing is backed up while you’re signed out.';
+
+  @override
   String get signOutKeeps =>
       'Photos already in Stube stay there. If you sign in again, they aren’t sent twice.';
 

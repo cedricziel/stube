@@ -2,14 +2,23 @@
 // nothing waits when it cannot tell.
 import 'dart:io';
 
+import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:photos/backup/automatic_backup.dart';
+import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_enrollment.dart' show backupScopeFor;
+import 'package:photos/backup/ledger_file.dart';
+import 'package:photos/backup/library_source.dart';
+import 'package:photos/backup_pill.dart';
 import 'package:photos/import/import_queue_file.dart';
 import 'package:photos/photos_sign_out.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'support/backup_world.dart';
+
 void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   const waits =
       '12 items aren’t backed up yet. Signing out doesn’t delete them, and '
       'nothing is backed up while you’re signed out.';
@@ -19,7 +28,11 @@ void main() {
   const shared =
       'Shared items still being added stop, and you’d need to share them '
       'again. The originals stay where they are.';
-  const unknown = 'Nothing is backed up while you’re signed out.';
+  const stops = 'Nothing is backed up while you’re signed out.';
+  const unknown =
+      'Stube Photos can’t tell whether everything is backed up. Signing out '
+      'doesn’t delete anything here, and nothing is backed up while you’re '
+      'signed out.';
 
   Future<List<String?>> said(
     WidgetTester tester, {
@@ -57,7 +70,7 @@ void main() {
   });
 
   testWidgets('with_nothing_waiting_it_says_backup_stops', (tester) async {
-    expect(await said(tester, waiting: 0, sharing: false), [unknown, kept]);
+    expect(await said(tester, waiting: 0, sharing: false), [stops, kept]);
   });
 
   testWidgets('it_says_nothing_of_a_backup_that_was_never_set_up', (
@@ -70,6 +83,54 @@ void main() {
 
   testWidgets('it_claims_no_count_it_does_not_have', (tester) async {
     expect(await said(tester), [unknown, kept, shared]);
+  });
+
+  testWidgets('it_says_in_both_germans_that_it_does_not_know', (tester) async {
+    expect(
+      (await said(tester, language: StubeLanguage.german)).first,
+      'Stube Photos kann gerade nicht feststellen, ob alles gesichert ist. Beim '
+      'Abmelden wird hier nichts gelöscht, und solange du abgemeldet bist, wird '
+      'nichts gesichert.',
+    );
+    expect(
+      (await said(tester, language: StubeLanguage.germanFormal)).first,
+      contains('solange Sie abgemeldet sind'),
+    );
+  });
+
+  test('a_photo_no_run_has_seen_is_counted', () async {
+    final w = await BackupWorld.create(claimed: false);
+    addTearDown(w.close);
+    final backup = w.makeBackup(offerAutomatic: true, tasks: BackgroundTasks());
+    await w.register(backup);
+    final durable = w.directories.durableFor(
+      w.session.record.server,
+      w.session.record.accountId,
+    );
+    await AutomaticBackupSwitch(durable, w.scope).write(on: true);
+    await backup.backUpOnOpen();
+    w.source.items = [...w.source.items, backupWorldPhoto('c')];
+
+    final read = await readWaitingToBackUp(
+      durable: durable,
+      scope: w.scope,
+      openLedger: openExistingBackupLedger,
+      now: DateTime.now(),
+      countUnrecorded: backup.unrecorded,
+    );
+
+    expect(read, (setUp: true, items: 1));
+
+    // A phone whose library cannot be read is not said to hold nothing.
+    w.source.level = LibraryAccess.denied;
+    final blind = await readWaitingToBackUp(
+      durable: durable,
+      scope: w.scope,
+      openLedger: openExistingBackupLedger,
+      now: DateTime.now(),
+      countUnrecorded: backup.unrecorded,
+    );
+    expect(blind, (setUp: true, items: null));
   });
 
   testWidgets('one_item_is_said_in_the_singular', (tester) async {

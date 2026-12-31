@@ -198,12 +198,7 @@ Future<BackupSummary> readBackupSummary({
         await countUnrecorded(
           enrollment.ledger,
           enrollment.deviceId,
-          record: (
-            status.savedCount,
-            status.waitingCount,
-            status.failedCount,
-            status.lastRun,
-          ),
+          record: _recordOf(status),
         ),
       );
     } finally {
@@ -531,6 +526,14 @@ class BackupPill extends StatelessWidget {
   }
 }
 
+// Differs once the record changed in a way that can change what no run has seen.
+Object _recordOf(PhotosBackupStatus status) => (
+  status.savedCount,
+  status.waitingCount,
+  status.failedCount,
+  status.lastRun,
+);
+
 /// How the backup stands in words, as the pill and Settings say it, in [says].
 String backupSummaryWords(
   BuildContext context,
@@ -556,13 +559,16 @@ String backupSummaryWords(
 /// cannot be told.
 typedef WaitingToBackUp = ({bool setUp, int? items});
 
-/// How many items are not backed up yet, for the sign-out question: waiting and failed ones.
-/// Null when not even the set-up can be told; it never guesses zero.
+/// How many items are not backed up yet, for the sign-out question: waiting and failed ones,
+/// and those on the phone that no run has seen ([countUnrecorded]). The items are null when the
+/// phone cannot be looked through, and the whole when not even the set-up can be told; it never
+/// guesses zero.
 Future<WaitingToBackUp?> readWaitingToBackUp({
   required Directory durable,
   required AccountScope scope,
   required OpenBackupLedger openLedger,
   required DateTime now,
+  required CountUnrecorded countUnrecorded,
 }) async {
   try {
     final enrollment = await resolveBackupEnrollment(
@@ -581,10 +587,23 @@ Future<WaitingToBackUp?> readWaitingToBackUp({
     );
     try {
       await controller.refresh();
-      final status = controller.status.value;
+      final before = controller.status.value;
+      if (before == null || before.phase == PhotosBackupPhase.unreadable) {
+        return (setUp: true, items: null);
+      }
+      final unrecorded = await countUnrecorded(
+        enrollment.ledger,
+        enrollment.deviceId,
+        record: _recordOf(before),
+      );
+      // Counting also drops what waits and was deleted from the phone.
+      await controller.refresh();
+      final status = controller.status.value!;
       return (
         setUp: true,
-        items: status == null ? null : status.waitingCount + status.failedCount,
+        items: unrecorded == null
+            ? null
+            : status.waitingCount + status.failedCount + unrecorded,
       );
     } finally {
       controller.dispose();

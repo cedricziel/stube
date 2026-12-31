@@ -330,6 +330,10 @@ class GermanPhotosTexts extends PhotosTexts {
       'Solange du abgemeldet bist, wird nichts gesichert.';
 
   @override
+  String get signOutUncounted =>
+      'Stube Photos kann gerade nicht feststellen, ob alles gesichert ist. Beim Abmelden wird hier nichts gelöscht, und solange du abgemeldet bist, wird nichts gesichert.';
+
+  @override
   String get signOutKeeps =>
       'Fotos, die schon in Stube sind, bleiben dort. Wenn du dich wieder anmeldest, werden sie nicht noch einmal gesendet.';
 
@@ -537,6 +541,10 @@ class FormalGermanPhotosTexts extends GermanPhotosTexts {
   @override
   String get signOutStopsBackup =>
       'Solange Sie abgemeldet sind, wird nichts gesichert.';
+
+  @override
+  String get signOutUncounted =>
+      'Stube Photos kann gerade nicht feststellen, ob alles gesichert ist. Beim Abmelden wird hier nichts gelöscht, und solange Sie abgemeldet sind, wird nichts gesichert.';
 
   @override
   String get signOutKeeps =>
