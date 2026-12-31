@@ -5481,3 +5481,111 @@ async fn refresh_of_a_normal_calendar_is_refused() {
     assert_eq!(feed_job_count(&f).await, before_jobs);
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn feed_secret_is_nowhere() {
+    let log = Log::start();
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let path_secret = "private-path-6b2f";
+    let query_secret = "token-query-9d3e";
+    let first_host = "school.example";
+    let second_host = "files.example.net";
+    let address = format!("https://{first_host}/{path_secret}/feed.ics?{query_secret}=1");
+    outbound.response(200, sports_feed(SPORTS, SPORTS_END, ""), second_host);
+    let token = web(&f, anna.account);
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": address, "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    wait_feed_jobs(&f, 1).await;
+    let mut answers = vec![made.text.clone()];
+
+    let listed = anna.rest(&f, "GET", "/calendars", "", &Value::Null);
+    assert_eq!(listed.status, 200, "{}", listed.text);
+    answers.push(listed.text.clone());
+    let owner_tool = anna.tool(&f, "list_calendars", &json!({}));
+    assert_eq!(owner_tool.status, 200, "{}", owner_tool.text);
+    answers.push(owner_tool.text.clone());
+    let occurrences = household::occurrences(
+        &f,
+        &anna.callers,
+        &[
+            ("from", "2027-03-01"),
+            ("to", "2027-04-01"),
+            ("time_zone", "UTC"),
+        ],
+    );
+    assert_eq!(occurrences.status, 200, "{}", occurrences.text);
+    answers.push(occurrences.text.clone());
+    let export = anna.rest(
+        &f,
+        "GET",
+        &format!("/calendars/{calendar}/export"),
+        "",
+        &Value::Null,
+    );
+    answers.push(export.text.clone());
+
+    let bad = subscribe_with(
+        &f,
+        &token,
+        &json!({
+            "address": address,
+            "name": "School",
+            "unknown": query_secret,
+        }),
+        &keyed().0,
+    );
+    assert_eq!(bad.status, 400, "{}", bad.text);
+    answers.push(bad.text.clone());
+
+    outbound.fail(EgressError::UpstreamFailed);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    answers.push(shared.text.clone());
+    for who in [&anna, &ben] {
+        let listed = who.rest(&f, "GET", "/calendars", "", &Value::Null);
+        assert_eq!(listed.status, 200, "{}", listed.text);
+        answers.push(listed.text.clone());
+        let tool = who.tool(&f, "list_calendars", &json!({}));
+        assert_eq!(tool.status, 200, "{}", tool.text);
+        answers.push(tool.text.clone());
+    }
+    let viewer_rest = ben.rest(&f, "GET", "/calendars", "", &Value::Null);
+    let viewer_tool = ben.tool(&f, "list_calendars", &json!({}));
+    for text in [&viewer_rest.text, &viewer_tool.text] {
+        assert!(!text.contains(first_host), "{text}");
+        assert!(!text.contains(second_host), "{text}");
+    }
+    let question = anna.asks(&f, "delete_calendar", &json!({"calendar": id}));
+    answers.push(question.text.clone());
+    let refused = ben.tool(&f, "refresh_calendar", &json!({"calendar": id}));
+    answers.push(refused.text.clone());
+
+    for text in &answers {
+        assert!(!text.contains(path_secret), "{text}");
+        assert!(!text.contains(query_secret), "{text}");
+    }
+    assert_nowhere(&f, &[path_secret, query_secret]).await;
+    f.stop().await;
+    log.holds_none_of(&[path_secret, query_secret, first_host, second_host]);
+}

@@ -236,7 +236,8 @@ const EXIF_PARSER: &str = "nom_exif";
 /// The metadata parser uses `level` (TRACE only when the filter names it). Transport
 /// libraries are held at WARN so their trace and debug connection records, including
 /// `rustls` names bridged in from the `log` facade, never put destination names, paths,
-/// queries or bodies into logs or telemetry, even when `RUST_LOG` names the target.
+/// queries or bodies into logs or telemetry, even when `RUST_LOG` names the target. The
+/// MCP service is held there too, because its trace records repeat whole tool answers.
 fn record_caps(level: LevelFilter) -> Targets {
     Targets::new()
         .with_default(LevelFilter::TRACE)
@@ -244,7 +245,7 @@ fn record_caps(level: LevelFilter) -> Targets {
         .with_targets(TRANSPORT_TARGETS.map(|target| (target, LevelFilter::WARN)))
 }
 
-const TRANSPORT_TARGETS: [&str; 5] = ["hyper_util", "hyper", "h2", "reqwest", "rustls"];
+const TRANSPORT_TARGETS: [&str; 6] = ["hyper_util", "hyper", "h2", "reqwest", "rustls", "rmcp"];
 
 /// Spans and events of the export path itself (gRPC, HTTP/2, `OpenTelemetry`'s own
 /// logs) are never traced: exporting them would make every export produce more to
@@ -794,6 +795,13 @@ pub(crate) mod tests {
         let mut configured = json_config();
         configured.otlp_endpoint = Some("http://collector:4317".parse().unwrap());
         assert!(exports_traces(&configured, |_| None));
+    }
+
+    #[test]
+    fn mcp_message_records_are_capped() {
+        let filter = record_caps(LevelFilter::WARN);
+        assert!(!filter.would_enable("rmcp::service", &tracing::Level::TRACE));
+        assert!(filter.would_enable("stube_calendar::feed", &tracing::Level::TRACE));
     }
 
     #[test]
