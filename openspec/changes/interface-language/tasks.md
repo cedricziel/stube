@@ -17,7 +17,7 @@ and **Continue as** in German.
 - [x] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests.
 - [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
 - [x] 1.6 Start with `a_refusal_names_the_choice_in_the_persons_language`. The refusal that `/mcp` gives for a delete or overwrite names the choice as the person's consent page shows it.
-- [ ] 1.7 Show the MCP tool titles, and the clause that says when a tool always asks, in German on the consent page.
+- [x] 1.7 Show the MCP tool titles, and the clause that says when a tool always asks, in German on the consent page. Failing tests: `consent_words.rs`, `every_bundled_tool_has_german_words_for_the_consent_page`, and `a_module_names_its_tools_in_the_language_of_the_reader`.
 
 ## 2. Choose the language
 
@@ -154,6 +154,7 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 8.3d Start with `hub_values_are_german`, `hub_yes_no_filter_is_a_choice` and `hub_a_typed_number_keeps_its_value_in_a_new_language`. Tables in Hub shows and reads numbers and dates in German as Tables on the web does, and a date is typed as "20.12.2026" too. The filter of a yes-or-no column offers "Ja" and "Nein" instead of asking for "true" or "false".
 - [x] 8.3e Start with `hub_the_bar_holds_what_is_done_with_a_table` and `hub_a_name_keeps_its_quotes_with_large_text`. An open table in Hub has the bar of the other pages, with what is done with the whole table behind "Weitere Aktionen", and one row of chips that name the column they filter or sort by. With large text the name of a table in a dialog's title stays together with its quotes. `hub_numbers_get_a_keyboard_with_signs`: on an iPhone minus, comma and point can be typed for a number in any region, in a row and in the filter.
 - [x] 8.3f Start with `german_knows_every_core_problem`, `hub_a_wrong_value_is_told_at_its_field`, `hub_a_name_is_refused_at_its_field` and `hub_a_list_that_did_not_load_is_not_empty`. Hub says every refusal that all parts of the server share in German, without the server's words. Tables in Hub tells at the field which value or name is wrong, and a list that did not load is not called empty.
+- [x] 8.3g Start with `problem_view_counts_down_in_german` and `hub_notices_follow_language`. Hub, Photos and their shared parts use the same German words for trying again, loading again, signing in again and removing a filter.
 
 - [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
 - [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.

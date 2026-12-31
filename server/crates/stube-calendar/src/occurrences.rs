@@ -492,7 +492,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "list_occurrences",
         "List events by day",
         "List each day on which an event of the household or of the person's own calendars happens between two dates, in order of start, with title, place and times. Use this to answer what happens today, this week or this month. It also lists the birthdays of the contacts that the person can see, with birthday and the age when it is known. They change in Contacts, not here, and are missing when Contacts is off or you may not read contacts. A cancelled day stays in the list with cancelled true. When incomplete is true, some are missing.",
-    )
+    ).title_in("de", "Termine nach Tagen auflisten")
     .input_schema(json!({"type":"object","properties":{
         "from":{"type":"string","description":"The first day, as in 2027-03-01"},
         "to":{"type":"string","description":"The day after the last one, at most 400 days later"},

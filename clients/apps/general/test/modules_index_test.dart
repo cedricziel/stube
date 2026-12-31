@@ -148,7 +148,7 @@ void main() {
         startsWith('https://'),
         'Im Browser öffnen',
         'Die App Dateien konnte nicht im Browser geöffnet werden.',
-        'Erneut versuchen',
+        'Noch einmal versuchen',
         'Kurzbefehl-Link kopieren',
         'Kalender',
         'In diesem Haushalt ausgeschaltet',

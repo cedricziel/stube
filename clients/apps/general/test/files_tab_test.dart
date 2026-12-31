@@ -649,7 +649,7 @@ void main() {
       unorderedEquals([
         'Die App Dateien konnte nicht geöffnet werden',
         'Prüfe deine Verbindung und versuche es noch einmal.',
-        'Erneut versuchen',
+        'Noch einmal versuchen',
         'Im Browser öffnen',
         'Start',
         'Dateien',

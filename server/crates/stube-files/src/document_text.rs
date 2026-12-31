@@ -320,7 +320,7 @@ pub(crate) async fn call(
 
 pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     let text = json!({"type":"string"});
-    ToolSpec::builder("read_text","Read document text","Reads the text of a DOCX, XLSX, PPTX, ODT, ODS or ODP file by global file ID: headings, paragraphs, list items and tables in order, without pictures and layout. A sheet is a heading with its name and a table of its stored values; the title of a slide is a heading. Hidden sheets are left out. truncated says that the document goes on. waiting says that another document is being read; ask again after a few seconds. Use files_read for other files.")
+    ToolSpec::builder("read_text","Read document text","Reads the text of a DOCX, XLSX, PPTX, ODT, ODS or ODP file by global file ID: headings, paragraphs, list items and tables in order, without pictures and layout. A sheet is a heading with its name and a table of its stored values; the title of a slide is a heading. Hidden sheets are left out. truncated says that the document goes on. waiting says that another document is being read; ask again after a few seconds. Use files_read for other files.").title_in("de", "Text eines Dokuments lesen")
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
           "properties":{"id":text}}))
         .output_schema(json!({"type":"object","additionalProperties":false,

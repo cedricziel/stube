@@ -1,4 +1,4 @@
-package stube:core@1.62.0;
+package stube:core@1.63.0;
 
 // What a component tells the host about itself (wasm-modules design D2). The host asks once
 // at startup, without a member: every function of `records` answers with a problem then.

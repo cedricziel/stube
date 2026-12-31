@@ -35,7 +35,7 @@ fn backoff_delay_within_half_to_full_of_capped_exponential() {
     // A handler's own delay is jittered the same way, and capped at a day.
     let asked = Duration::from_secs(100);
     assert_eq!(retry_delay(Some(asked), 1, 0.0), asked / 2);
-    assert!(retry_delay(Some(Duration::MAX), 1, 1.0) <= Duration::from_secs(86_400));
+    assert!(retry_delay(Some(Duration::MAX), 1, 1.0) <= Duration::from_hours(24));
 }
 
 fn retry() -> JobOutcome {

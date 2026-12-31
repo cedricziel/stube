@@ -50,6 +50,13 @@ changes only its `TRIGGER` line, so a sound stays. An entry that is left out is 
 `reminders` in the request all alarms keep their bytes. The revision guards against a place
 that has moved meanwhile.
 
+This covers events that a person, a phone or an import stored. A subscription feed is not
+covered: `stube-ical` reads and classifies the original feed first, then takes every `VALARM`
+block out of each accepted event before the feed is compared and stored. An alarm without an
+end stops at its event or at the next calendar part, so a stranger's file cannot make a
+household's phones ring, hide a private mark, or merge or drop an adjacent event, as
+[`calendar-ics-subscriptions`](../calendar-ics-subscriptions/design.md) decision 7 says.
+
 `has_reminder` stays in the answer for older clients. It becomes false when the event has only
 `ACTION:NONE`: today such an event says that it has a reminder, although nothing rings.
 

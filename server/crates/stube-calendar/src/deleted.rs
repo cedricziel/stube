@@ -264,7 +264,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "delete_calendar",
             "Delete a calendar",
             "Delete a calendar that the person added, with all its events. People who it was shared with no longer see it. calendar_restore_calendar brings it back within 30 days, only for the person. Private and Household cannot be deleted. The person is asked each time.",
-        )
+        ).title_in("de", "Kalender löschen")
         .input_schema(input(""))
         .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"}},"required":["deleted"]}))
         .output_trust(OutputTrust::Trusted)
@@ -277,7 +277,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "restore_calendar",
             "Restore a deleted calendar",
             "Bring back a calendar that the person deleted in the last 30 days. Its events are there as before, and only the person sees it.",
-        )
+        ).title_in("de", "Gelöschten Kalender wiederherstellen")
         .input_schema(input(" with deleted true"))
         .output_schema(inline("CalendarInfo", &schemas()))
         .output_trust(OutputTrust::UserControlled)

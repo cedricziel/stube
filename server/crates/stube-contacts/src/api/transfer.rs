@@ -167,7 +167,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             "move_card",
             "Move a contact to another address book",
             "Move a contact to another address book, by its ID from contacts_list_books. In the shared book every member of the household except guests can see and change it. In the private book the others no longer see it. The contact gets a new href and revision, which the answer names. The person is asked each time.",
-        )
+        ).title_in("de", "Kontakt in ein anderes Adressbuch verschieben")
         .input_schema(json!({"type":"object","properties":{
             "card":{"type":"string","description":"The contact's href from contacts_list_cards"},
             "book":books::argument(),

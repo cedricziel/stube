@@ -39,13 +39,13 @@ mod shares;
 pub const STATE_PURPOSE: &str = "mcp/confirmation-state/v1";
 
 /// How long a question can be answered.
-pub const STATE_TTL: Duration = Duration::from_secs(5 * 60);
+pub const STATE_TTL: Duration = Duration::from_mins(5);
 
 /// How many calls of one person's client may wait for an answer at the same time.
 const MAX_WAITING: usize = 5;
 
 /// How often used confirmations are cleaned up.
-const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
+const SWEEP_EVERY: Duration = Duration::from_hours(1);
 
 /// The type URI of a refusal because the client cannot ask.
 pub const REQUIRED: &str = "urn:stube:problem:mcp:confirmation-required";

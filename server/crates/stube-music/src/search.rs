@@ -670,8 +670,7 @@ mod tests {
             .facets
             .iter()
             .find(|facet| facet.key == key)
-            .map(|facet| facet.values.clone())
-            .unwrap_or_default()
+            .map_or_default(|facet| facet.values.clone())
     }
 
     async fn page(

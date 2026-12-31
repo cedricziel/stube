@@ -333,8 +333,7 @@ impl Card<'_> {
     pub(crate) fn display_name(&self) -> String {
         self.single(&["FN"])
             .and_then(Line::value)
-            .map(|name| unescape(name).trim().to_owned())
-            .unwrap_or_default()
+            .map_or_default(|name| unescape(name).trim().to_owned())
     }
 
     /// Everything that a person can see of this contact.
@@ -389,7 +388,7 @@ impl Card<'_> {
             };
             let first =
                 ["BDAY", "ORG", "TITLE", "NOTE"].contains(&name.as_str()) && !seen.contains(&name);
-            let mut value = line.value().map(unescape).unwrap_or_default();
+            let mut value = line.value().map_or_default(unescape);
             if first {
                 seen.push(name.clone());
                 if name == "ORG" {

@@ -56,7 +56,7 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         "description":"Only on a file with supplier, date or amount."});
     let string = json!({"type":"string"});
     let guard = json!({"type":"boolean","description":"Require a fresh name in your Home with no other reader."});
-    let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue. scan_text says whether a scanned PDF was read.")
+    let list = ToolSpec::builder("list","List folder","Lists visible children of a Files folder by global ID. Pass next_cursor as cursor to continue. scan_text says whether a scanned PDF was read.").title_in("de", "Ordner auflisten")
         .input_schema(json!({"type":"object","required":["folder"],"additionalProperties":false,
           "properties":{"folder":string,"name":{"type":"string","description":"Only the child with this name, whatever its case."},"limit":{"type":"integer"},"cursor":string,
           "sort":{"enum":["name","modified","size"]},"order":{"enum":["asc","desc"]}}}))
@@ -65,7 +65,7 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         .annotations(ToolAnnotations::new(true,false,true,false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("GET","/folders/{id}/children").build()?;
-    let folder = ToolSpec::builder("create_folder","Create folder","Creates a folder below a parent global ID. Alternatively use space, path and ensure for an unguarded path.")
+    let folder = ToolSpec::builder("create_folder","Create folder","Creates a folder below a parent global ID. Alternatively use space, path and ensure for an unguarded path.").title_in("de", "Ordner anlegen")
         .input_schema(json!({"type":"object","additionalProperties":false,
           "properties":{"parent":string,"name":string,"space":string,"path":string,
           "ensure":{"type":"boolean"},"private_home_only":guard}}))
@@ -74,7 +74,7 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         .annotations(ToolAnnotations::new(false,false,false,false))
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST","/folders").build()?;
-    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Conflicts fail by default. Use on_conflict rename to keep both files and reuse the idempotency key on retry. With skip_same, a file of that name with the same bytes stays as it is and is the answer.")
+    let write = ToolSpec::builder("write","Create file","Creates a file from text or base64 up to 3 MiB below a parent global ID. Conflicts fail by default. Use on_conflict rename to keep both files and reuse the idempotency key on retry. With skip_same, a file of that name with the same bytes stays as it is and is the answer.").title_in("de", "Datei anlegen")
         .input_schema(json!({"type":"object","required":["parent","name"],"additionalProperties":false,
           "properties":{"parent":string,"name":string,"content":string,"content_base64":string,
           "media_type":string,"private_home_only":guard,
@@ -87,7 +87,7 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         .extra_scopes(["core:write"])
         .output_trust(OutputTrust::UserControlled)
         .rest_counterpart("POST","/files").build()?;
-    let read = ToolSpec::builder("read","Read file","Read stored bytes by global file ID. Returns UTF-8 content or content_base64 up to 1 MiB, with the content_etag of those bytes. Encrypted originals stay encrypted.")
+    let read = ToolSpec::builder("read","Read file","Read stored bytes by global file ID. Returns UTF-8 content or content_base64 up to 1 MiB, with the content_etag of those bytes. Encrypted originals stay encrypted.").title_in("de", "Datei lesen")
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
           "properties":{"id":string}}))
         .output_schema(json!({"type":"object","required":["id","content_etag"],"additionalProperties":false,
@@ -98,7 +98,7 @@ fn tools() -> Result<[ToolSpec; 6], IncompleteTool> {
         .rest_counterpart("GET","/files/{id}/content").build()?;
     let mut replaced = node;
     replaced["properties"]["content_etag"] = string.clone();
-    let replace = ToolSpec::builder("replace","Replace file content","Replaces a file's content from text or base64 up to 3 MiB, only while it is still at if_match, the content_etag from files_read. After precondition-failed, read the file again and merge; never drop the other change.")
+    let replace = ToolSpec::builder("replace","Replace file content","Replaces a file's content from text or base64 up to 3 MiB, only while it is still at if_match, the content_etag from files_read. After precondition-failed, read the file again and merge; never drop the other change.").title_in("de", "Inhalt einer Datei ersetzen")
         .input_schema(json!({"type":"object","required":["id","if_match"],"additionalProperties":false,
           "properties":{"id":string,"if_match":{"type":"string","description":"The quoted content_etag from files_read"},
           "content":string,"content_base64":string,"media_type":string}}))

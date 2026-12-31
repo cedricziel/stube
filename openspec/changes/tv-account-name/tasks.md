@@ -6,4 +6,4 @@
 
 ## 2. The TV shows them
 
-- [ ] 2.1 Start with failing `accountNamesThePerson`, `olderServerSignsInWithoutNames` and `signOutForgetsTheNames`. Ask for the two scopes, fall back for an older server and show the names on Account. Update the guide.
+- [x] 2.1 Start with failing `accountNamesThePerson`, `olderServerSignsInWithoutNames` and `signOutForgetsTheNames`. Ask for the two scopes, fall back for an older server and show the names on Account. Update the guide.

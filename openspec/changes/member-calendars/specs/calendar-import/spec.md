@@ -23,8 +23,16 @@ left out, each with its line, title and reason. For one reason, a report names t
 
 #### Scenario: Private events into the shared calendar
 
-- **WHEN** the target is the shared calendar and the file has events marked private or confidential
-- **THEN** the report lists them as left out, and they are imported only when the person includes them
+- **WHEN** the target is the shared calendar and a sound file has events marked private or confidential, including when repeated or changed parts share their UID
+- **THEN** every event with that UID is listed as left out with reason `private`, and they are imported only when the person includes them
+- **AND** a missing or `PUBLIC` CLASS is public, while any `CLASS` line with another value is a private mark, repeated `CLASS` lines are not public when any of them is not, and a UID with a trailing space is a different UID
+
+#### Scenario: A private mark that cannot be assigned to one event
+
+- **WHEN** the target is the shared calendar, the file cannot be read fully or a private mark cannot be assigned to one event, and the file has any mark other than `PUBLIC`
+- **THEN** every event is left out with reason `may_be_private`, the report says `private_unclear` and counts all of them as private, and nothing is stored unless the person includes them
+- **AND** the question says Stube cannot tell which events in the file are private
+- **AND** a file without any mark other than `PUBLIC` behaves as before
 
 #### Scenario: Foreign calendar
 

@@ -873,7 +873,7 @@ async fn password_page(
     State(pages): State<Pages>,
     query: Result<Query<UsernameQuery>, QueryRejection>,
 ) -> Response {
-    let query = query.map(|Query(query)| query).unwrap_or_default();
+    let query = query.map_or_default(|Query(query)| query);
     let next = authorize::valid_next(&query.next)
         .unwrap_or_default()
         .to_owned();
@@ -1952,9 +1952,8 @@ async fn setup_page(State(pages): State<Pages>, request: Request) -> Response {
             return unavailable();
         }
     };
-    let token = Query::<SetupQuery>::try_from_uri(request.uri())
-        .map(|Query(query)| query.token)
-        .unwrap_or_default();
+    let token =
+        Query::<SetupQuery>::try_from_uri(request.uri()).map_or_default(|Query(query)| query.token);
     match pages.0.bootstrap.check(&token).await {
         Ok(true) => {
             pages.0.login.release(attempt).await;

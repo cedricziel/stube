@@ -44,7 +44,7 @@ const MAX_BYTES: usize = 1024 * 1024;
 /// The longest link or tag kept, as the table checks.
 const MAX_TEXT: usize = 1000;
 /// How long a note waits that could not be read, or that is in a dot folder.
-const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+const RETRY_AFTER: Duration = Duration::from_hours(1);
 
 /// SQL: from the notes `n` whose marks are not those of their content, by the rules `$1`.
 macro_rules! stale {

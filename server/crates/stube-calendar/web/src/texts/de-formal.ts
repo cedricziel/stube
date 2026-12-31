@@ -185,6 +185,12 @@ export const deFormal: Texts = {
       "Exportieren Sie den Kalender aus Ihrer anderen Kalender-App als .ics-Datei. Wählen Sie diese Datei hier aus. Bevor etwas gespeichert wird, sehen Sie, was dazukäme.",
     tooLarge:
       "Diese Datei ist größer als 32 MiB. Speichern Sie in der anderen Kalender-App einen kürzeren Zeitraum.",
+    withUnclearPrivate: (count, shown) =>
+      count === 1
+        ? `Auch ${shown} mitnehmen, der privat sein kann`
+        : `Auch ${shown} mitnehmen, von denen einige privat sein können`,
+    withUnclearNote:
+      "Andere sehen dann auch private Termine.",
     unreadable:
       "Diese Datei konnte nicht gelesen werden. Wählen Sie sie noch einmal aus.",
     signedOut:
@@ -198,6 +204,10 @@ export const deFormal: Texts = {
       private: {
         ...de.import.reasons.private,
         why: "In einen Kalender, den andere sehen, kommen sie nur, wenn Sie sie mitnehmen.",
+      },
+      may_be_private: {
+        ...de.import.reasons.may_be_private,
+        why: "Stube kann nicht erkennen, welche Termine in dieser Datei privat sind. In einen Kalender, den andere sehen, kommen sie nur, wenn Sie sie mitnehmen.",
       },
       unreadable: {
         ...de.import.reasons.unreadable,
