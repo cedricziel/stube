@@ -155,7 +155,7 @@ Future<String> checkedCopy(
     }
   }
 
-  final name = await disk<String>('choose');
+  final name = await disk<String>('choose', says.copyHere);
   if (name == null) return says.copyNone;
   try {
     check();

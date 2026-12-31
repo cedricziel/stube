@@ -19,6 +19,7 @@ final class MacPhotosPanel implements PhotosArchivePanel {
   Future<bool> save({
     required String sourcePath,
     bool Function()? isCurrent,
+    String? message,
   }) async {
     if (_busy || isCurrent == null || !isCurrent()) return false;
     _busy = true;
@@ -29,7 +30,11 @@ final class MacPhotosPanel implements PhotosArchivePanel {
             call.arguments == sourcePath &&
             isCurrent(),
       );
-      return await _channel.invokeMethod<bool>('save', sourcePath) ?? false;
+      return await _channel.invokeMethod<bool>('save', {
+            'path': sourcePath,
+            'message': ?message,
+          }) ??
+          false;
     } finally {
       _channel.setMethodCallHandler(null);
       _busy = false;
