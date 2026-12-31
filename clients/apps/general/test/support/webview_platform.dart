@@ -118,6 +118,11 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
   /// Called with every webview as it is made.
   void Function(HostController controller)? onCreate;
 
+  /// Makes a webview. A test overrides this for one with more abilities.
+  HostController createController(
+    PlatformWebViewControllerCreationParams params,
+  ) => HostController(params);
+
   /// The empty pages that count or delete unsaved text. They are no hosts.
   final asking = <HostController>[];
 
@@ -128,7 +133,7 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
   PlatformWebViewController createPlatformWebViewController(
     PlatformWebViewControllerCreationParams params,
   ) {
-    final controller = HostController(params);
+    final controller = createController(params);
     controller.onLoad = (request) => answerLoad(controller, request);
     controllers.add(controller);
     controller.onAsksForText = () {
