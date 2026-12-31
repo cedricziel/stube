@@ -1,12 +1,13 @@
 //! `WebDAV` helpers for every module that serves it (files design D1 and D13, RFC 4918): the
 //! request documents that `PROPFIND`, `PROPPATCH` and `LOCK` carry, and the `207 Multistatus`
-//! and `DAV:error` responses. [`collections`] holds what the modules share that show
-//! their data to phones. Who may see or change what stays with the module.
+//! and `DAV:error` responses. [`collections`] and [`caldav`] hold what the modules share that
+//! show their data to phones. Who may see or change what stays with the module.
 //!
 //! Every parser is bounded: at most [`MAX_XML_BYTES`] of input and [`MAX_XML_DEPTH`]
 //! nested elements, and a document type declaration is refused, so a request can
 //! neither expand entities nor exhaust the stack.
 
+pub mod caldav;
 pub mod collections;
 pub mod headers;
 pub mod parse;

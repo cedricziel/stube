@@ -19,8 +19,9 @@ use http::{
     header::{CONTENT_LENGTH, CONTENT_TYPE},
 };
 use stube_dav::{
-    Asked, Multistatus, PropFindMode, PropName, Property, Response as Entry, Write, ctag_name,
-    file, need_privileges, privileges, refusal,
+    Asked, Multistatus, PropFindMode, Property, Response as Entry, Write,
+    caldav::{CALDAV, Home},
+    ctag_name, file, need_privileges, privileges, refusal,
 };
 use stube_ical::Timestamp;
 use stube_sdk::{
@@ -39,7 +40,10 @@ const HOME: &str = "/dav/tasks/";
 const ME: &str = "/dav/tasks/me/";
 /// Everyone's own list has this address. Whose it is depends on who asks.
 const PRIVATE: &str = "/dav/tasks/private/";
-const CAL: &str = "urn:ietf:params:xml:ns:caldav";
+const PAGES: Home<'_> = Home {
+    me: ME,
+    calendars: HOME,
+};
 const ICAL: &str = "text/calendar; charset=utf-8";
 /// So many tasks of one list fit on a phone.
 const MAX_TASKS: usize = 5_000;
@@ -392,42 +396,13 @@ fn options() -> Response {
 }
 
 fn task_error(element: &str) -> Response {
-    refusal(CAL, element).into_response()
-}
-
-/// What a phone needs to find its way, for a page or a list.
-fn page(label: &str, kind: &str) -> Vec<Property> {
-    let link = |name, path: &str| Property::xml(name, format!("<D:href>{path}</D:href>"));
-    vec![
-        Property::xml(PropName::dav("resourcetype"), kind),
-        Property::text(PropName::dav("displayname"), label),
-        link(PropName::dav("current-user-principal"), ME),
-        link(PropName::dav("principal-URL"), ME),
-        link(PropName::new(CAL, "calendar-home-set"), HOME),
-    ]
+    refusal(CALDAV, element).into_response()
 }
 
 /// A list with its name and what the caller may do there.
 fn collection(folder: &Folder) -> Vec<Property> {
-    let kind = format!(r#"<D:collection/><C:calendar xmlns:C="{CAL}"/>"#);
-    let mut props = page(&on_one_line(&folder.name), &kind);
-    let reports = ["calendar-query", "calendar-multiget"].map(|name| {
-        format!(
-            r#"<D:supported-report><D:report><C:{name} xmlns:C="{CAL}"/></D:report></D:supported-report>"#
-        )
-    });
-    props.push(Property::xml(
-        PropName::dav("supported-report-set"),
-        reports.concat(),
-    ));
-    props.push(Property::xml(
-        PropName::new(CAL, "supported-calendar-component-set"),
-        format!(r#"<C:comp xmlns:C="{CAL}" name="VTODO"/>"#),
-    ));
-    props.push(Property::text(
-        PropName::new(CAL, "max-resource-size"),
-        stube_ical::MAX_BYTES.to_string(),
-    ));
+    let label = on_one_line(&folder.name);
+    let mut props = PAGES.calendar(&label, "VTODO", stube_ical::MAX_BYTES);
     props.push(privileges(folder.writes));
     props
 }
@@ -458,12 +433,16 @@ async fn above_lists(
     let Asked { mode, deep } = asked(&request.headers, body)?;
     let mut result = Multistatus::new();
     if request.uri.path() == ME {
-        result.push(Entry::selected(ME, page("Me", "<D:principal/>"), &mode));
+        result.push(Entry::selected(
+            ME,
+            PAGES.page("Me", "<D:principal/>"),
+            &mode,
+        ));
         return Ok(result.answer().into_response());
     }
     result.push(Entry::selected(
         HOME,
-        page("Tasks", "<D:collection/>"),
+        PAGES.page("Tasks", "<D:collection/>"),
         &mode,
     ));
     if deep {
