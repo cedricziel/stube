@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 use stube_jobs::events::ModuleEvents;
-use stube_jobs::lanes::{Delivered, deliver_lane};
+use stube_jobs::lanes::{DeliverError, Delivered, deliver_lane};
 use stube_jobs::subscriptions::{SubscriberInfo, Subscriptions};
 use stube_sdk::events::{
     DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent,
@@ -247,8 +247,20 @@ async fn foreign_receipt_never_claimed() {
     );
 
     let info = subs.get(PANTRY).unwrap();
+    let claimed = claim(&fx, PANTRY, 1).await;
+    assert_eq!(claimed.len(), 1);
     let before = lane(&fx, PANTRY, a).await;
-    assert_eq!(deliver(&fx, info, PANTRY).await, Delivered::Failed);
+    assert!(matches!(
+        deliver_lane(fx.db(), subs.get(OTHER).unwrap(), &[], &claimed[0]).await,
+        Err(DeliverError::Mismatch)
+    ));
+    assert_eq!(lane(&fx, PANTRY, a).await, before);
+    assert!(pantry_probe.0.lock().unwrap().is_empty());
+    assert_eq!(other_probe.0.lock().unwrap().len(), 1);
+    assert_eq!(
+        deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap(),
+        Delivered::Failed
+    );
     assert_eq!(lane(&fx, PANTRY, a).await, before);
     let remaining = receipts(&fx, a).await;
     assert!(
