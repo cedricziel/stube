@@ -1,11 +1,13 @@
 import { getContext, setContext } from "svelte";
 import type { DialogTexts } from "./dialogs-en.ts";
 import type { NoteTexts } from "./note-en.ts";
+import type { NotesTexts } from "./notes-en.ts";
 import type { VersionsTexts } from "./versions-en.ts";
 
 /** The texts of a window that is not in English, by the part of it that shows them. */
 export interface WindowTexts {
   readonly note: NoteTexts;
+  readonly notes: NotesTexts;
   readonly versions: VersionsTexts;
   readonly dialogs: DialogTexts;
 }

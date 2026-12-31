@@ -2,7 +2,7 @@ import { userEvent } from "vitest/browser";
 import { fireEvent, screen } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { Decrypter, generateIdentity } from "age-encryption";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 import { pathId } from "../../src/api.ts";
 import {
   HOME,

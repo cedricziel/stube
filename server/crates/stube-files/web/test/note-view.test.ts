@@ -4,7 +4,7 @@ import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NoteView from "../src/NoteView.svelte";
 import { pathId } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { type NotePart, parseNote } from "../src/note-tree.ts";
 import { axeViolations } from "./axe.ts";
 import {

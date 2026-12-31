@@ -1,7 +1,7 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it } from "vitest";
 import type { Mount } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
 import {
   FAMILY,

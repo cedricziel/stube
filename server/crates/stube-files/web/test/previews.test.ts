@@ -6,7 +6,7 @@ import { waitFor } from "@testing-library/dom";
 import { flushSync } from "svelte";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { FileNode } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { createPreviews } from "../src/previews.ts";
 import { HOME, SETTINGS, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
 

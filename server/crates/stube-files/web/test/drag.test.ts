@@ -6,7 +6,7 @@ import type {
 } from "@stube/sdk";
 import { waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import {
   HOME,

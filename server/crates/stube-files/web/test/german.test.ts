@@ -10,28 +10,110 @@ import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
+import { window as duWindow } from "../src/texts/notes-de.ts";
+import { window as formalWindow } from "../src/texts/notes-de-formal.ts";
+import { loadTexts } from "../src/texts/index.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
 import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
 import ComingLine from "../src/write/ComingLine.svelte";
 import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
+import Rescue from "../src/notes/Rescue.svelte";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId, problem } from "./fixtures.ts";
-import { BOOK, filled } from "./notes-server.ts";
+import { BOOK, filled, openNotesIn } from "./notes-server.ts";
 import TextsWindow from "./TextsWindow.svelte";
 import { fakeServer, fileOf } from "./upload-server.ts";
 import WithTexts from "./WithTexts.svelte";
 
 const GARDEN = fileId(11);
-afterEach(() => {
+const windows: (() => unknown)[] = [];
+/** Opens a window as the desktop does, in the language of the person. */
+async function open(
+  locale: string,
+  path = "/",
+  server = filled(),
+  module: "notes" | "files" = "notes",
+) {
+  const opened = await openNotesIn(locale, server, path, module);
+  windows.push(opened.unmount, () => {
+    opened.el.remove();
+  });
+  return opened;
+}
+afterEach(async () => {
+  for (const close of windows.splice(0)) await close();
+  await loadTexts("en");
   vi.unstubAllGlobals();
 });
 const FORMAL = {
   note: formal,
+  notes: formalWindow,
   versions: formalVersions,
   dialogs: formalDialogs,
 };
+
+it("opens_notes_in_german", async () => {
+  const { el, ui } = await open("de");
+  await ui.findByText("Nur du kannst dieses Notizbuch sehen");
+  expect(el.lang).toBe("de");
+  ui.getByRole("navigation", { name: "Notizbuch" });
+  await ui.findByRole("tree", { name: "Notizen in „Notes“" });
+  await ui.findByText("Wähle eine Notiz");
+  for (const name of ["Notiz öffnen", "Heute", "Neue Notiz"])
+    ui.getByRole("button", { name });
+  expect(await axeViolations(el)).toEqual([]);
+});
+
+it("notes_speak_with_sie", async () => {
+  const { ui } = await open("de-x-formal");
+  await ui.findByText("Nur Sie können dieses Notizbuch sehen");
+  await ui.findByText("Wählen Sie eine Notiz");
+});
+
+it("files_stays_in_english_beside_german_notes", async () => {
+  await (
+    await open("de")
+  ).ui.findByText("Nur du kannst dieses Notizbuch sehen");
+  const { el } = await open("de", `/file/${GARDEN}`, filled(), "files");
+  expect(el.lang).toBe("");
+  expect(el.textContent).not.toMatch(/Notiz|wird|öffnen/);
+});
+
+it("a_note_that_was_deleted_is_told_in_german", async () => {
+  const { ui } = await open("de", `/book/${BOOK}/note/${GARDEN}`);
+  fireEvent.click(
+    await ui.findByRole("menuitem", { name: "Löschen", hidden: true }),
+  );
+  await ui.findByText("„Garden“ ist im Papierkorb.");
+  ui.getByRole("button", { name: "Rückgängig" });
+});
+
+it("the_own_space_has_a_german_name", async () => {
+  const { ui } = await open("de");
+  fireEvent.click(
+    await ui.findByRole("menuitem", {
+      name: "Ordner als Notizbuch verwenden …",
+      hidden: true,
+    }),
+  );
+  // The folder is open, and not only offered.
+  await ui.findByText("Hier sind keine Ordner.");
+  ui.getByText("Eigene Dateien");
+  expect(ui.queryByText("Home")).toBeNull();
+});
+
+it("a_lost_connection_is_told_in_german", async () => {
+  const server = filled();
+  server.api = {
+    ...server.api,
+    fetch: () => Promise.reject(new TypeError("Failed to fetch")),
+  };
+  const { ui } = await open("de-x-formal", "/", server);
+  await ui.findByText("Die Notizen konnten nicht geladen werden");
+  ui.getByText("Prüfen Sie die Verbindung und versuchen Sie es noch einmal.");
+});
 
 it("a_note_and_its_versions_speak_the_language_of_their_window", async () => {
   const server = filled();
@@ -187,6 +269,33 @@ it.each([
   screen.getByRole("button", { name: "Abbrechen" });
 });
 
+it("gives_unsaved_text_back_in_german", async () => {
+  render(WithTexts, {
+    texts: FORMAL,
+    shows: Rescue as never,
+    given: {
+      ctx: createTestContext({}),
+      draft: { book: BOOK, parent: BOOK, name: "Garten.md", text: "Bohnen" },
+      books: [{ id: BOOK, name: "Notizen", own: true, can_edit: true }],
+      open: true,
+      ondone: () => undefined,
+    },
+  });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Ihr nicht gespeicherter Text",
+  });
+  expect(dialog.textContent).toContain(
+    "Sie können die Notiz „Garten“ nicht mehr öffnen. Dieser Text ist nur auf diesem Gerät.",
+  );
+  within(dialog).getByRole("button", { name: "Als neue Notiz speichern" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Von diesem Gerät löschen" }),
+  );
+  await within(dialog).findByText(
+    "Diesen Text von diesem Gerät löschen? Stube hat keine andere Kopie davon.",
+  );
+});
+
 it("the_formal_texts_never_say_du", () => {
   /** Said only with these values. */
   const space = ["account", "household", "instance", ""].map(
@@ -205,13 +314,40 @@ it("the_formal_texts_never_say_du", () => {
     ticks.back("x", 1),
     ticks.gone("x", 1),
   ];
+  const askable = (texts: typeof duWindow) => ({
+    ...texts,
+    problem: undefined,
+  });
+  const said = ({ move, books, problem }: typeof duWindow) => [
+    problem(new TypeError()).detail,
+    move.will(2, true),
+    move.done("x", "y", 1, 2),
+    books.readOnly(),
+    books.removeAbout(true),
+  ];
   /** Asked above with whole problems. */
   const rest = (texts: typeof du) => ({
     ...texts,
     upload: { ...texts.upload, noSpace: undefined },
   });
-  expect(sayingDu([rest(du), long(du), duVersions, duDialogs])).not.toBeNull();
   expect(
-    sayingDu([rest(formal), long(formal), formalVersions, formalDialogs]),
+    sayingDu([
+      rest(du),
+      long(du),
+      duVersions,
+      duDialogs,
+      askable(duWindow),
+      said(duWindow),
+    ]),
+  ).not.toBeNull();
+  expect(
+    sayingDu([
+      rest(formal),
+      long(formal),
+      formalVersions,
+      formalDialogs,
+      askable(formalWindow),
+      said(formalWindow),
+    ]),
   ).toBeNull();
 });

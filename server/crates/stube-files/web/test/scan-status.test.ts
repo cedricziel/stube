@@ -1,7 +1,7 @@
 import { fireEvent, screen, within } from "@testing-library/dom";
 import { afterEach, beforeAll, expect, it } from "vitest";
 import type { FileNode, ScanReading } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
 

@@ -28,6 +28,14 @@ export const note: NoteTexts = {
       "Dieser Browser bewahrt ungespeicherten Text nicht auf. Lass diese Seite offen, bis die Notiz gespeichert ist.",
   },
   noConnection: "Es gibt keine Verbindung.",
+  links: {
+    outsideBook:
+      "Dieser Link führt aus dem Notizbuch heraus. Deshalb wird er nicht geöffnet.",
+    outsideFolder:
+      "Dieser Link führt aus dem Ordner heraus. Deshalb wird er nicht geöffnet.",
+    noFile: (name) => `Hier gibt es keine Datei „${name}“.`,
+    noNote: (name) => `Hier gibt es keine Notiz „${name}“.`,
+  },
   noEditor:
     "Der Editor konnte nicht geladen werden. Lade die Seite neu, um zu schreiben.",
   page: {

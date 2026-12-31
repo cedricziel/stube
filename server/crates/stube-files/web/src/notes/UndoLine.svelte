@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, IconButton } from "@stube/ui";
+  import { notesTexts } from "../texts/notes.ts";
   import { onMount } from "svelte";
 
   /**
@@ -18,6 +19,8 @@
     onclose: () => void;
   } = $props();
 
+  const t = notesTexts();
+
   let line: HTMLElement | undefined = $state();
   onMount(() => {
     line?.querySelector("button")?.focus();
@@ -26,8 +29,8 @@
 
 <div class="line" bind:this={line}>
   <p role="status">{words}</p>
-  <Button size="sm" loading={busy} onclick={onundo}>Undo</Button>
-  <IconButton label="Close" icon="close" size="sm" onclick={onclose} />
+  <Button size="sm" loading={busy} onclick={onundo}>{t.undo}</Button>
+  <IconButton label={t.close} icon="close" size="sm" onclick={onclose} />
 </div>
 
 <style>

@@ -191,7 +191,7 @@
     book: origin.book,
     parent: entry?.parent ?? origin.folder,
     ...(!entry && { within: origin.within }),
-    name: entry?.name ?? named ?? nameOf(text),
+    name: entry?.name ?? named ?? nameOf(text, t.note),
     text,
     base,
   });
@@ -351,7 +351,7 @@
   function asNote() {
     return untrack(() => {
       const [from, { book, folder, within }] = [entry, origin];
-      const title = from ? titleOf(from.name) : titleOf(named ?? nameOf(text));
+      const title = from ? titleOf(from.name) : titleOf(named ?? nameOf(text, t.note));
       const parent = from?.parent ?? folder;
       const inside = from ? undefined : within;
       return {
@@ -484,7 +484,7 @@
     text = left.text;
     base = left.base;
     origin = { book: left.book, folder: left.parent, within: left.within };
-    if (base || left.name !== nameOf(left.text)) named = left.name;
+    if (base || left.name !== nameOf(left.text, t.note)) named = left.name;
     phase = "ready";
     offline = true;
     pace.typed();
@@ -783,7 +783,7 @@
     saving = true;
     const { written, message } = await saveCopy(
       ctx.api,
-      { parent: null, name: entry?.name ?? named ?? nameOf(text), text },
+      { parent: null, name: entry?.name ?? named ?? nameOf(text, t.note), text },
       t,
     );
     saving = false;
