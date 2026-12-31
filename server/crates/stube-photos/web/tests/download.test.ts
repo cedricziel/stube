@@ -117,8 +117,8 @@ describe("Download", () => {
     expect(await screen.findByText(/Downloading 223 items, about 1\.8 GB\./)).not.toBeNull();
     expect(screen.getByText(/Downloading 223/).getAttribute("aria-live")).toBe("polite");
     expect(screen.getByRole("button", { name: "Didn't start? Try again" })).not.toBeNull();
-    expect(comingText(1, 1_500, "en")).toBe("1 item, about 1.5 kB");
-    expect(sizeText(999_960_000, "en")).toBe("1 GB");
+    expect(comingText(1, 1_500, "en")).toBe("1 item, about 1.5\u00a0kB");
+    expect(sizeText(999_960_000, "en")).toBe("1\u00a0GB");
   });
 
   it("one_photo_downloads_itself", async () => {
