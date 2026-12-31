@@ -2,7 +2,7 @@
 
 check: rust-check deny architecture dart-check check-dart-visuals spec-check semver web-check tokens-check deploy-check api-check
 
-# CI runs `rust-check` as four parallel jobs, the `rust-*` targets below. The latency
+# CI runs `rust-check` as parallel jobs, the `rust-*` targets below. The latency
 # harness is `test = false` in `stube`, so only the targets that name it run it. A new
 # crate falls into `rust-test-rest` without any change here.
 RUST_MEDIA := stube-photos stube-files stube-identity
@@ -19,8 +19,14 @@ rust-lint:
 rust-test-latency:
 	$(RUST_TEST) -p stube --test search_latency
 
+# CI runs this suite in parts, like `dart-check-photos`. Each part takes its share of the test
+# files; the first one also runs the unit and doc tests.
 rust-test-server:
-	$(RUST_TEST) -p stube
+	tests=$$(cargo metadata --no-deps --locked --format-version 1 \
+	  | jq -r '.packages[] | select(.name == "stube").targets[] | select(.kind == ["test"] and .test).name' \
+	  | LC_ALL=C sort | awk 'NR % $(PARTS) == $(PART) % $(PARTS) { print "--test " $$1 }') \
+	  && test -n "$$tests" && $(RUST_TEST) -p stube $(if $(filter 1,$(PART)),--lib --bins) $$tests
+	$(if $(filter 1,$(PART)),$(RUST_TEST) -p stube --doc)
 
 rust-test-media:
 	$(RUST_TEST) $(addprefix -p ,$(RUST_MEDIA))

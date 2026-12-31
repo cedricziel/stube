@@ -1995,6 +1995,48 @@ void main() {
       expect(asked, isNot(contains('cancel')));
     });
 
+    testWidgets('a_refused_schedule_is_asked_again_on_the_return', (
+      tester,
+    ) async {
+      var refuses = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            if (refuses) throw PlatformException(code: 'schedule_refused');
+            return null;
+          });
+      await arrange(tester);
+      chooseAutomatic(alex);
+      await start(tester, silentNetwork(), backgroundTasks: BackgroundTasks());
+      for (var i = 0; i < 80 && asked.isEmpty; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      Future<void> comeBack() async {
+        for (final state in const [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await real_(tester, const Duration(milliseconds: 200));
+      }
+
+      refuses = false;
+      await comeBack();
+      for (var i = 0; i < 80 && asked.length < 2; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      expect(asked, ['schedule', 'schedule']);
+
+      // One the system took is not asked for again at every return.
+      await comeBack();
+      expect(asked, ['schedule', 'schedule']);
+    });
+
     testWidgets('an_android_phone_is_asked_without_being_told_how', (
       tester,
     ) async {
