@@ -7,6 +7,7 @@ import { handed } from "./handed-de.ts";
 import { note } from "./note-de.ts";
 import { window } from "./notes-de.ts";
 import { paper } from "./paper-de.ts";
+import { paperwork } from "./paperwork-de.ts";
 import { trash } from "./trash-de.ts";
 import { versions } from "./versions-de.ts";
 import { viewer } from "./viewer-de.ts";
@@ -20,6 +21,7 @@ export const texts: WindowTexts = {
   note,
   notes: window,
   paper,
+  paperwork,
   trash,
   versions,
   viewer,

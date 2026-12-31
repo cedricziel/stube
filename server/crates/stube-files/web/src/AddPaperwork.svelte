@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { type ModuleContext, type ProblemError } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Dialog, IconButton, ProblemView, Spinner, TextField } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import {
@@ -26,6 +26,7 @@
   } from "./paperwork.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
   import { frameTexts } from "./texts/frame.ts";
+  import { paperworkTexts } from "./texts/paperwork.ts";
   import { NOTHING_SHARED, SharedColumn, type SharedColumnState } from "./shared-column.ts";
   import { uploads } from "./upload.ts";
 
@@ -48,6 +49,10 @@
     onclose: () => void;
   } = $props();
 
+  const w = frameTexts();
+  const words = paperworkTexts();
+  const t = words.letter;
+
   /** The folder proposed until the person picks another. */
   const PAPERWORK = "Paperwork";
 
@@ -67,7 +72,7 @@
     untrack(() => {
       // The day on the person's calendar, as 2026-12-28.
       const day = new Intl.DateTimeFormat("sv-SE", { timeZone: ctx.session.timeZone });
-      return `Letter ${day.format(new Date())}.pdf`;
+      return `${t.named(day.format(new Date()))}.pdf`;
     }),
   );
   let draft = $state(untrack(() => draftOf(null, ctx.session.locale)));
@@ -83,7 +88,6 @@
   let picking = $state(false);
   let listingFailed = $state(false);
   let canAdd = $state<boolean | undefined>();
-  const w = frameTexts();
   let sharing = $state.raw<SharedColumnState>(NOTHING_SHARED);
   const column = untrack(
     () =>
@@ -103,7 +107,7 @@
   const where = $derived([...(path ?? []).map(labelOf), ...(create ? [PAPERWORK] : [])].join(" / "));
   const who = $derived(
     sharing.line ||
-      (sharing.column ? "Only you can see what's in here" : "Not known yet who can see what's in here"),
+      (sharing.column ? t.onlyYou : t.whoUnknown),
   );
   $effect(() => {
     const trail = path;
@@ -152,7 +156,7 @@
       } else picking = true;
       found = "ready";
     } catch (error) {
-      if (!signal.aborted) found = { failed: toProblem(error) };
+      if (!signal.aborted) found = { failed: toProblem(error, w.unread) };
     }
   }
   onMount(() => void findFolder());
@@ -164,7 +168,7 @@
     const document = files.find(isPdf);
     if (document) {
       if (files.length > 1 || pages.length > 0) {
-        notice = "A PDF is a letter of its own. Add it alone, without pictures or another PDF.";
+        notice = t.pdfAlone;
         return;
       }
       pdf = document;
@@ -178,16 +182,12 @@
     if (signal.aborted) return;
     pages = [...pages, ...read.map((page) => ({ ...page, url: URL.createObjectURL(page.file) }))];
     const problems = [
-      ...unread.map((file) => `${file} is not a picture this device can show, so it was left out.`),
-      ...(files.length > room
-        ? [`A letter has at most ${String(PAGE_LIMIT)} pages. The pictures after that were left out.`]
-        : []),
+      ...unread.map(t.noPicture),
+      ...(files.length > room ? [t.tooMany(PAGE_LIMIT)] : []),
     ];
     notice = problems.join(" ");
-    said = `The letter has ${pageCount(pages.length)}.`;
+    said = t.has(pages.length);
   }
-
-  const pageCount = (n: number): string => `${String(n)} ${n === 1 ? "page" : "pages"}`;
 
   /** Focuses `action` of page `at`, or the way to add one when no such page is left. */
   async function focus(at: number, action: string): Promise<void> {
@@ -206,7 +206,7 @@
     if (!page) return;
     next.splice(at + by, 0, page);
     pages = next;
-    said = `Page ${String(at + 1)} is now page ${String(at + by + 1)}.`;
+    said = t.moved(at + 1, at + by + 1);
     void focus(at + by, by === 1 ? "down" : "up");
   }
 
@@ -215,21 +215,21 @@
     if (!page) return;
     URL.revokeObjectURL(page.url);
     pages = pages.filter((other) => other !== page);
-    said = `Page ${String(at + 1)} was removed. The letter has ${pageCount(pages.length)}.`;
+    said = t.pageRemoved(at + 1, pages.length);
     void focus(Math.min(at, pages.length - 1), "remove");
   }
 
   const nameError = $derived(
     name.trim() === ""
-      ? "Enter a name."
+      ? t.noName
       : /[/\\]/.test(name)
-        ? "A name can't contain / or \\."
+        ? t.badName
         : undefined,
   );
   const bytes = $derived(pages.reduce((sum, page) => sum + page.jpeg.size, 0));
   const reason = $derived.by((): string | undefined => {
-    if (!target) return "Choose a folder.";
-    if (picking && listingFailed) return `${label} could not be opened.`;
+    if (!target) return t.noFolder;
+    if (picking && listingFailed) return t.folderFailed(label);
     return cannotAdd(target, labelOf(target), w.refused, picking ? canAdd : undefined);
   });
   const ready = $derived(
@@ -257,13 +257,13 @@
     } catch (error) {
       const there = existingFolder(error);
       if (!there) {
-        notice = `The folder ${PAPERWORK} could not be made: ${toProblem(error).title}`;
+        notice = t.notMade(PAPERWORK, toProblem(error, w.unread).title);
         return undefined;
       }
       // Made meanwhile, and perhaps shared: who can see it has to be on the page first.
       path = [parent, await getNode(ctx.api, there, signal)];
       create = false;
-      notice = `There is a folder ${PAPERWORK} already. Check who can see it, then add the letter again.`;
+      notice = t.folderThere(PAPERWORK);
       return undefined;
     }
   }
@@ -282,12 +282,9 @@
     if (ctx.signal.aborted) return;
     console.error(error);
     // The apps show no action with a message, so it names the other way too.
-    const missing = isEmpty(noted)
-      ? "not marked as paperwork yet. Add a sender, date or amount in Details."
-      : "not its sender, date and amount. Add them in Details.";
-    ctx.toast(`${letter.name} is saved, but ${missing}`, {
+    ctx.toast(t.notNoted(letter.name, !isEmpty(noted)), {
       kind: "error",
-      action: { label: "Try again", run: () => void noteAgain(letter, parent, noted) },
+      action: { label: t.tryAgain, run: () => void noteAgain(letter, parent, noted) },
     });
   }
 
@@ -296,17 +293,14 @@
     try {
       const now = await fillPaperwork(ctx.api, letter.id, noted, ctx.signal);
       if (!now) {
-        ctx.toast(`${name} is no longer available.`, { kind: "error" });
+        ctx.toast(t.gone(name), { kind: "error" });
         return;
       }
       onfolder(parent);
       if (now.paperwork && !sameValues(now.paperwork, noted))
-        ctx.toast(`${name} has other values already. They were kept.`, { kind: "info" });
+        ctx.toast(t.othersKept(name), { kind: "info" });
       else
-        ctx.toast(
-          isEmpty(noted) ? `${name} is marked as paperwork.` : `Sender, date and amount of ${name} are saved.`,
-          { kind: "success" },
-        );
+        ctx.toast(t.noted(name, !isEmpty(noted)), { kind: "success" });
     } catch (error) {
       notNoted(error, letter, parent, noted);
     }
@@ -330,19 +324,19 @@
         void note(saved, parent, noted);
         // Files says it itself when the letter got another name.
         if (saved.name === file.name && !ctx.signal.aborted)
-          ctx.toast(`${file.name} is in ${place}.`, { kind: "success" });
+          ctx.toast(t.added(file.name, place), { kind: "success" });
       });
       localStorage.setItem(remembered, parent);
       open = false;
     } catch (error) {
-      if (!signal.aborted) notice = toProblem(error).title;
+      if (!signal.aborted) notice = error instanceof ProblemError ? words.refused.other(error.title) : w.unread.title;
     } finally {
       busy = false;
     }
   }
 </script>
 
-<Dialog bind:open title="Add paperwork" {onclose}>
+<Dialog bind:open title={t.title} {onclose}>
   <div class="letter">
     {#if pdf}
       <p class="file">
@@ -356,23 +350,22 @@
             void focus(0, "");
           }}
         >
-          Remove
+          {t.removePdf}
         </Button>
       </p>
     {:else}
       <p class="note">
-        Photograph each page of a letter, or choose a PDF from a scanner. The photos become one PDF
-        without place and camera data. The photos themselves are not changed or deleted.
+        {t.about}
       </p>
       {#if pages.length > 0}
-        <ol class="pages" aria-label="Pages" bind:this={list}>
+        <ol class="pages" aria-label={t.pages} bind:this={list}>
           {#each pages as page, i (page)}
-            {@const n = String(i + 1)}
+            {@const n = i + 1}
             <li>
               <img src={page.url} alt="" />
-              <span class="name">Page {n}</span>
+              <span class="name">{t.page(n)}</span>
               <IconButton
-                label={`Move page ${n} up`}
+                label={t.up(n)}
                 icon="chevron-up"
                 data-action="up"
                 disabled={i === 0 || busy}
@@ -381,7 +374,7 @@
                 }}
               />
               <IconButton
-                label={`Move page ${n} down`}
+                label={t.down(n)}
                 icon="chevron-down"
                 data-action="down"
                 disabled={i === pages.length - 1 || busy}
@@ -390,7 +383,7 @@
                 }}
               />
               <IconButton
-                label={`Remove page ${n}`}
+                label={t.remove(n)}
                 icon="trash"
                 data-action="remove"
                 disabled={busy}
@@ -409,7 +402,7 @@
         loading={reading}
         onclick={() => input?.click()}
       >
-        {pages.length > 0 ? "Add pages" : "Choose photos or a PDF"}
+        {pages.length > 0 ? t.addPages : t.choose}
       </Button>
       <input
         bind:this={input}
@@ -427,18 +420,18 @@
     <p class="said" role="status">{said}</p>
     {#if bytes > BYTE_LIMIT}
       <p class="failure" role="alert">
-        These photos are over 100 MiB together. Remove some pages and add them as a second letter.
+        {t.tooLarge}
       </p>
     {/if}
 
-    <TextField label="Name" bind:value={name} error={nameError} disabled={busy} />
+    <TextField label={t.name} bind:value={name} error={nameError} disabled={busy} />
     <fieldset>
-      <legend>Optional. Search finds the letter by these too.</legend>
+      <legend>{t.optional}</legend>
       <PaperworkFields bind:draft locale={ctx.session.locale} disabled={busy} />
     </fieldset>
 
     {#if found === "loading"}
-      <Spinner label="Finding the folder" />
+      <Spinner label={t.findingFolder} />
     {:else if typeof found === "object"}
       <ProblemView problem={found.failed} onretry={() => void findFolder()} />
     {:else}
@@ -463,7 +456,7 @@
       {:else}
         <div class="folder">
           <p class="where">
-            <span class="note">Folder</span> <strong>{where}</strong>
+            <span class="note">{t.folder}</span> <strong>{where}</strong>
             <span class="note" role="status">{who}</span>
           </p>
           <Button
@@ -474,7 +467,7 @@
               picking = true;
             }}
           >
-            Choose another folder
+            {t.otherFolder}
           </Button>
         </div>
         {#if reason}<p class="failure">{reason}</p>{/if}
@@ -489,10 +482,10 @@
         open = false;
       }}
     >
-      Cancel
+      {words.cancel}
     </Button>
     <Button variant="primary" disabled={!ready} loading={busy} onclick={() => void add()}>
-      Add letter
+      {t.add}
     </Button>
   {/snippet}
 </Dialog>

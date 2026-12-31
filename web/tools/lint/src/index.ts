@@ -85,6 +85,7 @@ const TRANSLATED_FILES = [
 /** The same for Files and Notes, whose windows are translated one after the other. */
 const TRANSLATED_IN_FILES = [
   "ActionSheet.svelte",
+  "AddPaperwork.svelte",
   "App.svelte",
   "asking.svelte.ts",
   "CopyLink.svelte",
@@ -110,6 +111,9 @@ const TRANSLATED_IN_FILES = [
   "notes/**",
   "NoteTools.svelte",
   "NoteView.svelte",
+  "Paperwork.svelte",
+  "paperwork.ts",
+  "PaperworkFields.svelte",
   "PdfPage.svelte",
   "PdfView.svelte",
   "PlaceList.svelte",

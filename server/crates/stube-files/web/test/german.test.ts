@@ -33,6 +33,8 @@ import { window as formalWindow } from "../src/texts/notes-de-formal.ts";
 import { loadTexts } from "../src/texts/index.ts";
 import { paper as duPaper } from "../src/texts/paper-de.ts";
 import { paper as formalPaper } from "../src/texts/paper-de-formal.ts";
+import { paperwork as duPaperwork } from "../src/texts/paperwork-de.ts";
+import { paperwork as formalPaperwork } from "../src/texts/paperwork-de-formal.ts";
 import { trash as duTrash } from "../src/texts/trash-de.ts";
 import { trash as formalTrash } from "../src/texts/trash-de-formal.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
@@ -40,6 +42,9 @@ import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
 import { viewer as duViewer } from "../src/texts/viewer-de.ts";
 import { viewer as formalViewer } from "../src/texts/viewer-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
+import AddPaperwork from "../src/AddPaperwork.svelte";
+import Paperwork from "../src/Paperwork.svelte";
+import { Overtaken, refusal } from "../src/paperwork.ts";
 import SearchPane from "../src/SearchPane.svelte";
 import SaveToFiles from "../src/SaveToFiles.svelte";
 import SharedCell from "../src/SharedCell.svelte";
@@ -97,6 +102,7 @@ const FORMAL = {
   frame: formalFrame,
   handed: formalHanded,
   paper: formalPaper,
+  paperwork: formalPaperwork,
   trash: formalTrash,
   viewer: formalViewer,
 };
@@ -661,6 +667,89 @@ it("writes_a_new_note_in_german", async () => {
   expect(await axeViolations(container)).toEqual([]);
 });
 
+it("adds_a_letter_in_german", async () => {
+  const home = node(HOME, "Home");
+  const { container } = show(AddPaperwork, {
+    ctx: filesContext({
+      session: { locale: "de-x-formal" },
+      api: {
+        ...SPACES,
+        ...folder(home, []),
+        "POST /api/v1/authz/check": { allowed: true },
+      },
+    }),
+    readSpaces: () =>
+      Promise.resolve([
+        { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      ]),
+    labelOf: ({ id, name }: { id: string; name: string }) =>
+      id === HOME ? "Eigene Dateien" : name,
+    showHidden: false,
+    uploadSource: Symbol("window"),
+    onfolder: () => undefined,
+    onclose: () => undefined,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Unterlagen hinzufügen" }),
+  );
+  await dialog.findByText("Eigene Dateien / Paperwork");
+  dialog.getByRole("button", { name: "Fotos oder PDF wählen" });
+  expect(dialog.getByLabelText<HTMLInputElement>("Name").value).toMatch(
+    /^Brief \d{4}-\d\d-\d\d\.pdf$/,
+  );
+  const amount = dialog.getByLabelText("Betrag");
+  fireEvent.input(amount, { target: { value: "viel" } });
+  fireEvent.blur(amount);
+  await dialog.findByText(
+    /^Geben Sie einen Betrag ein, zum Beispiel 84,20\s€\.$/,
+  );
+  dialog.getByRole("button", { name: "Brief hinzufügen" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("notes_sender_date_and_amount_in_german", async () => {
+  const bill = {
+    supplier: "Stadtwerke",
+    document_date: "2026-11-03",
+    amount_minor: 8420,
+    currency: "EUR",
+  };
+  const file = {
+    paperwork: bill,
+    etag: '"1"',
+    can_edit: true,
+    suggested: null,
+  };
+  show(Paperwork, {
+    ctx: filesContext({
+      session: { locale: "de" },
+      api: {
+        [`GET /api/files/v1/nodes/${pathId(fileId(40))}/paperwork`]: file,
+      },
+    }),
+    id: fileId(40),
+    version: 1,
+    onchange: () => undefined,
+  });
+  await screen.findByRole("heading", { name: "Unterlagen" });
+  screen.getByText("Datum des Briefs");
+  screen.getByText("03.11.2026");
+  fireEvent.click(screen.getByRole("button", { name: "Ändern" }));
+  await screen.findByRole("button", { name: "Aus den Unterlagen entfernen" });
+
+  const refused = (error: unknown) =>
+    refusal(error, "de", formalPaperwork.refused);
+  expect(refused(new Overtaken(file as never))).toMatch(
+    /^Jemand anderes hat das inzwischen geändert\. Jetzt steht dort: Stadtwerke, 03\.11\.2026, 84,20\s€\. Speichern Sie noch einmal, um es durch Ihre Angaben zu ersetzen\.$/,
+  );
+  expect(refused(new Overtaken({ ...file, paperwork: null }))).toContain(
+    "Jetzt steht dort nichts.",
+  );
+  expect(refused(new TypeError())).toBe(
+    "Stube hat das Speichern nicht bestätigt. Versuchen Sie es noch einmal.",
+  );
+});
+
 it("names_the_places_in_german", () => {
   show(Sidebar, {
     places: [
@@ -803,6 +892,8 @@ it("the_formal_texts_never_say_du", () => {
       duEditor,
       dialog(duEditor),
       duPaper,
+      duPaperwork,
+      duPaperwork.letter.notNoted("x", false),
       duViewer,
       duTrash,
       restoring(duTrash),
@@ -825,6 +916,8 @@ it("the_formal_texts_never_say_du", () => {
       formalEditor,
       dialog(formalEditor),
       formalPaper,
+      formalPaperwork,
+      formalPaperwork.letter.notNoted("x", false),
       formalViewer,
       formalTrash,
       restoring(formalTrash),

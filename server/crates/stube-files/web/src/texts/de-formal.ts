@@ -7,6 +7,7 @@ import { handed } from "./handed-de-formal.ts";
 import { note } from "./note-de-formal.ts";
 import { window } from "./notes-de-formal.ts";
 import { paper } from "./paper-de-formal.ts";
+import { paperwork } from "./paperwork-de-formal.ts";
 import { trash } from "./trash-de-formal.ts";
 import { versions } from "./versions-de-formal.ts";
 import { viewer } from "./viewer-de-formal.ts";
@@ -20,6 +21,7 @@ export const texts: WindowTexts = {
   note,
   notes: window,
   paper,
+  paperwork,
   trash,
   versions,
   viewer,
