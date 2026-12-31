@@ -9,6 +9,7 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::patch;
 use axum::{Extension, Json};
 use bytes::Bytes;
+use serde::Serialize;
 use stube_sdk::db::sqlx;
 use stube_sdk::http::HouseholdPrincipal;
 use stube_sdk::openapi::PartialSchema as _;
@@ -178,12 +179,13 @@ async fn update(
     Ok(person)
 }
 
-/// Refuses a caller who may not change `person` any more, before an earlier answer is given again.
+/// `person` as the caller sees them now, or the refusal of one who may not change them any more,
+/// before an earlier answer is given again.
 async fn still_theirs(
     store: &PhotosStore,
     principal: &Principal,
     person: Uuid,
-) -> Result<(), Problem> {
+) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
     let scope = TxScope::from_principal(principal)?;
     let is_on = faces_are_on(ctx, &scope).await?;
@@ -192,9 +194,9 @@ async fn still_theirs(
     if !is_on {
         return Err(faces_disabled());
     }
-    find(store, &mut tx, principal, is_on, person).await?;
+    let (row, _) = find(store, &mut tx, principal, is_on, person).await?;
     tx.commit().await?;
-    Ok(())
+    row.into_person()
 }
 
 fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
@@ -209,14 +211,29 @@ fn stored(person: &PhotosPerson) -> Result<StoredResponse, Problem> {
     })
 }
 
-/// The stored answer, marked so that the gateway says it is an earlier one.
-fn again(stored: StoredResponse) -> Result<Response, Problem> {
+/// `answer` as the routes write it: `to_value` would widen a box's 0.4 to 0.4000000059604645.
+fn as_json<T: Serialize>(answer: &T) -> Result<serde_json::Value, Problem> {
+    serde_json::to_vec(answer)
+        .and_then(|json| serde_json::from_slice(&json))
+        .map_err(|error| Problem::internal(&error))
+}
+
+/// The stored answer, marked so that the gateway says it is an earlier one. Its cover is that of
+/// `now`: the caller may not see the photo of the earlier one any more.
+fn again(stored: StoredResponse, now: &PhotosPerson) -> Result<Response, Problem> {
+    let mut body = stored.body.to_vec();
+    if stored.status == StatusCode::OK.as_u16() {
+        let mut person: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|error| Problem::internal(&error))?;
+        person["cover"] = as_json(&now.cover)?;
+        body = serde_json::to_vec(&person).map_err(|error| Problem::internal(&error))?;
+    }
     let mut response = Response::builder().status(stored.status);
     for (name, value) in &stored.headers {
         response = response.header(name, value);
     }
     let mut response = response
-        .body(Body::from(stored.body.clone()))
+        .body(Body::from(body))
         .map_err(|error| Problem::internal(&error))?;
     response.extensions_mut().insert(stored);
     Ok(response)
@@ -235,8 +252,8 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
         let store = store.clone();
         async move {
             if let Some(Extension(stored)) = replay {
-                still_theirs(&store, &principal, id).await?;
-                return again(stored);
+                let now = still_theirs(&store, &principal, id).await?;
+                return again(stored, &now);
             }
             let change = PhotosUpdatePerson::parse(&body)?;
             let completion = completion.map(|Extension(completion)| completion);

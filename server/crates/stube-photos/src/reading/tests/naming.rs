@@ -3,6 +3,7 @@
 use axum::body::Body;
 use http::{Request, StatusCode, header};
 use serde_json::Value;
+use stube_sdk::StoredResponse;
 
 use super::listing::{ids, people as global_people};
 use super::seeing::{global, link};
@@ -77,6 +78,55 @@ async fn a_member_names_a_person_for_everybody() {
         (&unnamed["name"], &unnamed["revision"]),
         (&Value::Null, &json!(3))
     );
+}
+
+#[tokio::test]
+async fn an_answer_given_again_shows_a_photo_the_caller_still_sees() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(None, false).await;
+    let first = world.shows(anna, &alice).await;
+    world.shows(anna, &alice).await;
+    let request = |stored: Option<StoredResponse>| {
+        let mut request = Request::patch(format!("/persons/{anna}"));
+        request = request.header(header::IF_MATCH, "\"1\"");
+        let mut request = request.body(Body::from(r#"{"name":"Anna"}"#)).unwrap();
+        // As the gateway hands on what it kept.
+        request.extensions_mut().extend(
+            stored
+                .map(|stored| {
+                    let mut extensions = http::Extensions::new();
+                    extensions.insert(stored);
+                    extensions
+                })
+                .unwrap_or_default(),
+        );
+        request
+    };
+    let send = async |request| {
+        let routes = people_edit::routes(&world.reading.store);
+        world.send(routes, &alice, request).await
+    };
+    let (status, _, named) = send(request(None)).await;
+    let answer: Value = serde_json::from_slice(&named).unwrap();
+    assert_eq!(
+        (status.as_u16(), &answer["cover"]["asset"]),
+        (200, &json!(global("asset", first)))
+    );
+
+    world.hide(first, &alice).await;
+    let kept = StoredResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: named,
+    };
+    let (_, _, again) = send(request(Some(kept))).await;
+    let mut again: Value = serde_json::from_slice(&again).unwrap();
+    let now = world.read(&alice, &format!("/persons/{anna}")).await;
+    assert_ne!(again["cover"]["asset"], global("asset", first));
+    assert_eq!(again["cover"], now["cover"]);
+    again["cover"] = answer["cover"].clone();
+    assert_eq!(again, answer);
 }
 
 #[tokio::test]

@@ -43,7 +43,7 @@ pub(super) struct PhotosPerson {
     /// Left out of the list unless it is asked for.
     hidden: bool,
     /// The clearest of their faces that the caller sees.
-    cover: PhotosFaceInPhoto,
+    pub(super) cover: PhotosFaceInPhoto,
     /// Rises when the name or `hidden` changes.
     pub(super) revision: i64,
 }

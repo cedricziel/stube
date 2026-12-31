@@ -334,6 +334,11 @@ Named MWG face regions that Photos parses from a photo's XMP SHALL be stored thr
 - **WHEN** Bob repeats his patch with the same `Idempotency-Key` after the last photo of the person he could see is no longer shared with him
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`, without the name
 
+#### Scenario: Retried after the cover is gone
+
+- **WHEN** Bob repeats his patch with the same `Idempotency-Key`, and he no longer sees the photo that was the person's cover, but another one of that person
+- **THEN** the first response is replayed with a cover that he sees
+
 #### Scenario: Last photo deleted at the same moment
 
 - **WHEN** Alice takes a person's name away while Anna deletes the last photo of that person
