@@ -3,9 +3,9 @@
 
 use std::time::Duration;
 
-use stube_ml_proto::catalog::{Catalog, CatalogEntry, ModelKey};
+use stube_ml_proto::catalog::{Catalog, CatalogEntry, ModelKey, Task};
 use stube_ml_proto::client::{ImagePart, MlClient, MlError};
-use stube_ml_proto::wire::{API_VERSION, ImageEmbeddings, ImageResult, Info};
+use stube_ml_proto::wire::{API_VERSION, Face, FaceResult, ImageError, ImageResult, Info};
 use stube_sdk::ModuleError;
 use stube_sdk::search::EmbeddingSpace;
 use tokio::sync::Mutex;
@@ -69,7 +69,16 @@ pub enum WorkerState {
     Unreachable,
 }
 
-/// The configured photo worker.
+/// What a model found in one picture.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Found {
+    /// What the picture shows, for the search.
+    Vector(Vec<f32>),
+    /// The faces in it.
+    Faces(Vec<Face>),
+}
+
+/// The configured photo worker with one of its models.
 #[derive(Debug)]
 pub struct Worker {
     client: MlClient,
@@ -78,13 +87,30 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// The worker that `config` names, or `None` when photos are not to be read.
+    /// The worker that `config` names with the model of the search by content, or `None` when
+    /// it is not to be used for that.
     ///
     /// # Errors
     ///
     /// An address or a model that cannot be used.
-    pub fn from_config(config: &PhotosConfig) -> Result<Option<Self>, ModuleError> {
-        let (Some(url), Some(key)) = (&config.ml_url, config.clip_key()?) else {
+    pub fn for_search(config: &PhotosConfig) -> Result<Option<Self>, ModuleError> {
+        Self::with_model(config, config.clip_key()?)
+    }
+
+    /// The same with the model that finds faces.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::for_search`].
+    pub fn for_faces(config: &PhotosConfig) -> Result<Option<Self>, ModuleError> {
+        Self::with_model(config, config.face_key()?)
+    }
+
+    fn with_model(
+        config: &PhotosConfig,
+        key: Option<ModelKey>,
+    ) -> Result<Option<Self>, ModuleError> {
+        let (Some(url), Some(key)) = (&config.ml_url, key) else {
             return Ok(None);
         };
         let failed = |error: &dyn std::fmt::Display| ModuleError(error.to_string());
@@ -140,24 +166,64 @@ impl Worker {
             return false;
         }
         let dot = ImagePart::new("dot.png", "image/png", DOT.to_vec());
-        let answer = self.client.image_embeddings(&self.model.key, vec![dot]);
-        answer.await.is_ok_and(|answer| {
-            self.fits(&answer, 1) && matches!(answer.results[..], [ImageResult::Embedding { .. }])
-        })
+        let read = self.read(vec![dot]).await;
+        matches!(read.as_ref().map(Option::as_deref), Ok(Some([Ok(_)])))
     }
 
-    /// Whether `answer` has one usable result of this model for each of `asked` pictures.
-    pub(crate) fn fits(&self, answer: &ImageEmbeddings, asked: usize) -> bool {
-        let usable = |result: &ImageResult| match result {
-            ImageResult::Embedding { embedding } => {
-                embedding.len() == self.model.dimension
-                    && embedding.iter().all(|value| value.is_finite())
+    /// Asks the worker about `pictures`. `None` when its answer has not one usable result of
+    /// this model for each of them.
+    ///
+    /// # Errors
+    ///
+    /// The worker's failure to answer.
+    pub(crate) async fn read(
+        &self,
+        pictures: Vec<ImagePart>,
+    ) -> Result<Option<Vec<Result<Found, ImageError>>>, MlError> {
+        let asked = pictures.len();
+        let key = &self.model.key;
+        let (model, results): (_, Vec<_>) = match self.model.task {
+            Task::ImageText => {
+                let answer = self.client.image_embeddings(key, pictures).await?;
+                let results = answer.results.into_iter().map(|result| match result {
+                    ImageResult::Embedding { embedding } => Ok(Found::Vector(embedding)),
+                    ImageResult::Failed { error } => Err(error),
+                });
+                (answer.model, results.collect())
             }
-            ImageResult::Failed { .. } => true,
+            Task::Face => {
+                let answer = self.client.faces(key, pictures).await?;
+                let results = answer.results.into_iter().map(|result| match result {
+                    FaceResult::Faces { faces, .. } => Ok(Found::Faces(faces)),
+                    FaceResult::Failed { error } => Err(error),
+                });
+                (answer.model, results.collect())
+            }
         };
-        answer.model == self.model.key
-            && answer.results.len() == asked
-            && answer.results.iter().all(usable)
+        let fits = model == *key
+            && results.len() == asked
+            && results.iter().flatten().all(|found| self.is_usable(found));
+        Ok(fits.then_some(results))
+    }
+
+    fn is_usable(&self, found: &Found) -> bool {
+        let is_vector = |vector: &[f32]| {
+            vector.len() == self.model.dimension && vector.iter().all(|value| value.is_finite())
+        };
+        // Rounding may put an edge just outside the picture.
+        let is_part = |value: f32| (-0.001..=1.001).contains(&value);
+        match found {
+            Found::Vector(vector) => is_vector(vector),
+            Found::Faces(faces) => faces.iter().all(|face| {
+                let [x, y, width, height] = face.box_;
+                is_vector(&face.embedding)
+                    && [x, y, x + width, y + height].into_iter().all(is_part)
+                    && width > 0.0
+                    && height > 0.0
+                    && face.landmarks.iter().flatten().copied().all(is_part)
+                    && [face.score, face.quality].into_iter().all(is_part)
+            }),
+        }
     }
 
     async fn look(&self) -> WorkerState {
@@ -197,7 +263,7 @@ impl Worker {
 mod tests {
     use serde_json::json;
     use stube_ml_proto::client::ImagePart;
-    use stube_ml_proto::testing::{FakeWorker, TOKEN, concept_vector, tagged};
+    use stube_ml_proto::testing::{FakeWorker, TOKEN, concept_vector, tagged, with_faces};
     use stube_ml_proto::wire::{ImageError, ImageResult, WorkerProblem};
 
     use super::*;
@@ -208,7 +274,7 @@ mod tests {
         let section = json!({"ml_url": url, "ml_token": token});
         let config = PhotosConfig::parse(&section).unwrap();
         config.validate().unwrap();
-        Worker::from_config(&config).unwrap().unwrap()
+        Worker::for_search(&config).unwrap().unwrap()
     }
 
     async fn fake() -> (FakeWorker, Worker) {
@@ -217,6 +283,74 @@ mod tests {
         let fake = FakeWorker::start(catalog.get(&key).unwrap()).await.unwrap();
         let worker = configured(fake.url(), TOKEN);
         (fake, worker)
+    }
+
+    async fn faces() -> (FakeWorker, Worker) {
+        let catalog = Catalog::embedded().unwrap();
+        let key = PhotosConfig::default().face_key().unwrap().unwrap();
+        let fake = FakeWorker::start(catalog.get(&key).unwrap()).await.unwrap();
+        let section = json!({"ml_url": fake.url(), "ml_token": TOKEN, "clip_model": "none"});
+        let config = PhotosConfig::parse(&section).unwrap();
+        assert!(Worker::for_search(&config).unwrap().is_none());
+        let worker = Worker::for_faces(&config).unwrap().unwrap();
+        (fake, worker)
+    }
+
+    fn preview(bytes: Vec<u8>) -> ImagePart {
+        ImagePart::new("preview.jpg", "image/jpeg", bytes)
+    }
+
+    #[tokio::test]
+    async fn faces_alone_are_a_worker() {
+        let (_fake, worker) = faces().await;
+
+        assert_eq!(worker.state().await, WorkerState::Ready);
+        assert!(worker.works().await);
+    }
+
+    #[tokio::test]
+    async fn the_faces_of_each_picture_are_told_apart() {
+        let (_fake, worker) = faces().await;
+        let anna = ("Anna", [0.1, 0.2, 0.3, 0.4]);
+        let ben = ("Ben", [0.5, 0.2, 0.3, 0.4]);
+        let pictures = vec![
+            preview(with_faces(PICTURE, &[anna, ben])),
+            preview(PICTURE.to_vec()),
+            preview(b"no picture".to_vec()),
+        ];
+
+        let read = worker.read(pictures).await.unwrap().unwrap();
+
+        let [Ok(Found::Faces(both)), Ok(Found::Faces(none)), Err(error)] = &read[..] else {
+            panic!("{read:?}");
+        };
+        let found: Vec<_> = both.iter().map(|f| (f.box_, f.embedding.clone())).collect();
+        let expected = [anna, ben].map(|(name, at)| (at, concept_vector(name, 128)));
+        assert_eq!(found, expected);
+        assert_eq!(none.as_slice(), []);
+        assert_eq!(*error, ImageError::Invalid);
+    }
+
+    /// The database would keep such a face for good, and comparing it finds nobody.
+    #[tokio::test]
+    async fn an_answer_with_an_unusable_face_does_not_fit() {
+        let catalog = Catalog::embedded().unwrap();
+        let key = PhotosConfig::default().face_key().unwrap().unwrap();
+        let mut other = catalog.get(&key).unwrap().clone();
+        other.dimension = 3;
+        for (model, at) in [
+            (other, [0.1, 0.1, 0.2, 0.2]),
+            (catalog.get(&key).unwrap().clone(), [0.9, 0.1, 0.2, 0.2]),
+        ] {
+            let fake = FakeWorker::start(&model).await.unwrap();
+            let section = json!({"ml_url": fake.url(), "ml_token": TOKEN});
+            let config = PhotosConfig::parse(&section).unwrap();
+            let worker = Worker::for_faces(&config).unwrap().unwrap();
+
+            let picture = preview(with_faces(PICTURE, &[("Anna", at)]));
+
+            assert_eq!(worker.read(vec![picture]).await.unwrap(), None);
+        }
     }
 
     async fn after(age: Duration) {
@@ -233,7 +367,7 @@ mod tests {
             json!({"ml_url": "http://ml:8091", "ml_token": TOKEN, "clip_model": "none"}),
         ] {
             let config = PhotosConfig::parse(&section).unwrap();
-            assert!(Worker::from_config(&config).unwrap().is_none(), "{section}");
+            assert!(Worker::for_search(&config).unwrap().is_none(), "{section}");
         }
     }
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use stube_ml_proto::catalog::CatalogEntry;
 use stube_ml_proto::client::{ImagePart, MlError};
-use stube_ml_proto::wire::{ImageError, ImageResult, WorkerProblem};
+use stube_ml_proto::wire::{ImageError, WorkerProblem};
 use stube_sdk::db::sqlx;
 use stube_sdk::jobs::{JobCtx, JobHandler, JobOutcome};
 use stube_sdk::scope::{HouseholdTx, TxScope};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 use super::{DUE, Reading, database, retry_after, start_if_due};
 use crate::derive::cancellation_requested;
 use crate::extract::{permanent, retry};
-use crate::ml::{Worker, WorkerState};
+use crate::ml::{Found, Worker, WorkerState};
 
 /// The most photos in one call of the worker. A search text waits until the call is done, so
 /// this is small. Measured with the real model on a slowed-down processor while photos were read
@@ -155,7 +155,7 @@ async fn go_on_later(
 
 /// What became of one photo of a batch.
 enum Outcome {
-    Read(Vec<f32>),
+    Read(Found),
     /// It is not ready or in the trash. It waits until it is ready and out of it.
     NoPreview,
     Failed(&'static str),
@@ -336,7 +336,7 @@ impl Batch {
                 continue;
             };
             match outcome {
-                Outcome::Read(vector) => {
+                Outcome::Read(Found::Vector(vector)) => {
                     if self
                         .store_vector(tx, model, asset, revision, &vector)
                         .await?
@@ -344,6 +344,8 @@ impl Batch {
                         read.push(asset);
                     }
                 }
+                // Only the model of the search is asked here.
+                Outcome::Read(Found::Faces(_)) => {}
                 Outcome::NoPreview if !has_preview => {
                     self.settle(
                         tx,
@@ -475,20 +477,18 @@ async fn ask(
     let images = photos
         .iter()
         .map(|(_, preview)| ImagePart::new("preview.jpg", "image/jpeg", preview.to_vec()));
-    let model = worker.model();
     let answer = tokio::select! {
         biased;
         () = job.cancelled() => return Err(Fault::Worker(retry("cancelled"))),
-        answer = worker.client().image_embeddings(&model.key, images.collect()) => answer,
+        answer = worker.read(images.collect()) => answer,
     };
-    let answer = answer.map_err(|error| fault(&error))?;
-    if !worker.fits(&answer, photos.len()) {
-        tracing::warn!(model = %model.key, "the photo worker's answer does not fit the question");
+    let Some(results) = answer.map_err(|error| fault(&error))? else {
+        tracing::warn!(model = %worker.model().key, "the photo worker's answer does not fit the question");
         return Err(Fault::Worker(retry("ml-unavailable")));
-    }
-    let results = answer.results.into_iter().map(|result| match result {
-        ImageResult::Embedding { embedding } => Outcome::Read(embedding),
-        ImageResult::Failed { error } => Outcome::Failed(match error {
+    };
+    let results = results.into_iter().map(|result| match result {
+        Ok(found) => Outcome::Read(found),
+        Err(error) => Outcome::Failed(match error {
             ImageError::Invalid => "image-invalid",
             ImageError::TooLarge => "image-too-large",
             ImageError::Unsupported => "image-unsupported",

@@ -1,6 +1,7 @@
 //! A deterministic worker for tests (photo-intelligence design D17). It runs no model: a
 //! picture tagged with a concept and the text that names the concept get the same vector, and
-//! any two other inputs get vectors that have nothing to do with each other.
+//! any two other inputs get vectors that have nothing to do with each other. A picture has the
+//! faces it is tagged with, and each has the vector of its name.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -16,21 +17,30 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use tokio::sync::{OwnedRwLockWriteGuard, RwLock};
 
-use crate::catalog::CatalogEntry;
+use crate::catalog::{CatalogEntry, ModelKey, Task};
 use crate::wire::{
-    API_VERSION, FileDigest, Health, ImageEmbeddings, ImageError, ImageResult, Info, InfoModel,
-    Problem, Ready, TextEmbeddings, TextEmbeddingsRequest, WorkerProblem,
+    API_VERSION, Face, FaceResult, Faces, FileDigest, Health, ImageEmbeddings, ImageError,
+    ImageResult, Info, InfoModel, Problem, Ready, TextEmbeddings, TextEmbeddingsRequest,
+    WorkerProblem,
 };
 
 /// The token a [`FakeWorker`] asks for.
 pub const TOKEN: &str = "a-synthetic-token-for-the-fake-worker";
 
 const TAG: &[u8] = b"stube-test:concept=\"";
+const FACES: &[u8] = b"stube-test:faces=";
 
 /// `picture` that shows `concept`. The tag follows the picture, where decoders do not look.
 #[must_use]
 pub fn tagged(picture: &[u8], concept: &str) -> Vec<u8> {
     [picture, TAG, concept.as_bytes(), b"\""].concat()
+}
+
+/// `picture` with `faces`: the name of each, and x, y, width and height as parts of the picture.
+#[must_use]
+pub fn with_faces(picture: &[u8], faces: &[(&str, [f32; 4])]) -> Vec<u8> {
+    let faces = serde_json::to_vec(faces).unwrap_or_default();
+    [picture, FACES, &faces].concat()
 }
 
 /// The vector of a picture or text that is about `concept`.
@@ -49,7 +59,7 @@ pub struct FakeWorker {
 
 #[derive(Debug)]
 struct Shared {
-    model: CatalogEntry,
+    models: Vec<CatalogEntry>,
     info: Mutex<Info>,
     failure: Mutex<Option<WorkerProblem>>,
     breaking: Mutex<Option<Breaking>>,
@@ -74,20 +84,32 @@ impl FakeWorker {
     ///
     /// No port is free.
     pub async fn start(model: &CatalogEntry) -> io::Result<Self> {
-        let files = model.files.iter().map(|file| FileDigest {
-            name: file.name.clone(),
-            sha256: file.sha256.clone(),
+        Self::start_with(vec![model.clone()]).await
+    }
+
+    /// Starts a worker that serves all of `models`.
+    ///
+    /// # Errors
+    ///
+    /// No port is free.
+    pub async fn start_with(models: Vec<CatalogEntry>) -> io::Result<Self> {
+        let known = models.iter().map(|model| {
+            let files = model.files.iter().map(|file| FileDigest {
+                name: file.name.clone(),
+                sha256: file.sha256.clone(),
+            });
+            InfoModel {
+                key: model.key.clone(),
+                files: files.collect(),
+            }
         });
         let shared = Arc::new(Shared {
             info: Mutex::new(Info {
                 api_version: API_VERSION,
                 version: "test".to_owned(),
-                models: vec![InfoModel {
-                    key: model.key.clone(),
-                    files: files.collect(),
-                }],
+                models: known.collect(),
             }),
-            model: model.clone(),
+            models,
             failure: Mutex::default(),
             breaking: Mutex::default(),
             down_until: Mutex::default(),
@@ -99,6 +121,7 @@ impl FakeWorker {
         let router = Router::new()
             .route("/v1/info", get(info))
             .route("/v1/image-embeddings", post(image_embeddings))
+            .route("/v1/faces", post(faces))
             .route("/v1/text-embeddings", post(text_embeddings))
             .route("/readyz", get(|| async { Json(Ready::new()) }))
             .route("/healthz", get(|| async { Json(Health::live()) }))
@@ -159,13 +182,13 @@ impl FakeWorker {
         lock(&self.shared.requests).get(path).copied().unwrap_or(0)
     }
 
-    /// How many pictures each call for image embeddings brought, in order.
+    /// How many pictures each call brought, in order.
     #[must_use]
     pub fn batches(&self) -> Vec<usize> {
         lock(&self.shared.batches).clone()
     }
 
-    /// Keeps calls for image embeddings waiting, after they were counted, until the returned
+    /// Keeps calls that bring pictures waiting, after they were counted, until the returned
     /// guard is dropped.
     pub async fn hold(&self) -> OwnedRwLockWriteGuard<()> {
         Arc::clone(&self.shared.gate).write_owned().await
@@ -248,10 +271,17 @@ async fn info(State(shared): State<Arc<Shared>>) -> Json<Info> {
     Json(lock(&shared.info).clone())
 }
 
-async fn image_embeddings(State(shared): State<Arc<Shared>>, mut form: Multipart) -> Response {
-    let mut results = Vec::new();
+/// Answers a call that brings pictures for a model of `task` with one result of `read` each,
+/// put together by `answer`.
+async fn pictures<T, A: serde::Serialize>(
+    shared: &Shared,
+    mut form: Multipart,
+    task: Task,
+    read: impl Fn(Option<&[u8]>, usize) -> T,
+    answer: impl FnOnce(ModelKey, Vec<T>) -> A,
+) -> Response {
+    let mut pictures = Vec::new();
     let mut asked = None;
-    let mut breaks = false;
     loop {
         let field = match form.next_field().await {
             Ok(Some(field)) => field,
@@ -265,37 +295,51 @@ async fn image_embeddings(State(shared): State<Arc<Shared>>, mut form: Multipart
         if is_model {
             asked = Some(String::from_utf8_lossy(&bytes).into_owned());
         } else {
-            breaks |= lock(&shared.breaking)
-                .as_ref()
-                .is_some_and(|breaking| bytes.ends_with(&breaking.tag));
-            results.push(read(&bytes, shared.model.dimension));
+            pictures.push(bytes);
         }
     }
-    lock(&shared.batches).push(results.len());
+    lock(&shared.batches).push(pictures.len());
+    let breaks = lock(&shared.breaking).as_ref().is_some_and(|breaking| {
+        let mut pictures = pictures.iter();
+        pictures.any(|picture| picture.ends_with(&breaking.tag))
+    });
     let _open = shared.gate.read().await;
     if breaks {
         shared.leave();
         return refuse(WorkerProblem::Internal);
     }
-    if asked != Some(shared.model.key.to_string()) {
+    let mut models = shared.models.iter().filter(|model| model.task == task);
+    let Some(model) = models.find(|model| asked == Some(model.key.to_string())) else {
         return refuse(WorkerProblem::ModelUnavailable);
-    }
-    if shared.reads_nothing.load(Ordering::SeqCst) {
-        let error = ImageError::Invalid;
-        results.fill(ImageResult::Failed { error });
-    }
-    let model = shared.model.key.clone();
-    Json(ImageEmbeddings { model, results }).into_response()
+    };
+    let reads_nothing = shared.reads_nothing.load(Ordering::SeqCst);
+    let known: [&[u8]; 3] = [b"\xff\xd8\xff", b"\x89PNG", b"RIFF"];
+    let results = pictures.iter().map(|picture| {
+        let is_picture = !reads_nothing && known.iter().any(|magic| picture.starts_with(magic));
+        read(is_picture.then_some(&picture[..]), model.dimension)
+    });
+    Json(answer(model.key.clone(), results.collect())).into_response()
+}
+
+async fn image_embeddings(State(shared): State<Arc<Shared>>, form: Multipart) -> Response {
+    let answer = |model, results| ImageEmbeddings { model, results };
+    pictures(&shared, form, Task::ImageText, embed, answer).await
+}
+
+async fn faces(State(shared): State<Arc<Shared>>, form: Multipart) -> Response {
+    let answer = |model, results| Faces { model, results };
+    pictures(&shared, form, Task::Face, find_faces, answer).await
 }
 
 async fn text_embeddings(
     State(shared): State<Arc<Shared>>,
     Json(request): Json<TextEmbeddingsRequest>,
 ) -> Response {
-    if request.model != shared.model.key {
+    let mut models = shared.models.iter();
+    let Some(model) = models.find(|model| model.key == request.model) else {
         return refuse(WorkerProblem::ModelUnavailable);
-    }
-    let dimension = shared.model.dimension;
+    };
+    let dimension = model.dimension;
     let texts = request.texts.iter();
     Json(TextEmbeddings {
         model: request.model,
@@ -304,16 +348,13 @@ async fn text_embeddings(
     .into_response()
 }
 
-fn read(picture: &[u8], dimension: usize) -> ImageResult {
-    let known: [&[u8]; 3] = [b"\xff\xd8\xff", b"\x89PNG", b"RIFF"];
-    if !known.iter().any(|magic| picture.starts_with(magic)) {
-        return ImageResult::Failed {
-            error: ImageError::Invalid,
-        };
-    }
-    let tag = picture.windows(TAG.len()).position(|part| part == TAG);
-    let concept = tag
-        .and_then(|at| picture.get(at + TAG.len()..))
+/// `None` stands for what is no picture, here and in [`find_faces`].
+fn embed(picture: Option<&[u8]>, dimension: usize) -> ImageResult {
+    let Some(picture) = picture else {
+        let error = ImageError::Invalid;
+        return ImageResult::Failed { error };
+    };
+    let concept = after(picture, TAG)
         .and_then(|rest| rest.split(|byte| *byte == b'"').next())
         .map(String::from_utf8_lossy);
     ImageResult::Embedding {
@@ -322,6 +363,33 @@ fn read(picture: &[u8], dimension: usize) -> ImageResult {
             None => vector(picture, dimension),
         },
     }
+}
+
+fn find_faces(picture: Option<&[u8]>, dimension: usize) -> FaceResult {
+    let Some(picture) = picture else {
+        let error = ImageError::Invalid;
+        return FaceResult::Failed { error };
+    };
+    let tagged: Vec<(String, [f32; 4])> = after(picture, FACES)
+        .and_then(|faces| serde_json::from_slice(faces).ok())
+        .unwrap_or_default();
+    let faces = tagged.into_iter().map(|(name, at)| Face {
+        box_: at,
+        landmarks: [[at[0], at[1]]; 5],
+        score: 0.95,
+        quality: 0.5,
+        embedding: concept_vector(&name, dimension),
+    });
+    FaceResult::Faces {
+        width: 1440,
+        height: 1080,
+        faces: faces.collect(),
+    }
+}
+
+fn after<'a>(picture: &'a [u8], tag: &[u8]) -> Option<&'a [u8]> {
+    let at = picture.windows(tag.len()).position(|part| part == tag)?;
+    picture.get(at + tag.len()..)
 }
 
 /// A unit vector that depends on every byte of `seed`: FNV-1a, then `SplitMix64` per value.

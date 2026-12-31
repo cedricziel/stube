@@ -224,7 +224,7 @@ fn retry_after(after: Option<Duration>, code: &'static str) -> JobOutcome {
 
 impl PhotoIntelligence for Reading {
     fn configure(&self, config: &PhotosConfig) -> Result<(), ModuleError> {
-        let worker = Worker::from_config(config)?;
+        let worker = Worker::for_search(config)?;
         let _ = self.worker.set(worker.map(Arc::new));
         Ok(())
     }
