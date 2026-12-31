@@ -12,6 +12,13 @@ struct PhotoSequence {
     }
 
     var currentId: String? { stills.indices.contains(index) ? stills[index].id : nil }
+    private var presentedId: String?
+    var timedSlide: String? { isPlaying ? presentedId : nil }
+
+    mutating func presented(_ id: String) {
+        if currentId == id { presentedId = id }
+    }
+
     var count: Int { stills.count }
     var position: Int { stills.isEmpty ? 0 : index + 1 }
     var canAdvance: Bool { index + 1 < stills.count }
@@ -19,6 +26,7 @@ struct PhotoSequence {
     mutating func move(_ direction: Int) -> Bool {
         let next = index + direction
         guard next != index, stills.indices.contains(next) else { return false }
+        presentedId = nil
         index = next
         if !canAdvance { isPlaying = false }
         return true

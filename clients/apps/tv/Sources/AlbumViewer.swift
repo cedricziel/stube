@@ -17,7 +17,7 @@ struct AlbumViewer: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let id = sequence.currentId {
-                Picture(api: api, asset: id, full: true)
+                Picture(api: api, asset: id, full: true) { sequence.presented(id) }
                     .id(id)
                     .ignoresSafeArea()
                     .environment(\.colorScheme, .dark)
@@ -37,10 +37,10 @@ struct AlbumViewer: View {
             }
         }
         .onPlayPauseCommand { toggle() }
-        .task(id: sequence.isPlaying ? sequence.currentId : nil) {
-            guard sequence.isPlaying else { return }
+        .task(id: sequence.timedSlide) {
+            guard let slide = sequence.timedSlide else { return }
             do { try await Task.sleep(for: .seconds(6)) } catch { return }
-            guard !Task.isCancelled, sequence.advance() else { return }
+            guard !Task.isCancelled, sequence.timedSlide == slide, sequence.advance() else { return }
             reveal()
         }
         .onDisappear {

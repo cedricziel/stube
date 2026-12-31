@@ -111,3 +111,18 @@ private func advanced(_ sequence: inout PhotoSequence) -> Bool {
     #expect(moved(&sequence, 1))
     #expect(sequence.currentId == "b")
 }
+
+@Test func slideshowWaitsForPreview() {
+    var sequence = PhotoSequence(items: [still("a"), still("b"), still("c")], start: "a")
+    sequence.togglePlayback()
+    #expect(sequence.timedSlide == nil)
+    sequence.presented("a")
+    #expect(sequence.timedSlide == "a")
+    #expect(advanced(&sequence))
+    sequence.presented("a")
+    #expect(sequence.timedSlide == nil)
+    sequence.presented("b")
+    #expect(sequence.timedSlide == "b")
+    sequence.togglePlayback()
+    #expect(sequence.timedSlide == nil)
+}

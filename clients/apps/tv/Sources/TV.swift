@@ -221,6 +221,7 @@ struct Picture: View {
     let asset: String?
     let full: Bool
     var fill = false
+    var onPresented: (() -> Void)? = nil
     @State private var image: UIImage?
     @State private var failed = false
 
@@ -229,8 +230,13 @@ struct Picture: View {
             .overlay {
                 if let image {
                     Image(uiImage: image).resizable().aspectRatio(contentMode: full && !fill ? .fit : .fill)
+                        .onAppear { onPresented?() }
                 } else if failed || asset == nil {
-                    if full && !fill { Text("Preview unavailable") } else { Image(systemName: "photo") }
+                    if full && !fill {
+                        Text("Preview unavailable").onAppear { onPresented?() }
+                    } else {
+                        Image(systemName: "photo")
+                    }
                 } else {
                     ProgressView()
                 }

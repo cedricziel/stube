@@ -15,3 +15,4 @@
 
 - [x] 4.1 Start with failing PhotoSequenceTests for mixed media, boundaries and slideshow completion. Add the full-screen viewer and restore grid focus on Back.
 - [x] 4.2 Extend libraryPages to fail on missing visible counts. Feature the selected album and clear stale cover imagery. Verify synthetic rendering, Swift tests and tvOS build.
+- [x] 4.3 Start with failing slideshowWaitsForPreview. Give each still six seconds on screen after loading, ignoring stale completions.
