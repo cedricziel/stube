@@ -27,8 +27,18 @@ async fn item_added_over_rest_is_found_over_mcp() {
     let dir = TempDir::new().unwrap();
     let env = [("STUBE_WASM_MODULES__FOLDER", packages.to_owned())];
     let found = find(&sources(&env, &dir), Vec::new).await.unwrap();
-    assert!(found.left_out().is_empty(), "{:?}", found.left_out());
+    assert_eq!(found.left_out(), []);
     let f = Fixture::with_modules(found.beside(Vec::new())).await;
+    let member = f.new_member().await;
+    f.approve_account(member).await;
+    let tools = [
+        "create_inventory",
+        "list_inventories",
+        "add_item",
+        "find_items",
+        "remove_item",
+    ];
+    f.approve_module("inventory", &tools).await;
     f.own(f.home).await;
     let admin = f.token("user", "core:read core:write core:admin", "/api", f.home);
     let on = Some(json!({"enabled": true}));
@@ -66,7 +76,6 @@ async fn item_added_over_rest_is_found_over_mcp() {
     assert_eq!(left["items"][0]["name"], "Saw");
     assert_eq!(left["items"].as_array().unwrap().len(), 1);
 
-    let member = f.new_member().await;
     let other = f.token_for(member, "agent", SCOPES, "/mcp");
     let all = json!({"inventory": made["id"]});
     let hidden = f.mcp_call(&other, "inventory_find_items", &all);

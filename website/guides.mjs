@@ -32,6 +32,7 @@ export const groups = [
       "sign-in-providers.md",
       "operations/account-recovery.md",
       "unused-file-cleanup.md",
+      "build-a-module.md",
     ],
   },
   {
