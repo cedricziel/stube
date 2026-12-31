@@ -14,9 +14,12 @@ import LinkView from "../src/LinkView.svelte";
 import MoveDialog from "../src/MoveDialog.svelte";
 import { cannotAdd, failureSentence, refOf } from "../src/moves.ts";
 import NameDialog from "../src/NameDialog.svelte";
+import NoteEditor from "../src/NoteEditor.svelte";
 import { Coming } from "../src/notes/adding.svelte.ts";
 import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
+import { editor as duEditor } from "../src/texts/editor-de.ts";
+import { editor as formalEditor } from "../src/texts/editor-de-formal.ts";
 import { files as duFiles } from "../src/texts/files-de.ts";
 import { files as formalFiles } from "../src/texts/files-de-formal.ts";
 import { frame as duFrame } from "../src/texts/frame-de.ts";
@@ -89,6 +92,7 @@ const FORMAL = {
   notes: formalWindow,
   versions: formalVersions,
   dialogs: formalDialogs,
+  editor: formalEditor,
   files: formalFiles,
   frame: formalFrame,
   handed: formalHanded,
@@ -629,6 +633,34 @@ it("shows_a_document_and_a_table_in_german", async () => {
   screen.getByRole("button", { name: "Tabelle" });
 });
 
+it("writes_a_new_note_in_german", async () => {
+  const { container } = show(NoteEditor, {
+    open: true,
+    ctx: filesContext({}),
+    created: "Reise.md",
+    parent: folderId(3),
+    label: "Verträge",
+    uploadSource: Symbol("window"),
+    discard: () => undefined,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Reise.md" }),
+  );
+  dialog.getByRole("textbox", { name: "Text von „Reise.md“" });
+  expect(container.textContent).toContain(
+    "Die Notiz wird in „Verträge“ gespeichert, wenn Sie „Notiz erstellen“ wählen.",
+  );
+  dialog.getByRole("button", { name: "Notiz erstellen" });
+  dialog.getByLabelText("Karte oder Foto");
+
+  fireEvent.click(dialog.getByRole("button", { name: "Entwurf verwerfen" }));
+  dialog.getByText(
+    "Diesen Entwurf verwerfen? Dateien, die schon im Ordner liegen, bleiben unverändert.",
+  );
+  dialog.getByRole("button", { name: "Weiter bearbeiten" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
 it("names_the_places_in_german", () => {
   show(Sidebar, {
     places: [
@@ -722,6 +754,12 @@ it("the_formal_texts_never_say_du", () => {
     unchecked(false),
     why,
   ];
+  const dialog = ({ about, discard, queued }: typeof duEditor) => [
+    about.creates(null),
+    about.lasts(false),
+    discard.sure(false),
+    queued(false),
+  ];
   const askable = (texts: typeof duWindow) => ({
     ...texts,
     problem: undefined,
@@ -762,6 +800,8 @@ it("the_formal_texts_never_say_du", () => {
       around(duFrame),
       duHanded,
       duHanded.save.again(2, "expired"),
+      duEditor,
+      dialog(duEditor),
       duPaper,
       duViewer,
       duTrash,
@@ -782,6 +822,8 @@ it("the_formal_texts_never_say_du", () => {
       around(formalFrame),
       formalHanded,
       formalHanded.save.again(2, "expired"),
+      formalEditor,
+      dialog(formalEditor),
       formalPaper,
       formalViewer,
       formalTrash,

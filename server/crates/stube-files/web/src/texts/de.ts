@@ -1,5 +1,6 @@
 import type { WindowTexts } from "./context.ts";
 import { dialogs } from "./dialogs-de.ts";
+import { editor } from "./editor-de.ts";
 import { files } from "./files-de.ts";
 import { frame } from "./frame-de.ts";
 import { handed } from "./handed-de.ts";
@@ -12,6 +13,7 @@ import { viewer } from "./viewer-de.ts";
 
 export const texts: WindowTexts = {
   dialogs,
+  editor,
   files,
   frame,
   handed,
