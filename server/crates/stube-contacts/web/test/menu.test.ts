@@ -53,7 +53,11 @@ test("a right click opens the actions of a person and not the person", async () 
 test("the page of a person offers the same actions", async () => {
   const { view, press, choose: open } = await start();
   await open(/Ada/);
-  for (const name of ["Edit", "Move to Private", "Delete"])
+  for (const name of [
+    "Edit",
+    "Move to Private",
+    "Actions for Dr. Ada Example",
+  ])
     expect(await view.findByRole("button", { name })).toBeTruthy();
   await press("Move to Private");
   expect(view.getByRole("dialog").textContent).toMatch(/Move “Dr. Ada Example”/);
