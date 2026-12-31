@@ -198,7 +198,7 @@
     if (phase !== "ready" || !base) return;
     if (own) desk.typed(noteId, drafted());
     if (saving || ticks?.waiting) return;
-    if (text === (ticks?.text ?? base.text)) desk.release(noteId);
+    if (text === (ticks?.text ?? base.text)) desk.release(noteId, base);
   });
   /** The note is a page to write in. Without its version nothing could be saved. */
   const writing = $derived(
@@ -626,7 +626,7 @@
   async function keep(quiet = false): Promise<boolean> {
     if (!changed) {
       // Until the page is ready, a draft that was refused may still be on its way into it.
-      if (phase === "ready") desk.release(noteId);
+      if (phase === "ready") desk.release(noteId, base);
       return true;
     }
     pace.saving();
@@ -651,7 +651,7 @@
       }
       // Taken back while the ticks were on their way: there is nothing to save.
       if (from && base && (text === base.text || text === pending.text)) {
-        desk.release(noteId);
+        desk.release(noteId, base);
         saving = false;
         return true;
       }

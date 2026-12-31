@@ -4,7 +4,9 @@ import { userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forget, unsaved } from "@stube/kept";
 import { INSUFFICIENT_STORAGE } from "@stube/upload";
+import { Desk } from "../../src/notes/desk.ts";
 import { hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
+import { Shelf } from "../../src/notes/shelf.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
 import { BOOK, filled, notePath, type NotesServer, openNotes } from "../../test/notes-server.ts";
 import { saveNow, textOf, write } from "../../test/writing.ts";
@@ -430,6 +432,42 @@ it.each(["no space", "no upload"])(
     await isKept(0);
   },
 );
+
+it("a_text_is_deleted_only_when_the_server_took_what_the_page_shows", async () => {
+  const server = filled();
+  const { api } = server;
+  const fetch = api.fetch.bind(api);
+  // The save lands, but its answer is lost.
+  let lose = true;
+  api.fetch = async (path, init) => {
+    const answer = await fetch(path, init);
+    if (lose && init?.method === "PUT") throw new TypeError("no answer");
+    return answer;
+  };
+  const { ctx, unmount } = openNotes(server, "/");
+  await unmount();
+  who = ctx.session;
+  const desk = new Desk(server.api, new Shelf(ctx, () => undefined));
+  const base = { file: GARDEN, etag: '"1"', text: "Beans in May" };
+  const draft = { base, book: BOOK, parent: BOOK, name: "Garden.md", text: "Beans in June" };
+  expect((await desk.save(GARDEN, draft)).unsure).toBe(true);
+  desk.typed(GARDEN, { ...draft, text: "Beans in May" });
+  desk.release(GARDEN, base);
+  lose = false;
+  // The window saves everything: the server takes June, while the page shows May.
+  expect(await desk.saveAll()).toBe(true);
+  expect(garden(server)?.text).toBe("Beans in June");
+  desk.typed(GARDEN, { ...draft, text: "Beans in May" });
+  desk.release(GARDEN, base);
+  await new Promise((done) => setTimeout(done, 600));
+  expect(await count()).toBe(1);
+  // The undone text is saved, and the page goes on from it.
+  const { written } = await desk.save(GARDEN, { ...draft, text: "Beans in May" });
+  expect(garden(server)).toMatchObject({ text: "Beans in May", version: 3 });
+  desk.release(GARDEN, written?.base);
+  await isKept(0);
+  await desk.close();
+});
 
 describe("a note the person cannot open any more", () => {
   const lost = async (status = 404) => {
