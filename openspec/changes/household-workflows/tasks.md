@@ -93,7 +93,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c2c-mint. Carry a committed crossing's approval through delivery
 
-- [ ] 12c2c-mint.1 After 12c2b-rejoin, fail `match_origin_is_private_and_clone_bound` and `consumed_match_keeps_its_original_approval`. While consuming a matching crossing, retain its stamped approval, household, event and exact subscriber in the host-only match. A clone shares its mint. A structurally identical match minted independently or during redelivery cannot borrow that identity. Preserve unapproved matches as observations with no authority. A later approval must never replace a missing or stale stamp. Verify two rules on one event, rollback and delivery retry, no foreign delivery, no identifiers in debug output, no additional public payload, WIT or module access.
+- [x] 12c2c-mint.1 After 12c2b-rejoin, fail `match_origin_is_private_and_clone_bound` and `consumed_match_keeps_its_original_approval`. While consuming a matching crossing, retain its stamped approval, household, event and exact subscriber in the host-only match. A clone shares its mint. A structurally identical match minted independently or during redelivery cannot borrow that identity. Preserve unapproved matches as observations with no authority. A later approval must never replace a missing or stale stamp. Verify two rules on one event, rollback and delivery retry, no foreign delivery, no identifiers in debug output, no additional public payload, WIT or module access.
 
 ## 12c2c. Bind one execution to one Job
 
