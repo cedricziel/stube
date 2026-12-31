@@ -371,6 +371,9 @@ public struct FilesNodesFound: Decodable, Sendable {
 public struct FilesSpace: Decodable, Sendable {
     /// Who a shared space is for; left out for a home.
     public let audience: String?
+    /// Whether the caller may change what the space holds. A folder inside it can still be
+    /// shared with them for editing when this is `false`. Older servers leave it out.
+    public let canEdit: Bool?
     /// The space id.
     public let id: String
     /// Home, shared or a handed-over home.
@@ -384,6 +387,7 @@ public struct FilesSpace: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case audience = "audience"
+        case canEdit = "can_edit"
         case id = "id"
         case kind = "kind"
         case name = "name"
