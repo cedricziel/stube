@@ -202,11 +202,26 @@ async fn committed_stock_crossings_reach_jobs() {
     assert_eq!(deliver_once(&h, &subs, home).await, Delivered::Advanced);
     let run_rows = runs(&h, home).await;
     assert_eq!(run_rows.len(), 2, "expected one run per crossing");
+    let mut run_ids: Vec<Uuid> = run_rows.iter().map(|(id, _)| *id).collect();
+    run_ids.sort_unstable();
+    run_ids.dedup();
+    assert_eq!(run_ids.len(), 2, "expected two distinct runs");
     let mut run_revisions: Vec<i64> = run_rows.iter().map(|(_, revision)| *revision).collect();
     run_revisions.sort_unstable();
     assert_eq!(run_revisions, [2, 5]);
     let job_rows = jobs(&h, home).await;
     assert_eq!(job_rows.len(), 2, "expected one opaque job per run");
+    let payloads: Vec<serde_json::Value> = job_rows
+        .iter()
+        .map(|(_, _, payload, _)| serde_json::from_str(payload).unwrap())
+        .collect();
+    for run_id in &run_ids {
+        let expected = serde_json::json!({"run_id": run_id.to_string()});
+        assert!(
+            payloads.contains(&expected),
+            "missing job payload for run {run_id}"
+        );
+    }
     assert_opaque(&job_rows, LABEL);
-    assert_eq!(receipt_revisions(&h, home).await, [] as [i64; 0]);
+    assert_eq!(receipt_revisions(&h, home).await, Vec::<i64>::new());
 }
