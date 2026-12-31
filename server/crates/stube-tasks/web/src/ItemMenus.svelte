@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends Task, L extends List">
   import { Menu, type MenuItem, type Point } from "@stube/ui";
-  import { completeWord, onPhone, type List, type Task } from "./item-actions.ts";
+  import { changes, completeWord, onPhone, type List, type Task } from "./item-actions.ts";
 
   /** The menu of a task and of a list. The owner puts `itemMenu` with `ask` on both. */
   let {
@@ -16,6 +16,9 @@
     open,
     editList,
     removeList,
+    owns,
+    share,
+    leave,
   }: {
     tasks: readonly T[];
     lists: readonly L[];
@@ -33,6 +36,11 @@
     open: (id: string) => void;
     editList: (list: L) => void;
     removeList: (list: L) => void;
+    /** Whether the person added it, and shares, renames and deletes it. */
+    owns: (list: L) => boolean;
+    share: (list: L) => void;
+    /** Ends the share that names this person, if there is one. */
+    leave: (list: L) => (() => void) | undefined;
   } = $props();
 
   /** `moving` when the menu offers the lists to move the task to. */
@@ -63,7 +71,7 @@
 
   function moveItems(task: T, prefix: string): MenuItem[] {
     return lists
-      .filter((list) => list.id !== current?.id)
+      .filter((list) => list.id !== current?.id && changes(list))
       .map((list) => ({
         id: "move-" + list.id,
         label: prefix + list.name,
@@ -117,6 +125,7 @@
 
   function listItems(list: L): MenuItem[] {
     const elsewhere = list.id !== current?.id;
+    const left = leave(list);
     const first = (act: (list: L) => void) => () => {
       if (elsewhere) open(list.id);
       next = { id: list.id, act };
@@ -135,8 +144,31 @@
             },
           ]
         : []),
-      // The private list keeps its name.
-      ...(list.kind === "private"
+      ...(owns(list)
+        ? [
+            {
+              id: "share",
+              label: "Share list",
+              disabled: busy,
+              onselect: () => {
+                share(list);
+              },
+            },
+          ]
+        : []),
+      ...(left
+        ? [
+            {
+              id: "leave",
+              label: "Leave list",
+              danger: true,
+              disabled: busy,
+              onselect: left,
+            },
+          ]
+        : []),
+      // The private list keeps its name, and one of somebody else is theirs to name.
+      ...(list.kind === "private" || (list.kind === "added" && !owns(list))
         ? []
         : [
             {

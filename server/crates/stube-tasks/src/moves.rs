@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::{
     chores::Chore,
     deletions::Kind,
+    lists::SeenBy,
     search::{self, Indexed},
     shopping::Item,
     store::{Store, failed},
@@ -34,7 +35,7 @@ pub(super) async fn apply(
     let from = found.as_ref().ok().and_then(|task| task.list);
     store.people(ctx, from).await?;
     let task = found?;
-    let to = store.list(Some(input.list_id), kind).await?;
+    let to = store.list_to_change(Some(input.list_id), kind).await?;
     if task.revision != input.revision {
         return Err(Problem::core(CoreProblem::Conflict));
     }
@@ -96,7 +97,7 @@ pub(super) async fn apply(
             (Indexed::Chore, json!(chore), revision)
         }
     };
-    if !from.is_some_and(|list| store.only_mine(list)) {
+    if !from.is_some_and(|list| store.is_own(list)) {
         search::remove(ctx, &mut store.tx, indexed, id, revision).await?;
     }
     search::sync(ctx, &mut store.tx, indexed, new).await?;
@@ -126,7 +127,7 @@ async fn words(ctx: &ModuleCtx, principal: &Principal, kind: Kind, args: &Value)
     let (id, list) = (named("id")?, named("list_id")?);
     let mut store = Store::open(ctx, principal).await.ok()?;
     let from = store.task(kind, id).await.ok()?.list;
-    let to = store.list(Some(list), kind).await.ok()?;
+    let to = store.list_to_change(Some(list), kind).await.ok()?;
     let (text, assignee, more): (String, Option<Uuid>, bool) = sqlx::query_as(match kind {
         Kind::Item => {
             "SELECT label,NULL::uuid,coalesce(has_more,false) FROM shopping_items
@@ -157,12 +158,16 @@ async fn words(ctx: &ModuleCtx, principal: &Principal, kind: Kind, args: &Value)
             .ok()?;
         let name = short(&name, 20);
         let seen = if store.is_added(list) {
-            "To a list of yours, seen only by you"
+            match store.seen(ctx, list).await.ok()? {
+                (SeenBy::You, _) => "To a list of yours, seen only by you".to_owned(),
+                (_, words) => format!("To an added list, {words}"),
+            }
         } else {
-            "To the household, seen by all but guests"
+            "To the household, seen by all but guests".to_owned()
         };
-        // More people see on their phones what only the caller saw.
-        let wider = from.is_some_and(|id| store.only_mine(id)) && !store.only_mine(list);
+        // People see on their phones what they did not see before.
+        let before = store.audience(ctx, from).await.ok()?;
+        let wider = !store.audience(ctx, to).await.ok()?.is_subset(&before);
         let notes = if more && wider {
             ", with what a phone added, such as notes"
         } else {

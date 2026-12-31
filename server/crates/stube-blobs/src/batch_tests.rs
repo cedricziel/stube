@@ -193,7 +193,10 @@ async fn a_failed_write_claims_nothing_and_leaves_no_row_without_an_object() {
         first.send(false).unwrap();
     });
 
-    assert!(matches!(failed, Err(BlobError::Backend(_))), "{failed:?}");
+    assert!(
+        matches!(failed, Err(BlobError::Unavailable(_))),
+        "{failed:?}"
+    );
     let left = fx.holdings().await;
     // The two written ones are stored and unused: the collection finds them.
     assert_eq!(left.blobs, ["present"; 2]);

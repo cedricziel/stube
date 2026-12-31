@@ -54,6 +54,7 @@ import UIKit
     AppChannels.registerForBackup(messenger: messenger)
     registerShareSnapshot(messenger: messenger)
     PhotoSaveChannel.register(messenger: messenger)
+    ThumbnailChannel.register(messenger: messenger)
     // The window schedules and cancels; the tasks themselves run on the headless engine.
     BackgroundTasksChannel.register(messenger: messenger, serves: false)
     // The person's own run, kept going by the system when they leave the app (iOS 26 and later).

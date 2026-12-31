@@ -800,10 +800,18 @@ void main() {
       expect(now().phase, PhotosBackupPhase.waiting);
       expect(now().waitingCount, 2);
       expect(now().waiting, hasLength(2));
+      expect(now().savedCount, 1);
+      final since = now().heldSince;
+      expect(since, isNotNull);
       final read = reads.reads;
       controller.runObserver(waiting);
       await pumpEventQueue();
       expect(reads.reads, read, reason: 'read once as the wait begins');
+      expect(now().heldSince, since, reason: 'the wait began once');
+
+      controller.runObserver(_p(found: 3, total: 3, done: 1, active: 1));
+      await pumpEventQueue();
+      expect(now().heldSince, isNull);
     });
 
     test('after_a_run_nothing_is_said_to_wait_for_its_turn', () async {
@@ -1103,7 +1111,7 @@ void main() {
         running = start();
       });
       await until(tester, (s) => s.progress?.doneItems == 2);
-      expect(find.text('1 left'), findsOneWidget);
+      expect(find.text('1 to go'), findsOneWidget);
       expect(find.text('20 B of 30 B'), findsOneWidget);
       await tester.runAsync(() async {
         linker.holdFor['IMG_1.jpg']!.complete();
@@ -1212,7 +1220,7 @@ void main() {
         _p(found: 3, total: 3, done: 1, bytes: 10, bytesTotal: 30),
       );
       await tester.pump();
-      expect(find.text('2 left'), findsOneWidget);
+      expect(find.text('2 to go'), findsOneWidget);
       expect(find.text('10 B of 30 B'), findsOneWidget);
       await leave(tester);
     });
@@ -1263,7 +1271,7 @@ void main() {
       await until(tester, (s) => s.hold == PhotosBackupHold.waitingForWifi);
 
       expect((ended! as RunEnded).stopReason, 'waiting-for-wifi');
-      expect(find.text('Waiting for Wi-Fi'), findsOneWidget);
+      expect(find.text('Waiting for Wi-\u2060Fi'), findsOneWidget);
       expect(find.text('Press “Back up now” to carry on'), findsWidgets);
       expect(find.textContaining('up to date'), findsNothing);
     });
@@ -1281,7 +1289,7 @@ void main() {
 
       controller.runObserver(_p(found: 2, total: 2, done: 1, active: 1));
       await until(tester, (s) => s.phase == PhotosBackupPhase.backingUp);
-      expect(find.text('1 left'), findsOneWidget);
+      expect(find.text('1 to go'), findsOneWidget);
       await leave(tester);
     });
 

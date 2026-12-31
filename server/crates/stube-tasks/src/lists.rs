@@ -7,7 +7,7 @@ use stube_sdk::{
     BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
     ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
     authz::AuthzTypeDef,
-    collections::added::{LIMIT, NameRefused, valid_name},
+    collections::added::{self, LIMIT, NameRefused, valid_name},
     db::sqlx::{self, AssertSqlSafe},
     query_fingerprint,
     time::{OffsetDateTime, format_description::well_known::Rfc3339},
@@ -21,11 +21,27 @@ pub(super) fn list_type() -> AuthzTypeDef {
         .visibility("view")
 }
 
-/// Renders a list found by search or by its ID.
-pub(super) struct Resolver;
+/// Renders a list found by search, by its ID or in a share.
+pub(super) struct Resolver {
+    /// One that a person added. The core asks for those that the caller can see.
+    added: bool,
+}
+
+impl Resolver {
+    pub(super) const ALL: [Self; 2] = [Self { added: false }, Self { added: true }];
+
+    const fn type_name(&self) -> &'static str {
+        if self.added { ADDED.name() } else { "list" }
+    }
+}
+
 impl ObjectResolver for Resolver {
     fn object_type(&self) -> &'static str {
-        "tasks/list"
+        if self.added {
+            "tasks/added"
+        } else {
+            "tasks/list"
+        }
     }
     fn resolve<'a>(
         &'a self,
@@ -36,13 +52,15 @@ impl ObjectResolver for Resolver {
         Box::pin(async move {
             let ids: Vec<_> = ids
                 .iter()
-                .filter(|id| id.module() == "tasks" && id.type_name() == "list")
+                .filter(|id| id.module() == "tasks" && id.type_name() == self.type_name())
                 .map(GlobalId::uuid)
                 .collect();
             let mut tx = ctx.begin(scope).await?;
-            let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(
-                "SELECT id,name,now() FROM household_lists WHERE id=ANY($1) AND deleted_at IS NULL",
-            )
+            let rows: Vec<(Uuid, String, OffsetDateTime)> = sqlx::query_as(if self.added {
+                "SELECT id,name,now() FROM lists WHERE id=ANY($1) AND added AND deleted_at IS NULL"
+            } else {
+                "SELECT id,name,now() FROM household_lists WHERE id=ANY($1) AND deleted_at IS NULL"
+            })
             .bind(ids)
             .fetch_all(tx.conn())
             .await
@@ -50,7 +68,7 @@ impl ObjectResolver for Resolver {
             tx.commit().await?;
             rows.into_iter()
                 .map(|(id, name, read)| {
-                    let global = GlobalId::from_parts("tasks", "list", id)
+                    let global = GlobalId::from_parts("tasks", self.type_name(), id)
                         .map_err(|e| Problem::internal(&e))?;
                     Ok(ObjectSummary::new(
                         global,
@@ -84,16 +102,35 @@ pub(super) struct Which {
     deleted: bool,
 }
 
+/// Who sees a list now.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SeenBy {
+    You,
+    Household,
+    People,
+}
+
 #[derive(Serialize)]
 pub(super) struct List {
     pub(super) id: Uuid,
     name: String,
     revision: i64,
     legacy: Option<String>,
-    /// False for the original lists, which apps without named lists still use, and for Private.
+    /// False for the original lists, which apps without named lists still use, for Private, and
+    /// for an added one of somebody else.
     deletable: bool,
-    /// Who sees it.
     kind: &'static str,
+    /// Whether the caller can change its tasks, with the scopes that they have here.
+    can_change: bool,
+    seen_by: SeenBy,
+    /// Only for an added one: whose it is. Missing once that account is gone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+    /// The others who see it. Only with `People`, and only for who can change it, because they
+    /// publish there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    people: Option<Vec<String>>,
     /// How many tasks are in it, completed ones too.
     tasks: i64,
     /// Only for a deleted one: until when it can come back (RFC 3339).
@@ -102,22 +139,91 @@ pub(super) struct List {
 }
 
 type Row = (Uuid, String, i64, Option<String>, i32, i64);
-impl From<Row> for List {
-    fn from((id, name, revision, legacy, kind, tasks): Row) -> Self {
-        Self {
+
+fn person(account: Uuid) -> String {
+    format!("stube:core:account:{account}")
+}
+
+impl Store {
+    /// Who sees a list that the caller can use, and with `People` the others.
+    async fn seen_by(&mut self, ctx: &ModuleCtx, id: Uuid) -> Result<(SeenBy, Vec<Uuid>), Problem> {
+        if self.is_private(id) {
+            return Ok((SeenBy::You, Vec::new()));
+        }
+        if !self.is_added(id) {
+            return Ok((SeenBy::Household, Vec::new()));
+        }
+        let mut audience = ADDED.audience(ctx, &mut self.tx, id).await?;
+        if audience.household {
+            return Ok((SeenBy::Household, Vec::new()));
+        }
+        audience
+            .accounts
+            .retain(|other| *other != self.caller.uuid());
+        audience.accounts.sort_unstable();
+        Ok(match audience.accounts {
+            others if others.is_empty() => (SeenBy::You, others),
+            others => (SeenBy::People, others),
+        })
+    }
+
+    /// Who sees a list, also in the words of a question.
+    pub(super) async fn seen(
+        &mut self,
+        ctx: &ModuleCtx,
+        id: Uuid,
+    ) -> Result<(SeenBy, String), Problem> {
+        let (seen_by, others) = self.seen_by(ctx, id).await?;
+        let words = match (seen_by, others.len()) {
+            (SeenBy::You, _) => "seen only by you".to_owned(),
+            (SeenBy::Household, _) => "seen by all but guests".to_owned(),
+            // As in the list, only who can change it learns how many there are.
+            (SeenBy::People, _) if !self.changes(Some(id)) => "seen by other people too".to_owned(),
+            (SeenBy::People, 1) => "seen by you and 1 other person".to_owned(),
+            (SeenBy::People, n) => format!("seen by you and {n} other people"),
+        };
+        Ok((seen_by, words))
+    }
+
+    /// A list as the caller sees it. `deleted` has those that they can bring back.
+    async fn described(
+        &mut self,
+        ctx: &ModuleCtx,
+        row: Row,
+        deleted: &[added::Row],
+    ) -> Result<List, Problem> {
+        let (id, name, revision, legacy, kind, tasks) = row;
+        let deleted = deleted.iter().find(|row| row.id == id);
+        // Nobody finds a deleted one but who can bring it back.
+        let (seen_by, others) = match deleted {
+            Some(_) => (SeenBy::You, Vec::new()),
+            None => self.seen_by(ctx, id).await?,
+        };
+        let can_change = deleted.is_none() && self.writes && self.changes(Some(id));
+        let named = can_change && seen_by == SeenBy::People;
+        let added = deleted.or_else(|| self.added.iter().find(|row| row.id == id));
+        let until = deleted.and_then(added::Row::kept_until);
+        let until = until.map(|until| until.format(&Rfc3339)).transpose();
+        Ok(List {
             id,
             name,
             revision,
-            deletable: legacy.is_none() && kind != PRIVATE,
+            deletable: legacy.is_none()
+                && kind != PRIVATE
+                && added.is_none_or(|row| row.owner == Some(self.caller.uuid())),
             legacy,
             kind: match kind {
                 SHARED => "shared",
                 PRIVATE => "private",
                 _ => "added",
             },
+            can_change,
+            seen_by,
+            owner: added.and_then(|row| row.owner).map(person),
+            people: named.then(|| others.into_iter().map(person).collect()),
             tasks,
-            restorable_until: None,
-        }
+            restorable_until: until.map_err(|e| Problem::internal(&e))?,
+        })
     }
 }
 
@@ -137,7 +243,7 @@ fn columns() -> String {
     ROW.replace("{kind}", KIND)
 }
 
-async fn one(store: &mut Store, id: Uuid) -> Result<List, Problem> {
+async fn one(ctx: &ModuleCtx, store: &mut Store, id: Uuid) -> Result<List, Problem> {
     let columns = columns();
     let row: Row = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {columns} FROM lists WHERE id=$1"
@@ -146,7 +252,7 @@ async fn one(store: &mut Store, id: Uuid) -> Result<List, Problem> {
     .fetch_one(store.tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    Ok(row.into())
+    store.described(ctx, row, &[]).await
 }
 
 /// Makes the household's first two lists, when nobody has opened Tasks yet.
@@ -216,7 +322,6 @@ pub(super) async fn page(
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    store.into_transaction().commit().await?;
     let next_cursor = if rows.len() > limit as usize {
         rows.pop();
         rows.last()
@@ -225,13 +330,11 @@ pub(super) async fn page(
     } else {
         None
     };
-    let mut items: Vec<List> = rows.into_iter().map(List::from).collect();
-    for list in &mut items {
-        let until = deleted.iter().find(|row| row.id == list.id);
-        let until = until.and_then(stube_sdk::collections::added::Row::kept_until);
-        let until = until.map(|until| until.format(&Rfc3339)).transpose();
-        list.restorable_until = until.map_err(|e| Problem::internal(&e))?;
+    let mut items = Vec::with_capacity(rows.len());
+    for row in rows {
+        items.push(store.described(ctx, row, &deleted).await?);
     }
+    store.into_transaction().commit().await?;
     Ok(Page { items, next_cursor })
 }
 
@@ -282,17 +385,21 @@ pub(super) async fn create(
                     "You can add {LIMIT} lists. A deleted one counts until it is gone for good."
                 ))
             })?;
-            made.id
+            let id = made.id;
+            store.adopt(made);
+            id
         }
         Some(_) => {
             let error = FieldError::new("/kind", "Choose shared or added.");
             return Err(Problem::validation([error]));
         }
     };
-    one(store, id).await
+    one(ctx, store, id).await
 }
 
+/// An added list is renamed by its owner alone, for everyone who sees it.
 pub(super) async fn rename(
+    ctx: &ModuleCtx,
     store: &mut Store,
     id: Uuid,
     name: &str,
@@ -301,6 +408,10 @@ pub(super) async fn rename(
     store.known(id)?;
     if store.is_private(id) {
         return Err(refused("default-list", "An original list stays"));
+    }
+    let added = store.added.iter().find(|row| row.id == id);
+    if added.is_some_and(|row| row.owner != Some(store.caller.uuid())) {
+        return Err(Problem::core(CoreProblem::Forbidden));
     }
     let name = named(name)?;
     let failed = |e: sqlx::Error| Problem::internal(&e);
@@ -321,7 +432,7 @@ pub(super) async fn rename(
         .execute(store.tx.conn())
         .await
         .map_err(failed)?;
-    one(store, id).await
+    one(ctx, store, id).await
 }
 
 #[derive(Serialize)]
@@ -400,17 +511,21 @@ pub(super) async fn delete(
     Ok(Deleted { id })
 }
 
-/// Brings back a list that the caller deleted, with the tasks that were in it.
+/// Brings back a list that the caller deleted, with the tasks that were in it, only for them.
 pub(super) async fn restore(
     ctx: &ModuleCtx,
     p: &Principal,
     store: &mut Store,
     id: Uuid,
 ) -> Result<List, Problem> {
+    let deleted = store.deleted(ctx, p).await?;
     ADDED.restore(ctx, &mut store.tx, p, id).await?;
     ADDED.found_again(ctx, &mut store.tx, id).await?;
     raise_revision(&mut store.tx, id).await?;
-    one(store, id).await
+    if let Some(row) = deleted.into_iter().find(|row| row.id == id) {
+        store.adopt(row);
+    }
+    one(ctx, store, id).await
 }
 
 async fn raise_revision(tx: &mut HouseholdTx, id: Uuid) -> Result<(), Problem> {
@@ -429,7 +544,8 @@ pub(super) async fn question(ctx: &ModuleCtx, p: &Principal, args: &Value) -> St
         let id = args["id"].as_str()?.parse().ok()?;
         let mut store = Store::open(ctx, p).await.ok()?;
         store.known(id).ok()?;
-        let list = one(&mut store, id).await.ok()?;
+        let list = one(ctx, &mut store, id).await.ok()?;
+        let (seen_by, seen) = store.seen(ctx, id).await.ok()?;
         store.into_transaction().commit().await.ok()?;
         let tasks = match list.tasks {
             1 => "its 1 task".to_owned(),
@@ -437,13 +553,49 @@ pub(super) async fn question(ctx: &ModuleCtx, p: &Principal, args: &Value) -> St
         };
         let name = crate::moves::short(&list.name, 40);
         Some(match list.kind {
-            "added" => format!(
-                "With {tasks}, restorable for 30 days: Added list, seen only by you ({name})"
-            ),
+            "added" => {
+                // Nobody else gets it back with the list.
+                let alone = if seen_by == SeenBy::You {
+                    ""
+                } else {
+                    ", then only for you"
+                };
+                format!("With {tasks}, restorable for 30 days{alone}: Added list, {seen} ({name})")
+            }
             _ => format!("Only when it is empty: List of the household ({name})"),
         })
     };
     known.await.unwrap_or_else(|| "Unknown list".to_owned())
+}
+
+/// What others get with a share, for the question before an assistant gives one. Who can change
+/// a list also finds what was deleted in it and can still come back.
+pub(super) async fn gained(ctx: &ModuleCtx, p: &Principal, args: &Value) -> String {
+    let known = async {
+        let id: GlobalId = args["object"].as_str()?.parse().ok()?;
+        let mut store = Store::open(ctx, p).await.ok()?;
+        store.known(id.uuid()).ok()?;
+        let list = one(ctx, &mut store, id.uuid()).await.ok()?;
+        store.into_transaction().commit().await.ok()?;
+        Some(list.tasks)
+    };
+    let tasks = match known.await {
+        Some(1) => "Its 1 task".to_owned(),
+        Some(tasks) if tasks > 1 => format!("All {tasks} tasks"),
+        // An empty one gets tasks later, and a number that cannot be read is not hidden.
+        _ => "All its tasks".to_owned(),
+    };
+    let can = match args["new_role"].as_str().or(args["role"].as_str()) {
+        Some("viewer") => " can be seen",
+        _ => " can be seen and changed",
+    };
+    let subject = args["subject"].as_str().unwrap_or_default();
+    let later = if subject.starts_with("stube:core:household:") {
+        ", also by people who join later"
+    } else {
+        ""
+    };
+    format!("{tasks}{can}{later}")
 }
 
 fn refused(slug: &'static str, title: &'static str) -> Problem {

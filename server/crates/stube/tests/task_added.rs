@@ -10,38 +10,19 @@ mod net;
 mod parity;
 #[path = "common/task_people.rs"]
 mod people;
+#[path = "common/task_ways.rs"]
+mod ways;
 
-use parity::{Fixture, Reply};
+use parity::Fixture;
 use people::{API, Person, setup, text};
 use serde_json::{Value, json};
 use stube_sdk::db::sqlx;
-use uuid::Uuid;
+use ways::{add, asked, key, lists, member, shape, ways};
 
 const NONE: [Value; 0] = [];
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
 const INVALID: &str = "urn:stube:problem:validation";
-
-async fn member(f: &Fixture) -> Person {
-    Person::new(f, f.new_member().await).await
-}
-
-fn key() -> Value {
-    json!(Uuid::now_v7())
-}
-
-fn add(f: &Fixture, who: &Person, name: &str) -> Value {
-    who.send(f, "POST", "/lists", json!({"name": name, "kind": "added"}))
-}
-
-/// The lists as REST and MCP both show them.
-fn lists(f: &Fixture, who: &Person, deleted: bool) -> Vec<Value> {
-    let path = format!("/lists?deleted={deleted}");
-    let listed = who.send(f, "GET", &path, Value::Null);
-    let tool = who.tool(f, "list_lists", &json!({"deleted": deleted}));
-    assert_eq!(tool.structured(), &listed, "{}", tool.text);
-    listed["items"].as_array().unwrap().clone()
-}
 
 fn added(f: &Fixture, who: &Person) -> Vec<Value> {
     let mut lists = lists(f, who, false);
@@ -58,19 +39,6 @@ async fn role(f: &Fixture, who: &Person, role: &str) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-}
-
-/// What an answer says, without what differs between two requests.
-fn shape(answer: &Reply, by_tool: bool) -> Value {
-    let mut problem = if by_tool {
-        answer.tool_problem().clone()
-    } else {
-        answer.body.clone()
-    };
-    for key in ["instance", "trace_id", "request_id"] {
-        problem.as_object_mut().unwrap().remove(key);
-    }
-    problem
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -90,7 +58,8 @@ async fn create_list_parity() {
         assert_eq!(
             *list,
             json!({"id": list["id"], "name": name, "revision": 0, "legacy": null,
-                   "deletable": true, "kind": "added", "tasks": 0})
+                   "deletable": true, "kind": "added", "can_change": true, "seen_by": "you",
+                   "owner": format!("stube:core:account:{}", anna.account.uuid()), "tasks": 0})
         );
     }
     let kinds: Vec<_> = lists(&f, &anna, false)
@@ -233,122 +202,6 @@ async fn added_list_is_unknown_to_others() {
     }
 }
 
-/// Every way that takes the ID of a list or of something in it.
-#[expect(clippy::too_many_lines, reason = "a table with one entry for each way")]
-fn ways(who: &Person, own: &Value) -> [(&'static str, &'static str, &'static str, Value); 17] {
-    let weekly = json!({"title": "Mine", "due_on": "2027-01-05", "assignee": who.account});
-    let with = |more: Value| {
-        let mut weekly = weekly.clone();
-        let more = more.as_object().unwrap().clone();
-        weekly.as_object_mut().unwrap().extend(more);
-        weekly
-    };
-    [
-        (
-            "list",
-            "list_shopping",
-            "GET /shopping?list_id=ID",
-            json!({"list_id": 0}),
-        ),
-        (
-            "list",
-            "list_chores",
-            "GET /chores?list_id=ID",
-            json!({"list_id": 0}),
-        ),
-        (
-            "list",
-            "add_item",
-            "POST /shopping",
-            json!({"label": "Mine", "list_id": 0}),
-        ),
-        (
-            "list",
-            "add_items",
-            "POST /shopping/batch",
-            json!({"labels": ["Mine"], "list_id": 0}),
-        ),
-        (
-            "list",
-            "add_chore",
-            "POST /chores",
-            with(json!({"list_id": 0})),
-        ),
-        (
-            "list",
-            "clear_completed",
-            "POST /shopping/clear-completed",
-            json!({"list_id": 0}),
-        ),
-        (
-            "list",
-            "rename_list",
-            "PUT /lists/ID",
-            json!({"id": 0, "name": "Mine", "revision": 0}),
-        ),
-        (
-            "list",
-            "delete_list",
-            "DELETE /lists/ID?revision=0",
-            json!({"id": 0, "revision": 0}),
-        ),
-        (
-            "list",
-            "restore_list",
-            "POST /lists/ID/restore",
-            json!({"id": 0}),
-        ),
-        (
-            "own",
-            "move_item",
-            "POST /shopping/OWN/move",
-            json!({"id": own["id"], "list_id": 0, "revision": own["revision"]}),
-        ),
-        (
-            "item",
-            "set_checked",
-            "PUT /shopping/ID/checked",
-            json!({"id": 0, "checked": true, "revision": 0}),
-        ),
-        (
-            "item",
-            "rename_item",
-            "PUT /shopping/ID",
-            json!({"id": 0, "label": "Mine", "revision": 0}),
-        ),
-        (
-            "item",
-            "delete_item",
-            "DELETE /shopping/ID?revision=0",
-            json!({"id": 0, "revision": 0}),
-        ),
-        (
-            "chore",
-            "edit_chore",
-            "PUT /chores/ID",
-            with(json!({"id": 0, "revision": 0})),
-        ),
-        (
-            "chore",
-            "complete_chore",
-            "POST /chores/ID/complete",
-            json!({"id": 0, "due_on": "2027-01-05", "take_over": true}),
-        ),
-        (
-            "chore",
-            "delete_chore",
-            "DELETE /chores/ID?revision=0",
-            json!({"id": 0, "revision": 0}),
-        ),
-        (
-            "deletion",
-            "undo_delete",
-            "POST /deletions/ID/restore",
-            json!({"id": 0}),
-        ),
-    ]
-}
-
 async fn finds_nothing(is: &str, half: usize) {
     let f = setup().await;
     let anna = member(&f).await;
@@ -374,27 +227,14 @@ async fn finds_nothing(is: &str, half: usize) {
             _ => &list["id"],
         };
         let ask = |id: &Value| {
-            let (method, path) = route.split_once(' ').unwrap();
-            let path = path
-                .replace("OWN", text(&own["id"]))
-                .replace("ID", text(id));
-            let mut args: Value =
-                serde_json::from_str(&args.to_string().replace("id\":0", &format!("id\":{id}")))
-                    .unwrap();
-            let mut body = args.clone();
-            body.as_object_mut().unwrap().remove("id");
-            if !tool.starts_with("list") {
-                args["idempotency_key"] = key();
-            }
-            let rest = who.rest(&f, method, &path, body);
+            let [rest, called] = asked(&f, &who, &own, (tool, route, &args), id);
             assert_eq!((rest.status, rest.problem()), (404, NOT_FOUND), "{route}");
-            let called = who.tool(&f, tool, &args);
             assert_eq!(called.tool_problem()["type"], NOT_FOUND, "{}", called.text);
             [shape(&rest, false), shape(&called, true)]
         };
         assert_eq!(ask(id), ask(&key()), "{route}");
     }
-    // Nor through the core. Nobody can share it yet, its owner neither.
+    // Nor through the core, where only its owner shares it.
     let ids = [
         ("added", &list["id"]),
         ("list", &list["id"]),
@@ -411,10 +251,8 @@ async fn finds_nothing(is: &str, half: usize) {
     }
     let share = json!({"object": ids[0], "role": "viewer",
                        "subject": format!("stube:core:account:{}", who.account.uuid())});
-    for person in [&who, &anna] {
-        let shared = f.rest(&person.user, "POST", "/api/v1/shares", Some(share.clone()));
-        assert!((400..500).contains(&shared.status), "{}", shared.text);
-    }
+    let shared = f.rest(&who.user, "POST", "/api/v1/shares", Some(share));
+    assert_eq!((shared.status, shared.problem()), (404, NOT_FOUND));
     assert_eq!(lists(&f, &who, false)[0]["tasks"], 1);
     assert_eq!(anna.found(&f, &list["id"]), all);
     f.stop().await;

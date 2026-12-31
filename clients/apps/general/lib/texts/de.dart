@@ -2,6 +2,8 @@ import '../files_link.dart';
 import 'devices_texts.dart';
 import 'devices_texts_de.dart';
 import 'hub_texts.dart';
+import 'list_share_texts.dart';
+import 'list_share_texts_de.dart';
 import 'members_texts.dart';
 import 'members_texts_de.dart';
 import 'tasks_texts.dart';
@@ -28,6 +30,8 @@ class GermanHubTexts extends HubTexts {
   String valueNotCopied(String label) => '$label: Kopieren ging nicht.';
   @override
   TasksTexts get tasksTexts => const GermanTasksTexts();
+  @override
+  ListShareTexts get listShare => const GermanListShareTexts();
   @override
   String get welcome =>
       'Die Dateien und Apps deiner Familie, auf eurem eigenen Server zu Hause.';
@@ -598,6 +602,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
   TransfersTexts get transfers => const GermanTransfersTexts(formal: true);
   @override
   TasksTexts get tasksTexts => const FormalGermanTasksTexts();
+  @override
+  ListShareTexts get listShare => const GermanListShareTexts(formal: true);
   @override
   String get welcome =>
       'Die Dateien und Apps Ihrer Familie, auf Ihrem eigenen Server zu Hause.';

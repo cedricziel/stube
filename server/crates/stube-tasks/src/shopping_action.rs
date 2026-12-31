@@ -1,5 +1,6 @@
 //! Host-dispatched shopping action: one unchecked item per household execution key.
 
+use http::StatusCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use stube_sdk::{
@@ -14,7 +15,7 @@ use crate::{
     deletions::Kind,
     search::{self, Indexed},
     shopping::valid_text,
-    store::failed,
+    store::{Hold, failed},
 };
 
 const ACTION: &str = "tasks.add-shopping-item";
@@ -53,14 +54,21 @@ pub(crate) async fn execute(
     let label = valid_text(&input.label)
         .map_err(|why| Problem::validation([FieldError::new("/label", why)]))?;
 
-    let mut store = Store::open(ctx, actor).await?;
     // Holds back membership and access changes until this transaction commits.
-    ctx.authz()?.write(&mut store.tx, actor, &[], &[]).await?;
+    let mut store = Store::holding(ctx, actor, Hold::Together)
+        .await
+        .map_err(|problem| {
+            // Nobody signs in for an action, so someone who left is only not allowed.
+            if problem.status() == StatusCode::UNAUTHORIZED {
+                return Problem::core(CoreProblem::Forbidden);
+            }
+            problem
+        })?;
     let account = store.caller.uuid();
     store.household()?;
 
     let list_id = input.list_id.uuid();
-    if store.only_mine(list_id) {
+    if store.is_own(list_id) {
         return Err(Problem::core(CoreProblem::Forbidden));
     }
     let _ = store.list(Some(list_id), Kind::Item).await?;

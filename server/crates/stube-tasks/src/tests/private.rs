@@ -140,7 +140,7 @@ async fn private_list_is_deleted_after_30_days() {
     let mut store = Store::open(&ctx, &anna).await.unwrap();
     let list = store.private;
     let cake = store.add_item_to("Cake", list).await.unwrap().id;
-    crate::deletions::delete(&mut store, Kind::Item, cake, 0)
+    crate::deletions::delete(&ctx, &mut store, (Kind::Item, cake), 0)
         .await
         .unwrap();
     store.into_transaction().commit().await.unwrap();
