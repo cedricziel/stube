@@ -38,6 +38,7 @@ class PullRequestJobs(unittest.TestCase):
         affected = runpy.run_path(SCRIPT)["affected"]
         for path, jobs in {
             "README.md": "",
+            "examples/modules/inventory/src/lib.rs": "rust",
             "website/index.html": "",
             "web/shell/test/pwa.test.ts": "web",
             "docs/design/stube-mark.svg": "web image",
