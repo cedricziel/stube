@@ -5,8 +5,12 @@ import { render } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
 import App from "../src/App.svelte";
+import CopyLink from "../src/CopyLink.svelte";
+import Details from "../src/Details.svelte";
 import { Formats, sortItems } from "../src/format.ts";
 import Items from "../src/Items.svelte";
+import MoveDialog from "../src/MoveDialog.svelte";
+import { cannotAdd, failureSentence, refOf } from "../src/moves.ts";
 import NameDialog from "../src/NameDialog.svelte";
 import { Coming } from "../src/notes/adding.svelte.ts";
 import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
@@ -24,6 +28,7 @@ import { versions as duVersions } from "../src/texts/versions-de.ts";
 import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
 import SearchPane from "../src/SearchPane.svelte";
+import SharedCell from "../src/SharedCell.svelte";
 import Sidebar from "../src/Sidebar.svelte";
 import { placeLink } from "../src/places.ts";
 import ComingLine from "../src/write/ComingLine.svelte";
@@ -332,7 +337,7 @@ it("opens_a_folder_of_the_files_window_in_german", async () => {
   const { container } = show(App, {
     ctx: filesContext({ api: { ...SPACES, ...folder(home, [rent]) } }),
   });
-  await screen.findByText("1 Element");
+  await screen.findByText("1 Objekt");
   screen.getByRole("listbox", { name: "Eigene Dateien" });
   for (const name of ["Neuer Ordner", "Neue Notiz", "Hochladen", "Details"])
     screen.getByRole("button", { name });
@@ -356,10 +361,97 @@ it("says_in_german_where_items_went", () => {
     "„Miete.pdf“ wurde nach „Verträge“ verschoben.",
   );
   expect(formalFrame.trashed(undefined, 3)).toBe(
-    "3 Elemente sind im Papierkorb.",
+    "3 Objekte sind im Papierkorb.",
   );
   expect(formalFrame.cut("Miete.pdf", 1)).toBe(
-    "„Miete.pdf“ ist ausgeschnitten. Öffnen Sie einen Ordner und fügen Sie das Element dort ein.",
+    "„Miete.pdf“ ist ausgeschnitten. Öffnen Sie einen Ordner und fügen Sie das Objekt dort ein.",
+  );
+});
+
+it("moves_items_in_german", async () => {
+  const from = node(folderId(3), "Verträge");
+  const rent = node(fileId(5), "Miete.pdf");
+  show(MoveDialog, {
+    open: true,
+    api: filesContext({ api: { ...SPACES, ...folder(from, [rent]) } }).api,
+    signal: new AbortController().signal,
+    items: [rent],
+    from,
+    trail: [from],
+    spaces: [],
+    labelOf: ({ name }: { name: string }) => name,
+    showHidden: false,
+    onmoved: () => undefined,
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Verschieben" });
+  within(dialog).getByText("„Miete.pdf“ aus „Verträge“");
+  within(dialog).getByRole("button", { name: "Hierher verschieben" });
+  await within(dialog).findByText("Liegt schon in diesem Ordner.");
+
+  const lost = [{ item: refOf(rent), error: new TypeError() }];
+  expect(failureSentence(lost, "moved", formalFrame)).toBe(
+    "„Miete.pdf“ konnte nicht verschoben werden. Die Verbindung ist abgebrochen.",
+  );
+  expect(cannotAdd(from, "Verträge", formalFrame.refused, false)).toBe(
+    "Sie dürfen zu „Verträge“ keine Dateien hinzufügen.",
+  );
+});
+
+it("shows_the_details_of_an_item_in_german", async () => {
+  const rent = node(fileId(5), "Miete.pdf");
+  const { container } = show(Details, {
+    node: rent,
+    label: "Miete.pdf",
+    formats: FORMATS,
+    loadActivity: () =>
+      Promise.resolve([
+        {
+          type: "Delete",
+          actor: { id: "anna", name: "Anna" },
+          object: { id: rent.id, name: "Miete.pdf" },
+          published: "2027-01-04T10:00:00Z",
+        },
+      ]),
+    onclose: () => undefined,
+  });
+  await screen.findByText("Anna hat das in den Papierkorb gelegt");
+  const details = within(
+    screen.getByRole("complementary", { name: "Details" }),
+  );
+  for (const term of ["Art", "Geändert"]) details.getByText(term);
+  details.getByRole("button", { name: "Details schließen" });
+  expect(await axeViolations(container)).toEqual([]);
+
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: () => Promise.reject(new Error("denied")) },
+  });
+  show(CopyLink, { ctx: filesContext({}), node: rent, label: "Miete.pdf" });
+  fireEvent.click(screen.getByRole("button", { name: "Link kopieren" }));
+  await screen.findByText(
+    "Der Link konnte nicht kopiert werden. Markieren Sie ihn und kopieren Sie ihn selbst.",
+  );
+  screen.getByLabelText("Link zu „Miete.pdf“");
+});
+
+it("says_in_german_who_else_sees_an_item", () => {
+  const { sharing } = formalFrame;
+  show(SharedCell, {
+    sharing: {
+      people: [
+        { id: "house", name: sharing.household[1], household: true, reach: 1 },
+        { id: "anna", name: "Anna", household: false, reach: 0 },
+      ],
+      link: true,
+    },
+  });
+  screen.getByText("Geteilt mit: Alle im Haushalt außer Gästen und Anna");
+  screen.getByText("Alle mit dem Link");
+  expect(sharing.folder("Anna", 2, false)).toBe(
+    "Alles hier ist mit Anna und 2 weiteren Personen geteilt",
+  );
+  expect(sharing.folder(2, 0, true)).toBe(
+    "Außerdem mit allen im Haushalt, auch Gästen, geteilt",
   );
 });
 

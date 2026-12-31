@@ -89,7 +89,6 @@
     transfer,
   } from "./moves.ts";
   import { fileActions, isFor, opensWith } from "./file-actions.ts";
-  import MoveDialog from "./MoveDialog.svelte";
   import ReadScans from "./ReadScans.svelte";
   import NameDialog from "./NameDialog.svelte";
   import type { PaperworkFile } from "./paperwork-list.ts";
@@ -646,7 +645,7 @@
   });
   const sharedColumn = untrack(
     () =>
-      new SharedColumn(ctx, (state) => {
+      new SharedColumn(ctx, w.sharing, (state) => {
         shared = state;
       }),
   );
@@ -939,6 +938,7 @@
               payload,
               effect,
               ctx.signal,
+              w,
               new Set([...above, ...here]),
             ),
           )
@@ -1248,10 +1248,13 @@
   /** The moving items that are still in the shown folder. */
   const moveSources = $derived(among(moving));
 
-  function startMove(items: readonly FileNode[]): void {
+  let MoveDialog = $state.raw<(typeof import("./MoveDialog.svelte"))["default"]>();
+  async function startMove(items: readonly FileNode[]): Promise<void> {
     if (items.length === 0) return;
     moving = items.map((item) => item.id);
-    moveOpen = true;
+    MoveDialog ??= await lazily(w.pages.move, import("./MoveDialog.svelte"));
+    // Another folder may have been opened meanwhile, which empties `moving`.
+    moveOpen = MoveDialog !== undefined && moving.length > 0;
   }
 
   // Items trashed or moved away elsewhere leave the dialog; with none left there is nothing to move.
@@ -1420,7 +1423,7 @@
           failures.filter(({ error }) => !isGone(error)).map(({ item }) => item),
         );
       refreshFolder(folder);
-      const failure = failureSentence(failures, effect === "move" ? "moved" : "copied");
+      const failure = failureSentence(failures, effect === "move" ? "moved" : "copied", w);
       if (failure) ctx.toast(failure, { kind: "error" });
       if (done.length > 0)
         ctx.toast(
@@ -1634,7 +1637,7 @@
       open,
       openIn,
       details: showDetails,
-      move: startMove,
+      move: (items) => void startMove(items),
       rename: (item) => {
         renaming = item;
         renameOpen = true;
@@ -2170,7 +2173,7 @@
       initial={renaming?.name ?? ""}
       submit={rename}
     />
-    {#if view.kind === "folder"}
+    {#if view.kind === "folder" && MoveDialog}
       <MoveDialog
         bind:open={moveOpen}
         api={ctx.api}
