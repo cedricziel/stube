@@ -4,7 +4,8 @@ import { fireEvent, screen, within } from "@testing-library/dom";
 import { render } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
-import { pathId } from "../src/api.ts";
+import { loadProblemWords } from "../../../../../web/packages/ui/src/texts/problems.ts";
+import { clientProblem, pathId, toProblem } from "../src/api.ts";
 import App from "../src/App.svelte";
 import { mount as mountWindow } from "../src/index.ts";
 import CopyLink from "../src/CopyLink.svelte";
@@ -198,6 +199,35 @@ it("a_file_without_an_answer_is_told_in_german", async () => {
   const { ui } = await open("de-x-formal", `/file/${GARDEN}`, server, "files");
   await ui.findByText("Die Dateien konnten nicht geladen werden");
   ui.getByText("Prüfen Sie die Verbindung und versuchen Sie es noch einmal.");
+});
+
+it("a_file_the_server_refuses_is_told_in_german", async () => {
+  const missing = `/file/${fileId(99)}`;
+  const { ui } = await open("de", missing, filled(), "files");
+  await ui.findByText("Das wurde nicht gefunden");
+  expect(ui.queryByText("Not found")).toBeNull();
+});
+
+it("words_what_the_server_says_and_keeps_what_files_says", async () => {
+  await loadProblemWords("de-x-formal");
+  const offline = { title: "Offline", detail: "Kein Netz" };
+  const refused = (type: string): ProblemError =>
+    new ProblemError(
+      { type, title: "Refused", detail: "Too late." },
+      new Response(null, { status: 409 }),
+    );
+  expect(
+    toProblem(refused("urn:stube:problem:forbidden"), offline),
+  ).toMatchObject({
+    type: "urn:stube:problem:forbidden",
+    status: 409,
+    title: "Das dürfen Sie nicht",
+    detail: "Der Server meldet: „Too late.“",
+  });
+  expect(toProblem(new TypeError("no"), offline)).toMatchObject(offline);
+  const own = clientProblem("Kein eigener Ordner", "Bitte neu anmelden.");
+  expect(toProblem(own, offline)).toBe(own);
+  await loadProblemWords("en");
 });
 
 it("a_note_that_was_deleted_is_told_in_german", async () => {

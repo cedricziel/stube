@@ -3,7 +3,7 @@
  * come from the API document; a few are narrower here, where the document only says `string`.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import type { Share } from "@stube/ui";
+import { inPageLanguage, type Share } from "@stube/ui";
 import { send } from "@stube/upload";
 import { clientOf, type Schemas } from "./client.ts";
 import type { SortKey } from "./format.ts";
@@ -57,9 +57,12 @@ export function pathId(id: string): string {
   return id.slice(id.lastIndexOf(":") + 1);
 }
 
+/** The type of a problem that Files words itself, or of an answer that says nothing more. */
+const OWN = "about:blank";
+
 /** A problem raised in the client, without a server answer. */
 export const clientProblem = (title: string, detail: string): ProblemError =>
-  new ProblemError({ type: "about:blank", title, detail }, new Response(null, { status: 503 }));
+  new ProblemError({ type: OWN, title, detail }, new Response(null, { status: 503 }));
 
 /** Whether the server refused with this type of problem. */
 export const refusedWith = (error: unknown, type: string): boolean =>
@@ -67,15 +70,17 @@ export const refusedWith = (error: unknown, type: string): boolean =>
 
 /**
  * The problem to show for a failed load; anything but a server problem is a lost connection,
- * which `offline` tells in the language of the window.
+ * which `offline` tells. Both are in the language of the window.
  */
 export const toProblem = (
   error: unknown,
   offline: { readonly title: string; readonly detail: string },
 ): ProblemError =>
-  error instanceof ProblemError
-    ? error
-    : clientProblem(offline.title, offline.detail);
+  !(error instanceof ProblemError)
+    ? clientProblem(offline.title, offline.detail)
+    : error.type === OWN
+      ? error
+      : inPageLanguage(error);
 
 export async function listSpaces(
   api: ApiAccess,
