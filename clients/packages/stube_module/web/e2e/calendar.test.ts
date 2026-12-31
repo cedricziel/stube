@@ -30,8 +30,11 @@ function local(iso: string, timeZone: string): string {
 async function openMarch(page: Page) {
   await page.getByText("Month", { exact: true }).click();
   await page.getByRole("grid").waitFor();
-  const now = new Date();
-  const months = (2027 - now.getFullYear()) * 12 + 2 - now.getMonth();
+  // The page has its own time zone, where the next month may have begun already.
+  const months = await page.evaluate(() => {
+    const now = new Date();
+    return (2027 - now.getFullYear()) * 12 + 2 - now.getMonth();
+  });
   const button = page.getByRole("button", {
     name: months < 0 ? "Previous month" : "Next month",
   });
