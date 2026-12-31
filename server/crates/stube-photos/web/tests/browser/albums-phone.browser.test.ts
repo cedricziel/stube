@@ -426,6 +426,26 @@ describe("Photos in German on a phone", () => {
     expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(width);
   });
 
+  // 380 is the 390 phone with its 10 px to spare.
+  it.each([380, 390])("the_filters_keep_their_normal_spacing_at_%ipx", async (width) => {
+    await openAt(width, "/", 6, 0, "de");
+    const chips = () => [...document.querySelectorAll<HTMLElement>(".filters label")];
+    await waitFor(() => {
+      expect(chips()).toHaveLength(5);
+    });
+    const firstChip = () => {
+      const [chip] = chips();
+      if (!chip) throw new Error("no filter");
+      return chip;
+    };
+    const [first, second] = chips().map((chip) => chip.getBoundingClientRect());
+    const step = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--space-1"));
+    expect((second?.left ?? 0) - (first?.right ?? 0)).toBeCloseTo(step, 0);
+    expect(parseFloat(getComputedStyle(firstChip()).paddingLeft)).toBeCloseTo(2 * step, 0);
+    expect(new Set(chips().map((chip) => Math.round(chip.getBoundingClientRect().top))).size).toBe(1);
+    expect(chips()[4]?.getBoundingClientRect().right).toBeLessThanOrEqual(width);
+  });
+
   it("the_three_import_buttons_are_one_row_at_1280px", async () => {
     await openAt(1280, "/albums", 6, 0, "de");
     await waitFor(() => {
