@@ -18,3 +18,7 @@
 - [x] 4.3 Start with failing slideshowWaitsForPreview. Give each still six seconds on screen after loading, ignoring stale completions.
 - [x] 4.4 Start with failing viewerStatusTracksPlaybackAndBoundaries. Keep position and playback state available to VoiceOver after visual cues fade.
 - [x] 4.5 Start with failing playAtLastRestartsFromFirstStill, replayWaitsForFirstPreview, replaySkipsVideosAndKeepsBoundaries and singleAlbumIgnoresReplay. Restart a slideshow from the first loaded still on Play/Pause at the last photo, name the cue and VoiceOver action Replay slideshow, update the remote guide and run PhotoSequenceTests and spec-check.
+
+## 5. See what this TV can open
+
+- [x] 5.1 Start with failing accountNamesServerAndLibraries. Show the server, approved and missing libraries and the app version on Account, and ask before signing out. Read no further account data, because a TV has no `core:read`. Update the guide.
