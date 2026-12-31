@@ -2381,6 +2381,10 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       if (generation == _generation) {
         _refreshPending.value = false;
         _resumePendingCheck();
+        // A restart knows the household only once this request renewed the token.
+        if (current() && _place?.account != session.record.accountKey) {
+          _readPlace();
+        }
       }
     }
     if (!current()) return;
