@@ -19,6 +19,7 @@ import { UploadQueue } from "../src/upload.ts";
 import ComingLine from "../src/write/ComingLine.svelte";
 import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
+import Rescue from "../src/notes/Rescue.svelte";
 import { axeViolations } from "./axe.ts";
 import { fileId, folderId, problem } from "./fixtures.ts";
 import { BOOK, filled, openNotesIn } from "./notes-server.ts";
@@ -266,6 +267,33 @@ it.each([
   fireEvent.click(await screen.findByRole("button", { name: "Erstellen" }));
   await screen.findByText(told);
   screen.getByRole("button", { name: "Abbrechen" });
+});
+
+it("gives_unsaved_text_back_in_german", async () => {
+  render(WithTexts, {
+    texts: FORMAL,
+    shows: Rescue as never,
+    given: {
+      ctx: createTestContext({}),
+      draft: { book: BOOK, parent: BOOK, name: "Garten.md", text: "Bohnen" },
+      books: [{ id: BOOK, name: "Notizen", own: true, can_edit: true }],
+      open: true,
+      ondone: () => undefined,
+    },
+  });
+  const dialog = await screen.findByRole("dialog", {
+    name: "Ihr nicht gespeicherter Text",
+  });
+  expect(dialog.textContent).toContain(
+    "Sie können die Notiz „Garten“ nicht mehr öffnen. Dieser Text ist nur auf diesem Gerät.",
+  );
+  within(dialog).getByRole("button", { name: "Als neue Notiz speichern" });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Von diesem Gerät löschen" }),
+  );
+  await within(dialog).findByText(
+    "Diesen Text von diesem Gerät löschen? Stube hat keine andere Kopie davon.",
+  );
 });
 
 it("the_formal_texts_never_say_du", () => {
