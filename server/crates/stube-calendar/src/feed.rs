@@ -336,6 +336,14 @@ async fn owner_may_read(
     owner: Uuid,
     calendar: Uuid,
 ) -> Result<bool, Problem> {
+    let household = tx.household();
+    if !ctx
+        .household_modules()
+        .is_enabled(household, "calendar")
+        .await?
+    {
+        return Ok(false);
+    }
     let Ok(account) = AccountId::from_uuid(owner) else {
         return Ok(false);
     };

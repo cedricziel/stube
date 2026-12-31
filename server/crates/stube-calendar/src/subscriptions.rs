@@ -356,6 +356,7 @@ impl SubscriptionInfo {
 struct Stored {
     address: Option<Vec<u8>>,
     answered_by: Option<Vec<u8>>,
+    account_id: Option<Uuid>,
     asked_at: OffsetDateTime,
     refreshed_at: Option<OffsetDateTime>,
     problem: Option<String>,
@@ -374,9 +375,11 @@ pub(crate) async fn info(
     }
     let household = store.tx.household().uuid();
     let row: Option<Stored> = sqlx::query_as(
-        "SELECT address,answered_by,asked_at,refreshed_at,problem,
-                skipped::bigint AS skipped,withheld::bigint AS withheld
-         FROM subscriptions WHERE household_id=$1 AND calendar_id=$2",
+        "SELECT s.address,s.answered_by,c.account_id,s.asked_at,s.refreshed_at,s.problem,
+                s.skipped::bigint AS skipped,s.withheld::bigint AS withheld
+         FROM subscriptions s
+         JOIN calendars c ON c.household_id=s.household_id AND c.id=s.calendar_id
+         WHERE s.household_id=$1 AND s.calendar_id=$2",
     )
     .bind(household)
     .bind(place.id())
@@ -422,10 +425,25 @@ pub(crate) async fn info(
     } else {
         None
     };
+    let owner_may_read = match row
+        .account_id
+        .and_then(|id| stube_sdk::AccountId::from_uuid(id).ok())
+    {
+        Some(account) => {
+            let held = ctx
+                .authz()?
+                .check_batch_as(&mut store.tx, account, "view", &[place.object()])
+                .await?;
+            held == [true]
+        }
+        None => false,
+    };
     let state = if row.address.is_none() {
         SubscriptionState::Stopped
     } else if problem.is_some() {
         SubscriptionState::Failing
+    } else if !owner_may_read {
+        SubscriptionState::Stopped
     } else if row.refreshed_at.is_none() {
         SubscriptionState::Waiting
     } else {

@@ -7077,3 +7077,271 @@ async fn export_has_events_and_no_address() {
     assert!(solo_json["refreshed_at"].is_string(), "{solo_json}");
     f.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn feed_rests_while_the_owner_is_a_guest() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(outbound.requests(), 1);
+
+    set_role(&f, anna.account, "guest").await;
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+
+    assert_eq!(outbound.requests(), 1, "a guest's feed was requested");
+    let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after.listed["state"], "stopped", "{}", after.listed);
+    assert!(after.listed.get("problem").is_none(), "{}", after.listed);
+    assert_eq!(tool_sub_item(&f, &ben, &id), after.listed);
+
+    set_role(&f, anna.account, "member").await;
+    let hold = outbound.hold_ok(feed(&school(
+        "school-1@example",
+        "Late",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+
+    hold.entered().await;
+
+    set_role(&f, anna.account, "guest").await;
+    hold.release();
+    wait_feed_jobs(&f, 3).await;
+
+    assert_eq!(outbound.requests(), 2, "the in-flight request was not new");
+    let after_guest = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(
+        after_guest.events, before.events,
+        "result stored after guest"
+    );
+    assert_eq!(after_guest.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after_guest.sub.problem, None);
+    assert_eq!(
+        after_guest.listed["state"], "stopped",
+        "{}",
+        after_guest.listed
+    );
+
+    let stale = format!(
+        "UPDATE m_calendar.subscriptions
+         SET refreshed_at=now()-interval '4 hours', asked_at=now()-interval '4 hours'
+         WHERE calendar_id='{calendar}'"
+    );
+    admin_run(&f, stale).await;
+
+    let old = sub_item(&f, &ben, &id);
+    assert_eq!(old["subscription"]["state"], "failing", "{old}");
+    assert!(old["subscription"].get("problem").is_none(), "{old}");
+    let stored = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(stored.sub.problem, None);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn feed_rests_after_the_owner_left() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let hold = outbound.hold_ok(feed(&school(
+        "school-1@example",
+        "Late",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    hold.entered().await;
+    f.leave_home(anna.account).await;
+    publish(&f, "membership.removed", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND left_at IS NOT NULL",
+        1,
+    )
+    .await;
+    hold.release();
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    let after = snapshot(&f, f.home, &ben, &id, calendar).await;
+    assert_eq!(
+        after.events, before.events,
+        "result stored after owner left"
+    );
+    assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after.sub.problem, None);
+    assert_eq!(after.listed["state"], "stopped", "{}", after.listed);
+    assert_eq!(tool_sub_item(&f, &ben, &id), after.listed);
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Moved",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(outbound.requests(), 2, "a leaver's feed was requested");
+    assert_eq!(snapshot(&f, f.home, &ben, &id, calendar).await, after);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn returning_owner_is_read_again() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let subject = format!("stube:core:account:{}", ben.account.uuid());
+    share_calendar(&f, &anna, &id, &subject, "viewer");
+    let before = sub_item(&f, &anna, &id);
+    f.leave_home(anna.account).await;
+    publish(&f, "membership.removed", anna.account).await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND left_at IS NOT NULL",
+        1,
+    )
+    .await;
+    assert_eq!(sub_item(&f, &ben, &id)["subscription"]["state"], "stopped");
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Back",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    people::join(&f, anna.account, "member").await;
+    reaches(
+        &f,
+        "SELECT count(*) FROM m_calendar.calendars WHERE added AND left_at IS NOT NULL",
+        0,
+    )
+    .await;
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Back");
+    assert_eq!(shown(&f, &ben, &id)[0]["title"], "Back");
+    let after = sub_item(&f, &anna, &id);
+    assert_eq!(after["subscription"]["state"], "current", "{after}");
+    assert_ne!(
+        after["subscription"]["refreshed_at"],
+        before["subscription"]["refreshed_at"]
+    );
+    assert_eq!(sub_item(&f, &ben, &id)["subscription"]["state"], "current");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switched_off_calendar_reads_nothing() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    role(&f, f.account, "owner").await;
+    let owner = f.token_for(
+        f.account,
+        "user",
+        "core:read core:write core:admin calendar:read calendar:write",
+        "/api",
+    );
+    let toggle = |enabled: bool| {
+        f.rest(
+            &owner,
+            "PUT",
+            "/api/v1/household/modules/calendar",
+            Some(json!({"enabled": enabled})),
+        )
+    };
+    let hold = outbound.hold_ok(feed(&school(
+        "school-1@example",
+        "Late",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    hold.entered().await;
+    let off = toggle(false);
+    assert_eq!(off.status, 200, "{}", off.text);
+    assert_eq!(off.body["enabled"], false);
+    hold.release();
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    let pool = f.admin_pool().await;
+    let events: i64 = stube_sdk::db::sqlx::query_scalar(
+        "SELECT count(*) FROM m_calendar.events WHERE calendar_id=$1",
+    )
+    .bind(calendar)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let stored: (Option<OffsetDateTime>, Option<String>) = stube_sdk::db::sqlx::query_as(
+        "SELECT refreshed_at,problem FROM m_calendar.subscriptions WHERE calendar_id=$1",
+    )
+    .bind(calendar)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(
+        events,
+        i64::try_from(before.events.len()).unwrap(),
+        "result stored after switch off"
+    );
+    assert_eq!(stored.0, before.sub.refreshed_at);
+    assert_eq!(stored.1, None);
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Back",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    let pool = f.admin_pool().await;
+    let pending: i64 = stube_sdk::db::sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs
+         WHERE kind='calendar.feed' AND state IN ('scheduled','pending')
+           AND payload->>'calendar'=$1",
+    )
+    .bind(calendar.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    assert_eq!(pending, 1);
+    assert_eq!(outbound.requests(), 2);
+    let on = toggle(true);
+    assert_eq!(on.status, 200, "{}", on.text);
+    assert_eq!(on.body["enabled"], true);
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(outbound.requests(), 3);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Back");
+    assert_eq!(sub_item(&f, &anna, &id)["subscription"]["state"], "current");
+    f.stop().await;
+}
