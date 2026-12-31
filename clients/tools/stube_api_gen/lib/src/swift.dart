@@ -17,11 +17,17 @@ const swiftOperations = {
   'getMusicAlbum',
   'listArtists',
   'getArtist',
+  'listSpaces',
+  'listFolderChildren',
+  'listSpaceChanges',
+  'batchStatNodes',
+  'downloadFile',
 };
 
 /// Emits the Swift client of the [operations] in [document], by file name.
 ///
-/// Only reads are supported: an operation is a `GET` that answers JSON or bytes.
+/// Supported are a `GET` that answers JSON or bytes, and a `POST` that sends a
+/// flat JSON object and answers JSON with 200.
 Map<String, String> emitSwift(
   Map<String, Object?> document, {
   Set<String> operations = swiftOperations,
@@ -39,6 +45,7 @@ class _Swift {
 
   final ApiDocument document;
   final _used = <String>{};
+  final _sent = <String>{};
 
   String calls(Set<String> wanted) {
     final found = <String, String>{};
@@ -48,10 +55,16 @@ class _Swift {
         final id = operation['operationId'];
         if (!wanted.contains(id)) continue;
         final pointer = '#/paths/${path.key}/${method.key}';
-        if (method.key != 'get') {
-          throw UnsupportedSchema(pointer, 'the Swift client only reads');
+        if (method.key != 'get' && method.key != 'post') {
+          throw UnsupportedSchema(pointer, 'only GET and POST are supported');
         }
-        found[id! as String] = _operation(id as String, path.key, operation);
+        found[id! as String] = _operation(
+          id as String,
+          path.key,
+          operation,
+          pointer: pointer,
+          posts: method.key == 'post',
+        );
       }
     }
     final missing = wanted.difference(found.keys.toSet());
@@ -64,8 +77,13 @@ class _Swift {
         '${names.map((name) => found[name]).join('\n')}}\n';
   }
 
-  String _operation(String id, String path, Map<String, Object?> operation) {
-    final pointer = '#/paths/$path/get';
+  String _operation(
+    String id,
+    String path,
+    Map<String, Object?> operation, {
+    required String pointer,
+    required bool posts,
+  }) {
     final taken = <String>[];
     final given = <String>[];
     final query = <String>[];
@@ -94,6 +112,10 @@ class _Swift {
       }
       given.add('$name: ${_escaped(name)}');
     }
+    if (posts) {
+      taken.add('body: ${_body(operation, pointer)}');
+      given.add('body: body');
+    }
     final segments = [
       for (final part in path.split('/').skip(1))
         part.startsWith('{')
@@ -104,6 +126,9 @@ class _Swift {
     final doc = description is String ? _doc(description, '    ') : '';
     final answer = objectAt(objectAt(operation, 'responses'), '200');
     final json = objectAt(objectAt(answer, 'content'), 'application/json');
+    if (posts && json.isEmpty) {
+      throw UnsupportedSchema('$pointer/responses/200', 'expected JSON');
+    }
     final out = StringBuffer()
       ..write(json.isEmpty ? doc : _doc('The request `$id` sends.', '    '))
       ..writeln(
@@ -111,7 +136,9 @@ class _Swift {
       )
       ..writeln('        try request(')
       ..writeln('            [${segments.join(', ')}],')
-      ..writeln('            query: [${query.join(', ')}])')
+      ..writeln(
+        '            query: [${query.join(', ')}]${posts ? ', posting: body' : ''})',
+      )
       ..writeln('    }');
     if (json.isEmpty) return out.toString();
     final type = _type(objectAt(json, 'schema'), '$pointer/responses/200');
@@ -126,7 +153,18 @@ class _Swift {
     return out.toString();
   }
 
-  /// The schemas the emitted operations answer with, and those they refer to.
+  String _body(Map<String, Object?> operation, String pointer) {
+    final content = objectAt(objectAt(operation, 'requestBody'), 'content');
+    final schema = objectAt(objectAt(content, 'application/json'), 'schema');
+    final ref = schema[r'$ref'];
+    if (ref is! String) {
+      throw UnsupportedSchema('$pointer/requestBody', 'expected a JSON schema');
+    }
+    _sent.add(ApiDocument.refName(ref));
+    return _type(schema, '$pointer/requestBody');
+  }
+
+  /// The schemas the emitted operations send and answer with, and those they refer to.
   String models() {
     final done = <String, String>{};
     while (done.length < _used.length) {
@@ -145,17 +183,36 @@ class _Swift {
       throw UnsupportedSchema(pointer, 'expected an object with properties');
     }
     final required = listAt(schema, 'required').toSet();
+    final sent = _sent.contains(name);
+    final given = <String>[];
     final out = StringBuffer(_description(schema, ''))
-      ..writeln('public struct ${_pascal(name)}: Decodable, Sendable {');
+      ..writeln(
+        'public struct ${_pascal(name)}: '
+        '${sent ? 'Encodable' : 'Decodable'}, Sendable {',
+      );
     for (final wire in properties.keys) {
       final property = objectAt(properties, wire);
       final type = _type(property, '$pointer/properties/$wire');
       final optional = !required.contains(wire) && !type.endsWith('?');
+      given.add(
+        '${_escaped(_camel(wire))}: $type'
+        '${optional ? '?' : ''}${required.contains(wire) ? '' : ' = nil'}',
+      );
       out
         ..write(_description(property, '    '))
         ..writeln(
           '    public let ${_escaped(_camel(wire))}: $type${optional ? '?' : ''}',
         );
+    }
+    if (sent) {
+      out
+        ..writeln()
+        ..writeln('    public init(${given.join(', ')}) {');
+      for (final wire in properties.keys) {
+        final field = _camel(wire);
+        out.writeln('        self.$field = ${_escaped(field)}');
+      }
+      out.writeln('    }');
     }
     out
       ..writeln()
@@ -175,7 +232,8 @@ class _Swift {
     if (isNullable(schema)) return '${_type(withoutNull(schema), pointer)}?';
     final ref = schema[r'$ref'];
     if (ref is String) {
-      document.resolve(ref);
+      final target = document.resolve(ref);
+      if (target['enum'] != null) return _type(target, pointer);
       final name = ApiDocument.refName(ref);
       _used.add(name);
       return _pascal(name);
