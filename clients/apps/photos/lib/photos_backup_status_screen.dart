@@ -1172,7 +1172,7 @@ void _openItem(
     code: code,
   );
   unawaited(
-    showDialog<void>(
+    showStubeDialog<void>(
       context: context,
       builder: (_) => Dialog.fullscreen(child: view),
     ),

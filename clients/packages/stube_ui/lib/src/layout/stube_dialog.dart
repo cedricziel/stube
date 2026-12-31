@@ -9,9 +9,11 @@ Future<T?> showStubeDialog<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  RouteSettings? routeSettings,
 }) => showDialog<T>(
   context: context,
   barrierDismissible: barrierDismissible,
+  routeSettings: routeSettings,
   barrierLabel: StubeTranslated.materialOf(context).modalBarrierDismissLabel,
   builder: (context) => StubeTranslated(child: Builder(builder: builder)),
 );
