@@ -1,3 +1,13 @@
+import type { Activity } from "../api.ts";
+
+const DID: Record<Activity["type"], string> = {
+  Create: "created",
+  Update: "changed",
+  Move: "moved",
+  Delete: "trashed",
+  Add: "restored",
+  Remove: "removed",
+};
 const items = (count: number): string =>
   count === 1 ? "1 item" : `${String(count)} items`;
 /** One item by its name, or how many. */
@@ -38,6 +48,7 @@ export const frame = {
   },
   /** A page of its own that did not open, by what its button says. */
   pages: {
+    move: "The dialog for moving",
     paperwork: "Add paperwork",
     preview: "The folder preview",
     bills: "Private bills",
@@ -87,6 +98,96 @@ export const frame = {
     intoItself: (move: boolean) =>
       `A folder cannot be ${move ? "moved" : "copied"} into itself.`,
     noLonger: "The selected items are no longer in this folder.",
+    noAdding: (folder: string) =>
+      `You don't have permission to add files to ${folder}.`,
+    noAddingNow: (folder: string) =>
+      `You no longer have permission to add files to ${folder}.`,
+    gone: (folder: string) => `${folder} no longer exists.`,
+    noAccess: (folder: string) => `You no longer have access to ${folder}.`,
+    unchecked: (folder: string) => `${folder} could not be checked. Try again.`,
+  },
+  /** What failed, the one item by name or how many, and the server's own words if it answered. */
+  failed: (
+    name: string | undefined,
+    count: number,
+    how: "moved" | "copied",
+    why: string | undefined,
+  ) =>
+    `${count === 1 ? (name ?? "One item") : items(count)} could not be ${how}: ${why ?? "the connection failed"}`,
+  move: {
+    title: "Move to…",
+    from: (name: string | undefined, count: number, folder: string) =>
+      `${what(name, count)} from ${folder}`,
+    choose: "Choose a folder to move to.",
+    notItem: (name: string) => `You don't have permission to move ${name}.`,
+    notInto: (folder: string) =>
+      `You don't have permission to add items to ${folder}.`,
+    here: "Move here",
+  },
+  details: {
+    close: "Close details",
+    kind: "Kind",
+    type: "Type",
+    scan: "Scan",
+    status: "Status",
+    unavailable: "Unavailable",
+  },
+  activity: {
+    title: "Recent activity",
+    /** `item` is unset for the item shown, and null for one whose name is not known. */
+    said: (
+      who: string | undefined,
+      did: Activity["type"],
+      item: string | null | undefined,
+    ) =>
+      `${who ?? "Someone"} ${DID[did]} ${item === undefined ? "it" : (item ?? "an item")}`,
+  },
+  link: {
+    title: "Link",
+    about: (folder: boolean) =>
+      `Opens this ${folder ? "folder" : "file"} for people who are signed in and can already see it. Copying it does not share it or give anyone access.`,
+    copy: "Copy link",
+    copied: "Link copied.",
+    notCopied: "The link could not be copied. Select it and copy it yourself.",
+    to: (name: string) => `Link to ${name}`,
+  },
+  download: {
+    folder: "Download folder",
+    failed: (name: string) => `${name} could not be downloaded.`,
+    signedOut: "You are signed out. Sign in again to download it.",
+    gone: "It was removed, or you no longer have access to it.",
+    busy: "Too many requests. Try again in a moment.",
+    /** Any other reason, in the server's own words. */
+    other: (why: string) => why,
+    started: "Your browser is downloading this file.",
+    saved: "ZIP saved.",
+  },
+  /** Who else sees an item. The numbers say how far: 1 household members, 2 guests too. */
+  sharing: {
+    loading: "Loading sharing",
+    household: { 1: "Household members", 2: "Everyone at home" },
+    someone: "Someone",
+    with: (names: readonly string[]) =>
+      `Shared with ${new Intl.ListFormat("en").format(names)}`,
+    link: "Anyone with the link",
+    space: {
+      1: "Household members can see what's in here",
+      2: "Everyone at home can see what's in here",
+    },
+    /** `also`: the line has already said who sees the whole space. */
+    folder: (who: string | 1 | 2, others: number, also: boolean) => {
+      const name =
+        who === 1 ? "household members" : who === 2 ? "everyone at home" : who;
+      const more =
+        others === 0
+          ? ""
+          : ` and ${String(others)} ${others === 1 ? "other" : "others"}`;
+      return `${also ? "Also" : "Everything in here is"} shared with ${name}${more}`;
+    },
+    linked: (also: boolean): string =>
+      also
+        ? "Anyone with the link can see it"
+        : "Anyone with the link can see what's in here",
   },
   added: {
     copy: (name: string) => `Saved a separate copy as ${name}.`,

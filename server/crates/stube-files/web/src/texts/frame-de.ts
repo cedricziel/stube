@@ -1,4 +1,14 @@
+import type { Activity } from "../api.ts";
 import type { FrameTexts } from "./frame-en.ts";
+
+const DID: Record<Activity["type"], string> = {
+  Create: "erstellt",
+  Update: "geändert",
+  Move: "verschoben",
+  Delete: "in den Papierkorb gelegt",
+  Add: "wiederhergestellt",
+  Remove: "entfernt",
+};
 
 const items = (count: number): string =>
   count === 1 ? "1 Element" : `${String(count)} Elemente`;
@@ -44,6 +54,7 @@ export const frame: FrameTexts = {
     download: "Als ZIP herunterladen",
   },
   pages: {
+    move: "Der Dialog zum Verschieben",
     paperwork: "„Unterlagen hinzufügen“",
     preview: "Die Ordnervorschau",
     bills: "„Private Rechnungen“",
@@ -93,6 +104,88 @@ export const frame: FrameTexts = {
     intoItself: (move) =>
       `Ein Ordner lässt sich nicht in sich selbst ${move ? "verschieben" : "kopieren"}.`,
     noLonger: "Die ausgewählten Elemente sind nicht mehr in diesem Ordner.",
+    noAdding: (folder) => `Du darfst in „${folder}“ keine Dateien hinzufügen.`,
+    noAddingNow: (folder) =>
+      `Du darfst in „${folder}“ keine Dateien mehr hinzufügen.`,
+    gone: (folder) => `„${folder}“ gibt es nicht mehr.`,
+    noAccess: (folder) => `Du hast keinen Zugriff mehr auf „${folder}“.`,
+    unchecked: (folder) =>
+      `„${folder}“ konnte nicht geprüft werden. Versuche es noch einmal.`,
+  },
+  failed: (name, count, how, why) =>
+    `${what(name, count)} ${could(count)} nicht ${how === "moved" ? "verschoben" : "kopiert"} werden. ${why === undefined ? "Die Verbindung ist abgebrochen." : `Der Server meldet: „${why}“`}`,
+  move: {
+    title: "Verschieben …",
+    from: (name, count, folder) => `${what(name, count)} aus „${folder}“`,
+    choose: "Wähle einen Ordner als Ziel.",
+    notItem: (name) => `Du darfst „${name}“ nicht verschieben.`,
+    notInto: (folder) => `Du darfst in „${folder}“ nichts hinzufügen.`,
+    here: "Hierher verschieben",
+  },
+  details: {
+    close: "Details schließen",
+    kind: "Art",
+    type: "Dateityp",
+    scan: "Scan",
+    status: "Status",
+    unavailable: "Nicht verfügbar",
+  },
+  activity: {
+    title: "Zuletzt passiert",
+    said: (who, did, item) =>
+      `${who ?? "Jemand"} hat ${item === undefined ? "das" : item === null ? "ein Element" : `„${item}“`} ${DID[did]}`,
+  },
+  link: {
+    title: "Link",
+    about: (folder) =>
+      `Öffnet ${folder ? "diesen Ordner" : "diese Datei"} für Personen, die angemeldet sind und ${folder ? "ihn" : "sie"} schon sehen können. Beim Kopieren wird nichts geteilt, und niemand bekommt dadurch Zugriff.`,
+    copy: "Link kopieren",
+    copied: "Link kopiert.",
+    notCopied:
+      "Der Link konnte nicht kopiert werden. Markiere ihn und kopiere ihn selbst.",
+    to: (name) => `Link zu „${name}“`,
+  },
+  download: {
+    folder: "Ordner herunterladen",
+    failed: (name) => `„${name}“ konnte nicht heruntergeladen werden.`,
+    signedOut:
+      "Du bist abgemeldet. Melde dich wieder an, um den Ordner herunterzuladen.",
+    gone: "Der Ordner wurde entfernt, oder du hast keinen Zugriff mehr darauf.",
+    busy: "Das waren zu viele Anfragen auf einmal. Versuche es gleich noch einmal.",
+    other: (why) => `Der Server meldet: „${why}“`,
+    started: "Dein Browser lädt diese Datei herunter.",
+    saved: "ZIP gespeichert.",
+  },
+  sharing: {
+    loading: "Wird geladen: wer Zugriff hat",
+    household: {
+      1: "Alle im Haushalt außer Gästen",
+      2: "Alle im Haushalt (auch Gäste)",
+    },
+    someone: "Jemand",
+    with: (names) => `Geteilt mit: ${new Intl.ListFormat("de").format(names)}`,
+    link: "Alle mit dem Link",
+    space: {
+      1: "Alle im Haushalt außer Gästen können sehen, was hier liegt",
+      2: "Alle im Haushalt, auch Gäste, können sehen, was hier liegt",
+    },
+    folder: (who, others, also) => {
+      const name =
+        who === 1
+          ? "allen im Haushalt außer Gästen"
+          : who === 2
+            ? "allen im Haushalt, auch Gästen,"
+            : who;
+      const more =
+        others === 0
+          ? ""
+          : ` und ${others === 1 ? "einer weiteren Person" : `${String(others)} weiteren Personen`}`;
+      return `${also ? "Außerdem" : "Alles hier ist"} mit ${name}${more} geteilt`;
+    },
+    linked: (also) =>
+      also
+        ? "Wer den Link hat, kann es sehen"
+        : "Wer den Link hat, kann sehen, was hier liegt",
   },
   added: {
     copy: (name) => `Als eigene Kopie gespeichert: „${name}“.`,

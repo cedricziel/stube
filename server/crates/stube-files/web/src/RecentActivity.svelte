@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Activity } from "./api.ts";
   import type { Formats } from "./format.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     load,
@@ -13,14 +14,7 @@
     formats: Formats;
   } = $props();
 
-  const VERBS: Record<Activity["type"], string> = {
-    Create: "created",
-    Update: "changed",
-    Move: "moved",
-    Delete: "trashed",
-    Add: "restored",
-    Remove: "removed",
-  };
+  const { activity: t } = frameTexts();
 
   let items = $state<readonly Activity[]>([]);
 
@@ -43,15 +37,17 @@
 </script>
 
 {#if items.length > 0}
-  <section class="activity" aria-label="Recent activity">
-    <h3>Recent activity</h3>
+  <section class="activity" aria-label={t.title}>
+    <h3>{t.title}</h3>
     <ul>
       {#each items as item (item)}
         <li>
           <span>
-            {item.actor.name ?? "Someone"}
-            {VERBS[item.type]}
-            {item.object.id === object ? "it" : (item.object.name ?? "an item")}
+            {t.said(
+              item.actor.name,
+              item.type,
+              item.object.id === object ? undefined : (item.object.name ?? null),
+            )}
           </span>
           <time datetime={item.published}>{formats.date(item.published)}</time>
         </li>

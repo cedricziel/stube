@@ -27,9 +27,11 @@
     rowsOf,
     sharedItems,
   } from "./share.ts";
+  import { frameTexts } from "./texts/frame.ts";
   import { claimEnded, uploads } from "./upload.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const w = frameTexts();
 
   const formats = untrack(
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -140,7 +142,7 @@
   const reason = $derived.by((): string | undefined => {
     if (!destination) return "Choose a folder to save to.";
     if (listingFailed) return `${labelOf(destination)} could not be opened.`;
-    return cannotAdd(destination, labelOf(destination), canAdd);
+    return cannotAdd(destination, labelOf(destination), w.refused, canAdd);
   });
 
   async function save(): Promise<void> {
@@ -150,7 +152,7 @@
     const label = labelOf(target);
     busy = true;
     notice = undefined;
-    const refused = await refusedToAdd(ctx.api, target, label, ctx.signal);
+    const refused = await refusedToAdd(ctx.api, target, label, ctx.signal, w.refused);
     busy = false;
     if (closed || ctx.signal.aborted) return;
     if (refused !== undefined) {
