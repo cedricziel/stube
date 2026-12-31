@@ -8,15 +8,21 @@ use futures_util::TryStreamExt as _;
 use stube_sdk::blobs::{BlobError, BlobHash, ByteRange};
 use stube_sdk::db::sqlx;
 use stube_sdk::scope::{HouseholdTx, TxScope};
-use stube_sdk::{BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Problem};
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Principal, Problem,
+};
 use uuid::Uuid;
 
 use crate::PhotosConfig;
+use crate::copies::Listed;
+use crate::library::viewable_ids;
 use crate::status::PhotosIntelligence;
 use crate::timeline::AssetKind;
 
 /// The largest preview handed out; the worker takes no larger picture.
 const MAX_PREVIEW: usize = 32 * 1024 * 1024;
+
+stube_sdk::id_kind!(Person, "photos", "person");
 
 /// An asset whose preview is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,6 +102,22 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// The photos of `person` that `principal` sees, one of identical copies and none they have
+    /// hidden.
+    ///
+    /// # Errors
+    ///
+    /// `not-found` when they may not see the person, there is none, or `wants` no faces.
+    fn person_assets<'a>(
+        &'a self,
+        _tx: &'a mut HouseholdTx,
+        _principal: &'a Principal,
+        _person: Uuid,
+        _wants: Wants,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+        Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
+    }
+
     /// How the reading of the household in `scope` goes, for a person who `manages` it or not.
     /// Only the first may learn how the worker is.
     fn status<'a>(
@@ -143,6 +165,23 @@ impl PhotosStore {
     /// The settings service's failure.
     pub async fn settings(&self, scope: &TxScope) -> Result<Wants, Problem> {
         crate::settings::wants(self.ctx()?, scope).await
+    }
+
+    /// What `principal` sees of all photos they may view: which of them stands for each, and
+    /// which they have hidden.
+    ///
+    /// # Errors
+    ///
+    /// `library-too-large`, or a failure of authorization or the database.
+    pub(crate) async fn seen(
+        &self,
+        tx: &mut HouseholdTx,
+        principal: &Principal,
+    ) -> Result<Arc<Listed>, Problem> {
+        let ctx = self.ctx()?;
+        let max = crate::http::config(ctx)?.max_library_set;
+        let ids = viewable_ids(tx, ctx.authz()?, principal, max).await?;
+        crate::copies::listed(tx, ctx.authz()?, principal, &ids).await
     }
 
     /// The upright JPEG preview of `asset`. This checks no person's access: for a request,

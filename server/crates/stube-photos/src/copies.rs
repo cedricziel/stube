@@ -59,6 +59,30 @@ impl Listed {
         self.others.get(&id).copied().unwrap_or(id)
     }
 
+    /// The listed id that stands for `id`; nothing when the caller does not see it, or has
+    /// hidden it.
+    pub(crate) fn seen_as(&self, id: Uuid) -> Option<Uuid> {
+        let shown = self.shown_of(id);
+        let at = *self.index.get(&shown)?;
+        (!self.hidden[at]).then_some(shown)
+    }
+
+    /// The listed ids among `ids`, with their flags.
+    pub(crate) fn only(&self, ids: &[Uuid]) -> Listed {
+        let mut listed = Listed::default();
+        for id in ids {
+            if let Some(&at) = self.index.get(id) {
+                let flags = Flags {
+                    favourite: self.favourite[at],
+                    archived: self.archived[at],
+                    hidden: self.hidden[at],
+                };
+                listed.push(*id, flags);
+            }
+        }
+        listed
+    }
+
     /// Of `members`, each with its [`rank!`], the ones an album lists: one
     /// per photo, chosen as [`resolve`] chooses, with the flags of all the caller's copies.
     /// Members the caller does not list, a photo they have hidden and a withheld clip are

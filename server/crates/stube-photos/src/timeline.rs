@@ -29,6 +29,21 @@ pub enum TimelineView {
     Archive,
     /// Assets hidden by the caller.
     Hidden,
+    /// Assets the caller has not hidden, those in the archive included.
+    Everything,
+}
+
+impl TimelineView {
+    /// The view as the queries name it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Timeline => "timeline",
+            Self::Favourites => "favourites",
+            Self::Archive => "archive",
+            Self::Hidden => "hidden",
+            Self::Everything => "everything",
+        }
+    }
 }
 
 /// A non-empty month in the caller's visible library.
@@ -58,6 +73,16 @@ pub enum AssetKind {
     Photo,
     /// Video.
     Video,
+}
+
+impl AssetKind {
+    /// The kind as it is stored.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Photo => "photo",
+            Self::Video => "video",
+        }
+    }
 }
 
 /// Lists the caller's buckets. The authorization set is deliberately resolved on every
@@ -107,16 +132,8 @@ async fn bucket_list_for_ids(
 ) -> Result<BucketList, Problem> {
     let account_id = principal.account_id().map(|id| id.uuid());
     let revisions = ViewerRevisions::read(tx, authz, account_id).await?;
-    let view_name = match view {
-        TimelineView::Timeline => "timeline",
-        TimelineView::Favourites => "favourites",
-        TimelineView::Archive => "archive",
-        TimelineView::Hidden => "hidden",
-    };
-    let kind_name = kind.map(|kind| match kind {
-        AssetKind::Photo => "photo",
-        AssetKind::Video => "video",
-    });
+    let view_name = view.name();
+    let kind_name = kind.map(AssetKind::name);
     let cache_key = revisions.fingerprint(tx, account_id, view_name, kind_name, ids);
     let cache = BUCKET_CACHE.get_or_init(|| Cache::new(CACHE_CAPACITY));
     if revisions.shared
@@ -126,6 +143,30 @@ async fn bucket_list_for_ids(
     }
     let listed = copies::listed(tx, authz, principal, ids).await?;
     let grouped = aggregate_buckets(tx, ids, &listed, account_id, kind_name, view_name).await?;
+    let result = bucket_list_of(&grouped);
+    if revisions.shared {
+        cache.put(cache_key, result.clone());
+    }
+    Ok(result)
+}
+
+/// The buckets of `listed`, some of the photos the caller sees. `visible` are the ids of all
+/// photos they may view.
+pub(crate) async fn bucket_list_among(
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    visible: &[Uuid],
+    listed: &Listed,
+    kind: Option<AssetKind>,
+) -> Result<BucketList, Problem> {
+    let account = principal.account_id().map(|id| id.uuid());
+    let view = TimelineView::Everything.name();
+    let kind = kind.map(AssetKind::name);
+    let grouped = aggregate_buckets(tx, visible, listed, account, kind, view).await?;
+    Ok(bucket_list_of(&grouped))
+}
+
+fn bucket_list_of(grouped: &[(String, i64, String)]) -> BucketList {
     let buckets: Vec<Bucket> = grouped
         .iter()
         .map(|(key, count, members)| Bucket {
@@ -139,14 +180,10 @@ async fn bucket_list_for_ids(
         hasher.update(bucket.key.as_bytes());
         hasher.update(bucket.etag.as_bytes());
     }
-    let result = BucketList {
+    BucketList {
         buckets,
         etag: strong_etag(&hasher.finalize().to_hex()[..]),
-    };
-    if revisions.shared {
-        cache.put(cache_key, result.clone());
     }
-    Ok(result)
 }
 
 /// The SQL condition, over a clip alias and a still alias, that the pair still holds the
@@ -248,6 +285,7 @@ async fn aggregate_buckets(
              WHEN 'favourites' THEN visible.favourite AND NOT visible.hidden \
              WHEN 'archive' THEN visible.archived AND NOT visible.hidden \
              WHEN 'hidden' THEN visible.hidden \
+             WHEN 'everything' THEN NOT visible.hidden \
              ELSE false END \
          GROUP BY to_char(a.taken_local, 'YYYY-MM') \
          ORDER BY to_char(a.taken_local, 'YYYY-MM') DESC",

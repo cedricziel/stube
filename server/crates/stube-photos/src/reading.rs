@@ -32,7 +32,9 @@ use stube_sdk::jobs::{
 };
 use stube_sdk::scope::{HouseholdTx, TxScope};
 use stube_sdk::search::QueryEmbedder;
-use stube_sdk::{BoxFuture, Contributions, GlobalId, ModuleCtx, ModuleError, Problem};
+use stube_sdk::{
+    BoxFuture, Contributions, CoreProblem, GlobalId, ModuleCtx, ModuleError, Principal, Problem,
+};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -419,6 +421,21 @@ impl PhotoIntelligence for Reading {
         people: &'a [Uuid],
     ) -> BoxFuture<'a, Result<(), Problem>> {
         Box::pin(async move { people::delete_emptied(self.store.ctx()?, tx, people).await })
+    }
+
+    fn person_assets<'a>(
+        &'a self,
+        tx: &'a mut HouseholdTx,
+        principal: &'a Principal,
+        person: Uuid,
+        wants: Wants,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+        Box::pin(async move {
+            if !wants.faces {
+                return Err(Problem::core(CoreProblem::NotFound));
+            }
+            people::photos_of(&self.store, tx, principal, person).await
+        })
     }
 
     fn status<'a>(

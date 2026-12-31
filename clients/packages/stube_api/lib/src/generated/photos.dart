@@ -114,9 +114,14 @@ class PhotosApi {
     required String key,
     String? view,
     String? kind,
+    String? person,
   }) => _client.get<PhotosTimelineBucketContents>(
     '/api/photos/v1/timeline/buckets/${key}',
-    query: {'view': view?.toString(), 'kind': kind?.toString()},
+    query: {
+      'view': view?.toString(),
+      'kind': kind?.toString(),
+      'person': person?.toString(),
+    },
     decode: (json) =>
         PhotosTimelineBucketContents.fromJson(json as Map<String, dynamic>),
   );
@@ -219,9 +224,14 @@ class PhotosApi {
   Future<PhotosTimelineBucketList> listTimelineBuckets({
     String? view,
     String? kind,
+    String? person,
   }) => _client.get<PhotosTimelineBucketList>(
     '/api/photos/v1/timeline/buckets',
-    query: {'view': view?.toString(), 'kind': kind?.toString()},
+    query: {
+      'view': view?.toString(),
+      'kind': kind?.toString(),
+      'person': person?.toString(),
+    },
     decode: (json) =>
         PhotosTimelineBucketList.fromJson(json as Map<String, dynamic>),
   );

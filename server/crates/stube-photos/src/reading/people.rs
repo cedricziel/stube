@@ -1,21 +1,62 @@
-//! The people that faces belong to: what is said about them, and when they go.
+//! The people that faces belong to: who sees them, what is said about them, and when they go.
 
+use std::collections::BTreeSet;
+
+use stube_sdk::authz::ObjectRef;
 use stube_sdk::db::sqlx;
 use stube_sdk::events::{EventType, NewEvent};
 use stube_sdk::scope::HouseholdTx;
-use stube_sdk::{Contributions, GlobalId, ModuleCtx, Problem};
+use stube_sdk::{Contributions, CoreProblem, GlobalId, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
+
+use crate::intelligence::PhotosStore;
 
 pub(super) const CREATED: &str = "dev.stube.photos.person.created";
 pub(super) const UPDATED: &str = "dev.stube.photos.person.updated";
 pub(super) const DELETED: &str = "dev.stube.photos.person.deleted";
 
-/// Declares the events about people. Clients do not get them: they could learn of people in
+/// Declares people and the events about them. Clients do not get them: they could learn of people in
 /// photos that they may not see.
 pub(super) fn contribute(contributions: &mut Contributions) {
+    contributions.add(crate::authz::person());
     for event in [CREATED, UPDATED, DELETED] {
         contributions.add(EventType::new(event));
     }
+}
+
+/// The photos in which `principal` sees `person`: at least one, or the person is not found.
+/// The answer is the same for a person who does not exist, so nobody learns of someone who is
+/// only in photos that others keep to themselves.
+pub(super) async fn photos_of(
+    store: &PhotosStore,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    person: Uuid,
+) -> Result<Vec<Uuid>, Problem> {
+    let not_found = || Problem::core(CoreProblem::NotFound);
+    let object = ObjectRef::new("photos/person", person);
+    let authz = store.ctx()?.authz()?;
+    if !authz.check(tx, principal, "view", &object).await? {
+        return Err(not_found());
+    }
+    let photos: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT asset_id FROM m_photos.ml_faces \
+         WHERE household_id = $1 AND person_id = $2",
+    )
+    .bind(tx.household())
+    .bind(person)
+    .fetch_all(tx.conn())
+    .await
+    .map_err(|error| Problem::internal(&error))?;
+    let seen = store.seen(tx, principal).await?;
+    let photos: BTreeSet<Uuid> = photos
+        .into_iter()
+        .filter_map(|id| seen.seen_as(id))
+        .collect();
+    if photos.is_empty() {
+        return Err(not_found());
+    }
+    Ok(photos.into_iter().collect())
 }
 
 /// Publishes `event` about `person`. `data` never holds a name.

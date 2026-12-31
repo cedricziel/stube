@@ -230,16 +230,16 @@ The `photos/person` type SHALL grant `view` and `edit` to household owners, admi
 
 ### Requirement: Person filter for Photos
 
-`PhotoIntelligence::person_assets` SHALL return the IDs of the assets with a face of the person that the principal may view, and `not-found` when the person is not visible to the principal (person `view` and the visible-face rule). Photos' `person=` filter on `GET /api/photos/v1/assets` SHALL be answered only through it.
+`PhotoIntelligence::person_assets` SHALL return the IDs of the assets with a face of the person that the principal may view, with identical copies as one, without the trash and without what the principal has hidden, and `not-found` when the person is not visible to the principal (person `view` and the visible-face rule) or face recognition is off. Photos' `person=` filter SHALL be answered only through it.
 
 #### Scenario: Filter by person
 
-- **WHEN** Bob lists `GET /api/photos/v1/assets?person=<Anna>` and Anna's faces are on 30 assets, 12 of them visible to Bob
+- **WHEN** Bob reads the timeline with `person=<Anna>` and Anna's faces are on 30 assets, 12 of them visible to Bob, some only through an album shared with him
 - **THEN** he gets exactly those 12 assets
 
 #### Scenario: Guest denied
 
-- **WHEN** a guest lists assets with `person=<Anna>`
+- **WHEN** a guest reads the timeline with `person=<Anna>`
 - **THEN** the response is 404 with problem type `urn:stube:problem:not-found`
 
 #### Scenario: Invisible person

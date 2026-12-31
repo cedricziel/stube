@@ -135,7 +135,8 @@ Requires: core-foundation group 20 ("Settings (`stube-sdk`, `stube-db`, `stube`)
 
 ## 15. Person filter
 
-- [ ] 15.1 Add `person=` to `GET /assets`, the bucket contents and `GET /search` through the hook's `person_assets` intersected with the visible set; prove with `people::tests::person_filter_returns_visible_assets_only`, `guest_person_filter_is_404_problem`, `person_filter_without_impl_is_404_problem`, `parity::photos_list_assets_person_filter_matches_rest`.
+- [x] 15.1a Add `person=` to the timeline's buckets and bucket contents through the hook's `person_assets`; prove with `reading::tests::seeing::person_filter_returns_visible_assets_only`, `person_filter_refuses_whom_the_caller_does_not_see`.
+- [ ] 15.1b Add `person=` to `GET /assets` and `GET /search` when these exist; prove with `parity::photos_list_assets_person_filter_matches_rest`.
 
 ## 16. Search source, facade and status
 

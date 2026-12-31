@@ -618,7 +618,7 @@ mod tests {
 
     #[test]
     fn state_route_is_write_scoped_and_replayed() {
-        let route = crate::http::routes()
+        let route = crate::http::routes(&None)
             .into_iter()
             .find(|route| route.method == http::Method::POST && route.path == "/assets/state")
             .expect("the state route is registered");
