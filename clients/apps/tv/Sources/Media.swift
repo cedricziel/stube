@@ -14,7 +14,9 @@ struct Entry: Identifiable {
     var title, cover, kind, takenLocal, album, artwork, fileName: String?
     var artists: [String] = []
     var count: Int64?
-    var year, number: Int?
+    /// One line about a Music album or artist, such as "2020 · 9 tracks".
+    var details: String?
+    var number: Int?
     var seconds: Double?
 }
 
@@ -25,9 +27,29 @@ extension Entry {
 
     init(_ album: AlbumSummary) {
         self.init(
-            id: album.id, title: album.title, artwork: album.artwork, count: Int64(album.trackCount),
-            year: album.year)
+            id: album.id, title: album.title, artwork: album.artwork,
+            details: Self.albumDetails(year: album.year, tracks: album.trackCount))
     }
+
+    init(_ album: ArtistAlbum) {
+        self.init(
+            id: album.id, title: album.title, artwork: album.artwork,
+            details: Self.albumDetails(year: album.year, tracks: album.trackCount))
+    }
+
+    init(_ artist: ArtistSummary) {
+        let albums = artist.albumCount
+        self.init(
+            id: artist.id, title: artist.name, artwork: artist.artwork,
+            details: albums == 0
+                ? Self.trackCount(artist.trackCount) : albums == 1 ? "1 album" : "\(albums) albums")
+    }
+
+    private static func albumDetails(year: Int?, tracks: Int) -> String {
+        (year.map { "\($0) · " } ?? "") + trackCount(tracks)
+    }
+
+    private static func trackCount(_ count: Int) -> String { count == 1 ? "1 track" : "\(count) tracks" }
 
     init(_ asset: PhotosTimelineBucketItem) {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
@@ -60,13 +82,6 @@ extension Entry {
         artists.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    /// The year and track count of a Music album, such as "2020 · 9 tracks".
-    var albumDetails: String? {
-        let tracks = count.map { $0 == 1 ? "1 track" : "\($0) tracks" }
-        let parts = [year.map(String.init), tracks].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
     var displayAlbum: String? {
         guard let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else {
             return nil
@@ -80,6 +95,7 @@ enum Listing: Hashable {
     case contents(String)
     case tracks
     case musicAlbums
+    case artists
 }
 
 enum Route: Hashable {
@@ -154,6 +170,9 @@ final class Media: Sendable {
             case .tracks:
                 let page = try await client.listTracks(cursor: cursor, q: search.title, sort: "title")
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
+            case .artists:
+                let page = try await client.listArtists(cursor: cursor)
+                return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
             case .musicAlbums:
                 let page = try await client.listMusicAlbums(cursor: cursor, sort: "title")
                 return Page(items: page.items.map(Entry.init), nextCursor: page.nextCursor)
@@ -164,6 +183,11 @@ final class Media: Sendable {
     func album(_ id: String) async throws -> MusicAlbum {
         _ = try local(id, "stube:music:album:")
         return try await answered { MusicAlbum(try await client.getMusicAlbum(id: id)) }
+    }
+
+    func artist(_ id: String) async throws -> MusicArtist {
+        _ = try local(id, "stube:music:artist:")
+        return try await answered { MusicArtist(try await client.getArtist(id: id)) }
     }
 
     private func answered<Answer>(_ read: () async throws -> Answer) async throws -> Answer {

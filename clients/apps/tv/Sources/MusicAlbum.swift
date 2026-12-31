@@ -9,26 +9,32 @@ struct MusicAlbum {
         let tracks: [Entry]
     }
 
-    let summary: Entry
     let discs: [Side]
     var tracks: [Entry] { discs.flatMap(\.tracks) }
 
     init(_ album: AlbumDetail) {
-        let summary = Entry(
-            id: album.id, title: album.title, artwork: album.artwork, count: Int64(album.trackCount),
-            year: album.year)
-        self.summary = summary
         discs = album.discs.enumerated().map { index, disc in
             let subtitle = disc.subtitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return Side(
                 id: index, title: "Disc \(disc.number)" + (subtitle.isEmpty ? "" : " · \(subtitle)"),
                 tracks: disc.tracks.map { track in
                     Entry(
-                        id: track.id, title: track.title, album: summary.displayTitle, artwork: album.artwork,
+                        id: track.id, title: track.title, album: album.title, artwork: album.artwork,
                         artists: track.artists.map(\.name), number: track.trackNumber,
                         seconds: track.durationMs.map { Double($0) / 1000 })
                 })
         }
+    }
+}
+
+/// An opened Music artist: their own albums, then those they appear on.
+struct MusicArtist {
+    let albums: [Entry]
+    let appearsOn: [Entry]
+
+    init(_ artist: ArtistDetail) {
+        albums = artist.albums.map(Entry.init)
+        appearsOn = artist.appearsOn.map(Entry.init)
     }
 }
 

@@ -79,6 +79,15 @@ private let pages = [
     {"items":[{"id":"match2","title":"Blue 50% North Live","file":"f","file_name":"b2.mp3","mime":"audio/mpeg",
     "size":1,"artists":[]}],"next_cursor":null}
     """#,
+    "https://home.invalid/api/music/v1/artists": #"""
+    {"items":[{"id":"stube:music:artist:\#(uuid)","name":" Ada ","album_count":2,"track_count":9},
+    {"id":"guest","name":"Low Lanterns","album_count":0,"track_count":1}]}
+    """#,
+    "https://home.invalid/api/music/v1/artists/stube:music:artist:\(uuid)": #"""
+    {"id":"stube:music:artist:\#(uuid)","name":" Ada ","album_count":2,"track_count":9,
+    "albums":[{"id":"own","title":" Tides ","track_count":8,"year":2020,"artwork":"stube:music:artwork:\#(uuid)"}],
+    "appears_on":[{"id":"other","title":"Mixed","track_count":1}]}
+    """#,
     "https://home.invalid/api/music/v1/albums?sort=title": #"""
     {"items":[{"id":"stube:music:album:\#(uuid)","title":" Tides ","artwork":"stube:music:artwork:\#(uuid)",
     "compilation":false,"duration_ms":3000,"track_count":3,"year":2020}],"next_cursor":"more"}
@@ -418,9 +427,9 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     defer { api.close() }
     let page = try await api.page(.musicAlbums)
     #expect(page.items.first?.displayTitle == "Tides")
-    #expect(page.items.first?.albumDetails == "2020 · 3 tracks")
+    #expect(page.items.first?.details == "2020 · 3 tracks")
     let more = try await api.page(.musicAlbums, cursor: page.nextCursor)
-    #expect(more.items.map(\.albumDetails) == ["1 track"] && more.nextCursor == nil)
+    #expect(more.items.map(\.details) == ["1 track"] && more.nextCursor == nil)
 
     let album = try await api.album(try #require(page.items.first?.id))
     #expect(album.tracks.map(\.id) == ["one", "two", "three"])
@@ -431,6 +440,26 @@ private func makeAlbumStream(start: Int = 0) throws -> (Media, Connection, TVMed
     await #expect(throws: MediaError.invalid) { try await api.album("stube:music:track:\(uuid)") }
     await #expect(throws: MediaError.denied) {
         try await api.album("stube:music:album:01903111-1111-7111-8111-111111111119")
+    }
+}
+
+@Test func artistListsAlbumsAndAppearances() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let page = try await api.page(.artists)
+    #expect(page.items.map(\.displayTitle) == ["Ada", "Low Lanterns"])
+    #expect(page.items.map(\.details) == ["2 albums", "1 track"])
+
+    let artist = try await api.artist(try #require(page.items.first?.id))
+    #expect(artist.albums.map(\.displayTitle) == ["Tides"])
+    #expect(artist.albums.first?.details == "2020 · 8 tracks")
+    #expect(artist.albums.first?.artwork == "stube:music:artwork:\(uuid)")
+    #expect(artist.appearsOn.map(\.id) == ["other"])
+    await #expect(throws: MediaError.invalid) { try await api.artist("stube:music:album:\(uuid)") }
+    await #expect(throws: MediaError.denied) {
+        try await api.artist("stube:music:artist:01903111-1111-7111-8111-111111111119")
     }
 }
 

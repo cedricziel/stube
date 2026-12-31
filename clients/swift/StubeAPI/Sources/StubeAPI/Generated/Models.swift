@@ -110,6 +110,28 @@ public struct AlbumTrack: Decodable, Sendable {
     }
 }
 
+/// An album associated with a caller-visible artist.
+public struct ArtistAlbum: Decodable, Sendable {
+    /// The cover for `GET /artwork/{id}`, when there is one this caller may see.
+    public let artwork: String?
+    /// Stable global album ID.
+    public let id: String
+    /// Album title.
+    public let title: String
+    /// Number of this artist's visible tracks on the album.
+    public let trackCount: Int
+    /// Release year when known.
+    public let year: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case artwork = "artwork"
+        case id = "id"
+        case title = "title"
+        case trackCount = "track_count"
+        case year = "year"
+    }
+}
+
 /// An artist credit attached to an album track.
 public struct ArtistCredit: Decodable, Sendable {
     /// The stable global artist ID.
@@ -120,6 +142,71 @@ public struct ArtistCredit: Decodable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id = "id"
         case name = "name"
+    }
+}
+
+/// Caller-visible artist details, albums and appearances.
+public struct ArtistDetail: Decodable, Sendable {
+    /// Number of this caller's visible albums credited to the artist as album artist.
+    public let albumCount: Int
+    /// Albums where the artist is an album artist.
+    public let albums: [ArtistAlbum]
+    /// Albums where the artist is credited on a track but is not an album artist.
+    public let appearsOn: [ArtistAlbum]
+    /// The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+    /// of those this caller may see.
+    public let artwork: String?
+    /// Stable global artist ID.
+    public let id: String
+    /// Artist display name.
+    public let name: String
+    /// Number of this caller's visible tracks credited to the artist.
+    public let trackCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case albumCount = "album_count"
+        case albums = "albums"
+        case appearsOn = "appears_on"
+        case artwork = "artwork"
+        case id = "id"
+        case name = "name"
+        case trackCount = "track_count"
+    }
+}
+
+/// A page of caller-visible artist summaries.
+public struct ArtistPage: Decodable, Sendable {
+    /// This page's artists.
+    public let items: [ArtistSummary]
+    /// Sealed cursor for the next page, when more visible artists remain.
+    public let nextCursor: String?
+
+    enum CodingKeys: String, CodingKey {
+        case items = "items"
+        case nextCursor = "next_cursor"
+    }
+}
+
+/// One caller-visible artist in a paginated response.
+public struct ArtistSummary: Decodable, Sendable {
+    /// Number of this caller's visible albums credited to the artist as album artist.
+    public let albumCount: Int
+    /// The picture for `GET /artwork/{id}`: the artist's own or the cover of their newest album,
+    /// of those this caller may see.
+    public let artwork: String?
+    /// Stable global artist ID.
+    public let id: String
+    /// Artist display name.
+    public let name: String
+    /// Number of this caller's visible tracks credited to the artist.
+    public let trackCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case albumCount = "album_count"
+        case artwork = "artwork"
+        case id = "id"
+        case name = "name"
+        case trackCount = "track_count"
     }
 }
 

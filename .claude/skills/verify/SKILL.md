@@ -681,7 +681,7 @@ With a synthetic track, check artwork and a missing cover, pause and resume with
 
 On Music, check searching by part of a title keeps typing local until submission, Clear returns to title order, paging and retry keep the search, an unmatched title shows the empty state, and the remote reaches the search field, Search and Clear.
 
-Play an album whose third track is not audio. Each track must follow the one before, the broken one must offer Next track, and focus must then be on Play/Pause. Check Previous before and after three seconds, Replay after the last track, an album with two discs and one without a cover.
+Play an album whose third track is not audio. Each track must follow the one before, the broken one must offer Next track, and focus must then be on Play/Pause. Check Previous before and after three seconds, Replay after the last track, an album with two discs and one without a cover. Open an artist with own albums and appearances, play one of each and return with Back.
 
 In a long album, open a photo, move well past the first screen of the grid and press Back. Focus must land on the last photo viewed, and the next press must move on from there. The photo viewer and Now Playing cover the tab bar, and Now Playing starts with focus on Play/Pause.
 

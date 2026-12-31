@@ -1,6 +1,6 @@
 # Stube on Apple TV
 
-This developer build needs tvOS 17 or later and an HTTPS Stube server with phone sign-in and Photos or Music enabled. Videos and photos come from your own and shared albums. Add media to an album first if it only appears in the timeline. Music lists albums and tracks by title.
+This developer build needs tvOS 17 or later and an HTTPS Stube server with phone sign-in and Photos or Music enabled. Videos and photos come from your own and shared albums. Add media to an album first if it only appears in the timeline. Music lists albums, artists and tracks.
 
 ## Build
 
@@ -41,6 +41,8 @@ Open a photo and press Left or Right to browse the loaded photos. Press Play/Pau
 ## Listen to music
 
 Choose **Music** to browse albums by cover. Open an album and choose **Play**, or select a track to start there. The album plays to its last track.
+
+Choose **Artists** to find someone’s own albums, followed by the albums they appear on.
 
 Choose **Tracks** to browse every track by title. A track you select there plays alone. To find a track, focus the search field, type part of the title with the remote and submit it. Typing does not start a search until you submit, and **Clear** returns to the full title-sorted list. Loading another page or choosing **Try again** keeps your search. If nothing matches, change the title or choose **Clear**. The TV does not save searches.
 
