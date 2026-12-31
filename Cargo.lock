@@ -6507,9 +6507,18 @@ dependencies = [
 name = "stube-wasm"
 version = "0.1.0"
 dependencies = [
+ "sqlx",
+ "stube-authz",
+ "stube-db",
+ "stube-gateway",
+ "stube-identity",
+ "stube-jobs",
+ "stube-sdk",
+ "stube-testkit",
  "thiserror 2.0.27",
  "tokio",
  "tracing",
+ "uuid",
  "wasmtime",
  "wat",
 ]

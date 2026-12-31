@@ -1,15 +1,27 @@
 //! A component that misbehaves ends its own call and nothing else.
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use stube_wasm::{CallError, Host, Limits, LoadError, Loaded};
+use stube_sdk::{Jti, Principal, PrincipalKind, Scopes};
+use stube_testkit::fakes::NoRecords;
+use stube_wasm::{CallError, Caller, Host, Limits, LoadError, Loaded, Rights};
 
 /// Built for the first contract with a `wasm-module` world; see `components/README.md`.
 const FIRST_CONTRACT: &[u8] = include_bytes!("components/contract-1.63.wasm");
 
 fn load(limits: Limits) -> Loaded {
     Host::new(limits).unwrap().load(FIRST_CONTRACT).unwrap()
+}
+
+/// These actions do not use Records.
+fn nobody() -> Caller {
+    Caller {
+        records: Arc::new(NoRecords),
+        actor: Principal::mint(PrincipalKind::User, Jti::new("nobody"), Scopes::default()),
+        rights: Rights::Read,
+    }
 }
 
 fn quick() -> Limits {
@@ -22,9 +34,12 @@ fn quick() -> Limits {
 #[tokio::test]
 async fn component_from_the_first_contract_still_loads() {
     let module = load(Limits::default());
-    assert_eq!(module.call("echo", "drill").await.unwrap(), "drill");
+    assert_eq!(
+        module.call(nobody(), "echo", "drill").await.unwrap().result,
+        "drill"
+    );
     assert!(matches!(
-        module.call("unknown", "").await,
+        module.call(nobody(), "unknown", "").await,
         Err(CallError::Refused { status: 404, .. })
     ));
 }
@@ -36,11 +51,15 @@ async fn endless_loop_ends_at_the_deadline_while_others_run() {
     let start = Instant::now();
     let looping = tokio::spawn({
         let module = module.clone();
-        async move { module.call("loop", "").await }
+        async move { module.call(nobody(), "loop", "").await }
     });
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
-        module.call("echo", "still here").await.unwrap(),
+        module
+            .call(nobody(), "echo", "still here")
+            .await
+            .unwrap()
+            .result,
         "still here"
     );
     assert!(!looping.is_finished(), "the other call ran beside the loop");
@@ -54,25 +73,31 @@ async fn waiting_for_a_turn_counts_as_time() {
         calls: 1,
         ..quick()
     });
-    let (first, second) = tokio::join!(module.call("loop", ""), module.call("loop", ""));
+    let (first, second) = tokio::join!(
+        module.call(nobody(), "loop", ""),
+        module.call(nobody(), "loop", "")
+    );
     assert!(matches!(first, Err(CallError::TimedOut)));
     assert!(matches!(second, Err(CallError::TimedOut)));
     // Both gave their turn back.
-    assert_eq!(module.call("echo", "next").await.unwrap(), "next");
+    assert_eq!(
+        module.call(nobody(), "echo", "next").await.unwrap().result,
+        "next"
+    );
 }
 
 #[tokio::test]
 async fn memory_limit_ends_only_the_call() {
     let module = load(Limits::default());
     // A 32-bit memory could hold both, so only the limit of 64 MiB tells them apart.
-    assert_eq!(module.call("hold", "50").await.unwrap(), "52428800");
+    assert_eq!(module.call(nobody(), "hold", "50").await.unwrap().result, "52428800");
     for (action, arguments) in [("hold", "70"), ("fill", "")] {
         assert!(matches!(
-            module.call(action, arguments).await,
+            module.call(nobody(), action, arguments).await,
             Err(CallError::Failed)
         ));
     }
-    assert_eq!(module.call("echo", "next").await.unwrap(), "next");
+    assert_eq!(module.call(nobody(), "echo", "next").await.unwrap().result, "next");
 }
 
 /// Each asks for memory of the server that its own memories do not show.
@@ -101,29 +126,46 @@ fn component_made_of_too_much_is_refused() {
 #[tokio::test]
 async fn trap_hides_its_text_and_next_call_works() {
     let module = load(Limits::default());
-    let error = module.call("trap", "").await.unwrap_err();
+    let error = module.call(nobody(), "trap", "").await.unwrap_err();
     assert!(!format!("{error} {error:?}").contains("secret"));
-    assert_eq!(module.call("echo", "next").await.unwrap(), "next");
+    assert_eq!(
+        module.call(nobody(), "echo", "next").await.unwrap().result,
+        "next"
+    );
 }
 
 #[tokio::test]
 async fn nothing_stays_from_one_call_to_the_next() {
     let module = load(Limits::default());
-    assert_eq!(module.call("count", "").await.unwrap(), "0");
-    assert_eq!(module.call("count", "").await.unwrap(), "0");
+    assert_eq!(
+        module.call(nobody(), "count", "").await.unwrap().result,
+        "0"
+    );
+    assert_eq!(
+        module.call(nobody(), "count", "").await.unwrap().result,
+        "0"
+    );
 }
 
 #[tokio::test]
 async fn oversized_messages_are_refused() {
     let module = load(Limits::default());
-    assert_eq!(module.call("answer", "1000").await.unwrap().len(), 1000);
+    assert_eq!(
+        module
+            .call(nobody(), "answer", "1000")
+            .await
+            .unwrap()
+            .result
+            .len(),
+        1000
+    );
     assert!(matches!(
-        module.call("answer", "2000000").await,
+        module.call(nobody(), "answer", "2000000").await,
         Err(CallError::Failed)
     ));
     let long = "x".repeat((1 << 20) + 1);
     assert!(matches!(
-        module.call("echo", &long).await,
+        module.call(nobody(), "echo", &long).await,
         Err(CallError::TooLarge)
     ));
 }

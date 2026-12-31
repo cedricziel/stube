@@ -63,7 +63,7 @@ The component is compiled once at startup. Each call instantiates it, runs one e
 
 ### D5. The host names the actor
 
-The Records functions take no actor, household or module. The host binds them from `ToolCallCtx`, and `RecordStore` checks grants as it does for Tables. A component can pass any collection ID and gets not-found for one that the member cannot read or that belongs to another module.
+The Records functions take no actor, household or module. The host binds them from `ToolCallCtx`, and `RecordStore` checks grants as it does for Tables. One call can hold 1,000 handles and run one export, because an export keeps a database connection. A component can pass any collection ID and gets not-found for one that the member cannot read or that belongs to another module.
 
 ### D6. The host enforces what an action declares
 
@@ -93,7 +93,7 @@ These are constants. A setting can follow when a module needs one. The parts are
 A stored response must not outlive the access it was made with. If the gateway replayed it by itself, a member whose grant was removed could repeat an old request for 24 hours and still read the record.
 
 - Read-only actions store nothing. A repeated request runs again, against current grants.
-- Other actions use `ReplayAuthorized` on REST and `transactional_replay` on MCP. The host, not the component, wraps their result as `{"result": …, "collections": [{"id": …, "role": …}]}`. The list names every collection the call opened, with the caller's role at that time.
+- Other actions use `ReplayAuthorized` on REST and `transactional_replay` on MCP. The host, not the component, wraps their result as `{"result": …, "collections": [{"id": …, "role": …}]}`. The list names every collection the call created, opened or listed, with the highest role the caller had during it: the result may hold data of each.
 - On a replay the host opens each collection again as the caller. If one is gone, or the role is now lower, the answer is the problem for an unknown ID, without the stored response. The component does not run.
 
 The host stores the response in its own transaction after the component returns. A crash between the component's changes and that transaction can repeat a change. Tables avoids this by storing the response together with its one change. A component can make several changes in one call, each in its own transaction, so that path does not fit yet. The author guide says so.

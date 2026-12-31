@@ -18,8 +18,8 @@ Removes the risk that one module takes the server down with it.
 
 ## 3. Keep data as the calling member
 
-- [ ] 3.1 Fail `component_acts_as_the_caller`, `ungranted_and_foreign_collections_are_not_found` and `another_modules_collection_is_not_found` before binding Records.
-- [ ] 3.2 Fail `read_only_action_cannot_write` and `undeclared_deletion_is_refused` before enforcing D6.
+- [x] 3.1 Fail `component_acts_as_the_caller`, `ungranted_and_foreign_collections_are_not_found` and `another_modules_collection_is_not_found` before binding Records.
+- [x] 3.2 Fail `read_only_action_cannot_write` and `undeclared_deletion_is_refused` before enforcing D6.
 
 ## 4. Call an installed module over REST and MCP
 
