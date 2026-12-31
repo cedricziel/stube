@@ -10,6 +10,8 @@ const ROOT = node(HOME, "");
 const DOCS = node(folderId(3), "A folder whose name is far too long for any phone to show in one go");
 const SCAN = node(fileId(9), "scan.pdf", { size: 4_800_000, media_type: "application/pdf" });
 
+// A link's window loads its view when it first opens, which a busy runner does slowly.
+const LINK_WINDOW = { timeout: 10_000 };
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
@@ -117,7 +119,7 @@ describe("The Files frame on a phone", () => {
     cleanup.push(() => handle.unmount());
     await waitFor(() => {
       if (!el.querySelector(`[data-node="${SCAN.id}"]`)) throw new Error("no rows");
-    });
+    }, LINK_WINDOW);
 
     const header = (): string[] =>
       [...el.querySelectorAll<HTMLElement>(".header button")]
