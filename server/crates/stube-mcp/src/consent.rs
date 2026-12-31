@@ -27,6 +27,20 @@ const UNATTENDED: &str = "unattended_writes";
 /// The words beside that choice; a refused call tells the person to tick them.
 pub const UNATTENDED_LABEL: &str = "Let it delete or overwrite without asking me";
 
+/// The unattended choice, quoted as the consent page shows it to a person with `language`.
+/// Without one the page follows their browser, so both wordings are named.
+pub(crate) fn unattended_choice(language: Option<&str>) -> String {
+    let label = |language| texts::of(language).unattended;
+    match language {
+        Some(language) => format!("\"{}\"", label(language)),
+        None => format!(
+            "\"{}\" (a German page says \"{}\")",
+            label("en"),
+            label("de")
+        ),
+    }
+}
+
 /// One tool as the consent screen shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsentTool {

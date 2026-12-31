@@ -381,6 +381,22 @@ fn problem(result: &Value) -> &str {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_names_the_choice_in_the_persons_language() {
+    let home = Home::new().await;
+    home.change("UPDATE core.accounts SET language = 'de'")
+        .await;
+
+    let unable = home.restore(NEW, false, Person::Accepts).unwrap();
+
+    let text = unable["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.ends_with("tick \"Löschen oder Überschreiben ohne Nachfrage erlauben\"."),
+        "{text}"
+    );
+    home.server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_a_yes_restores_the_previous_save() {
     let home = Home::new().await;
     for version in [OLD, NEW] {

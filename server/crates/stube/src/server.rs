@@ -1351,6 +1351,7 @@ struct ObjectCatalog(crate::objects::Api);
 struct QuestionNames {
     objects: ObjectCatalog,
     households: stube_identity::household::HouseholdStore,
+    accounts: stube_identity::accounts::Accounts,
 }
 
 impl stube_mcp::confirm::Names for QuestionNames {
@@ -1377,6 +1378,21 @@ impl stube_mcp::confirm::Names for QuestionNames {
                 }),
                 Err(error) => {
                     tracing::warn!(%error, "an MCP confirmation shows an ID instead of a name");
+                    None
+                }
+            }
+        })
+    }
+
+    fn language<'a>(
+        &'a self,
+        principal: &'a stube_sdk::Principal,
+    ) -> stube_sdk::BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            match self.accounts.get(principal.account_id()?).await {
+                Ok(account) => account?.language.tag().map(str::to_owned),
+                Err(error) => {
+                    tracing::warn!(%error, "an MCP refusal names its choice in both languages");
                     None
                 }
             }
@@ -1579,6 +1595,7 @@ fn tool_confirmation(services: &SharedServices) -> Arc<stube_mcp::confirm::Confi
         Arc::new(QuestionNames {
             objects: ObjectCatalog(services.objects.clone()),
             households: stube_identity::household::HouseholdStore::new(services.db.clone()),
+            accounts: stube_identity::accounts::Accounts::new(services.db.clone()),
         }),
     ));
     stube_mcp::confirm::Confirm::spawn_sweeper(&confirm, services.db.clone());
