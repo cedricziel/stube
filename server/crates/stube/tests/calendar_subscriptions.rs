@@ -24,11 +24,19 @@ use parity::{Fixture, Reply};
 use people::{Person, count, publish, reaches, set_role};
 use phone::Phone;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 use stube_sdk::{
     AccountId, BoxFuture, EgressError, HttpOutbound, OutboundRequest, OutboundResponse,
     time::OffsetDateTime,
 };
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 const SUBSCRIPTIONS: &str = "SELECT count(*) FROM m_calendar.subscriptions";
@@ -2077,3 +2085,466 @@ async fn only_the_owner_learns_the_server() {
 }
 
 // ---------------------------------------------------------------------------
+// Feed reads: one scripted outbound client, real jobs, real surfaces.
+// ---------------------------------------------------------------------------
+
+const FEED_JOB: &str = "calendar.feed";
+const FEED_QUEUE: &str = "calendar-feeds";
+const FEED_URL: &str = "https://school.example/feed.ics";
+
+struct Held {
+    entered: Arc<Semaphore>,
+    release: Arc<Semaphore>,
+}
+
+impl Held {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            entered: Arc::new(Semaphore::new(0)),
+            release: Arc::new(Semaphore::new(0)),
+        })
+    }
+
+    async fn entered(&self) {
+        self.entered.acquire().await.unwrap().forget();
+    }
+
+    fn release(&self) {
+        self.release.add_permits(1);
+    }
+}
+
+struct Answer {
+    result: Result<OutboundResponse, EgressError>,
+    hold: Option<Arc<Held>>,
+}
+
+#[derive(Clone, Default)]
+struct Outbound {
+    inner: Arc<OutboundState>,
+}
+
+#[derive(Default)]
+struct OutboundState {
+    requests: AtomicUsize,
+    answers: Mutex<VecDeque<Answer>>,
+}
+
+impl Outbound {
+    fn push(&self, result: Result<OutboundResponse, EgressError>, hold: Option<Arc<Held>>) {
+        self.inner
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(Answer { result, hold });
+    }
+
+    fn ok(&self, body: impl Into<String>) {
+        self.push(
+            Ok(OutboundResponse::new(200, body.into(), "school.example")),
+            None,
+        );
+    }
+
+    fn hold_ok(&self, body: impl Into<String>) -> Arc<Held> {
+        let hold = Held::new();
+        self.push(
+            Ok(OutboundResponse::new(200, body.into(), "school.example")),
+            Some(Arc::clone(&hold)),
+        );
+        hold
+    }
+
+    fn hold_fail(&self, error: EgressError) -> Arc<Held> {
+        let hold = Held::new();
+        self.push(Err(error), Some(Arc::clone(&hold)));
+        hold
+    }
+
+    fn requests(&self) -> usize {
+        self.inner.requests.load(Ordering::SeqCst)
+    }
+}
+
+impl HttpOutbound for Outbound {
+    fn check(&self, _: &str) -> Result<(), EgressError> {
+        Ok(())
+    }
+
+    fn send(&self, _: OutboundRequest) -> BoxFuture<'_, Result<OutboundResponse, EgressError>> {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            inner.requests.fetch_add(1, Ordering::SeqCst);
+            let next = inner.answers.lock().unwrap().pop_front();
+            match next {
+                Some(Answer {
+                    result,
+                    hold: Some(hold),
+                }) => {
+                    hold.entered.add_permits(1);
+                    hold.release.acquire().await.unwrap().forget();
+                    result
+                }
+                Some(Answer { result, hold: None }) => result,
+                None => Err(EgressError::UpstreamFailed),
+            }
+        })
+    }
+}
+
+async fn feeding(outbound: &Outbound) -> Fixture {
+    let f = Fixture::with_modules_env_and_egress(
+        vec![Box::new(stube_calendar::Calendar::default())],
+        &[
+            ("STUBE_MCP__RATE_LIMIT__TOOL_CALL_BURST", "1000"),
+            ("STUBE_MCP__RATE_LIMIT__TOOL_CALLS_PER_MINUTE", "1000"),
+            ("STUBE_JOBS__SHUTDOWN_GRACE", "0s"),
+        ],
+        Some(Arc::new(outbound.clone())),
+    )
+    .await;
+    enable(&f, f.home).await;
+    // A scheduler run at the top of an hour must not consume an answer meant for a test.
+    let mut tx = f.db().instance_tx().await.unwrap();
+    stube_sdk::db::sqlx::query(
+        "UPDATE core.job_schedules SET enabled=false WHERE kind IN ('calendar.feeds','calendar.feed')",
+    )
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    f
+}
+
+async fn feed_jobs(f: &Fixture) -> (i64, i64) {
+    use stube_sdk::db::sqlx;
+    let pool = f.admin_pool().await;
+    let succeeded: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE kind='calendar.feed' AND state='succeeded'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let dead: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.jobs WHERE kind='calendar.feed' AND state='dead'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+    (succeeded, dead)
+}
+
+async fn wait_feed_jobs(f: &Fixture, wanted: i64) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let (succeeded, dead) = feed_jobs(f).await;
+        assert_eq!(dead, 0, "a feed job died");
+        if succeeded >= wanted {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "waited for {wanted} feed jobs, got {succeeded}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn read_again(f: &Fixture, calendar: Uuid) {
+    use stube_sdk::db::sqlx;
+    let mut tx = f.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.jobs (id,household_id,queue,kind,module,payload,state)
+         VALUES ($1,$2,$3,$4,'calendar',$5::jsonb,'pending')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(f.home)
+    .bind(FEED_QUEUE)
+    .bind(FEED_JOB)
+    .bind(json!({"calendar": calendar}).to_string())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SELECT pg_notify('core_jobs','calendar-feeds')")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn subscribe_feeding(
+    f: &Fixture,
+    who: &Person,
+    outbound: &Outbound,
+    feed: &str,
+) -> (String, Uuid) {
+    outbound.ok(feed);
+    let token = web(f, who.account);
+    let made = subscribe_with(
+        f,
+        &token,
+        &json!({"address": FEED_URL, "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    wait_feed_jobs(f, 1).await;
+    (id, calendar)
+}
+
+fn feed(parts: &str) -> String {
+    format!(
+        "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//School//Feed//EN\r\n{parts}END:VCALENDAR\r\n"
+    )
+}
+
+fn vevent(uid: &str, fields: &str) -> String {
+    format!("BEGIN:VEVENT\r\nUID:{uid}\r\nDTSTAMP:20270101T000000Z\r\n{fields}END:VEVENT\r\n")
+}
+
+fn school(uid: &str, summary: &str, start: &str, end: &str, extra: &str) -> String {
+    vevent(
+        uid,
+        &format!("DTSTART:{start}\r\nDTEND:{end}\r\nSUMMARY:{summary}\r\n{extra}"),
+    )
+}
+
+const SPORTS: &str = "20270323T090000Z";
+const SPORTS_END: &str = "20270323T100000Z";
+
+fn sports_feed(start: &str, end: &str, extra: &str) -> String {
+    feed(&school("school-1@example", "Sports day", start, end, extra))
+}
+
+fn shown(f: &Fixture, who: &Person, calendar: &str) -> Vec<Value> {
+    let query = [
+        ("from", "2027-03-01"),
+        ("to", "2027-04-01"),
+        ("time_zone", "UTC"),
+        ("calendar", calendar),
+    ];
+    let reply = household::occurrences(f, &who.callers, &query);
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body["items"].as_array().unwrap().clone()
+}
+
+fn event_uuid(item: &Value) -> String {
+    last(item["id"].as_str().unwrap()).to_owned()
+}
+
+fn caldav_get(who: &Person, calendar: Uuid, event: &str) -> Reply {
+    let path = format!("/dav/calendar/{calendar}/{event}.ics");
+    who.phone.send("GET", &path, &[], "")
+}
+
+fn sub_item(f: &Fixture, who: &Person, id: &str) -> Value {
+    who.listed(f)
+        .into_iter()
+        .find(|item| item["id"] == id)
+        .unwrap()
+}
+
+fn search(f: &Fixture, who: &Person, query: &str) -> Reply {
+    let path = format!("/api/v1/search?mode=lexical&query={query}");
+    f.rest(&who.callers.0, "GET", &path, None)
+}
+
+async fn finds(f: &Fixture, who: &Person, query: &str, title: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    loop {
+        let reply = search(f, who, query);
+        if reply.text.contains(title) {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "never found {title} for {query}: {}",
+            reply.text
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn assert_nowhere(f: &Fixture, needles: &[&str]) {
+    use stube_sdk::db::sqlx::{self, AssertSqlSafe};
+    let pool = f.admin_pool().await;
+    let tables: Vec<(String, String)> = sqlx::query_as(
+        "SELECT table_schema::text, table_name::text FROM information_schema.tables
+         WHERE table_type='BASE TABLE'
+           AND table_schema NOT IN ('pg_catalog','information_schema')
+         ORDER BY 1,2",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for needle in needles {
+        for (schema, table) in &tables {
+            let query = format!(
+                "SELECT count(*) FROM \"{schema}\".\"{table}\" AS t
+                 WHERE position(convert_to($1,'UTF8') in
+                       convert_to(row_to_json(t)::text,'UTF8')) > 0"
+            );
+            let found: i64 = sqlx::query_scalar(AssertSqlSafe(query))
+                .bind(needle)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(found, 0, "{schema}.{table} repeats {needle}");
+        }
+    }
+    pool.close().await;
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn school_event_appears_moves_and_is_cancelled() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    assert_eq!(outbound.requests(), 1);
+
+    let first = shown(&f, &anna, &id);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let same = first[0]["id"].as_str().unwrap().to_owned();
+    let tag1 = first[0]["etag"].as_str().unwrap().to_owned();
+    let event = event_uuid(&first[0]);
+    assert_eq!(first[0]["title"], "Sports day");
+    assert!(
+        first[0]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-03-23T09:00")
+    );
+    assert!(first[0].get("cancelled").is_none());
+    let dav = caldav_get(&anna, calendar, &event);
+    assert_eq!(dav.status, 200, "{}", dav.text);
+    assert!(dav.text.contains("SUMMARY:Sports day"));
+    assert_eq!(dav.headers["etag"], tag1);
+
+    outbound.ok(sports_feed("20270323T110000Z", "20270323T120000Z", ""));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 2);
+    let moved = shown(&f, &anna, &id);
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(moved[0]["id"], same);
+    let tag2 = moved[0]["etag"].as_str().unwrap().to_owned();
+    assert_ne!(tag2, tag1);
+    assert!(
+        moved[0]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-03-23T11:00")
+    );
+    let dav = caldav_get(&anna, calendar, &event);
+    assert_eq!(dav.status, 200, "{}", dav.text);
+    assert!(dav.text.contains("DTSTART:20270323T110000Z"));
+    assert_eq!(dav.headers["etag"], tag2);
+
+    outbound.ok(sports_feed(
+        "20270323T110000Z",
+        "20270323T120000Z",
+        "STATUS:CANCELLED\r\n",
+    ));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(outbound.requests(), 3);
+    let cancelled = shown(&f, &anna, &id);
+    assert_eq!(cancelled.len(), 1, "{cancelled:?}");
+    assert_eq!(cancelled[0]["id"], same);
+    let tag3 = cancelled[0]["etag"].as_str().unwrap().to_owned();
+    assert_ne!(tag3, tag2);
+    assert_eq!(cancelled[0]["cancelled"], true);
+    let dav = caldav_get(&anna, calendar, &event);
+    assert_eq!(dav.status, 200, "{}", dav.text);
+    assert!(dav.text.contains("STATUS:CANCELLED"));
+    assert_eq!(dav.headers["etag"], tag3);
+    let listed = sub_item(&f, &anna, &id);
+    assert_eq!(listed["events"], 1);
+    assert_eq!(listed["subscription"]["state"], "current");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moved_day_of_a_series_moves_again() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let day = |start: &str, end: &str, title: &str| {
+        vevent(
+            "series@example",
+            &format!(
+                "RECURRENCE-ID:20270330T090000Z\r\nDTSTART:{start}\r\nDTEND:{end}\r\n\
+                 SUMMARY:{title}\r\n"
+            ),
+        )
+    };
+    let series = |changed: &str| {
+        feed(&format!(
+            "{}{changed}",
+            vevent(
+                "series@example",
+                "DTSTART:20270323T090000Z\r\nDTEND:20270323T100000Z\r\n\
+                 RRULE:FREQ=WEEKLY;COUNT=2\r\nSUMMARY:Club\r\n"
+            )
+        ))
+    };
+    let (id, calendar) = subscribe_feeding(
+        &f,
+        &anna,
+        &outbound,
+        &series(&day("20270330T110000Z", "20270330T120000Z", "Club trip")),
+    )
+    .await;
+
+    let first = shown(&f, &anna, &id);
+    assert_eq!(first.len(), 2, "{first:?}");
+    let same = first[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(first[1]["id"], same);
+    assert_eq!(first[0]["title"], "Club");
+    assert_eq!(first[1]["title"], "Club trip");
+    assert!(
+        first[0]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-03-23T09:00")
+    );
+    assert!(
+        first[1]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-03-30T11:00")
+    );
+
+    outbound.ok(series(&day(
+        "20270330T150000Z",
+        "20270330T160000Z",
+        "Club trip late",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let again = shown(&f, &anna, &id);
+    assert_eq!(again.len(), 2, "{again:?}");
+    assert_eq!(again[0]["id"], same);
+    assert_eq!(again[1]["id"], same);
+    assert_eq!(again[0]["title"], "Club");
+    assert!(
+        again[0]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-03-23T09:00")
+    );
+    assert_eq!(again[1]["title"], "Club trip late");
+    assert!(
+        again[1]["start"]
+            .as_str()
+            .unwrap()
+            .starts_with("2027-03-30T15:00")
+    );
+    f.stop().await;
+}
+
