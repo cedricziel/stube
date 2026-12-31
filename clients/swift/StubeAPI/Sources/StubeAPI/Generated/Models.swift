@@ -226,6 +226,22 @@ public struct Disc: Decodable, Sendable {
     }
 }
 
+/// Embedded lyrics for a caller-visible track.
+public struct LyricsResponse: Decodable, Sendable {
+    /// Language tag, when present in the source.
+    public let lang: String?
+    /// Timestamped lines, when the source contains synchronized lyrics.
+    public let synced: [SyncedLyric]?
+    /// Plain lyric text, when present.
+    public let unsynced: String?
+
+    enum CodingKeys: String, CodingKey {
+        case lang = "lang"
+        case synced = "synced"
+        case unsynced = "unsynced"
+    }
+}
+
 /// One page of the photos of an album.
 public struct PhotosAlbumAssetPage: Decodable, Sendable {
     /// The photos, in the album's sort order.
@@ -380,6 +396,19 @@ public struct PhotosTimelineBucketList: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case buckets = "buckets"
+    }
+}
+
+/// One synchronized lyric line.
+public struct SyncedLyric: Decodable, Sendable {
+    /// Offset from the start of the track in milliseconds.
+    public let startMs: Int64
+    /// Lyric text at this offset.
+    public let text: String
+
+    enum CodingKeys: String, CodingKey {
+        case startMs = "start_ms"
+        case text = "text"
     }
 }
 

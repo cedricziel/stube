@@ -203,6 +203,11 @@ final class Media: Sendable {
         return try await answered { MusicAlbum(try await client.getMusicAlbum(id: id)) }
     }
 
+    func lyrics(_ id: String) async throws -> Lyrics? {
+        _ = try local(id, "stube:music:track:")
+        return try await answered { Lyrics(try await client.getTrackLyrics(id: id)) }
+    }
+
     func artist(_ id: String) async throws -> MusicArtist {
         _ = try local(id, "stube:music:artist:")
         return try await answered { MusicArtist(try await client.getArtist(id: id)) }
