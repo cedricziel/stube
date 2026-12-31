@@ -36,7 +36,7 @@ use std::{
     time::Duration,
 };
 use stube_sdk::{
-    AccountId, BoxFuture, EgressError, HttpOutbound, OutboundRequest, OutboundResponse,
+    AccountId, BoxFuture, EgressError, HttpOutbound, OutboundRequest, OutboundResponse, Reason,
     time::OffsetDateTime,
 };
 use tokio::sync::Semaphore;
@@ -2164,6 +2164,10 @@ impl Outbound {
         hold
     }
 
+    fn fail(&self, error: EgressError) {
+        self.push(Err(error), None);
+    }
+
     fn requests(&self) -> usize {
         self.inner.requests.load(Ordering::SeqCst)
     }
@@ -2347,6 +2351,18 @@ fn sub_item(f: &Fixture, who: &Person, id: &str) -> Value {
         .into_iter()
         .find(|item| item["id"] == id)
         .unwrap()
+}
+
+fn tool_sub_item(f: &Fixture, who: &Person, id: &str) -> Value {
+    let tool = who.tool(f, "list_calendars", &json!({}));
+    assert_eq!(tool.status, 200, "{}", tool.text);
+    tool.structured()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == id)
+        .unwrap()["subscription"]
+        .clone()
 }
 
 fn search(f: &Fixture, who: &Person, query: &str) -> Reply {
@@ -4018,5 +4034,247 @@ async fn feed_write_waits_for_event_lock() {
     held.rollback().await.unwrap();
     wait_feed_jobs(&f, 2).await;
     assert_eq!(shown(&f, &anna, &id)[0]["title"], "Moved");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failure_keeps_events_and_last_success() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(before.events.len(), 1);
+    let good = sports_feed(SPORTS, SPORTS_END, "");
+    let half = good.replace("END:VCALENDAR\r\n", "");
+    let damaged = feed(&school(
+        "broken@example",
+        "Broken",
+        SPORTS,
+        SPORTS_END,
+        "Begin: 9am\r\n",
+    ));
+    let cases: Vec<(&str, Result<OutboundResponse, EgressError>, &str)> = vec![
+        (
+            "404",
+            Ok(OutboundResponse::new(404, "missing", "school.example")),
+            "answer",
+        ),
+        (
+            "500",
+            Ok(OutboundResponse::new(500, "broken", "school.example")),
+            "answer",
+        ),
+        (
+            "no answer",
+            Err(EgressError::UpstreamTimeout),
+            "unreachable",
+        ),
+        (
+            "refused address",
+            Err(EgressError::DestinationNotAllowed(Reason::Address)),
+            "address",
+        ),
+        (
+            "wrong certificate",
+            Err(EgressError::UpstreamFailed),
+            "unreachable",
+        ),
+        (
+            "web page",
+            Ok(OutboundResponse::new(
+                200,
+                "<html><body>Not a calendar</body></html>",
+                "school.example",
+            )),
+            "not_calendar",
+        ),
+        (
+            "half a file",
+            Ok(OutboundResponse::new(200, half, "school.example")),
+            "damaged",
+        ),
+        (
+            "structure damage",
+            Ok(OutboundResponse::new(200, damaged, "school.example")),
+            "damaged",
+        ),
+    ];
+    let mut jobs = 1;
+    for (label, answer, problem) in cases {
+        outbound.push(answer, None);
+        read_again(&f, calendar).await;
+        jobs += 1;
+        wait_feed_jobs(&f, jobs).await;
+        let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+        assert_eq!(after.events, before.events, "{label}");
+        assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at, "{label}");
+        assert_eq!(after.sub.skipped, before.sub.skipped, "{label}");
+        assert_eq!(after.sub.withheld, before.sub.withheld, "{label}");
+        assert_eq!(
+            after.listed["state"], "failing",
+            "{label}: {}",
+            after.listed
+        );
+        assert_eq!(
+            after.listed["problem"], problem,
+            "{label}: {}",
+            after.listed
+        );
+        assert_eq!(
+            after.listed["refreshed_at"], before.listed["refreshed_at"],
+            "{label}: {}",
+            after.listed
+        );
+        assert_eq!(tool_sub_item(&f, &anna, &id), after.listed, "{label}");
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn works_again_after_a_failure() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = sub_item(&f, &anna, &id);
+    outbound.fail(EgressError::UpstreamFailed);
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let failed = sub_item(&f, &anna, &id);
+    assert_eq!(failed["subscription"]["state"], "failing", "{failed}");
+    assert_eq!(failed["subscription"]["problem"], "unreachable", "{failed}");
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Sports day");
+
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Sports morning",
+        "20270323T110000Z",
+        "20270323T120000Z",
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    let after = sub_item(&f, &anna, &id);
+    assert_eq!(after["subscription"]["state"], "current", "{after}");
+    assert!(after["subscription"].get("problem").is_none(), "{after}");
+    assert_ne!(
+        after["subscription"]["refreshed_at"],
+        before["subscription"]["refreshed_at"]
+    );
+    assert_eq!(tool_sub_item(&f, &anna, &id), after["subscription"]);
+    let days = shown(&f, &anna, &id);
+    assert_eq!(days.len(), 1);
+    assert_eq!(days[0]["title"], "Sports morning");
+    assert!(days[0]["start"].as_str().unwrap().contains("11:00"));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_owner_learns_the_reason() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let carol = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let before = sub_item(&f, &anna, &id);
+
+    outbound.ok(feed(&school(
+        "broken@example",
+        "Broken",
+        SPORTS,
+        SPORTS_END,
+        "Begin: 9am\r\n",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+
+    let owner = sub_item(&f, &anna, &id)["subscription"].clone();
+    assert_eq!(owner["state"], "failing", "{owner}");
+    assert_eq!(owner["problem"], "damaged", "{owner}");
+    assert_eq!(
+        owner["refreshed_at"],
+        before["subscription"]["refreshed_at"]
+    );
+    assert_eq!(tool_sub_item(&f, &anna, &id), owner);
+
+    let viewer = sub_item(&f, &ben, &id)["subscription"].clone();
+    assert_eq!(viewer["state"], "failing", "{viewer}");
+    assert_eq!(viewer["refreshed_at"], owner["refreshed_at"], "{viewer}");
+    for hidden in ["server", "answered_by", "problem", "skipped", "private"] {
+        assert!(viewer.get(hidden).is_none(), "{hidden}: {viewer}");
+    }
+    assert_eq!(tool_sub_item(&f, &ben, &id), viewer);
+    assert_eq!(shown(&f, &ben, &id)[0]["title"], "Sports day");
+    assert!(!carol.listed(&f).iter().any(|item| item["id"] == id));
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn key_that_is_gone_asks_for_the_address() {
+    use stube_sdk::db::sqlx;
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let shared = f.rest(
+        &anna.callers.0,
+        "POST",
+        "/api/v1/shares",
+        Some(json!({
+            "object": id,
+            "subject": format!("stube:core:account:{}", ben.account.uuid()),
+            "role": "viewer",
+        })),
+    );
+    assert!(shared.status < 300, "{}", shared.text);
+    let before = snapshot(&f, f.home, &anna, &id, calendar).await;
+    let pool = f.admin_pool().await;
+    sqlx::query(
+        "UPDATE m_calendar.subscriptions SET address=decode('deadbeef','hex')
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(f.home)
+    .bind(calendar)
+    .execute(&pool)
+    .await
+    .unwrap();
+    pool.close().await;
+
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 1, "a sealed address asked the server");
+    let after = snapshot(&f, f.home, &anna, &id, calendar).await;
+    assert_eq!(after.events, before.events);
+    assert_eq!(after.sub.refreshed_at, before.sub.refreshed_at);
+    assert_eq!(after.sub.skipped, before.sub.skipped);
+    assert_eq!(after.sub.withheld, before.sub.withheld);
+    assert_eq!(after.listed["state"], "failing", "{}", after.listed);
+    assert_eq!(after.listed["problem"], "sealed", "{}", after.listed);
+    assert_eq!(tool_sub_item(&f, &anna, &id), after.listed);
+    let viewer = sub_item(&f, &ben, &id);
+    assert_eq!(viewer["subscription"]["state"], "failing", "{viewer}");
+    assert_eq!(
+        viewer["subscription"]["refreshed_at"],
+        before.listed["refreshed_at"]
+    );
+    assert!(viewer["subscription"].get("problem").is_none(), "{viewer}");
     f.stop().await;
 }
