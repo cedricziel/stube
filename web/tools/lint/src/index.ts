@@ -41,6 +41,7 @@ const TRANSLATED_FILES = [
   "leave.ts",
   "album-page-text.ts",
   "AlbumPhotos.svelte",
+  "PhoneBackups.svelte",
   "AddToAlbum.svelte",
   "AlbumPicker.svelte",
   "AddPhotos.svelte",
