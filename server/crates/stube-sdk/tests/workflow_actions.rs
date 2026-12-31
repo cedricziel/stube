@@ -351,9 +351,7 @@ fn collect_sub(
 }
 
 fn refused(result: Result<Collected, Vec<ContributionError>>) {
-    let Err(errors) = result else {
-        panic!("comparison subscriber must be refused");
-    };
+    let errors = result.unwrap_err();
     assert!(
         !errors.is_empty(),
         "comparison subscriber must report errors"
