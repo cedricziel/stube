@@ -138,6 +138,49 @@ pub(crate) fn open_server(
     String::from_utf8(plain).map_err(|_| SealError::Invalid)
 }
 
+/// Ends a read under way, after the calendar row is already locked.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn end_read(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<(), Problem> {
+    let household = tx.household().uuid();
+    sqlx::query(
+        "UPDATE subscriptions SET attempt=NULL
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(())
+}
+
+/// Clears the read under way and marks the address asked again for a restore. Returns
+/// whether the calendar is a subscription.
+///
+/// # Errors
+/// Propagates database failures.
+pub(crate) async fn restore_read(
+    tx: &mut stube_sdk::HouseholdTx,
+    calendar: Uuid,
+) -> Result<bool, Problem> {
+    let household = tx.household().uuid();
+    let done = sqlx::query(
+        "UPDATE subscriptions SET attempt=NULL,asked_at=now()
+         WHERE household_id=$1 AND calendar_id=$2",
+    )
+    .bind(household)
+    .bind(calendar)
+    .execute(tx.conn())
+    .await
+    .map_err(database_error)?;
+    Ok(done.rows_affected() > 0)
+}
+
 fn host_of(address: &str) -> Option<String> {
     let url = Url::parse(address).ok()?;
     url.host_str().map(str::to_owned)

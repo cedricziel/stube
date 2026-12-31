@@ -3,10 +3,12 @@ use crate::{
     Store,
     api::{components, inline, operation, parameter, respond},
     birthdays::Entry,
-    calendars::{ADDED, CalendarInfo, CalendarKind, CalendarSeenBy, schemas},
+    calendars::{ADDED, CalendarInfo, CalendarKind, CalendarSeenBy, schemas, short},
     display::forget_lost,
+    feed,
     fields::invalid,
     manage::{answer, describe, open, replayed, still_theirs},
+    subscriptions,
 };
 use axum::{
     Extension,
@@ -69,6 +71,7 @@ async fn remove(
     ADDED
         .delete(ctx, &mut store.tx, principal, place.id())
         .await?;
+    subscriptions::end_read(&mut store.tx, place.id()).await?;
     forget_lost(ctx, &mut store.tx, Some(place.id())).await
 }
 
@@ -83,6 +86,9 @@ async fn restore(
     ADDED
         .restore(ctx, &mut store.tx, principal, place.id())
         .await?;
+    if subscriptions::restore_read(&mut store.tx, place.id()).await? {
+        feed::ask(ctx, &mut store.tx, place.id()).await?;
+    }
     // The events are locked before search is, as a save does it.
     store.mark_unsearched(place).await?;
     ADDED.found_again(ctx, &mut store.tx, place.id()).await?;
@@ -189,15 +195,27 @@ pub(crate) async fn question(ctx: &ModuleCtx, principal: &Principal, args: &Valu
     let known = async {
         let mut store = Store::open(ctx, principal, false).await?;
         let place = Named::Tool(args).find(&store)?;
+        let subscribed = place.is_subscribed();
+        let name = short(store.name(place));
         let known = describe(ctx, &mut store, place).await?;
         let words = store.words(ctx, place).await?;
         store.commit().await?;
         let shared = known.seen_by != CalendarSeenBy::You;
-        Ok::<_, Problem>((known.events, shared, words))
+        Ok::<_, Problem>((known.events, shared, words, subscribed, name))
     };
-    let Ok((events, shared, words)) = known.await else {
+    let Ok((events, shared, words, subscribed, name)) = known.await else {
         return "With all its events, restorable for 30 days: Unknown calendar".to_owned();
     };
+    if subscribed {
+        let events = match events {
+            1 => "Its 1 event goes from Stube".to_owned(),
+            events => format!("Its {events} events go from Stube"),
+        };
+        return format!(
+            "Stop following “{name}”? {events}, for everyone who sees it. \
+             Stube stops reading it. The calendar it came from stays as it is."
+        );
+    }
     let events = match events {
         1 => "its 1 event".to_owned(),
         events => format!("all {events} events"),
