@@ -345,27 +345,25 @@ impl PhotoIntelligence for Reading {
                 return Ok(());
             }
             for work in Work::ALL {
-                // A photo without a row is one the library's reading adds when it is on.
-                let statement = if work.is_wanted(wants) {
-                    "INSERT INTO {photos} AS s \
+                // While it is off, a household that had it on still gets the row: it may be on
+                // again before `photos.ml-kick` looks. A photo without a row is one the
+                // library's reading adds.
+                let statement = "INSERT INTO {photos} AS s \
                        (household_id, asset_id, asset_revision, from_library) \
-                     VALUES ($1, $2, $3, $4) \
+                     SELECT $1, $2, $3, $4 \
+                     WHERE $5 OR EXISTS (SELECT FROM {households} WHERE household_id = $1) \
                      ON CONFLICT (household_id, asset_id) DO UPDATE SET \
                        asset_revision = excluded.asset_revision, needed = true, \
                        failures = 0, last_error = NULL, from_library = excluded.from_library, \
                        next_attempt_at = now(), claimed_until = NULL, claim_token = NULL \
-                     WHERE s.asset_revision <> excluded.asset_revision"
-                } else {
-                    "DELETE FROM {photos} \
-                     WHERE household_id = $1 AND asset_id = $2 AND asset_revision <> $3 \
-                       AND $4 IS NOT NULL"
-                };
+                     WHERE s.asset_revision <> excluded.asset_revision";
                 sqlx::query(work.sql(statement))
                     .bind(tx.household())
                     .bind(asset.id)
                     .bind(asset.revision)
                     // New uploads are found before the many photos of a mounted folder.
                     .bind(asset.mounted)
+                    .bind(work.is_wanted(wants))
                     .execute(tx.conn())
                     .await
                     .map_err(|error| Problem::internal(&error))?;
@@ -374,8 +372,8 @@ impl PhotoIntelligence for Reading {
         })
     }
 
-    /// The vector, the faces and the rows go with the photo by their foreign keys, its search document,
-    /// which holds the vector too, by this. No later submission can bring that back.
+    /// The vector, the faces and the rows go with the photo by their foreign keys, its search
+    /// document, which holds the vector too, by this. No later submission can bring that back.
     fn asset_deleted<'a>(
         &'a self,
         tx: &'a mut HouseholdTx,

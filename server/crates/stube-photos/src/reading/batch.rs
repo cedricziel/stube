@@ -37,6 +37,8 @@ const BYTES: i64 = 64 * 1024 * 1024;
 /// finished in the last 2. So a long backup goes first, and a photo that never gets a preview
 /// does not stop the reading for ever. Photos in mounted folders do not count: thousands of them
 /// can wait for days, and new uploads would not be found in all that time.
+///
+/// The lock lets a switch-off wait for the claim, so that it can take the photos back.
 const FREE: &str = "SELECT h.is_on AND NOT EXISTS ( \
     SELECT FROM m_photos.assets a \
     WHERE a.household_id = h.household_id AND a.state = 'pending' AND a.trashed_at IS NULL \
@@ -46,7 +48,7 @@ const FREE: &str = "SELECT h.is_on AND NOT EXISTS ( \
         JOIN m_photos.assets made ON made.household_id = d.household_id AND made.id = d.asset_id \
         WHERE d.household_id = h.household_id AND made.origin = 'managed' \
           AND d.created_at > now() - interval '2 minutes'))) \
-    FROM {households} h WHERE h.household_id = $1";
+    FROM {households} h WHERE h.household_id = $1 FOR SHARE OF h";
 
 /// How long to wait for a worker that lacks the model.
 const MODEL_WAIT: Duration = Duration::from_secs(600);
@@ -289,7 +291,14 @@ impl Batch {
                 None
             }
             Err(Fault::Worker(outcome)) => Some(outcome),
-            Err(Fault::Unclear) => one_by_one(worker, job, &asked, patience, &mut outcomes).await,
+            Err(Fault::Unclear) => {
+                let switch = Switch {
+                    reading,
+                    scope,
+                    work: self.work,
+                };
+                one_by_one(worker, job, &asked, patience, &switch, &mut outcomes).await
+            }
         };
         (outcomes, stopped)
     }
@@ -524,14 +533,29 @@ async fn ask(
         .collect())
 }
 
+/// The household's setting for one kind of work.
+struct Switch<'a> {
+    reading: &'a Reading,
+    scope: &'a TxScope,
+    work: Work,
+}
+
+impl Switch<'_> {
+    async fn is_on(&self) -> Result<bool, JobOutcome> {
+        is_wanted(self.reading.ctx()?, self.scope, self.work).await
+    }
+}
+
 /// Finds the photo that broke the worker in a call for all of `photos`. One that breaks it
 /// alone too counts a failure, but only when the worker reads other pictures again after it.
-/// Returns how the job ends when the worker does not.
+/// Returns how the job ends when the worker does not. No photo is sent again once the household
+/// does not want it any more.
 async fn one_by_one(
     worker: &Worker,
     job: &JobCtx,
     photos: &[(Uuid, Bytes)],
     patience: Duration,
+    switch: &Switch<'_>,
     outcomes: &mut BTreeMap<Uuid, Outcome>,
 ) -> Option<JobOutcome> {
     if !works_again(worker, job, patience).await {
@@ -542,6 +566,11 @@ async fn one_by_one(
         return None;
     }
     for photo in photos {
+        match switch.is_on().await {
+            Ok(true) => {}
+            Ok(false) => return None,
+            Err(outcome) => return Some(outcome),
+        }
         match ask(worker, job, std::slice::from_ref(photo)).await {
             Ok(read) => outcomes.extend(read),
             Err(Fault::Worker(outcome)) => return Some(outcome),

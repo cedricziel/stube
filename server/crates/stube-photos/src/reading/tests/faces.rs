@@ -300,3 +300,46 @@ async fn a_photo_that_breaks_the_face_model_is_still_found_by_the_search() {
     assert_eq!(world.row(photo).await, Some((false, 0, None)));
     assert_eq!(world.vector(photo).await, Some(dog()));
 }
+
+/// `photos.ml-kick` looks at the settings once a minute, so it does not see this.
+#[tokio::test]
+async fn a_photo_that_comes_while_all_is_off_for_a_moment_is_read() {
+    let world = World::with(settings(true, true), true).await;
+    let changed = world.photo_with(&[ANNA]).await;
+    world.kick().await;
+    world.process().await;
+    world.detect().await;
+    world.kick().await;
+    assert!(world.library_is_read().await);
+
+    world.set(false, false);
+    let new = world.photo_with(&[BEN]).await;
+    let turned = "UPDATE m_photos.assets SET revision = revision + 1 WHERE id = $1";
+    world.run(turned, changed).await;
+    world.ready(changed, AssetKind::Photo).await;
+    world.set(true, true);
+    world.kick().await;
+    world.process().await;
+    world.detect().await;
+
+    assert_eq!(world.faces(new).await.len(), 1);
+    assert!(world.vector(new).await.is_some());
+    let mut calls = world.worker.batches();
+    calls.sort_unstable();
+    assert_eq!(calls, [1, 1, 2, 2], "both photos were read again for both");
+}
+
+#[tokio::test]
+async fn no_picture_is_sent_again_after_an_opt_out() {
+    let world = faces_only().await;
+    world.photo("Hund").await;
+    world.photo("Strand").await;
+    world.kick().await;
+    world.worker.break_at("Hund", &[]);
+
+    let outcome = world.detect_during(async { world.set(false, false) }).await;
+
+    assert_eq!(outcome, JobOutcome::Done);
+    let calls = world.worker.batches();
+    assert_eq!(calls, [2, 1], "after the two photos only the test pixel");
+}

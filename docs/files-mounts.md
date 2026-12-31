@@ -68,7 +68,6 @@ To stop this, turn off **Read for Photos and Music** next to the folder. Photos 
 - **How far it is.** While photos or videos wait, people who manage the household see a line in Photos, such as "Photos has read 120 of 1,204 photos and videos from mounted folders." Music shows the same for songs. A large folder can take days. Photos that you upload are read first, and videos come after the photos.
 - **Room on the server.** The previews of photos are kept on the server's own disk. When it is almost full, Photos stops making them and goes on when there is more room. Uploads keep their room.
 - **Videos.** To make the preview of a video, Photos copies the video to the server for a moment. While there is no room for the copy, the video waits. A video over 2 GB gets no preview.
-- **Not yet.** Photos does not look for faces in mounted photos.
 - **Photos you also uploaded.** Photos shows the uploaded one.
 
 ![Photos says that it has read 120 of 1,204 photos and videos from mounted folders](images/files/mount-photos-progress.png)

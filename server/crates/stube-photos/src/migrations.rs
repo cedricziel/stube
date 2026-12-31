@@ -132,7 +132,7 @@ pub const MIGRATIONS: &[Migration] = &[
     },
     Migration {
         version: 26,
-        name: "face_reading",
+        name: "face-reading",
         sql: include_str!("../migrations/0026_face_reading.sql"),
     },
 ];
