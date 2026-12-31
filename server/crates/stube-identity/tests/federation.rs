@@ -668,3 +668,47 @@ async fn only_sign_in_cannot_be_unlinked() {
     assert_eq!(gone.location.as_deref(), Some(SECURITY), "{}", gone.body);
     assert_eq!(home.links().await.len(), 0);
 }
+
+#[tokio::test]
+async fn linking_is_german_for_a_formal_account() {
+    let mut home = Home::new().await;
+    let bob = home.bob(home.f.now()).await;
+    let mut tx = home.f.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET language = 'de-x-formal' WHERE id = $1")
+        .bind(bob)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let page = home.browser.get(SECURITY).await;
+    for text in [
+        "Verknüpfte Anmeldungen",
+        "Melden Sie sich bei Stube mit einem Konto an, das Sie anderswo haben.",
+        "Kanidm verknüpfen",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    let ask = home
+        .round_trip(LINK, "bob", &json!({ "preferred_username": "bob@idm" }))
+        .await;
+    assert_eq!(ask.status, StatusCode::OK, "{}", ask.body);
+    for text in [
+        "Kanidm verknüpfen?",
+        "kann sich dann bei Stube als",
+        "Abbrechen",
+    ] {
+        assert!(ask.body.contains(text), "{text}: {}", ask.body);
+    }
+    let linked = submit(&mut home.browser, LINK, &ask, &["csrf", "identity"]).await;
+    assert_eq!(
+        linked.location.as_deref(),
+        Some(SECURITY),
+        "{}",
+        linked.body
+    );
+    let page = home.browser.get(SECURITY).await;
+    for text in ["Verknüpft am ", "Verknüpfung mit Kanidm aufheben"] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+}

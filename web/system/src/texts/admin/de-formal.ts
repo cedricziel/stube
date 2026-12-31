@@ -72,7 +72,7 @@ export const deFormal: AdminTexts = {
   providers: {
     ...de.providers,
     added: (provider) =>
-      `${provider} wurde hinzugefügt. Verknüpfen Sie Ihr eigenes Konto unter „Account security“.`,
+      `${provider} wurde hinzugefügt. Verknüpfen Sie Ihr eigenes Konto unter „Kontosicherheit“.`,
     redirect: "Tragen Sie diese Weiterleitungs-URL beim Anbieter ein:",
     redirectCopyFailed:
       "Kopieren ging nicht. Markieren Sie stattdessen die Weiterleitungs-URL.",

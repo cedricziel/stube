@@ -1,101 +1,102 @@
 {% extends "base.html" %}
-{% block title %}Account security{% endblock %}
-{% block head %}{% if passkeys_available %}<script src="/static/webauthn.js" defer></script>{% endif %}{% if authenticator.is_some() %}<script src="/static/codes.js" data-from="#totp-secret" data-copied="Key copied." data-failed="Could not copy. Select the key instead." defer></script>{% endif %}{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.security.title }}{% endblock %}
+{% block head %}{% if passkeys_available %}{% include "webauthn_script.html" %}{% endif %}{% if authenticator.is_some() %}<script src="/static/codes.js" data-from="#totp-secret" data-copied="{{ t.invite.key_copied }}" data-failed="{{ t.invite.key_copy_failed }}" defer></script>{% endif %}{% endblock %}
 {% block content %}
-<h1>Account security</h1>
-<p class="intro">Manage how you sign in.</p>
-{% if !restricted %}<a class="button primary" href="/">Open Stube</a>{% endif %}
-{% if new_account %}<p class="notice">Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator now. Until you have one of them, you cannot sign in again.</p>
-{% elif restricted %}<p class="notice">You signed in to recover this account. Add {% if passkeys_available %}a passkey or {% endif %}a password with an authenticator to continue. Removing passkeys and creating recovery codes open up after that.</p>{% endif %}
+<h1>{{ t.security.title }}</h1>
+<p class="intro">{{ t.security.intro }}</p>
+{% if !restricted %}<a class="button primary" href="/">{{ t.common.open_stube }}</a>{% endif %}
+{% if new_account %}<p class="notice">{{ (t.security.new_account)(*passkeys_available) }}</p>
+{% elif restricted %}<p class="notice">{{ (t.security.recovering)(*passkeys_available) }}</p>{% endif %}
 {% if let Some(message) = message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
 
 <section aria-labelledby="passkeys-heading">
 <h2 id="passkeys-heading">Passkeys</h2>
-{% if passkeys.is_empty() %}<p>No passkeys yet.</p>{% endif %}
+{% if passkeys.is_empty() %}<p>{{ t.security.no_passkeys }}</p>{% endif %}
 <ul class="credentials">
 {% for passkey in passkeys %}
 <li>
-<p><strong>{{ passkey.name }}</strong>{% if passkey.possibly_cloned %} <span class="flag">Possibly copied: remove it</span>{% endif %}</p>
-<p class="muted">Added {{ passkey.created }} · last used {{ passkey.last_used }}</p>
+<p><strong>{{ passkey.name }}</strong>{% if passkey.possibly_cloned %} <span class="flag">{{ t.security.possibly_copied }}</span>{% endif %}</p>
+<p class="muted">{{ passkey.used }}</p>
 <form method="post" action="/account/security/passkeys/{{ passkey.id }}/delete">
 <input type="hidden" data-form="passkey-delete" name="csrf" value="{{ csrf_passkey_delete }}">
-<button type="submit"{% if restricted %} disabled{% endif %}>Remove {{ passkey.name }}</button>
+<button type="submit"{% if restricted %} disabled{% endif %}>{{ (t.security.remove)(passkey.name) }}</button>
 </form>
 </li>
 {% endfor %}
 </ul>
 {% if passkeys_available %}
 <p id="passkey-error" class="error" role="alert" hidden></p>
-<label for="passkey-name">Name for a new passkey</label>
+<label for="passkey-name">{{ t.security.passkey_name_label }}</label>
 <input id="passkey-name" value="Passkey" maxlength="100">
 <input type="hidden" id="passkey-register-csrf" data-form="passkey-register" name="csrf" value="{{ csrf_passkey_register }}">
-<button type="button" id="passkey-register" hidden>Add a passkey</button>
-<noscript><p>Adding a passkey needs JavaScript.</p></noscript>
+<button type="button" id="passkey-register" hidden>{{ t.security.add_passkey }}</button>
+<noscript><p>{{ t.security.needs_javascript }}</p></noscript>
 {% else %}
-<p>New passkeys need this Stube to be reached by a domain name. Use a password with an authenticator instead.</p>
+<p>{{ t.security.needs_domain }}</p>
 {% endif %}
 </section>
 
 <section aria-labelledby="password-heading">
-<h2 id="password-heading">{% if has_password %}Change password{% else %}Password and authenticator{% endif %}</h2>
-<p>A password always comes with an authenticator app.</p>
-{% if !restricted %}<a class="button" href="/app/system:settings/security">{% if has_password %}Change password{% else %}Set up a password{% endif %} in Settings</a>
-{% elif let Some(key) = authenticator %}<p>Open your authenticator app and scan the QR code, or add the key by hand. Then enter the 6-digit number the app shows.</p>
+<h2 id="password-heading">{% if has_password %}{{ t.security.change_password }}{% else %}{{ t.security.password_and_app }}{% endif %}</h2>
+<p>{{ t.security.always_both }}</p>
+{% if !restricted %}<a class="button" href="/app/system:settings/security">{% if has_password %}{{ t.security.change_in_settings }}{% else %}{{ t.security.set_up_in_settings }}{% endif %}</a>
+{% elif let Some(key) = authenticator %}<p>{{ t.invite.add_key }}</p>
 <div class="authenticator">
-<div class="qr" role="img" aria-label="QR code for your authenticator app">{{ key.qr|safe }}</div>
-<p class="open-app"><a href="{{ key.uri }}">Open in authenticator app</a></p>
-<p>Key: <code id="totp-secret">{{ key.secret }}</code></p>
-<button type="button" id="copy-codes" hidden>Copy key</button>
+<div class="qr" role="img" aria-label="{{ t.invite.qr_name }}">{{ key.qr|safe }}</div>
+<p class="open-app"><a href="{{ key.uri }}">{{ t.invite.open_authenticator }}</a></p>
+<p>{{ t.invite.key }}: <code id="totp-secret">{{ key.secret }}</code></p>
+<button type="button" id="copy-codes" hidden>{{ t.invite.copy_key }}</button>
 <p id="copy-status" role="status"></p>
 </div>
 <form method="post" action="/account/security/password">
 <input type="hidden" data-form="password" name="csrf" value="{{ csrf_password }}">
 <input type="hidden" name="enrolment" value="{{ key.enrolment }}">
-<label for="new-password">New password (12 to 128 characters)</label>
+<label for="new-password">{{ t.security.new_password }}</label>
 <input id="new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required>
-<label for="totp-code">Authenticator code</label>
+<label for="totp-code">{{ t.common.code }}</label>
 <input id="totp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-<button type="submit" class="primary">Save password</button>
+<button type="submit" class="primary">{{ t.security.save_password }}</button>
 </form>
 {% else %}<form method="post" action="/account/security/authenticator">
 <input type="hidden" data-form="authenticator" name="csrf" value="{{ csrf_authenticator }}">
-<button type="submit">Set up authenticator app</button>
+<button type="submit">{{ t.security.set_up_app }}</button>
 </form>{% endif %}
 </section>
 
 {% if !linked.is_empty() || !linkable.is_empty() %}
 <section aria-labelledby="linked-heading">
-<h2 id="linked-heading">Linked sign-ins</h2>
-<p>Sign in to Stube with an account you have somewhere else.</p>
+<h2 id="linked-heading">{{ t.security.linked_title }}</h2>
+<p>{{ t.security.linked_intro }}</p>
 <ul class="credentials">
 {% for identity in linked %}
 <li>
 <p><strong>{{ identity.provider }}</strong>{% if let Some(email) = identity.email %} · {{ email }}{% endif %}</p>
-<p class="muted">Linked {{ identity.linked }}</p>
+<p class="muted">{{ (t.security.linked_on)(identity.linked) }}</p>
 <form method="post" action="/account/security/identities/{{ identity.id }}/delete">
 <input type="hidden" data-form="identity-delete" name="csrf" value="{{ csrf_identity_delete }}">
-<button type="submit"{% if restricted %} disabled{% endif %}>Unlink {{ identity.provider }}</button>
+<button type="submit"{% if restricted %} disabled{% endif %}>{{ (t.security.unlink)(identity.provider) }}</button>
 </form>
 </li>
 {% endfor %}
 </ul>
-{% if !restricted %}{% for provider in linkable %}<a class="button" href="{{ provider.href }}">Link {{ provider.display_name }}</a>
+{% if !restricted %}{% for provider in linkable %}<a class="button" href="{{ provider.href }}">{{ (t.security.link)(provider.display_name) }}</a>
 {% endfor %}{% endif %}
 </section>
 {% endif %}
 
 <section aria-labelledby="recovery-heading">
-<h2 id="recovery-heading">Recovery codes</h2>
-<p>Recovery codes let you sign in when you lose your passkeys and authenticator. A new set replaces the old one.</p>
-{% if no_recovery_codes %}<p class="notice">You have no recovery codes. Without them, a lost passkey or authenticator can leave you locked out.</p>{% endif %}
+<h2 id="recovery-heading">{{ t.recovery.title }}</h2>
+<p>{{ t.security.codes_intro }}</p>
+{% if no_recovery_codes %}<p class="notice">{{ t.security.no_codes }}</p>{% endif %}
 <form method="post" action="/account/security/recovery-codes">
 <input type="hidden" data-form="recovery-codes" name="csrf" value="{{ csrf_recovery_codes }}">
-<button type="submit"{% if restricted %} disabled{% endif %}>Create {% if !no_recovery_codes %}new {% endif %}recovery codes</button>
+<button type="submit"{% if restricted %} disabled{% endif %}>{% if no_recovery_codes %}{{ t.security.create_codes }}{% else %}{{ t.security.create_new_codes }}{% endif %}</button>
 </form>
 </section>
 
 <form method="post" action="/logout">
 <input type="hidden" data-form="logout" name="csrf" value="{{ csrf_logout }}">
-<button type="submit">Sign out</button>
+<button type="submit">{{ t.security.sign_out }}</button>
 </form>
 {% endblock %}

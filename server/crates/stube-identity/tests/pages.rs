@@ -1268,3 +1268,94 @@ async fn sign_in_is_german_for_a_german_browser() {
         "{html}"
     );
 }
+
+/// `request` from a browser that prefers German.
+#[tokio::test]
+async fn account_security_is_german_for_a_german_browser() {
+    let fx = Fixture::new().await;
+    let pages = fx.pages();
+    let (alice, _) = alice_with_password(&fx).await;
+    let codes = fx.recovery_codes().regenerate(alice).await.unwrap();
+
+    // Signed in with a recovery code: only adding a sign-in method is open.
+    let response = pages
+        .clone()
+        .oneshot(post_form(
+            "/login/recovery",
+            &format!("username=alice&code={}", codes[0].as_str()),
+        ))
+        .await
+        .unwrap();
+    let cookie = session_cookie(&response);
+    let show = |request| {
+        let pages = pages.clone();
+        let request = in_german(with_cookie(request, &cookie));
+        async move {
+            let response = pages.oneshot(request).await.unwrap();
+            (response.status(), body(response).await)
+        }
+    };
+    let (status, html) = show(
+        request(Method::GET, "/account/security")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for text in [
+        "<html lang=\"de\">",
+        "<h1>Kontosicherheit</h1>",
+        "Du hast dich angemeldet, um dieses Konto wiederherzustellen.",
+        "Noch keine Passkeys.",
+        "Passwort ändern",
+        "Authenticator-App einrichten",
+        "Wiederherstellungscodes",
+        "Abmelden",
+        "data-not-added=\"Es wurde kein Passkey hinzugefügt.\"",
+    ] {
+        assert!(html.contains(text), "{text}: {html}");
+    }
+    for english in [
+        "Account security",
+        "Sign out",
+        "Recovery codes",
+        "Passkeys yet",
+    ] {
+        assert!(!html.contains(english), "{english}: {html}");
+    }
+
+    // The key, and a refused change, are German too.
+    let (status, key) = show(post_form(
+        "/account/security/authenticator",
+        &format!(
+            "csrf={}",
+            security_csrf(&pages, &cookie, "authenticator").await
+        ),
+    ))
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    for text in [
+        "Schlüssel kopieren",
+        "Neues Passwort (12 bis 128 Zeichen)",
+        "data-copied=\"Schlüssel kopiert.\"",
+    ] {
+        assert!(key.contains(text), "{text}: {key}");
+    }
+    let (status, refused) = show(post_form("/logout", "csrf=forged")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(refused.contains("Anfrage abgelehnt"), "{refused}");
+    assert!(refused.contains("<html lang=\"de\">"), "{refused}");
+    let (status, refused) = show(post_form(
+        "/account/security/recovery-codes",
+        &format!(
+            "csrf={}",
+            security_csrf(&pages, &cookie, "recovery-codes").await
+        ),
+    ))
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        refused.contains("Erst einen Weg zum Anmelden hinzufügen"),
+        "{refused}"
+    );
+}
