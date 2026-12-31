@@ -10,7 +10,10 @@ const _channel = MethodChannel('dev.stube.general/handoff');
 /// Offers [page] to the person's other Apple devices through Handoff, or withdraws what was
 /// offered when null. Does nothing on a platform without Handoff.
 Future<void> offerPageThroughHandoff(Uri? page) async {
-  if (defaultTargetPlatform != TargetPlatform.iOS) return;
+  if (defaultTargetPlatform != TargetPlatform.iOS &&
+      defaultTargetPlatform != TargetPlatform.macOS) {
+    return;
+  }
   try {
     await _channel.invokeMethod<void>('offer', page?.toString());
   } on MissingPluginException {
