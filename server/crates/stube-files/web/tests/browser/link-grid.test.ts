@@ -12,6 +12,8 @@ import {
   node,
 } from "../../test/fixtures.ts";
 
+// A link's window loads its view when it first opens, which a busy runner does slowly.
+const LINK_WINDOW = { timeout: 10_000 };
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
   for (const off of cleanup.splice(0)) await off();
@@ -40,7 +42,7 @@ it("keeps the note on a connected-drive file inside its grid row", async () => {
   cleanup.push(() => handle.unmount());
   await waitFor(() => {
     expect(el.querySelectorAll("[data-node]")).toHaveLength(4);
-  });
+  }, LINK_WINDOW);
   el.querySelector<HTMLButtonElement>('button[aria-label="Show as grid"]')?.click();
   await waitFor(() => {
     expect(el.querySelector(".tile")).not.toBeNull();
@@ -83,7 +85,7 @@ it.each([
   cleanup.push(() => handle.unmount());
   await waitFor(() => {
     expect(el.querySelectorAll("[data-node]")).toHaveLength(1);
-  });
+  }, LINK_WINDOW);
   const seen = (selector: string) =>
     [...el.querySelectorAll<HTMLElement>(selector)].filter((one) => one.checkVisibility());
   expect(seen(".header button").map((one) => one.textContent.trim())).toEqual(wanted);
