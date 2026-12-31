@@ -14,7 +14,6 @@ import 'album_suggestion_review.dart';
 import 'left_behind_albums.dart';
 import 'owner_album_contents_view.dart';
 import 'photos_album_card.dart';
-import 'photos_album_cover.dart';
 import 'photos_album_cover_slot.dart';
 import 'photos_album_feature_card.dart';
 import 'photos_choice_pills.dart';
@@ -1311,32 +1310,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
     return () => _edit(_editing!, save: true);
   }
 
-  /// The arch of the album being made, with its name as it is typed. A screen reader has
-  /// the field for that.
-  Widget _newAlbumPreview() {
-    final theme = Theme.of(context);
-    final tokens = theme.extension<StubeTokens>()!;
-    // Half the album page's arch, to leave the fields in reach of the keyboard.
-    final height =
-        PhotosAlbumCover.archHeightFor(MediaQuery.sizeOf(context).height) * 0.5;
-    return ExcludeSemantics(
-      key: const ValueKey('new-album-preview'),
-      child: Column(
-        spacing: tokens.space2,
-        children: [
-          PhotosAlbumCover.arch(height: height),
-          Text(
-            _name.text.trim(),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.titleLarge,
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _editor(String? id) {
     final creatingEmpty = _creating && widget.addAssetIds == null;
     final photos = widget.addAssetIds?.length ?? 0;
@@ -1374,12 +1347,6 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
             Semantics(liveRegion: true, child: Text(_notice!(says))),
           if (_createdId != null && !_added && !_busy)
             Text(says.createdWithout(_name.text.trim(), photos)),
-          if (_creating &&
-              _createdId == null &&
-              widget.fillsPage &&
-              MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint &&
-              PhotosAlbumCover.archRoomOf(context) != null)
-            _newAlbumPreview(),
           if ((_creating && _createdId == null) || _original != null) ...[
             TextField(
               controller: _name,

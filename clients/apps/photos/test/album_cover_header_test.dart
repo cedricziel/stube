@@ -400,13 +400,7 @@ void main() {
   });
 
   for (final (name, accounts, everyone, words, initials) in [
-    (
-      'nobody',
-      <String>[],
-      false,
-      'Saved on Stube · only you can see it',
-      <String>[],
-    ),
+    ('nobody', <String>[], false, 'Only you can see this album', <String>[]),
     (
       'two_people',
       ['jonas', 'ilse'],
@@ -445,7 +439,7 @@ void main() {
     // An older server does not say who sees the album.
     await open(tester, accounts: null);
 
-    expect(find.textContaining('only you'), findsNothing);
+    expect(find.textContaining('Only you'), findsNothing);
   });
 
   testWidgets('add_opens_the_picker_from_the_row', (tester) async {
@@ -477,10 +471,7 @@ void main() {
   testWidgets('the_row_follows_a_change_in_sharing', (tester) async {
     final accounts = <String>[];
     await open(tester, accounts: accounts);
-    expect(
-      inRow(find.text('Saved on Stube · only you can see it')),
-      findsOneWidget,
-    );
+    expect(inRow(find.text('Only you can see this album')), findsOneWidget);
     await tester.tap(find.byTooltip('Share album Summer by the lake'));
     await settle(tester);
     accounts.add('kim');
@@ -492,7 +483,7 @@ void main() {
   });
 
   // Words that say nobody else sees the album may only come from the server.
-  final onlyYou = find.textContaining('only you');
+  final onlyYou = find.textContaining('Only you');
 
   testWidgets('a_failed_read_after_sharing_claims_nothing', (tester) async {
     var fails = false;

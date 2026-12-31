@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_photos/src/album_suggestion_review.dart';
+import 'package:stube_photos/src/texts/album_page_words.dart';
 import 'package:stube_photos/src/texts/album_page_words_de.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -195,6 +196,21 @@ void main() {
   tearDown(() async {
     server.client.close();
     await locks.delete(recursive: true);
+  });
+
+  test('the_line_for_an_album_nobody_else_sees', () {
+    expect(
+      const EnglishAlbumPageWords().onlyYou,
+      'Only you can see this album',
+    );
+    expect(
+      GermanAlbumPageWords(formal: false).onlyYou,
+      'Nur du kannst dieses Album sehen',
+    );
+    expect(
+      GermanAlbumPageWords(formal: true).onlyYou,
+      'Nur Sie können dieses Album sehen',
+    );
   });
 
   for (final (language, scale) in [

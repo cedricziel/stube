@@ -850,16 +850,8 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 - **THEN** a bar holds Back, Share where the person owns the album, and More actions, and below it stand the cover, read as the preview, under a round arch in the middle, then the album's name and, once all items are loaded, the days they were taken and their number, both centred; every other action of the album is in More actions
 - **AND** scrolling moves the cover and the words away under the bar, which takes the name
 - **AND** a row below says who the album is shared with, or Shared by with the owner's name, with up to three initials, and offers Add where the person may add; Add is then not in More actions
-- **AND** an owner's album that the server's audience names nobody for says Saved on Stube · only you can see it; the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing
+- **AND** an owner's album that the server's audience names nobody for says Only you can see this album; an album takes no link and no guest, so the audience of people is all there is; the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing
 - **AND** an album without a chosen or automatic cover shows its first photo, a cover that cannot be read leaves the photo icon, an empty album without a cover has no arch, and large text makes the arch smaller, and leaves it out where only a stamp would be left, instead of cutting words or pushing every picture off the screen
-
-#### Scenario: New album on a phone shows what it will look like
-
-- **WHEN** a person makes a new album in a window narrower than 600
-- **THEN** an arch with the photo icon stands above the fields, with the name below it as it is typed
-- **AND** where the album page has no room for its arch at large text, neither has this page
-- **AND** it changes nothing about what is made: no cover is chosen and no name is suggested
-- **AND** a screen reader hears only the name field
 
 #### Scenario: The bar follows its own tab
 

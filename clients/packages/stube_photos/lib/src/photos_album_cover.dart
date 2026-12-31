@@ -28,16 +28,12 @@ class PhotosAlbumCover extends StatelessWidget {
   /// The height of an arch; null for a square.
   final double? archHeight;
 
-  /// The height of an arch in a window [windowHeight] high, which leaves pictures to be seen
-  /// below it.
-  static double archHeightFor(double windowHeight) =>
-      math.min(240, windowHeight * 0.32);
-
-  /// The arch a page has room for: large text takes the room, and where only a stamp would be
-  /// left, which would still push the pictures off the screen, there is none.
+  /// The height of the arch a page has room for, low enough in a short window to leave
+  /// pictures below it. Large text takes the room, and where only a stamp would be left,
+  /// which would still push the pictures off the screen, there is none.
   static double? archRoomOf(BuildContext context) {
     final room =
-        archHeightFor(MediaQuery.sizeOf(context).height) /
+        math.min(240, MediaQuery.sizeOf(context).height * 0.32) /
         math.max(1, MediaQuery.textScalerOf(context).scale(1));
     return room < _smallestArch ? null : room;
   }

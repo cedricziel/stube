@@ -277,7 +277,7 @@ class EnglishAlbumPageWords extends AlbumPageWords {
   @override
   String get notShared => 'Not shared with anyone at home';
   @override
-  String get onlyYou => 'Saved on Stube · only you can see it';
+  String get onlyYou => 'Only you can see this album';
   @override
   String days(DateTime first, DateTime last, MaterialLocalizations dates) {
     final month = dates.formatMonthYear(first);

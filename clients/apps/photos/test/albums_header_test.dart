@@ -107,48 +107,6 @@ void main() {
     expect(inBar(find.byTooltip('New album')), findsOneWidget);
   });
 
-  testWidgets('the_new_album_page_shows_an_arch_named_as_one_types', (
-    tester,
-  ) async {
-    await openAlbums(tester, size: const Size(390, 844));
-    await tester.tap(find.byTooltip('New album'));
-    await settle(tester);
-
-    final preview = find.byKey(const ValueKey('new-album-preview'));
-    final arch = find.descendant(
-      of: preview,
-      matching: find.byType(PhotosAlbumCover),
-    );
-    expect(tester.widget<PhotosAlbumCover>(arch).archHeight, isNotNull);
-    expect(tester.getCenter(arch).dx, 195);
-    final field = find.widgetWithText(TextField, 'Album name');
-    expect(
-      tester.getRect(preview).bottom,
-      lessThanOrEqualTo(tester.getRect(field).top),
-    );
-
-    await tester.enterText(field, 'Summer');
-    await tester.pump();
-    final name = find.descendant(of: preview, matching: find.text('Summer'));
-    expect(tester.getCenter(name).dx, closeTo(195, 0.5));
-    // The field says the name to a screen reader; this is a picture of it.
-    expect(
-      find.ancestor(of: name, matching: find.byType(ExcludeSemantics)),
-      findsWidgets,
-    );
-  });
-
-  testWidgets('large_text_on_a_small_phone_leaves_the_arch_out_of_new_album', (
-    tester,
-  ) async {
-    await openAlbums(tester, size: const Size(320, 640), textScale: 2);
-    await tester.tap(find.byTooltip('New album'));
-    await settle(tester);
-
-    expect(find.byKey(const ValueKey('new-album-preview')), findsNothing);
-    expect(find.widgetWithText(TextField, 'Album name'), findsOneWidget);
-  });
-
   testWidgets('a_wide_window_names_the_new_album_button', (tester) async {
     await openAlbums(tester, size: const Size(834, 1194));
 

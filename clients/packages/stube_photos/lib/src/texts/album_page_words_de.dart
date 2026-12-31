@@ -87,7 +87,7 @@ class GermanAlbumPageWords extends AlbumPageWords {
   String get notShared => 'Mit niemandem im Haushalt geteilt';
   @override
   String get onlyYou =>
-      'Auf Stube gesichert · nur ${_say('du siehst', 'Sie sehen')} es';
+      'Nur ${_say('du kannst', 'Sie können')} dieses Album sehen';
   @override
   String days(DateTime first, DateTime last, MaterialLocalizations dates) {
     final month = dates.formatMonthYear(first);
