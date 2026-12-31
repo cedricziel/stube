@@ -366,6 +366,9 @@ async fn fetch(ctx: &ModuleCtx, address: &str) -> Fetched {
 
 /// Reads the feed, checking privacy, structure and IDs in that order before anything else.
 fn parse_feed(bytes: Vec<u8>) -> Result<Prepared, SubscriptionProblem> {
+    if bytes.len() > MAX_FEED_BYTES {
+        return Err(SubscriptionProblem::TooLarge);
+    }
     let mut budget = Budget::new(WORK, MAX_STORED);
     let file = CalendarFile::read(bytes, &mut budget).map_err(|bad| match bad {
         BadFile::NotCalendar => SubscriptionProblem::NotCalendar,
