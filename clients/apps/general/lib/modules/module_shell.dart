@@ -251,6 +251,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
 
   /// The notices of this household, while the server offers a list.
   NotificationsController? _notices;
+
+  /// The language the notices were asked in.
+  StubeLanguage? _noticeLanguage;
   Route<void>? _noticesRoute;
 
   /// What the Photos tab counts as new, of this household.
@@ -436,6 +439,16 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     if (discovery == null) return;
     _discovered = discovery.snapshots.listen((_) => _discoveryChanged());
     unawaited(discovery.bind(_identity, trigger: DiscoveryTrigger.launch));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final language = StubeLanguageScope.of(context);
+    final changed = _noticeLanguage != null && _noticeLanguage != language;
+    _noticeLanguage = language;
+    // Not while the tree is being built: loading notifies the list.
+    if (changed) scheduleMicrotask(() => unawaited(_notices?.reload()));
   }
 
   /// Follows what the server offers: each round that answers reads the count again.

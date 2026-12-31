@@ -45,6 +45,9 @@ final class NotificationsController extends ChangeNotifier {
   /// How many changes the server has taken, so that a page read across one is read again.
   int _changes = 0;
 
+  /// Whether the language changed while a page was being read.
+  bool _otherLanguage = false;
+
   /// The notices being dismissed.
   final _dismissing = <String>{};
   bool _markingAll = false;
@@ -60,6 +63,16 @@ final class NotificationsController extends ChangeNotifier {
 
   /// Reads the first page again. What was read before stays when this fails.
   Future<void> load() => _read(null);
+
+  /// Reads what was read before again, as the titles depend on the app's language.
+  Future<void> reload() async {
+    if (_loading) {
+      // Also a later page on its way: the whole list starts over after it.
+      _otherLanguage = true;
+    } else if (_items != null) {
+      await load();
+    }
+  }
 
   /// Reads the page after the last one.
   Future<void> loadMore() => _read(_nextCursor);
@@ -96,6 +109,10 @@ final class NotificationsController extends ChangeNotifier {
       );
     }
     _loading = false;
+    if (_otherLanguage) {
+      _otherLanguage = false;
+      return _read(null);
+    }
     notifyListeners();
   }
 

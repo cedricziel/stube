@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/household_search_page.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/modules/native_modules.dart';
+import 'package:general/notifications/notifications_controller.dart';
 import 'package:general/web_session_cleanup.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
@@ -69,6 +71,7 @@ void main() {
     Size size = const Size(390, 844),
     double textScale = 1,
     StubeLanguage language = StubeLanguage.english,
+    ValueListenable<StubeLanguage>? shown,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -79,7 +82,11 @@ void main() {
         builder: (context, child) => MediaQuery.withClampedTextScaling(
           minScaleFactor: textScale,
           maxScaleFactor: textScale,
-          child: StubeLanguageScope(language: language, child: child!),
+          child: ValueListenableBuilder(
+            valueListenable: shown ?? ValueNotifier(language),
+            builder: (context, language, _) =>
+                StubeLanguageScope(language: language, child: child!),
+          ),
         ),
         home: ModuleShell(
           session: session,
@@ -398,6 +405,39 @@ void main() {
     await leaveAndReturn(tester);
     expect(find.byTooltip('Notifications, 1 unread'), findsNothing);
     expect(bell(), findsNothing);
+  });
+
+  testWidgets('another_language_reads_the_open_list_again', (tester) async {
+    final shown = ValueNotifier(StubeLanguage.english);
+    addTearDown(shown.dispose);
+    await open(tester, shown: shown);
+    await openList(tester, 'Notifications');
+    final before = notices.lists.length;
+
+    shown.value = StubeLanguage.german;
+    await settle(tester);
+
+    expect(notices.lists.skip(before), [(cursor: null, limit: null)]);
+  });
+
+  test('another_language_during_a_later_page_starts_over', () async {
+    Notice seen(String id) =>
+        Notice(id: id, title: id, createdAt: DateTime(2026, 3), read: true);
+    final source = FakeNotices()
+      ..items = [seen('a')]
+      ..next = [seen('b')];
+    final controller = NotificationsController(source);
+    addTearDown(controller.dispose);
+    await controller.load();
+    final gate = source.listGate = Completer<void>();
+    final more = controller.loadMore();
+
+    await controller.reload();
+    gate.complete();
+    await more;
+
+    expect(source.lists.map((read) => read.cursor), [null, 'more', null]);
+    expect(controller.items!.map((item) => item.id), ['a']);
   });
 
   testWidgets('a_household_switch_forgets_the_notices', (tester) async {

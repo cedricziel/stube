@@ -460,6 +460,7 @@ class _AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               httpClient: widget.httpClient,
               isCurrent: isCurrent,
               onAuthenticationFailure: onAuthenticationFailure,
+              language: () => StubeLanguageScope.of(context).tag,
             ),
     httpClient: widget.httpClient,
     webSession: _webSession,
