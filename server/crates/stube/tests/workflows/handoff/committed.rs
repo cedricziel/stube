@@ -20,7 +20,7 @@ use super::{
     reject_purchase_jobs, runs, subscriber,
 };
 
-async fn tables(h: &Harness) -> RecordStore {
+fn tables(h: &Harness) -> RecordStore {
     let core = stube_authz::builtins::builtins();
     let collection = stube_sdk::records::collection_type();
     let record = stube_sdk::records::record_type("tables");
@@ -95,7 +95,9 @@ async fn deliver_once(h: &Harness, subs: &Subscriptions, household: HouseholdId)
     let lane = claim(h, PANTRY).await;
     assert_eq!(lane.household, household);
     let info = subs.get(PANTRY).unwrap();
-    deliver_lane(h.f.db(), info, &[], &lane).await.unwrap()
+    deliver_lane(h.f.db(), info, &[super::MODULE], &lane)
+        .await
+        .unwrap()
 }
 
 async fn reset_failed_lane(h: &Harness, household: HouseholdId) {
@@ -136,7 +138,7 @@ async fn committed_stock_crossings_reach_jobs() {
 
     let binding = Uuid::now_v7();
     h.seed_rule_at(actor, LABEL, binding, 1, true).await;
-    let records = tables(&h).await;
+    let records = tables(&h);
     let mut table = records.create(actor, None, "Pantry").await.unwrap();
     for name in ["Stock", "Minimum"] {
         table = records
@@ -206,5 +208,5 @@ async fn committed_stock_crossings_reach_jobs() {
     let job_rows = jobs(&h, home).await;
     assert_eq!(job_rows.len(), 2, "expected one opaque job per run");
     assert_opaque(&job_rows, LABEL);
-    assert_eq!(receipt_revisions(&h, home).await, []);
+    assert_eq!(receipt_revisions(&h, home).await, [] as [i64; 0]);
 }
