@@ -18,14 +18,14 @@ use stube_sdk::{Changes, Cursors, events::Events};
 use uuid::Uuid;
 
 /// Deletes the collections, fields and rows that `module` keeps for `tx`'s household. Rules of
-/// other modules that watch one of the rows stay without a source, as after deleting that row.
+/// other modules that watch one of the rows stay without a source, and the history of their runs
+/// stays, as after deleting that row.
 ///
 /// # Errors
 /// `internal` when the database refuses a delete; `tx` must then roll back.
 pub async fn purge_module(tx: &mut HouseholdTx, module: &str) -> Result<(), Problem> {
     let household = tx.household();
     for statement in [
-        "DELETE FROM core.record_executions WHERE household_id = $1 AND module = $2",
         "DELETE FROM core.record_rows WHERE household_id = $1 AND module = $2",
         "DELETE FROM core.record_fields WHERE household_id = $1 AND module = $2",
         "DELETE FROM core.record_collections WHERE household_id = $1 AND module = $2",

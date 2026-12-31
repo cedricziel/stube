@@ -329,14 +329,9 @@ VALUES (current_setting('stube.household_id')::uuid, gen_random_uuid(), 1, 'MODU
         '00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000034',
         '00000000-0000-7000-8000-000000000032', '00000000-0000-7000-8000-000000000033',
         '00000000-0000-7000-8000-000000000005');
-INSERT INTO core.record_executions (household_id, execution_key, binding_id, rule, generation,
-                                    module, row_id, revision, action, event_id, approval_id, job_id)
-VALUES (current_setting('stube.household_id')::uuid, gen_random_uuid(), gen_random_uuid(),
-        gen_random_uuid()::text, 1, 'MODULE', '00000000-0000-7000-8000-000000000034', 1, 'add',
-        gen_random_uuid(), gen_random_uuid(), gen_random_uuid());
 ";
 
-/// How many collections, fields, rows and executions `module` has, and rules with a source.
+/// How many collections, fields and rows `module` has, and rules with a source.
 async fn records(db: &stube_db::Db, module: &str, household: HouseholdId) -> Vec<i64> {
     let mut tx = begin(db, module, household).await;
     let counts = sqlx::query_scalar(
@@ -344,7 +339,6 @@ async fn records(db: &stube_db::Db, module: &str, household: HouseholdId) -> Vec
            (SELECT count(*) FROM core.record_collections WHERE module = $1),
            (SELECT count(*) FROM core.record_fields WHERE module = $1),
            (SELECT count(*) FROM core.record_rows WHERE module = $1),
-           (SELECT count(*) FROM core.record_executions WHERE module = $1),
            (SELECT count(*) FROM core.record_comparisons WHERE module = $1 AND row_id IS NOT NULL)]",
     )
     .bind(module)
@@ -383,7 +377,7 @@ async fn purge_deletes_the_records_of_one_module_for_one_household() {
             tx.commit().await.unwrap();
         }
     }
-    let full = [1, 2, 1, 1, 1];
+    let full = [1, 2, 1, 1];
     assert_eq!(records(&db, "tables", a).await, full);
 
     let mut tx = begin(&db, "tables", a).await;
@@ -392,7 +386,7 @@ async fn purge_deletes_the_records_of_one_module_for_one_household() {
         .unwrap();
     tx.commit().await.unwrap();
 
-    assert_eq!(records(&db, "tables", a).await, [0; 5]);
+    assert_eq!(records(&db, "tables", a).await, [0; 4]);
     assert_eq!(records(&db, "shelf", a).await, full, "another module");
     assert_eq!(records(&db, "tables", b).await, full, "another household");
 }
