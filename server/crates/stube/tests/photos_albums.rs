@@ -1235,13 +1235,18 @@ async fn a_shared_albums_viewer_is_told_of_new_photos() {
     let reader = f.token_for(named, "user", "core:read core:write photos:read", "/api");
     let inbox = || f.rest(&reader, "GET", "/api/v1/notifications", None).body;
 
-    let_the_album_notice_fall_due(&f).await;
+    let wait_for_unread = |count: u64| {
+        let start = std::time::Instant::now();
+        while inbox()["unread_count"] != count {
+            assert!(start.elapsed().as_secs() < 30, "{}", inbox());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    // Each notice has a job of its own; this one goes first, so the order below is certain.
+    wait_for_unread(1);
 
-    let start = std::time::Instant::now();
-    while inbox()["unread_count"] != 2 {
-        assert!(start.elapsed().as_secs() < 30, "{}", inbox());
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
+    let_the_album_notice_fall_due(&f).await;
+    wait_for_unread(2);
     let told = &inbox()["items"][0];
     assert_eq!(told["title"], "1 new photo", "{told}");
     assert_eq!(told["subject"]["id"], global(&album), "{told}");

@@ -1,9 +1,18 @@
+import { albumPhotosDeFormal } from "./album-photos-de.ts";
+import { addAlbumDeFormal } from "./add-de.ts";
+import { albumPageDeFormal } from "./album-de.ts";
+import { albumsDeFormal } from "./albums-de.ts";
 import { de } from "./de.ts";
 import type { PhotosTexts } from "./index.ts";
 
 /** German with "Sie": only the texts that address the person differ. */
 export const deFormal: PhotosTexts = {
   ...de,
+  albums: albumsDeFormal,
+  albumPhotos: albumPhotosDeFormal,
+  addAlbum: addAlbumDeFormal,
+  albumPage: albumPageDeFormal,
+  add: { ...de.add, notAllowed: "Zu diesem Album können Sie nichts hinzufügen." },
   lazy: {
     ...de.lazy,
     failed: "Dieser Teil konnte nicht geladen werden. Laden Sie die Seite neu und versuchen Sie es noch einmal.",
@@ -16,6 +25,7 @@ export const deFormal: PhotosTexts = {
   },
   selection: { ...de.selection, addCap: (cap) => `Wählen Sie höchstens ${String(cap)} Fotos auf einmal aus` },
   download: { ...de.download, notStarted: "Nicht gestartet? Versuchen Sie es noch einmal" },
+  viewer: { ...de.viewer, originalFailed: "Das Original lässt sich nicht anzeigen; Sie sehen die Vorschau" },
   empty: {
     ...de.empty,
     favourites: (kind) => ({

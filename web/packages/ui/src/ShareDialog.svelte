@@ -11,6 +11,7 @@
     ctx,
     object,
     collection,
+    description,
     count,
     done,
     onchange,
@@ -19,6 +20,8 @@
     /** The global ID of a collection that this person added. */
     object: string;
     collection: Pick<SharedCollection, "name" | "kind" | "one" | "many">;
+    /** What the roles allow, where the shared words do not fit the language. */
+    description?: string;
     /** How many are in it now. Others may have added some since the page was loaded. */
     count: () => Promise<number | undefined>;
     done: () => void;
@@ -59,7 +62,7 @@
     }
   }
   title={texts.share.title(about.name)}
-  description={texts.share.about(about.kind, about.many)}
+  description={description ?? texts.share.about(about.kind, about.many)}
   {...asking ? {} : { actions: buttons }}
 >
   <SharePanel

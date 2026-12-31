@@ -49,7 +49,7 @@ function open(route: string, api: Api) {
   document.body.append(frame);
   const handle = mount(el, ctx);
   close = async () => {
-    await handle.unmount();
+    await (await handle).unmount();
     frame.remove();
   };
   return { ctx, el, ui: within(el) };
@@ -70,7 +70,10 @@ const picture = (n: number, size: number) =>
 const tiles = (el: HTMLElement) => el.querySelectorAll("li > button").length;
 
 /** `count` albums in pages of 50, or of the limit asked for. */
-function shelf(count: number, answer: (path: string) => Response | undefined = () => undefined): Api {
+function shelf(
+  count: number,
+  answer: (path: string) => Response | undefined = () => undefined,
+): Api {
   const api: Api = {};
   for (const limit of [50, 200])
     for (let from = 0; from < count; from += 50) {
@@ -83,7 +86,9 @@ function shelf(count: number, answer: (path: string) => Response | undefined = (
       api[path] = () =>
         answer(path) ??
         Response.json({
-          items: Array.from({ length: end - from }, (_, n) => album(from + n + 1)),
+          items: Array.from({ length: end - from }, (_, n) =>
+            album(from + n + 1),
+          ),
           next_cursor: end < count ? String(end) : null,
         });
     }
@@ -107,7 +112,9 @@ test("albums show as tiles with their cover or a placeholder", async () => {
 });
 
 test("an album tile opens the menu once, by mouse, touch and keyboard", async () => {
-  const { ctx, ui } = open("/albums", { [LIST]: { items: [album(1), album(2)] } });
+  const { ctx, ui } = open("/albums", {
+    [LIST]: { items: [album(1), album(2)] },
+  });
   const tile = (await ui.findByText("Album 2")).closest("button");
   if (!tile) throw new Error("no tile");
   const shown = vi.spyOn(HTMLElement.prototype, "showPopover");
@@ -251,7 +258,10 @@ test("a next page that fails keeps the albums and waits for a click", async () =
 
 test("coming back keeps the albums and the place until the answer", async () => {
   let answer: () => Response | undefined = () => undefined;
-  const { ctx, el, ui } = open("/albums", shelf(100, () => answer()));
+  const { ctx, el, ui } = open(
+    "/albums",
+    shelf(100, () => answer()),
+  );
   await ui.findByText("Album 1");
   const view = el.querySelector(".view");
   view?.scrollTo(0, 1e6);

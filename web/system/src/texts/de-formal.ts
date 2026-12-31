@@ -19,6 +19,8 @@ export const deFormal: Texts = {
     everywhereAdvice:
       "Melden Sie Ihre anderen Geräte auf einmal ab. Sie entscheiden, ob dieses angemeldet bleibt.",
     othersSignedOut: "Ihre anderen Geräte wurden abgemeldet.",
+    unsaved: (count) =>
+      `Text in ${count === 1 ? "1 Notiz" : `${String(count)} Notizen`} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht. Um ihn zu behalten, brechen Sie ab und öffnen Sie zuerst Notizen.`,
   },
   security: {
     intro: "Damit zeigen Sie beim Anmelden, dass Sie es sind.",

@@ -53,7 +53,7 @@ const de: typeof en = {
   wrongPassword: "Das Passwort stimmt nicht. Versuche es noch einmal.",
   failedTitle: "Der Link konnte nicht geöffnet werden",
   checkConnection: "Prüfe deine Verbindung und versuche es noch einmal.",
-  tryAgain: "Erneut versuchen",
+  tryAgain: "Noch einmal versuchen",
   busyTitle: "Bitte warte",
   tooMany: "Zu viele Versuche.",
   waitMinutes: "Warte ein paar Minuten und versuche es dann noch einmal.",

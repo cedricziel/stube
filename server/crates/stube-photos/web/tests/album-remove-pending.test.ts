@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/svelte";
-import { ALBUMS_PATH, REMOVED_MESSAGE } from "../src/albums.ts";
+import { ALBUMS_PATH } from "../src/albums.ts";
+import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
 import { asset, json, problem } from "./albums-helpers.ts";
 import {
@@ -41,7 +42,7 @@ describe("A removal that is pending while the viewer changes", () => {
     await settle();
 
     expect(screen.getByRole("dialog", { name: label(3) })).toBe(view);
-    expect(viewerStatusText()).toBe(REMOVED_MESSAGE);
+    expect(viewerStatusText()).toBe(albumPhotosEn.removed);
     expect(said(page)).toEqual([]);
     expect(document.activeElement).toBe(next);
     expect(s.sent).toHaveLength(1);
@@ -70,7 +71,7 @@ describe("A removal that is pending while the viewer changes", () => {
     await settle();
 
     expect(s.sent).toHaveLength(1);
-    expect(viewerStatusText()).toBe(REMOVED_MESSAGE);
+    expect(viewerStatusText()).toBe(albumPhotosEn.removed);
     expect(said(page)).toEqual([]);
     expect(screen.queryByText(FAILED)).toBeNull();
   });
@@ -96,7 +97,7 @@ describe("A removal that is pending while the viewer changes", () => {
     });
     await settle();
 
-    expect(said(page)).toEqual([REMOVED_MESSAGE]);
+    expect(said(page)).toEqual([albumPhotosEn.removed]);
     expect(document.activeElement).toBe(other);
     other.remove();
   });
@@ -189,7 +190,7 @@ describe("The viewer after a removal", () => {
 
     await screen.findByRole("dialog", { name: label(2) });
     expect(screen.getAllByRole("option")).toHaveLength(2);
-    expect(viewerStatusText()).toBe(REMOVED_MESSAGE);
+    expect(viewerStatusText()).toBe(albumPhotosEn.removed);
   });
 
   it("the_only_photo_closes_the_viewer_and_the_title_takes_focus_never_the_body", async () => {
@@ -204,7 +205,7 @@ describe("The viewer after a removal", () => {
     });
     await settle();
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
-    expect(said(page)).toEqual([REMOVED_MESSAGE]);
+    expect(said(page)).toEqual([albumPhotosEn.removed]);
   });
 
   it("the_control_has_visible_text_of_its_own_next_to_the_icon_close", async () => {

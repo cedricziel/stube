@@ -26,6 +26,7 @@ function fakeAccount() {
   return {
     switchTo: vi.fn<(id: string) => Promise<void>>(() => Promise.resolve()),
     signOut: vi.fn(() => Promise.resolve()),
+    unsaved: () => Promise.resolve({ here: 0, elsewhere: 0 }),
     restart: () => Promise.resolve(true),
   };
 }

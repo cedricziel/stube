@@ -47,7 +47,7 @@ class GermanTasksTexts extends TasksTexts {
   String get unconfirmed => 'Die Änderung wurde nicht bestätigt.';
   @override
   String get listNotEmpty =>
-      'Diese Liste hat noch Aufgaben. Lösche sie und versuche es dann noch einmal.';
+      'Diese Liste hat noch Aufgaben. Lösche die Aufgaben und versuche es dann noch einmal.';
   @override
   String get checkDetails => 'Prüfe die Angaben und versuche es noch einmal.';
   @override
@@ -84,10 +84,10 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String get enterListName => 'Gib einen Namen mit 1 bis 80 Zeichen ein.';
   @override
-  String check({required bool done}) => done ? 'Wieder öffnen' : 'Erledigt';
+  String check({required bool done}) => done ? 'Wieder öffnen' : 'Erledigen';
   @override
   String complete({required bool takeOver}) =>
-      takeOver ? 'Übernehmen und erledigen' : 'Erledigt';
+      takeOver ? 'Übernehmen und erledigen' : 'Erledigen';
   @override
   String editList({required bool renameOnly}) =>
       renameOnly ? 'Umbenennen' : 'Liste bearbeiten';
@@ -126,11 +126,10 @@ class GermanTasksTexts extends TasksTexts {
       'Dann können alle in diesem Haushalt außer Gästen sie sehen und ändern.';
   @override
   String get moveNotes =>
-      'Was du auf dem Telefon ergänzt hast, zum Beispiel Notizen, geht mit.';
+      'Was du auf dem Handy ergänzt hast, zum Beispiel Notizen, geht mit.';
   @override
-  String onPhone({required bool done}) => done
-      ? 'Öffne sie auf dem Telefon wieder.'
-      : 'Hake sie auf dem Telefon ab.';
+  String onPhone({required bool done}) =>
+      done ? 'Auf dem Handy wieder öffnen.' : 'Auf dem Handy abhaken.';
   @override
   String get becomesYours => 'Sie wird deine Aufgabe.';
   @override
@@ -260,7 +259,7 @@ class FormalGermanTasksTexts extends GermanTasksTexts {
       'Für einen neuen Versuch ist es zu spät. Prüfen Sie die Liste, bevor Sie es noch einmal versuchen.';
   @override
   String get listNotEmpty =>
-      'Diese Liste hat noch Aufgaben. Löschen Sie sie und versuchen Sie es dann noch einmal.';
+      'Diese Liste hat noch Aufgaben. Löschen Sie die Aufgaben und versuchen Sie es dann noch einmal.';
   @override
   String get checkDetails =>
       'Prüfen Sie die Angaben und versuchen Sie es noch einmal.';
@@ -291,11 +290,7 @@ class FormalGermanTasksTexts extends GermanTasksTexts {
       'Dann sehen nur Sie sie. Für die anderen verschwindet sie.';
   @override
   String get moveNotes =>
-      'Was Sie auf dem Telefon ergänzt haben, zum Beispiel Notizen, geht mit.';
-  @override
-  String onPhone({required bool done}) => done
-      ? 'Öffnen Sie sie auf dem Telefon wieder.'
-      : 'Haken Sie sie auf dem Telefon ab.';
+      'Was Sie auf dem Handy ergänzt haben, zum Beispiel Notizen, geht mit.';
   @override
   String get becomesYours => 'Sie wird Ihre Aufgabe.';
   @override

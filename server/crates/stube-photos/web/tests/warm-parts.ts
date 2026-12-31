@@ -8,6 +8,12 @@ const parts = import.meta.glob([
   "../../../../../web/packages/ui/src/SharePanelBody.svelte",
 ]);
 beforeAll(async () => {
+  // A test that holds a part back names it, so that it is not waited for here.
+  const held = (globalThis as { heldParts?: string[] }).heldParts ?? [];
   // A test may mock a part to fail; it says so itself.
-  await Promise.allSettled(Object.values(parts).map((load) => load()));
+  await Promise.allSettled(
+    Object.entries(parts)
+      .filter(([path]) => !held.includes(path))
+      .map(([, load]) => load()),
+  );
 }, 60_000);

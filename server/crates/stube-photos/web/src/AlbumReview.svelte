@@ -4,6 +4,7 @@
   import { clientOf, type Schemas } from "./client.ts";
   import { Button, Dialog, MenuButton } from "@stube/ui";
   import { albumPath, getAlbum, parseAlbumRoute } from "./albums.ts";
+  import { addAlbumTexts } from "./texts/add-en.ts";
 
   let {
     ctx,
@@ -15,6 +16,7 @@
     onnavigate: (path: string) => void;
   } = $props();
 
+  const words = addAlbumTexts().review;
   type Suggestion = Schemas["PhotosAlbumSuggestion"];
   type Review = Suggestion & { title: string };
   let open = $state(false);
@@ -119,42 +121,42 @@
 </script>
 
 <!-- Where the title's line has no room for both, the suggestion moves into a menu. -->
-<span class="named"><Button variant="quiet" onclick={() => check()}>Album from assistant</Button></span>
+<span class="named"><Button variant="quiet" onclick={() => check()}>{words.open}</Button></span>
 <span class="in-menu">
   <MenuButton
-    label="More album actions"
+    label={words.menu}
     icon="more"
     variant="quiet"
-    items={[{ id: "review", label: "Album from assistant", onselect: () => void check() }]}
+    items={[{ id: "review", label: words.open, onselect: () => void check() }]}
   />
 </span>
-<Dialog bind:open title="Album suggested by your assistant" onclose={clear}>
-  <div use:watchCancel>
+<Dialog bind:open title={words.title} onclose={clear}>
+  <div class="review" use:watchCancel>
     {#if unavailable}
-      <p role="status">No suggested album. An assistant can suggest one for two minutes; it may have expired, or you may no longer have access.</p>
+      <p role="status">{words.unavailable}</p>
     {:else if review && identity}
       <dl>
-        <dt>Album</dt>
+        <dt>{words.album}</dt>
         <dd><bdi>{review.title}</bdi></dd>
-        <dt>Album ID</dt>
+        <dt>{words.albumId}</dt>
         <dd>{review.album}</dd>
-        <dt>Server</dt>
+        <dt>{words.server}</dt>
         <dd>{location.origin}</dd>
-        <dt>Account</dt>
+        <dt>{words.account}</dt>
         <dd><bdi>{identity.displayName}</bdi></dd>
         <dd>{identity.accountId}</dd>
-        <dt>Household</dt>
+        <dt>{words.household}</dt>
         <dd>{identity.householdId}</dd>
       </dl>
-      <p>Compare the album ID with your assistant’s suggestion. Opening the album won’t download anything.</p>
+      <p>{words.compare}</p>
     {:else}
-      <p role="status">Checking for a suggestion…</p>
+      <p role="status">{words.checking}</p>
     {/if}
   </div>
   {#snippet actions()}
-    <Button onclick={cancel}>{unavailable ? "Close" : "Cancel"}</Button>
+    <Button onclick={cancel}>{unavailable ? words.close : words.cancel}</Button>
     {#if review}
-      <Button variant="primary" loading={checking} onclick={() => check(review)}>Open album</Button>
+      <Button variant="primary" loading={checking} onclick={() => check(review)}>{words.confirm}</Button>
     {/if}
   {/snippet}
 </Dialog>
@@ -171,6 +173,10 @@
     .in-menu {
       display: contents;
     }
+  }
+  /* The title line the dialog sits in keeps its own words on one line. */
+  .review {
+    white-space: normal;
   }
   dl,
   dd {

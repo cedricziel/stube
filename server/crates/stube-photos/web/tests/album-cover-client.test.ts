@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ProblemError } from "@stube/sdk";
-import {
-  COVER_CONFLICT_MESSAGE,
-  coverEdit,
-  coverFailure,
-  createEditKeyHolder,
-  updateAlbum,
-  type AlbumEdit,
-} from "../src/albums.ts";
+import { coverEdit, createEditKeyHolder, updateAlbum, type AlbumEdit } from "../src/albums.ts";
+import { coverFailure } from "../src/album-photo-text.ts";
+import { albumPhotosEn } from "../src/texts/album-photos-en.ts";
 import { A, id } from "./album-cover-helpers.ts";
 import { json } from "./albums-helpers.ts";
 
@@ -25,7 +20,7 @@ describe("coverEdit", () => {
   });
 
   it("words_a_conflict_as_a_choice_the_member_makes_again", () => {
-    expect(COVER_CONFLICT_MESSAGE).toBe("The album was changed elsewhere. Choose the cover again.");
+    expect(albumPhotosEn.coverConflict).toBe("The album was changed elsewhere. Choose the cover again.");
   });
 });
 

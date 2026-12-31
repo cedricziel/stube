@@ -1,15 +1,9 @@
 import type { Point } from "@stube/ui";
 import { mayContribute, type AlbumSummary } from "./albums.ts";
+import type { PhotosTexts } from "./texts/index.ts";
 
 /** What can be done with an album: its page draws it, and so does its menu. */
-export const albumLabels = {
-  add: "Add photos",
-  edit: "Edit album",
-  share: "Share",
-  download: "Download album",
-  leave: "Leave album",
-} as const;
-export type AlbumAction = keyof typeof albumLabels;
+export type AlbumAction = keyof PhotosTexts["albumActions"];
 
 /** An action that the album's page does, asked for from the menu of an album that is not open. */
 export interface AlbumStep {

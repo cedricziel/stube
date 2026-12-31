@@ -1,6 +1,7 @@
 <script lang="ts">
   import { RadioGroup, Select } from "@stube/ui";
   import { nameOf, type Book } from "./api.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     places,
@@ -29,7 +30,13 @@
 
 <!-- A few can be read at a glance. Up to 22 would push the rest off the screen. -->
 {#if places.length > 4}
-  <Select label="Address book" {options} {disabled} bind:value {onchange} />
+  <Select
+    label={texts().addressBook}
+    {options}
+    {disabled}
+    bind:value
+    {onchange}
+  />
 {:else}
-  <RadioGroup legend="Address book" {options} bind:value {onchange} />
+  <RadioGroup legend={texts().addressBook} {options} bind:value {onchange} />
 {/if}

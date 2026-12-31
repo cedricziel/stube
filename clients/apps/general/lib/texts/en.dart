@@ -64,6 +64,19 @@ class EnglishHubTexts extends HubTexts {
   String get signOutMeaning =>
       'Stube Hub forgets your sign-in on this phone. Your data stays on the server.';
   @override
+  String unsavedNotes(int count) =>
+      'Text in ${count == 1 ? '1 note' : '$count notes'} is only on this device. Signing out deletes it.';
+  @override
+  String unsavedElsewhere(int count) =>
+      '${count == 1 ? '1 note is' : '$count notes are'} in another household. Switch there first to save the text.';
+  @override
+  String get saveFirst => 'Save first';
+  @override
+  String get signOutAndDelete => 'Sign out and delete';
+  @override
+  String get unsavedTextLeft =>
+      "You're signed out, but the unsaved text of your notes couldn't be deleted from this device. Sign in and out again to delete it.";
+  @override
   String get signedInUnnamed => "You're signed in";
   @override
   String signedInAs(String name) => 'Signed in as $name';

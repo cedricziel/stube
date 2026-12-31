@@ -1,7 +1,14 @@
 import { getContext } from "svelte";
+import type { AddAlbumTexts } from "./add-en.ts";
+import type { AlbumPageTexts } from "./album-en.ts";
+import type { AlbumPhotosTexts } from "./album-photos-en.ts";
+import type { AlbumsTexts } from "./albums-en.ts";
 import { en } from "./en.ts";
 
-export type PhotosTexts = typeof en;
+/** The window's texts. English leaves out what a screen that is fetched later brings itself. */
+export type PhotosTexts = typeof en & { albums?: AlbumsTexts; albumPage?: AlbumPageTexts; albumPhotos?: AlbumPhotosTexts;
+  addAlbum?: AddAlbumTexts;
+};
 
 /** Under which a window hands its texts to the components inside it. */
 export const PHOTOS_TEXTS = Symbol("photos-texts");

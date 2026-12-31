@@ -118,6 +118,14 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
   /// Called with every webview as it is made.
   void Function(HostController controller)? onCreate;
 
+  /// Makes a webview. A test overrides this for one with more abilities.
+  HostController createController(
+    PlatformWebViewControllerCreationParams params,
+  ) => HostController(params);
+
+  /// The empty pages that count or delete unsaved text. They are no hosts.
+  final asking = <HostController>[];
+
   /// The webview of the newest host.
   HostController get page => controllers.last as HostController;
 
@@ -125,9 +133,13 @@ class HostWebViewPlatform extends FakeWebViewPlatform {
   PlatformWebViewController createPlatformWebViewController(
     PlatformWebViewControllerCreationParams params,
   ) {
-    final controller = HostController(params);
+    final controller = createController(params);
     controller.onLoad = (request) => answerLoad(controller, request);
     controllers.add(controller);
+    controller.onAsksForText = () {
+      controllers.remove(controller);
+      asking.add(controller);
+    };
     onCreate?.call(controller);
     return controller;
   }
@@ -152,11 +164,20 @@ class HostController extends FakeController {
 
   JavaScriptMode? javaScriptMode;
   final channels = <String, JavaScriptChannelParams>{};
+
+  /// Called when the page turns out to be one that asks for unsaved text.
+  void Function()? onAsksForText;
   final scripts = <String>[];
 
   /// Called with each script the host runs, as the page would see it.
   void Function(String script)? onScript;
   final pages = <({String html, String? baseUrl})>[];
+
+  /// Called with each page after it is loaded, in place of its own scripts. By default a page
+  /// that is asked for unsaved text finds none.
+  late void Function(String html) onLoadHtml = (_) {
+    if (channels.containsKey('StubeKept')) post('StubeKept', 'null');
+  };
 
   /// The page the person has: a load the navigation delegate refuses leaves the one before
   /// running, as on iPhone and Mac.
@@ -176,7 +197,10 @@ class HostController extends FakeController {
   @override
   Future<void> addJavaScriptChannel(
     JavaScriptChannelParams javaScriptChannelParams,
-  ) async => channels[javaScriptChannelParams.name] = javaScriptChannelParams;
+  ) async {
+    channels[javaScriptChannelParams.name] = javaScriptChannelParams;
+    if (javaScriptChannelParams.name == 'StubeKept') onAsksForText?.call();
+  }
 
   @override
   Future<void> removeJavaScriptChannel(String javaScriptChannelName) async =>
@@ -196,6 +220,7 @@ class HostController extends FakeController {
     final url = baseUrl ?? 'about:blank';
     if (await delegate.navigate(url) == NavigationDecision.prevent) return;
     shown = html;
-    if (baseUrl == null) delegate.onPageFinished!(url);
+    if (baseUrl == null) delegate.onPageFinished?.call(url);
+    onLoadHtml(html);
   }
 }

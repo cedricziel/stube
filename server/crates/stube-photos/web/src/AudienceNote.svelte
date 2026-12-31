@@ -1,7 +1,9 @@
 <script lang="ts">
   import type { ApiAccess } from "@stube/sdk";
   import { Button, Spinner } from "@stube/ui";
-  import { audienceNote, getAlbum } from "./albums.ts";
+  import { audienceNote } from "./add-text.ts";
+  import { getAlbum } from "./albums.ts";
+  import { addAlbumTexts } from "./texts/add-en.ts";
   import { callerId, memberNames } from "./members.ts";
 
   /**
@@ -21,6 +23,7 @@
     ready?: boolean;
   } = $props();
 
+  const texts = addAlbumTexts();
   const me = callerId();
   let phase: "loading" | "error" | "refused" | "ready" = $state("loading");
   let text = $state("");
@@ -35,7 +38,7 @@
         phase = "refused";
         return;
       }
-      text = audienceNote(found.audience, found, names, me);
+      text = audienceNote(found.audience, found, names, me, texts);
       phase = "ready";
       ready = true;
     } catch {
@@ -60,12 +63,12 @@
 
 <div class="audience" role="status">
   {#if phase === "loading"}
-    <Spinner label="Loading who can see this album" />
+    <Spinner label={texts.audience.loading} />
   {:else if phase === "error"}
-    <p>Who can see this album could not be loaded.</p>
-    <Button size="sm" onclick={start}>Try again</Button>
+    <p>{texts.audience.failed}</p>
+    <Button size="sm" onclick={start}>{texts.audience.tryAgain}</Button>
   {:else}
-    <p>{phase === "refused" ? "You can no longer add photos to this album." : text}</p>
+    <p>{phase === "refused" ? texts.audience.refused : text}</p>
   {/if}
 </div>
 

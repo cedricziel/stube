@@ -257,7 +257,7 @@ test("web_export_stream_failure_downloads_nothing_and_retries", async () => {
 
   await fireEvent.click(dialog.getByRole("button", { name: "Save ZIP" }));
   const failure = await dialog.findByRole("alert");
-  expect(failure.textContent).toBe("Failed to fetch");
+  expect(failure.textContent).toBe("Could not export the table");
   expect(pulls).toBe(2);
   expect(view.queryByRole("dialog")).toBeTruthy();
   expect(downloads.made).toEqual([]);

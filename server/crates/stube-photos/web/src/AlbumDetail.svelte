@@ -9,7 +9,8 @@
   import Lazy from "./Lazy.svelte";
   import AlbumCover from "./AlbumCover.svelte";
   import AlbumPhotos from "./AlbumPhotos.svelte";
-  import { albumActions, albumLabels, type AlbumStep } from "./album-actions.ts";
+  import { albumActions, type AlbumStep } from "./album-actions.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { features } from "./features.ts";
   import LeaveAlbum from "./LeaveAlbum.svelte";
   import { uploading } from "./upload-context.ts";
@@ -18,25 +19,27 @@
   import type { TimelineAsset } from "./timeline.ts";
   import ShareAlbum from "./ShareAlbum.svelte";
   import {
-    contentsLine,
     getAlbum,
     markSeen,
     mayContribute,
     offersAdding,
     stamp,
-    totalsLine,
     newVisit,
-    withNews,
     type AlbumDetail as AlbumDetailData,
     type AlbumTotals,
     canUseAlbums,
   } from "./albums.ts";
+  import { contentsLine, totalsLine, withNews } from "./album-page-text.ts";
+  import { albumPageTexts } from "./texts/album-en.ts";
 
   /**
    * One album: a way back, its title and description. `id` is `null` for a route that names no
    * album, which is as unavailable as an album that is gone or that the member may not see; the two
    * are worded alike, so the screen never tells more than an answer does.
    */
+  const windowTexts = photosTexts();
+  const labels = windowTexts.albumActions;
+  const texts = albumPageTexts();
   let {
     ctx,
     api,
@@ -156,7 +159,7 @@
       for (const item of fresh) landed.add(item.id);
       onadded?.(album.id);
       adds += 1;
-      onannounce(fresh.length === 1 ? "Added 1 photo." : `Added ${String(fresh.length)} photos.`);
+      onannounce(texts.added(fresh.length));
       void reread();
     });
   });
@@ -168,16 +171,12 @@
   /** The owner's own photos go without a word, so an album nobody adds to reads as it always did. */
   function addedBy(asset: TimelineAsset): string | null {
     if (!asset.added_by) return null;
-    if (asset.added_by === me) return album?.role === "owner" ? null : "you";
+    if (asset.added_by === me) return album?.role === "owner" ? null : texts.you;
     if (!names?.size) return null;
-    return names.get(asset.added_by) ?? "someone who left";
+    return names.get(asset.added_by) ?? texts.someone;
   }
   const emptyText = $derived.by(() =>
-    album?.role === "owner"
-      ? "Photos added to it show up here."
-      : album && mayContribute(album)
-        ? "Photos you and others add show up here."
-        : "Photos its owner shares will appear here.",
+    album?.role === "owner" ? texts.empty.owner : album && mayContribute(album) ? texts.empty.contributor : texts.empty.viewer,
   );
 
   /** The read that counts: an answer for any other album, or one after a retry, is dropped. */
@@ -219,7 +218,7 @@
     const own = new AbortController();
     controller = own;
     try {
-      const found = await getAlbum(api, wanted, AbortSignal.any([signal, own.signal]));
+      const found = await getAlbum(api, wanted, AbortSignal.any([signal, own.signal]), texts.loadFailed);
       if (mine !== current) return;
       album = found;
       status = "ready";
@@ -276,7 +275,7 @@
       .map(
         (action): MenuItem => ({
           id: action,
-          label: albumLabels[action],
+          label: labels[action],
           danger: action === "leave",
           onselect: () => {
             if (action === "download") download?.start();
@@ -323,7 +322,7 @@
     if (wanted === undefined) return null;
     const sentAt = stamp();
     try {
-      const fresh = await getAlbum(api, wanted, signal);
+      const fresh = await getAlbum(api, wanted, signal, texts.loadFailed);
       const shown = album;
       if (shown?.id !== wanted) return null;
       if (fresh.revision < shown.revision) return shown;
@@ -344,7 +343,7 @@
     onedited(edited, sentAt);
     if (late || shown?.id !== edited.id) return;
     album = edited;
-    onannounce("Album saved");
+    onannounce(texts.saved);
   }
 
   /**
@@ -365,7 +364,7 @@
       : new ProblemError(
           {
             type: "urn:stube:problem:internal",
-            title: error instanceof ProblemError ? error.title : "The album could not be loaded",
+            title: error instanceof ProblemError ? error.title : texts.loadFailed,
             status: error instanceof ProblemError ? error.status : 500,
           },
           new Response(null, { status: 500 }),
@@ -405,7 +404,7 @@
     const fresh = await reread();
     if (left()) return "left";
     if (fresh === null || before === undefined || fresh.sort === before) return "same";
-    onannounce("This album's order changed. Showing it from the start.");
+    onannounce(texts.reordered);
     await tick();
     if (!left() && focusLost()) heading?.focus();
     return "changed";
@@ -415,7 +414,7 @@
 <section
   bind:this={section}
   class="detail"
-  aria-label="Album"
+  aria-label={texts.title}
   aria-busy={status === "loading" || undefined}
   data-album-detail
   ondrop={drop}
@@ -423,15 +422,15 @@
 >
   <div class="head" class:narrow data-album-actions>
     {#if narrow}
-      <span><IconButton label="Back to Albums" icon="chevron-left" onclick={onback} /></span>
+      <span><IconButton label={texts.back} icon="chevron-left" onclick={onback} /></span>
     {:else}
-      <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+      <Button variant="quiet" onclick={onback}>{texts.back}</Button>
     {/if}
     {#if album && offered.includes("add") && offersAdding(album)}
       <Button
         onclick={() => {
           adding = true;
-        }}>{albumLabels.add}</Button
+        }}>{labels.add}</Button
       >
     {/if}
     {#if album && offered.includes("edit")}
@@ -441,7 +440,7 @@
             editing = true;
           }}
         >
-          {albumLabels.edit}
+          {labels.edit}
         </Button>
       {/if}
       {#if offered.includes("share")}
@@ -472,13 +471,13 @@
         button={!narrow}
         behind={!!album.owner && !!names?.size && !names.has(album.owner)}
         onleft={() => {
-          onannounce(`You left “${album?.title ?? "the album"}”`);
+          onannounce(texts.left(album?.title));
           onback();
         }}
       />
     {/if}
     {#if narrow && album && more.length > 0}
-      <span><MenuButton label="More album actions" icon="more" items={more} /></span>
+      <span><MenuButton label={texts.moreActions} icon="more" items={more} /></span>
     {/if}
     <!-- Last, so that it moves none of the buttons when the photos arrive. On a phone the menu starts
          it, and only what comes of it shows here. -->
@@ -488,28 +487,29 @@
         {api}
         {signal}
         target={{ album: album.id }}
-        label={albumLabels.download}
+        label={labels.download}
         locale={ctx.session.locale}
         opener={narrow ? menuButton : undefined}
       />
     {/if}
   </div>
   {#if status === "loading"}
-    <div class="state"><Spinner label="Loading album" /></div>
+    <div class="state"><Spinner label={texts.loading} /></div>
   {:else if status === "ready" && album}
     <AlbumCover
       {api}
       title={album.title}
       cover={album.cover ?? null}
       contents={withNews(
-        whole ? contentsLine(listed, ctx.session.locale) : totalsLine(totals, ctx.session.locale),
+        whole ? contentsLine(listed, ctx.session.locale, texts) : totalsLine(totals, ctx.session.locale, texts),
         totals,
+        windowTexts,
       )}
       {people}
       everyone={album.audience?.everyone === true}
       bind:heading
     />
-    {#if album.role !== "owner" && ownerName}<p class="owner">Shared by {ownerName}</p>{/if}
+    {#if album.role !== "owner" && ownerName}<p class="owner">{texts.sharedBy(ownerName)}</p>{/if}
     {#if album.description}<p class="description">{album.description}</p>{/if}
     {@const opened = album}
     <Lazy
@@ -607,11 +607,11 @@
   {:else if status === "unavailable"}
     <div class="state">
       <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>
-        This album isn't available
+        {texts.unavailable}
       </h1>
     </div>
   {:else if status === "error" && problem}
-    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>Album</h1>
+    <h1 class="title" tabindex="-1" data-album-heading bind:this={heading}>{texts.title}</h1>
     <div class="state">
       <ProblemView
         {problem}

@@ -11,8 +11,9 @@ The code starts after the follow-up to #3098 is on `main`, since both change how
 
 Requires: files-notes-keep-unsaved group 1
 
-- [ ] 2.1 Ask on the desktop; prove with `web/shell/test/sign-out-unsaved.test.ts` `signing_out_asks_and_deletes`, `it_says_how_many_and_no_title`, `save_first_opens_notes`, `cancel_has_the_focus_and_changes_nothing`, `another_persons_text_stays` and `an_expired_session_keeps_the_text`.
-- [ ] 2.2 Ask in Hub, also while no page is open; prove with `clients/apps/general/test/sign_out_unsaved_test.dart` `signing_out_asks_and_deletes` and `an_expired_session_keeps_the_text`.
+- [x] 2.1 Ask on the desktop, and in Settings under **Sign out everywhere**; prove with `web/shell/test/browser/sign-out-unsaved.test.ts` `signing_out_asks_and_deletes`, `it_says_how_many_and_no_title`, `save_first_opens_notes`, `cancel_has_the_focus_and_changes_nothing`, `another_persons_text_stays`, `a_sign_out_that_fails_keeps_the_text` and `an_expired_session_keeps_the_text`, and with `web/system/test/settings/sessions.test.ts` `says_what_a_sign_out_here_deletes`.
+- [x] 2.2 Ask in Hub, also while no page is open; prove with `clients/apps/general/test/sign_out_unsaved_test.dart` `signing_out_asks_and_deletes` and `an_expired_session_keeps_the_text`, and with `web/shell/test/browser/hub-kept-text.test.ts` `hub_counts_what_the_desktop_counts` and `hub_deletes_one_persons_text_and_key_only`.
+- [x] 2.3 Ask the open windows before **Sign out everywhere** ends the sessions, and delete whatever happens after that; prove with `web/system/test/settings/sessions.test.ts` `a_window_that_stays_open_sends_nothing` and `web/shell/test/account-menu.test.ts` `a_window_that_refuses_keeps_sessions_and_text`, `nothing_stops_the_deletion_once_the_sessions_ended` and `sessions_that_did_not_end_keep_the_text`.
 
 ## 3. New notes (scope `files`)
 
