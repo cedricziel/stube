@@ -19,7 +19,6 @@ async fn approval_count(tx: &mut PgConnection, household: HouseholdId, binding: 
 }
 
 const LIVE_GRANT_MICROS: f64 = 3_600_000_000.0;
-const NATURAL_EXPIRY_MICROS: f64 = 1.0;
 
 struct ApprovalSeed {
     household: HouseholdId,
@@ -219,7 +218,53 @@ async fn natural_expiry_then_in_place_renewal_denies_old_consent() {
     let household = fx.household("Home").await;
     let seed = approval_test_seed(&fx, household).await;
     let mut tx = fx.tx(household).await;
-    seed_comparison_approval(tx.conn(), &seed, NATURAL_EXPIRY_MICROS).await;
+    seed_comparison_approval(tx.conn(), &seed, LIVE_GRANT_MICROS).await;
+    sqlx::query(
+        "UPDATE core.authz_tuples \
+         SET expires_at = clock_timestamp() + interval '100 milliseconds' \
+         WHERE household_id = $1 AND id = $2",
+    )
+    .bind(household.uuid())
+    .bind(seed.tuple)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    assert_eq!(approval_count(tx.conn(), household, seed.binding).await, 1);
+    sqlx::query(
+        "SELECT pg_sleep(GREATEST( \
+             EXTRACT(EPOCH FROM (expires_at - clock_timestamp()))::double precision + 0.05, \
+             0)) \
+         FROM core.authz_tuples WHERE household_id = $1 AND id = $2",
+    )
+    .bind(household.uuid())
+    .bind(seed.tuple)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    sqlx::query("SAVEPOINT expired_approval_update")
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    let error = sqlx::query(
+        "UPDATE core.record_approvals SET consumer = consumer \
+         WHERE household_id = $1 AND binding_id = $2",
+    )
+    .bind(household.uuid())
+    .bind(seed.binding)
+    .execute(tx.conn())
+    .await
+    .expect_err("expired direct grant must reject approval update");
+    let db_error = error
+        .as_database_error()
+        .expect("approval update must fail in PostgreSQL");
+    assert_eq!(
+        db_error.message(),
+        "shared approval requires an exact direct reader or editor grant"
+    );
+    sqlx::query("ROLLBACK TO SAVEPOINT expired_approval_update")
+        .execute(tx.conn())
+        .await
+        .unwrap();
     assert_eq!(approval_count(tx.conn(), household, seed.binding).await, 1);
     tx.commit().await.unwrap();
 
@@ -234,6 +279,7 @@ async fn natural_expiry_then_in_place_renewal_denies_old_consent() {
     .await
     .unwrap();
     assert!(expired, "old grant must expire by the renewal transaction");
+    assert_eq!(approval_count(tx.conn(), household, seed.binding).await, 1);
 
     sqlx::query(
         "UPDATE core.authz_tuples SET expires_at = NULL WHERE household_id = $1 AND id = $2",
