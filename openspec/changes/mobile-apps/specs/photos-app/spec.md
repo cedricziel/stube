@@ -250,7 +250,7 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 #### Scenario: The phone says when backup is stuck, only for a person who asked
 
-- **GIVEN** the Backup screen's switch for the notice, which is off until the person turns it on
+- **GIVEN** the Backup screen's switch for the notice, which is offered only while automatic backup is on and is off until the person turns it on
 - **WHEN** they turn it on
 - **THEN** the phone asks for permission to show notifications then and not before
 - **AND** when the permission is refused or later withdrawn, the switch shows off, says that notifications are off for Stube Photos and offers the phone's settings

@@ -58,6 +58,7 @@ class PhotosBackupPage extends StatefulWidget {
     this.backup,
     this.readReports,
     this.now = DateTime.now,
+    this.stuckNotice,
     this.overdueNotice,
     this.onSignIn,
     super.key,
@@ -87,6 +88,9 @@ class PhotosBackupPage extends StatefulWidget {
 
   /// What says that automatic backup is overdue, shown above "Back up now"; null for nothing.
   final Widget? overdueNotice;
+
+  /// The switch of the notice for a stuck backup, under the automatic switch while that is on.
+  final Widget? stuckNotice;
 
   @override
   State<PhotosBackupPage> createState() => _PhotosBackupPageState();
@@ -939,6 +943,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                         control: backup.automatic!,
                         phone: deviceWord(),
                       ),
+                // Without automatic backup the notice never comes.
+                stuckNotice: backup.automatic?.on.value == true
+                    ? widget.stuckNotice
+                    : null,
               ),
         now: widget.now,
       );
@@ -1039,6 +1047,7 @@ class _BackupNotes extends StatelessWidget {
     required this.endsWhenLeft,
     required this.automaticOn,
     this.automatic,
+    this.stuckNotice,
   });
 
   final bool endsWhenLeft;
@@ -1046,6 +1055,7 @@ class _BackupNotes extends StatelessWidget {
 
   /// The switch, when it is offered.
   final Widget? automatic;
+  final Widget? stuckNotice;
 
   @override
   Widget build(BuildContext context) {
@@ -1056,6 +1066,10 @@ class _BackupNotes extends StatelessWidget {
       children: <Widget>[
         if (automatic case final automatic?) ...<Widget>[
           automatic,
+          SizedBox(height: tokens.space3),
+        ],
+        if (stuckNotice case final stuckNotice?) ...<Widget>[
+          stuckNotice,
           SizedBox(height: tokens.space3),
         ],
         Text(
