@@ -30,6 +30,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
              refused. Empty while the household does not let faces be recognised. Pass \
              `next_cursor` as `cursor` for the next page.",
         )
+        .title_in("de", "Personen auf Fotos auflisten")
         .input_schema(object(
             &json!({
                 "q": {"type": "string", "description": "What the name begins with, in any case."},
@@ -50,6 +51,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "Reads one person, hidden or not. One who is in no photo that the caller sees is \
              `not-found`, like one who does not exist.",
         )
+        .title_in("de", "Person lesen")
         .input_schema(object(&json!({"person": person}), &["person"]))
         .output_schema(output("PhotosPerson"))
         .annotations(reads)
@@ -63,6 +65,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
              with its photo and its place in it. `assignment` is `auto` when Stube found whose \
              face it is and `manual` when somebody said so.",
         )
+        .title_in("de", "Gesichter einer Person auflisten")
         .input_schema(object(
             &json!({"person": person, "cursor": cursor, "limit": limit}),
             &["person"],
@@ -79,6 +82,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
              while nobody knows. Guests are refused. Empty while the household does not let \
              faces be recognised.",
         )
+        .title_in("de", "Gesichter auf einem Foto auflisten")
         .input_schema(object(
             &json!({
                 "asset": {
@@ -113,6 +117,7 @@ fn update_tool(person: &Value) -> Result<ToolSpec, IncompleteTool> {
              `hidden`; one left out is kept. Hidden people are left out of the list. Use only a \
              name the user gave.",
         )
+        .title_in("de", "Person benennen oder ausblenden")
         .input_schema(object(
             &json!({
                 "person": person,
