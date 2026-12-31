@@ -79,6 +79,11 @@ struct Shopping {
     }
   }
 
+  struct Addition {
+    let label: String
+    let key = UUID().uuidString
+  }
+
   struct Completion {
     let source, chore, due: String
     let key = UUID().uuidString
@@ -92,6 +97,7 @@ struct Shopping {
     let id = UUID()
     let context, list: String?
     var change: Change?
+    var addition: Addition?
     var completion: Completion?
     var arguments: [String: String] {
       var values = ["context": context, "list": list].compactMapValues { $0 }
@@ -100,6 +106,10 @@ struct Shopping {
         values["checked"] = String(change.checked)
         values["revision"] = String(change.revision)
         values["key"] = change.key
+      }
+      if let addition {
+        values["label"] = addition.label
+        values["key"] = addition.key
       }
       if let completion {
         values["source"] = completion.source
@@ -111,7 +121,27 @@ struct Shopping {
     }
   }
 
+  var draft: String?
+  private(set) var addition: Addition?
   private(set) var completion: Completion?
+  var reviewLabel: String { draft?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+  var validLabel: Bool {
+    (1...200).contains(reviewLabel.unicodeScalars.count) && !reviewLabel.contains("\0")
+  }
+
+  mutating func confirmAdd(list: String) -> Request? {
+    guard !loading, message == nil, unconfirmed == nil, completion == nil,
+      pageForList(list)?.name != nil,
+      addition != nil || validLabel
+    else { return nil }
+    conflict = false
+    addition = addition ?? Addition(label: reviewLabel)
+    draft = nil
+    var request = begin(list: list)
+    request.addition = addition
+    return request
+  }
+
   private(set) var unconfirmed: Change?
   private(set) var conflict = false
   private var context, selection: String?
@@ -147,7 +177,7 @@ struct Shopping {
   }
 
   mutating func toggle(_ item: Page.Item, list: String) -> Request? {
-    guard !loading, completion == nil, message == nil, let page = pageForList(list),
+    guard !loading, completion == nil, message == nil, draft == nil, addition == nil, let page = pageForList(list),
       page.items.contains(where: {
         $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
       }), unconfirmed?.matches(item) != false
@@ -160,7 +190,8 @@ struct Shopping {
   }
 
   mutating func complete(_ row: Page.Chore, list: String) -> Request? {
-    guard !loading, unconfirmed == nil, message == nil, let source = row.list,
+    guard !loading, unconfirmed == nil, draft == nil, addition == nil,
+      message == nil, let source = row.list,
       let page = pageForList(list), let today = page.today, row.dueOn <= today,
       source == list || list == Self.assigned,
       page.lists.contains(where: { $0.id == source })
@@ -184,6 +215,8 @@ struct Shopping {
   }
 
   mutating func close() {
+    draft = nil
+    addition = nil
     pending = nil
     page = nil
     updated = nil
@@ -192,18 +225,21 @@ struct Shopping {
 
   mutating func disconnect(at now: Date) {
     pending = nil
+    draft = nil
     message = "Offline"
     page?.chores = nil
     page?.next = nil
     page?.lists.removeAll { $0.id != selection }
     if selection == nil || selection == Self.todayRoute || now >= (deadline ?? .distantPast) {
-      page = nil
-      updated = nil
+      close()
+      message = "Offline"
     }
   }
 
   mutating func expire(at now: Date) {
     guard let deadline, now >= deadline else { return }
+    draft = nil
+    addition = nil
     page = nil
     updated = nil
   }
@@ -218,7 +254,8 @@ struct Shopping {
     case "reset":
       clear("Hub access changed. Refresh to reconnect.")
       return request.context != nil
-    case "conflict" where request.change != nil || request.completion != nil:
+    case "conflict" where request.change != nil || request.completion != nil || request.addition != nil:
+      addition = nil
       completion = nil
       unconfirmed = nil
       conflict = true
@@ -248,7 +285,12 @@ struct Shopping {
       {
         unconfirmed = nil
       }
-      if selection != incoming.selected { conflict = false }
+      if selection != incoming.selected {
+        conflict = false
+        draft = nil
+        addition = nil
+      }
+      if request.addition != nil { addition = nil }
       context = incoming.context
       selection = incoming.selected
       page = incoming
@@ -297,6 +339,7 @@ struct ShoppingBridge {
     guard
       arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }) ||
         ((Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"] ||
+          Set(arguments.keys) == ["context", "list", "label", "key"] ||
           Set(arguments.keys) == ["context", "list", "source", "chore", "due", "key"])
           && UUID(uuidString: arguments["key"] ?? "") != nil),
       arguments.isEmpty || arguments["context"]?.isEmpty == false

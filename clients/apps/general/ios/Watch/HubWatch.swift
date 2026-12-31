@@ -20,7 +20,12 @@ struct HubWatch: App {
 
 final class Phone: NSObject, ObservableObject, WCSessionDelegate {
   @Published private(set) var shopping = Shopping()
-  @Published var path: [String] = []
+  @Published var path: [String] = [] {
+    didSet { if path != oldValue { shopping.draft = nil } }
+  }
+
+  func editDraft(_ label: String?) { shopping.draft = label }
+
   private var active = false
   private var retry: Task<Void, Never>?
   private var lastInvalidation: String?
@@ -44,6 +49,7 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
 
   func refresh(
     list: String? = nil, canRetry: Bool = true, toggling item: Shopping.Page.Item? = nil,
+    adding: Bool = false,
     completing chore: Shopping.Page.Chore? = nil
   ) {
     guard active else { return }
@@ -63,7 +69,10 @@ final class Phone: NSObject, ObservableObject, WCSessionDelegate {
       return
     }
     let request: Shopping.Request
-    if let chore {
+    if adding {
+      guard let list, path.last == list, let edit = shopping.confirmAdd(list: list) else { return }
+      request = edit
+    } else if let chore {
       guard let list, path.last == list, let edit = shopping.complete(chore, list: list) else { return }
       request = edit
     } else if let item {
@@ -211,6 +220,7 @@ struct ShoppingView: View {
             if (shopping.unconfirmed != nil || shopping.completion != nil) && !shopping.loading {
               Text("Change unconfirmed. Refresh or retry the item.").font(.footnote)
             }
+            if id != Shopping.assigned { AddItem(phone: phone, list: id) }
             TaskRows(page: page, phone: phone)
           } else if id != Shopping.todayRoute && shopping.message == nil {
             ProgressView("Loading")
@@ -320,6 +330,7 @@ private struct TaskRows: View {
     .accessibilityValue(item.checked ? "Checked" : "Unchecked")
     .accessibilityHint(retry ? "Retry change" : item.checked ? "Undo check" : "Check off")
     .disabled(phone.shopping.loading || phone.shopping.message != nil ||
+      phone.shopping.draft != nil || phone.shopping.addition != nil ||
       phone.shopping.completion != nil || (phone.shopping.unconfirmed != nil && !retry))
   }
 
@@ -341,6 +352,43 @@ private struct TaskRows: View {
         ForEach(completed) { item in
           row(item)
         }
+      }
+    }
+  }
+}
+
+private struct AddItem: View {
+  @ObservedObject var phone: Phone
+  let list: String
+  private var shopping: Shopping { phone.shopping }
+
+  var body: some View {
+    Section {
+      if let addition = shopping.addition {
+        if shopping.loading {
+          ProgressView("Waiting for Hub")
+        } else {
+          Text("Add unconfirmed").font(.headline)
+          Text(addition.label).lineLimit(nil)
+          Button("Retry add") { phone.refresh(list: list, adding: true) }
+            .disabled(shopping.message != nil)
+        }
+      } else if shopping.draft != nil {
+        TextField("Item name", text: Binding(
+          get: { shopping.draft ?? "" },
+          set: { if shopping.draft != nil { phone.editDraft($0) } }
+        ))
+        if !shopping.reviewLabel.isEmpty {
+          Text(shopping.reviewLabel).lineLimit(nil)
+          if !shopping.validLabel { Text("Edit the name. Use up to 200 characters.") }
+        }
+        Button("Confirm add") { phone.refresh(list: list, adding: true) }
+          .disabled(!shopping.validLabel || shopping.loading || shopping.message != nil)
+        Button("Cancel", role: .cancel) { phone.editDraft(nil) }
+      } else {
+        Button("Add item", systemImage: "plus") { phone.editDraft("") }
+          .disabled(shopping.loading || shopping.message != nil || shopping.unconfirmed != nil ||
+            shopping.completion != nil)
       }
     }
   }
