@@ -92,6 +92,13 @@ screen in German.
 - [x] 6.1a "a note and its versions speak the language of their window", "a refused save is told in the language of the window": each window of Files and Notes hands its texts to what is inside it. The page of a note and its versions have German texts; no window uses them yet.
 - [x] 6.1b "the editor speaks the language of its window", "an upload fails in the language of the window that added it": writing in a note, the pictures on their way into it, uploads, and the dialogs for a name and for a folder have German texts.
 - [x] 6.1c "opens notes in german", "notes speak with sie", "files stays in english beside german notes": the window of Notes has German texts and speaks the language of the person. Files, the other window of the bundle, stays in English until its own texts are translated.
+- [x] 6.1d "lists files in german", "names the places in german", "says in german that nothing was found": the lists, the places, the search and the actions on a file have German texts.
+- [x] 6.1e "opens a folder of the files window in german", "says in german where items went": the toolbar, the menus, the dialogs and the messages of the window of Files have German texts.
+- [x] 6.1f "moves items in german", "shows the details of an item in german", "says in german who else sees an item": moving, the details with their link and activity, downloading a folder, and who else sees an item have German texts.
+- [x] 6.1g "restores from the trash in german", "tells in german what was not restored", "saves shared files in german", "opens a shared link in german": restoring from the trash, saving what another app shared, and the window of a shared link have German texts.
+- [x] 6.1h "opens a file in german", "shows a document and a table in german", "speaks german in a german window", "a table keeps its name and its buttons on a small phone in german": the page of a file, a PDF, an office document and a table have German texts.
+- [x] 6.1i "writes a new note in german", "locks and unlocks a copy on this device in german": the dialog that edits one note in Files, and the locked copy it keeps on the device, have German texts.
+- [x] 6.1j "adds a letter in german", "notes sender, date and amount in german": adding a letter from photos or as a PDF, and its sender, date and amount in the details, have German texts.
 - [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
 
 ## 7. Photos and Music on the web in German
@@ -105,11 +112,13 @@ Photos comes in parts, and no window shows German until 7.1g, so that none mixes
 - [x] 7.1d2 Start with `says_what_the_album_holds`. The page of one album and its edit, share and leave dialogs.
 - [x] 7.1d3 Start with `names_the_grid_and_how_to_select`. The photos of an album: selecting, menus, removing and the cover. Adding to an album is 7.1d4.
 - [x] 7.1d4 Start with `names_the_dialog_for_adding_photos`. Adding to an album, who will see the photos, and the album an assistant suggests.
-- [ ] 7.1e The link window and Shared links.
+- [x] 7.1e Start with `lists_the_shared_links_and_ends_one`. The link window and Shared links.
 - [x] 7.1f Start with `says_how_the_phones_are_and_what_each_one_reported`. Phone backups: the line and its list.
-- [ ] 7.1f2 Adding photos, import and export.
-- [ ] 7.1f3 Mounted folders.
-- [ ] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
+- [x] 7.1f2 Start with `asks_for_the_export_and_says_what_it_will_do`. The dialog that imports an exported library.
+- [x] 7.1f2b Start with `says_every_note_in_german`. What the import finds about single files, its stops and its receipt.
+- [x] 7.1f2c Start with `says_every_upload_note_in_german`. Adding photos by upload.
+- [x] 7.1f3 Start with `says_how_far_the_mounted_folders_are_read`. Mounted folders.
+- [x] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
 - [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
 - [x] 7.2 Start with "plays an album in German". Translate Music.
 

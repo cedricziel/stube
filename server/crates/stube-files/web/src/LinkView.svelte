@@ -25,9 +25,12 @@
     sortItems,
     sortNodes,
   } from "./format.ts";
+  import { filesTexts } from "./texts/files.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { handedTexts } from "./texts/handed.ts";
   import { type Listed, Listing } from "./listing.ts";
   import FolderDownload from "./FolderDownload.svelte";
-  import { NOT_FROM_LINK, mounted } from "./open.ts";
+  import { mounted } from "./open.ts";
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
 
@@ -54,6 +57,9 @@
   const FOLDER = "/folder/{id}";
   /** A touch screen opens an entry on tap; it has no reliable double click. */
   const touch = new MediaQuery("(pointer: coarse)");
+  const { sorts } = filesTexts();
+  const w = frameTexts();
+  const { link: t } = handedTexts();
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
   );
@@ -119,7 +125,7 @@
       },
       (error: unknown) => {
         if (!signal.aborted)
-          shown = { kind: "failed", problem: toProblem(error) };
+          shown = { kind: "failed", problem: toProblem(error, w.unread) };
       },
     );
     return () => {
@@ -195,11 +201,11 @@
   const zipNotice = $derived.by(() => {
     if (shown.kind !== "folder") return undefined;
     if (mounted(shown.self))
-      return "These files can't be downloaded from this link.";
+      return t.none;
     if (below === "mounted" || shown.items.some(mounted))
-      return "Some files can't be downloaded from this link and are not in the ZIP.";
+      return t.some;
     return below === "unsure" || (below === "looking" && started)
-      ? "Some files may not be in the ZIP. The ZIP lists what was left out."
+      ? t.unsure
       : undefined;
   });
 
@@ -232,7 +238,7 @@
         if (ctx.signal.aborted || listing !== pages) return;
         console.error(error);
         ({ sort, descending } = pages.order);
-        ctx.toast("The folder could not be sorted.", { kind: "error" });
+        ctx.toast(w.unsorted, { kind: "error" });
       },
     );
   }
@@ -268,16 +274,16 @@
         />
       {/key}
     {/if}
-    <Toolbar label="View">
+    <Toolbar label={w.tools.view}>
       <IconButton
-        label={mode === "list" ? "Show as grid" : "Show as list"}
+        label={mode === "list" ? w.tools.grid : w.tools.list}
         icon={mode === "list" ? "grid" : "list"}
         onclick={() => {
           mode = mode === "list" ? "grid" : "list";
         }}
       />
       {#if width > 0 && width < NARROW}
-        <MenuButton label="More" icon="more" items={sortItems(sort, descending, onsort)} />
+        <MenuButton label={w.tools.more} icon="more" items={sortItems(sort, descending, onsort, sorts)} />
       {/if}
     </Toolbar>
   </header>
@@ -286,7 +292,7 @@
   </div>
   <div class="content">
     {#if shown.kind === "loading"}
-      <div class="center"><Spinner label="Loading" /></div>
+      <div class="center"><Spinner label={w.loading} /></div>
     {:else if shown.kind === "failed"}
       <ProblemView
         problem={shown.problem}
@@ -305,9 +311,9 @@
         {onsort}
         onopen={open}
         tapToOpen={touch.current}
-        emptyHint="Nothing has been shared in this folder."
+        emptyHint={t.empty}
         note={(item: FileNode) =>
-          item.kind === "file" && mounted(item) ? NOT_FROM_LINK
+          item.kind === "file" && mounted(item) ? w.download.notFromLink
             : undefined}
         {formats}
         {came}

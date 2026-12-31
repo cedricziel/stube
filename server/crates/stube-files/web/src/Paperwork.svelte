@@ -20,6 +20,8 @@
     valuesOf,
   } from "./paperwork.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
+  import { frameTexts } from "./texts/frame.ts";
+  import { paperworkTexts } from "./texts/paperwork.ts";
 
   /** Who sent a file, when and how much it is for, in Details. */
   let {
@@ -35,6 +37,8 @@
     onchange: () => void;
   } = $props();
 
+  const t = paperworkTexts();
+  const { unread } = frameTexts();
   const gone = new AbortController();
   onDestroy(() => {
     gone.abort();
@@ -103,12 +107,12 @@
     notice = "";
     try {
       file = await replacePaperwork(ctx.api, id, file, values, signal);
-      close("Saved.");
+      close(t.details.saved);
       onchange();
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof Overtaken) file = error.now;
-      notice = refusal(error, locale);
+      notice = refusal(error, locale, t.refused);
     } finally {
       busy = false;
     }
@@ -124,12 +128,12 @@
       const last = (await readPaperwork(ctx.api, id, ctx.signal))?.paperwork ?? known;
       await removePaperwork(ctx.api, id);
       if (file) file = { ...file, paperwork: null };
-      close("Removed. The file is still here.");
+      close(t.details.removed);
       await load();
       removed = last ?? undefined;
       onchange();
     } catch (error) {
-      if (!signal.aborted) notice = refusal(error, locale);
+      if (!signal.aborted) notice = refusal(error, locale, t.refused);
     } finally {
       busy = false;
     }
@@ -145,14 +149,14 @@
       removed = undefined;
       close(
         !now
-          ? "This file is no longer available."
+          ? t.details.gone
           : back
-            ? "Undone."
-            : "Someone else added values meanwhile. They were kept.",
+            ? t.details.undone
+            : t.details.kept,
       );
       onchange();
     } catch (error) {
-      if (!signal.aborted) said = refusal(error, locale);
+      if (!signal.aborted) said = refusal(error, locale, t.refused);
     } finally {
       busy = false;
     }
@@ -160,8 +164,8 @@
 </script>
 
 {#if shown}
-  <section aria-label="Paperwork" bind:this={section}>
-    {#if filled || draft}<h3>Paperwork</h3>{/if}
+  <section aria-label={t.title} bind:this={section}>
+    {#if filled || draft}<h3>{t.title}</h3>{/if}
     {#if draft}
       <form
         onsubmit={(event) => {
@@ -173,7 +177,7 @@
         {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
         <div class="actions">
           <Button type="submit" variant="primary" loading={busy} disabled={!values || (!known && isEmpty(values))}>
-            Save
+            {t.details.save}
           </Button>
           <Button
             variant="quiet"
@@ -182,11 +186,11 @@
               close();
             }}
           >
-            Cancel
+            {t.cancel}
           </Button>
           {#if known}
             <Button variant="quiet" disabled={busy} onclick={() => void remove()}>
-              Remove from paperwork
+              {t.details.remove}
             </Button>
           {/if}
         </div>
@@ -195,32 +199,32 @@
       {#if known && filled}
         <dl>
           {#if known.supplier}
-            <dt>Sender</dt>
+            <dt>{t.fields.sender}</dt>
             <dd>{known.supplier}</dd>
           {/if}
           {#if known.document_date}
-            <dt>Date on it</dt>
+            <dt>{t.fields.date}</dt>
             <dd>{showDay(known.document_date, locale)}</dd>
           {/if}
           {#if known.amount_minor != null && known.currency}
-            <dt>Amount</dt>
+            <dt>{t.fields.amount}</dt>
             <dd>{showAmount(known.amount_minor, known.currency, locale)}</dd>
           {/if}
         </dl>
       {/if}
       {#if file?.can_edit}
         <Button variant="quiet" onclick={edit}>
-          {filled ? "Edit" : "Add sender, date and amount"}
+          {filled ? t.details.edit : t.details.add}
         </Button>
       {/if}
     {/if}
     <p class="said" role="status">{said}</p>
     {#if removed && !known && !draft}
-      <Button variant="quiet" loading={busy} onclick={() => void undo()}>Undo</Button>
+      <Button variant="quiet" loading={busy} onclick={() => void undo()}>{t.details.undo}</Button>
     {/if}
   </section>
 {:else if failed}
-  <p role="status">Could not load sender, date and amount.</p>
+  <p role="status">{unread.paperwork}</p>
 {/if}
 
 <style>

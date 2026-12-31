@@ -6,7 +6,15 @@
   import type { Previews } from "./previews.ts";
   import SharedCell from "./SharedCell.svelte";
   import type { RowSharing } from "./shared-column.ts";
-  import { type SortKey, type Formats, holds, iconOf, kindOf } from "./format.ts";
+  import {
+    type SortKey,
+    type Formats,
+    holds,
+    iconOf,
+    kindOf,
+    SORTS,
+  } from "./format.ts";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     items,
@@ -26,7 +34,7 @@
     formats,
     showHidden = false,
     attach,
-    emptyHint = "Files you add here appear in this list.",
+    emptyHint,
     sharing,
     onvisible,
     previews,
@@ -91,6 +99,8 @@
     onselectall?: (() => void) | undefined;
   } = $props();
 
+  const t = filesTexts();
+
   let host: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -128,15 +138,9 @@
     onvisible(order.slice(first, last), order);
   });
 
-  const COLUMNS: readonly [SortKey, string][] = [
-    ["name", "Name"],
-    ["modified", "Modified"],
-    ["size", "Size"],
-  ];
-
   /** A file's size, or what a folder holds. */
   const amount = (item: FileNode): string =>
-    item.kind === "folder" ? holds(item, showHidden) : formats.size(item.size);
+    item.kind === "folder" ? holds(item, showHidden, t.folder) : formats.size(item.size);
 
   function ontap(event: MouseEvent): void {
     // A held press offers the actions; its click must not open as well.
@@ -243,8 +247,8 @@
 {#snippet empty()}
   <EmptyState
     icon="folder"
-    title="This folder is empty"
-    description={emptyHint}
+    title={t.folder.empty}
+    description={emptyHint ?? t.folder.hint}
   />
 {/snippet}
 
@@ -264,20 +268,20 @@
   {#if view === "list"}
     {#if items.length > 0}
       <div class="header" role="presentation">
-        {#each COLUMNS as [key, name] (key)}
+        {#each SORTS as key (key)}
           {#if key === "modified" && sharing}
-            <span class="column shared">Shared</span>
+            <span class="column shared">{t.columns.shared}</span>
           {/if}
           <button
             type="button"
             class="column {key}"
-            aria-label="Sort by {name.toLowerCase()}"
+            aria-label={t.sortBy[key]}
             aria-pressed={sort === key}
             onclick={() => {
               onsort(key);
             }}
           >
-            {name}
+            {t.columns[key]}
             {#if sort === key}
               <Icon
                 name={descending ? "chevron-down" : "chevron-up"}
@@ -325,7 +329,7 @@
               {formats.date(item.modified_at)}
             </span>
             <span class="meta size">{amount(item)}</span>
-            <span class="spoken">{kindOf(item)}</span>
+            <span class="spoken">{kindOf(item, t.kinds)}</span>
           </div>
         {/snippet}
       </ListView>
@@ -348,7 +352,7 @@
             </span>
             <span class="name">{item.name}</span>
             {#if said}<span class="said">{said}</span>{/if}
-            <span class="spoken">{kindOf(item)}</span>
+            <span class="spoken">{kindOf(item, t.kinds)}</span>
           </div>
         {/snippet}
       </GridView>

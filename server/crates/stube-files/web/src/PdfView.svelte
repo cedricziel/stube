@@ -2,16 +2,14 @@
   import { Button, IconButton, Spinner, Toolbar } from "@stube/ui";
   import PdfPage from "./PdfPage.svelte";
   import { type Paper, PdfError, type PdfTrouble, openPdf } from "./pdf.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { paperTexts } from "./texts/paper.ts";
 
   /** The pages of a PDF under each other. Only those near the view are drawn and kept. */
   let { bytes }: { bytes: ArrayBuffer } = $props();
 
-  const SAID: Record<PdfTrouble, string> = {
-    protected: "This PDF is protected with a password.",
-    broken: "This PDF is damaged, or it is not a PDF.",
-    slow: "This PDF takes too long to show.",
-    long: "This PDF has too many pages to show here.",
-  };
+  const t = paperTexts();
+  const frame = frameTexts();
   const ZOOMS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
   const GAP = 12;
   /** Pixels of all drawn pages together, four bytes each: a phone ends a page that keeps many more. */
@@ -116,14 +114,14 @@
     view.scrollTop = (tops[page] ?? 0) - GAP;
     landed = view.scrollTop;
     turned = page;
-    said = `Page ${String(page + 1)} of ${String(ratios.length)}`;
+    said = t.page(page + 1, ratios.length);
   }
 
   function resize(to: number): void {
     if (!view) return;
     const middle = (view.scrollLeft + wide / 2) / view.scrollWidth;
     zoom = to;
-    said = `Zoom ${String(Math.round(to * 100))} percent`;
+    said = t.zoomed(Math.round(to * 100));
     requestAnimationFrame(() => {
       if (view) view.scrollLeft = middle * view.scrollWidth - wide / 2;
     });
@@ -146,16 +144,16 @@
 </script>
 
 {#if trouble}
-  <div class="center"><p role="alert" tabindex="-1" {@attach takeFocus}>{SAID[trouble]} Download it to open it.</p></div>
+  <div class="center"><p role="alert" tabindex="-1" {@attach takeFocus}>{t.trouble[trouble]}</p></div>
 {:else if !paper}
-  <div class="center"><Spinner label="Loading" /></div>
+  <div class="center"><Spinner label={frame.loading} /></div>
 {:else}
   <div class="pdf">
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div
       class="view"
       role="region"
-      aria-label="Pages"
+      aria-label={t.pages}
       tabindex="0"
       bind:this={view}
       bind:clientWidth={wide}
@@ -182,16 +180,16 @@
       </div>
     </div>
     <div class="tools">
-      <Toolbar label="PDF">
-        <IconButton label="Previous page" icon="chevron-up" disabled={current === 0} onclick={() => { turn(-1); }} />
-        <span class="count">Page {current + 1} of {paper.pages}</span>
-        <IconButton label="Next page" icon="chevron-down" disabled={current === paper.pages - 1} onclick={() => { turn(1); }} />
+      <Toolbar label={t.tools}>
+        <IconButton label={t.previous} icon="chevron-up" disabled={current === 0} onclick={() => { turn(-1); }} />
+        <span class="count">{t.page(current + 1, paper.pages)}</span>
+        <IconButton label={t.next} icon="chevron-down" disabled={current === paper.pages - 1} onclick={() => { turn(1); }} />
         <span class="space"></span>
-        <IconButton label="Zoom out" icon="minimize" disabled={step(-1) === undefined} onclick={() => { resize(step(-1) ?? zoom); }} />
-        <Button variant="quiet" size="sm" aria-label="Fit to width, now {Math.round(zoom * 100)} percent" onclick={() => { resize(1); }}>
-          {Math.round(zoom * 100)}%
+        <IconButton label={t.smaller} icon="minimize" disabled={step(-1) === undefined} onclick={() => { resize(step(-1) ?? zoom); }} />
+        <Button variant="quiet" size="sm" aria-label={t.fit(Math.round(zoom * 100))} onclick={() => { resize(1); }}>
+          {t.percent(Math.round(zoom * 100))}
         </Button>
-        <IconButton label="Zoom in" icon="plus" disabled={step(1) === undefined} onclick={() => { resize(step(1) ?? zoom); }} />
+        <IconButton label={t.larger} icon="plus" disabled={step(1) === undefined} onclick={() => { resize(step(1) ?? zoom); }} />
       </Toolbar>
       <span class="spoken" role="status">{said}</span>
     </div>

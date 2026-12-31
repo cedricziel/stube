@@ -488,12 +488,13 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'idempotency-key: "verify-stop"' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/stop" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
-# A guest's form download refuses with an empty 204, never a page or a problem.
+# A guest's form download is refused with a page that opens, never a problem or a file.
 for kind in files folders; do
-  status=$(curl -s -o "$work/link-download" -w '%{http_code}' --data 'access_token=nope' \
+  status=$(curl -s -D "$work/h" -o "$work/link-download" -w '%{http_code}' --data 'access_token=nope' \
     "http://127.0.0.1:$port/api/files/v1/$kind/0190aa00-0000-7000-8000-000000000001/link-download")
-  test "$status" = 204
-  test ! -s "$work/link-download"
+  test "$status" = 403
+  grep -q '<h1>This link does not work</h1>' "$work/link-download"
+  if grep -qi '^content-disposition' "$work/h"; then exit 1; fi
 done
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \

@@ -1,6 +1,6 @@
 //! Downloads a share link's guest starts with a form post, which the browser saves
 //! itself (client-architecture D27). Each runs the handler's checks of the `GET` it
-//! mirrors; the gateway takes the token from the body and empties every refusal.
+//! mirrors; the gateway takes the token from the body and answers every refusal with a page.
 
 use axum::body::Body;
 use axum::extract::{Path, State};
@@ -82,8 +82,11 @@ fn operation(id: &str, what: &str) -> Operation {
         .required(Some(Required::True))
         .build();
     let saved = ResponseBuilder::new().description(format!("{what}, as an attachment"));
-    let refused = ResponseBuilder::new()
-        .description("Refused. The answer is empty, so the page that posted the form stays.");
+    let refused =
+        ResponseBuilder::new().description("Posted from another site. The answer is empty.");
+    let page = ResponseBuilder::new()
+        .description("Refused. A page in the browser's language says why.")
+        .content("text/html", Content::new(None::<Schema>));
     OperationBuilder::new()
         .operation_id(Some(id))
         .tag("files")
@@ -95,6 +98,7 @@ fn operation(id: &str, what: &str) -> Operation {
             ResponsesBuilder::new()
                 .response("200", saved.build())
                 .response("204", refused.build())
+                .response("default", page.build())
                 .build(),
         )
         .build()

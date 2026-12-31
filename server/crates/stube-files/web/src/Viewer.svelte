@@ -26,7 +26,6 @@
   import type { Read, Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
-    NOT_FROM_LINK,
     isCsv,
     type Preview,
     memberPreviewOf,
@@ -37,7 +36,9 @@
   import { saveBlob, saveUrl } from "./save.ts";
   import SourceText from "./SourceText.svelte";
   import { windowTexts } from "./texts/context.ts";
+  import { frameTexts } from "./texts/frame.ts";
   import type { NoteTexts } from "./texts/note-en.ts";
+  import { viewerTexts } from "./texts/viewer.ts";
 
   let {
     ctx,
@@ -53,6 +54,8 @@
     onclose?: (() => void) | undefined;
   } = $props();
   const noteTexts = windowTexts()?.note;
+  const frame = frameTexts();
+  const t = viewerTexts();
   /** Loaded with the first note, so that no folder waits for them. */
   const loadNoteTexts = async (): Promise<NoteTexts> =>
     noteTexts ?? (await import("./texts/note-en.ts")).note;
@@ -132,7 +135,7 @@
   });
   async function prepare(note: string, read: Read, ticks: Ticks | undefined): Promise<void> {
     try {
-      const [{ default: Pane }, { Desk }, t] = await Promise.all([
+      const [{ default: Pane }, { Desk }, texts] = await Promise.all([
         import("./notes/NotePane.svelte"),
         import("./notes/desk.ts"),
         loadNoteTexts(),
@@ -143,7 +146,7 @@
       while (ticks?.waiting) await ticks.flush();
       if (prepared !== note) return;
       const top = article?.scrollTop ?? 0;
-      writing = { Pane, desk: new Desk(ctx.api, t), read: ticks?.base ?? read };
+      writing = { Pane, desk: new Desk(ctx.api, texts), read: ticks?.base ?? read };
       await tick();
       // Somebody who read on already stays about there.
       if (top) article?.querySelector("[role=region]")?.scrollTo({ top });
@@ -248,8 +251,7 @@
       }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
-          offer =
-            preview === "video" ? "Download to watch" : "Download to listen";
+          offer = preview === "video" ? t.tooLarge.video : t.tooLarge.audio;
         preview = null;
       }
       // An unknown type is never read, so nothing of it reaches the page.
@@ -368,15 +370,15 @@
         // The save may have put the text into a file of its own.
         if (shown.kind === "file" && shown.preview === "text") node = shown.node;
         if (!kept)
-          ctx.toast(`What you typed last is not saved, so it is not in the download of ${node.name}.`);
+          ctx.toast(t.notInDownload(node.name));
       }
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
         if (saved)
           ctx.toast(
             signed
-              ? "Your browser is downloading this file."
-              : `Saved ${node.name}.`,
+              ? frame.download.started
+              : t.saved(node.name),
             { kind: "success" },
           );
       } else if (
@@ -392,7 +394,7 @@
       }
     } catch (error) {
       console.error(error);
-      ctx.toast(`${node.name} could not be downloaded.`, { kind: "error" });
+      ctx.toast(frame.download.failed(node.name), { kind: "error" });
     } finally {
       downloading = false;
     }
@@ -401,11 +403,11 @@
 
 {#snippet backButton()}
   {#if onclose}
-    <IconButton label="Close preview" icon="close" onclick={onclose} />
+    <IconButton label={t.close} icon="close" onclick={onclose} />
   {:else if back}
     {@const to = back}
     <IconButton
-      label="Back"
+      label={frame.back}
       icon="chevron-left"
       onclick={() => {
         ctx.navigate(to);
@@ -429,7 +431,7 @@
 />
 <div class="viewer">
   {#if shown.kind === "loading"}
-    <div class="center"><Spinner label="Loading" /></div>
+    <div class="center"><Spinner label={frame.loading} /></div>
   {:else if shown.kind === "failed"}
     {#if back !== undefined || onclose !== undefined}
       <header class="bar">{@render backButton()}</header>
@@ -439,7 +441,7 @@
     {@const { node, preview, body, offer, note, letter, paper } = shown}
     {@const saying = writing && pane?.saying()}
     {@const url = preview === "text" ? null : body}
-    <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
+    <header class="bar" class:many={!signed && preview === "text" && (letter ?? isNote(node))}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
@@ -454,7 +456,7 @@
             source = !source;
           }}
         >
-          {source ? (letter ? "Table" : "Formatted") : "Source"}
+          {source ? (letter ? t.table : t.formatted) : t.source}
         </Button>
       {/if}
       {#if !signed && preview === "text" && isNote(node)}
@@ -473,7 +475,7 @@
           disabled={!node.available}
           onclick={() => void download(node, preview, url)}
         >
-          Download
+          {t.download}
         </Button>
       {/if}
     </header>
@@ -482,15 +484,15 @@
         <div class="center" role="alert">
           <div>
             {#if mediaFailed === "unplayable"}
-              <p>This browser can't play this file. Download it to open it.</p>
+              <p>{t.stopped.unplayable}</p>
             {:else}
-              <p>This preview could not be loaded. Try again or download the file.</p>
+              <p>{t.stopped.lost}</p>
               <Button
                 class="retry-preview"
                 onclick={() => {
                   mediaFailed = null;
                   mediaRetry += 1;
-                }}>Retry preview</Button
+                }}>{t.stopped.again}</Button
               >
             {/if}
           </div>
@@ -537,19 +539,19 @@
         {:then { default: LetterView }}
           <LetterView {letter} />
         {:catch}
-          <p>This preview could not be loaded. Download the file to open it.</p>
+          <p>{t.unread}</p>
         {/await}
       {:else if preview === "text"}
         <div class="text">
           {#if note === null}
-            <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
+            <p class="plain">{t.unformatted}</p>
           {/if}
           <SourceText text={body ?? ""} />
         </div>
       {:else if (preview === "picture" && !url) || preview === "letter"}
         <div class="center waiting">
           <Spinner />
-          <p role="status">{preview === "letter" ? "Reading the text…" : "Preparing the picture…"}</p>
+          <p role="status">{preview === "letter" ? t.reading : t.preparing}</p>
         </div>
       {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />
@@ -575,16 +577,16 @@
         {/key}
       {:else if paper}
         {#await import("./PdfView.svelte")}
-          <Spinner label="Loading" />
+          <Spinner label={frame.loading} />
         {:then { default: PdfView }}
           <PdfView bytes={paper} />
         {:catch}
-          <p class="center" role="alert">This PDF could not be shown. Download it to open it.</p>
+          <p class="center" role="alert">{t.pdfFailed}</p>
         {/await}
       {:else}
         <div class="center">
           {#if offer}
-            <EmptyState icon={iconOf(node)} title="Too large to play here">
+            <EmptyState icon={iconOf(node)} title={t.tooLarge.title}>
               {#snippet actions()}
                 <Button
                   variant="primary"
@@ -598,13 +600,13 @@
           {:else}
           <p>
             {#if withheld(node)}
-              {NOT_FROM_LINK}.
+              {frame.download.notFromLink}.
             {:else}
               {!node.available
-                ? "This file is on a disk that is not available right now."
+                ? t.unavailable
                 : !signed && previewOf(node.media_type) === "pdf"
-                  ? "This PDF is too large to show here. Download it to open it."
-                  : "This file can't be shown here. Download it to open it."}
+                  ? t.pdfTooLarge
+                  : t.notShown}
             {/if}
           </p>
           {/if}

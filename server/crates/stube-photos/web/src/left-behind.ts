@@ -1,6 +1,7 @@
 import { ProblemError, type ApiAccess } from "@stube/sdk";
 import { clientOf, idempotent, type Schemas } from "./client.ts";
 import { localId } from "./timeline.ts";
+import { said } from "./texts/index.ts";
 
 /** A shared album whose owner left the household, as a household owner sees it. */
 export type LeftBehindAlbum = Schemas["PhotosLeftBehindAlbum"];
@@ -30,7 +31,7 @@ export const listLeftBehind = (api: ApiAccess, signal: AbortSignal): Promise<Lef
     const { data } = await clientOf(api).GET("/api/photos/v1/albums/left-behind", {
       params: { query },
       signal,
-      failure: LOAD_FAILED,
+      failure: said(LOAD_FAILED),
     });
     return data;
   });
@@ -61,7 +62,7 @@ export async function deleteLeftBehind(
     await clientOf(api).DELETE("/api/photos/v1/albums/left-behind/{id}", {
       params: { path: { id: localId(id) }, header: idempotent(key) },
       signal,
-      failure,
+      failure: said(failure),
     });
   } catch (error) {
     if (!(error instanceof ProblemError) || error.status !== 404) throw error;

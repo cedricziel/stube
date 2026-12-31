@@ -15817,7 +15817,13 @@
             "description": "The file, as an attachment"
           },
           "204": {
-            "description": "Refused. The answer is empty, so the page that posted the form stays."
+            "description": "Posted from another site. The answer is empty."
+          },
+          "default": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Refused. A page in the browser's language says why."
           }
         },
         "security": [],
@@ -17124,7 +17130,13 @@
             "description": "The folder as a ZIP archive, as an attachment"
           },
           "204": {
-            "description": "Refused. The answer is empty, so the page that posted the form stays."
+            "description": "Posted from another site. The answer is empty."
+          },
+          "default": {
+            "content": {
+              "text/html": {}
+            },
+            "description": "Refused. A page in the browser's language says why."
           }
         },
         "security": [],

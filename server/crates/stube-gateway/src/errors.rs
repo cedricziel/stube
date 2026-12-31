@@ -6,6 +6,7 @@
 //! never reaches the client. On `Raw` routes (`/dav/`), the handler's own errors pass
 //! unchanged, even problem documents, and the pipeline's rejections keep their status
 //! and headers with an empty body. Other paths (health, discovery, OAuth endpoints) answer in their own formats.
+//! The page of a guest's failed download ([`OwnPage`]) passes unchanged.
 //! Panics become `500` in the route's format, and the server keeps serving.
 
 use std::any::Any;
@@ -23,6 +24,8 @@ use http::header::{
 use stube_sdk::problem::PROBLEM_JSON;
 use stube_sdk::{CoreProblem, ErrorFormat, Problem};
 use tower_http::catch_panic::CatchPanicLayer;
+
+use crate::link_form::OwnPage;
 
 /// Wraps `router` with error rendering and panic catching. Apply it outside the route
 /// table's router and inside compression, so the bodies it reads are not encoded.
@@ -53,7 +56,7 @@ fn format_of_path(path: &str) -> Option<ErrorFormat> {
 async fn render(request: Request, next: Next) -> Response {
     let by_path = format_of_path(request.uri().path());
     let response = next.run(request).await;
-    if response.status().as_u16() < 400 {
+    if response.status().as_u16() < 400 || response.extensions().get::<OwnPage>().is_some() {
         return response;
     }
     let stamped = response.extensions().get::<ErrorFormat>().copied();

@@ -1,0 +1,39 @@
+import { screen } from "@testing-library/dom";
+import { render } from "@testing-library/svelte";
+import { expect, it } from "vitest";
+import { page } from "vitest/browser";
+import "../../../../../../web/packages/tokens/dist/tokens.css";
+import "../../../../../../web/packages/tokens/dist/typography.css";
+import { pathId } from "../../src/api.ts";
+import { texts } from "../../src/texts/de.ts";
+import Viewer from "../../src/Viewer.svelte";
+import { fileId, filesContext, node } from "../../test/fixtures.ts";
+import WithTexts from "../../test/WithTexts.svelte";
+
+it("a_table_keeps_its_name_and_its_buttons_on_a_small_phone_in_german", async () => {
+  await page.viewport(320, 640);
+  document.body.style.margin = "0";
+  const costs = node(fileId(1), "Kosten.csv", { media_type: "text/csv" });
+  const ctx = filesContext({
+    api: {
+      [`GET /api/files/v1/nodes/${pathId(costs.id)}`]: costs,
+      [`GET /api/files/v1/files/${pathId(costs.id)}/content?disposition=inline`]:
+        () => new Response("Posten;Betrag\nMiete;950\n"),
+    },
+  });
+  const given = { ctx, id: costs.id, onclose: () => undefined };
+  render(WithTexts, { texts, shows: Viewer, given } as never);
+
+  const buttons = ["Vorschau schließen", "Quelltext", "Herunterladen"];
+  await screen.findByRole("button", { name: "Quelltext" });
+  for (const name of buttons) {
+    const { left, right } = screen
+      .getByRole("button", { name })
+      .getBoundingClientRect();
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(320);
+  }
+  const name = document.querySelector(".name");
+  expect(name?.textContent).toBe("Kosten.csv");
+  expect(name?.scrollWidth).toBeLessThanOrEqual(name?.clientWidth ?? 0);
+});

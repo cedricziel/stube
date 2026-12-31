@@ -73,7 +73,7 @@ export interface Options {
   readonly texts?: PhotosTexts;
   /** The host has a save dialog of its own, as the Hub app's web view does. */
   readonly hub?: boolean;
-  readonly session?: { kind: "user" | "link"; role: string };
+  readonly session?: { kind: "user" | "link"; role: string; locale?: string };
   readonly albums?: (url: URL, count: number) => Response | Promise<Response>;
   /** Answers the sidebar's reads of the lists, which are empty otherwise. */
   readonly sidebar?: ((url: URL) => Response | Promise<Response>) | undefined;

@@ -34,6 +34,7 @@
   } from "./paperwork-list.ts";
   import { saveBlob } from "./save.ts";
   import { TYPING_DELAY } from "./search.ts";
+  import { filesTexts } from "./texts/files.ts";
 
   /** The place Paperwork: every letter and bill that the person can see, whatever its folder. */
   let {
@@ -65,6 +66,7 @@
   });
   const signal = untrack(() => AbortSignal.any([ctx.signal, gone.signal]));
   const locale = untrack(() => ctx.session.locale);
+  const { places } = filesTexts();
 
   /** Hub saves only files that Stube has, by their ID, and no table that a page made. */
   const inBrowser = untrack(() => ctx.objects.save === undefined);
@@ -272,6 +274,7 @@
         ctx,
         by ? sorted(all, by, formats.collator) : all,
         spaces,
+        places,
         signal,
       );
       saveBlob(

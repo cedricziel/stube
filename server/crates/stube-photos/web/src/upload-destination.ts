@@ -4,6 +4,7 @@
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { clientOf } from "./client.ts";
+import { NOTES } from "./upload-notes.ts";
 
 /** `media_kind` and `extension_kind` of the module's ingest. */
 const TYPES = new Set(
@@ -137,7 +138,7 @@ export async function findDestination(
   throw new ProblemError(
     {
       type: "about:blank",
-      title: "No private folder could be made for your uploads",
+      title: NOTES.noFolder,
       status: 409,
     },
     new Response(null, { status: 409 }),

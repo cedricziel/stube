@@ -104,11 +104,24 @@ async fn members_and_guests_are_told_that_storage_is_not_available() {
         );
         assert_eq!(reply.headers["retry-after"], "60", "{who}");
     }
+    // Saving to disk leaves the page, so its answer is a page too.
+    let save = format!("/api/files/v1/files/{id}/link-download");
+    let page = f.form(&save, &format!("access_token={viewer}"), &[]);
+    assert_eq!(page.status, 503, "{}", page.text);
+    assert_eq!(page.headers["content-type"], "text/html; charset=utf-8");
+    assert!(
+        page.text
+            .contains("<h1>Storage is not available right now</h1>"),
+        "{}",
+        page.text
+    );
 
     std::fs::remove_dir_all(&blobs).unwrap();
     std::fs::rename(&disk, &blobs).unwrap();
     for (who, reply, status) in ask() {
         assert_eq!(reply.status, status, "{who}: {}", reply.text);
     }
+    let saved = f.form(&save, &format!("access_token={viewer}"), &[]);
+    assert_eq!((saved.status, saved.text.as_str()), (200, "Sunday"));
     f.stop().await;
 }

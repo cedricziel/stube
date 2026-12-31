@@ -4,24 +4,69 @@ import { fireEvent, screen, within } from "@testing-library/dom";
 import { render } from "@testing-library/svelte";
 import { afterEach, expect, it, vi } from "vitest";
 import { sayingDu } from "../../../../../web/packages/ui/test/german.ts";
+import { pathId } from "../src/api.ts";
+import App from "../src/App.svelte";
+import CopyLink from "../src/CopyLink.svelte";
+import Details from "../src/Details.svelte";
+import { Formats, sortItems } from "../src/format.ts";
+import Items from "../src/Items.svelte";
+import LinkView from "../src/LinkView.svelte";
+import MoveDialog from "../src/MoveDialog.svelte";
+import { cannotAdd, failureSentence, refOf } from "../src/moves.ts";
 import NameDialog from "../src/NameDialog.svelte";
+import NoteEditor from "../src/NoteEditor.svelte";
 import { Coming } from "../src/notes/adding.svelte.ts";
 import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
+import { editor as duEditor } from "../src/texts/editor-de.ts";
+import { editor as formalEditor } from "../src/texts/editor-de-formal.ts";
+import { files as duFiles } from "../src/texts/files-de.ts";
+import { files as formalFiles } from "../src/texts/files-de-formal.ts";
+import { frame as duFrame } from "../src/texts/frame-de.ts";
+import { frame as formalFrame } from "../src/texts/frame-de-formal.ts";
+import { handed as duHanded } from "../src/texts/handed-de.ts";
+import { handed as formalHanded } from "../src/texts/handed-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
 import { window as formalWindow } from "../src/texts/notes-de-formal.ts";
 import { loadTexts } from "../src/texts/index.ts";
+import { paper as duPaper } from "../src/texts/paper-de.ts";
+import { paper as formalPaper } from "../src/texts/paper-de-formal.ts";
+import { paperwork as duPaperwork } from "../src/texts/paperwork-de.ts";
+import { paperwork as formalPaperwork } from "../src/texts/paperwork-de-formal.ts";
+import { trash as duTrash } from "../src/texts/trash-de.ts";
+import { trash as formalTrash } from "../src/texts/trash-de-formal.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
 import { versions as formalVersions } from "../src/texts/versions-de-formal.ts";
+import { viewer as duViewer } from "../src/texts/viewer-de.ts";
+import { viewer as formalViewer } from "../src/texts/viewer-de-formal.ts";
 import { UploadQueue } from "../src/upload.ts";
+import AddPaperwork from "../src/AddPaperwork.svelte";
+import Paperwork from "../src/Paperwork.svelte";
+import { Overtaken, refusal } from "../src/paperwork.ts";
+import SearchPane from "../src/SearchPane.svelte";
+import SaveToFiles from "../src/SaveToFiles.svelte";
+import SharedCell from "../src/SharedCell.svelte";
+import Sidebar from "../src/Sidebar.svelte";
+import { placeLink } from "../src/places.ts";
+import { restoreErrorMessage, restoredMessage } from "../src/trash-restore.ts";
+import Viewer from "../src/Viewer.svelte";
 import ComingLine from "../src/write/ComingLine.svelte";
 import Writer from "../src/write/Writer.svelte";
 import { saveCopy } from "../src/note-save.ts";
 import Rescue from "../src/notes/Rescue.svelte";
 import { axeViolations } from "./axe.ts";
-import { fileId, folderId, problem } from "./fixtures.ts";
+import {
+  HOME,
+  SPACES,
+  fileId,
+  filesContext,
+  folder,
+  folderId,
+  node,
+  problem,
+} from "./fixtures.ts";
 import { BOOK, filled, openNotesIn } from "./notes-server.ts";
 import TextsWindow from "./TextsWindow.svelte";
 import { fakeServer, fileOf } from "./upload-server.ts";
@@ -52,6 +97,14 @@ const FORMAL = {
   notes: formalWindow,
   versions: formalVersions,
   dialogs: formalDialogs,
+  editor: formalEditor,
+  files: formalFiles,
+  frame: formalFrame,
+  handed: formalHanded,
+  paper: formalPaper,
+  paperwork: formalPaperwork,
+  trash: formalTrash,
+  viewer: formalViewer,
 };
 
 it("opens_notes_in_german", async () => {
@@ -269,6 +322,476 @@ it.each([
   screen.getByRole("button", { name: "Abbrechen" });
 });
 
+const FORMATS = new Formats("de", "UTC");
+const show = (shows: unknown, given: Record<string, unknown>) =>
+  render(WithTexts, { texts: FORMAL, shows, given } as never);
+
+it("lists_files_in_german", async () => {
+  const { container } = show(Items, {
+    items: [
+      node(folderId(3), "Fotos", {
+        kind: "folder",
+        child_count: { shown: 1 },
+      }),
+      node(fileId(4), "Rechnung.pdf", { media_type: "application/pdf" }),
+    ],
+    label: "Eigene Dateien",
+    view: "list",
+    sort: "name",
+    descending: false,
+    onsort: () => undefined,
+    onopen: () => undefined,
+    formats: FORMATS,
+  });
+  screen.getByRole("button", { name: "Nach Änderungsdatum sortieren" });
+  expect(container.textContent).toContain("Geändert");
+  expect(await axeViolations(container)).toEqual([]);
+  expect(
+    sortItems("size", true, () => undefined, formalFiles.sorts).map(
+      ({ label }) => label,
+    ),
+  ).toEqual([
+    "Nach Namen sortieren",
+    "Nach Änderungsdatum sortieren",
+    "Nach Größe sortieren (größte zuerst)",
+  ]);
+});
+
+it("opens_a_folder_of_the_files_window_in_german", async () => {
+  // The server calls the root of a person's own space "Home".
+  const home = node(HOME, "Home");
+  const rent = node(fileId(5), "Miete.pdf");
+  const { container } = show(App, {
+    ctx: filesContext({ api: { ...SPACES, ...folder(home, [rent]) } }),
+  });
+  await screen.findByText("1 Objekt");
+  screen.getByRole("listbox", { name: "Eigene Dateien" });
+  for (const name of ["Neuer Ordner", "Neue Notiz", "Hochladen", "Details"])
+    screen.getByRole("button", { name });
+  expect(await axeViolations(container)).toEqual([]);
+
+  // F6 finds the parts of the window whatever they are called.
+  const places = screen.getByRole("navigation", { name: "Orte" });
+  const list = screen.getByRole("listbox");
+  list.focus();
+  fireEvent.keyDown(list, { key: "F6", shiftKey: true });
+  if (!places.contains(document.activeElement))
+    fireEvent.keyDown(document.activeElement ?? list, {
+      key: "F6",
+      shiftKey: true,
+    });
+  expect(places.contains(document.activeElement)).toBe(true);
+});
+
+it("says_in_german_where_items_went", () => {
+  expect(formalFrame.moved("Miete.pdf", 1, "Verträge")).toBe(
+    "„Miete.pdf“ wurde nach „Verträge“ verschoben.",
+  );
+  expect(formalFrame.trashed(undefined, 3)).toBe(
+    "3 Objekte sind im Papierkorb.",
+  );
+  expect(formalFrame.cut("Miete.pdf", 1)).toBe(
+    "„Miete.pdf“ ist ausgeschnitten. Öffnen Sie einen Ordner und fügen Sie das Objekt dort ein.",
+  );
+});
+
+it("moves_items_in_german", async () => {
+  const from = node(folderId(3), "Verträge");
+  const rent = node(fileId(5), "Miete.pdf");
+  show(MoveDialog, {
+    open: true,
+    api: filesContext({ api: { ...SPACES, ...folder(from, [rent]) } }).api,
+    signal: new AbortController().signal,
+    items: [rent],
+    from,
+    trail: [from],
+    spaces: [],
+    labelOf: ({ name }: { name: string }) => name,
+    showHidden: false,
+    onmoved: () => undefined,
+  });
+  const dialog = await screen.findByRole("dialog", { name: "Verschieben" });
+  within(dialog).getByText("„Miete.pdf“ aus „Verträge“");
+  within(dialog).getByRole("button", { name: "Hierher verschieben" });
+  await within(dialog).findByText("Liegt schon in diesem Ordner.");
+
+  const lost = [{ item: refOf(rent), error: new TypeError() }];
+  expect(failureSentence(lost, "moved", formalFrame)).toBe(
+    "„Miete.pdf“ konnte nicht verschoben werden. Die Verbindung ist abgebrochen.",
+  );
+  expect(cannotAdd(from, "Verträge", formalFrame.refused, false)).toBe(
+    "Sie dürfen zu „Verträge“ keine Dateien hinzufügen.",
+  );
+});
+
+it("shows_the_details_of_an_item_in_german", async () => {
+  const rent = node(fileId(5), "Miete.pdf");
+  const { container } = show(Details, {
+    node: rent,
+    label: "Miete.pdf",
+    formats: FORMATS,
+    loadActivity: () =>
+      Promise.resolve([
+        {
+          type: "Delete",
+          actor: { id: "anna", name: "Anna" },
+          object: { id: rent.id, name: "Miete.pdf" },
+          published: "2027-01-04T10:00:00Z",
+        },
+      ]),
+    onclose: () => undefined,
+  });
+  await screen.findByText("Anna hat das in den Papierkorb gelegt");
+  const details = within(
+    screen.getByRole("complementary", { name: "Details" }),
+  );
+  for (const term of ["Art", "Geändert"]) details.getByText(term);
+  details.getByRole("button", { name: "Details schließen" });
+  expect(await axeViolations(container)).toEqual([]);
+
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: () => Promise.reject(new Error("denied")) },
+  });
+  show(CopyLink, { ctx: filesContext({}), node: rent, label: "Miete.pdf" });
+  fireEvent.click(screen.getByRole("button", { name: "Link kopieren" }));
+  await screen.findByText(
+    "Der Link konnte nicht kopiert werden. Markieren Sie ihn und kopieren Sie ihn selbst.",
+  );
+  screen.getByLabelText("Link zu „Miete.pdf“");
+});
+
+it("says_in_german_who_else_sees_an_item", () => {
+  const { sharing } = formalFrame;
+  show(SharedCell, {
+    sharing: {
+      people: [
+        { id: "house", name: sharing.household[1], household: true, reach: 1 },
+        { id: "anna", name: "Anna", household: false, reach: 0 },
+      ],
+      link: true,
+    },
+  });
+  screen.getByText("Geteilt mit: Alle im Haushalt außer Gästen und Anna");
+  screen.getByText("Alle mit dem Link");
+  expect(sharing.folder("Anna", 2, false)).toBe(
+    "Alles hier ist mit Anna und 2 weiteren Personen geteilt",
+  );
+  expect(sharing.folder(2, 0, true)).toBe(
+    "Außerdem mit allen im Haushalt, auch Gästen, geteilt",
+  );
+});
+
+it("restores_from_the_trash_in_german", async () => {
+  const gone = {
+    ...node(fileId(5), "Miete.pdf"),
+    parent: folderId(3),
+    original_path: "Verträge/",
+    trashed_at: "2027-01-02T09:00:00Z",
+    trashed_by: null,
+    purge_at: "2027-02-01T09:00:00Z",
+  };
+  const ctx = filesContext({
+    route: "/trash/sp_family",
+    api: {
+      ...SPACES,
+      "GET /api/files/v1/spaces/sp_family/trash?limit=200": {
+        items: [gone],
+        next_cursor: null,
+      },
+      "POST /api/v1/authz/check": { allowed: true },
+      [`POST /api/files/v1/trash/${pathId(gone.id)}/restore`]: gone,
+    },
+  });
+  show(App, { ctx });
+  fireEvent.click(await screen.findByText("Miete.pdf"));
+  const bar = within(
+    await screen.findByRole("toolbar", { name: "Auswahl im Papierkorb" }),
+  );
+  bar.getByText("1 ausgewählt");
+  fireEvent.click(bar.getByRole("button", { name: "Wiederherstellen" }));
+  await vi.waitFor(() => {
+    expect(ctx.calls.toast.map(({ message }) => message)).toEqual([
+      "„Miete.pdf“ wurde im vorherigen Ordner wiederhergestellt.",
+    ]);
+  });
+});
+
+it("tells_in_german_what_was_not_restored", () => {
+  const entry = (name: string) =>
+    ({ id: name, name, parent: "a", detail: "" }) as never;
+  expect(
+    restoredMessage(
+      [{ entry: entry("Miete.pdf"), name: "Miete 2.pdf", parent: "root" }],
+      formalTrash,
+    ),
+  ).toBe(
+    "„Miete.pdf“ wurde als „Miete 2.pdf“ im Hauptordner statt im vorherigen Ordner wiederhergestellt.",
+  );
+  expect(
+    restoreErrorMessage(
+      [{ entry: entry("Alt.pdf"), error: null }],
+      [{ entry: entry("Neu.pdf"), error: new TypeError() }],
+      [{ entry: entry("Bild.png") }],
+      formalTrash,
+    ),
+  ).toBe(
+    "„Alt.pdf“ ist nicht mehr im Papierkorb. „Neu.pdf“ konnte nicht wiederhergestellt werden. Prüfen Sie die Verbindung und versuchen Sie es noch einmal. „Bild.png“ wurde nicht wiederhergestellt, weil der übergeordnete Ordner nicht wiederhergestellt werden konnte.",
+  );
+
+  // A very long name is shortened, and the end of the sentence stays.
+  const long = restoredMessage(
+    [{ entry: entry("x".repeat(600)), name: "x".repeat(600), parent: "a" }],
+    formalTrash,
+  );
+  expect(long).toHaveLength(500);
+  expect(long).toMatch(/…“ wurde im vorherigen Ordner wiederhergestellt\.$/);
+});
+
+it("saves_shared_files_in_german", async () => {
+  const home = node(HOME, "Home");
+  const ctx = filesContext({
+    route: "/save",
+    intent: {
+      kind: "share",
+      files: [new File(["x"], "Miete.pdf")],
+      uploads: [{ name: "" }],
+    } as never,
+    api: {
+      ...SPACES,
+      ...folder(home, []),
+      "POST /api/v1/authz/check": { allowed: false },
+    },
+  });
+  const { container } = show(SaveToFiles, { ctx });
+  screen.getByRole("heading", { name: "In „Dateien“ speichern" });
+  screen.getByText("1 Datei: Miete.pdf");
+  screen.getByText(
+    "1 geteilte Datei konnte nicht gelesen werden. Teilen Sie sie in der anderen App noch einmal mit der App „Dateien“.",
+  );
+  await screen.findByText(
+    "Sie dürfen zu „Eigene Dateien“ keine Dateien hinzufügen.",
+  );
+  screen.getByRole("button", { name: "Hier speichern" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("opens_a_shared_link_in_german", async () => {
+  const trip = node(folderId(20), "Reise");
+  const disk = node(folderId(21), "Platte", { origin: "external" });
+  const ctx = filesContext({
+    session: { kind: "link" },
+    api: { ...folder(trip, [disk]) },
+  });
+  show(LinkView, { ctx, root: trip.id, id: trip.id });
+  await screen.findByText(
+    "Einige Dateien lassen sich über diesen Link nicht herunterladen und fehlen im ZIP.",
+  );
+  screen.getByRole("button", { name: "Herunterladen" });
+  screen.getByRole("button", { name: "Als Raster anzeigen" });
+});
+
+it("opens_a_file_in_german", async () => {
+  const film = node(fileId(30), "Urlaub.xyz");
+  const { container } = show(Viewer, {
+    ctx: filesContext({
+      api: { [`GET /api/files/v1/nodes/${pathId(film.id)}`]: film },
+    }),
+    id: film.id,
+    onclose: () => undefined,
+  });
+  await screen.findByText(
+    "Diese Datei lässt sich hier nicht anzeigen. Laden Sie sie herunter, um sie zu öffnen.",
+  );
+  screen.getByRole("button", { name: "Vorschau schließen" });
+  screen.getByRole("button", { name: "Herunterladen" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("shows_a_document_and_a_table_in_german", async () => {
+  const letter = node(fileId(31), "Brief.docx", {
+    media_type:
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+  const costs = node(fileId(32), "Kosten.csv", { media_type: "text/csv" });
+  const api = {
+    [`GET /api/files/v1/nodes/${pathId(letter.id)}`]: letter,
+    [`GET /api/files/v1/files/${pathId(letter.id)}/text`]: {
+      blocks: [{ kind: "paragraph", text: "Hallo Anna" }],
+      truncated: true,
+    },
+    [`GET /api/files/v1/nodes/${pathId(costs.id)}`]: costs,
+    [`GET /api/files/v1/files/${pathId(costs.id)}/content?disposition=inline`]:
+      () => new Response("Posten;Betrag\nMiete;950\n"),
+  };
+  const first = show(Viewer, { ctx: filesContext({ api }), id: letter.id });
+  await screen.findByText(
+    /^Hier steht nur der Text\. Laden Sie die Datei herunter/,
+  );
+  screen.getByText(
+    "Die Datei ist zu lang, um sie ganz anzuzeigen. Hier steht nur ihr Anfang.",
+  );
+  first.unmount();
+
+  show(Viewer, { ctx: filesContext({ api }), id: costs.id });
+  await screen.findByRole("table", { name: "Kosten.csv" });
+  fireEvent.click(screen.getByRole("button", { name: "Quelltext" }));
+  screen.getByRole("button", { name: "Tabelle" });
+});
+
+it("writes_a_new_note_in_german", async () => {
+  const { container } = show(NoteEditor, {
+    open: true,
+    ctx: filesContext({}),
+    created: "Reise.md",
+    parent: folderId(3),
+    label: "Verträge",
+    uploadSource: Symbol("window"),
+    discard: () => undefined,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Reise.md" }),
+  );
+  dialog.getByRole("textbox", { name: "Text von „Reise.md“" });
+  expect(container.textContent).toContain(
+    "Die Notiz wird in „Verträge“ gespeichert, wenn Sie „Notiz erstellen“ wählen.",
+  );
+  dialog.getByRole("button", { name: "Notiz erstellen" });
+  dialog.getByLabelText("Karte oder Foto");
+
+  fireEvent.click(dialog.getByRole("button", { name: "Entwurf verwerfen" }));
+  dialog.getByText(
+    "Diesen Entwurf verwerfen? Dateien, die schon im Ordner liegen, bleiben unverändert.",
+  );
+  dialog.getByRole("button", { name: "Weiter bearbeiten" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("adds_a_letter_in_german", async () => {
+  const home = node(HOME, "Home");
+  const { container } = show(AddPaperwork, {
+    ctx: filesContext({
+      session: { locale: "de-x-formal" },
+      api: {
+        ...SPACES,
+        ...folder(home, []),
+        "POST /api/v1/authz/check": { allowed: true },
+      },
+    }),
+    readSpaces: () =>
+      Promise.resolve([
+        { id: "sp_home", kind: "home", name: null, root: HOME, state: "s1" },
+      ]),
+    labelOf: ({ id, name }: { id: string; name: string }) =>
+      id === HOME ? "Eigene Dateien" : name,
+    showHidden: false,
+    uploadSource: Symbol("window"),
+    onfolder: () => undefined,
+    onclose: () => undefined,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Unterlagen hinzufügen" }),
+  );
+  await dialog.findByText("Eigene Dateien / Paperwork");
+  dialog.getByRole("button", { name: "Fotos oder PDF wählen" });
+  expect(dialog.getByLabelText<HTMLInputElement>("Name").value).toMatch(
+    /^Brief \d{4}-\d\d-\d\d\.pdf$/,
+  );
+  const amount = dialog.getByLabelText("Betrag");
+  fireEvent.input(amount, { target: { value: "viel" } });
+  fireEvent.blur(amount);
+  await dialog.findByText(
+    /^Geben Sie einen Betrag ein, zum Beispiel 84,20\s€\.$/,
+  );
+  dialog.getByRole("button", { name: "Brief hinzufügen" });
+  expect(await axeViolations(container)).toEqual([]);
+});
+
+it("notes_sender_date_and_amount_in_german", async () => {
+  const bill = {
+    supplier: "Stadtwerke",
+    document_date: "2026-11-03",
+    amount_minor: 8420,
+    currency: "EUR",
+  };
+  const file = {
+    paperwork: bill,
+    etag: '"1"',
+    can_edit: true,
+    suggested: null,
+  };
+  show(Paperwork, {
+    ctx: filesContext({
+      session: { locale: "de" },
+      api: {
+        [`GET /api/files/v1/nodes/${pathId(fileId(40))}/paperwork`]: file,
+      },
+    }),
+    id: fileId(40),
+    version: 1,
+    onchange: () => undefined,
+  });
+  await screen.findByRole("heading", { name: "Unterlagen" });
+  screen.getByText("Datum des Briefs");
+  screen.getByText("03.11.2026");
+  fireEvent.click(screen.getByRole("button", { name: "Ändern" }));
+  await screen.findByRole("button", { name: "Aus den Unterlagen entfernen" });
+
+  const refused = (error: unknown) =>
+    refusal(error, "de", formalPaperwork.refused);
+  expect(refused(new Overtaken(file as never))).toMatch(
+    /^Jemand anderes hat das inzwischen geändert\. Jetzt steht dort: Stadtwerke, 03\.11\.2026, 84,20\s€\. Speichern Sie noch einmal, um es durch Ihre Angaben zu ersetzen\.$/,
+  );
+  expect(refused(new Overtaken({ ...file, paperwork: null }))).toContain(
+    "Jetzt steht dort nichts.",
+  );
+  expect(refused(new TypeError())).toBe(
+    "Stube hat das Speichern nicht bestätigt. Versuchen Sie es noch einmal.",
+  );
+});
+
+it("names_the_places_in_german", () => {
+  show(Sidebar, {
+    places: [
+      placeLink({ key: "shared" }, formalFiles.places),
+      placeLink({ key: "trash", space: "home" }, formalFiles.places),
+    ],
+    current: "trash",
+    onopen: () => undefined,
+  });
+  const places = within(screen.getByRole("navigation", { name: "Orte" }));
+  places.getByRole("button", { name: "Mit mir geteilt" });
+  places.getByRole("button", { name: "Papierkorb", current: "page" });
+});
+
+it("says_in_german_that_nothing_was_found", () => {
+  show(SearchPane, {
+    search: {
+      phase: "done",
+      text: "Miete",
+      folder: folderId(3),
+      rows: [],
+      more: false,
+      loadingMore: false,
+      moreFailed: false,
+      problem: null,
+      tryWholeWord: false,
+    },
+    formats: FORMATS,
+    scope: "Verträge",
+    onopen: () => undefined,
+    onfolder: () => undefined,
+    onup: () => undefined,
+    onmore: () => undefined,
+    onretry: () => undefined,
+  });
+  expect(screen.getByRole("status").textContent).toBe("Keine Ergebnisse");
+  screen.getByText("Keine Dateien zu „Miete“ gefunden");
+  screen.getByText(
+    "Es wurde nur in „Verträge“ gesucht. Schalten Sie die Einschränkung aus, um alle Dateien zu durchsuchen.",
+  );
+});
+
 it("gives_unsaved_text_back_in_german", async () => {
   render(WithTexts, {
     texts: FORMAL,
@@ -314,6 +837,18 @@ it("the_formal_texts_never_say_du", () => {
     ticks.back("x", 1),
     ticks.gone("x", 1),
   ];
+  const restoring = ({ denied, unchecked, why }: typeof duTrash) => [
+    denied(1, 1),
+    denied(2, 2),
+    unchecked(false),
+    why,
+  ];
+  const dialog = ({ about, discard, queued }: typeof duEditor) => [
+    about.creates(null),
+    about.lasts(false),
+    discard.sure(false),
+    queued(false),
+  ];
   const askable = (texts: typeof duWindow) => ({
     ...texts,
     problem: undefined,
@@ -325,6 +860,18 @@ it("the_formal_texts_never_say_du", () => {
     books.readOnly(),
     books.removeAbout(true),
   ];
+  const lists = ({ search }: typeof duFiles) => [
+    search.about(null),
+    search.count(0, false),
+    search.count(2, true),
+  ];
+  const around = (texts: typeof duFrame) =>
+    [1, 2].flatMap((count) => [
+      texts.cut("x", count),
+      texts.copy("x", count),
+      texts.trashed("x", count),
+      texts.moved("x", count, undefined),
+    ]);
   /** Asked above with whole problems. */
   const rest = (texts: typeof du) => ({
     ...texts,
@@ -336,6 +883,20 @@ it("the_formal_texts_never_say_du", () => {
       long(du),
       duVersions,
       duDialogs,
+      duFiles,
+      lists(duFiles),
+      duFrame,
+      around(duFrame),
+      duHanded,
+      duHanded.save.again(2, "expired"),
+      duEditor,
+      dialog(duEditor),
+      duPaper,
+      duPaperwork,
+      duPaperwork.letter.notNoted("x", false),
+      duViewer,
+      duTrash,
+      restoring(duTrash),
       askable(duWindow),
       said(duWindow),
     ]),
@@ -346,6 +907,20 @@ it("the_formal_texts_never_say_du", () => {
       long(formal),
       formalVersions,
       formalDialogs,
+      formalFiles,
+      lists(formalFiles),
+      formalFrame,
+      around(formalFrame),
+      formalHanded,
+      formalHanded.save.again(2, "expired"),
+      formalEditor,
+      dialog(formalEditor),
+      formalPaper,
+      formalPaperwork,
+      formalPaperwork.letter.notNoted("x", false),
+      formalViewer,
+      formalTrash,
+      restoring(formalTrash),
       askable(formalWindow),
       said(formalWindow),
     ]),

@@ -3,7 +3,7 @@ import { saveOriginal } from "./save-original.ts";
 import { clientOf, type Schemas } from "./client.ts";
 import type { TimelineAsset } from "./timeline.ts";
 import { en } from "./texts/en.ts";
-import type { PhotosTexts } from "./texts/index.ts";
+import { said, type PhotosTexts } from "./texts/index.ts";
 
 /**
  * What to download: the photos a selection holds, by id, or one album. A selection of exactly one
@@ -46,7 +46,10 @@ export function sizeText(count: number, locale?: string): string {
     unit: SIZE_UNITS[unit],
     unitDisplay: unit === 0 ? "long" : "short",
     maximumFractionDigits: 1,
-  }).format(value);
+  })
+    .format(value)
+    // A number and its unit never part at the end of a line.
+    .replaceAll(" ", "\u00a0");
 }
 
 /** What is coming. "About": things can change until the bytes are read. */
@@ -61,7 +64,7 @@ export async function ask(api: ApiAccess, target: Target, signal: AbortSignal): 
   const { data } = await clientOf(api).POST("/api/photos/v1/downloads", {
     body,
     signal,
-    failure: "The download could not be made",
+    failure: said("The download could not be made"),
   });
   return data;
 }

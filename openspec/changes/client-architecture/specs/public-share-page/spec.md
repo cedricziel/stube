@@ -217,7 +217,7 @@ In browsers that support it, the share page SHALL play audio and video through a
 
 ### Requirement: A guest's download is saved by the browser
 
-The server SHALL offer a link's file and folder downloads as form posts that take the link's access token from the body, and the browser SHALL save the answer without the page holding it. A token in a body SHALL be accepted by these routes only and only for a share link. Every refusal SHALL be an empty `204`, and the token SHALL reach no log, error, trace or metric.
+The server SHALL offer a link's file and folder downloads as form posts that take the link's access token from the body, and the browser SHALL save the answer without the page holding it. A token in a body SHALL be accepted by these routes only and only for a share link. A refusal SHALL be a page that says why and names nothing the link does not open. The token SHALL reach no log, error, trace or metric.
 
 #### Scenario: Save a large file
 
@@ -241,11 +241,21 @@ The server SHALL offer a link's file and folder downloads as form posts that tak
 
 #### Scenario: Refused download
 
-- **WHEN** the link has ended, the file is outside the shared folder, the token has expired or the download is over a rate limit
-- **THEN** the answer is `204` with no body, and the guest's page stays
+- **WHEN** the link has ended, the file is gone, the storage is away or the download is over a rate limit
+- **THEN** a page in the browser's language, German or English, says which of these it is and how to go on, and nothing is saved
+
+#### Scenario: Refused download of a file outside the link
+
+- **WHEN** the file exists but is outside the shared folder
+- **THEN** the page is the same as for a file that never existed
 
 #### Scenario: Another principal or place for the token
 
-- **WHEN** the body holds an account's or app's token, the request has an `Authorization` header, or `Sec-Fetch-Site` names another site
+- **WHEN** the body holds an account's or app's token, or the request has an `Authorization` header
+- **THEN** the page says that the link does not work and nothing is downloaded
+
+#### Scenario: Form from another site
+
+- **WHEN** `Sec-Fetch-Site` names another site
 - **THEN** the answer is `204` with no body and nothing is downloaded
 

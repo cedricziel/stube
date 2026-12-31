@@ -19,6 +19,7 @@
   import type { PaperworkFile } from "./paperwork-list.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
   import { pictureOf } from "./previews.ts";
+  import { paperworkTexts } from "./texts/paperwork.ts";
 
   /** Sender, date and amount of one letter after the other, from the list. */
   let {
@@ -37,6 +38,7 @@
     onclose: (id: string) => void;
   } = $props();
 
+  const words = paperworkTexts();
   const gone = new AbortController();
   onDestroy(() => {
     gone.abort();
@@ -163,7 +165,7 @@
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof Overtaken) file = error.now;
-      notice = refusal(error, locale);
+      notice = refusal(error, locale, words.refused);
     } finally {
       busy = false;
     }
