@@ -44,7 +44,7 @@ abstract class HubTexts {
   DevicesTexts get devices;
 
   /// The words of Hub on the Mac.
-  MacTexts get mac => const EnglishMacTexts();
+  MacTexts get mac;
 
   /// The words for files that go in or out by hand.
   TransfersTexts get transfers;

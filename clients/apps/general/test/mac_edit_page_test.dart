@@ -38,34 +38,74 @@ void main() {
     String destination = 'Travel',
     double scale = 1,
     bool dark = false,
+    StubeLanguage? language,
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         theme: dark ? StubeTheme.dark() : StubeTheme.light(),
+        builder: (_, child) => StubeLanguageScope(
+          language: language ?? StubeLanguage.english,
+          child: child!,
+        ),
         home: Builder(
           builder: (context) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
-            child: MacEditPage(
-              consent: (
-                review: review,
-                destination: destination,
-                scope: (account: 'alex', household: 'home', binding: 'dir'),
-              ),
-              send: (approved, report) {
-                sent.add(approved.review);
-                result = Completer();
-                progress = report;
-                return result.future;
-              },
-              stop: () => stops++,
-              close: () => exits++,
-            ),
+            child:
+                (language == null
+                ? StubeUntranslated.new
+                : StubeTranslated.new)(
+                  child: MacEditPage(
+                    consent: (
+                      review: review,
+                      destination: destination,
+                      scope: (
+                        account: 'alex',
+                        household: 'home',
+                        binding: 'dir',
+                      ),
+                    ),
+                    send: (approved, report) {
+                      sent.add(approved.review);
+                      result = Completer();
+                      progress = report;
+                      return result.future;
+                    },
+                    stop: () => stops++,
+                    close: () => exits++,
+                  ),
+                ),
           ),
         ),
       ),
     );
     await tester.pump();
+  }
+
+  for (final (language, stays) in [
+    (StubeLanguage.german, 'Deine Änderung bleibt auf diesem Mac.'),
+    (StubeLanguage.germanFormal, 'Ihre Änderung bleibt auf diesem Mac.'),
+  ]) {
+    testWidgets('sending_an_edit_is_in_german ${language.tag}', (tester) async {
+      await open(tester, language: language);
+      expect(find.text('Eigene Dateien / Travel'), findsOneWidget);
+      expect(
+        find.text('Ersetzt die Datei für alle, die sie öffnen dürfen.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Senden'));
+      await tester.pump();
+      progress(42);
+      await tester.pump();
+      expect(
+        find.text('Wird gesendet … 42 Byte sind angekommen.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Anhalten'));
+      await tester.pump();
+      expect(find.textContaining(stays), findsOneWidget);
+      expect(find.text('Schließen'), findsOneWidget);
+    });
   }
 
   testWidgets('enter_defaults_to_cancel_without_consent', (tester) async {

@@ -2,6 +2,7 @@ import '../files_link.dart';
 import 'devices_texts.dart';
 import 'hub_texts.dart';
 import 'list_share_texts.dart';
+import 'mac_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
 import 'transfers_texts.dart';
@@ -15,6 +16,8 @@ class EnglishHubTexts extends HubTexts {
   MembersTexts get members => const EnglishMembersTexts();
   @override
   DevicesTexts get devices => const EnglishDevicesTexts();
+  @override
+  MacTexts get mac => const EnglishMacTexts();
   @override
   TransfersTexts get transfers => const EnglishTransfersTexts();
   @override

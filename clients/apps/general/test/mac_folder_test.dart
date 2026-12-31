@@ -343,7 +343,8 @@ void main() {
     await settleOrFail(
       tester,
       done: () =>
-          find.text('Looking for your offline folder…').evaluate().isEmpty,
+          find.text('Looking for your offline folder…').evaluate().isEmpty &&
+          find.text('Der Offline-Ordner wird gesucht …').evaluate().isEmpty,
       what: 'initial folder inspection',
     );
   }
@@ -427,6 +428,140 @@ void main() {
     );
     return File('${saved.path}/Trip: notes.txt').readAsStringSync();
   }
+
+  final du = RegExp(r'\b([Dd]u|[Dd]ich|[Dd]ir|[Dd]ein\w*)\b');
+  final english = RegExp(r'\b(the|this|your|and|Files|Home|Stop)\b');
+
+  /// Every text on the screen, but not names that a person chose.
+  Iterable<String> words(WidgetTester t) =>
+      t.widgetList<Text>(find.byType(Text)).map((text) => text.data ?? '');
+
+  for (final (language, polite) in [
+    (StubeLanguage.german, false),
+    (StubeLanguage.germanFormal, true),
+  ]) {
+    testWidgets('the_offline_folder_is_in_german ${language.tag}', (t) async {
+      void german() {
+        for (final text in words(t)) {
+          expect(text, isNot(matches(english)));
+          if (polite) expect(text, isNot(matches(du)));
+        }
+      }
+
+      await uploader(t);
+      await open(t, language: language, translated: true);
+      expect(find.text('Offline-Ordner'), findsOneWidget);
+      expect(
+        find.text(
+          polite
+              ? 'Wählen Sie einen Ordner aus „Eigene Dateien“.'
+              : 'Wähle einen Ordner aus „Eigene Dateien“.',
+        ),
+        findsOneWidget,
+      );
+      german();
+      await tap(t, 'Trip');
+      expect(find.text('Eigene Dateien / Trip'), findsOneWidget);
+      german();
+      await tap(t, 'Private Kopie anlegen');
+      expect(find.textContaining('1 gleich · 0 ausgelassen'), findsOneWidget);
+      expect(
+        find.textContaining(
+          RegExp(r'Zuletzt vollständig geprüft: \d+\. \S+ \d{4} \d{2}:\d{2}'),
+        ),
+        findsOneWidget,
+      );
+      german();
+      local = 'Draft';
+      await tap(t, 'Jetzt prüfen');
+      expect(find.text('Änderung ansehen'), findsOneWidget);
+      german();
+      await t.ensureVisible(find.text('Von einem anderen Gerät beenden'));
+      await tap(t, 'Von einem anderen Gerät beenden');
+      german();
+      await tap(t, 'Beenden und Dateien behalten');
+      expect(
+        find.text('Beendet. Die Dateien bleiben auf diesem Mac.'),
+        findsOneWidget,
+      );
+      german();
+    });
+
+    testWidgets('stopping_from_another_device_is_in_german ${language.tag}', (
+      t,
+    ) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: StubeTheme.light(),
+          home: StubeLanguageScope(
+            language: language,
+            child: StubeTranslated(
+              child: MacRemoteStopPage(
+                folder: 'Trip',
+                others: const [
+                  (
+                    id: '019b0000-0000-7000-8000-000000abc123',
+                    label: 'home',
+                    state: PairingState.stopRequested,
+                  ),
+                ],
+                allow: (_) {},
+                cancel: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Von einem anderen Gerät beenden'), findsOneWidget);
+      expect(find.textContaining('soll beendet werden'), findsOneWidget);
+      expect(find.text('Mac für die Arbeit'), findsOneWidget);
+      for (final text in words(t)) {
+        expect(text, isNot(matches(english)));
+        if (polite) expect(text, isNot(matches(du)));
+      }
+    });
+  }
+
+  testWidgets('the_german_offline_folder_fits_large_text', (t) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    Future<void> press(String label) async {
+      await t.ensureVisible(find.text(label));
+      await t.pumpAndSettle();
+      await tap(t, label);
+      expect(t.takeException(), isNull);
+    }
+
+    await uploader(t);
+    await open(t, language: StubeLanguage.germanFormal, translated: true);
+    expect(t.takeException(), isNull);
+    await press('Trip');
+    await press('Private Kopie anlegen');
+    local = 'Draft';
+    await press('Jetzt prüfen');
+    await press('Von einem anderen Gerät beenden');
+    await press('Beenden und Dateien behalten');
+    expect(
+      find.text('Beendet. Die Dateien bleiben auf diesem Mac.'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a_message_follows_a_new_language', (t) async {
+    await uploader(t);
+    await open(t, translated: true);
+    expect(find.text('Choose a folder in Home.'), findsOneWidget);
+    await open(t, language: StubeLanguage.german, translated: true);
+    expect(
+      find.text('Wähle einen Ordner aus „Eigene Dateien“.'),
+      findsOneWidget,
+    );
+    expect(find.text('Choose a folder in Home.'), findsNothing);
+  });
 
   testWidgets('mac_confirm_receive_and_stop', (t) async {
     await open(t);
@@ -897,7 +1032,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.textContaining('Vorheriger Ordner: Hub Documents / $stoppedName'),
+        find.textContaining('Vorheriger Ordner: Hub-Dokumente / $stoppedName'),
         findsOneWidget,
       );
       expect(find.text('The previous folder no longer syncs'), findsNothing);
