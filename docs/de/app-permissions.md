@@ -75,9 +75,9 @@ Das gilt für Stube Photos und Stube Hub auf dem iPhone.
 
 Die Apps fragen nicht nach deiner Kamera, deinem Mikrofon, deinen Kontakten, deinem Kalender oder danach, wo dein Handy gerade ist.
 
-Damit du deine Stube-Kalender und -Kontakte auf dem Handy siehst, füge dem Handy ein Konto hinzu. [Ein Handy verbinden](../calendar/README.md#connect-a-phone) erklärt, wie das geht (auf Englisch). Auf demselben Weg kommen [deine Aufgabenlisten](../household-tasks.md#use-your-lists-in-the-app-for-reminders) in die App für Erinnerungen (auf Englisch).
+Damit du deine Stube-Kalender und -Kontakte auf dem Handy siehst, füge dem Handy ein Konto hinzu. [Ein Handy verbinden](connect-a-phone.md) erklärt, wie das geht. Auf demselben Weg kommen [deine Aufgabenlisten](connect-a-phone.md) in die App für Erinnerungen.
 
-Wie du eine weitere Person einlädst, steht in [Jemanden in den Haushalt einladen](../invite-someone.md) (auf Englisch).
+Wie du eine weitere Person einlädst, steht in [Jemanden in den Haushalt einladen](invite-someone.md).
 
 <!-- contributors -->
 

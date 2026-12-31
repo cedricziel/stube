@@ -660,6 +660,8 @@ household can see. It says that others are left out, also where there are none.
 
 ## Connect a phone
 
+[Deutsch](../de/connect-a-phone.md)
+
 Your server needs HTTPS. Each person connects with their own account.
 
 ### Set up an iPhone, iPad or Mac
