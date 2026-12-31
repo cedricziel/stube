@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		D5E0000000000000000000C3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000C2 /* Localizable.strings */; };
 		D5E0000000000000000000B3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000B2 /* Localizable.strings */; };
 		D5E0000000000000000000A3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000A2 /* InfoPlist.strings */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
@@ -94,6 +95,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		D5E0000000000000000000C1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		D5E0000000000000000000B1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/Localizable.strings; sourceTree = "<group>"; };
 		D5E0000000000000000000A1 /* de */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = de; path = de.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
@@ -226,7 +228,7 @@
 		};
 		ABC261800000000000000103 /* Complication */ = {
 			isa = PBXGroup;
-			children = (ABC261800000000000000121, ABC261800000000000000106, ABC261800000000000000122);
+			children = (ABC261800000000000000121, ABC261800000000000000106, ABC261800000000000000122, D5E0000000000000000000C2);
 			path = Complication;
 			sourceTree = "<group>";
 		};
@@ -293,7 +295,7 @@
 		ABC261800000000000000101 /* HubComplication */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = ABC261800000000000000107;
-			buildPhases = (ABC261800000000000000104,);
+			buildPhases = (ABC261800000000000000104, ABC261800000000000000105);
 			buildRules = ();
 			dependencies = ();
 			name = HubComplication;
@@ -372,6 +374,14 @@
 			files = (
 				ABC261800000000000000043 /* Assets.xcassets in Resources */,
 				D5E0000000000000000000B3 /* Localizable.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		ABC261800000000000000105 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D5E0000000000000000000C3 /* Localizable.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -495,6 +505,14 @@
 			isa = PBXVariantGroup;
 			children = (
 				D5E0000000000000000000B1 /* de */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		D5E0000000000000000000C2 /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				D5E0000000000000000000C1 /* de */,
 			);
 			name = Localizable.strings;
 			sourceTree = "<group>";
