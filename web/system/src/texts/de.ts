@@ -14,6 +14,8 @@ export const de: Texts = {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,
     unreachable: "Stube ist nicht erreichbar",
     unknown: "Etwas ist schiefgegangen",
+    ownerNeeded:
+      "Jeder Haushalt braucht eine Haushaltsleitung. Gib sie zuerst auch jemand anderem und versuche es dann noch einmal.",
   },
   settings: {
     label: "Einstellungen",
@@ -31,6 +33,7 @@ export const de: Texts = {
     },
   },
   profile: {
+    usernameTaken: "Dieser Benutzername ist vergeben. Wähle einen anderen.",
     intro: "So sieht dich dein Haushalt.",
     displayName: "Anzeigename",
     username: "Benutzername",

@@ -4,12 +4,19 @@ import type { Texts } from "./index.ts";
 /** German with "Sie": only the texts that differ from `de.ts`. */
 export const deFormal: Texts = {
   ...de,
+  problems: {
+    ...de.problems,
+    ownerNeeded:
+      "Jeder Haushalt braucht eine Haushaltsleitung. Geben Sie sie zuerst auch jemand anderem und versuchen Sie es dann noch einmal.",
+  },
   settings: {
     ...de.settings,
     groups: { ...de.settings.groups, you: "Sie" },
   },
   profile: {
     ...de.profile,
+    usernameTaken:
+      "Dieser Benutzername ist vergeben. Wählen Sie einen anderen.",
     intro: "So sieht Sie Ihr Haushalt.",
     unverified: "Nicht bestätigt. Ein Admin Ihres Haushalts kann sie ändern.",
   },
