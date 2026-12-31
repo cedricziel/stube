@@ -27,6 +27,7 @@ type ExpiredRow = (
     String,
     i32,
     i32,
+    Option<uuid::Uuid>,
     uuid::Uuid,
 );
 
@@ -39,7 +40,8 @@ type ExpiredRow = (
 pub async fn reap(db: &Db, metrics: &JobMetrics) -> Result<usize, DbError> {
     let mut tx = db.instance_tx().await?;
     let expired: Vec<ExpiredRow> = sqlx::query_as(
-        "SELECT id, household_id, kind, attempt, max_attempts, claim_token FROM core.jobs \
+        "SELECT id, household_id, kind, attempt, max_attempts, automation_parent, \
+                claim_token FROM core.jobs \
          WHERE state = 'running' AND lease_expires_at < now() - make_interval(secs => $1) \
          ORDER BY lease_expires_at, id LIMIT $2",
     )
@@ -54,7 +56,7 @@ pub async fn reap(db: &Db, metrics: &JobMetrics) -> Result<usize, DbError> {
         code: ErrorCode::LEASE_EXPIRED,
     };
     let mut reaped = 0;
-    for (id, household, kind, attempt, max_attempts, claim_token) in expired {
+    for (id, household, kind, attempt, max_attempts, automation_parent, claim_token) in expired {
         let job = Claimed {
             id,
             household,
@@ -63,6 +65,7 @@ pub async fn reap(db: &Db, metrics: &JobMetrics) -> Result<usize, DbError> {
             dedup_key: None,
             attempt,
             max_attempts,
+            automation_parent,
             claim_token,
             waited: Duration::ZERO,
         };

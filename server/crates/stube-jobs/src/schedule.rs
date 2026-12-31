@@ -325,7 +325,8 @@ pub async fn run_due(db: &Db, registry: &KindRegistry) -> Result<Due, DbError> {
         let mut orphaned = false;
         for target in targets {
             let req = EnqueueRequest::new(kind.clone(), payload.clone()).dedup_key(key.clone());
-            match crate::enqueue::insert(tx.conn(), registry, CORE_ID, target, Some(id), req).await
+            match crate::enqueue::insert(tx.conn(), registry, CORE_ID, target, Some(id), None, req)
+                .await
             {
                 Ok(inserted) => handled.jobs += usize::from(inserted.new),
                 // Households with the module off get no job (R51).

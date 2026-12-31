@@ -169,8 +169,9 @@ pub struct EnqueueRequest {
     pub payload: String,
     /// Not before this time; `None` runs as soon as possible.
     pub run_at: Option<OffsetDateTime>,
-    /// While a job of the same kind and key is scheduled or pending, enqueue returns it
-    /// instead of adding another.
+    /// While a job in the same household with the same kind, key and host-stamped
+    /// automation root is scheduled or pending, enqueue returns it instead of adding
+    /// another. Ordinary jobs have no automation root, and modules cannot supply one.
     pub dedup_key: Option<String>,
     /// Overrides the kind's attempt limit.
     pub max_attempts: Option<u32>,
@@ -205,8 +206,10 @@ impl EnqueueRequest {
         self
     }
 
-    /// Deduplicates against scheduled and pending jobs with the same kind and `key`. The job
-    /// that already waits starts only after the enqueuing transaction ended.
+    /// Deduplicates against scheduled and pending jobs in the same household with the
+    /// same kind, `key` and host-stamped automation root. Ordinary jobs have no automation
+    /// root, and modules cannot supply one. The job that already waits starts only after
+    /// the enqueuing transaction ended.
     #[must_use]
     pub fn dedup_key(mut self, key: impl Into<String>) -> Self {
         self.dedup_key = Some(key.into());
