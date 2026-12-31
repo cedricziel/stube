@@ -71,6 +71,11 @@ Work week shows as Week there, and stays kept for a wide window.
 - **WHEN** a member who uses Work week opens Calendar at 390 pixels, and later in a wide window
 - **THEN** the phone shows Week without a choice for Work week, and the wide window shows Work week
 
+#### Scenario: The choice keeps its place
+
+- **WHEN** a member switches between the views in a window of a given width of 560 pixels or more
+- **THEN** the choice of view stays where it is, however long the title is
+
 #### Scenario: Move through time
 
 - **WHEN** a member chooses Next in each view
