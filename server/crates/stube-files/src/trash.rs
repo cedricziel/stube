@@ -966,7 +966,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "list_trash",
             "Trash",
             "Lists what is in a space's trash that the caller may view, newest first, with its original path, when and by whom it was trashed and when it may be purged. Give a space UUID from files_list, or omit space for your own Home, even when its only file is trashed. Pass next_cursor as cursor to continue.",
-        )
+        ).title_in("de", "Papierkorb")
         .input_schema(json!({
             "type": "object",
             "additionalProperties": false,
@@ -992,7 +992,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "restore",
             "Restore from trash",
             "Restores a trashed file or folder after the person confirms. It appears in parent, else its original folder when it is still there, else the space root, and is visible there to everyone who can view that destination; a restored folder's descendants become reachable again. Name conflicts follow on_conflict: rename (the default) adds a number, fail refuses.",
-        )
+        ).title_in("de", "Aus dem Papierkorb wiederherstellen")
         .input_schema(json!({
             "type": "object",
             "required": ["id"],

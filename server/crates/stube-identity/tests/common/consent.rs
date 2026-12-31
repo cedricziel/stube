@@ -58,6 +58,8 @@ impl Spy {
             ConsentTool {
                 name: READ_TOOL.to_owned(),
                 title: READ_TITLE.to_owned(),
+                title_in: [("de".to_owned(), "Datei lesen".to_owned())].into(),
+                may_always_confirm_in: BTreeMap::default(),
                 scopes: vec!["files:read".to_owned()],
                 access: ToolAccess::See,
                 outside: false,
@@ -67,6 +69,8 @@ impl Spy {
             ConsentTool {
                 name: WRITE_TOOL.to_owned(),
                 title: WRITE_TITLE.to_owned(),
+                title_in: BTreeMap::default(),
+                may_always_confirm_in: BTreeMap::default(),
                 scopes: vec!["files:write".to_owned()],
                 access: ToolAccess::Delete,
                 outside: false,

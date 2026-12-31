@@ -124,7 +124,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "mounts",
             "Mounted folders",
             "Lists the folders of the server's disks attached to this household, what is wrong with each, and the ones that can be attached. Household owners and admins only.",
-        )
+        ).title_in("de", "Eingebundene Ordner")
         .input_schema(json!({"type": "object", "additionalProperties": false, "properties": {}}))
         .output_schema(json!({
             "type": "object",
@@ -147,7 +147,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "mount_attach",
             "Attach a folder of the server's disk",
             "Shows a folder of the server's disk in Files, inside the folder parent. Whoever can see parent sees the files. Nothing on the disk changes.",
-        )
+        ).title_in("de", "Ordner von der Festplatte des Servers einbinden")
         .input_schema(json!({
             "type": "object",
             "required": ["config_id", "parent", "name"],
@@ -168,7 +168,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "mount_reading",
             "Let Music read a mounted folder",
             "Switches on or off whether Music reads the songs in a mounted folder in the background to find titles and artists. Off keeps what it found. People can open the files either way.",
-        )
+        ).title_in("de", "Musik einen eingebundenen Ordner lesen lassen")
         .input_schema(json!({
             "type": "object",
             "required": ["id", "background_reading"],
@@ -186,7 +186,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "mount_scan",
             "Check a mounted folder again",
             "Looks through a mounted folder for new and changed files, or for a disk that is back. When files_mounts shows removal_held or root_changed, the person decides on the Mounts page in Files.",
-        )
+        ).title_in("de", "Eingebundenen Ordner erneut prüfen")
         .input_schema(id.clone())
         .output_schema(job.clone())
         .annotations(ToolAnnotations::new(false, false, true, false))
@@ -196,7 +196,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "mount_detach",
             "Remove a mounted folder from Files",
             "Removes a mounted folder from Files for everyone. Shares and links to its files stop working. The files on the disk stay as they are.",
-        )
+        ).title_in("de", "Eingebundenen Ordner aus Dateien entfernen")
         .input_schema(id)
         .output_schema(job)
         .annotations(ToolAnnotations::new(false, true, true, false))

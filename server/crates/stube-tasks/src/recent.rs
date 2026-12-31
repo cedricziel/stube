@@ -177,7 +177,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             "list_deletions",
             "Recently deleted tasks",
             "List what was deleted from a task list in the last 30 days, the newest first. id is the list from tasks_list_lists. Each row is one deletion, which tasks_undo_delete brings back by its id. Pass next_cursor as cursor to continue.",
-        )
+        ).title_in("de", "Kürzlich gelöschte Aufgaben")
         .input_schema(json!({"type":"object","additionalProperties":false,"required":["id"],
             "properties":{"id":id,"limit":limit,"cursor":cursor}}))
         .output_schema(page(recent))

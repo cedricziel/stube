@@ -1233,6 +1233,8 @@ async fn consent_is_german_for_a_german_account() {
     let page = browser.authorize(&mcp).await;
     for text in [
         "Werkzeuge: Files",
+        // A tool with a German title is shown with it, one without stays marked English.
+        "<strong>Datei lesen</strong>: darf ansehen",
         "<strong lang=\"en\">Delete file</strong>: darf ansehen, ändern und löschen",
         "Änderungen",
         "Sie werden gefragt, bevor",

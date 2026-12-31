@@ -421,6 +421,7 @@ fn build_endpoint(
         meta = meta.streaming();
     }
     let mut tool = ToolSpec::builder(action, description, description)
+        .title_in("de", german_title(action))
         .rest_counterpart(method.as_str(), path)
         .annotations(ToolAnnotations::new(
             read,
@@ -464,4 +465,30 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
     }
     out.add(ResourceSpec::new("collection", "application/zip", false));
     Ok(())
+}
+
+/// The title on the German consent page; `consent_words` fails for a tool without one.
+fn german_title(action: &str) -> &'static str {
+    match action {
+        "list" => "Sichtbare Tabellen des Haushalts auflisten",
+        "read" => "Aufbau und Zeilen einer Tabelle als ZIP-Archiv herunterladen",
+        "get" => "Tabelle und deine Zugriffsstufe lesen",
+        "create" => "Private Tabelle anlegen",
+        "rename" => "Eigene Tabelle umbenennen",
+        "add_field" => "Spalte mit Typ zu einer eigenen Tabelle hinzufügen",
+        "rename_field" => "Spalte umbenennen, ohne ihre Werte zu ändern",
+        "list_rows" => "Zeilen einer Tabelle filtern und sortieren",
+        "get_row" => "Eine Zeile einer Tabelle lesen",
+        "add_row" => "Zeile hinzufügen",
+        "edit_row" => "Angegebene Zellen ändern oder mit null leeren",
+        "delete_row" => "Zeile löschen",
+        "list_members" => "Direkte Freigaben einer eigenen Tabelle auflisten",
+        "share" => "Einem Mitglied Lese- oder Schreibzugriff geben",
+        "revoke" => "Zugriff eines Mitglieds auf eine Tabelle entfernen",
+        "list_apps" => "Apps aus Tabellen auflisten, die du öffnen kannst",
+        "get_app" => "Eine App und ihre Tabelle lesen",
+        "publish_app" => "Eigene Tabelle als App veröffentlichen",
+        "unpublish_app" => "Eigene App entfernen",
+        _ => "",
+    }
 }

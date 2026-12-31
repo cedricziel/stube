@@ -54,6 +54,7 @@ pub(crate) fn tools() -> Result<Vec<ToolSpec>, IncompleteTool> {
                 format!("List {kind}s"),
                 format!("List a page of {kind}s visible in the caller's music library."),
             )
+            .title_in("de", german_titles(kind).0)
             .input_schema(
                 json!({"type":"object","properties":properties,"additionalProperties":false}),
             )
@@ -70,6 +71,7 @@ pub(crate) fn tools() -> Result<Vec<ToolSpec>, IncompleteTool> {
                 format!("Get {kind}"),
                 format!("Read a visible music {kind} by its global ID."),
             )
+            .title_in("de", german_titles(kind).1)
             .input_schema(json!({
                 "type": "object", "properties": {"id": id},
                 "required": ["id"], "additionalProperties": false
@@ -130,4 +132,14 @@ pub(crate) async fn call(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     Ok(result)
+}
+
+/// The titles of the list and get tools of `kind` on the German consent page.
+fn german_titles(kind: &str) -> (&'static str, &'static str) {
+    match kind {
+        "artist" => ("Interpreten auflisten", "Interpret lesen"),
+        "album" => ("Alben auflisten", "Album lesen"),
+        "track" => ("Titel auflisten", "Titel lesen"),
+        _ => ("", ""),
+    }
 }

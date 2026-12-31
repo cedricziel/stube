@@ -658,7 +658,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "list_notebooks",
             "Notebooks",
             "Lists the notebooks you may open. A notebook is a folder of Markdown files.",
-        )
+        ).title_in("de", "Notizbücher")
         .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
         .output_schema(books)
         .annotations(ToolAnnotations::new(true, false, true, false))
@@ -669,7 +669,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "create_notebook",
             "New notebook",
             "Makes a notebook: a new private folder in your Home by name, or an existing folder by global ID.",
-        )
+        ).title_in("de", "Neues Notizbuch")
         .input_schema(json!({"type":"object","additionalProperties":false,"properties":{
             "name":{"type":"string"},
             "folder":{"type":"string","description":"Global Files folder ID"},
@@ -684,7 +684,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "remove_notebook",
             "Remove notebook",
             "Takes a folder out of Notes. The folder and its files stay.",
-        )
+        ).title_in("de", "Notizbuch entfernen")
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
             "properties":{"id":id}}))
         .output_schema(json!({"type":"object","required":["id"],"properties":{"id":{"type":"string"}}}))
@@ -697,7 +697,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "list_notes",
             "Notes in a notebook",
             "Lists every note and folder of a notebook, or only the notes that hold a tag. Read a note with files_read. Pass next_cursor as cursor to continue.",
-        )
+        ).title_in("de", "Notizen in einem Notizbuch")
         .input_schema(json!({"type":"object","required":["id"],"additionalProperties":false,
             "properties":{"id":id,"cursor":{"type":"string"},
             "tag":{"type":"string","description":"A tag without #"},
