@@ -721,6 +721,34 @@ An item of a shared album that cannot be read from iCloud SHALL be counted and n
 - **WHEN** the phone offers no file for the items of a ticked shared album
 - **THEN** that album says so on the Backup screen
 
+### Requirement: A shared item is backed up with its own content
+
+A shared item whose bytes are also recorded for a shared item taken at another time SHALL be backed up with them only if the time in the content is nearer to its own. Otherwise the app SHALL read a photo once more by the phone's other route, and then SHALL treat the item as one that cannot be read. When the item recorded earlier is the wrong one, that item SHALL be read again.
+
+#### Scenario: Another item's file
+
+- **WHEN** the phone gives a shared photo the file of another one, by both routes
+- **THEN** nothing is sent for it, it counts as "couldn't be read from iCloud", and a later run that gets its own file sends that
+
+#### Scenario: The wrong one was first
+
+- **WHEN** an item was backed up with another item's file and that other item is read afterwards
+- **THEN** the other item is backed up, and the first one is read again by the next run
+
+#### Scenario: The same picture twice
+
+- **WHEN** two shared items have the same bytes and the same date, or bytes that name no time
+- **THEN** both are backed up
+
+### Requirement: Shared items an earlier version mixed up are put right
+
+The first run after the update SHALL read the backed-up shared items again that have the same bytes and different dates, once per account. What belongs to them SHALL be sent under their own name. Nothing SHALL be deleted in Stube.
+
+#### Scenario: Backed up wrongly by an earlier version
+
+- **WHEN** the first run after the update finds backed-up shared items with the same bytes and different dates
+- **THEN** it reads them again, sends the right file of each wrong one under its own name and into its album, and does not send the right ones again
+
 ### Requirement: A shared item that is gone stops waiting
 
 A waiting shared item SHALL be dropped from the backup when a complete, successful listing under full access shows that its ticked album no longer holds it, or that the album is gone or was left. A listing that failed, or was made with limited or no access, SHALL drop nothing. An item still listed but not found by its id SHALL keep waiting. Nothing already backed up is touched.
