@@ -59,15 +59,20 @@ async fn ready() -> Fixture {
 
 async fn marker_table(fixture: &Fixture) {
     let mut tx = fixture.house.db.db().instance_tx().await.unwrap();
-    sqlx::query("CREATE TABLE IF NOT EXISTS core.action_markers (value text)")
-        .execute(tx.conn())
-        .await
-        .unwrap();
+    for sql in [
+        "CREATE TABLE IF NOT EXISTS core.action_markers (
+             household_id uuid NOT NULL,
+             value text NOT NULL
+         )",
+        "SELECT core.enable_tenant_isolation('core.action_markers')",
+    ] {
+        sqlx::query(sql).execute(tx.conn()).await.unwrap();
+    }
     tx.commit().await.unwrap();
 }
 
 async fn markers(fixture: &Fixture) -> Vec<String> {
-    let mut tx = fixture.house.db.db().instance_tx().await.unwrap();
+    let mut tx = fixture.house.tx().await;
     let values: Vec<String> =
         sqlx::query_scalar("SELECT value FROM core.action_markers ORDER BY value")
             .fetch_all(tx.conn())
@@ -78,14 +83,31 @@ async fn markers(fixture: &Fixture) -> Vec<String> {
 }
 
 async fn mark(tx: &mut HouseholdTx, value: &str) {
-    sqlx::query("INSERT INTO core.action_markers (value) VALUES ($1)")
+    let household = tx.household();
+    sqlx::query("INSERT INTO core.action_markers (household_id, value) VALUES ($1, $2)")
+        .bind(household)
         .bind(value)
         .execute(tx.conn())
         .await
         .unwrap();
 }
 
-async fn membership(fixture: &Fixture, present: bool) {
+async fn account(fixture: &Fixture, actor: &Principal) {
+    let id = actor.account_id().unwrap();
+    let mut tx = fixture.house.db.db().instance_tx().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.accounts (id,kind,username,display_name,instance_admin,created_at)
+         VALUES ($1,'person',$2,'Person',false,now())",
+    )
+    .bind(id)
+    .bind(id.uuid().simple().to_string())
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn membership(fixture: &Fixture, actor: &Principal, present: bool) {
     let mut tx = fixture.house.db.db().instance_tx().await.unwrap();
     let sql = if present {
         "INSERT INTO core.memberships (household_id, account_id, role, created_at)
@@ -93,10 +115,10 @@ async fn membership(fixture: &Fixture, present: bool) {
     } else {
         "DELETE FROM core.memberships WHERE household_id = $1 AND account_id = $2"
     };
-    let bob = fixture.house.bob.account_id().unwrap();
+    let account = actor.account_id().unwrap();
     sqlx::query(sql)
         .bind(fixture.house.home)
-        .bind(bob)
+        .bind(account)
         .execute(tx.conn())
         .await
         .unwrap();
@@ -227,8 +249,14 @@ async fn inactive_binding_denies_action() {
 
     assert_hidden(action(fx, bob_actor, 1, OTHER, &row).await);
     assert_hidden(action(fx, bob_actor, 2, PANTRY, &row).await);
+    let wrong_module = GlobalId::from_parts("other", "record", row.uuid()).unwrap();
+    let wrong_type = GlobalId::from_parts("tables", "collection", row.uuid()).unwrap();
+    assert_hidden(action(fx, bob_actor, 1, PANTRY, &wrong_module).await);
+    assert_hidden(action(fx, bob_actor, 1, PANTRY, &wrong_type).await);
     assert_eq!(markers(fx).await, Vec::<String>::new());
 
+    account(fx, &fx.house.carol).await;
+    membership(fx, &fx.house.carol, true).await;
     let carol = fx.house.carol.account_id().unwrap();
     let store = &fx.store;
     let owner = &fx.house.admin;
@@ -237,16 +265,22 @@ async fn inactive_binding_denies_action() {
         .await
         .unwrap();
     assert_eq!(granted.revision, 6);
+    store
+        .check_comparison(&fx.house.carol, &fx.source)
+        .await
+        .unwrap();
     assert_hidden(action(fx, &fx.house.carol, 1, PANTRY, &row).await);
     assert_hidden(action(fx, &fx.house.admin, 1, PANTRY, &row).await);
 
     let second = fx.second_row().await;
     assert_hidden(action(fx, bob_actor, 1, PANTRY, &second.row).await);
 
-    membership(fx, false).await;
+    membership(fx, bob_actor, false).await;
     assert_hidden(action(fx, bob_actor, 1, PANTRY, &row).await);
-    membership(fx, true).await;
+    membership(fx, bob_actor, true).await;
+    assert_hidden(action(fx, bob_actor, 1, PANTRY, &row).await);
     assert_eq!(markers(fx).await, Vec::<String>::new());
+    assert_eq!(grant_reader(fx, 6).await, 7);
 
     bind_bob(fx, &second, 2).await;
     assert_hidden(action(fx, bob_actor, 1, PANTRY, &second.row).await);
