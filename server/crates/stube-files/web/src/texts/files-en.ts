@@ -88,6 +88,8 @@ export const files = {
     label: "Search files",
     placeholder: "Part of a name, or words in a file",
     close: "Close search",
+    /** Said for a folder whose name is not known. */
+    here: "this folder",
     onlyIn: (folder: string) => `Only in ${folder}`,
     title: "Search your files",
     about: (folder: string | null) =>

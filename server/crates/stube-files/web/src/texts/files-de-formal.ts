@@ -1,4 +1,4 @@
-import { files as de } from "./files-de.ts";
+import { files as de, inside } from "./files-de.ts";
 import type { FilesTexts } from "./files-en.ts";
 
 /** The lists, places and search of Files in German with "Sie". */
@@ -24,12 +24,12 @@ export const files: FilesTexts = {
     ...de.search,
     title: "Ihre Dateien durchsuchen",
     about: (folder) =>
-      `Geben Sie einen Teil des Namens oder Text aus einer Datei ein${folder === null ? "" : `, um in „${folder}“ zu suchen`}.`,
+      `Geben Sie einen Teil des Namens oder Text aus einer Datei ein${folder === null ? "" : `, um in ${inside(folder)} zu suchen`}.`,
     short: "Geben Sie noch etwas mehr ein",
     noneWord:
       "Versuchen Sie es mit einem ganzen Wort oder mindestens drei Buchstaben.",
     noneIn: (folder) =>
-      `Es wurde nur in „${folder}“ gesucht. Schalten Sie die Einschränkung aus, um alle Dateien zu durchsuchen.`,
+      `Es wurde nur in ${inside(folder)} gesucht. Schalten Sie die Einschränkung aus, um alle Dateien zu durchsuchen.`,
     noneAbout:
       "Prüfen Sie die Schreibweise oder versuchen Sie es mit weniger Wörtern.",
   },

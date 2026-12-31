@@ -71,6 +71,7 @@ const TRANSLATED_FILES = [
 /** The same for Files and Notes, whose windows are translated one after the other. */
 const TRANSLATED_IN_FILES = [
   "ActionSheet.svelte",
+  "App.svelte",
   "asking.svelte.ts",
   "file-actions.ts",
   "file-at.ts",

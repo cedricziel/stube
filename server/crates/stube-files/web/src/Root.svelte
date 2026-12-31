@@ -10,7 +10,6 @@
   import { toProblem } from "./api.ts";
   import App from "./App.svelte";
   import { type Leaving, followRoutes } from "./leave.ts";
-  import LinkView from "./LinkView.svelte";
   import { provideTexts, type WindowTexts } from "./texts/context.ts";
   import Viewer from "./Viewer.svelte";
 
@@ -82,7 +81,14 @@
     back={link && from ? fillRoute("/folder/{id}", { id: from }) : undefined}
   />
 {:else if link}
-  <LinkView {ctx} root={link} id={folder ?? link} {came} />
+  <!-- Only a visitor with a link needs it, so it stays out of the start of Files. -->
+  {#await import("./LinkView.svelte")}
+    <Spinner />
+  {:then { default: LinkView }}
+    <LinkView {ctx} root={link} id={folder ?? link} {came} />
+  {:catch error}
+    <ProblemView problem={toProblem(error)} />
+  {/await}
 {:else if saving}
   {#await import("./SaveToFiles.svelte")}
     <Spinner />

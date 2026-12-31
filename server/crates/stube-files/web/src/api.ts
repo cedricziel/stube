@@ -62,10 +62,16 @@ export const clientProblem = (title: string, detail: string): ProblemError =>
   new ProblemError({ type: "about:blank", title, detail }, new Response(null, { status: 503 }));
 
 /** The problem to show for a failed load; anything but a server problem is a lost connection. */
-export const toProblem = (error: unknown): ProblemError =>
+export const toProblem = (
+  error: unknown,
+  offline = {
+    title: "Files could not be loaded",
+    detail: "Check your connection and try again.",
+  },
+): ProblemError =>
   error instanceof ProblemError
     ? error
-    : clientProblem("Files could not be loaded", "Check your connection and try again.");
+    : clientProblem(offline.title, offline.detail);
 
 export async function listSpaces(
   api: ApiAccess,
