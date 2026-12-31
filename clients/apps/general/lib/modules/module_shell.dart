@@ -2507,6 +2507,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               onTap: _searchHousehold,
             ),
           StubeValueTile(
+            icon: 'key',
             title: says.sessions,
             value: says.sessionsMeaning,
             onTap: _openAccountPage,
@@ -2514,6 +2515,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           if (defaultTargetPlatform == TargetPlatform.macOS &&
               widget.session.tokens.household != null)
             StubeValueTile(
+              icon: 'cloud-off',
               title: says.offlineFolder,
               value: says.offlineFolderMeaning,
               onTap: () => _openAccountPage(offline: true),
@@ -2522,6 +2524,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
               defaultTargetPlatform == TargetPlatform.macOS &&
               widget.session.tokens.household != null)
             StubeValueTile(
+              icon: 'download',
               title: says.checkedCopy,
               value: says.checkedCopyMeaning,
               onTap: () => _openAccountPage(copy: true),

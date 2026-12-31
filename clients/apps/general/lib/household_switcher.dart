@@ -324,6 +324,7 @@ class _HouseholdSwitcherState extends State<HouseholdSwitcher> {
         if (_current case final current?
             when !widget.compact && _problem == null && !_switching)
           StubeValueTile(
+            icon: 'people',
             title: _says.householdMembers,
             value: _says.peopleAndRoles,
             onTap: () => widget.openMembers(current),
