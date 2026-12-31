@@ -529,8 +529,11 @@ abstract class HubTexts {
   /// Hub could not show a web page.
   String get noWebView;
 
-  /// Opens which notices the person gets, and the title there.
+  /// Opens which notices the person gets.
   String get notificationSettings;
+
+  /// The title of the page with the switches; short enough for a narrow bar.
+  String get chooseNotifications;
 
   /// While the notices are read.
   String get loadingNotifications;

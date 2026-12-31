@@ -1791,13 +1791,13 @@ void main() {
     await startPreviewTest(t, client);
     expect(
       find.bySemanticsLabel(
-        'Photo 1, 2026-01-01 00:00, motion photo, favourite',
+        'Photo 1, Thursday, January 1, 2026 · 12:00 AM, motion photo, favourite',
       ),
       findsOneWidget,
     );
     expect(
       find.bySemanticsLabel(
-        'Item 2, 2026-01-01 00:00, video, 1 minute 5 seconds',
+        'Item 2, Thursday, January 1, 2026 · 12:00 AM, video, 1 minute 5 seconds',
       ),
       findsOneWidget,
     );
@@ -1808,7 +1808,7 @@ void main() {
     await tapAndSettle(
       t,
       find.bySemanticsLabel(
-        'Photo 1, 2026-01-01 00:00, motion photo, favourite',
+        'Photo 1, Thursday, January 1, 2026 · 12:00 AM, motion photo, favourite',
       ),
     );
     await waitForStill(t);
@@ -1858,7 +1858,10 @@ void main() {
     expect(viewer, findsNothing);
     expect(find.text('Denied'), findsOneWidget);
     expect(find.text('Load more album contents'), findsNothing);
-    expect(find.bySemanticsLabel('Photo 1, 2026-01-01 00:00'), findsNothing);
+    expect(
+      find.bySemanticsLabel('Photo 1, Thursday, January 1, 2026 · 12:00 AM'),
+      findsNothing,
+    );
     expect(find.byTooltip('Show all items'), findsNothing);
     expect(tileFor(_assetId('one')), findsNothing);
   });
