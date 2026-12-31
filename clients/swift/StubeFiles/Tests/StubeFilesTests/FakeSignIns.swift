@@ -40,6 +40,7 @@ final class Tokens: @unchecked Sendable {
     var asked: [String] { lock.withLock { bodies } }
     var revoked: [String] { lock.withLock { ended } }
     func allow(_ token: String) { lock.withLock { _ = valid.insert(token) } }
+    func refuseAll() { lock.withLock { valid = [] } }
     func goOffline(_ value: Bool) { lock.withLock { offline = value } }
 
     func send(_ request: URLRequest) async throws -> (Data, Int) {

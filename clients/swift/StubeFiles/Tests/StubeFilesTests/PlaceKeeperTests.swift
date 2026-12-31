@@ -25,7 +25,8 @@ private struct Rig {
     private let stores = Stores()
 
     var keeper: PlaceKeeper {
-        PlaceKeeper(places: system) { [tokens, stores] in SignIn(store: stores.at($0), send: tokens.send) }
+        PlaceKeeper(places: system, pause: .zero) { [tokens, stores] in SignIn(store: stores.at($0), send: tokens.send)
+        }
     }
 
     func token(_ owner: PlaceOwner) -> String? { stores.at(owner.identifier).token }
@@ -129,6 +130,36 @@ private func turnOn(_ rig: Rig, _ owner: PlaceOwner = flat, code: String = "code
     try rig.lose(flat)
     try await rig.keeper.tidy()
     #expect(try await rig.keeper.state() == .off)
+}
+
+@Test func aClientOfAnEndedSignInTakesThePlaceOut() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    let place = rig.keeper.client(of: flat.identifier)
+    _ = try await place(false)
+    #expect(try await rig.keeper.state() == .on(flat))
+
+    rig.tokens.goOffline(true)
+    await #expect(throws: URLError.self) { _ = try await place(true) }
+    #expect(try await rig.keeper.state() == .on(flat))
+
+    rig.tokens.goOffline(false)
+    rig.tokens.refuseAll()
+    await #expect(throws: SignInError.ended) { _ = try await place(true) }
+    for _ in 0..<500 where try await rig.keeper.state() != .off { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(try await rig.keeper.state() == .off)
+}
+
+@Test func anEndedSignInKeepsADraft() async throws {
+    let rig = Rig()
+    try await turnOn(rig)
+    let place = rig.keeper.client(of: flat.identifier)
+    await rig.system.holdDraft(true)
+    rig.tokens.refuseAll()
+    await #expect(throws: SignInError.ended) { _ = try await place(true) }
+    // Time for a wrong removal to happen.
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(try await rig.keeper.state() == .ended(flat))
 }
 
 @Test func endsHereEvenWithoutTheServer() async throws {
