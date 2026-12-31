@@ -1737,16 +1737,21 @@
         NextcloudPreview = await lazily(w.pages.preview, import("./NextcloudPreview.svelte"));
       },
     },
-    {
-      id: "note",
-      label: note ? w.tools.resumeNote : w.tools.offlineNote,
-      icon: "file-text",
-      disabled: !note && !canCreate,
-      onselect: () => {
-        if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
-        editing = true;
-      },
-    },
+    // Where nothing can be added, only a note that is already open can go on.
+    ...(closed && !note
+      ? []
+      : [
+          {
+            id: "note",
+            label: note ? w.tools.resumeNote : w.tools.offlineNote,
+            icon: "file-text" as const,
+            disabled: !note && !canCreate,
+            onselect: () => {
+              if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+              editing = true;
+            },
+          },
+        ]),
     {
       id: "bills",
       label: w.tools.bills,
