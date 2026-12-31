@@ -16,6 +16,7 @@ import 'album_page.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_archive_save.dart';
+import 'photos_kept_notice.dart';
 import 'photos_library_failure.dart';
 import 'photos_library_filter.dart';
 import 'photos_library_go_to_month.dart';
@@ -1776,21 +1777,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   Widget _reauthenticationMessage() => _scrollableStatus(
     Padding(
       padding: AlbumPage.inset(context),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.info(message: _says.signInToView),
-          ),
-          if (widget.onReauthenticate != null)
-            FilledButton(
-              onPressed: _isDestinationVisible ? widget.onReauthenticate : null,
-              child: Text(_says.signInAgain),
+      child: widget.onReauthenticate == null
+          ? Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.info(message: _says.signInToView),
+            )
+          : PhotosKeptNotice(
+              message: _says.signInToView,
+              signIn: (
+                label: _says.signInAgain,
+                onPressed: _isDestinationVisible
+                    ? widget.onReauthenticate
+                    : null,
+              ),
             ),
-        ],
-      ),
     ),
   );
 

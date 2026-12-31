@@ -226,6 +226,30 @@ When an API call returns 401 with problem type `urn:stube:problem:unauthenticate
 - **WHEN** the person used "Sign out everywhere" or removed the device, and the refresh answers `invalid_grant`
 - **THEN** Photos signs the account out at once
 
+### Requirement: Photos keeps what a refused load was to replace
+
+While the sign-in has not ended, Photos' album list and an open album SHALL keep what they show when a read is refused with 401 or fails, say why and offer "Try again", and after a 401 also "Sign in again". A 403 or 404 for the content and an ended sign-in SHALL remove it. A first read with nothing to show SHALL say so in its place. One account SHALL NOT see what another one's screen kept. Hub is unchanged.
+
+#### Scenario: A refresh is refused
+
+- **WHEN** an album with photos is refreshed and the server answers 401 although the sign-in has not ended
+- **THEN** its photos and pictures stay, with "Try again" and "Sign in again"
+
+#### Scenario: A refresh fails
+
+- **WHEN** the refresh of an open album finds the server unavailable
+- **THEN** its photos stay, with why and "Try again"
+
+#### Scenario: Access was taken
+
+- **WHEN** the read answers 403 or 404, the server ended the sign-in, or the phone lost its token
+- **THEN** the photos are removed
+
+#### Scenario: Another account
+
+- **WHEN** another account is opened after a screen kept refused content
+- **THEN** none of that content is shown
+
 ### Requirement: Household switching
 
 An account that is a member of several households SHALL switch households by token exchange of its current refresh token with the target household's global id. Local caches, sync states and backup devices SHALL be keyed by server, account and household.

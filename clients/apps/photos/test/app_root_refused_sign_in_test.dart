@@ -1,12 +1,7 @@
 // A server that refuses a fresh token has not ended the sign-in: the person stays signed in and
 // is asked to sign in again. Only a sign-in that really ended signs them out.
 
-import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
-import 'package:jose_plus/jose.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/main.dart';
 import 'package:photos/signed_in_screen.dart';
@@ -15,139 +10,20 @@ import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
-import 'support/identity_fixture.dart';
-import 'support/jpeg_fixtures.dart';
+import 'support/refusing_server.dart';
 
-const _albumId = 'stube:photos:album:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4a1';
-const _photo = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c401';
-const _video = 'stube:photos:asset:018f0f3e-8b2a-7c11-9a4d-6d10a2b3c402';
 const _librarySays = 'Sign in again to view your library.';
 const _albumSays = 'Sign in again to view your albums.';
 const _dialogTitle = 'Sign in again to view your library';
 
-/// A server that signs people in and serves one album, until told to refuse.
-class _Server {
-  _Server()
-    : identity = FakeServer(JsonWebKey.generate('RS256', keyBitLength: 2048))
-        ..browser = browser0 {
-    client = MockClient(_answer);
-  }
-
-  static final browser0 = FakeBrowser()..answer = FakeBrowser.approveOwn;
-
-  final FakeServer identity;
-  late final http.Client client;
-
-  /// Which API requests are refused.
-  bool Function(Uri url) refuses = (_) => false;
-
-  /// The server ended the sign-in: a refresh answers `invalid_grant`.
-  var ended = false;
-
-  /// Runs before each refusal.
-  void Function(Uri url)? onRefused;
-
-  final refused = <String>[];
-
-  Future<http.Response> _answer(http.Request request) async {
-    final path = request.url.path;
-    if (path == '/oauth/token' &&
-        request.bodyFields['grant_type'] == 'refresh_token') {
-      if (ended) return _json({'error': 'invalid_grant'}, 400);
-      return _json({
-        'access_token': accessToken,
-        'refresh_token': refreshToken,
-        'token_type': 'Bearer',
-        'expires_in': 3600,
-        'scope': 'openid offline_access core:read core:write',
-      });
-    }
-    if (path.startsWith('/api/') && refuses(request.url)) {
-      refused.add(path);
-      onRefused?.call(request.url);
-      return http.Response(
-        jsonEncode({
-          'type': 'urn:stube:problem:unauthenticated',
-          'title': 'Unauthorized',
-          'status': 401,
-        }),
-        401,
-        headers: {'content-type': 'application/problem+json'},
-      );
-    }
-    if (path == '/api/photos/v1/timeline/buckets') {
-      return _json({'buckets': <Object>[]});
-    }
-    if (path == '/api/photos/v1/albums') {
-      return _json({
-        'items': request.url.queryParameters['shared'] == 'true'
-            ? <Object>[]
-            : [_album],
-        'next_cursor': null,
-      });
-    }
-    if (path.endsWith('/assets') && path.contains('/albums/')) {
-      return _json({
-        'items': [_asset(_photo, 'photo'), _asset(_video, 'video')],
-        'next_cursor': null,
-      });
-    }
-    if (path.contains('/albums/')) {
-      return _json({
-        ..._album,
-        'revision': 1,
-        'sort': 'taken_desc',
-        'created_at': '2026-01-01T00:00:00Z',
-        'audience': {'everyone': false, 'accounts': <Object>[]},
-      });
-    }
-    if (path.endsWith('/members')) {
-      return _json({'items': <Object>[], 'next_cursor': null});
-    }
-    if (path.contains('/thumbnail/')) {
-      return http.Response.bytes(jpegBaseline420, 200);
-    }
-    final copy = http.Request(request.method, request.url)
-      ..headers.addAll(request.headers)
-      ..bodyBytes = request.bodyBytes;
-    return http.Response.fromStream(await identity.client.send(copy));
-  }
-
-  static final _album = {
-    'count': 2,
-    'description': '',
-    'id': _albumId,
-    'role': 'owner',
-    'shared': false,
-    'title': 'Summer',
-    'updated_at': '2026-01-01T00:00:00Z',
-  };
-
-  static Map<String, Object> _asset(String id, String kind) => {
-    'archived': false,
-    'favourite': false,
-    'has_motion': false,
-    'id': id,
-    'kind': kind,
-    'taken_local': '2026-01-01T00:00:00',
-    'thumb_v': 'v1',
-  };
-
-  static http.Response _json(Object body, [int status = 200]) => http.Response(
-    jsonEncode(body),
-    status,
-    headers: {'content-type': 'application/json'},
-  );
-}
-
 void main() {
   late Phone phone;
-  late _Server server;
+  late RefusingServer server;
 
   setUp(() async {
     phone = await Phone.create();
-    server = _Server();
-    _Server.browser0.opened.clear();
+    server = RefusingServer();
+    RefusingServer.browser0.opened.clear();
   });
   tearDown(() => phone.dispose());
 
@@ -167,7 +43,7 @@ void main() {
         openStorage: phone.open,
         secrets: phone.secrets,
         lockTimeout: const Duration(seconds: 2),
-        browser: _Server.browser0,
+        browser: RefusingServer.browser0,
       ),
     );
     await settle(tester);
@@ -321,7 +197,7 @@ void main() {
       await open(tester);
       await openAlbum(tester);
       server.refuses = (url) => url.path.endsWith('/thumbnail/preview');
-      await openItem(tester, _photo);
+      await openItem(tester, photoId);
       await until(tester, () => shows(_dialogTitle), 'the sign-in question');
       await cancelSignIn(tester);
 
@@ -343,14 +219,14 @@ void main() {
     },
   );
 
-  for (final (kind, id) in [('photo', _photo), ('video', _video)]) {
+  for (final (kind, id) in [('photo', photoId), ('video', videoId)]) {
     testWidgets('opening a $kind clears the earlier sign-in message', (
       tester,
     ) async {
       await open(tester);
       await openAlbum(tester);
       server.refuses = (url) => url.path.endsWith('/thumbnail/preview');
-      await openItem(tester, _photo);
+      await openItem(tester, photoId);
       await until(tester, () => shows(_dialogTitle), 'the sign-in question');
       await cancelSignIn(tester);
       expect(find.text(_albumSays), findsOneWidget);
@@ -368,7 +244,7 @@ void main() {
     await open(tester);
     await openAlbum(tester);
     server.refuses = (url) => url.path.contains('/assets/');
-    await openItem(tester, _video);
+    await openItem(tester, videoId);
     await until(tester, () => shows(_dialogTitle), 'the sign-in question');
     await cancelSignIn(tester);
 
@@ -408,7 +284,7 @@ void main() {
     await open(tester);
     await openAlbum(tester);
     server.refuses = (url) => url.path.endsWith('/thumbnail/preview');
-    await openItem(tester, _photo);
+    await openItem(tester, photoId);
     await until(tester, () => shows(_dialogTitle), 'the sign-in question');
     final before = session(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
@@ -419,12 +295,12 @@ void main() {
     );
     await elapse(tester);
     expect(find.byType(SignInPanel), findsNothing);
-    expect(_Server.browser0.opened, hasLength(1));
+    expect(RefusingServer.browser0.opened, hasLength(1));
     expect(find.text(_albumSays, skipOffstage: false), findsNothing);
 
     await openAlbum(tester);
     expect(find.text(_albumSays), findsNothing);
-    await openItem(tester, _photo);
+    await openItem(tester, photoId);
     await until(tester, () => shows(_dialogTitle), 'the question once more');
     await cancelSignIn(tester);
     expect(find.text(_albumSays), findsOneWidget);
@@ -466,7 +342,7 @@ void main() {
         'the album',
       );
       await elapse(tester);
-      await openItem(tester, _photo);
+      await openItem(tester, photoId);
       await until(tester, () => failed.isNotEmpty, 'the report');
 
       expect(find.text(_albumSays), findsNothing);
