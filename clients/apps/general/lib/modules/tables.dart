@@ -13,6 +13,8 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_module/stube_module.dart' show StubeClient;
 import 'package:stube_ui/stube_ui.dart';
 
+import '../texts/problem_words.dart';
+
 part 'tables_copy.dart';
 part 'tables_export.dart';
 part 'tables_publication.dart';
@@ -91,12 +93,17 @@ bool _isDenied(StubeProblem problem) =>
 
 enum _TablesText {
   couldNotLoadTable,
+  couldNotLoadTables,
   couldNotLoadRows,
   couldNotOpenRow,
   noThousandsPoint,
   typeDate,
+  typeNumber,
+  valueTooLong,
   enterTableName,
   enterColumnName,
+  nameTooLong,
+  columnExists,
   retryExpired,
   couldNotSave,
   changedTable,
@@ -108,12 +115,17 @@ enum _TablesText {
 
 String _tablesText(_TablesCopy copy, _TablesText text) => switch (text) {
   _TablesText.couldNotLoadTable => copy.couldNotLoadTable,
+  _TablesText.couldNotLoadTables => copy.couldNotLoadTables,
   _TablesText.couldNotLoadRows => copy.couldNotLoadRows,
   _TablesText.couldNotOpenRow => copy.couldNotOpenRow,
   _TablesText.noThousandsPoint => copy.noThousandsPoint,
   _TablesText.typeDate => copy.typeDate,
+  _TablesText.typeNumber => copy.typeNumber,
+  _TablesText.valueTooLong => copy.valueTooLong,
   _TablesText.enterTableName => copy.enterTableName,
   _TablesText.enterColumnName => copy.enterColumnName,
+  _TablesText.nameTooLong => copy.nameTooLong,
+  _TablesText.columnExists => copy.columnExists,
   _TablesText.retryExpired => copy.retryExpired,
   _TablesText.couldNotSave => copy.couldNotSave,
   _TablesText.changedTable => copy.changedTable,
@@ -123,7 +135,16 @@ String _tablesText(_TablesCopy copy, _TablesText text) => switch (text) {
   _TablesText.couldNotDelete => copy.couldNotDelete,
 };
 
-String? _problemText(StubeProblem problem) {
+/// What is wrong with the trimmed [name] of a table or column, or null. The server counts
+/// bytes, so an umlaut counts twice.
+_TablesText? _nameProblem(String name, {required _TablesText ifEmpty}) {
+  if (name.isEmpty) return ifEmpty;
+  return utf8.encode(name).length > 256 ? _TablesText.nameTooLong : null;
+}
+
+/// Why the server refused, in the language of [copy].
+String _problemText(_TablesCopy copy, StubeProblem problem) {
+  if (copy.german) return problemWordsIn(copy.language, problem);
   final errors = problem.extensions['errors'];
   if (errors is List) {
     for (final item in errors) {
@@ -135,7 +156,12 @@ String? _problemText(StubeProblem problem) {
   return problem.detail ?? problem.title;
 }
 
-String? _fieldErrorText(StubeProblem? problem, String fieldId) {
+/// What the server says about one field, or null.
+String? _fieldErrorText(
+  _TablesCopy copy,
+  StubeProblem? problem,
+  String fieldId,
+) {
   if (problem == null) return null;
   final errors = problem.extensions['errors'];
   if (errors is! List) return null;
@@ -148,10 +174,20 @@ String? _fieldErrorText(StubeProblem? problem, String fieldId) {
         pointer == '/cells/$fieldId/value' ||
         pointer == '/name' ||
         pointer == '/title') {
-      return detail;
+      return copy.german ? copy.valueRefused : detail;
     }
   }
   return null;
+}
+
+/// What went wrong: the server's [problem], or what Hub knows itself.
+String? _failureText(
+  _TablesCopy copy,
+  StubeProblem? problem,
+  _TablesText? kind,
+) {
+  if (problem != null) return _problemText(copy, problem);
+  return kind == null ? null : _tablesText(copy, kind);
 }
 
 StubeProblem _unavailable(String message) => StubeProblem(
@@ -291,9 +327,9 @@ class _TablesState extends State<_Tables> {
   bool _loadingDetail = false;
   StubeProblem? _problem;
   _TablesText? _problemKind;
-  String? _notice;
+  StubeProblem? _notice;
   _TablesText? _noticeKind;
-  String? _listNotice;
+  StubeProblem? _listNotice;
   _TablesText? _listNoticeKind;
   bool _creating = false;
   bool _shareOpen = false;
@@ -652,17 +688,15 @@ class _TablesState extends State<_Tables> {
       }
       if (_inExplicitRoute) return;
       if (quiet && _tables != null) {
-        final text = _problemText(e);
         setState(() {
-          _listNotice = text;
-          _listNoticeKind = text == null ? _TablesText.couldNotLoadTable : null;
+          _listNotice = e;
+          _listNoticeKind = null;
         });
         return;
       }
       setState(() {
         _problem = e;
         _problemKind = null;
-        _tables ??= const <HouseholdTable>[];
       });
     } on Object {
       if (!_alive() || run != _listRun || route != _routeGeneration) return;
@@ -670,14 +704,13 @@ class _TablesState extends State<_Tables> {
       if (quiet && _tables != null) {
         setState(() {
           _listNotice = null;
-          _listNoticeKind = _TablesText.couldNotLoadTable;
+          _listNoticeKind = _TablesText.couldNotLoadTables;
         });
         return;
       }
       setState(() {
         _problem = null;
-        _problemKind = _TablesText.couldNotLoadTable;
-        _tables ??= const <HouseholdTable>[];
+        _problemKind = _TablesText.couldNotLoadTables;
       });
     }
   }
@@ -825,11 +858,10 @@ class _TablesState extends State<_Tables> {
         return;
       }
       if (refresh && _table != null) {
-        final text = _problemText(e);
         setState(() {
           _loadingDetail = false;
-          _notice = text;
-          _noticeKind = text == null ? _TablesText.couldNotLoadTable : null;
+          _notice = e;
+          _noticeKind = null;
           if (_table?.role == TableRole.owner &&
               _publication.kind == _PublicationKind.unknown) {
             _publication = const _PublicationState.failed();
@@ -1364,11 +1396,10 @@ class _TablesState extends State<_Tables> {
   }
 
   String? _noticeFor(_TablesCopy copy) =>
-      _notice ?? (_noticeKind == null ? null : _tablesText(copy, _noticeKind!));
+      _failureText(copy, _notice, _noticeKind);
 
   String? _listNoticeFor(_TablesCopy copy) =>
-      _listNotice ??
-      (_listNoticeKind == null ? null : _tablesText(copy, _listNoticeKind!));
+      _failureText(copy, _listNotice, _listNoticeKind);
 
   @override
   Widget build(BuildContext context) {
@@ -1520,13 +1551,15 @@ class _TablesState extends State<_Tables> {
         if (_creating) SizedBox(height: tokens.space4),
         _noticeBlock(_listNoticeFor(copy)),
         _noticeBlock(_noticeFor(copy)),
-        if (tables.isEmpty)
-          StubeEmptyState(
-            icon: 'grid',
-            title: copy.noTablesTitle,
-            description: copy.noTablesDescription,
-          )
-        else
+        if (tables.isEmpty) ...[
+          // A list that did not load is not an empty one.
+          if (_listNoticeFor(copy) == null)
+            StubeEmptyState(
+              icon: 'grid',
+              title: copy.noTablesTitle,
+              description: copy.noTablesDescription,
+            ),
+        ] else
           Card(
             margin: EdgeInsets.zero,
             child: Column(
@@ -2241,7 +2274,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
   final _draft = _DraftWrite();
   bool _busy = false;
   _TablesText? _failedKind;
-  String? _failedServer;
+  StubeProblem? _failedServer;
 
   @override
   void dispose() {
@@ -2252,9 +2285,10 @@ class _CreateTableFormState extends State<_CreateTableForm> {
   Future<void> _create() async {
     if (_busy) return;
     final title = _name.text.trim();
-    if (title.isEmpty) {
+    final wrong = _nameProblem(title, ifEmpty: _TablesText.enterTableName);
+    if (wrong != null) {
       setState(() {
-        _failedKind = _TablesText.enterTableName;
+        _failedKind = wrong;
         _failedServer = null;
       });
       return;
@@ -2286,7 +2320,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
       }
       setState(() {
         _failedKind = null;
-        _failedServer = _problemText(e);
+        _failedServer = e;
       });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
@@ -2303,9 +2337,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
-    final failed =
-        _failedServer ??
-        (_failedKind == null ? null : _tablesText(copy, _failedKind!));
+    final failed = _failureText(copy, _failedServer, _failedKind);
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -2324,6 +2356,7 @@ class _CreateTableFormState extends State<_CreateTableForm> {
               decoration: InputDecoration(
                 labelText: copy.tableName,
                 errorText: failed,
+                errorMaxLines: 4,
               ),
               onSubmitted: (_) => unawaited(_create()),
             ),
@@ -2387,7 +2420,10 @@ class _SchemaEditorState extends State<_SchemaEditor> {
   bool _reloading = false;
   bool _conflict = false;
   _TablesText? _failedKind;
-  String? _failedServer;
+  StubeProblem? _failedServer;
+
+  /// What is wrong with the typed name.
+  _TablesText? _nameKind;
   StubeProblem? _refused;
 
   @override
@@ -2411,17 +2447,29 @@ class _SchemaEditorState extends State<_SchemaEditor> {
   Future<void> _save() async {
     if (_busy || _reloading || _conflict) return;
     final name = _name.text.trim();
-    if (name.isEmpty) {
+    final columns = widget.mode != _SchemaMode.renameTable;
+    final taken =
+        columns &&
+        _base.fields.any((f) => f.id != widget.field?.id && f.name == name);
+    final wrong =
+        _nameProblem(
+          name,
+          ifEmpty: columns
+              ? _TablesText.enterColumnName
+              : _TablesText.enterTableName,
+        ) ??
+        (taken ? _TablesText.columnExists : null);
+    if (wrong != null) {
       setState(() {
-        _failedKind = widget.mode == _SchemaMode.renameTable
-            ? _TablesText.enterTableName
-            : _TablesText.enterColumnName;
+        _nameKind = wrong;
+        _failedKind = null;
         _failedServer = null;
       });
       return;
     }
     setState(() {
       _busy = true;
+      _nameKind = null;
       _failedKind = null;
       _failedServer = null;
       _refused = null;
@@ -2466,7 +2514,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
       setState(() {
         _refused = e;
         _failedKind = null;
-        _failedServer = _problemText(e);
+        _failedServer = e;
       });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
@@ -2534,9 +2582,7 @@ class _SchemaEditorState extends State<_SchemaEditor> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
     final theme = Theme.of(context);
-    final failed =
-        _failedServer ??
-        (_failedKind == null ? null : _tablesText(copy, _failedKind!));
+    final failed = _failureText(copy, _failedServer, _failedKind);
     final title = _schemaTitle(widget.mode, copy);
     final description = _schemaDescription(widget.mode, copy);
     final kinds = [
@@ -2567,9 +2613,15 @@ class _SchemaEditorState extends State<_SchemaEditor> {
               labelText: widget.mode == _SchemaMode.renameTable
                   ? copy.tableName
                   : copy.columnName,
-              errorText: _fieldErrorText(_refused, '/name'),
+              errorText: _nameKind == null
+                  ? _fieldErrorText(copy, _refused, '/name')
+                  : _tablesText(copy, _nameKind!),
+              errorMaxLines: 4,
             ),
-            onChanged: (_) => setState(() => _refused = null),
+            onChanged: (_) => setState(() {
+              _refused = null;
+              _nameKind = null;
+            }),
             onSubmitted: (_) => unawaited(_save()),
           ),
           if (widget.mode == _SchemaMode.addField) ...[
@@ -2670,7 +2722,7 @@ class _RowEditorState extends State<_RowEditor> {
   bool _conflict = false;
   bool _confirmingDelete = false;
   _TablesText? _failedKind;
-  String? _failedServer;
+  StubeProblem? _failedServer;
   StubeProblem? _refused;
 
   /// What is wrong with a typed value, by field, before anything is sent.
@@ -2881,7 +2933,7 @@ class _RowEditorState extends State<_RowEditor> {
       setState(() {
         _refused = e;
         _failedKind = null;
-        _failedServer = _problemText(e);
+        _failedServer = e;
       });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
@@ -2987,7 +3039,7 @@ class _RowEditorState extends State<_RowEditor> {
       }
       setState(() {
         _failedKind = null;
-        _failedServer = _problemText(e);
+        _failedServer = e;
       });
     } on Object {
       if (!mounted || !widget.isCurrent()) return;
@@ -3005,9 +3057,7 @@ class _RowEditorState extends State<_RowEditor> {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
     final theme = Theme.of(context);
-    final failed =
-        _failedServer ??
-        (_failedKind == null ? null : _tablesText(copy, _failedKind!));
+    final failed = _failureText(copy, _failedServer, _failedKind);
     final base = _base;
     final isNew = base == null;
     final active = !_busy && !_reloading && !_removing;
@@ -3085,7 +3135,7 @@ class _RowEditorState extends State<_RowEditor> {
                         labelText: field.name,
                         errorText: switch (_mistyped[field.id]) {
                           final problem? => _tablesText(copy, problem),
-                          null => _fieldErrorText(_refused, field.id),
+                          null => _fieldErrorText(copy, _refused, field.id),
                         },
                         errorMaxLines: 4,
                       ),
