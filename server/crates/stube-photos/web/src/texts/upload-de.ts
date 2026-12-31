@@ -14,7 +14,7 @@ function words(polite: boolean): UploadTexts {
     adding: "Wird zum Album hinzugefügt",
     uploading: (count) => (count === 1 ? "1 Foto wird hochgeladen" : `${String(count)} Fotos werden hochgeladen`),
     notes: {
-      unsupported: "Kein Foto oder Video, das Fotos anzeigen kann",
+      unsupported: "Die App „Fotos“ kann diese Datei nicht anzeigen",
       empty: "Diese Datei ist leer",
       unknown: `Der Ablageort ließ sich nicht prüfen. ${say("Versuche", "Versuchen Sie")} es noch einmal.`,
       switched: say(
