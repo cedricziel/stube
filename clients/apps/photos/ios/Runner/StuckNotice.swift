@@ -48,7 +48,7 @@ enum StuckNoticeChannel {
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
         result(true)
-      case "openSettings":
+      case "showSettings":
         if let url = URL(string: UIApplication.openSettingsURLString) {
           UIApplication.shared.open(url)
         }

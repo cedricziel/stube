@@ -44,5 +44,5 @@ final class FakeStuckNotice implements StuckNoticePlatform {
   }
 
   @override
-  Future<void> openSettings() async => settingsOpened++;
+  Future<void> showSettings() async => settingsOpened++;
 }
