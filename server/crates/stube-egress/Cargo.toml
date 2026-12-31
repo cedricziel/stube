@@ -12,15 +12,18 @@ publish.workspace = true
 kind = "core"
 
 [dependencies]
+bytes.workspace = true
 if-addrs.workspace = true
 ipnet = { workspace = true, features = ["serde"] }
 reqwest = { workspace = true, default-features = false, features = ["rustls-no-provider"] }
+rustls = { workspace = true, default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs.workspace = true
+stube-sdk.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
 url.workspace = true
 
 [dev-dependencies]
-stube-sdk.workspace = true
 tokio = { workspace = true, features = ["macros"] }
 
 [lints]

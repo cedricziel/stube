@@ -5613,9 +5613,12 @@ dependencies = [
 name = "stube-egress"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "if-addrs",
  "ipnet",
  "reqwest",
+ "rustls",
+ "rustls-native-certs",
  "stube-sdk",
  "thiserror 2.0.27",
  "tokio",
