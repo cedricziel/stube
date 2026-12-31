@@ -48,7 +48,7 @@ function open(route = "/", fixtures: Record<string, unknown> = api) {
     el,
     click: async (name: string) => fireEvent.click(await ui.findByText(name)),
     close: async () => {
-      await handle.unmount();
+      await (await handle).unmount();
       el.remove();
     },
   };
@@ -123,6 +123,7 @@ test("music_retry_and_revocation", async () => {
   await ui.findByText(track.file_name);
   window.dispatchEvent(new Event("focus"));
   await ui.findByText("Not found");
+  expect(ui.getByText("Choose a library view to continue.")).toBeTruthy();
   expect(ui.queryByText(track.file_name)).toBeNull();
   expect(asked(ctx)).toHaveLength(3);
   await close();

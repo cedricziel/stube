@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import {
     isGlobalId,
     matchRoute,
@@ -14,14 +14,17 @@
     Cover,
     CoverGrid,
     IconButton,
+    inPageLanguage,
     itemMenu,
     Menu,
+    provideUiTexts,
     TextField,
     EmptyState,
     Spinner,
     ProblemView,
     type MenuItem,
     type Point,
+    type UiTexts,
   } from "@stube/ui";
   import Mounted from "./Mounted.svelte";
   import Player from "./Player.svelte";
@@ -29,7 +32,11 @@
   import type { PlayerHandle } from "./player.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } =
+    $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const t = texts();
   const views = ["albums", "artists", "tracks"] as const;
   type Schemas = components["schemas"];
@@ -267,6 +274,16 @@
     }
   }
 
+  /** Says where to go from a track, an album or an artist that is gone, unless the server does. */
+  function withWayOn(refused: ProblemError): ProblemError {
+    const { status, detail, title, type } = refused;
+    if (!id || detail || ![403, 404].includes(status)) return refused;
+    return new ProblemError(
+      { type, title, status, detail: t.chooseView },
+      new Response(null, { status }),
+    );
+  }
+
   function fail(error: unknown) {
     // Without access to one list, theirs to the others may have ended too.
     const status = error instanceof ProblemError ? error.status : 0;
@@ -276,7 +293,7 @@
     detail = undefined;
     problem =
       error instanceof ProblemError
-        ? error
+        ? withWayOn(inPageLanguage(error))
         : new ProblemError(
             { type: "urn:stube:problem:internal", title: t.loadFailed },
             new Response(null, { status: 500 }),

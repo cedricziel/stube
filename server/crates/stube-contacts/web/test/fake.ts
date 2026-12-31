@@ -131,13 +131,14 @@ export class Fake {
   private revisions = 0;
   readonly ctx;
 
-  constructor(people: Record<string, Fields>, route = "/") {
+  constructor(people: Record<string, Fields>, route = "/", locale?: string) {
     // Another person in a new browser, where nothing is hidden yet.
     localStorage.clear();
     for (const [href, contact] of Object.entries(people))
       this.put(href, contact);
     const context = createTestContext({
       route,
+      ...(locale ? { session: { locale } } : {}),
       module: { id: "contacts", version: "0" },
     });
     this.ctx = Object.create(context, {
