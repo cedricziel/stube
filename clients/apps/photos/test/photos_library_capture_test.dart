@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
+import 'package:photos/backup/stuck_notice.dart' show MethodChannelStuckNotice;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -49,6 +50,8 @@ final _syntheticPath = RegExp(
 void main() {
   late Phone phone;
   final channels = <String>[];
+  // What the channel of the stuck notice was asked: it can also prompt for notifications.
+  final stuckAsked = <String>[];
 
   setUp(() async => phone = await Phone.create());
   tearDown(() => phone.dispose());
@@ -64,9 +67,15 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     channels.clear();
+    stuckAsked.clear();
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.allMessagesHandler = (channel, handler, message) async {
       channels.add(channel);
+      if (channel == MethodChannelStuckNotice.channelName) {
+        stuckAsked.add(
+          const StandardMethodCodec().decodeMethodCall(message).method,
+        );
+      }
       return handler?.call(message);
     };
     addTearDown(() => messenger.allMessagesHandler = null);
@@ -114,7 +123,14 @@ void main() {
       if (uuid != null) expect(syntheticLibraryAssets, contains(uuid));
     }
     // Told at the start: the schedule, as the saved choice says, and the language of notices.
-    final told = {BackgroundTasks.channelName, noticeLanguageChannel.name};
+    // Asked at the start: whether a tap on the stuck notice opened the app (mobile-apps A42),
+    // and nothing else of that channel.
+    final told = {
+      BackgroundTasks.channelName,
+      noticeLanguageChannel.name,
+      MethodChannelStuckNotice.channelName,
+    };
+    expect(stuckAsked, everyElement('takeTap'));
     expect(
       channels.where(
         (name) => !name.startsWith('flutter/') && !told.contains(name),
