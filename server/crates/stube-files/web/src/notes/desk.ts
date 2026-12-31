@@ -5,9 +5,10 @@
 import type { ApiAccess } from "@stube/sdk";
 import { SvelteMap } from "svelte/reactivity";
 import type { Base, Report } from "../note-save.ts";
-import { holding, save, saveCopy } from "../note-save.ts";
+import { holding, keysOf, save, saveCopy } from "../note-save.ts";
 import type { Ticks } from "../note-tick.ts";
 import { Adding } from "./adding.svelte.ts";
+import type { Held, Sent, Shelf } from "./shelf.ts";
 
 export interface Draft {
   /** The version it replaces; unset for a note that has no file yet. */
@@ -100,8 +101,88 @@ export class Desk {
   /** The pictures on their way into the notes opened here. */
   readonly #adding = new SvelteMap<string, Adding>();
 
-  constructor(api: ApiAccess) {
+  /** The newest text of each note, for the device. Typing gets here before a save does. */
+  readonly #words = new Map<string, Draft>();
+  /** The saves on their way, as they are on the device. */
+  readonly #sending = new Map<string, Sent>();
+  readonly #shelf: Shelf | undefined;
+  /** Texts from the device that nobody has open. */
+  readonly #returned = new Set<string>();
+  readonly #back: Promise<void>;
+
+  /** Without a `shelf` nothing outlives the page. */
+  constructor(api: ApiAccess, shelf?: Shelf) {
     this.#api = api;
+    this.#shelf = shelf;
+    shelf?.from((id) => this.#held(id));
+    this.#back = this.#restore();
+  }
+
+  async #restore(): Promise<void> {
+    for (const { id, held } of (await this.#shelf?.back()) ?? []) {
+      const { draft, sent } = held;
+      this.#drafts.set(id, draft);
+      this.#words.set(id, draft);
+      this.#returned.add(id);
+      if (!sent) continue;
+      const { file, text } = sent.draft.base;
+      this.#states.set(
+        id,
+        slot(draft.base, sent.draft.base, draft.parent, draft.name, undefined, undefined, {
+          lost: { draft: sent.draft, ...(sent.reconcile && { reconcile: true }) },
+          ...(sent.reconcile && text !== undefined && { confirmed: { file, text } }),
+        }),
+      );
+    }
+  }
+
+  /** What the device should have of note `id`. */
+  #held(id: string): Held | undefined {
+    const words = this.#words.get(id);
+    if (!words?.base) return undefined;
+    const known = this.#states.get(id);
+    const state = known && same(known.pane, words.base) ? known : undefined;
+    const base = state?.confirmed ? { ...state.confirmed, etag: "" } : (state?.base ?? words.base);
+    const lost = state?.lost;
+    const from = lost?.draft.base;
+    const sent =
+      this.#sending.get(id) ??
+      (from && {
+        draft: { ...lost.draft, base: from },
+        keys: keysOf({ base: from, text: lost.draft.text, reconcile: lost.reconcile }),
+        reconcile: lost.reconcile,
+      });
+    // An undo is news to the server only while a save before it may still land.
+    if (!sent && words.text === base.text) return undefined;
+    const { parent, name } = state ?? words;
+    return { draft: { ...words, base, parent, name }, sent };
+  }
+
+  /** Keeps what was typed on the device, before it is saved. */
+  typed(id: string, draft: Draft): void {
+    this.#words.set(id, draft);
+    this.#shelf?.typed(id);
+  }
+
+  /** Saves the texts from the device that nobody has open. `told` hears what became of each. */
+  async resume(told: (draft: Draft, report: Report) => void): Promise<void> {
+    await this.#back;
+    for (const id of [...this.#returned]) {
+      const draft = this.#drafts.get(id);
+      if (!draft || !this.#returned.has(id) || this.#running.has(id)) continue;
+      const report = await this.save(id, draft);
+      if (report.unsure || report.later) continue;
+      this.#returned.delete(id);
+      told(draft, report);
+    }
+  }
+
+  /** Lets the next window have what is on the device, once the saves on their way are over. */
+  async close(): Promise<void> {
+    // The panes go in the same step, and save what is in them.
+    await Promise.resolve();
+    await Promise.all([...this.#running.values()].map((run) => run.report));
+    await this.#shelf?.close();
   }
 
   /** The pictures on their way into note `id`; `say` tells what happens when nobody has it open. */
@@ -132,6 +213,7 @@ export class Desk {
   /** Remembers a text without sending it. */
   hold(id: string, draft: Draft): void {
     this.#drafts.set(id, draft);
+    this.typed(id, draft);
   }
 
   /** Forgets a text that was refused and then taken back. A save that may have landed stays. */
@@ -139,20 +221,30 @@ export class Desk {
     const state = this.#states.get(id);
     if (this.#running.has(id) || state?.lost || state?.confirmed) return;
     this.#drafts.delete(id);
+    if (this.#words.delete(id)) void this.#shelf?.write(id);
   }
 
   drop(id: string): void {
     this.#drafts.delete(id);
     this.#states.delete(id);
     this.#epoch.set(id, (this.#epoch.get(id) ?? 0) + 1);
+    this.#words.delete(id);
+    this.#returned.delete(id);
+    void this.#shelf?.write(id);
   }
 
   #current(id: string, epoch: number): boolean {
     return (this.#epoch.get(id) ?? 0) === epoch;
   }
 
-  /** Sends one exact draft. */
-  async #send(draft: Draft, copy?: CopyRef, reconcile = false): Promise<Report> {
+  /** Sends one exact draft, which is on the device by then. */
+  async #send(id: string, draft: Draft, copy?: CopyRef, reconcile = false): Promise<Report> {
+    if (draft.base && this.#shelf) {
+      const { base, text } = draft;
+      const again = reconcile ? true : undefined;
+      this.#sending.set(id, { draft: { ...draft, base }, keys: keysOf({ base, text, reconcile: again }), reconcile: again });
+      await this.#shelf.before(id);
+    }
     const report = draft.base
       ? await save(this.#api, {
           ...draft,
@@ -354,7 +446,7 @@ export class Desk {
         name: nextName,
         within: nextWithin,
       };
-      const result = await this.#send(next, copy, true);
+      const result = await this.#send(id, next, copy, true);
       return this.#result(id, epoch, target, undefined, next, result, {
         file,
         text: sentText,
@@ -373,7 +465,7 @@ export class Desk {
       name: nextName,
       within: nextWithin,
     };
-    const result = await this.#send(sent, copy, merged);
+    const result = await this.#send(id, sent, copy, merged);
     return this.#result(
       id,
       epoch,
@@ -401,6 +493,7 @@ export class Desk {
       if (state?.lost) {
         const lost = state.lost;
         const settled = await this.#send(
+          id,
           lost.draft,
           state.copy,
           lost.reconcile === true,
@@ -425,7 +518,7 @@ export class Desk {
           name: state.name,
           within: state.within,
         };
-        const result = await this.#send(target, state.copy, true);
+        const result = await this.#send(id, target, state.copy, true);
         return this.#result(id, epoch, state, undefined, target, result, state.confirmed);
       }
       if (state?.base) {
@@ -443,7 +536,7 @@ export class Desk {
           name: state.name,
           within: state.within,
         };
-        const result = await this.#send(sent, state.copy);
+        const result = await this.#send(id, sent, state.copy);
         return this.#result(id, epoch, state, base, sent, result);
       }
       if (state) this.#states.delete(id);
@@ -461,7 +554,7 @@ export class Desk {
           : last
         : draft.base;
       const sent = { ...draft, base };
-      const result = await this.#send(sent);
+      const result = await this.#send(id, sent);
       if (!this.#current(id, epoch)) return result;
       if (result.written) {
         if (
@@ -502,11 +595,21 @@ export class Desk {
         );
       }
       return result;
-    })();
+    })().finally(() => {
+      this.#sending.delete(id);
+    });
     const run: Running = { from: draft.base, text: draft.text, report };
     this.#running.set(id, run);
-    const { written } = await report;
+    const { written, unsure: lost } = await report;
     if (this.#running.get(id) === run) this.#running.delete(id);
+    if (written && this.#current(id, epoch)) {
+      const words = this.#words.get(id);
+      if (words?.text === draft.text) this.#words.delete(id);
+      else if (words && written.base && !this.#states.has(id))
+        this.#words.set(id, { ...words, base: written.base, parent: written.parent ?? words.parent, name: written.name });
+    }
+    void this.#shelf?.write(id);
+    if (lost) this.#shelf?.stay();
     if (written && this.#current(id, epoch) && this.#drafts.get(id)?.text === draft.text) {
       this.#drafts.delete(id);
     }
@@ -515,9 +618,13 @@ export class Desk {
 
   /** What was typed into note `id` and could not be saved, once no save is running. */
   async left(id: string): Promise<Draft | undefined> {
+    await this.#back;
     await this.#ticks.get(id)?.flush();
     await this.#running.get(id)?.report;
-    return this.#drafts.get(id);
+    const draft = this.#drafts.get(id);
+    // Its page saves it from now on. An undone text has nothing to save there, only its lost save.
+    if (draft && draft.text !== draft.base?.text) this.#returned.delete(id);
+    return draft;
   }
 
   /** A new note of `book` that could not be saved, by its ID here. */

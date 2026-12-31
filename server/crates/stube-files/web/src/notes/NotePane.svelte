@@ -32,7 +32,7 @@
   import { type Entry, listNotes } from "./api.ts";
   import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
-  import { type Desk, join } from "./desk.ts";
+  import { type Desk, type Draft, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
   import { dayOf, firstLine, nameOf } from "./names.ts";
   import { Pace } from "./pace.ts";
@@ -55,6 +55,7 @@
     folder,
     who = "",
     shared = false,
+    keeps = true,
     read,
     canEdit,
     lost = false,
@@ -88,6 +89,8 @@
     read?: Read | undefined;
     /** Others can open the notebook too. */
     shared?: boolean;
+    /** Text that is not saved outlives the page. */
+    keeps?: boolean;
     canEdit: boolean;
     /** The person may no longer open the notebook. */
     lost?: boolean;
@@ -179,9 +182,20 @@
       ? text.trim() !== start.trim()
       : own && base !== undefined && text !== (ticks?.text ?? base.text),
   );
+  /** What is on the page, as the desk takes it. */
+  const drafted = (): Draft => ({
+    book: origin.book,
+    parent: entry?.parent ?? origin.folder,
+    ...(!entry && { within: origin.within }),
+    name: entry?.name ?? named ?? nameOf(text),
+    text,
+    base,
+  });
   // Taken back after a refusal: what was typed must not come back with the note.
   $effect(() => {
-    if (phase !== "ready" || saving || ticks?.waiting || !base) return;
+    if (phase !== "ready" || !base) return;
+    if (own) desk.typed(noteId, drafted());
+    if (saving || ticks?.waiting) return;
     if (text === (ticks?.text ?? base.text)) desk.release(noteId);
   });
   /** The note is a page to write in. Without its version nothing could be saved. */
@@ -622,17 +636,11 @@
     said = "";
     // Tried again by itself, what was said about it stands until there is an answer.
     if (!quiet) failure = "";
-    const draft = {
-      book: origin.book,
-      parent: from?.parent ?? origin.folder,
-      ...(!from && { within: origin.within }),
-      name: from?.name ?? named ?? nameOf(sent),
-      text: sent,
-    };
+    const draft = drafted();
     const pending = ticks;
     if (pending?.waiting) {
       // Two saves of one version would make the second a conflict.
-      desk.hold(noteId, { ...draft, base });
+      desk.hold(noteId, draft);
       const trouble = await pending.flush();
       // Somebody who leaves gets one try for the text itself, and is told what became of it.
       if (trouble && trouble.kind !== "changed" && !gone) {
@@ -997,6 +1005,11 @@
   {#if offline && changed}
     <!-- For a low window, where the line that says it has given up its room. -->
     <p class="low" role="status">{status}</p>
+    {#if !keeps}
+      <p class="unkept" role="status">
+        This browser does not keep unsaved text. Leave this page open until the note is saved.
+      </p>
+    {/if}
   {/if}
   {#if fresh && !lost}<p class="who">{who}</p>{/if}
   {#if adding}<p class="unseen" role="status">{adding.said}</p>{/if}
@@ -1174,7 +1187,8 @@
   .pane:not(:global([data-low])) > .low {
     display: none;
   }
-  .low {
+  .low,
+  .unkept {
     margin: 0;
     padding-inline: var(--space-4);
     color: var(--ink-muted);
