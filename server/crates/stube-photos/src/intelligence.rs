@@ -14,8 +14,8 @@ use stube_sdk::{
 use uuid::Uuid;
 
 use crate::PhotosConfig;
-use crate::copies::Listed;
-use crate::library::viewable_ids;
+use crate::copies::{Listed, listed_beyond};
+use crate::library::{library_ids, viewable_ids};
 use crate::status::PhotosIntelligence;
 use crate::timeline::AssetKind;
 
@@ -45,6 +45,15 @@ pub struct Wants {
     pub embedding: bool,
     /// The household setting `face_recognition`.
     pub faces: bool,
+}
+
+/// The photos in which somebody sees a person.
+#[derive(Debug)]
+pub struct PersonPhotos {
+    /// The ids of all photos they may view, of whoever.
+    pub(crate) visible: Vec<Uuid>,
+    /// Those of the person: one of identical copies and none that are hidden.
+    pub(crate) listed: Listed,
 }
 
 /// What Photos tells an implementation. Each call shares the transaction of the change it
@@ -102,8 +111,7 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
-    /// The photos of `person` that `principal` sees, one of identical copies and none they have
-    /// hidden.
+    /// The photos of `person` that `principal` sees: at least one.
     ///
     /// # Errors
     ///
@@ -114,7 +122,7 @@ pub trait PhotoIntelligence: std::fmt::Debug + Send + Sync {
         _principal: &'a Principal,
         _person: Uuid,
         _wants: Wants,
-    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+    ) -> BoxFuture<'a, Result<PersonPhotos, Problem>> {
         Box::pin(async { Err(Problem::core(CoreProblem::NotFound)) })
     }
 
@@ -167,8 +175,8 @@ impl PhotosStore {
         crate::settings::wants(self.ctx()?, scope).await
     }
 
-    /// What `principal` sees of all photos they may view: which of them stands for each, and
-    /// which they have hidden.
+    /// The ids of all photos `principal` may view, and which of them stands for each, their own
+    /// before one that others share, and which they have hidden.
     ///
     /// # Errors
     ///
@@ -177,11 +185,14 @@ impl PhotosStore {
         &self,
         tx: &mut HouseholdTx,
         principal: &Principal,
-    ) -> Result<Arc<Listed>, Problem> {
+    ) -> Result<(Vec<Uuid>, Arc<Listed>), Problem> {
         let ctx = self.ctx()?;
         let max = crate::http::config(ctx)?.max_library_set;
-        let ids = viewable_ids(tx, ctx.authz()?, principal, max).await?;
-        crate::copies::listed(tx, ctx.authz()?, principal, &ids).await
+        let authz = ctx.authz()?;
+        let ids = viewable_ids(tx, authz, principal, max).await?;
+        let library = library_ids(tx, authz, principal, max).await?;
+        let listed = listed_beyond(tx, authz, principal, &ids, &library).await?;
+        Ok((ids, listed))
     }
 
     /// The upright JPEG preview of `asset`. This checks no person's access: for a request,

@@ -9,7 +9,7 @@ use stube_sdk::scope::HouseholdTx;
 use stube_sdk::{Contributions, CoreProblem, GlobalId, ModuleCtx, Principal, Problem};
 use uuid::Uuid;
 
-use crate::intelligence::PhotosStore;
+use crate::intelligence::{PersonPhotos, PhotosStore};
 
 pub(super) const CREATED: &str = "dev.stube.photos.person.created";
 pub(super) const UPDATED: &str = "dev.stube.photos.person.updated";
@@ -24,7 +24,7 @@ pub(super) fn contribute(contributions: &mut Contributions) {
     }
 }
 
-/// The photos in which `principal` sees `person`: at least one, or the person is not found.
+/// The photos in which `principal` sees `person`, or the person is not found.
 /// The answer is the same for a person who does not exist, so nobody learns of someone who is
 /// only in photos that others keep to themselves.
 pub(super) async fn photos_of(
@@ -32,7 +32,7 @@ pub(super) async fn photos_of(
     tx: &mut HouseholdTx,
     principal: &Principal,
     person: Uuid,
-) -> Result<Vec<Uuid>, Problem> {
+) -> Result<PersonPhotos, Problem> {
     let not_found = || Problem::core(CoreProblem::NotFound);
     let object = ObjectRef::new("photos/person", person);
     let authz = store.ctx()?.authz()?;
@@ -48,7 +48,7 @@ pub(super) async fn photos_of(
     .fetch_all(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let seen = store.seen(tx, principal).await?;
+    let (visible, seen) = store.seen(tx, principal).await?;
     let photos: BTreeSet<Uuid> = photos
         .into_iter()
         .filter_map(|id| seen.seen_as(id))
@@ -56,7 +56,9 @@ pub(super) async fn photos_of(
     if photos.is_empty() {
         return Err(not_found());
     }
-    Ok(photos.into_iter().collect())
+    let photos: Vec<Uuid> = photos.into_iter().collect();
+    let listed = seen.only(&photos);
+    Ok(PersonPhotos { visible, listed })
 }
 
 /// Publishes `event` about `person`. `data` never holds a name.

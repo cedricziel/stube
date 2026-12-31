@@ -88,7 +88,9 @@ impl World {
             .reading
             .person_assets(&mut tx, principal, person, wants)
             .await;
-        photos.map_err(|problem| problem.type_uri().to_owned())
+        photos
+            .map(|photos| photos.listed.ids)
+            .map_err(|problem| problem.type_uri().to_owned())
     }
 
     /// Asks for a timeline as `principal`, on a server that knows people or does not.
@@ -259,6 +261,25 @@ async fn copies_are_one_photo_and_a_live_photos_clip_is_none() {
 }
 
 #[tokio::test]
+async fn the_callers_own_copy_is_shown_before_a_shared_one() {
+    let world = World::with_faces_on().await;
+    let (alice, bob) = (world.member("owner").await, world.member("member").await);
+    let anna = world.person(Some("Anna"), false).await;
+    // The shared one is older, which would else decide.
+    let shared = world.shows(anna, &alice).await;
+    let own = world.shows(anna, &bob).await;
+    world.allow(&alice, &through_album(shared, &bob)).await;
+    for photo in [shared, own] {
+        let same = "UPDATE m_photos.assets SET content_blake3 = decode(repeat('ab', 32), 'hex') \
+                    WHERE id = $1";
+        world.run(same, photo).await;
+    }
+
+    assert_eq!(world.seen(&bob, anna).await, Ok(vec![own]));
+    assert_eq!(world.seen(&alice, anna).await, Ok(vec![shared]));
+}
+
+#[tokio::test]
 async fn person_filter_returns_visible_assets_only() {
     let world = World::with_faces_on().await;
     let (alice, bob) = (world.member("owner").await, world.member("member").await);
@@ -320,6 +341,14 @@ async fn person_filter_refuses_whom_the_caller_does_not_see() {
     let anna = world.person(Some("Anna"), false).await;
     let photo = world.shows(anna, &alice).await;
     world.belongs(photo, &guest).await;
+    let other = household(world.test_db.db(), "Other").await;
+    let stranger = member(world.test_db.db(), other, "owner").await;
+    let link = Principal::mint_link(
+        GlobalId::from_parts("core", "link", Uuid::now_v7()).unwrap(),
+        world.home,
+        stube_sdk::principal::Jti::new("link"),
+        ["photos:read"].into_iter().collect(),
+    );
     let person = global("person", anna);
 
     for path in ["/timeline/buckets", "/timeline/buckets/2026-01"] {
@@ -328,7 +357,14 @@ async fn person_filter_refuses_whom_the_caller_does_not_see() {
             world.timeline(&alice, &of_anna, true).await.0,
             StatusCode::OK
         );
-        for (principal, knows_people) in [(&bob, true), (&guest, true), (&alice, false)] {
+        let by_link = world.timeline(&link, &of_anna, true).await;
+        assert_eq!(by_link.0, StatusCode::FORBIDDEN);
+        for (principal, knows_people) in [
+            (&bob, true),
+            (&guest, true),
+            (&stranger, true),
+            (&alice, false),
+        ] {
             let (status, problem) = world.timeline(principal, &of_anna, knows_people).await;
             assert_eq!(status, StatusCode::NOT_FOUND);
             assert_eq!(problem["type"], NOT_FOUND);

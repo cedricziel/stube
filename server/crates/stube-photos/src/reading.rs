@@ -41,7 +41,7 @@ use uuid::Uuid;
 use self::work::Work;
 use crate::PhotosConfig;
 use crate::extract::{permanent, retry};
-use crate::intelligence::{AssetRef, PhotoIntelligence, PhotosStore, Wants};
+use crate::intelligence::{AssetRef, PersonPhotos, PhotoIntelligence, PhotosStore, Wants};
 use crate::ml::{Worker, WorkerState};
 use crate::status::{PhotosIntelligence, PhotosSemantic, PhotosWorker, PhotosWorkerState};
 use crate::timeline::AssetKind;
@@ -429,7 +429,7 @@ impl PhotoIntelligence for Reading {
         principal: &'a Principal,
         person: Uuid,
         wants: Wants,
-    ) -> BoxFuture<'a, Result<Vec<Uuid>, Problem>> {
+    ) -> BoxFuture<'a, Result<PersonPhotos, Problem>> {
         Box::pin(async move {
             if !wants.faces {
                 return Err(Problem::core(CoreProblem::NotFound));

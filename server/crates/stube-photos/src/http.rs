@@ -36,7 +36,6 @@ use crate::assets;
 use crate::config::PhotosConfig;
 use crate::copies::Listed;
 use crate::intelligence::{Hook, Person, PhotoIntelligence, Wants, with_wants};
-use crate::library::viewable_ids;
 use crate::lookup::{self, PhotosLookupRequest, PhotosLookupResult};
 use crate::motion;
 use crate::pairing::{self, Candidate, Kind};
@@ -1499,9 +1498,7 @@ impl Selected<'_> {
             return Ok((list, ids, None));
         };
         let photos = hook.person_assets(tx, principal, person, wants).await?;
-        let ids = viewable_ids(tx, authz, principal, max).await?;
-        let listed = crate::copies::listed(tx, authz, principal, &ids).await?;
-        let listed = listed.only(&photos);
+        let (ids, listed) = (photos.visible, photos.listed);
         let list = timeline::bucket_list_among(tx, principal, &ids, &listed, self.kind).await?;
         Ok((list, ids, Some(listed)))
     }

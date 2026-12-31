@@ -161,7 +161,26 @@ pub(crate) async fn resolve(
     visible: &[Uuid],
     account: Option<Uuid>,
 ) -> Result<Listed, Problem> {
-    let rows = read(tx, visible).await?;
+    resolve_beyond(tx, visible, None, account).await
+}
+
+/// [`resolve`], which lists a copy in `library` before any other, when there is one: the
+/// caller can change only those.
+async fn resolve_beyond(
+    tx: &mut HouseholdTx,
+    visible: &[Uuid],
+    library: Option<&[Uuid]>,
+    account: Option<Uuid>,
+) -> Result<Listed, Problem> {
+    let mut rows = read(tx, visible).await?;
+    if let Some(library) = library {
+        let library: HashSet<&Uuid> = library.iter().collect();
+        for row in &mut rows {
+            if !library.contains(&row.id) {
+                row.rank += NOT_OWN;
+            }
+        }
+    }
     let flagged: Vec<(Uuid, bool, bool, bool)> = sqlx::query_as(
         "SELECT asset_id, favourite, archived, hidden FROM m_photos.asset_account_state \
           WHERE household_id = $1 AND account_id = $2 AND (favourite OR archived OR hidden)",
@@ -385,28 +404,55 @@ fn list(rows: &[Row], flags: &HashMap<Uuid, Flags>) -> Listed {
     listed
 }
 
+/// Added to the [`rank!`] of a copy outside the caller's library: more than any rank.
+const NOT_OWN: i32 = 10;
+
 /// One viewer's resolution takes a few megabytes at 100,000 assets, so few are kept.
 const CAPACITY: usize = 32;
 static CACHE: OnceLock<Cache<Arc<Listed>>> = OnceLock::new();
 
-/// [`resolve`], shared between the reads of one unchanged library: a transaction that has
-/// written bypasses the cache, as the bucket list does.
+/// [`resolve`] of the caller's library, shared between the reads of one unchanged library: a
+/// transaction that has written bypasses the cache, as the bucket list does.
 pub(crate) async fn listed(
     tx: &mut HouseholdTx,
     authz: &dyn Authz,
     principal: &Principal,
+    library: &[Uuid],
+) -> Result<Arc<Listed>, Problem> {
+    shared(tx, authz, principal, library, None).await
+}
+
+/// [`resolve`] of all photos the caller may view, shared as [`listed`] is.
+pub(crate) async fn listed_beyond(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
     visible: &[Uuid],
+    library: &[Uuid],
+) -> Result<Arc<Listed>, Problem> {
+    shared(tx, authz, principal, visible, Some(library)).await
+}
+
+async fn shared(
+    tx: &mut HouseholdTx,
+    authz: &dyn Authz,
+    principal: &Principal,
+    visible: &[Uuid],
+    library: Option<&[Uuid]>,
 ) -> Result<Arc<Listed>, Problem> {
     let account = principal.account_id().map(|id| id.uuid());
     let revisions = ViewerRevisions::read(tx, authz, account).await?;
-    let key = revisions.fingerprint(tx, account, "copies", None, visible);
+    let mut key = revisions.fingerprint(tx, account, "copies", None, visible);
+    if let Some(library) = library {
+        key += &revisions.fingerprint(tx, account, "library", None, library);
+    }
     let cache = CACHE.get_or_init(|| Cache::new(CAPACITY));
     if revisions.shared
         && let Some(listed) = cache.get(&key)
     {
         return Ok(listed);
     }
-    let listed = Arc::new(resolve(tx, visible, account).await?);
+    let listed = Arc::new(resolve_beyond(tx, visible, library, account).await?);
     if revisions.shared {
         cache.put(key, Arc::clone(&listed));
     }
