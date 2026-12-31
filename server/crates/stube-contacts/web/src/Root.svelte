@@ -967,16 +967,20 @@
               opened={({ book, href }: Card) => (linked = { book, href })}
             >
               {#snippet actions(card: Card)}
-                {#each actionsOf(card, card).reverse() as action (action.id)}
-                  {#if action.id !== "move"}
-                    <Button
-                      variant={action.danger ? "quiet" : "secondary"}
-                      onclick={action.onselect}
-                    >
-                      {action.label}
-                    </Button>
+                {@const items = actionsOf(card, card)}
+                {@const rare = items.filter(({ danger }) => danger)}
+                {#each items as action (action.id)}
+                  {#if action.id === "edit"}
+                    <Button onclick={action.onselect}>{action.label}</Button>
                   {/if}
                 {/each}
+                {#if rare.length}
+                  <MenuButton
+                    label={t.menu.of(card.contact.name || t.contact.unnamed)}
+                    icon="more"
+                    items={rare}
+                  />
+                {/if}
               {/snippet}
             </Contact>
           {/key}

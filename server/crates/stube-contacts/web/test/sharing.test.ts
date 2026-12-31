@@ -246,9 +246,9 @@ test("says that a deleted one leaves the others too", async () => {
 });
 
 test("says when a contact can no longer be changed", async () => {
-  const { fake, view, press, choose } = await start({ ...others, can_change: true });
+  const { fake, view, press, choose, remove } = await start({ ...others, can_change: true });
   await choose(/Ada/);
-  await press("Delete");
+  await remove();
   fake.next.push(() => problem(403, "Forbidden"));
   await press("Delete contact");
   await view.findByText("You cannot do this any more, so nothing was changed.");
