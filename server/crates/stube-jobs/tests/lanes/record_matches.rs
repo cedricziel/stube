@@ -8,10 +8,10 @@ use stube_jobs::events::ModuleEvents;
 use stube_jobs::lanes::{DeliverError, Delivered, deliver_lane};
 use stube_jobs::subscriptions::{SubscriberInfo, Subscriptions};
 use stube_sdk::events::{
-    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent,
+    DeliveryTx, EventEnvelope, EventHandler, EventSubscriber, Events, NewEvent, SubscriberScope,
 };
 use stube_sdk::jobs::ErrorCode;
-use stube_sdk::{BoxFuture, GlobalId, HouseholdId};
+use stube_sdk::{BoxFuture, CORE_ID, GlobalId, HouseholdId};
 use uuid::Uuid;
 
 use super::{SERIAL, claim, lane, register, route_all, sequence_all};
@@ -146,6 +146,16 @@ async fn foreign_receipt_never_claimed() {
         let subscriber = EventSubscriber::new(name, [UPDATED], Arc::new(probe)).record_matches();
         subs.register("workflows", subscriber).unwrap();
     }
+    subs.register(
+        CORE_ID,
+        EventSubscriber::new(
+            "core.instance-probe",
+            [UPDATED],
+            Arc::new(other_probe.clone()),
+        )
+        .scope(SubscriberScope::Instance),
+    )
+    .unwrap();
     register(&fx, &subs).await;
 
     let collection = column_ids.0;
@@ -257,6 +267,23 @@ async fn foreign_receipt_never_claimed() {
     assert_eq!(lane(&fx, PANTRY, a).await, before);
     assert!(pantry_probe.0.lock().unwrap().is_empty());
     assert_eq!(other_probe.0.lock().unwrap().len(), 1);
+    assert!(matches!(
+        deliver_lane(
+            fx.db(),
+            subs.get("core.instance-probe").unwrap(),
+            &[],
+            &claimed[0],
+        )
+        .await,
+        Err(DeliverError::Mismatch)
+    ));
+    assert_eq!(lane(&fx, PANTRY, a).await, before);
+    assert!(pantry_probe.0.lock().unwrap().is_empty());
+    assert_eq!(
+        other_probe.0.lock().unwrap().len(),
+        1,
+        "handler ran on a cross-scope claim"
+    );
     assert_eq!(
         deliver_lane(fx.db(), info, &[], &claimed[0]).await.unwrap(),
         Delivered::Failed
