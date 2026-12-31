@@ -770,6 +770,10 @@ it("adds_a_letter_in_german", async () => {
     /^Geben Sie einen Betrag ein, zum Beispiel 84,20\s€\.$/,
   );
   dialog.getByRole("button", { name: "Brief hinzufügen" });
+  dialog.getByText(/^Optional\. /);
+  expect(formalPaperwork.letter.notMade("Paperwork", null)).toBe(
+    "Der Ordner „Paperwork“ konnte nicht erstellt werden. Die Verbindung ist abgebrochen.",
+  );
   expect(await axeViolations(container)).toEqual([]);
 });
 
