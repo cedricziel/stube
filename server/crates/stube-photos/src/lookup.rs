@@ -1326,7 +1326,7 @@ mod tests {
 
     #[test]
     fn lookup_route_is_a_read_post_in_the_contract() {
-        let routes = crate::http::routes();
+        let routes = crate::http::routes(&None);
         let route = routes
             .iter()
             .find(|route| route.path == "/assets/lookup")

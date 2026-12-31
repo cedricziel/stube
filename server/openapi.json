@@ -24638,6 +24638,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24655,13 +24664,23 @@
             "description": "The bucket list has not changed"
           },
           "400": {
-            "description": "The view or kind is invalid"
+            "description": "The view, kind or person is invalid"
           },
           "401": {
             "description": "Recent authentication is required"
           },
           "403": {
             "description": "The principal cannot read a timeline"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller sees no such person, or faces are not recognised"
           },
           "429": {
             "content": {
@@ -24719,6 +24738,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -24736,13 +24764,23 @@
             "description": "The month has not changed"
           },
           "400": {
-            "description": "The month, view or kind is invalid"
+            "description": "The month, view, kind or person is invalid"
           },
           "401": {
             "description": "Recent authentication is required"
           },
           "403": {
             "description": "The principal cannot read a timeline"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The caller sees no such person, or faces are not recognised"
           },
           "429": {
             "content": {

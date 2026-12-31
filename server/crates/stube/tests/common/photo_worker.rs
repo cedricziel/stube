@@ -88,6 +88,10 @@ pub(crate) async fn server(url: &str, token: &str) -> Fixture {
 }
 
 pub(crate) async fn upload(f: &Fixture, photo: Vec<u8>) {
+    upload_as(f, "photo.jpg", photo).await;
+}
+
+pub(crate) async fn upload_as(f: &Fixture, name: &str, photo: Vec<u8>) {
     let passwords = AppPasswords::new(f.db().clone(), Arc::new(SystemClock));
     let password = NewAppPassword {
         name: "uploader",
@@ -96,8 +100,8 @@ pub(crate) async fn upload(f: &Fixture, photo: Vec<u8>) {
     let password = passwords.create(f.account, f.home, &password).await;
     let basic = format!("parity:{}", password.unwrap().value.as_str());
     let basic = base64::engine::general_purpose::STANDARD.encode(basic);
-    let addr = f.addr.clone();
-    let put = move || dav::put(&addr, "/dav/files/home/photo.jpg", &basic, &photo);
+    let (addr, path) = (f.addr.clone(), format!("/dav/files/home/{name}"));
+    let put = move || dav::put(&addr, &path, &basic, &photo);
     assert_eq!(tokio::task::spawn_blocking(put).await.unwrap(), 201);
 }
 

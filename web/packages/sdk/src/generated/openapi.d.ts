@@ -16741,6 +16741,8 @@ export interface operations {
             query?: {
                 /** @description photo or video */
                 kind?: string;
+                /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
+                person?: string;
                 /** @description timeline, favourites, archive or hidden */
                 view?: string;
             };
@@ -16766,7 +16768,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The view or kind is invalid */
+            /** @description The view, kind or person is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16786,6 +16788,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The caller sees no such person, or faces are not recognised */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Rate limit exceeded */
             429: {
@@ -16810,6 +16821,8 @@ export interface operations {
             query?: {
                 /** @description photo or video */
                 kind?: string;
+                /** @description The global id of a person: all photos of them that the caller may view, those of shared albums and the archive included, instead of a view */
+                person?: string;
                 /** @description timeline, favourites, archive or hidden */
                 view?: string;
             };
@@ -16838,7 +16851,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The month, view or kind is invalid */
+            /** @description The month, view, kind or person is invalid */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16858,6 +16871,15 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The caller sees no such person, or faces are not recognised */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description Rate limit exceeded */
             429: {

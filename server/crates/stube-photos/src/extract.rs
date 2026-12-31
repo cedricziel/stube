@@ -2188,6 +2188,7 @@ pub(crate) mod tests {
             Capability::Events,
             Capability::Scratch,
             Capability::Search,
+            Capability::Authz,
         ]);
         let metrics = ModuleMetrics::new("photos", Arc::new(SharedMetrics::default()));
         let jobs_service: Arc<dyn Jobs> = jobs;
@@ -2198,6 +2199,10 @@ pub(crate) mod tests {
             .service(Capability::Blobs, blobs)
             .service(Capability::Jobs, jobs_service)
             .service(Capability::Events, events_service)
+            .service::<dyn stube_sdk::authz::Authz>(
+                Capability::Authz,
+                Arc::new(crate::test_support::engine()),
+            )
             .service::<dyn Scratch>(Capability::Scratch, scratch_service)
             .search(Arc::new(crate::search::tests::Queue::default()))
             .content(content)
