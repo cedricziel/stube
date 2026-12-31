@@ -1,7 +1,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { clientOf, type Schemas } from "./client.ts";
 import { en } from "./texts/en.ts";
-import type { PhotosTexts } from "./texts/index.ts";
+import { said, type PhotosTexts } from "./texts/index.ts";
 import { localId, takenText } from "./timeline.ts";
 
 /** What the info panel shows of `GET /api/photos/v1/assets/{id}`; absent means not returned. */
@@ -16,7 +16,7 @@ export async function fetchAsset(
   const { data } = await clientOf(api).GET("/api/photos/v1/assets/{id}", {
     params: { path: { id: localId(asset.id) } },
     signal,
-    failure,
+    failure: said(failure),
   });
   return data;
 }

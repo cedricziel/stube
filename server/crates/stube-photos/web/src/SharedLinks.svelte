@@ -3,10 +3,13 @@
   import { Button, EmptyState, Icon, myLinks, ProblemView, Spinner, unshare } from "@stube/ui";
   import { onMount, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
+  import { linksTexts } from "./texts/links-en.ts";
   import { localId } from "./timeline.ts";
 
   /** The links the member made to single photos, each with its picture and "End link". */
   let { ctx, signal }: { ctx: ModuleContext; signal: AbortSignal } = $props();
+
+  const words = linksTexts();
 
   type Link = Awaited<ReturnType<typeof myLinks>>[number];
 
@@ -39,7 +42,7 @@
         error instanceof ProblemError
           ? error
           : new ProblemError(
-              { type: "urn:stube:problem:internal", title: "The links could not be loaded" },
+              { type: "urn:stube:problem:internal", title: words.notLoaded },
               new Response(null, { status: 500 }),
             );
     }
@@ -54,14 +57,14 @@
     } catch (error) {
       // Gone already is what was asked for.
       if (!(error instanceof ProblemError && error.status === 404)) {
-        if (!signal.aborted) message = "The link could not be ended.";
+        if (!signal.aborted) message = words.notEnded;
         return;
       }
     } finally {
       ending = null;
     }
     links = links?.filter((link) => link.id !== id) ?? null;
-    message = "Link ended";
+    message = words.ended;
     await tick();
     // The button that had focus is gone with its row.
     region?.focus();
@@ -76,13 +79,13 @@
   {#if problem}
     <div class="state"><ProblemView {problem} onretry={() => void load()} /></div>
   {:else if links === null}
-    <div class="state"><Spinner label="Loading links" /></div>
+    <div class="state"><Spinner label={words.loading} /></div>
   {:else if links.length === 0}
     <div class="state">
-      <EmptyState icon="photos" title="No shared links" description="Links you make to a photo show up here." />
+      <EmptyState icon="photos" title={words.none} description={words.noneMeaning} />
     </div>
   {:else}
-    <ul aria-label="Shared links">
+    <ul aria-label={words.list}>
       {#each links as link (link.id)}
         <li>
           {#if unpictured.has(link.id)}
@@ -99,13 +102,13 @@
           {/if}
           <span class="who">
             <span>{link.object.title}</span>
-            <span class="meta">Expires {date(link.expires_at)}{link.has_password ? " · Password" : ""}</span>
+            <span class="meta">{words.expires(date(link.expires_at), link.has_password)}</span>
           </span>
           <Button
             variant="quiet"
-            aria-label={`End link to ${link.object.title}`}
+            aria-label={words.endOf(link.object.title)}
             loading={ending === link.id}
-            onclick={() => void end(link.id)}>End link</Button
+            onclick={() => void end(link.id)}>{words.end}</Button
           >
         </li>
       {/each}
@@ -130,8 +133,11 @@
     padding: 0;
     list-style: none;
   }
+  /* A long "End link" goes below rather than squeeze the name and the date. */
   li {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: var(--space-3);
     padding-block: var(--space-2);
@@ -151,7 +157,7 @@
   }
   .who {
     display: grid;
-    flex: 1;
+    flex: 1 1 12rem;
     min-inline-size: 0;
     overflow-wrap: anywhere;
   }

@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { allowed, type FileNode } from "./api.ts";
   import type { Formats } from "./format.ts";
+  import { viewerTexts } from "./texts/viewer.ts";
 
   let {
     ctx,
@@ -17,6 +18,8 @@
     /** Whether the person may write in the note. */
     mayEdit: boolean;
   } = $props();
+
+  const t = viewerTexts();
 
   /** What the person may do; a question that failed offers nothing. */
   let may = $state({ edit: false, share: false });
@@ -48,10 +51,10 @@
       sharing = true;
     }}
   >
-    Share
+    {t.share}
   </Button>
 {/if}
-<Dialog bind:open={sharing} title={`Share ${node.name}`}>
+<Dialog bind:open={sharing} title={t.shareNamed(node.name)}>
   {#if sharing}
     <SharePanel changeRoles="members" {ctx} object={node.id} {formats} />
   {/if}
@@ -61,7 +64,7 @@
         sharing = false;
       }}
     >
-      Close
+      {t.shareClose}
     </Button>
   {/snippet}
 </Dialog>

@@ -2,7 +2,8 @@
 import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
-import { type FileNode, pathId, toProblem } from "./api.ts";
+import { type FileNode, pathId } from "./api.ts";
+import type { PaperworkTexts } from "./texts/paperwork.ts";
 
 export type Paperwork = components["schemas"]["Paperwork"];
 export type FilePaperwork = components["schemas"]["FilePaperwork"];
@@ -234,8 +235,8 @@ export async function replacePaperwork(
   }
 }
 
-/** The values as one line; "nothing" without any. */
-export function sentence(values: Paperwork | null | undefined, locale: string): string {
+/** The values as one line; null without any. */
+export function sentence(values: Paperwork | null | undefined, locale: string): string | null {
   const parts = [
     values?.supplier,
     values?.document_date ? showDay(values.document_date, locale) : null,
@@ -243,17 +244,18 @@ export function sentence(values: Paperwork | null | undefined, locale: string): 
       ? showAmount(values.amount_minor, values.currency, locale)
       : null,
   ].filter(Boolean);
-  return parts.length > 0 ? parts.join(", ") : "nothing";
+  return parts.length > 0 ? parts.join(", ") : null;
 }
 
 /** Why nothing was saved, for the person. */
-export function refusal(error: unknown, locale: string): string {
-  if (error instanceof Overtaken)
-    return `Someone else changed this meanwhile. It now says: ${sentence(error.now.paperwork, locale)}. Save again to replace it with yours.`;
-  const { status, title } = toProblem(error);
-  if (status === 403) return "You can no longer change this file. Nothing was saved.";
-  if (status === 404) return "This file is no longer available. Nothing was saved.";
-  return status === 503 ? "Could not confirm that it was saved. Try again." : title;
+export function refusal(error: unknown, locale: string, texts: PaperworkTexts["refused"]): string {
+  if (error instanceof Overtaken) return texts.overtaken(sentence(error.now.paperwork, locale));
+  // No answer came, so nobody knows whether it was saved.
+  if (!(error instanceof ProblemError)) return texts.unsure;
+  const { status, title } = error;
+  if (status === 403) return texts.forbidden;
+  if (status === 404) return texts.gone;
+  return status === 503 ? texts.unsure : texts.other(title);
 }
 
 export async function removePaperwork(api: ApiAccess, id: string): Promise<void> {

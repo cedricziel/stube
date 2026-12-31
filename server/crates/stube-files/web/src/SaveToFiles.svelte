@@ -27,9 +27,17 @@
     rowsOf,
     sharedItems,
   } from "./share.ts";
+  import { windowTexts } from "./texts/context.ts";
+  import { filesTexts } from "./texts/files.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { handedTexts } from "./texts/handed.ts";
   import { claimEnded, uploads } from "./upload.ts";
 
   let { ctx }: { ctx: ModuleContext } = $props();
+  const w = frameTexts();
+  const { places } = filesTexts();
+  const { save: t } = handedTexts();
+  const uploadTexts = windowTexts()?.note.upload;
 
   const formats = untrack(
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -41,17 +49,10 @@
     return shared.items.filter((i) => isClaim(i) && claimEnded(i, now));
   });
   const usable = shared.items.filter((item) => !ended.includes(item));
-  const plural = (n: number): string =>
-    `${String(n)} ${n === 1 ? "file" : "files"}`;
-  /** `n` shared files that need sharing again, and why. */
-  const again = (n: number, why: string): string =>
-    n === 1
-      ? `1 shared file ${why}. Share it to Files again from the other app.`
-      : `${String(n)} shared files ${why}. Share them to Files again from the other app.`;
   const skipped = [
-    ...(ended.length > 0 ? [again(ended.length, "expired")] : []),
+    ...(ended.length > 0 ? [t.again(ended.length, "expired")] : []),
     ...(shared.unreadable > 0
-      ? [again(shared.unreadable, "could not be read")]
+      ? [t.again(shared.unreadable, "unreadable")]
       : []),
   ];
 
@@ -59,11 +60,12 @@
   untrack(() => {
     uploads.attach({
       api: ctx.api,
+      ...(uploadTexts ? { texts: uploadTexts } : {}),
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
     });
-    ctx.window.setTitle("Save to Files");
+    ctx.window.setTitle(t.title);
   });
 
   let spaces = $state.raw<readonly Space[]>([]);
@@ -90,8 +92,11 @@
   let earlier = $state.raw<readonly string[]>([]);
 
   const destination = $derived(path?.at(-1));
-  const labelOf = (node: FileNode): string =>
-    node.name || (spaces.find((s) => s.root === node.id)?.name ?? "Home");
+  const labelOf = (node: FileNode): string => {
+    // The server calls the root of a person's own space "Home"; the space itself has no name.
+    const space = spaces.find((s) => s.root === node.id);
+    return space ? (space.name ?? places.home) : node.name || places.home;
+  };
 
   async function readSpaces(): Promise<void> {
     spacesRead = "loading";
@@ -104,7 +109,7 @@
         path = [await getNode(ctx.api, home.root, ctx.signal)];
     } catch (error) {
       if (ctx.signal.aborted) return;
-      if (spaces.length === 0) spacesRead = { failed: toProblem(error) };
+      if (spaces.length === 0) spacesRead = { failed: toProblem(error, w.unread) };
       else spacesRead = "ready";
     }
   }
@@ -138,9 +143,9 @@
 
   /** Why "Save here" is unavailable, or undefined. */
   const reason = $derived.by((): string | undefined => {
-    if (!destination) return "Choose a folder to save to.";
-    if (listingFailed) return `${labelOf(destination)} could not be opened.`;
-    return cannotAdd(destination, labelOf(destination), canAdd);
+    if (!destination) return t.choose;
+    if (listingFailed) return w.unopened(labelOf(destination));
+    return cannotAdd(destination, labelOf(destination), w.refused, canAdd);
   });
 
   async function save(): Promise<void> {
@@ -150,7 +155,7 @@
     const label = labelOf(target);
     busy = true;
     notice = undefined;
-    const refused = await refusedToAdd(ctx.api, target, label, ctx.signal);
+    const refused = await refusedToAdd(ctx.api, target, label, ctx.signal, w.refused);
     busy = false;
     if (closed || ctx.signal.aborted) return;
     if (refused !== undefined) {
@@ -195,10 +200,10 @@
     if (savedTo && saved.length > 0)
       earlier = [
         ...earlier,
-        `${plural(saved.length)} saved to ${labelOf(savedTo)}.`,
+        t.saved(saved.length, labelOf(savedTo)),
       ];
     const lost = failed.length - retryable.length;
-    if (lost > 0) earlier = [...earlier, again(lost, "could not be saved")];
+    if (lost > 0) earlier = [...earlier, t.again(lost, "unsaved")];
     remaining = retryable.map((row) => row.item);
     cancelRemaining();
     rows = [];
@@ -209,21 +214,20 @@
   const status = $derived.by((): string => {
     const where = savedTo ? labelOf(savedTo) : "";
     if (inFlight.length > 0)
-      return `Saving ${plural(rows.length)} to ${where}: ${String(saved.length)} done.`;
-    if (failed.length > 0)
-      return `${plural(failed.length)} could not be saved to ${where}.`;
-    if (saved.length === 0) return "Nothing was saved.";
-    return `${plural(saved.length)} saved to ${where}.`;
+      return t.saving(rows.length, where, saved.length);
+    if (failed.length > 0) return t.failed(failed.length, where);
+    if (saved.length === 0) return t.noneSaved;
+    return t.saved(saved.length, where);
   });
 </script>
 
 <main class="save">
-  <h1>Save to Files</h1>
+  <h1>{t.title}</h1>
   {#if shared.items.length === 0 && skipped.length === 0}
     <EmptyState
       icon="folder"
-      title="Nothing to save"
-      description="Share files to Files from another app to save them here."
+      title={t.nothing}
+      description={t.nothingAbout}
     >
       {#snippet actions()}
         <Button
@@ -232,14 +236,14 @@
             ctx.navigate("/");
           }}
         >
-          Open Files
+          {t.openFiles}
         </Button>
       {/snippet}
     </EmptyState>
   {:else if usable.length === 0}
     <EmptyState
       icon="folder"
-      title="Nothing left to save"
+      title={t.nothingLeft}
       description={skipped.join(" ")}
     >
       {#snippet actions()}
@@ -249,13 +253,13 @@
             ctx.navigate("/");
           }}
         >
-          Open Files
+          {t.openFiles}
         </Button>
       {/snippet}
     </EmptyState>
   {:else if phase === "choose"}
     <p class="what">
-      {plural(remaining.length)}: {formats.list(remaining.map((f) => f.name))}
+      {t.what(remaining.length, formats.list(remaining.map((f) => f.name)))}
     </p>
     {#each skipped as line (line)}
       <p class="note">{line}</p>
@@ -264,7 +268,7 @@
       <p class="note">{line}</p>
     {/each}
     {#if spacesRead === "loading"}
-      <div class="center"><Spinner label="Loading" /></div>
+      <div class="center"><Spinner label={w.loading} /></div>
     {:else if typeof spacesRead === "object"}
       <ProblemView
         problem={spacesRead.failed}
@@ -298,7 +302,7 @@
           ctx.window.close();
         }}
       >
-        Cancel
+        {w.cancel}
       </Button>
       <Button
         variant="primary"
@@ -308,7 +312,7 @@
           void save();
         }}
       >
-        Save here
+        {t.here}
       </Button>
     </div>
   {:else}
@@ -324,21 +328,21 @@
               <Button
                 variant="quiet"
                 size="sm"
-                aria-label={`Try ${row.item.name} again`}
+                aria-label={t.tryNamed(row.item.name)}
                 onclick={() => {
                   uploads.retry(row.id);
                 }}
               >
-                Try again
+                {w.tryAgain}
               </Button>
             {/if}
           {:else if row.state === "done"}
-            <span class="note">Saved</span>
+            <span class="note">{t.done}</span>
           {:else if row.state === "cancelled"}
-            <span class="note">Cancelled</span>
+            <span class="note">{t.cancelled}</span>
           {:else}
             <ProgressBar
-              label={`${row.item.name} uploaded`}
+              label={t.uploaded(row.item.name)}
               value={row.item.size === 0 ? 1 : row.sent / row.item.size}
             />
           {/if}
@@ -347,10 +351,10 @@
     </ul>
     <div class="actions">
       {#if inFlight.length > 0}
-        <Button variant="quiet" onclick={cancelRemaining}>Cancel remaining</Button>
+        <Button variant="quiet" onclick={cancelRemaining}>{t.cancelRest}</Button>
       {:else}
         {#if retryable.length > 0}
-          <Button variant="quiet" onclick={another}>Choose another folder</Button>
+          <Button variant="quiet" onclick={another}>{t.another}</Button>
         {/if}
         <Button
           variant="quiet"
@@ -358,7 +362,7 @@
             ctx.window.close();
           }}
         >
-          Done
+          {t.close}
         </Button>
         {#if savedTo && saved.length > 0 && retryable.length === 0}
           <Button
@@ -368,7 +372,7 @@
                 ctx.navigate(fillRoute("/folder/{id}", { id: savedTo.id }));
             }}
           >
-            Open folder
+            {t.openFolder}
           </Button>
         {/if}
       {/if}

@@ -2,6 +2,7 @@ import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { newKey, restoreNode } from "./api.ts";
 import { eachInParallel, isGone } from "./moves.ts";
 import type { Entry } from "./places.ts";
+import type { TrashTexts } from "./texts/trash-en.ts";
 
 export interface RestoredItem {
   readonly entry: Entry;
@@ -197,36 +198,32 @@ function ellipsize(text: string, max: number): string {
   return `${out}…`;
 }
 
-function itemRestoredMessage(item: RestoredItem): string {
-  const { entry, name, parent } = item;
-  const renamed = name !== entry.name;
-  const where = destinationOf(entry, parent);
-  const subject = renamed
-    ? `${entry.name} restored as ${name}`
-    : `${entry.name} restored`;
-  if (where === "previous")
-    return `${subject} ${renamed ? "in" : "to"} its previous folder.`;
-  if (where === "main")
-    return `${subject} ${renamed ? "in" : "to"} the main folder instead of its previous folder.`;
-  return `${subject}.`;
-}
+/** The name an item has now, if it is not the one it had. */
+const newName = ({ entry, name }: RestoredItem): string | undefined =>
+  name === entry.name ? undefined : name;
 
-function fitItemMessage(item: RestoredItem, max: number): string | undefined {
-  const full = itemRestoredMessage(item);
+const itemRestoredMessage = (item: RestoredItem, t: TrashTexts): string =>
+  t.restored(
+    item.entry.name,
+    newName(item),
+    destinationOf(item.entry, item.parent),
+  );
+
+function fitItemMessage(
+  item: RestoredItem,
+  max: number,
+  t: TrashTexts,
+): string | undefined {
+  const full = itemRestoredMessage(item, t);
   if (full.length <= max) return full;
-  const renamed = item.name !== item.entry.name;
+  const renamed = newName(item) !== undefined;
   const where = destinationOf(item.entry, item.parent);
-  const suffix =
-    where === "previous"
-      ? ` ${renamed ? "in" : "to"} its previous folder.`
-      : where === "main"
-        ? ` ${renamed ? "in" : "to"} the main folder instead of its previous folder.`
-        : ".";
-  const action = renamed ? " restored as " : " restored";
-  const remaining = max - action.length - suffix.length;
+  /** What the names leave of the message. */
+  const remaining =
+    max - t.restored("", renamed ? "" : undefined, where).length;
   if (remaining < (renamed ? 4 : 1)) return undefined;
   if (!renamed)
-    return `${ellipsize(item.entry.name, remaining)}${action}${suffix}`;
+    return t.restored(ellipsize(item.entry.name, remaining), undefined, where);
   let oldCap = Math.min(
     item.entry.name.length,
     Math.max(2, Math.floor(remaining / 2)),
@@ -240,35 +237,38 @@ function fitItemMessage(item: RestoredItem, max: number): string | undefined {
   }
   if (spare > 0 && newCap < item.name.length)
     newCap += Math.min(spare, item.name.length - newCap);
-  return `${ellipsize(item.entry.name, oldCap)}${action}${ellipsize(item.name, newCap)}${suffix}`;
+  return t.restored(
+    ellipsize(item.entry.name, oldCap),
+    ellipsize(item.name, newCap),
+    where,
+  );
 }
 
 function ordinaryRestored({ entry, name, parent }: RestoredItem): boolean {
   return name === entry.name && destinationOf(entry, parent) === "previous";
 }
 
-function ordinarySummary(count: number): string {
-  if (count === 0) return "";
-  return count === 1
-    ? "1 item restored to its previous folder."
-    : `${String(count)} items restored to their previous folders.`;
-}
+/** What `say` says of `count` items; nothing of none. */
+const some = (count: number, say: (count: number) => string): string =>
+  count === 0 ? "" : say(count);
 
-function omittedResults(count: number): string {
-  if (count === 0) return "";
-  return count === 1
-    ? "1 more result omitted."
-    : `${String(count)} more results omitted.`;
-}
-
-function boundedRestoredMessage(restored: readonly RestoredItem[]): string {
+function boundedRestoredMessage(
+  restored: readonly RestoredItem[],
+  t: TrashTexts,
+): string {
   const prioritized = restored.filter((item) => !ordinaryRestored(item));
-  const ordinary = ordinarySummary(restored.length - prioritized.length);
-  const withAllPriority = [...prioritized.map(itemRestoredMessage), ordinary]
+  const ordinary = some(
+    restored.length - prioritized.length,
+    t.restoredBack,
+  );
+  const withAllPriority = [
+    ...prioritized.map((item) => itemRestoredMessage(item, t)),
+    ordinary,
+  ]
     .filter(Boolean)
     .join(" ");
   if (withAllPriority.length <= TOAST_LIMIT) return withAllPriority;
-  const maxOmitted = omittedResults(prioritized.length);
+  const maxOmitted = some(prioritized.length, t.moreRestored);
   const tailReserve = [ordinary, maxOmitted].filter(Boolean).join(" ");
   const detailBudget =
     TOAST_LIMIT - (tailReserve.length > 0 ? tailReserve.length + 1 : 0);
@@ -279,9 +279,9 @@ function boundedRestoredMessage(restored: readonly RestoredItem[]): string {
     const spacer = details.length > 0 ? 1 : 0;
     const room = detailBudget - used - spacer;
     if (room <= 0) break;
-    const full = itemRestoredMessage(item);
+    const full = itemRestoredMessage(item, t);
     if (full.length > room && room < 120) break;
-    const fitted = full.length <= room ? full : fitItemMessage(item, room);
+    const fitted = full.length <= room ? full : fitItemMessage(item, room, t);
     if (fitted === undefined) break;
     details.push(fitted);
     used += spacer + fitted.length;
@@ -290,7 +290,7 @@ function boundedRestoredMessage(restored: readonly RestoredItem[]): string {
   return [
     details.join(" "),
     ordinary,
-    omittedResults(prioritized.length - included),
+    some(prioritized.length - included, t.moreRestored),
   ]
     .filter(Boolean)
     .join(" ");
@@ -298,51 +298,44 @@ function boundedRestoredMessage(restored: readonly RestoredItem[]): string {
 
 export function restoredMessage(
   restored: readonly RestoredItem[],
+  t: TrashTexts,
 ): string | undefined {
   const first = restored[0];
   if (!first) return undefined;
   if (restored.length === 1)
     return (
-      fitItemMessage(first, TOAST_LIMIT) ??
-      ellipsize(itemRestoredMessage(first), TOAST_LIMIT)
+      fitItemMessage(first, TOAST_LIMIT, t) ??
+      ellipsize(itemRestoredMessage(first, t), TOAST_LIMIT)
     );
   if (restored.every(ordinaryRestored))
-    return `${String(restored.length)} items restored.`;
-  const full = restored.map(itemRestoredMessage).join(" ");
+    return t.allRestored(restored.length);
+  const full = restored
+    .map((item) => itemRestoredMessage(item, t))
+    .join(" ");
   if (full.length <= TOAST_LIMIT) return full;
-  return boundedRestoredMessage(restored);
+  return boundedRestoredMessage(restored, t);
 }
 
-const sentence = (text: string): string =>
-  /[.!?]$/.test(text) ? text : `${text}.`;
-
-function reasonOf(error: unknown): string {
-  if (!(error instanceof ProblemError))
-    return "check the connection and try again";
-  if (error.type === "urn:stube:problem:files:read-only")
-    return "the destination folder is read-only";
-  if (error.type === "urn:stube:problem:forbidden")
-    return "you don't have permission to restore it";
-  return error.detail ?? error.title;
+function reasonOf(error: unknown, { why }: TrashTexts): string {
+  if (!(error instanceof ProblemError)) return why.noAnswer;
+  if (error.type === "urn:stube:problem:files:read-only") return why.readOnly;
+  if (error.type === "urn:stube:problem:forbidden") return why.forbidden;
+  return why.other(error.detail ?? error.title);
 }
 
-export function deniedRestoreText(
+export const deniedRestoreText = (
   total: number,
   denied: number,
-): string | undefined {
-  if (denied === 0) return undefined;
-  if (denied < total) return "Some selected items can’t be restored.";
-  return total === 1
-    ? "You can’t restore this item."
-    : "You can’t restore these items.";
-}
+  t: TrashTexts,
+): string | undefined => (denied === 0 ? undefined : t.denied(total, denied));
 
 function failedGroups(
   failed: readonly FailedRestore[],
+  t: TrashTexts,
 ): [string, FailedRestore[]][] {
   const groups = new Map<string, FailedRestore[]>();
   for (const failure of failed) {
-    const reason = reasonOf(failure.error);
+    const reason = reasonOf(failure.error, t);
     const group = groups.get(reason);
     if (group) group.push(failure);
     else groups.set(reason, [failure]);
@@ -350,96 +343,56 @@ function failedGroups(
   return [...groups.entries()];
 }
 
-export function failedMessage(
+const failedMessage = (
   failed: readonly FailedRestore[],
-): string | undefined {
-  if (failed.length === 0) return undefined;
-  return failedGroups(failed)
+  t: TrashTexts,
+): string =>
+  failedGroups(failed, t)
     .map(([reason, items]) =>
-      sentence(
-        items.length === 1
-          ? `${items[0]?.entry.name ?? "1 item"} could not be restored: ${reason}`
-          : `${String(items.length)} items could not be restored: ${reason}`,
-      ),
+      t.failed(items[0]?.entry.name, items.length, reason),
     )
     .join(" ");
-}
-
-export function goneMessage(
-  gone: readonly FailedRestore[],
-): string | undefined {
-  const first = gone[0];
-  if (!first) return undefined;
-  if (gone.length === 1)
-    return `${first.entry.name} is not in the trash any more.`;
-  return `${String(gone.length)} items are not in the trash any more.`;
-}
-
-export function skippedMessage(
-  skipped: readonly SkippedRestore[],
-): string | undefined {
-  const first = skipped[0];
-  if (!first) return undefined;
-  if (skipped.length === 1)
-    return `${first.entry.name} was not restored because its parent folder could not be restored.`;
-  return `${String(skipped.length)} items were not restored because their parent folder could not be restored.`;
-}
-
-function goneSummary(count: number): string {
-  if (count === 0) return "";
-  return count === 1
-    ? "1 item is not in the trash any more."
-    : `${String(count)} items are not in the trash any more.`;
-}
-
-function skippedSummary(count: number): string {
-  if (count === 0) return "";
-  return count === 1
-    ? "1 item was not restored because its parent folder could not be restored."
-    : `${String(count)} items were not restored because their parent folder could not be restored.`;
-}
-
-function omittedFailures(count: number): string {
-  if (count === 0) return "";
-  return count === 1
-    ? "1 more failed result omitted."
-    : `${String(count)} more failed results omitted.`;
-}
 
 function fitFailureGroup(
   count: number,
   reason: string,
   max: number,
+  t: TrashTexts,
 ): string | undefined {
-  const prefix = `${String(count)} ${count === 1 ? "item" : "items"} could not be restored: `;
-  const full = sentence(`${prefix}${reason}`);
+  const full = t.failed(undefined, count, reason);
   if (full.length <= max) return full;
-  const room = max - prefix.length - 1;
+  const room = max - t.failed(undefined, count, "").length;
   if (room < 1) return undefined;
-  return `${prefix}${ellipsize(reason, room)}.`;
+  return t.failed(undefined, count, ellipsize(reason, room));
 }
 
 export function restoreErrorMessage(
   gone: readonly FailedRestore[],
   failed: readonly FailedRestore[],
   skipped: readonly SkippedRestore[],
+  t: TrashTexts,
 ): string | undefined {
+  const goneText = some(gone.length, (count) => t.gone(undefined, count));
+  const skippedText = some(skipped.length, (count) =>
+    t.skipped(undefined, count),
+  );
+  const failedText = failedMessage(failed, t);
   const parts = [
-    goneMessage(gone),
-    failedMessage(failed),
-    skippedMessage(skipped),
-  ].filter((message): message is string => Boolean(message));
+    gone.length === 1 ? t.gone(gone[0]?.entry.name, 1) : goneText,
+    failedText,
+    skipped.length === 1
+      ? t.skipped(skipped[0]?.entry.name, 1)
+      : skippedText,
+  ].filter(Boolean);
   if (parts.length === 0) return undefined;
   const full = parts.join(" ");
   if (full.length <= TOAST_LIMIT) return full;
-  const goneText = goneSummary(gone.length);
-  const skippedText = skippedSummary(skipped.length);
-  const withSummaries = [goneText, failedMessage(failed), skippedText]
+  const withSummaries = [goneText, failedText, skippedText]
     .filter(Boolean)
     .join(" ");
   if (withSummaries.length <= TOAST_LIMIT) return withSummaries;
-  const groups = failedGroups(failed);
-  const maxOmitted = omittedFailures(failed.length);
+  const groups = failedGroups(failed, t);
+  const maxOmitted = some(failed.length, t.moreFailed);
   const detailBudget =
     TOAST_LIMIT - goneText.length - skippedText.length - maxOmitted.length - 3;
   const details: string[] = [];
@@ -449,7 +402,7 @@ export function restoreErrorMessage(
     const spacer = details.length > 0 ? 1 : 0;
     const room = detailBudget - used - spacer;
     if (room <= 0) break;
-    const fitted = fitFailureGroup(items.length, reason, room);
+    const fitted = fitFailureGroup(items.length, reason, room, t);
     if (fitted === undefined) break;
     details.push(fitted);
     used += spacer + fitted.length;
@@ -458,7 +411,7 @@ export function restoreErrorMessage(
   return [
     goneText,
     details.join(" "),
-    omittedFailures(failed.length - includedItems),
+    some(failed.length - includedItems, t.moreFailed),
     skippedText,
   ]
     .filter(Boolean)

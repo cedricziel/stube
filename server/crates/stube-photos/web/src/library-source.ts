@@ -4,6 +4,7 @@
  * never read. ZIP files are read in place; nothing is extracted to disk.
  */
 import { BlobReader, ZipReader, type FileEntry } from "@zip.js/zip.js/index-native.js";
+import { NOTES } from "./library-notes.ts";
 
 export interface Source {
   /** `/`-separated, NFC, without unsafe segments. */
@@ -53,11 +54,11 @@ const shown = (path: string): string => path.replace(/\p{Cc}/gu, "\uFFFD").slice
 
 function refusal(entry: FileEntry, path: string): string | null {
   const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
-  if (unsafe(path)) return "Unsafe path";
-  if (entry.encrypted) return "Encrypted";
-  if (entry.symlink || (kind !== 0 && kind !== 0o100000)) return "Not a regular file";
+  if (unsafe(path)) return NOTES.unsafePath;
+  if (entry.encrypted) return NOTES.encrypted;
+  if (entry.symlink || (kind !== 0 && kind !== 0o100000)) return NOTES.irregular;
   if (entry.uncompressedSize > entry.compressedSize * MAX_RATIO + RATIO_SLACK)
-    return "Unpacks to far more than its size";
+    return NOTES.bomb;
   return null;
 }
 
@@ -135,14 +136,14 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
       unreadable.push(path);
       refused.push({
         path,
-        reason: UNFINISHED.test(file.name) ? "This download is not finished" : "Stube reads only ZIP files",
+        reason: UNFINISHED.test(file.name) ? NOTES.unfinished : NOTES.onlyZip,
       });
       continue;
     }
     if (!isZip(file)) {
       count();
       const path = (file.webkitRelativePath || file.name).normalize();
-      if (unsafe(path)) refused.push({ path: shown(path), reason: "Unsafe path" });
+      if (unsafe(path)) refused.push({ path: shown(path), reason: NOTES.unsafePath });
       else
         sources.push({
           path,
@@ -182,7 +183,7 @@ export async function readSelection(files: readonly File[], signal: AbortSignal)
       if (error instanceof TooManyEntries) throw error;
       const path = shown(file.name);
       unreadable.push(path);
-      refused.push({ path, reason: "This ZIP could not be read" });
+      refused.push({ path, reason: NOTES.badZip });
     }
   }
   return { sources, refused, unreadable, missing: missingParts(files.map((file) => file.name)).map(shown) };

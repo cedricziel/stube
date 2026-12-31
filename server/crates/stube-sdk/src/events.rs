@@ -96,6 +96,8 @@ pub struct EventSubscriber {
     pub backfill: bool,
     /// Handles deliveries.
     pub handler: Arc<dyn EventHandler>,
+    /// Opts in to private Records comparison matches for the accepted record event.
+    pub record_matches: bool,
 }
 
 impl EventSubscriber {
@@ -112,6 +114,7 @@ impl EventSubscriber {
             scope: SubscriberScope::Household,
             backfill: false,
             handler,
+            record_matches: false,
         }
     }
 
@@ -128,6 +131,16 @@ impl EventSubscriber {
         self.backfill = true;
         self
     }
+
+    /// Opts in to host-minted private comparison matches on household deliveries.
+    ///
+    /// Needs `events` and `record-comparisons`, subscribes only to
+    /// `dev.stube.records.record.updated`, uses household scope and never backfills.
+    #[must_use]
+    pub const fn record_matches(mut self) -> Self {
+        self.record_matches = true;
+        self
+    }
 }
 
 impl fmt::Debug for EventSubscriber {
@@ -137,6 +150,7 @@ impl fmt::Debug for EventSubscriber {
             .field("patterns", &self.patterns)
             .field("scope", &self.scope)
             .field("backfill", &self.backfill)
+            .field("record_matches", &self.record_matches)
             .finish_non_exhaustive()
     }
 }
@@ -153,10 +167,68 @@ impl Contribution for EventSubscriber {
     }
 }
 
+/// A host-minted private comparison match attached to a household delivery.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RecordMatch {
+    binding: uuid::Uuid,
+    generation: i64,
+    row: GlobalId,
+    revision: i64,
+}
+
+impl RecordMatch {
+    /// A match for `binding` at `generation`, `row` and `revision`; only the host mints
+    /// these.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn mint(binding: uuid::Uuid, generation: i64, row: GlobalId, revision: i64) -> Self {
+        Self {
+            binding,
+            generation,
+            row,
+            revision,
+        }
+    }
+
+    /// The comparison binding UUID.
+    #[must_use]
+    pub const fn binding(&self) -> uuid::Uuid {
+        self.binding
+    }
+
+    /// The binding generation.
+    #[must_use]
+    pub const fn generation(&self) -> i64 {
+        self.generation
+    }
+
+    /// The global row ID.
+    #[must_use]
+    pub const fn row(&self) -> &GlobalId {
+        &self.row
+    }
+
+    /// The row revision.
+    #[must_use]
+    pub const fn revision(&self) -> i64 {
+        self.revision
+    }
+}
+
+impl fmt::Debug for RecordMatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordMatch").finish_non_exhaustive()
+    }
+}
+
 /// The transaction a delivery runs in: a [`HouseholdTx`] for household subscribers, an
 /// instance transaction for the core's instance subscribers.
 #[derive(Debug)]
-pub struct DeliveryTx(Delivery);
+pub struct DeliveryTx {
+    delivery: Delivery,
+    record_matches: Vec<RecordMatch>,
+}
 
 #[derive(Debug)]
 enum Delivery {
@@ -170,7 +242,10 @@ impl DeliveryTx {
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub const fn household(tx: HouseholdTx, scope: TxScope) -> Self {
-        Self(Delivery::Household { tx, scope })
+        Self {
+            delivery: Delivery::Household { tx, scope },
+            record_matches: Vec::new(),
+        }
     }
 
     /// An instance delivery, in a transaction the host bound to instance scope.
@@ -178,12 +253,15 @@ impl DeliveryTx {
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub const fn instance(tx: Transaction<'static, Postgres>) -> Self {
-        Self(Delivery::Instance(tx))
+        Self {
+            delivery: Delivery::Instance(tx),
+            record_matches: Vec::new(),
+        }
     }
 
     /// The household transaction; `None` for instance deliveries.
     pub const fn household_tx(&mut self) -> Option<&mut HouseholdTx> {
-        match &mut self.0 {
+        match &mut self.delivery {
             Delivery::Household { tx, .. } => Some(tx),
             Delivery::Instance(_) => None,
         }
@@ -192,15 +270,34 @@ impl DeliveryTx {
     /// The host-minted scope of this household delivery; `None` for instance delivery.
     #[must_use]
     pub const fn household_scope(&self) -> Option<&TxScope> {
-        match &self.0 {
+        match &self.delivery {
             Delivery::Household { scope, .. } => Some(scope),
             Delivery::Instance(_) => None,
         }
     }
 
+    /// Host-minted comparison matches for this delivery; empty by default.
+    #[must_use]
+    pub fn record_matches(&self) -> &[RecordMatch] {
+        &self.record_matches
+    }
+
+    /// Attaches host-minted comparison matches to a household delivery; refuses instance
+    /// deliveries.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn attach_record_matches(&mut self, matches: Vec<RecordMatch>) -> bool {
+        if matches!(self.delivery, Delivery::Household { .. }) {
+            self.record_matches = matches;
+            true
+        } else {
+            false
+        }
+    }
+
     /// The connection to run queries on.
     pub fn conn(&mut self) -> &mut PgConnection {
-        match &mut self.0 {
+        match &mut self.delivery {
             Delivery::Household { tx, .. } => tx.conn(),
             Delivery::Instance(tx) => tx,
         }
@@ -211,7 +308,7 @@ impl DeliveryTx {
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn into_household(self) -> Option<HouseholdTx> {
-        match self.0 {
+        match self.delivery {
             Delivery::Household { tx, .. } => Some(tx),
             Delivery::Instance(_) => None,
         }
@@ -222,7 +319,7 @@ impl DeliveryTx {
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
     pub fn into_instance(self) -> Option<Transaction<'static, Postgres>> {
-        match self.0 {
+        match self.delivery {
             Delivery::Household { .. } => None,
             Delivery::Instance(tx) => Some(tx),
         }
@@ -483,8 +580,10 @@ impl ContributionValidator for EventTypeValidator {
     }
 }
 
+const RECORD_MATCH_EVENT: &str = "dev.stube.records.record.updated";
+
 /// Checks subscribers: the module's prefix, at least one pattern, patterns that parse,
-/// and instance scope only for the core.
+/// instance scope only for the core, and opt-in comparison delivery constraints.
 pub(crate) struct EventSubscriberValidator;
 
 impl ContributionValidator for EventSubscriberValidator {
@@ -507,6 +606,31 @@ impl ContributionValidator for EventSubscriberValidator {
             }
             if sub.scope == SubscriberScope::Instance && module != CORE_ID {
                 fail("only the core may subscribe in instance scope".to_owned());
+            }
+            if sub.record_matches {
+                let missing: Vec<&'static str> =
+                    [Capability::Events, Capability::RecordComparisons]
+                        .into_iter()
+                        .filter(|capability| !all.declares(module, *capability))
+                        .map(|capability| capability.name())
+                        .collect();
+                if !missing.is_empty() {
+                    fail(format!(
+                        "a comparison subscriber must declare the capabilities {}",
+                        missing.join(" and ")
+                    ));
+                }
+                if sub.patterns.len() != 1 || sub.patterns[0] != RECORD_MATCH_EVENT {
+                    fail(format!(
+                        "a comparison subscriber must subscribe only to `{RECORD_MATCH_EVENT}`"
+                    ));
+                }
+                if sub.backfill {
+                    fail("a comparison subscriber cannot backfill".to_owned());
+                }
+                if sub.scope != SubscriberScope::Household {
+                    fail("a comparison subscriber must use household scope".to_owned());
+                }
             }
         }
         into_result(errors)

@@ -677,8 +677,8 @@ async fn guest_gets_no_occurrences() {
     let token = f.token("user", unscoped, "/api", f.home);
     assert_eq!(f.rest(&token, "GET", path, None).status, 403);
     // The same person sees nothing of it from another household, and a stranger is refused.
-    enable(&f, f.other).await;
     f.join_other().await;
+    enable(&f, f.other).await;
     let away = f.token("user", "core:read calendar:read", "/api", f.other);
     let foreign = f.rest(&away, "GET", path, None);
     assert_eq!(foreign.status, 200, "{}", foreign.text);

@@ -3,6 +3,7 @@
   import type { HTMLButtonAttributes } from "svelte/elements";
   import { Popover, Spinner } from "@stube/ui";
   import { type Paper, PdfError, type PdfLink, drawPage, freeCanvas, layText, linksOf } from "./pdf.ts";
+  import { paperTexts } from "./texts/paper.ts";
 
   /** One page of a PDF: its picture, its words over it and its links. It frees them when it leaves. */
   let {
@@ -26,6 +27,7 @@
     onslow: () => void;
   } = $props();
 
+  const t = paperTexts();
   /** A page scrolled past in less than this is never read. */
   const PASSING = 80;
 
@@ -112,7 +114,7 @@
 </script>
 
 <section
-  aria-label="Page {number} of {paper.pages}{wordless ? ', a picture without text' : ''}"
+  aria-label={(wordless ? t.wordless : t.page)(number, paper.pages)}
   aria-busy={phase === "waiting"}
   style:top="{top}px"
   style:inline-size="{width}px"
@@ -122,23 +124,23 @@
   <div class="sheet" aria-hidden="true" bind:this={sheet}></div>
   <div class="words" bind:this={words}></div>
   {#each links as link, at (at)}
-    <Popover title="Link to {link.says}">
+    <Popover title={t.linkTo(link.says)}>
       {#snippet trigger(props: HTMLButtonAttributes)}
         <button
           {...props}
           type="button"
           class="link"
-          aria-label="Link to {link.says}"
+          aria-label={t.linkTo(link.says)}
           style="{props.style ?? ''};left:{link.left}%;top:{link.top}%;width:{link.width}%;height:{link.height}%"
         ></button>
       {/snippet}
-      <a href={link.href} target="_blank" rel="noopener noreferrer">Open {link.says}</a>
+      <a href={link.href} target="_blank" rel="noopener noreferrer">{t.open(link.says)}</a>
     </Popover>
   {/each}
   {#if phase === "waiting"}
-    <div class="over"><div class="says"><Spinner label="Loading page {number}" /></div></div>
+    <div class="over"><div class="says"><Spinner label={t.loadingPage(number)} /></div></div>
   {:else if phase === "failed"}
-    <div class="over"><p class="says">This page could not be shown.</p></div>
+    <div class="over"><p class="says">{t.pageFailed}</p></div>
   {/if}
 </section>
 

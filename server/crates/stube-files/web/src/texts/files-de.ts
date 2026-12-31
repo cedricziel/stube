@@ -60,7 +60,7 @@ export const files: FilesTexts = {
     empty: "Dieser Ordner ist leer",
     hint: "Dateien, die du hier hinzufügst, erscheinen in dieser Liste.",
     holdsNothing: "Leer",
-    holds: (count, one) => `${count} ${one ? "Element" : "Elemente"}`,
+    holds: (count, one) => `${count} ${one ? "Objekt" : "Objekte"}`,
   },
   shared: {
     untitled: "Ohne Namen",

@@ -433,7 +433,9 @@ async fn standing_approval_cannot_import() {
     let file = mixed() + &hostile;
     let call = args(&shared, &file, false);
     // The fixture allows changes that nobody watches.
+    let shared_places = TEXTS.read().unwrap_or_else(PoisonError::into_inner);
     let refused = f.mcp_call(&who.1, TOOL, &call);
+    drop(shared_places);
     let required = "urn:stube:problem:mcp:confirmation-required";
     assert!(refused.text.contains(required), "{}", refused.text);
     let ask = |args: &Value| question(&asked(&f, &who.1, args)).to_owned();
@@ -554,7 +556,8 @@ async fn different_contacts_stay_unless_the_person_replaces_them() {
 }
 
 /// The questions of an import and of its preview, each with and without `replace`, about a
-/// file that nobody could compare with the book.
+/// file that nobody could compare with the book. The caller holds [`TEXTS`]: each question
+/// takes a place.
 fn asks_without_numbers(f: &Fixture, agent: &str, book: &str, file: &str, words: &str) {
     for (dry_run, replace, choices) in [
         (false, false, ""),
@@ -579,14 +582,17 @@ async fn the_question_names_the_choices_of_an_unreadable_file() {
     let f = enabled().await;
     let who = callers(&f);
     let [shared, private] = books(&f, &who);
-    let words = "Private, seen only by you";
-    asks_without_numbers(&f, &who.1, &private, "Ada, adds 1", words);
-    let words = "Household, seen by all but guests";
-    let large = PHONE_A.to_owned() + &" ".repeat(1024 * 1024);
-    asks_without_numbers(&f, &who.1, &shared, &large, words);
+    {
+        let _shared = TEXTS.read().unwrap_or_else(PoisonError::into_inner);
+        let words = "Private, seen only by you";
+        asks_without_numbers(&f, &who.1, &private, "Ada, adds 1", words);
+        let words = "Household, seen by all but guests";
+        let large = PHONE_A.to_owned() + &" ".repeat(1024 * 1024);
+        asks_without_numbers(&f, &who.1, &shared, &large, words);
 
-    let nobody = format!("stube:contacts:book:{}", Uuid::now_v7());
-    asks_without_numbers(&f, &who.1, &nobody, PHONE_A, "another book");
+        let nobody = format!("stube:contacts:book:{}", Uuid::now_v7());
+        asks_without_numbers(&f, &who.1, &nobody, PHONE_A, "another book");
+    }
     f.stop().await;
 }
 
