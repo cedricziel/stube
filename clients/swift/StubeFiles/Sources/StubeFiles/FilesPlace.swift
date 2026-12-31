@@ -1,12 +1,24 @@
 import Foundation
 import StubeAPI
 
+#if canImport(CryptoKit)
+    import CryptoKit
+#endif
+
 #if canImport(FoundationNetworking)
     import FoundationNetworking
 #endif
 
 /// Why the place cannot answer, beside an error of the connection or the server.
 public enum PlaceError: Error, Equatable {
+    /// Another file or folder has the name.
+    case nameTaken(PlaceItem)
+    /// The server will not take the draft, however often it is asked.
+    case refused(status: Int)
+    /// No room is left for the member.
+    case full
+    /// The folder holds something, which the caller did not expect.
+    case notEmpty
     /// It does not exist, or the member may not view it. The server does not say which.
     case gone
     /// The anchor is too old, or what the member may view changed: the system has to list again.
@@ -29,6 +41,7 @@ public struct PlaceChanges: Sendable {
 
 typealias Fetch =
     @Sendable (StubeClient, URLRequest, @escaping @Sendable (URLSessionTask) -> Void) async throws -> URL
+typealias Digest = @Sendable (URL) throws -> Data
 
 /// Answers what the Files app and Finder ask about a household's files. Keeps no index: the
 /// system stores the items, and the server is asked each time.
@@ -39,19 +52,37 @@ public actor FilesPlace {
     private let homeName: String
     private let client: @Sendable (_ fresh: Bool) async throws -> StubeClient
     private let fetch: Fetch
+    let draftLabel: String
+    let digest: Digest
+    /// How many bytes one request sends. The system gives an extension little memory.
+    let part: Int
     private var spaces: [FilesSpace] = []
 
-    /// `client` is asked before every request, and for a `fresh` one after the server refused
-    /// its token. Pass `SignIn.client(fresh:)`.
-    public init(homeName: String, client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient) {
-        self.init(homeName: homeName, client: client) { try await $0.download($1, started: $2) }
-    }
+    #if canImport(CryptoKit)
+        /// `client` is asked before every request, and for a `fresh` one after the server refused
+        /// its token. Pass `SignIn.client(fresh:)`. `draftLabel` names a draft that is saved beside
+        /// its file, such as "edited on Anna's Mac".
+        public init(
+            homeName: String, draftLabel: String,
+            client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient
+        ) {
+            self.init(
+                homeName: homeName, draftLabel: draftLabel, client: client,
+                fetch: { try await $0.download($1, started: $2) }, digest: sha256)
+        }
+    #endif
 
-    /// Tests replace `fetch`, because Foundation on Linux cannot download from a `URLProtocol`.
+    /// Tests replace `fetch` and `digest`, because Foundation on Linux cannot download from a
+    /// `URLProtocol` and has no SHA-256.
     init(
-        homeName: String, client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient,
-        fetch: @escaping Fetch
+        homeName: String, draftLabel: String = "",
+        client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient,
+        fetch: @escaping Fetch = { try await $0.download($1, started: $2) },
+        digest: @escaping Digest = { _ in throw CocoaError(.featureUnsupported) }, part: Int = 4 << 20
     ) {
+        self.draftLabel = draftLabel
+        self.digest = digest
+        self.part = part
         self.homeName = homeName
         self.client = client
         self.fetch = fetch
@@ -146,7 +177,7 @@ public actor FilesPlace {
 
     /// Leaves out mounted files, whose bytes the server does not hand out, and folders that
     /// were shared alone, because they lie in no space the member can open.
-    private func items(_ nodes: [FilesNode]) async throws -> [PlaceItem] {
+    func items(_ nodes: [FilesNode]) async throws -> [PlaceItem] {
         let nodes = nodes.filter { $0.origin == "managed" }
         if nodes.contains(where: { node in !spaces.contains { $0.id == node.space } }) { _ = try await readSpaces() }
         return nodes.compactMap { node in
@@ -161,7 +192,7 @@ public actor FilesPlace {
         return spaces
     }
 
-    private func ask<Answer: Sendable>(
+    func ask<Answer: Sendable>(
         _ question: @Sendable (StubeClient) async throws -> Answer
     ) async throws -> Answer {
         do {
@@ -180,7 +211,21 @@ public actor FilesPlace {
     }
 
     /// The UUID of a global ID, which the paths of the Files API take.
-    private static func local(_ id: String) -> String {
+    static func local(_ id: String) -> String {
         id.split(separator: ":").last.map(String.init) ?? id
     }
 }
+
+#if canImport(CryptoKit)
+    private let sha256: Digest = { url in
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while try autoreleasepool(invoking: {
+            guard let bytes = try file.read(upToCount: 1 << 20), !bytes.isEmpty else { return false }
+            hash.update(data: bytes)
+            return true
+        }) {}
+        return Data(hash.finalize())
+    }
+#endif

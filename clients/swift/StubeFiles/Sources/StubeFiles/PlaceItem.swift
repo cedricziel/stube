@@ -23,6 +23,7 @@ public struct PlaceItem: Sendable, Equatable {
     public let contentVersion: Int64
     /// Changes with the name, the folder and everything else about the item.
     public let version: Int64
+    let blake3: String?
 
     /// Tells the system whether to show the item anew. Short, because the system takes at most
     /// 128 bytes, and the same after a restart.
@@ -31,6 +32,11 @@ public struct PlaceItem: Sendable, Equatable {
         // A space has no version, so its name stands for it (FNV-1a).
         let hash = name.utf8.reduce(0xcbf2_9ce4_8422_2325 as UInt64) { ($0 ^ UInt64($1)) &* 0x100_0000_01b3 }
         return "\(String(hash, radix: 16))-\(canEdit)"
+    }
+
+    /// The version in a `metadataVersion`. A space has none, and gives a wrong one or nil.
+    static func version(from metadataVersion: String) -> Int64? {
+        metadataVersion.split(separator: "-").first.flatMap { Int64($0) }
     }
 
     init(_ space: FilesSpace, homeName: String) {
@@ -46,6 +52,7 @@ public struct PlaceItem: Sendable, Equatable {
         modified = nil
         contentVersion = 0
         version = 0
+        blake3 = nil
     }
 
     init(_ node: FilesNode, parent: String, canEdit: Bool) {
@@ -61,6 +68,7 @@ public struct PlaceItem: Sendable, Equatable {
         modified = date(node.modifiedAt)
         contentVersion = node.contentVersion
         version = node.version
+        blake3 = node.blake3
     }
 }
 

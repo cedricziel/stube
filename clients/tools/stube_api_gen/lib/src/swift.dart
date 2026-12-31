@@ -13,6 +13,13 @@ const swiftOperations = {
   'streamTrack',
   'getTrackLyrics',
   'getMusicArtwork',
+  'listTaskLists',
+  'listShopping',
+  'addShoppingItem',
+  'setShoppingChecked',
+  'listChores',
+  'completeChore',
+  'listCalendarOccurrences',
   'listMusicAlbums',
   'getMusicAlbum',
   'listArtists',
@@ -22,12 +29,21 @@ const swiftOperations = {
   'listSpaceChanges',
   'batchStatNodes',
   'downloadFile',
+  'createFile',
+  'createFolder',
+  'replaceFileContent',
+  'updateNode',
+  'trashNode',
 };
+
+/// Each asks a question that is too long for an address, so it needs no key.
+const _questions = {'batchStatNodes'};
 
 /// Emits the Swift client of the [operations] in [document], by file name.
 ///
-/// Supported are a `GET` that answers JSON or bytes, and a `POST` that sends a
-/// flat JSON object and answers JSON with 200.
+/// An operation is a `GET` that answers JSON or bytes, or a change that sends an
+/// `Idempotency-Key`: a `POST`, `PUT` or `PATCH` with JSON that answers JSON, or a `DELETE`
+/// without either. A `POST` that only asks sends no key.
 Map<String, String> emitSwift(
   Map<String, Object?> document, {
   Set<String> operations = swiftOperations,
@@ -44,8 +60,13 @@ class _Swift {
   _Swift(this.document);
 
   final ApiDocument document;
-  final _used = <String>{};
+
+  /// The schemas in answers, and those in what the client sends.
+  final _read = <String>{};
   final _sent = <String>{};
+
+  /// The schemas that have no name in the document, by the one given here.
+  final _inline = <String, Map<String, Object?>>{};
 
   String calls(Set<String> wanted) {
     final found = <String, String>{};
@@ -55,15 +76,15 @@ class _Swift {
         final id = operation['operationId'];
         if (!wanted.contains(id)) continue;
         final pointer = '#/paths/${path.key}/${method.key}';
-        if (method.key != 'get' && method.key != 'post') {
-          throw UnsupportedSchema(pointer, 'only GET and POST are supported');
+        const methods = {'get', 'post', 'put', 'patch', 'delete'};
+        if (!methods.contains(method.key)) {
+          throw UnsupportedSchema(pointer, 'the Swift client cannot send this');
         }
         found[id! as String] = _operation(
           id as String,
+          method.key,
           path.key,
           operation,
-          pointer: pointer,
-          posts: method.key == 'post',
         );
       }
     }
@@ -79,11 +100,11 @@ class _Swift {
 
   String _operation(
     String id,
+    String method,
     String path,
-    Map<String, Object?> operation, {
-    required String pointer,
-    required bool posts,
-  }) {
+    Map<String, Object?> operation,
+  ) {
+    final pointer = '#/paths/$path/$method';
     final taken = <String>[];
     final given = <String>[];
     final query = <String>[];
@@ -105,16 +126,48 @@ class _Swift {
               : '${_escaped(name)}.map { String(\$0) }';
           query.add('("$wire", $text)');
         case 'header':
-          // `Range` and the like: the caller sets them on the request.
+          // A change names its key and version below. The caller sets others, such as `Range`.
           continue;
         default:
           throw UnsupportedSchema('$pointer/$wire', 'unknown parameter place');
       }
       given.add('$name: ${_escaped(name)}');
     }
-    if (posts) {
-      taken.add('body: ${_body(operation, pointer)}');
-      given.add('body: body');
+    final writes = method != 'get';
+    final deletes = method == 'delete';
+    final sent = <String>[];
+    if (writes) {
+      final headers = {
+        for (final raw in listAt(operation, 'parameters'))
+          (raw! as Map)['name'],
+      };
+      final asks = _questions.contains(id);
+      if (!asks && !headers.contains('Idempotency-Key')) {
+        throw UnsupportedSchema(pointer, 'a change needs an Idempotency-Key');
+      }
+      if (!deletes) {
+        final body = objectAt(
+          objectAt(objectAt(operation, 'requestBody'), 'content'),
+          'application/json',
+        );
+        final type = _type(
+          objectAt(body, 'schema'),
+          '$pointer/requestBody',
+          into: _sent,
+          name: '${id}Body',
+        );
+        taken.add('body: $type');
+        sent.add('body: body');
+      }
+      if (!asks) {
+        taken.add('key: String');
+        sent.add('key: key');
+        if (headers.contains('If-Match')) {
+          taken.add('ifMatch: String? = nil');
+          sent.add('ifMatch: ifMatch');
+        }
+      }
+      given.addAll(sent);
     }
     final segments = [
       for (final part in path.split('/').skip(1))
@@ -124,80 +177,100 @@ class _Swift {
     ];
     final description = operation['description'] ?? operation['summary'];
     final doc = description is String ? _doc(description, '    ') : '';
-    final answer = objectAt(objectAt(operation, 'responses'), '200');
+    final responses = objectAt(operation, 'responses');
+    final answer = objectAt(
+      responses,
+      responses.containsKey('201') ? '201' : '200',
+    );
     final json = objectAt(objectAt(answer, 'content'), 'application/json');
-    if (posts && json.isEmpty) {
-      throw UnsupportedSchema('$pointer/responses/200', 'expected JSON');
+    if (writes && json.isEmpty != deletes) {
+      throw UnsupportedSchema(pointer, 'only a DELETE answers without JSON');
     }
+    final change = writes
+        ? '\n            .write("${method.toUpperCase()}", ${sent.join(', ')})'
+        : '';
     final out = StringBuffer()
-      ..write(json.isEmpty ? doc : _doc('The request `$id` sends.', '    '))
+      ..write(
+        json.isEmpty && !deletes
+            ? doc
+            : _doc('The request `$id` sends.', '    '),
+      )
       ..writeln(
         '    public func ${id}Request(${taken.join(', ')}) throws -> URLRequest {',
       )
       ..writeln('        try request(')
       ..writeln('            [${segments.join(', ')}],')
-      ..writeln(
-        '            query: [${query.join(', ')}]${posts ? ', posting: body' : ''})',
-      )
+      ..writeln('            query: [${query.join(', ')}])$change')
       ..writeln('    }');
-    if (json.isEmpty) return out.toString();
-    final type = _type(objectAt(json, 'schema'), '$pointer/responses/200');
+    if (json.isEmpty && !deletes) return out.toString();
+    final (answers, sends) = deletes
+        ? ('', 'sendExpectingNothing')
+        : (
+            '-> ${_type(objectAt(json, 'schema'), '$pointer/responses', into: _read)} ',
+            'send',
+          );
     out
       ..writeln()
       ..write(doc)
       ..writeln(
-        '    public func $id(${taken.join(', ')}) async throws -> $type {',
+        '    public func $id(${taken.join(', ')}) async throws $answers{',
       )
-      ..writeln('        try await read(${id}Request(${given.join(', ')}))')
+      ..writeln('        try await $sends(${id}Request(${given.join(', ')}))')
       ..writeln('    }');
     return out.toString();
-  }
-
-  String _body(Map<String, Object?> operation, String pointer) {
-    final content = objectAt(objectAt(operation, 'requestBody'), 'content');
-    final schema = objectAt(objectAt(content, 'application/json'), 'schema');
-    final ref = schema[r'$ref'];
-    if (ref is! String) {
-      throw UnsupportedSchema('$pointer/requestBody', 'expected a JSON schema');
-    }
-    _sent.add(ApiDocument.refName(ref));
-    return _type(schema, '$pointer/requestBody');
   }
 
   /// The schemas the emitted operations send and answer with, and those they refer to.
   String models() {
     final done = <String, String>{};
-    while (done.length < _used.length) {
-      for (final name in _used.difference(done.keys.toSet())) {
-        done[name] = _model(name, document.schemas[name]!);
+    for (final used in [_read, _sent]) {
+      while (used.any((name) => !done.containsKey(name))) {
+        for (final name in used.difference(done.keys.toSet())) {
+          done[name] = _model(
+            name,
+            _inline[name] ?? document.schemas[name]!,
+            into: used,
+          );
+        }
       }
+    }
+    for (final name in _read.intersection(_sent)) {
+      throw UnsupportedSchema(
+        '#/components/schemas/$name',
+        'the client both reads and sends this schema',
+      );
     }
     final names = done.keys.toList()..sort();
     return '$_header\n${names.map((name) => done[name]).join('\n')}';
   }
 
-  String _model(String name, Map<String, Object?> schema) {
+  String _model(
+    String name,
+    Map<String, Object?> schema, {
+    required Set<String> into,
+  }) {
+    final sent = identical(into, _sent);
     final pointer = '#/components/schemas/$name';
     final properties = objectAt(schema, 'properties');
     if (schema['type'] != 'object' || properties.isEmpty) {
       throw UnsupportedSchema(pointer, 'expected an object with properties');
     }
     final required = listAt(schema, 'required').toSet();
-    final sent = _sent.contains(name);
-    final given = <String>[];
     final out = StringBuffer(_description(schema, ''))
       ..writeln(
-        'public struct ${_pascal(name)}: '
-        '${sent ? 'Encodable' : 'Decodable'}, Sendable {',
+        'public struct ${_pascal(name)}: ${sent ? 'Encodable' : 'Decodable'}, Sendable {',
       );
+    final members = <(String, String)>[];
     for (final wire in properties.keys) {
       final property = objectAt(properties, wire);
-      final type = _type(property, '$pointer/properties/$wire');
-      final optional = !required.contains(wire) && !type.endsWith('?');
-      given.add(
-        '${_escaped(_camel(wire))}: $type'
-        '${optional ? '?' : ''}${required.contains(wire) ? '' : ' = nil'}',
+      final type = _type(
+        property,
+        '$pointer/properties/$wire',
+        into: into,
+        name: '${name}_$wire',
       );
+      final optional = !required.contains(wire) && !type.endsWith('?');
+      members.add((_camel(wire), '$type${optional ? '?' : ''}'));
       out
         ..write(_description(property, '    '))
         ..writeln(
@@ -205,12 +278,15 @@ class _Swift {
         );
     }
     if (sent) {
+      final taken = [
+        for (final (name, type) in members)
+          '${_escaped(name)}: $type${type.endsWith('?') ? ' = nil' : ''}',
+      ];
       out
         ..writeln()
-        ..writeln('    public init(${given.join(', ')}) {');
-      for (final wire in properties.keys) {
-        final field = _camel(wire);
-        out.writeln('        self.$field = ${_escaped(field)}');
+        ..writeln('    public init(${taken.join(', ')}) {');
+      for (final (name, _) in members) {
+        out.writeln('        self.$name = ${_escaped(name)}');
       }
       out.writeln('    }');
     }
@@ -228,14 +304,27 @@ class _Swift {
 
   /// The Swift type of [schema]. Times and enums stay the text the server sent,
   /// so a value a newer server adds does not fail the whole answer.
-  String _type(Map<String, Object?> schema, String pointer) {
-    if (isNullable(schema)) return '${_type(withoutNull(schema), pointer)}?';
+  /// Notes the schema it names in [into]. An object without a name gets [name].
+  String _type(
+    Map<String, Object?> schema,
+    String pointer, {
+    Set<String>? into,
+    String? name,
+  }) {
+    if (isNullable(schema)) {
+      return '${_type(withoutNull(schema), pointer, into: into, name: name)}?';
+    }
     final ref = schema[r'$ref'];
     if (ref is String) {
       final target = document.resolve(ref);
       if (target['enum'] != null) return _type(target, pointer);
       final name = ApiDocument.refName(ref);
-      _used.add(name);
+      into?.add(name);
+      return _pascal(name);
+    }
+    if (schema['type'] == 'object' && into != null && name != null) {
+      _inline[name] = schema;
+      into.add(name);
       return _pascal(name);
     }
     return switch (schema['type']) {
@@ -243,7 +332,8 @@ class _Swift {
       'boolean' => 'Bool',
       'integer' => schema['format'] == 'int64' ? 'Int64' : 'Int',
       'number' => 'Double',
-      'array' => '[${_type(objectAt(schema, 'items'), '$pointer/items')}]',
+      'array' =>
+        '[${_type(objectAt(schema, 'items'), '$pointer/items', into: into)}]',
       _ => throw UnsupportedSchema(pointer, 'no Swift type for this schema'),
     };
   }

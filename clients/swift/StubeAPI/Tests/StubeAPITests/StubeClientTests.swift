@@ -27,6 +27,11 @@ private final class Server: URLProtocol, @unchecked Sendable {
                     "next_cursor":"more"}
                     """#
                 )
+            case "added.invalid":
+                (201, #"{"id":"\#(uuid)","label":"Milk","checked":false,"revision":1}"#)
+            case "changed.invalid":
+                (409, #"{"type":"urn:stube:problem:conflict","title":"Conflict","status":409}"#)
+            case "removed.invalid": (204, "")
             case "denied.invalid":
                 (403, #"{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}"#)
             case "proxy.invalid": (401, "<html>Sign in</html>")
@@ -45,9 +50,11 @@ private func client(_ origin: String) throws -> StubeClient {
     return try StubeClient(origin: origin, token: "secret", session: URLSession(configuration: config))
 }
 
-private func refusal(of origin: String) async -> StubeResponseError? {
+private func refusal(
+    of origin: String, call: (StubeClient) async throws -> Void = { _ = try await $0.listTracks() }
+) async -> StubeResponseError? {
     do {
-        _ = try await client(origin).listTracks()
+        try await call(client(origin))
         return nil
     } catch {
         return error as? StubeResponseError
@@ -107,6 +114,48 @@ func otherOriginsAreRefused(origin: String) {
     #expect(denied?.problem == nil)
 }
 
+@Test func sendsBodyAndKey() async throws {
+    let request = try client("https://home.example").setShoppingCheckedRequest(
+        id: uuid, body: SetShoppingChecked(checked: true, revision: 7), key: "tick-1")
+    #expect(request.httpMethod == "PUT")
+    #expect(request.url?.absoluteString == "https://home.example/api/tasks/v1/shopping/\(uuid)/checked")
+    #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+    #expect(request.value(forHTTPHeaderField: "Idempotency-Key") == "\"tick-1\"")
+    #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer secret")
+    struct Sent: Decodable, Equatable {
+        let checked: Bool
+        let revision: Int64
+    }
+    let sent = try JSONDecoder().decode(Sent.self, from: #require(request.httpBody))
+    #expect(sent == Sent(checked: true, revision: 7))
+
+    // A value that is not given is left out, not sent as null.
+    let add = try client("https://home.example").addShoppingItemRequest(
+        body: AddShoppingItem(label: "Milk"), key: uuid)
+    #expect(try #require(add.httpBody) == Data(#"{"label":"Milk"}"#.utf8))
+
+    let added = try await client("https://added.invalid").addShoppingItem(
+        body: AddShoppingItem(label: "Milk", listId: uuid), key: uuid)
+    #expect(added.label == "Milk")
+}
+
+@Test(arguments: ["", "a\"b", "a b", "ü"])
+func aKeyThatNeedsQuotingIsRefused(key: String) throws {
+    let api = try client("https://home.example")
+    #expect(throws: StubeClientError.key) {
+        try api.addShoppingItemRequest(body: AddShoppingItem(label: "Milk"), key: key)
+    }
+}
+
+@Test func readsProblem() async {
+    let refused = await refusal(of: "https://changed.invalid") {
+        _ = try await $0.setShoppingChecked(
+            id: uuid, body: SetShoppingChecked(checked: true, revision: 1), key: uuid)
+    }
+    #expect(refused?.status == 409)
+    #expect(refused?.problem?.type == "urn:stube:problem:conflict")
+}
+
 /// Asks the delegate itself: Foundation on Linux cannot redirect from a `URLProtocol`.
 @Test func aRedirectIsNotFollowed() async throws {
     let from = URL(string: "https://home.example")!
@@ -118,4 +167,35 @@ func otherOriginsAreRefused(origin: String) {
             newRequest: next, completionHandler: { done.resume(returning: $0) })
     }
     #expect(followed == nil)
+}
+
+@Test func aChangeNamesTheVersionItStartedFrom() throws {
+    let request = try client("https://home.example").updateNodeRequest(
+        id: uuid, body: FilesPatchNode(name: "New.pdf"), key: "k", ifMatch: "\"3\"")
+    #expect(request.httpMethod == "PATCH")
+    #expect(request.value(forHTTPHeaderField: "If-Match") == "\"3\"")
+    #expect(try String(decoding: #require(request.httpBody), as: UTF8.self) == #"{"name":"New.pdf"}"#)
+}
+
+@Test func removingExpectsNoAnswer() async throws {
+    let request = try client("https://home.example").trashNodeRequest(id: uuid, key: "k")
+    #expect(request.httpMethod == "DELETE")
+    #expect(request.httpBody == nil)
+    #expect(request.value(forHTTPHeaderField: "If-Match") == nil)
+    try await client("https://removed.invalid").trashNode(id: uuid, key: "k")
+    let refusal = await refusal(of: "https://denied.invalid") { try await $0.trashNode(id: uuid, key: "k") }
+    #expect(refusal?.status == 403)
+}
+
+/// The server takes a key again only with the same bytes.
+@Test func aRepeatSendsTheSameBytes() throws {
+    let api = try client("https://home.example")
+    let bodies = try (0..<20).map { _ in
+        try api.createFileRequest(
+            body: FilesNewFile(blob: "b", name: "n", onConflict: "fail", parent: "p", skipSame: true), key: "k"
+        ).httpBody
+    }
+    #expect(Set(bodies).count == 1)
+    #expect(
+        try String(decoding: #require(bodies[0]), as: UTF8.self).hasPrefix(#"{"blob":"b","name":"n","on_conflict""#))
 }
