@@ -21,9 +21,11 @@ class SceneDelegate: FlutterSceneDelegate {
     }
   }
 
-  /// A web-browsing activity is Hub's own only when it is a `/app/…` link for the inbox.
+  /// A page from another device is Hub's own; a web-browsing activity only when it is a `/app/…`
+  /// link for the inbox.
   static func claimedByHub(_ activity: NSUserActivity) -> Bool {
-    UniversalLinkRouter.claim(activity, inbox: .shared)
+    PageHandoff.claim(activity, inbox: .shared)
+      || UniversalLinkRouter.claim(activity, inbox: .shared)
   }
 
   /// The private-use scheme is Hub's own; Flutter's deep linking is off (`Info.plist`), so a link
