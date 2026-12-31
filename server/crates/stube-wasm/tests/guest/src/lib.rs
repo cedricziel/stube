@@ -175,10 +175,16 @@ impl handler::Guest for Module {
                     .insert(&[(field, records::CellValue::Text("Rice".to_owned()))])?
                     .id)
             }
-            "insert_then_refuse" => {
-                let (table, field) = open(&arguments)?;
-                table.insert(&[(field, records::CellValue::Text("Rice".to_owned()))])?;
-                Ok(records::open("unknown")?.describe()?.id)
+            // Does the action that the first argument names, and refuses then.
+            "then_refuse" => {
+                let (action, rest) = arguments.split_once(' ').unwrap();
+                Self::call_tool(ctx, action.to_owned(), rest.to_owned())?;
+                Err(not_found())
+            }
+            "rename" => {
+                let table = records::open(&arguments)?;
+                let change = records::SchemaChange::Rename("Larder".to_owned());
+                Ok(table.alter(table.describe()?.revision, &change)?.title)
             }
             "row" => {
                 let (id, row) = arguments.split_once(' ').unwrap();

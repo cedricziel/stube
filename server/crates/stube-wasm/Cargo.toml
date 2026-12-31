@@ -19,7 +19,7 @@ sha2.workspace = true
 # `core-mint`: without it, parts of the SDK that only a host uses are dead code.
 stube-sdk = { workspace = true, features = ["core-mint"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
 toml = { workspace = true, default-features = false, features = ["parse", "serde"] }
 tracing.workspace = true
 uuid.workspace = true

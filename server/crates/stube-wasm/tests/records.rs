@@ -273,16 +273,31 @@ async fn read_only_action_cannot_write() {
 async fn refusal_after_a_change_says_so() {
     let home = Home::new().await;
     let id = home.ok(&home.ada, Rights::Write, "create", "Pantry").await;
-    for (rights, was) in [(Rights::Read, false), (Rights::Write, true)] {
-        match home
-            .call(&home.ada, rights, "insert_then_refuse", &id)
-            .await
-        {
-            Err(CallError::Refused { changed, .. }) => assert_eq!(changed, was),
-            answer => panic!("it was not refused: {answer:?}"),
+    let first = home.ok(&home.ada, Rights::Write, "insert", &id).await;
+    let second = home.ok(&home.ada, Rights::Write, "insert", &id).await;
+    let bo = home.bo.account_id().unwrap();
+    for (does, was) in [
+        ("create Cellar".to_owned(), true),
+        (format!("insert {id}"), true),
+        (format!("patch {id} {first}"), true),
+        (format!("delete {id} {second}"), true),
+        (format!("share {id} {bo}"), true),
+        (format!("unshare {id} {bo}"), true),
+        (format!("rename {id}"), true),
+        // This row is gone, so nothing is deleted.
+        (format!("delete {id} {second}"), false),
+        (format!("rows {id}"), false),
+    ] {
+        let answer = home.call(&home.ada, Rights::Delete, "then_refuse", &does);
+        match answer.await {
+            Err(CallError::Refused {
+                status: 404,
+                changed,
+                ..
+            }) => assert_eq!(changed, was, "{does}"),
+            answer => panic!("{does}: {answer:?}"),
         }
     }
-    assert_eq!(home.ok(&home.ada, Rights::Read, "rows", &id).await, "1");
 }
 
 #[tokio::test]

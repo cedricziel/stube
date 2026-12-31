@@ -94,6 +94,11 @@ The host SHALL enforce what an action declares about itself.
 - **WHEN** an action that is not declared destructive tries to delete a record or remove a grant
 - **THEN** the host refuses the change and nothing is removed
 
+#### Scenario: Refusal after a change
+
+- **WHEN** an action changes a record and then answers with a problem
+- **THEN** the caller gets a server error, and an assistant cannot use the member's confirmation again
+
 #### Scenario: Invalid input
 - **WHEN** the input does not match the schema that the action declares
 - **THEN** both transports return 400 `urn:stube:problem:validation` without running the component

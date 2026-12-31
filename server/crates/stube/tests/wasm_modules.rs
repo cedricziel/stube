@@ -9,6 +9,7 @@ mod net;
 mod parity;
 
 use std::path::Path;
+use std::process::Command;
 
 use inprocess::sources;
 use parity::{Fixture, Reply};
@@ -392,7 +393,9 @@ async fn faulty_package_is_left_out_and_the_rest_starts() {
     std::fs::remove_file(folder.join("endless/module.wasm")).unwrap();
     std::os::unix::fs::symlink("/dev/zero", folder.join("endless/module.wasm")).unwrap();
     std::fs::create_dir(folder.join("silent")).unwrap();
-    std::os::unix::fs::symlink("/dev/zero", folder.join("silent/module.toml")).unwrap();
+    let pipe = folder.join("silent/module.toml");
+    let made = Command::new("mkfifo").arg(pipe).status().unwrap();
+    assert!(made.success());
 
     // A left-out module can still have a section, also after its folder got another name.
     let sections = ["BROKEN", "RENAMED"]
