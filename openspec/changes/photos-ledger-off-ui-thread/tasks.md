@@ -9,3 +9,4 @@ Failing tests in `clients/apps/photos/test/backup/ledger_isolate_test.dart`.
 - [x] 1.3 Release the lock when the opening isolate is killed mid-transaction: `a_killed_opener_leaves_no_lock`.
 - [x] 1.4 Leave the account's folder free after a backup is closed mid-run, as sign-out and an account switch do: `closing_a_backup_mid_run_frees_the_accounts_ledger`.
 - [x] 1.5 After a server restore, say nothing is backed up only once the status was read again; the reads no longer end within one frame. Failing test `opening it after a restore sends the lost items again` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.
+- [x] 1.6 Close a ledger that finishes opening after its page was left, also across an account switch or sign-out: `leaving while the ledger opens, then …, releases it` (three cases) in `clients/apps/photos/test/app_root_backup_test.dart`. Release assertions there read `/proc/self/fd` or `lsof` and wait up to 10 s for the close.

@@ -18,6 +18,7 @@ import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
+import 'package:photos/backup/ledger_file.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/run_progress.dart';
 import 'package:photos/backup/stuck_notice.dart';
@@ -261,6 +262,7 @@ void main() {
     WidgetTester tester,
     http.Client client, {
     bool production = false,
+    OpenBackupLedger? ledgers,
     BrowserAuthenticator? browser,
     bool realLibrary = false,
     PhotosBackup Function(AccountSession, bool Function())? backupBuilder,
@@ -286,7 +288,7 @@ void main() {
                 children: [Text('Library for ${s.record.name}')],
               ),
         // Production passes none: the app then opens ledgers itself, for real.
-        openBackupLedger: production ? null : opens.open,
+        openBackupLedger: ledgers ?? (production ? null : opens.open),
         // Counted apart: `opens` is about the Backup screen and the notices.
         openPillLedger: production ? null : _Opens().open,
         backupBuilder: backupBuilder,
@@ -1130,16 +1132,124 @@ void main() {
       what: 'the retried items to wait again',
     );
 
-    /// Whether this process holds [f] open, by `lsof`; null when it cannot be asked.
+    /// Whether this process holds [f] open, by `/proc` or else `lsof`; null when neither can be
+    /// asked.
     Future<bool?> held(File f) async {
+      final real = f.resolveSymbolicLinksSync();
+      final fds = Directory('/proc/self/fd');
+      if (fds.existsSync()) {
+        await for (final fd in fds.list(followLinks: false)) {
+          try {
+            if (await Link(fd.path).target() == real) return true;
+          } on FileSystemException {
+            // Closed while listing.
+          }
+        }
+        return false;
+      }
       try {
         final r = await Process.run('lsof', ['-p', '$pid', '-Fn']);
         if (r.exitCode != 0) return null;
-        final real = f.resolveSymbolicLinksSync();
         return (r.stdout as String).split('\n').contains('n$real');
       } on ProcessException {
         return null;
       }
+    }
+
+    /// What [held] says once nothing holds [f] any more, or after 10 s: a close ends on the
+    /// ledger's isolate, after the screen that asked for it is gone.
+    Future<bool?> heldAfterClose(WidgetTester tester, File f) async {
+      final clock = Stopwatch()..start();
+      var now = await tester.runAsync<bool?>(() => held(f));
+      while (now == true && clock.elapsed < const Duration(seconds: 10)) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        now = await tester.runAsync<bool?>(() => held(f));
+      }
+      return now;
+    }
+
+    for (final then in const [
+      'nothing else',
+      'another account',
+      'signing out',
+    ]) {
+      testWidgets('leaving while the ledger opens, then $then, releases it', (
+        tester,
+      ) async {
+        await arrange(tester);
+        await tester.runAsync(() => enrol(alex, failed: 1));
+        final file = ledgerOf(alex);
+        final opened = Completer<void>();
+        final handOut = Completer<void>();
+        var holdNext = false;
+        await start(
+          tester,
+          silentNetwork(),
+          production: true,
+          ledgers: (f, scope) async {
+            final hold = holdNext;
+            holdNext = false;
+            final ledger = await openExistingBackupLedger(f, scope);
+            if (hold) {
+              opened.complete();
+              await handOut.future;
+            }
+            return ledger;
+          },
+        );
+        await tester.tap(find.byTooltip('Account'));
+        await tester.pumpAndSettle();
+        holdNext = true;
+        await tester.tap(find.widgetWithText(ListTile, 'Photo backup'));
+        await settleOrFail(
+          tester,
+          done: () => opened.isCompleted,
+          what: 'the page to open the ledger',
+        );
+        expect(await tester.runAsync(() => held(file)), isNot(isFalse));
+
+        // The page's route has to be fully in before it can be left.
+        await tester.pump(const Duration(seconds: 1));
+        await backToLibrary(tester);
+        if (then == 'another account') {
+          await tester.tap(find.byTooltip('Account'));
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(
+              ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
+            ),
+          );
+          await settle(
+            tester,
+            done: () => find.text('Library for Bea').evaluate().isNotEmpty,
+          );
+        }
+        if (then == 'signing out') {
+          await tester.tap(find.byTooltip('Account'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
+          await tester.pumpAndSettle();
+          await settleOrFail(
+            tester,
+            done: () => find
+                .widgetWithText(FilledButton, 'Sign out')
+                .evaluate()
+                .isNotEmpty,
+            what: 'the sign-out question',
+          );
+          await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+          await settle(
+            tester,
+            done: () => find.text('Library for Alex').evaluate().isEmpty,
+          );
+        }
+        handOut.complete();
+
+        expect(await heldAfterClose(tester, file), isNot(isTrue));
+      });
     }
 
     testWidgets('reads the seeded ledger and Retry failed writes to its file', (
@@ -1270,9 +1380,8 @@ void main() {
         expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
 
         await backToLibrary(tester);
-        // What the library reads of the ledger now finishes on the real clock.
-        await elapse(tester);
-        final after = await tester.runAsync(() => held(file));
+        // The Library reads the ledger again, and closes it on its own isolate.
+        final after = await heldAfterClose(tester, file);
 
         if (during == null) return;
         expect(during, isTrue, reason: 'the page holds the ledger open');
@@ -1383,7 +1492,7 @@ void main() {
       expect(find.text('Backup is not set up on this phone'), findsOneWidget);
       expect(ledgerOf(bea).existsSync(), isFalse);
       expect(alexFile.readAsBytesSync(), before);
-      final held_ = await tester.runAsync(() => held(alexFile));
+      final held_ = await heldAfterClose(tester, alexFile);
       expect(held_ ?? false, isFalse);
     });
 
@@ -1444,7 +1553,7 @@ void main() {
           tester,
           done: () => find.textContaining('Signed out').evaluate().isNotEmpty,
         );
-        final after = await tester.runAsync(() => held(file));
+        final after = await heldAfterClose(tester, file);
 
         expect(find.byType(PhotosBackupPage), findsNothing);
         expect(
