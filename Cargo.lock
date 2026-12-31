@@ -5615,8 +5615,10 @@ version = "0.1.0"
 dependencies = [
  "if-addrs",
  "ipnet",
+ "reqwest",
  "stube-sdk",
  "thiserror 2.0.27",
+ "tokio",
  "url",
 ]
 
@@ -5731,7 +5733,6 @@ dependencies = [
  "hmac",
  "http",
  "http-body-util",
- "if-addrs",
  "ipnet",
  "p256",
  "qrcode",
@@ -5747,6 +5748,7 @@ dependencies = [
  "sqlx",
  "stube-authz",
  "stube-db",
+ "stube-egress",
  "stube-identity",
  "stube-jobs",
  "stube-mcp",

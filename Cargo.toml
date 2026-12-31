@@ -92,6 +92,7 @@ stube-calendar = { path = "server/crates/stube-calendar" }
 stube-ical = { path = "server/crates/stube-ical" }
 stube-contacts = { path = "server/crates/stube-contacts" }
 stube-db = { path = "server/crates/stube-db" }
+stube-egress = { path = "server/crates/stube-egress" }
 stube-ops = { path = "server/crates/stube-ops" }
 stube-files = { path = "server/crates/stube-files" }
 stube-geo = { path = "server/crates/stube-geo" }

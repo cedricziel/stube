@@ -24,7 +24,6 @@ ed25519-dalek = { workspace = true, features = ["alloc", "pkcs8"] }
 getrandom = { workspace = true, features = ["sys_rng"] }
 hmac = { workspace = true }
 http = { workspace = true }
-if-addrs = { workspace = true }
 ipnet = { workspace = true, features = ["serde"] }
 p256 = { workspace = true, default-features = false, features = ["ecdsa", "std"] }
 qrcode = { workspace = true, default-features = false, features = ["svg"] }
@@ -37,6 +36,7 @@ serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["derive", "ipnet", "json", "postgres", "time", "uuid"] }
 stube-db.workspace = true
+stube-egress.workspace = true
 stube-jobs.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 subtle = { workspace = true }
