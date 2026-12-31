@@ -1,6 +1,14 @@
 <script lang="ts" generics="T extends Task, L extends List">
   import { Menu, type MenuItem, type Point } from "@stube/ui";
-  import { changes, completeWord, onPhone, type List, type Task } from "./item-actions.ts";
+  import {
+    changes,
+    completeWord,
+    listName,
+    onPhone,
+    type List,
+    type Task,
+  } from "./item-actions.ts";
+  import { texts } from "./texts/index.ts";
 
   /** The menu of a task and of a list. The owner puts `itemMenu` with `ask` on both. */
   let {
@@ -45,12 +53,13 @@
     leave: (list: L) => (() => void) | undefined;
   } = $props();
 
+  const t = texts();
   /** `moving` when the menu offers the lists to move the task to. */
   let asked = $state.raw<{ id: string; at: Point; moving?: boolean }>();
   const id = $props.id();
   const task = $derived(tasks.find((task) => task.id === asked?.id));
   const list = $derived(lists.find((list) => list.id === asked?.id));
-  const name = $derived(task?.title ?? task?.label ?? list?.name ?? "");
+  const name = $derived(task?.title ?? task?.label ?? (list ? listName(list) : ""));
 
   export function ask(item: Element, at: Point): boolean {
     asked = { id: item.getAttribute("data-item") ?? "", at };
@@ -71,12 +80,15 @@
   /** With more lists than this, a line of its own for each would hide the rest of the menu. */
   const MOST_LISTS = 5;
 
-  function moveItems(task: T, prefix: string): MenuItem[] {
+  function moveItems(
+    task: T,
+    called: (list: string) => string,
+  ): MenuItem[] {
     return lists
       .filter((list) => list.id !== current?.id && changes(list))
       .map((list) => ({
         id: "move-" + list.id,
-        label: prefix + list.name,
+        label: called(listName(list)),
         disabled: busy || !ready,
         onselect: () => {
           move(task, list.id);
@@ -86,10 +98,10 @@
 
   function taskItems(task: T): MenuItem[] {
     const disabled = busy || !ready;
-    const moves = moveItems(task, "Move to ");
+    const moves = moveItems(task, t.menu.moveTo);
     const choice = {
       id: "move",
-      label: "Move to …",
+      label: t.menu.move,
       disabled,
       onselect: () => {
         if (asked) asked = { ...asked, at: { ...asked.at }, moving: true };
@@ -106,7 +118,7 @@
       },
       {
         id: "edit",
-        label: "Edit",
+        label: t.edit,
         disabled,
         onselect: () => {
           edit(task);
@@ -115,7 +127,7 @@
       ...(moves.length > MOST_LISTS ? [choice] : moves),
       {
         id: "delete",
-        label: "Delete",
+        label: t.delete,
         danger: true,
         disabled,
         onselect: () => {
@@ -137,7 +149,7 @@
         ? [
             {
               id: "open",
-              label: "Open",
+              label: t.lists.open,
               hint: "Enter",
               disabled: busy,
               onselect: () => {
@@ -150,7 +162,7 @@
         ? [
             {
               id: "share",
-              label: "Share list",
+              label: t.lists.shareNamed,
               disabled: busy,
               onselect: () => {
                 share(list);
@@ -162,7 +174,7 @@
         ? [
             {
               id: "take-over",
-              label: "Take over list",
+              label: t.lists.takeOver,
               disabled: busy,
               onselect: () => {
                 takeOver(list);
@@ -174,7 +186,7 @@
         ? [
             {
               id: "leave",
-              label: "Leave list",
+              label: t.lists.leave,
               danger: true,
               disabled: busy,
               onselect: left,
@@ -187,7 +199,7 @@
         : [
             {
               id: "edit",
-              label: "Edit list",
+              label: t.lists.edit,
               disabled: busy,
               onselect: first(editList),
             },
@@ -196,7 +208,7 @@
         ? [
             {
               id: "delete",
-              label: "Delete list",
+              label: t.lists.delete,
               danger: true,
               disabled: busy,
               onselect: first(removeList),
@@ -209,10 +221,10 @@
 
 <Menu
   id="{id}-item"
-  label={asked?.moving ? `Move ${name} to` : `Actions for ${name}`}
+  label={asked?.moving ? t.menu.moveOf(name) : t.menu.of(name)}
   items={task
     ? asked?.moving
-      ? moveItems(task, "")
+      ? moveItems(task, (list) => list)
       : taskItems(task)
     : list
       ? listItems(list)
