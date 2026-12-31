@@ -26,10 +26,10 @@ class HouseholdSearchPage extends StatefulWidget {
   search;
 
   /// The row's label, starting with the local viewer's name, and its icon, or
-  /// null for objects Hub cannot open.
+  /// null for objects Hub cannot open. The context gives the language of this page.
   final ({String title, String label, String icon})? Function(
     SearchItem,
-    HubTexts,
+    BuildContext,
   )
   source;
 
@@ -153,7 +153,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final rows = [
       for (final item in _page?.items ?? const <SearchItem>[])
-        if (widget.source(item, says) case final source?)
+        if (widget.source(item, context) case final source?)
           StubeValueTile(
             title: source.title,
             value: source.label,
