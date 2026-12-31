@@ -324,6 +324,8 @@ pub struct JobCtx {
     household: Option<HouseholdId>,
     attempt: u32,
     control: Arc<dyn JobControl>,
+    /// The host-stamped automation parent of this attempt, if any.
+    automation_parent: Option<uuid::Uuid>,
 }
 
 impl JobCtx {
@@ -345,7 +347,18 @@ impl JobCtx {
             household,
             attempt,
             control,
+            automation_parent: None,
         }
+    }
+
+    /// Carries the host-stamped automation parent into scopes this job opens; host code
+    /// only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn with_automation_parent(mut self, parent: Option<uuid::Uuid>) -> Self {
+        self.automation_parent = parent;
+        self
     }
 
     /// The job id.
@@ -382,8 +395,11 @@ impl JobCtx {
     /// instance jobs.
     #[must_use]
     pub fn scope(&self) -> Option<TxScope> {
-        self.household
-            .map(|household| TxScope::mint_for_job(household, &*self.kind))
+        self.household.map(|household| {
+            let mut scope = TxScope::mint_for_job(household, &*self.kind);
+            scope.set_automation_parent(self.automation_parent);
+            scope
+        })
     }
 
     /// Marks the job succeeded inside the handler's final transaction, so its writes and

@@ -100,6 +100,7 @@ impl ModuleTxSource {
             .await
             .map_err(internal)?;
             let mut tx = HouseholdTx::new(tx, household, self.search_path.clone());
+            tx.set_automation_parent(scope.automation_parent());
             if let Some(module) = guarded {
                 tx.guard_module_writes(module);
             }
