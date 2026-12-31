@@ -1688,6 +1688,8 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
         if (current()) message = await _openIncomingTrack(path);
       } else if (_photosPath(web) case final path?) {
         if (current()) _showPhotos(path);
+      } else if (_pageOf(web) case final page?) {
+        if (current() && !await _showPage(page)) message = says.appHasNoTab;
       } else if (widget.loadHostPage == null) {
         message = says.linkRefused(
           FilesLinkRefusal.filesUnsupported,
@@ -1839,6 +1841,48 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The path in Photos when [text] is a Photos link this household's Photos tab can take.
   String? _photosPath(String text) =>
       _hostsPhotos ? photosLinkPath(text, widget.session.server.origin) : null;
+
+  /// Objects whose links have a reader of their own, which also refuses a malformed id.
+  static final _readElsewhere = RegExp(
+    '^/(files/(file|folder)|photos/(asset|album)|music/track)/',
+  );
+
+  /// The page of an enabled app that [text] names, unless its link has its own reader.
+  ({String module, String path})? _pageOf(String text) {
+    final page = modulePage(
+      text,
+      widget.session.server.origin,
+      _modules.value ?? const <ModuleItem>[],
+    );
+    return page == null ||
+            _readElsewhere.hasMatch('/${page.module}${page.path}')
+        ? null
+        : page;
+  }
+
+  /// Selects the app of [page] and shows its path. False when Hub has no tab that can.
+  Future<bool> _showPage(({String module, String path}) page) async {
+    final (module: id, :path) = page;
+    if (!widget.nativeModules.containsKey(id)) {
+      if (!_webModules.contains(id) || !_hostsWeb(id)) return false;
+      _closeModules();
+      return _showWebRoute(id, path);
+    }
+    if (!mounted ||
+        _signingOut ||
+        _switching != null ||
+        !moduleDestinations(_modules.value ?? const <ModuleItem>[])
+            .any((m) => m.id == id)) {
+      return false;
+    }
+    _closeModules();
+    _behind = null;
+    setState(() => _open = id);
+    // A native app compares ids as text.
+    _nativeMountFor(id)
+        .openRoute(path.split('/').map(Uri.decodeComponent).join('/'));
+    return true;
+  }
 
   /// Selects Photos and shows what [path] names. Photos reads it as this account and says when it can't.
   void _showPhotos(String path) {

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
 import 'package:general/incoming_links.dart';
 import 'package:general/modules/module_shell.dart';
+import 'package:general/modules/native_module_page.dart';
 import 'package:general/private_link.dart';
 import 'package:general/texts/de.dart';
 import 'package:general/texts/en.dart';
@@ -302,6 +303,79 @@ void main() {
       expect(launched, isEmpty);
       expect(server.resolves, isEmpty);
     }
+  });
+
+  Map<String, Object?> withRoutes(
+    Map<String, Object?> module,
+    List<String> routes,
+  ) => {
+    ...module,
+    'surface': {...module['surface']! as Map, 'routes': routes},
+  };
+
+  testWidgets('shortcut_opens_a_hosted_page', (tester) async {
+    server.modules[homeId]![0] = withRoutes(server.modules[homeId]![0], [
+      '/files',
+      '/files/shared',
+    ]);
+    await openShell(tester);
+    await mountFiles(tester);
+    await openModulesScreen(tester);
+
+    await deliver(tester, scheme('$home/app/files/shared'));
+
+    expect(find.widgetWithText(AppBar, 'Modules'), findsNothing);
+    expect(routePushes().last, contains('"path":"/shared"'));
+    expect(find.byType(SnackBar), findsNothing);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('shortcut_opens_a_native_page', (tester) async {
+    const path = '/lists/stube:tasks:list:${uuid}03';
+    server.modules[homeId]!.add(
+      withRoutes(navModule('tasks', 'Tasks', icon: 'list'), [
+        '/tasks/lists/{id}',
+      ]),
+    );
+    await openShell(tester);
+
+    await deliver(
+      tester,
+      scheme('$home/app/tasks${path.replaceAll(':', '%3A')}'),
+    );
+
+    final mount = tester
+        .widget<NativeModulePage>(find.byType(NativeModulePage))
+        .mount;
+    expect(mount.moduleId, 'tasks');
+    expect(mount.pendingPath, path);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('shortcut_refuses_undeclared_pages', (tester) async {
+    server.modules[homeId]![0] = withRoutes(server.modules[homeId]![0], [
+      '/files',
+      '/files/shared',
+      '/files/file/{id}',
+      '/files/folder/{id}',
+    ]);
+    await openShell(tester);
+    await mountFiles(tester);
+    final before = routePushes().length;
+    for (final url in [
+      '$home/app/files/mounts',
+      '$home/app/files/file/not-an-id',
+      '$home/app/files/folder/not-an-id',
+      '$home/app/files/shared?q=secret',
+      'https://other.example.net/app/files/shared',
+    ]) {
+      await deliver(tester, scheme(url));
+      expect(find.byType(SnackBar), findsOneWidget);
+      expect(find.textContaining('secret'), findsNothing);
+    }
+    expect(routePushes(), hasLength(before));
+    expect(server.resolves, isEmpty);
+    expect(launched, isEmpty);
   });
 
   testWidgets('a_cold_link_waits_for_the_modules_then_opens_the_folder', (
