@@ -1121,6 +1121,15 @@ void main() {
       }
     }
 
+    Future<void> retried(WidgetTester tester, File file) => settleOrFail(
+      tester,
+      done: () =>
+          // The file is read only once the screen is done with it: a commit locks it.
+          find.textContaining('couldn’t be backed up').evaluate().isEmpty &&
+          statuses(file)['pending'] == 2,
+      what: 'the retried items to wait again',
+    );
+
     /// Whether this process holds [f] open, by `lsof`; null when it cannot be asked.
     Future<bool?> held(File f) async {
       try {
@@ -1152,7 +1161,7 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('photos-backup-retry-failed')),
       );
-      await real_(tester, const Duration(milliseconds: 150));
+      await retried(tester, file);
       await tester.pumpAndSettle();
 
       expect(statuses(file), {'pending': 2});
@@ -1250,12 +1259,19 @@ void main() {
         await start(tester, silentNetwork(), production: true);
 
         await openBackup(tester);
-        await real_(tester, const Duration(milliseconds: 100));
+        await settleOrFail(
+          tester,
+          done: () =>
+              find.text('1 item couldn’t be backed up').evaluate().isNotEmpty,
+          what: 'what the ledger says',
+        );
         await tester.pumpAndSettle();
         final during = await tester.runAsync(() => held(file));
         expect(find.text('1 item couldn’t be backed up'), findsOneWidget);
 
         await backToLibrary(tester);
+        // What the library reads of the ledger now finishes on the real clock.
+        await elapse(tester);
         final after = await tester.runAsync(() => held(file));
 
         if (during == null) return;
@@ -1483,7 +1499,12 @@ void main() {
           realLibrary: true,
         );
         await openBackup(tester);
-        await real_(tester, const Duration(milliseconds: 100));
+        await settleOrFail(
+          tester,
+          done: () =>
+              find.text('2 items couldn’t be backed up').evaluate().isNotEmpty,
+          what: 'what the ledger says',
+        );
         await tester.pumpAndSettle();
         expect(find.text('2 items couldn’t be backed up'), findsOneWidget);
         final before = tester
@@ -1519,9 +1540,8 @@ void main() {
         await tester.tap(
           find.byKey(const ValueKey('photos-backup-retry-failed')),
         );
-        await real_(tester, const Duration(milliseconds: 150));
-        await tester.pumpAndSettle();
-        expect(statuses(file), {'pending': 2});
+        await retried(tester, file);
+        await elapse(tester);
         client.close();
       },
     );

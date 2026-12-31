@@ -1046,9 +1046,12 @@ void main() {
       await show(tester, first);
       await untilShown(tester, _backUpNow, 'the status');
       await tester.tap(_backUpNow);
-      await untilShown(
+      // The words show while the run still goes, and that run must not take the gate below.
+      await until(
         tester,
-        find.textContaining('Videos aren’t included'),
+        () =>
+            !first.busy &&
+            find.textContaining('Videos aren’t included').evaluate().isNotEmpty,
         'the finished run',
       );
       await tester.pumpWidget(const SizedBox());

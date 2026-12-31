@@ -5,6 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'backup_ledger.dart';
 import 'ledger_database.dart' show ledgerSchemaVersion;
+import 'ledger_isolate.dart';
 
 /// There is no ledger file at the path: none was ever made, or it vanished while it was being
 /// opened. Nothing was created.
@@ -78,12 +79,15 @@ final class BackupLedgerUnreadable implements Exception {
 const ledgerOpenPatience = Duration(seconds: 1);
 
 /// How long one SQLite call may itself wait for a lock, in milliseconds. SQLite waits on the
-/// calling thread, so this stays short; the longer wait is made between calls, where the app
-/// keeps running.
+/// ledger's isolate, which serves nothing else meanwhile, so this stays short; the longer wait is
+/// made between calls.
 const ledgerBusyTimeoutMs = 50;
 
 /// Opens the ledger that already exists at [file] for [scope], on SQLite through drift's native
 /// executor. It is the production `OpenBackupLedger`.
+///
+/// SQLite runs on an isolate of the ledger's own ([openLedgerOnItsIsolate]), never on the
+/// caller's.
 ///
 /// **Never creates.** The file is opened read-write without the create flag, so a path with no
 /// file, or one that vanishes between the check and the open, throws [BackupLedgerAbsent] and no
@@ -118,22 +122,43 @@ Future<BackupLedger> openExistingBackupLedger(
   AccountScope scope, {
   Duration patience = ledgerOpenPatience,
 }) async {
+  // Looked at here too, so that no isolate starts for an account without a ledger.
   await _requireRegularFile(file.path);
+  return openLedgerOnItsIsolate(
+    _existingExecutor(file.path, scope, patience),
+    scope,
+  );
+}
+
+// Made by a function of its own, so that the closure sent to the isolate holds these values only.
+Future<LedgerExecutor> Function() _existingExecutor(
+  String path,
+  AccountScope scope,
+  Duration patience,
+) =>
+    () => _checkedExecutor(path, scope, patience);
+
+Future<LedgerExecutor> _checkedExecutor(
+  String path,
+  AccountScope scope,
+  Duration patience,
+) async {
+  await _requireRegularFile(path);
   final Database raw;
   try {
-    raw = sqlite3.open(file.path, mode: OpenMode.readWrite);
+    raw = sqlite3.open(path, mode: OpenMode.readWrite);
   } on SqliteException catch (e) {
     // Gone since the check, or not openable: only the first is "absent".
-    await _requireRegularFile(file.path);
+    await _requireRegularFile(path);
     throw BackupLedgerUnreadable(_primary(e));
   }
   try {
-    raw.execute('PRAGMA busy_timeout = $ledgerBusyTimeoutMs');
+    _setBusyTimeout(raw);
     await _requireLedger(raw, scope, patience);
-    return await BackupLedger.open(NativeDatabase.opened(raw), scope);
+    // Closing the executor closes [raw]; a second close of a closed handle is a no-op, and a
+    // ledger refused before its first query still releases it.
+    return (executor: NativeDatabase.opened(raw), dispose: raw.close);
   } on Object {
-    // The ledger closes the executor on its own failure, which closes [raw]; a second close
-    // of a closed handle is a no-op, and a failure before that point still releases it.
     try {
       raw.close();
     } on Object {
@@ -153,20 +178,22 @@ Future<BackupLedger> openExistingBackupLedger(
 Future<BackupLedger> createBackupLedger(File file, AccountScope scope) async {
   switch (await FileSystemEntity.type(file.path, followLinks: false)) {
     case FileSystemEntityType.notFound:
-      return BackupLedger.open(
-        NativeDatabase(
-          file,
-          setup: (raw) =>
-              raw.execute('PRAGMA busy_timeout = $ledgerBusyTimeoutMs'),
-        ),
-        scope,
-      );
+      return openLedgerOnItsIsolate(_newExecutor(file.path), scope);
     case FileSystemEntityType.file:
       return openExistingBackupLedger(file, scope);
     default:
       throw const BackupLedgerRefused(BackupLedgerRefusal.notRegularFile);
   }
 }
+
+Future<LedgerExecutor> Function() _newExecutor(String path) =>
+    () async => (
+      executor: NativeDatabase(File(path), setup: _setBusyTimeout),
+      dispose: null,
+    );
+
+void _setBusyTimeout(Database raw) =>
+    raw.execute('PRAGMA busy_timeout = $ledgerBusyTimeoutMs');
 
 Future<void> _requireRegularFile(String path) async {
   switch (await FileSystemEntity.type(path, followLinks: false)) {
