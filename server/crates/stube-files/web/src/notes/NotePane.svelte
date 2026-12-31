@@ -150,6 +150,8 @@
   let later = false;
   /** The person can add no file beside this note, so their text can only go to their Home. */
   let alone = $state(false);
+  /** The person may not change the note any more. A copy is one of their own. */
+  let denied = $state(false);
   let said = $state("");
   /** The last save got no answer. It is tried again without being asked. */
   let offline = $state(false);
@@ -661,6 +663,7 @@
     later = report.later === true;
     const { written } = report;
     alone = report.alone === true;
+    denied = report.denied === true;
     if (offline && !gone) {
       loud = true;
       pace.again();
@@ -995,6 +998,11 @@
           <Button size="sm" loading={saving} onclick={() => void keep()}>
             Save note
           </Button>
+          {#if denied}
+            <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
+              Save a copy in my Home
+            </Button>
+          {/if}
         {/if}
         <Button size="sm" variant="quiet" onclick={discard}>
           Discard my changes

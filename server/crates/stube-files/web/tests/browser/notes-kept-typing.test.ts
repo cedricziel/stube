@@ -1,7 +1,7 @@
 /** Notes with the browser's real storage: what is on the device while somebody writes, and after. */
-import { fireEvent } from "@testing-library/dom";
+import { fireEvent, within } from "@testing-library/dom";
 import { userEvent } from "vitest/browser";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forget, unsaved } from "@stube/kept";
 import { hashOf, Kept, type KeptText } from "../../src/notes/kept.ts";
 import { fileId, problem } from "../../test/fixtures.ts";
@@ -383,14 +383,78 @@ it("an_unanswered_attempt_is_settled_first", async () => {
   await isKept(0);
 });
 
-it("a_text_whose_note_is_gone_stays_on_the_device", async () => {
-  const server = filled();
-  server.files.delete(GARDEN);
-  await leftBehind({});
-  const { ui } = open(server, "/");
-  await ui.findByRole("tree", undefined, WAIT);
-  await new Promise((done) => setTimeout(done, 300));
-  expect(await count()).toBe(1);
+describe("a note the person cannot open any more", () => {
+  const lost = async (status = 404) => {
+    const server = filled();
+    await leftBehind({ text: "Beans in June", attempt: await attempt("Beans in Ju") });
+    if (status === 404) server.files.delete(GARDEN);
+    server.fail = (_, path) =>
+      path.includes(GARDEN.split(":").at(-1) ?? "")
+        ? problem(status, "urn:stube:problem:not-found", "Not found")
+        : undefined;
+    const app = open(server, "/");
+    await userEvent.click(await app.ui.findByRole("button", { name: "Show my text" }, WAIT));
+    const dialog = within(await app.ui.findByRole("dialog", undefined, WAIT));
+    expect(dialog.getByRole("region", { name: "Your text" }).textContent).toBe("Beans in June");
+    return { ...app, server, dialog };
+  };
+
+  it.each([404, 403])("without_access_the_words_can_be_saved: %i", async (status) => {
+    const { server, dialog } = await lost(status);
+    expect(await count()).toBe(1);
+    await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
+    await isKept(0);
+    const made = [...server.files].filter(
+      ([id, one]) => id !== GARDEN && one.text === "Beans in June",
+    );
+    expect(made).toHaveLength(1);
+    expect(made[0]?.[1].parent).toBe(BOOK);
+  });
+
+  it("without_access_the_words_can_be_copied", async () => {
+    const { ui, dialog, server } = await lost();
+    const writing = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("no"));
+    await userEvent.click(dialog.getByRole("button", { name: "Copy text" }));
+    await dialog.findByRole("alert", undefined, WAIT);
+    expect(await count()).toBe(1);
+    writing.mockResolvedValueOnce();
+    await userEvent.click(dialog.getByRole("button", { name: "Copy text" }));
+    expect(writing).toHaveBeenLastCalledWith("Beans in June");
+    await isKept(0);
+    expect(ui.queryByRole("button", { name: "Show my text" })).toBeNull();
+    expect(server.writes).toEqual([]);
+  });
+
+  it("a_copy_that_fails_and_later_keep_the_text", async () => {
+    const { server, dialog, ui } = await lost();
+    const { fail } = server;
+    server.fail = (method, path, init) => {
+      if (method === "POST" && path.endsWith("/files")) throw new TypeError("no connection");
+      return fail?.(method, path, init);
+    };
+    await userEvent.click(dialog.getByRole("button", { name: "Save as a new note" }));
+    await dialog.findByRole("alert", undefined, WAIT);
+    await userEvent.click(dialog.getByRole("button", { name: "Later" }));
+    await ui.findByRole("button", { name: "Show my text" }, WAIT);
+    expect(await count()).toBe(1);
+  });
+
+  it("a_refused_save_can_go_to_a_note_of_ones_own", async () => {
+    const server = filled();
+    const { area, ui } = open(server);
+    const note = await area();
+    server.fail = (method) =>
+      method === "PUT" ? problem(403, "urn:stube:problem:forbidden", "Forbidden") : undefined;
+    write(note, "Beans in June");
+    saveNow(note);
+    await userEvent.click(await ui.findByRole("button", { name: "Save a copy in my Home" }, WAIT));
+    await isKept(0);
+    expect([...server.files.values()].filter((one) => one.text === "Beans in June")).toHaveLength(
+      1,
+    );
+  });
 });
 
 it("without_storage_it_says_so", async () => {

@@ -109,6 +109,8 @@ export class Desk {
   /** Texts from the device that nobody has open. */
   readonly #returned = new Set<string>();
   readonly #back: Promise<void>;
+  /** Texts from the device whose note the person cannot open any more. */
+  readonly #gone = new SvelteMap<string, Draft>();
 
   /** Without a `shelf` nothing outlives the page. */
   constructor(api: ApiAccess, shelf?: Shelf) {
@@ -119,8 +121,12 @@ export class Desk {
   }
 
   async #restore(): Promise<void> {
-    for (const { id, held } of (await this.#shelf?.back()) ?? []) {
+    for (const { id, held, gone } of (await this.#shelf?.back()) ?? []) {
       const { draft, sent } = held;
+      if (gone) {
+        this.#gone.set(id, draft);
+        continue;
+      }
       this.#drafts.set(id, draft);
       this.#words.set(id, draft);
       this.#returned.add(id);
@@ -156,6 +162,11 @@ export class Desk {
     if (!sent && words.text === base.text) return undefined;
     const { parent, name } = state ?? words;
     return { draft: { ...words, base, parent, name }, sent };
+  }
+
+  /** A text whose note the person cannot open any more. It stays on the device until `drop`. */
+  get gone(): [string, Draft] | undefined {
+    return [...this.#gone][0];
   }
 
   /** Keeps what was typed on the device, before it is saved. */
@@ -225,6 +236,7 @@ export class Desk {
   }
 
   drop(id: string): void {
+    this.#gone.delete(id);
     this.#drafts.delete(id);
     this.#states.delete(id);
     this.#epoch.set(id, (this.#epoch.get(id) ?? 0) + 1);

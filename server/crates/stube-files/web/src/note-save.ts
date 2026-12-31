@@ -105,6 +105,8 @@ export interface Report {
   readonly later?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
+  /** The person may not change the note any more, or it is gone. */
+  readonly denied?: true;
 }
 
 export interface Keys {
@@ -378,5 +380,6 @@ function refusal(error: unknown, keyed: boolean): Report {
     message: `${why} Nothing was saved. Your text is still here.`,
     why,
     ...(error.type === INSUFFICIENT_STORAGE && { later: true as const }),
+    ...(refused(error) && { denied: true as const }),
   };
 }
