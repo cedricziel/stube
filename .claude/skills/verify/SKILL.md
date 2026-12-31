@@ -689,6 +689,16 @@ STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-in-and-out-live.test.ts
 ```
 
+## Verify sharing from the page
+
+One person adds a task list and an address book and shares each with a second person from the page. The second person sees them, read-only, until the share ends. A third person never sees them. CI skips it, like the ones above.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=3 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/sharing-live.test.ts
+```
+
 ## Keep this current
 
 When a change adds an endpoint, a module, a storage backend or the MCP endpoint, add a check for it here. Every backing service gets a throwaway instance (or a database and role created for this run) on a free port, with a temporary data directory; never point at an existing database. To investigate a failure, run the script with `set -x` and keep `$work/server.log` by removing `rm -rf "$work"` from `cleanup`.

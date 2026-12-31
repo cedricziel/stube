@@ -49,6 +49,9 @@ export const nameOf = ({ kind, name }: Pick<Book, "kind" | "name">) =>
 export const isMine = ({ seen_by }: Pick<Book, "seen_by">) => seen_by === "you";
 /** Somebody else added it and lets this person see it. */
 export const ofOther = ({ kind, mine }: Book) => kind === "added" && !mine;
+/** Its owner has left, and the others go on using it. */
+export const ownerless = ({ kind, owner }: Pick<Book, "kind" | "owner">) =>
+  kind === "added" && owner === undefined;
 /** The people who see one that is shared with chosen people. */
 export function people({ people, named = [] }: Book) {
   const t = texts().audience;
@@ -91,15 +94,17 @@ export function audience(
   what: "contact" | "contacts" = "contact",
 ) {
   const t = texts().audience;
-  if (book?.seen_by === "you") return t.you(what);
+  const left =
+    book && ownerless(book) ? t.left(book.can_take_over ?? false) : "";
+  if (book?.seen_by === "you") return t.you(what) + left;
   const who =
     book?.seen_by === "people"
       ? t.chosen(people(book), what)
       : t.household(what, !book || book.kind === "shared");
   const only = book?.can_change === false ? t.onlyLook : "";
   const more =
-    book && ofOther(book) && book.can_change ? t.more(book.whose) : "";
-  return who + only + more;
+    book && ofOther(book) && !left && book.can_change ? t.more(book.whose) : "";
+  return who + only + more + left;
 }
 
 /** A contact in the list, which is in the order of `sort_name`. */

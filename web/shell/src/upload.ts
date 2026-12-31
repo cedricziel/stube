@@ -18,7 +18,7 @@ export const uploadWithProgress: Upload = (url, init, progress) =>
     request.onload = () => {
       const wait = request.getResponseHeader("retry-after");
       resolve(
-        new Response(null, {
+        new Response(request.responseText || null, {
           status: request.status,
           headers: wait ? { "retry-after": wait } : {},
         }),

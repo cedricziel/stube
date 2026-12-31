@@ -21,6 +21,8 @@ export interface List {
   /** False for a list that somebody else only lets this person see. */
   can_change?: boolean;
   owner?: string;
+  /** It has no owner, and this person can become it. */
+  can_take_over?: boolean;
 }
 /** What a list is called here. */
 export const listName = ({ name, kind }: List): string =>

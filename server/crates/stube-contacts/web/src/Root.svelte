@@ -57,6 +57,7 @@
   import Move from "./Move.svelte";
   import Naming from "./Naming.svelte";
   import { saveBook } from "./save.ts";
+  import TakeOver from "./TakeOver.svelte";
   import { texts } from "./texts/index.ts";
 
   let {
@@ -106,6 +107,7 @@
   let deleting = $state.raw<Book>();
   let sharing = $state.raw<Book>();
   let leaving = $state.raw<Book>();
+  let taking = $state.raw<Book>();
   let restoring = $state(false);
   let query = $state("");
   /** The search that `rows` answers. */
@@ -174,6 +176,7 @@
     deleting = undefined;
     sharing = undefined;
     leaving = undefined;
+    taking = undefined;
     restoring = false;
     if (form) void leaveForm();
     selected = undefined;
@@ -540,6 +543,15 @@
           },
         ]
       : []),
+    ...(book.can_take_over
+      ? [
+          {
+            id: "take-over",
+            label: t.menu.takeOver,
+            onselect: () => void closeBooks().then(() => (taking = book)),
+          },
+        ]
+      : []),
     saveOf(book),
     ...(book.share !== undefined
       ? [
@@ -596,6 +608,16 @@
     void refresh();
     if (within) await back();
     ctx.toast(told(nameOf(book)));
+  }
+  function tookOver(outcome: Outcome) {
+    const book = taking;
+    taking = undefined;
+    if (!book || outcome.result === "cancelled") return;
+    const refusal = outcome.result === "denied" ? outcome.problem : undefined;
+    changedBook(t.did.bookTaken, outcome.result === "done" ? book : undefined, refusal);
+    if (outcome.result !== "gone") return;
+    notice = t.notices.bookGone;
+    void refresh();
   }
   const menuName = $derived(
     asked && ("href" in asked.of ? asked.of.name : nameOf(asked.of)),
@@ -1019,6 +1041,9 @@
       done={(outcome: Outcome) =>
         void lostBook(leaving, outcome, t.did.bookLeft)}
     />
+  {/if}
+  {#if taking}
+    <TakeOver {ctx} book={taking} done={tookOver} />
   {/if}
   {#if sharing}
     {@const { id, name } = sharing}

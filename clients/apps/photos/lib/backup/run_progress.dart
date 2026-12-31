@@ -1,3 +1,8 @@
+import 'package:flutter/foundation.dart' show listEquals;
+
+/// The item being sent: the bytes of it the server has, and its size when known.
+typedef RunItem = ({String localId, int sent, int? bytes});
+
 /// Where a run is, as a person would put it (mobile-apps 18.1).
 enum RunPhase {
   /// The library is still being read: the totals are not known yet.
@@ -14,8 +19,9 @@ enum RunPhase {
 ///
 /// A snapshot: every field is the state of the run at that moment, so an observer needs no
 /// history, and two snapshots with the same numbers are never reported one after the other.
-/// It holds counts and a fixed stop code, never a name, a path, an id of an asset or an error
-/// text.
+/// It holds counts and a fixed stop code, never a name, a path or an error text. The library
+/// ids in [current], [next] and [saved] are for showing this phone its own pictures: they are
+/// held in memory only and [toString] leaves them out.
 ///
 /// **Counts.** An item is one photo or video of the library, as everywhere in backup: a Live
 /// Photo is one, and its turn ends when its last part's does, as its worst part did (see
@@ -62,7 +68,23 @@ final class RunProgress {
     this.itemsLeft,
     this.itemsOver = 0,
     this.activeShare = 0,
+    this.startedAt,
+    this.current,
+    this.next = const [],
+    this.saved = const [],
   });
+
+  /// When the run started.
+  final DateTime? startedAt;
+
+  /// The item being sent, of several the one that started first.
+  final RunItem? current;
+
+  /// The newest of the items read and waiting for their turn, at most four.
+  final List<String> next;
+
+  /// The items saved last in this run, newest first, at most three.
+  final List<String> saved;
 
   /// The ledger's row of this run.
   final int runId;
@@ -167,10 +189,20 @@ final class RunProgress {
       other.bytesActive == bytesActive &&
       other.itemsLeft == itemsLeft &&
       other.itemsOver == itemsOver &&
-      other.activeShare == activeShare;
+      other.activeShare == activeShare &&
+      other.startedAt == startedAt &&
+      other.current == current &&
+      listEquals(other.next, next) &&
+      listEquals(other.saved, saved);
 
   @override
   int get hashCode => Object.hash(
+    Object.hash(
+      startedAt,
+      current,
+      Object.hashAll(next),
+      Object.hashAll(saved),
+    ),
     runId,
     phase,
     itemsFound,

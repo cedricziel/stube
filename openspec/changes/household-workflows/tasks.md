@@ -25,7 +25,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 5. Preserve rapid crossings
 
-- [ ] 5.1 Fail `rapid_rearm_yields_two_receipts`, `blank_low_and_rollback_emit_none`, `foreign_receipt_invisible` and `higher_generation_rebind_isolates_old_receipts` before recording private matches with the outbox. Test concurrent activation, value-free events and a new row reaching the same revision in a later generation.
+- [x] 5.1 Fail `rapid_rearm_yields_two_receipts`, `blank_low_and_rollback_emit_none`, `foreign_receipt_invisible` and `higher_generation_rebind_isolates_old_receipts` before recording private matches with the outbox. Test concurrent activation, value-free events and a new row reaching the same revision in a later generation.
 
 ## 6. Store personal rules
 

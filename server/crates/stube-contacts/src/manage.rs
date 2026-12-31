@@ -33,6 +33,7 @@ use utoipa::ToSchema;
 const COLLECTION: &str = "/books";
 const PATH: &str = "/books/{id}";
 const RESTORE: &str = "/books/{id}/restore";
+const TAKE_OVER: &str = "/books/{id}/take-over";
 const LONGEST: usize = 60;
 
 /// What an added address book is called.
@@ -49,6 +50,7 @@ enum Action {
     Rename,
     Delete,
     Restore,
+    TakeOver,
 }
 
 /// Which book a request means: by the ID in a path, or the global one of a tool call.
@@ -66,6 +68,15 @@ impl Named<'_> {
             Self::Path(id) => books.numbered(id),
             Self::Tool(id) => books.named(id),
         }
+    }
+
+    /// Also one that the caller can only see: whether that is enough is decided later.
+    fn seen(self, books: &Books) -> Result<Place, Problem> {
+        match self {
+            Self::New => None,
+            Self::Path(id) | Self::Tool(id) => books.seen(id),
+        }
+        .ok_or_else(missing)
     }
 
     /// Everyone has the other two, so nobody renames or deletes them.
@@ -166,9 +177,44 @@ async fn perform(
             }
             place
         }
+        Action::TakeOver => {
+            let place = book.seen(books)?;
+            take_over(ctx, p, books, place).await?;
+            place
+        }
     };
     let shown = books.described(&[place]).await?.pop();
     Ok(json!(shown.ok_or_else(missing)?))
+}
+
+/// Makes the caller the owner of a book whose owner is gone.
+async fn take_over(
+    ctx: &ModuleCtx,
+    p: &Principal,
+    books: &mut Books,
+    place: Place,
+) -> Result<(), Problem> {
+    if place.kind() != ContactBookKind::Added {
+        return Err(field("", "Nobody can take over Private or Household."));
+    }
+    let taken = ADDED.take_over(ctx, &mut books.tx, p, place.id()).await;
+    taken.map_err(|problem| match problem.status() {
+        StatusCode::CONFLICT => problem.with_detail("This address book has an owner."),
+        StatusCode::FORBIDDEN => {
+            problem.with_detail("Only someone who can change this address book can take it over.")
+        }
+        StatusCode::INSUFFICIENT_STORAGE => problem.with_detail(
+            "You have as many address books as one person can have. A deleted one counts until it is gone for good.",
+        ),
+        _ => problem,
+    })?;
+    let caller = books.caller;
+    for row in &mut books.added {
+        if row.id == place.id() {
+            (row.owner, row.edits) = (Some(caller), true);
+        }
+    }
+    Ok(())
 }
 
 async fn answer(
@@ -187,7 +233,7 @@ async fn answer(
     }
     let args = match action {
         Action::Create | Action::Rename => body(bytes)?,
-        Action::Delete | Action::Restore => Value::Null,
+        Action::Delete | Action::Restore | Action::TakeOver => Value::Null,
     };
     let value = perform(ctx, p, &mut books, (action, book), args).await?;
     let mut stored = StoredResponse {
@@ -246,6 +292,16 @@ async fn restore_one(
     answer(&ctx, &p, what, repeat, &[]).await
 }
 
+async fn take_over_one(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    Path(id): Path<String>,
+    repeat: Repeat,
+) -> Result<Response, Problem> {
+    let what = (Action::TakeOver, Named::Path(&id));
+    answer(&ctx, &p, what, repeat, &[]).await
+}
+
 /// Answers a tool call, or `None` for a tool of another file.
 pub(crate) async fn call(
     ctx: &ModuleCtx,
@@ -258,6 +314,7 @@ pub(crate) async fn call(
         "rename_book" => Action::Rename,
         "delete_book" => Action::Delete,
         "restore_book" => Action::Restore,
+        "take_over_book" => Action::TakeOver,
         _ => return None,
     };
     Some(tool(ctx, call, action, args.take()).await)
@@ -290,15 +347,15 @@ async fn tool(
     Ok(value)
 }
 
-/// What a person is asked before an assistant renames or deletes a book: what goes and that it
-/// can come back, and last the names that somebody chose.
+/// What a person is asked before an assistant renames, deletes or takes over a book: what goes
+/// and that it can come back, or what an owner can do, and last the names that somebody chose.
 pub(crate) async fn question(
     ctx: &ModuleCtx,
     p: &Principal,
     action: &str,
     args: &Value,
 ) -> Option<String> {
-    if !matches!(action, "rename_book" | "delete_book") {
+    if !matches!(action, "rename_book" | "delete_book" | "take_over_book") {
         return None;
     }
     let known = async {
@@ -317,6 +374,9 @@ pub(crate) async fn question(
     if action == "rename_book" {
         let name = short(args["name"].as_str().unwrap_or_default());
         return Some(format!("{words}: new name {name}"));
+    }
+    if action == "take_over_book" {
+        return Some(format!("As owner you can share and delete it: {words}"));
     }
     let contacts = match &known {
         Some((1, ..)) => "its 1 contact".to_owned(),
@@ -372,7 +432,7 @@ struct Offer {
     about: &'static str,
 }
 
-const OFFERS: [Offer; 4] = [
+const OFFERS: [Offer; 5] = [
     Offer {
         action: Action::Create,
         tool: "create_book",
@@ -405,6 +465,14 @@ const OFFERS: [Offer; 4] = [
         operation: "restoreContactBook",
         about: "Brings back an address book that the caller deleted in the last 30 days, with its contacts, their names and revisions",
     },
+    Offer {
+        action: Action::TakeOver,
+        tool: "take_over_book",
+        title: "Take over an address book",
+        description: "Make the person the owner of an address book whose owner is gone, so that they can share, rename and delete it. Its contacts stay, and nobody gets or loses access. The person is asked each time.",
+        operation: "takeOverContactBook",
+        about: "Makes the caller the owner of an address book whose owner is gone. Who can change it can do that, and who can only see it when nobody can change it. Nobody gets or loses access",
+    },
 ];
 
 impl Offer {
@@ -434,6 +502,7 @@ impl Offer {
                 (Method::DELETE, PATH, delete(delete_one))
             }
             Action::Restore => (Method::POST, RESTORE, post(restore_one)),
+            Action::TakeOver => (Method::POST, TAKE_OVER, post(take_over_one)),
         };
         let meta = RouteMeta::rest(&method)
             .with_idempotency(IdempotencyMode::ReplayAuthorized)
@@ -449,10 +518,10 @@ impl Offer {
     fn tool(&self) -> Result<ToolSpec, ModuleError> {
         let name =
             json!({"type":"string","description":"1 to 60 characters. Not Private or Household"});
-        let from = if self.action == Action::Restore {
-            " with deleted true"
-        } else {
-            ""
+        let from = match self.action {
+            Action::Restore => " with deleted true",
+            Action::TakeOver => ", where can_take_over is true",
+            _ => "",
         };
         let book = json!({"type":"string",
             "description":format!("The ID of the address book from contacts_list_books{from}")});
@@ -466,6 +535,7 @@ impl Offer {
             ),
             Action::Delete => (json!({"book":book}), json!(["book"]), "DELETE", PATH),
             Action::Restore => (json!({"book":book}), json!(["book"]), "POST", RESTORE),
+            Action::TakeOver => (json!({"book":book}), json!(["book"]), "POST", TAKE_OVER),
         };
         let deletes = self.action == Action::Delete;
         let (output, trust) = if deletes {
@@ -477,7 +547,7 @@ impl Offer {
             (book, OutputTrust::UserControlled)
         };
         let changes = matches!(self.action, Action::Rename | Action::Delete);
-        let again = self.action != Action::Create;
+        let again = !matches!(self.action, Action::Create | Action::TakeOver);
         let mut tool = ToolSpec::builder(self.tool, self.title, self.description)
             .input_schema(json!({"type":"object","properties":properties,"required":required,"additionalProperties":false}))
             .output_schema(output)
@@ -485,7 +555,7 @@ impl Offer {
             .annotations(ToolAnnotations::new(false, changes, again, false))
             .transactional_replay()
             .rest_counterpart(method, path);
-        if deletes {
+        if deletes || self.action == Action::TakeOver {
             tool = tool.always_confirm();
         }
         tool.build().map_err(|e| ModuleError(e.to_string()))

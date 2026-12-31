@@ -25,6 +25,20 @@ const SHARES: &str = "/api/v1/shares";
 const FORBIDDEN: &str = "urn:stube:problem:forbidden";
 const NOT_FOUND: &str = "urn:stube:problem:not-found";
 const NOTHING: [&str; 0] = [];
+const WRITES: [&str; 4] = ["write-content", "write-properties", "bind", "unbind"];
+
+/// Whether `text` says that the caller has this right.
+fn may(text: &str, privilege: &str) -> bool {
+    text.contains(&format!("<D:privilege><D:{privilege}/></D:privilege>"))
+}
+
+/// What a phone reads when a right is missing at this address.
+fn lacks(privilege: &str, at: &str) -> String {
+    format!(
+        "<D:need-privileges><D:resource><D:href>{at}</D:href>\
+         <D:privilege><D:{privilege}/></D:privilege></D:resource></D:need-privileges>"
+    )
+}
 
 fn account(who: &Person) -> String {
     format!("stube:core:account:{}", who.account.uuid())
@@ -303,6 +317,78 @@ async fn viewer_changes_nothing() {
     let kept = anna.send(&f, "GET", &at(&card.0, &club), "", &Value::Null);
     assert_eq!(kept.body["revision"], card.1);
     assert_eq!(listed(&f, &anna, &club).unwrap()["contacts"], 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn can_see_is_read_only_on_the_phone() {
+    let f = enabled().await;
+    let [anna, ben] = two(&f).await;
+    let club = anna.add(&f, "Club");
+    let card = anna.create(&f, &club, "Ada");
+    let_in(&f, &anna, &club, &account(&ben), "viewer");
+    let folder = folder(&club);
+    let (path, new) = (format!("{folder}{}", card.0), format!("{folder}new.vcf"));
+    let tag = format!("\"{}\"", card.1);
+    let saved = ("If-Match", tag.as_str());
+    for (method, path, header, right, at) in [
+        ("PUT", &path, saved, "write-content", &path),
+        ("PUT", &new, ("If-None-Match", "*"), "bind", &folder),
+        ("DELETE", &path, saved, "unbind", &folder),
+    ] {
+        let refused = ben.phone.send(method, path, &[header], PHONE_A);
+        assert_eq!(refused.status, 403, "{method} {}", refused.text);
+        assert!(refused.text.contains(&lacks(right, at)), "{}", refused.text);
+    }
+    let rights = |phone: &Phone| {
+        let found = phone.send("PROPFIND", &folder, &[("Depth", "0")], "").text;
+        assert!(may(&found, "read"), "{found}");
+        WRITES.map(|right| may(&found, right))
+    };
+    assert_eq!(rights(&ben.phone), [false; 4]);
+    assert_eq!(rights(&anna.phone), [true; 4]);
+    let reader = Phone::allowed(&f, anna.account, &["contacts:read"]).await;
+    assert_eq!(rights(&reader), [false; 4]);
+    // In the list of books it stands last, after the two that everyone has and can change.
+    let list = ben
+        .phone
+        .send("PROPFIND", "/dav/contacts/", &[("Depth", "1")], "");
+    let (before, club) = list
+        .text
+        .split_once(&format!("<D:href>{folder}</D:href>"))
+        .unwrap();
+    assert!(may(before, "bind") && !may(club, "bind"), "{}", list.text);
+    assert_eq!(ben.phone.send("GET", &path, &[], "").status, 200);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ended_share_leaves_the_phones_list() {
+    let f = enabled().await;
+    let [anna, ben] = two(&f).await;
+    let club = anna.add(&f, "Club");
+    let card = anna.create(&f, &club, "Ada");
+    let share = let_in(&f, &anna, &club, &account(&ben), "viewer");
+    assert!(ben.folders().contains(last(&club)));
+    end(&f, &anna, &share);
+    let left = ben
+        .phone
+        .send("PROPFIND", "/dav/contacts/", &[("Depth", "1")], "")
+        .text;
+    assert!(
+        !left.contains(last(&club)) && !left.contains("Club"),
+        "{left}"
+    );
+    let nowhere = format!("stube:contacts:added:{}", key());
+    for method in ["GET", "PUT", "DELETE", "PROPFIND"] {
+        let ask = |book: &str| {
+            let path = format!("{}{}", folder(book), card.0);
+            shape(&ben.phone.send(method, &path, &[], PHONE_A), last(book))
+        };
+        let ended = ask(&club);
+        assert_eq!(ended.0, 404, "{method}");
+        assert_eq!(ended, ask(&nowhere), "{method}");
+    }
     f.stop().await;
 }
 

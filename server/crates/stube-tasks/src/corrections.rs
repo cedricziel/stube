@@ -128,6 +128,17 @@ async fn restore_list(
     api::write(ctx, p, completion, saved, input).await
 }
 
+async fn take_over_list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let input = Write::TakeOver(id(path)?);
+    api::write(ctx, p, completion, saved, input).await
+}
+
 async fn clear_completed(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -388,7 +399,28 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             always_confirm: false,
         },
     )?;
+    take_over_route(out)?;
     undo_route(out)
+}
+
+fn take_over_route(out: &mut Contributions) -> Result<(), ModuleError> {
+    declare(
+        out,
+        post(take_over_list),
+        Correction {
+            method: Method::POST,
+            path: "/lists/{id}/take-over",
+            operation_id: "takeOverTaskList",
+            action: "take_over_list",
+            title: "Take over a task list",
+            description: "Make the person the owner of a list whose owner is gone, where can_take_over is true, so that they can share, rename and delete it. Its tasks stay, and nobody gets or loses access. The person is asked each time.",
+            body: None,
+            reply: ("TaskList", api::list_schema()),
+            revision_query: false,
+            destructive: false,
+            always_confirm: true,
+        },
+    )
 }
 
 fn undo_route(out: &mut Contributions) -> Result<(), ModuleError> {

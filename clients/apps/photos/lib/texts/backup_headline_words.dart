@@ -105,6 +105,33 @@ abstract class BackupHeadlineWords {
   /// [n] items of the run wait.
   String waiting(int n);
 
+  /// The title over the progress of a run whose total is known.
+  String get backingUpNow;
+
+  /// [done] of the run's [total] items are saved.
+  String inThisBackup(int done, int total);
+
+  /// The run started at [time].
+  String startedAt(String time);
+
+  /// The title over the pictures of what goes next.
+  String get upNext;
+
+  /// [n] items of the run are still to go.
+  String toGo(int n);
+
+  /// The title over the pictures of what was saved last.
+  String get justSaved;
+
+  /// What a screen reader hears for the picture of the item being sent.
+  String get pictureSending;
+
+  /// The same for one that waits.
+  String get pictureWaiting;
+
+  /// The same for one that is saved.
+  String get pictureSaved;
+
   /// A held run does not send again what is there.
   String get skippedWhenContinued;
 
@@ -122,6 +149,32 @@ abstract class BackupHeadlineWords {
 
   /// A held backup goes on without the person.
   String get goesOnByItself;
+
+  /// A backup waiting for Wi-Fi carries on without a press.
+  String get goesOnByItselfOnWifi;
+
+  /// The app saw the backup stop at [time].
+  String pausedAt(String time);
+
+  /// [saved] of [total] items are on the server and [waiting] are only on the [device].
+  String savedOnStube(int saved, int total, int waiting, String device);
+
+  /// [n] items are on the server, under the bar.
+  String saved(int n);
+
+  /// Opens the question about mobile data.
+  String get useMobileData;
+
+  /// The button that allows mobile data for photos.
+  String get allowMobileData;
+
+  /// Asked before photos may go over mobile data: [photos] wait, or [items] when it is not
+  /// known how many of them are photos. [setting] is where it is turned off again.
+  String mobileDataQuestion({
+    required int items,
+    required int? photos,
+    required String setting,
+  });
 
   /// A held backup needs a press.
   String get pressToCarryOn;
@@ -302,6 +355,33 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
   String waiting(int n) => '$n waiting';
 
   @override
+  String get backingUpNow => 'Backing up';
+
+  @override
+  String inThisBackup(int done, int total) => '$done of $total in this backup';
+
+  @override
+  String startedAt(String time) => 'started $time';
+
+  @override
+  String get upNext => 'Up next';
+
+  @override
+  String toGo(int n) => '$n to go';
+
+  @override
+  String get justSaved => 'Just saved';
+
+  @override
+  String get pictureSending => 'Being backed up';
+
+  @override
+  String get pictureWaiting => 'Waiting for backup';
+
+  @override
+  String get pictureSaved => 'Backed up';
+
+  @override
   String get skippedWhenContinued =>
       'Photos already on Stube are skipped when backup continues.';
 
@@ -319,6 +399,42 @@ class EnglishBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String get goesOnByItself => 'Goes on by itself';
+
+  @override
+  String get goesOnByItselfOnWifi => 'Goes on by itself on Wi-Fi';
+
+  @override
+  String pausedAt(String time) => 'Paused at $time';
+
+  @override
+  String savedOnStube(int saved, int total, int waiting, String device) =>
+      '$saved of ${_items(total)} ${saved == 1 ? 'is' : 'are'} saved on Stube. '
+      '${waiting == 1 ? '1 is only on this $device for now, so keep it' : '$waiting are only on this $device for now, so keep them'} '
+      'until backup finishes.';
+
+  @override
+  String saved(int n) => '$n saved';
+
+  @override
+  String get useMobileData => 'Use mobile data…';
+
+  @override
+  String get allowMobileData => 'Use mobile data';
+
+  @override
+  String mobileDataQuestion({
+    required int items,
+    required int? photos,
+    required String setting,
+  }) =>
+      '${switch (photos) {
+        null => '${_items(items)} ${items == 1 ? 'is' : 'are'} waiting.',
+        1 => '1 photo is waiting.',
+        _ => '$photos photos are waiting.',
+      }} '
+      'Send photos over mobile data? This uses your data plan. Videos keep '
+      'waiting for Wi-Fi. You can turn it off again on this page under '
+      '“$setting”.';
 
   @override
   String get pressToCarryOn => 'Press “Back up now” to carry on';
