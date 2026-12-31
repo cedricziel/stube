@@ -246,6 +246,9 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
   /// The native mount of each compiled-in module for this account and household.
   final _nativeMounts = <String, NativeModuleMount>{};
 
+  /// The mounts whose page draws its own bar, by module.
+  final _ownBars = <String, NativeModuleMount>{};
+
   DiscoveryAvailability? _discovery;
   StreamSubscription<DiscoverySnapshot>? _discovered;
 
@@ -845,7 +848,17 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
       return;
     }
     _mountChanges.value++;
-    setState(() {});
+    setState(
+      () => _ownBars.removeWhere(
+        (_, mount) => mount.retired || mount.phase != NativeMountPhase.ready,
+      ),
+    );
+  }
+
+  /// Whether the page of [id] draws its own bar, so that Hub leaves out the one it has.
+  bool _drawsBar(String id) {
+    final mount = _ownBars[id];
+    return mount != null && identical(mount, _nativeMounts[id]);
   }
 
   /// Shows a message of a hosted module in the app's current messenger.
@@ -2596,14 +2609,26 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
           page: native(module)
               ? covered || !visited(module)
                     ? const SizedBox.shrink()
-                    : NativeModulePage(
-                        key: ValueKey<String>(module.id),
-                        mount: _nativeMountFor(module.id),
-                        module: byId[module.id]!,
-                        serverName: widget.session.server.info.name,
-                        serverOrigin: widget.session.server.origin,
-                        openInBrowser: _openModuleInBrowser,
-                        onSignInAgain: widget.onSignInAgain,
+                    : NotificationListener<StubePageBarNotification>(
+                        onNotification: (notice) {
+                          setState(
+                            () => notice.covers
+                                ? _ownBars[module.id] = _nativeMountFor(
+                                    module.id,
+                                  )
+                                : _ownBars.remove(module.id),
+                          );
+                          return true;
+                        },
+                        child: NativeModulePage(
+                          key: ValueKey<String>(module.id),
+                          mount: _nativeMountFor(module.id),
+                          module: byId[module.id]!,
+                          serverName: widget.session.server.info.name,
+                          serverOrigin: widget.session.server.origin,
+                          openInBrowser: _openModuleInBrowser,
+                          onSignInAgain: widget.onSignInAgain,
+                        ),
                       )
               : hosted(module)
               ? covered
@@ -2651,7 +2676,7 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
             ...bell,
           ],
           // Home draws its own top line.
-          showBar: ids[current] != _homeId,
+          showBar: ids[current] != _homeId && !_drawsBar(ids[current]),
           destinations: destinations,
           current: current,
           onSelected: (index) => _selectDestination(ids[index]),

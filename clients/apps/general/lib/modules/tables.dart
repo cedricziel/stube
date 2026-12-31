@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
 import 'package:general/modules/chip_label.dart';
@@ -322,9 +323,38 @@ class _TablesState extends State<_Tables> {
 
   void _updateTables(VoidCallback update) => setState(update);
 
+  /// What the frame was last told about its bar.
+  bool? _coversBar;
+
+  /// Tells Hub to leave out its own bar while an open table draws one.
+  void _tellBar() {
+    if (!mounted) return;
+    final covers =
+        !_ended &&
+        _inExplicitRoute &&
+        _table != null &&
+        _problem == null &&
+        _problemKind == null;
+    if (covers == _coversBar) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _tellBar());
+      return;
+    }
+    _coversBar = covers;
+    StubePageBarNotification(covers: covers).dispatch(context);
+  }
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _tellBar();
+  }
+
   @override
   void initState() {
     super.initState();
+    SchedulerBinding.instance.addPostFrameCallback((_) => _tellBar());
     final route = _routeForPath(widget.ctx.route.path);
     _routeKind = route.kind;
     _routeAppId = route.appId;
@@ -1401,7 +1431,10 @@ class _TablesState extends State<_Tables> {
     if (tables == null) {
       return Center(child: StubeLoading(label: copy.loadingTables));
     }
-    return _buildDiscovery(context, copy, tables);
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: _buildDiscovery(context, copy, tables),
+    );
   }
 
   Widget _noticeBlock(String? notice) => notice == null
@@ -1514,182 +1547,239 @@ class _TablesState extends State<_Tables> {
     final editing = _editing;
     final owner = table.role == TableRole.owner;
     final writer = table.role != TableRole.reader;
-    final headerStyle = _headerButtonStyle(tokens);
-    final header = Wrap(
-      spacing: tokens.space2,
-      runSpacing: tokens.space2,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        OutlinedButton(
-          onPressed: editing == null ? _back : null,
-          style: headerStyle,
-          child: Text(copy.allTables),
-        ),
-        Text(table.title, style: Theme.of(context).textTheme.titleLarge),
-        OutlinedButton(
-          onPressed: () {
-            final appId = _routeAppId;
-            final id = _routeTableId;
-            if (appId != null) {
-              unawaited(_openTable(null, appId: appId, refresh: true));
-            } else if (id != null) {
-              unawaited(_openTable(id, refresh: true));
-            }
-          },
-          style: headerStyle,
-          child: Text(copy.refresh),
-        ),
-        if (editing == null && owner)
-          _publicationControls(context, copy, table),
-        if (editing == null && owner)
-          TextButton(
-            style: headerStyle,
-            onPressed: () => _openShare(table),
-            child: Text(copy.share),
-          ),
-        if (editing == null)
-          TextButton(
-            style: headerStyle,
-            onPressed: () => _openExport(table),
-            child: Text(copy.export),
-          ),
-        if (editing == null && writer)
-          FilledButton(
-            style: headerStyle,
-            onPressed: () {
-              _openRowRun++;
-              setState(() {
-                _openingRowId = null;
-                _editing = const _EditTarget(null);
-                _schemaMode = null;
-                _columnsOpen = false;
-                _filterOpen = false;
-                _sortOpen = false;
-              });
-            },
-            child: Text(copy.newRow),
-          ),
-      ],
-    );
+    Widget page(Widget body) => _tablePage(context, copy, table, body);
     if (editing != null) {
-      return ListView(
-        padding: EdgeInsets.all(tokens.space4),
-        children: [
-          header,
-          SizedBox(height: tokens.space3),
-          _noticeBlock(_noticeFor(copy)),
-          _RowEditor(
-            key: ValueKey('editor-${editing.row?.id ?? 'new'}'),
-            api: _api,
-            client: widget.ctx.api,
-            copy: copy,
-            table: table,
-            row: editing.row,
-            isCurrent: () =>
-                _alive() &&
-                _routeTableId != null &&
-                _table?.id == table.id &&
-                identical(_editing, editing),
-            onClose: () {
-              if (mounted) setState(() => _editing = null);
-            },
-            onSaved: _rowSaved,
-            onDeleted: _rowDeleted,
-            onRefreshed: _rowRefreshed,
-            onLost: _lose,
-          ),
-        ],
+      return page(
+        ListView(
+          padding: EdgeInsets.all(tokens.space4),
+          children: [
+            _noticeBlock(_noticeFor(copy)),
+            _RowEditor(
+              key: ValueKey('editor-${editing.row?.id ?? 'new'}'),
+              api: _api,
+              client: widget.ctx.api,
+              copy: copy,
+              table: table,
+              row: editing.row,
+              isCurrent: () =>
+                  _alive() &&
+                  _routeTableId != null &&
+                  _table?.id == table.id &&
+                  identical(_editing, editing),
+              onClose: () {
+                if (mounted) setState(() => _editing = null);
+              },
+              onSaved: _rowSaved,
+              onDeleted: _rowDeleted,
+              onRefreshed: _rowRefreshed,
+              onLost: _lose,
+            ),
+          ],
+        ),
       );
     }
     final fields = table.fields;
-    return NotificationListener<ScrollNotification>(
-      onNotification: (notification) {
-        if (_nextCursor != null &&
-            !_loadingMore &&
-            !_moreFailed &&
-            notification.metrics.extentAfter < 200) {
-          unawaited(_loadRows(reset: false));
-        }
-        return false;
-      },
-      child: ListView(
-        padding: EdgeInsets.all(tokens.space4),
-        children: [
-          header,
-          SizedBox(height: tokens.space3),
-          _noticeBlock(_noticeFor(copy)),
-          if (_filterOpen && fields.isNotEmpty)
-            _buildFilterPanel(context, copy, table),
-          if (_sortOpen && fields.isNotEmpty)
-            _buildSortPanel(context, copy, table),
-          if (owner) _buildColumns(context, copy, table),
-          if (fields.isNotEmpty)
-            Wrap(
-              spacing: tokens.space2,
-              runSpacing: tokens.space2,
-              children: [
-                OutlinedButton(
-                  onPressed: _openFilter,
-                  child: Text(copy.filter),
+    return page(
+      NotificationListener<ScrollNotification>(
+        onNotification: (notification) {
+          if (_nextCursor != null &&
+              !_loadingMore &&
+              !_moreFailed &&
+              notification.metrics.extentAfter < 200) {
+            unawaited(_loadRows(reset: false));
+          }
+          return false;
+        },
+        child: ListView(
+          padding: EdgeInsets.all(tokens.space4),
+          children: [
+            _noticeBlock(_noticeFor(copy)),
+            if (writer) ...[
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton(
+                  style: touchTarget(),
+                  onPressed: _startRow,
+                  child: Text(copy.newRow),
                 ),
-                OutlinedButton(onPressed: _openSort, child: Text(copy.sort)),
-                if (_appliedFilter != null)
-                  TextButton(
-                    onPressed: _clearFilter,
-                    child: Text(copy.clearFilter),
-                  ),
-              ],
-            ),
-          SizedBox(height: tokens.space3),
-          if (_rowsProblem != null || _rowsProblemKind != null)
-            StubeProblemView(
-              problem:
-                  _rowsProblem ??
-                  _unavailable(_tablesText(copy, _rowsProblemKind!)),
-              unanswered: _rowsProblemKind == null
-                  ? null
-                  : _tablesText(copy, _rowsProblemKind!),
-              onRetry: () => unawaited(_loadRows(reset: true)),
-            )
-          else if (_rowsLoading && _rows == null)
-            Center(child: StubeLoading(label: copy.loadingRows))
-          else if ((_rows ?? const <TableRow>[]).isEmpty)
-            StubeEmptyState(
-              icon: 'grid',
-              title: copy.noRowsTitle,
-              description: writer ? copy.noRowsWriter : copy.noRowsReader,
-            )
-          else ...[
-            if (fields.isNotEmpty &&
-                MediaQuery.sizeOf(context).width >= tokens.breakpointCompact)
-              _buildWideRows(context, copy, table, _rows!)
-            else
-              _buildCompactRows(context, copy, table, _rows!),
-            if (_moreFailed) ...[
+              ),
               SizedBox(height: tokens.space3),
-              Semantics(
-                liveRegion: true,
-                child: StubeMessageBlock.error(message: copy.rowsMoreFailed),
-              ),
-              TextButton(
-                onPressed: () => unawaited(_loadRows(reset: false)),
-                child: Text(copy.tryAgain),
-              ),
-            ] else if (_nextCursor != null)
-              Padding(
-                padding: EdgeInsets.symmetric(vertical: tokens.space2),
-                child: OutlinedButton(
-                  onPressed: _loadingMore
-                      ? null
-                      : () => unawaited(_loadRows(reset: false)),
-                  child: Text(_loadingMore ? copy.loadingMore : copy.loadMore),
+            ],
+            if (fields.isNotEmpty) ...[
+              _buildChips(context, copy, owner: owner),
+              if (_filterOpen) _buildFilterPanel(context, copy, table),
+              if (_sortOpen) _buildSortPanel(context, copy, table),
+            ],
+            if (owner) _buildColumns(context, copy, table),
+            if (_rowsProblem != null || _rowsProblemKind != null)
+              StubeProblemView(
+                problem:
+                    _rowsProblem ??
+                    _unavailable(_tablesText(copy, _rowsProblemKind!)),
+                unanswered: _rowsProblemKind == null
+                    ? null
+                    : _tablesText(copy, _rowsProblemKind!),
+                onRetry: () => unawaited(_loadRows(reset: true)),
+              )
+            else if (_rowsLoading && _rows == null)
+              Center(child: StubeLoading(label: copy.loadingRows))
+            else if ((_rows ?? const <TableRow>[]).isEmpty)
+              StubeEmptyState(
+                icon: 'grid',
+                title: copy.noRowsTitle,
+                description: writer ? copy.noRowsWriter : copy.noRowsReader,
+              )
+            else ...[
+              if (fields.isNotEmpty &&
+                  MediaQuery.sizeOf(context).width >= tokens.breakpointCompact)
+                _buildWideRows(context, copy, table, _rows!)
+              else
+                _buildCompactRows(context, copy, table, _rows!),
+              if (_moreFailed) ...[
+                SizedBox(height: tokens.space3),
+                Semantics(
+                  liveRegion: true,
+                  child: StubeMessageBlock.error(message: copy.rowsMoreFailed),
                 ),
-              ),
+                TextButton(
+                  onPressed: () => unawaited(_loadRows(reset: false)),
+                  child: Text(copy.tryAgain),
+                ),
+              ] else if (_nextCursor != null)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: tokens.space2),
+                  child: OutlinedButton(
+                    onPressed: _loadingMore
+                        ? null
+                        : () => unawaited(_loadRows(reset: false)),
+                    child: Text(
+                      _loadingMore ? copy.loadingMore : copy.loadMore,
+                    ),
+                  ),
+                ),
+            ],
           ],
+        ),
+      ),
+    );
+  }
+
+  void _startRow() {
+    _openRowRun++;
+    setState(() {
+      _openingRowId = null;
+      _editing = const _EditTarget(null);
+      _schemaMode = null;
+      _columnsOpen = false;
+      _filterOpen = false;
+      _sortOpen = false;
+    });
+  }
+
+  /// [body] under the bar of a page opened from the list of tables. The bar holds what is done
+  /// with the whole table.
+  Widget _tablePage(
+    BuildContext context,
+    _TablesCopy copy,
+    HouseholdTable table,
+    Widget body,
+  ) {
+    final viewing = _editing == null;
+    final owner = viewing && table.role == TableRole.owner;
+    Widget bar([StubeBarAction? app]) => StubePageBar(
+      title: table.title,
+      backLabel: copy.allTables,
+      onBack: viewing ? _back : null,
+      actions: [
+        _menuEntry(copy.refresh, _refreshTable),
+        if (owner) _menuEntry(copy.share, () => _openShare(table)),
+        if (viewing) _menuEntry(copy.export, () => _openExport(table)),
+        ?app,
+      ],
+    );
+    return Scaffold(
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: owner ? _publicationControls(copy, table, bar) : bar(),
+      ),
+      body: body,
+    );
+  }
+
+  void _refreshTable() {
+    final appId = _routeAppId;
+    final id = _routeTableId;
+    if (appId != null) {
+      unawaited(_openTable(null, appId: appId, refresh: true));
+    } else if (id != null) {
+      unawaited(_openTable(id, refresh: true));
+    }
+  }
+
+  /// One row of chips, each of which opens its panel and says when it is in use.
+  Widget _buildChips(
+    BuildContext context,
+    _TablesCopy copy, {
+    required bool owner,
+  }) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final filtered = _fieldOf(_appliedFilter?.fieldId ?? '');
+    final sorted = _fieldOf(_sort?.fieldId ?? '');
+    Widget chip(
+      String label, {
+      required bool selected,
+      required bool open,
+      required VoidCallback onTap,
+    }) => MergeSemantics(
+      child: Semantics(
+        expanded: open,
+        child: FilterChip(
+          label: ChipLabel(label),
+          selected: selected,
+          onSelected: (_) => onTap(),
+        ),
+      ),
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: tokens.space3),
+      child: Wrap(
+        spacing: tokens.space2,
+        runSpacing: tokens.space2,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          chip(
+            filtered == null ? copy.filter : copy.filteredBy(filtered.name),
+            selected: filtered != null,
+            open: _filterOpen,
+            onTap: _openFilter,
+          ),
+          chip(
+            sorted == null ? copy.sort : copy.sortedBy(sorted.name),
+            selected: sorted != null,
+            open: _sortOpen,
+            onTap: _openSort,
+          ),
+          if (owner)
+            chip(
+              copy.columns,
+              selected: _columnsShown,
+              open: _columnsShown,
+              onTap: _toggleColumns,
+            ),
+          if (_appliedFilter != null)
+            TextButton(onPressed: _clearFilter, child: Text(copy.clearFilter)),
         ],
       ),
     );
   }
+
+  bool get _columnsShown => _columnsOpen || _schemaMode != null;
+
+  void _toggleColumns() => setState(() {
+    _columnsOpen = !_columnsShown;
+    _schemaMode = null;
+    _schemaField = null;
+  });
 
   Widget _buildFilterPanel(
     BuildContext context,
@@ -1975,64 +2065,36 @@ class _TablesState extends State<_Tables> {
         ),
       );
     }
-    final open = _columnsOpen || _schemaMode != null;
+    if (!_columnsShown) return const SizedBox.shrink();
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.space3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          MergeSemantics(
-            child: Semantics(
-              expanded: open,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  setState(() {
-                    if (open) {
-                      _columnsOpen = false;
-                      _schemaMode = null;
-                      _schemaField = null;
-                    } else {
-                      _columnsOpen = true;
-                    }
-                  });
-                },
-                icon: StubeIcon(open ? 'chevron-up' : 'chevron-down'),
-                label: Text(copy.columns),
+      child: Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: EdgeInsets.all(tokens.space3),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(
+                spacing: tokens.space2,
+                runSpacing: tokens.space2,
+                children: [
+                  OutlinedButton(
+                    onPressed: () => _openSchema(_SchemaMode.addField),
+                    child: Text(copy.addColumn),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => _openSchema(_SchemaMode.renameTable),
+                    child: Text(copy.renameTable),
+                  ),
+                ],
               ),
-            ),
+              _schemaFieldsEditor(context, copy, table),
+              SizedBox(height: tokens.space2),
+              _columnList(context, copy, table),
+            ],
           ),
-          if (open) ...[
-            SizedBox(height: tokens.space2),
-            Card(
-              margin: EdgeInsets.zero,
-              child: Padding(
-                padding: EdgeInsets.all(tokens.space3),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: tokens.space2,
-                      runSpacing: tokens.space2,
-                      children: [
-                        OutlinedButton(
-                          onPressed: () => _openSchema(_SchemaMode.addField),
-                          child: Text(copy.addColumn),
-                        ),
-                        OutlinedButton(
-                          onPressed: () => _openSchema(_SchemaMode.renameTable),
-                          child: Text(copy.renameTable),
-                        ),
-                      ],
-                    ),
-                    _schemaFieldsEditor(context, copy, table),
-                    SizedBox(height: tokens.space2),
-                    _columnList(context, copy, table),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

@@ -13,13 +13,48 @@ bool _unansweredProblem(StubeProblem problem) =>
     const {408, 409, 425, 429}.contains(problem.status) ||
     (problem.status >= 500 && problem.status != 507);
 
-ButtonStyle _headerButtonStyle(StubeTokens tokens) => touchTarget().merge(
-  ButtonStyle(
-    padding: WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: tokens.space2),
-    ),
-  ),
-);
+/// An entry behind "More actions", which shows words only.
+StubeBarAction _menuEntry(String label, VoidCallback? onPressed) =>
+    StubeBarAction(
+      label: label,
+      icon: const SizedBox.shrink(),
+      onPressed: onPressed,
+      menuOnly: true,
+    );
+
+/// A dialog's title. With large text it gets smaller rather than breaking a word, so that a name
+/// keeps its quotes.
+class _DialogTitle extends StatelessWidget {
+  const _DialogTitle(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    final scaler = MediaQuery.textScalerOf(context);
+    final painter = TextPainter(
+      text: TextSpan(
+        text: text.replaceAll(' ', '\n'),
+        style: DefaultTextStyle.of(context).style,
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+    )..layout();
+    final longest = painter.width;
+    painter.dispose();
+    // What the dialog leaves clear outside and inside: 40 and 24 on each side.
+    final room =
+        MediaQuery.sizeOf(context).width - 2 * (tokens.space10 + tokens.space6);
+    return Text(
+      text,
+      textScaler: longest <= room
+          ? scaler
+          // Never smaller than at the normal text size.
+          : TextScaler.linear(max(1, scaler.scale(1) * room / longest)),
+    );
+  }
+}
 
 /// Matches the shared 32rem dialog width, using spacing tokens.
 BoxConstraints _dialogConstraints(StubeTokens tokens) =>
@@ -73,8 +108,6 @@ extension _TablesPublicationCopy on _TablesCopy {
   String get publishAsApp => german ? 'Als App anbieten' : 'Publish as app';
   String get publish => german ? 'Anbieten' : 'Publish';
   String get removeApp => german ? 'App entfernen' : 'Remove app';
-  String removeAppNamed(String name) =>
-      german ? 'App „$name“ entfernen' : 'Remove app “$name”';
   String removeTitle(String name) =>
       german ? 'App „$name“ entfernen?' : 'Remove app “$name”?';
   String get appName => german ? 'Name der App' : 'App name';
@@ -211,10 +244,11 @@ extension _TablesPublicationFlow on _TablesState {
     });
   }
 
+  /// [builder] with what an owner can do about the table's app.
   Widget _publicationControls(
-    BuildContext context,
     _TablesCopy copy,
     HouseholdTable table,
+    Widget Function(StubeBarAction app) builder,
   ) => _PublicationControls(
     key: ValueKey('publication-${_localId(table.id)}'),
     client: widget.ctx.api,
@@ -234,6 +268,7 @@ extension _TablesPublicationFlow on _TablesState {
     onPublished: _publicationPublished,
     onUnpublished: _publicationUnpublished,
     onLost: _lose,
+    builder: builder,
   );
 }
 
@@ -248,6 +283,7 @@ class _PublicationControls extends StatefulWidget {
     required this.onPublished,
     required this.onUnpublished,
     required this.onLost,
+    required this.builder,
     super.key,
   });
 
@@ -260,6 +296,7 @@ class _PublicationControls extends StatefulWidget {
   final ValueChanged<HouseholdApp> onPublished;
   final ValueChanged<HouseholdApp> onUnpublished;
   final ValueChanged<StubeProblem> onLost;
+  final Widget Function(StubeBarAction app) builder;
 
   @override
   State<_PublicationControls> createState() => _PublicationControlsState();
@@ -353,43 +390,20 @@ class _PublicationControlsState extends State<_PublicationControls> {
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
     final copy = widget.copy;
-    final publication = widget.publication;
-    switch (publication.kind) {
-      case _PublicationKind.unknown:
-        return SizedBox.square(
-          dimension: tokens.iconMd,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            semanticsLabel: copy.checkingPublishedApps,
-          ),
-        );
-      case _PublicationKind.failed:
-        return OutlinedButton(
-          onPressed: widget.onRetry,
-          style: _headerButtonStyle(tokens),
-          child: Text(copy.checkPublishedAppsAgain),
-        );
-      case _PublicationKind.ready:
-        final app = publication.app;
-        if (app == null) {
-          return OutlinedButton(
-            onPressed: () => unawaited(_openPublish()),
-            style: _headerButtonStyle(tokens),
-            child: Text(copy.publishAsApp),
-          );
-        }
-        return OutlinedButton(
-          onPressed: () => unawaited(_openRemove()),
-          style: _headerButtonStyle(tokens),
-          child: Semantics(
-            label: copy.removeAppNamed(app.name),
-            excludeSemantics: true,
-            child: Text(copy.removeApp),
-          ),
-        );
-    }
+    final (label, VoidCallback? run) = switch (widget.publication.kind) {
+      _PublicationKind.unknown => (copy.checkingPublishedApps, null),
+      _PublicationKind.failed => (copy.checkPublishedAppsAgain, widget.onRetry),
+      _PublicationKind.ready when widget.publication.app == null => (
+        copy.publishAsApp,
+        () => unawaited(_openPublish()),
+      ),
+      _PublicationKind.ready => (
+        copy.removeApp,
+        () => unawaited(_openRemove()),
+      ),
+    };
+    return widget.builder(_menuEntry(label, run));
   }
 }
 
@@ -741,7 +755,7 @@ class _RemoveAppDialogState extends State<_RemoveAppDialog> {
       child: AlertDialog(
         scrollable: true,
         constraints: _dialogConstraints(tokens),
-        title: Text(copy.removeTitle(widget.app.name)),
+        title: _DialogTitle(copy.removeTitle(widget.app.name)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

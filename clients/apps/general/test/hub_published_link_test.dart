@@ -15,6 +15,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'support/fixture.dart';
 import 'support/household_server.dart';
+import 'support/page_bar.dart';
 import 'tables_fixture.dart';
 
 typedef _AppCall = ({
@@ -471,7 +472,7 @@ void main() {
     );
     expect(find.text('Basement'), findsNothing);
     expect(find.text('Rename table'), findsNothing);
-    expect(find.text('Share'), findsNothing);
+    expect(barOffers('Share'), isFalse);
     expect(find.textContaining('Location: Attic'), findsOneWidget);
 
     final readsBefore = _appDetailReads(server, localApp);
@@ -503,8 +504,8 @@ void main() {
       what: 'reader native grid',
     );
     expect(server.tableReads.last.account, TablesServer.memberAccount);
-    expect(find.text('Publish as app'), findsNothing);
-    expect(find.text('Remove app'), findsNothing);
+    expect(barOffers('Publish as app'), isFalse);
+    expect(barOffers('Remove app'), isFalse);
     expect(find.text('Rename table'), findsNothing);
     expect(find.text('New row'), findsNothing);
     await tester.tap(find.text('Drill'));
@@ -718,7 +719,7 @@ void main() {
         what: '$status direct table retry',
       );
       expect(find.byType(StubeProblemView), findsNothing);
-      expect(find.text('All tables'), findsOneWidget);
+      expect(find.byTooltip('All tables'), findsOneWidget);
       expect(find.text('Basement'), findsNothing);
       final retryCalls = server.calls.skip(beforeRetry).toList();
       expect(

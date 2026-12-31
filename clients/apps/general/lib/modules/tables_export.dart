@@ -271,7 +271,7 @@ class _ExportPanelState extends State<_ExportPanel> {
     final notice = _cancelled ? copy.saveCancelled : null;
     return AlertDialog(
       scrollable: true,
-      title: Text(copy.exportTitle(widget.table.title)),
+      title: _DialogTitle(copy.exportTitle(widget.table.title)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

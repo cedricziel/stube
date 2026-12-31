@@ -328,7 +328,7 @@ class _SharePanelState extends State<_SharePanel> {
         : _shareErrorText(copy, _failed!, copy.sharingFailed);
     return AlertDialog(
       scrollable: true,
-      title: Text(copy.shareTitle(_base.title)),
+      title: _DialogTitle(copy.shareTitle(_base.title)),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
