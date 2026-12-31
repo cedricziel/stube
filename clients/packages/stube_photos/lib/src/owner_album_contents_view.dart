@@ -2684,7 +2684,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// When the album's pictures were taken, once all of them are loaded.
   String? get _dates {
-    if (!_hasLoadedContents || _nextCursor != null || _error != null) {
+    // Kept photos are still all of them when reading them again failed.
+    if (!_hasLoadedContents ||
+        _nextCursor != null ||
+        _error != null && !_keeps) {
       return null;
     }
     final days = [

@@ -224,9 +224,12 @@ void main() {
   });
 
   /// The whole app, on the Albums tab: only there the list is pulled to refresh.
-  Future<void> openAlbumsTab(WidgetTester tester) async {
+  Future<void> openAlbumsTab(
+    WidgetTester tester, {
+    Size size = const Size(500, 900),
+  }) async {
     tester.view
-      ..physicalSize = const Size(500, 900)
+      ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await real(tester, phone.seed);
@@ -263,6 +266,30 @@ void main() {
     }
     await answered(tester);
   }
+
+  testWidgets('a refused refresh keeps the days the album covers', (
+    tester,
+  ) async {
+    await openAlbumsTab(tester);
+    await tester.tap(find.text('Summer'));
+    await until(
+      tester,
+      () => find.textContaining('1 January 2026').evaluate().isNotEmpty,
+      'the days',
+    );
+    server.refuses = (url) => url.path.endsWith('/assets');
+    // On a phone the refresh is in the menu; wide, it is a button.
+    tester.view.physicalSize = const Size(1000, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.refresh).last);
+    await tester.pump();
+    await answered(tester);
+    tester.view.physicalSize = const Size(500, 900);
+    await answered(tester);
+
+    expect(find.text(_says), findsOneWidget);
+    expect(find.textContaining('1 January 2026'), findsOneWidget);
+  });
 
   testWidgets('a refused album list keeps the albums', (tester) async {
     await openAlbumsTab(tester);
