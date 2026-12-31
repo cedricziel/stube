@@ -468,8 +468,8 @@ curl -s -o /dev/null -w '%{http_code}' -X PATCH -H 'content-type: application/js
 # So does making one person of two.
 curl -s -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{"sources":[]}' \
   "http://127.0.0.1:$port/api/photos/v1/persons/0190aa00-0000-7000-8000-000000000001/merge" | grep -q '^401$'
-# So do making somebody new of some faces, saying whose face one is and deleting a person.
-for call in 'POST persons/0190aa00-0000-7000-8000-000000000001/split' 'PUT faces/0190aa00-0000-7000-8000-000000000001/person' 'DELETE persons/0190aa00-0000-7000-8000-000000000001'; do
+# So do making somebody new of some faces, saying whose face one is and deleting a person or all faces.
+for call in 'POST persons/0190aa00-0000-7000-8000-000000000001/split' 'PUT faces/0190aa00-0000-7000-8000-000000000001/person' 'DELETE persons/0190aa00-0000-7000-8000-000000000001' 'DELETE faces'; do
   curl -s -o /dev/null -w '%{http_code}' -X "${call% *}" -H 'content-type: application/json' -d '{}' \
     "http://127.0.0.1:$port/api/photos/v1/${call#* }" | grep -q '^401$'
 done

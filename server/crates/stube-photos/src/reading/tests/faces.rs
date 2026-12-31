@@ -5,7 +5,7 @@ use stube_ml_proto::testing::with_faces;
 use super::*;
 
 const FACES: &str = "/v1/faces";
-const ANNA: (&str, [f32; 4]) = ("Anna", [0.1, 0.2, 0.2, 0.3]);
+pub(super) const ANNA: (&str, [f32; 4]) = ("Anna", [0.1, 0.2, 0.2, 0.3]);
 const BEN: (&str, [f32; 4]) = ("Ben", [0.6, 0.2, 0.2, 0.3]);
 
 /// A household that lets faces be recognised, and nothing else.
@@ -22,7 +22,7 @@ fn face(name: &str) -> Vec<f32> {
 }
 
 impl World {
-    fn set(&self, search: bool, faces: bool) {
+    pub(super) fn set(&self, search: bool, faces: bool) {
         *self.settings.0.lock().unwrap() = settings(search, faces);
     }
 
@@ -31,7 +31,7 @@ impl World {
     }
 
     /// Runs `photos.ml-kick` and says whether it asked for faces to be found.
-    async fn kick_for_faces(&self) -> bool {
+    pub(super) async fn kick_for_faces(&self) -> bool {
         self.kick().await;
         self.queued_job(DETECT, "process").is_some()
     }
@@ -43,7 +43,7 @@ impl World {
     }
 
     /// Runs `photos.faces-detect` and `meanwhile` while the worker computes.
-    async fn detect_during<F: Future<Output = ()>>(&self, meanwhile: F) -> JobOutcome {
+    pub(super) async fn detect_during<F: Future<Output = ()>>(&self, meanwhile: F) -> JobOutcome {
         let gate = self.worker.hold().await;
         let meanwhile = async {
             while self.worker.requests(FACES) == 0 {

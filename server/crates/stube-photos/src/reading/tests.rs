@@ -5,6 +5,7 @@ mod grouping;
 mod listing;
 mod merging;
 mod naming;
+mod purging;
 mod seeing;
 
 use std::sync::{Mutex, OnceLock};

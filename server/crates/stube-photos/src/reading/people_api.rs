@@ -664,6 +664,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     routes.push(super::people_merge::route(store));
     routes.extend(super::people_correct::routes(store));
     routes.push(super::people_delete::route(store));
+    routes.push(super::people_purge::route(store));
     routes
 }
 

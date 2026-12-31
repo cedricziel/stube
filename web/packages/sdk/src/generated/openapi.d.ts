@@ -1602,6 +1602,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/photos/v1/faces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** @description Deletes all faces, people and names of the household, also those that the caller does not see. The photos stay. This cannot be undone. Face recognition must be off. It can be switched on again at any time, but no photo is looked at before the deletion has ended. Only who manages the household may do it. */
+        delete: operations["deleteAllFaces"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/photos/v1/faces/{id}/person": {
         parameters: {
             query?: never;
@@ -6931,6 +6948,11 @@ export interface components {
             id: string;
             /** @description `null` until somebody names them. */
             name?: string | null;
+        };
+        /** @description The deletion that was asked for. */
+        PhotosFacesDeletion: {
+            /** @description The global id of the job that deletes, `stube:core:job:<uuid>`. */
+            job: string;
         };
         /** @description What reads the photos, so that they are found by what they show. */
         PhotosIntelligence: {
@@ -16865,6 +16887,74 @@ export interface operations {
             };
             /** @description The address is unknown, older than a minute, another session's or lost in a restart */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteAllFaces: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Replays the stored response of an earlier request with the same key (RFC 9651 string, 1 to 255 characters). */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deletion is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PhotosFacesDeletion"];
+                };
+            };
+            /** @description Missing or invalid credentials */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `forbidden`: the caller does not manage the household */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description `faces-enabled`: face recognition is on */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Invalid request */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

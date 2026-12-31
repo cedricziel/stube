@@ -298,7 +298,36 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     assert_eq!(f.rest(&owner, "GET", &path, None).status, 404);
     assert_eq!(people(&f, f.account), Vec::<String>::new());
     assert_eq!(months(&f, f.account, &anna).status, 404);
+
+    the_owner_deletes_all_faces(&f, bob, &admin).await;
     f.stop().await;
+}
+
+/// While faces are off, the owner and not Bob deletes all of them; a retry gets the same job.
+async fn the_owner_deletes_all_faces(f: &Fixture, bob: AccountId, admin: &sqlx::PgPool) {
+    let path = "/api/photos/v1/faces";
+    let scopes = format!("{SCOPES} core:admin");
+    let as_bob = f.token_for(bob, "user", &scopes, "/api");
+    let without = f.token("user", SCOPES, "/api", f.home);
+    for token in [as_bob, without] {
+        let refused = f.rest(&token, "DELETE", path, None);
+        assert_eq!(refused.status, 403, "{}", refused.text);
+    }
+    let owner = f.token("user", &scopes, "/api", f.home);
+    let key = [("Idempotency-Key", "\"all\"".to_owned())];
+    let first = f.rest_with_headers(&owner, "DELETE", path, &key, None);
+    assert_eq!(first.status, 202, "{}", first.text);
+    let gone = "SELECT 'gone' WHERE NOT EXISTS (SELECT FROM m_photos.ml_faces) \
+                  AND NOT EXISTS (SELECT FROM m_photos.ml_persons) \
+                  AND NOT EXISTS (SELECT FROM m_photos.ml_face_household_state)";
+    wait_for(admin, gone).await;
+    let again = f.rest_with_headers(&owner, "DELETE", path, &key, None);
+    assert_eq!((again.status, &again.body), (202, &first.body));
+    assert_eq!(again.headers["idempotency-replayed"], "true");
+    let job = first.body["job"].as_str().unwrap();
+    let job = job.strip_prefix("stube:core:job:").unwrap();
+    let job = f.rest(&owner, "GET", &format!("/api/v1/jobs/{job}"), None);
+    assert_eq!(job.status, 200, "{}", job.text);
 }
 
 /// Asks for the same over REST and with a tool as `account`, and gives the one answer, or the
