@@ -189,6 +189,8 @@
   let focusNext = $state<string>();
   let notice = $state.raw<Notice>();
   let message = $state("");
+  /** The task that `message` says is gone. */
+  let missing: string | undefined;
   let root: HTMLElement | undefined = $state();
   let title = $state("");
   const nameTooLong = $derived(Array.from(title.trim()).length > 80);
@@ -444,9 +446,11 @@
       stale = false;
       // Removed elsewhere while being edited: there is no row left to hold the form.
       if (edited && !items.some((row) => row.id === edited?.id)) {
+        missing = edited.id;
         edited = undefined;
         message = gone;
-      }
+      } else if (message === gone && items.some(({ id }) => id === missing))
+        message = "";
     } catch {
       if (current === generation) stale = true;
     } finally {
@@ -917,6 +921,7 @@
       const status = failure?.status;
       if (status === 404 && write.gone) {
         message = write.gone;
+        missing = write.item?.id;
         editing = undefined;
         edited = undefined;
         await refresh();
