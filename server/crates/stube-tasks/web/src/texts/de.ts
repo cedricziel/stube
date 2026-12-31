@@ -222,7 +222,7 @@ export const de: Texts = {
         }[seen]
       }`,
     several: (count) => `${String(count)} erledigte Aufgaben`,
-    until: (day) => `Wiederherstellbar bis ${day}`,
+    until: (day) => `Noch bis ${day}`,
     severalUntil: (names, more, day) =>
       `${names.join(", ")}${more > 0 ? ` und ${String(more)} weitere` : ""}, bis ${day}`,
     none: "In den letzten 30 Tagen wurde nichts aus dieser Liste gelöscht.",
