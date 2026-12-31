@@ -4,6 +4,7 @@
 //! language is the choice of the signed-in account, or else comes from `Accept-Language`.
 
 mod account;
+mod apps;
 mod de;
 mod de_formal;
 mod en;
@@ -11,6 +12,7 @@ mod en;
 use axum::http::{HeaderMap, header};
 
 pub(super) use account::{Linking, Security, Setup};
+pub(super) use apps::{Consent, DeviceSetup};
 pub(super) use en::EN;
 
 use crate::accounts::Language;
@@ -31,6 +33,10 @@ pub(super) struct Texts {
     pub(super) security: Security,
     pub(super) setup: Setup,
     pub(super) linking: Linking,
+    pub(super) consent: Consent,
+    pub(super) device_setup: DeviceSetup,
+    /// The BCP 47 tag, which tells du from Sie; `lang` is the one a page declares.
+    pub(super) tag: &'static str,
 }
 
 /// The title and the explanation of a page that says one thing.
@@ -288,6 +294,15 @@ mod tests {
             .split(|c: char| !c.is_alphabetic() && c != '_')
             .map(str::to_owned)
             .collect()
+    }
+
+    /// The page writes the names of the apps straight before this piece.
+    #[test]
+    fn the_words_after_the_names_of_own_lists_are_set_off() {
+        for texts in [&EN, &de::DE, &de_formal::DE_FORMAL] {
+            let after = texts.device_setup.own_lists.1;
+            assert!(after.starts_with([' ', ',']), "{after}");
+        }
     }
 
     #[test]

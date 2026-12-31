@@ -5,6 +5,7 @@
 
 pub(crate) mod apple;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -60,8 +61,10 @@ impl Protocol {
 pub struct DeviceApp {
     /// The module's id.
     pub id: String,
-    /// Its name for people.
+    /// Its name for people, in English and in every language without one of its own.
     pub name: String,
+    /// Its name in other languages, by BCP 47 tag such as `de`.
+    pub names: BTreeMap<String, String>,
     /// The account it needs on the device.
     pub protocol: Protocol,
     /// Whether the address of `/.well-known/` for its protocol leads to it. A device that
@@ -76,9 +79,23 @@ impl DeviceApp {
         Self {
             id: id.to_owned(),
             name: name.to_owned(),
+            names: BTreeMap::new(),
             protocol,
             found: true,
         }
+    }
+
+    /// The same app, called `name` in `language`.
+    #[must_use]
+    pub fn named(mut self, language: &str, name: &str) -> Self {
+        self.names.insert(language.to_owned(), name.to_owned());
+        self
+    }
+
+    /// Its name in `language`.
+    #[must_use]
+    pub fn called(&self, language: &str) -> &str {
+        self.names.get(language).unwrap_or(&self.name)
     }
 
     /// The same app, which a device finds only at its own address.
@@ -89,11 +106,15 @@ impl DeviceApp {
     }
 }
 
-/// `apps` in a sentence, such as "Calendar, Contacts and Tasks".
-pub(crate) fn names<'a>(apps: impl IntoIterator<Item = &'a DeviceApp>) -> String {
-    let names: Vec<&str> = apps.into_iter().map(|app| app.name.as_str()).collect();
+/// `apps` in a sentence of `language`, such as "Calendar, Contacts and Tasks".
+pub(crate) fn names<'a>(
+    apps: impl IntoIterator<Item = &'a DeviceApp>,
+    language: &str,
+    and: &str,
+) -> String {
+    let names: Vec<&str> = apps.into_iter().map(|app| app.called(language)).collect();
     match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        Some((last, rest)) if !rest.is_empty() => format!("{} {and} {last}", rest.join(", ")),
         _ => names.concat(),
     }
 }
@@ -160,9 +181,9 @@ pub struct Account {
 }
 
 impl Account {
-    /// The apps' names in a sentence.
+    /// The apps' names in an English sentence, for the Apple setup file.
     pub(crate) fn app_names(&self) -> String {
-        names(&self.apps)
+        names(&self.apps, "en", "and")
     }
 }
 

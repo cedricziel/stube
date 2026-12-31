@@ -159,6 +159,8 @@ pub struct ServerSettings {
         Option<std::sync::Arc<dyn stube_sdk::household_modules::HouseholdModules>>,
     /// The enabled modules that a device's own apps can use.
     pub device_apps: Vec<device_setup::DeviceApp>,
+    /// What each enabled module is called.
+    pub module_names: pages::ModuleNames,
 }
 
 impl std::fmt::Debug for ServerSettings {
@@ -184,6 +186,7 @@ impl ServerSettings {
             modules: std::collections::BTreeSet::new(),
             household_modules: None,
             device_apps: Vec::new(),
+            module_names: pages::ModuleNames::new(),
         }
     }
 }
@@ -491,8 +494,8 @@ impl Identity {
             server.modules,
             sealer.clone(),
         );
-        let mut page_config = pages::PagesConfig::new(server.public_url);
-        page_config.client_ip = client_ip.clone();
+        let page_config =
+            pages::PagesConfig::new(server.public_url).with(client_ip.clone(), server.module_names);
         let pages = pages::Pages::new(
             page_config,
             pages::PageServices::new(

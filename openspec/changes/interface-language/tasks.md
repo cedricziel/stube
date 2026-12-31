@@ -14,7 +14,7 @@ and **Continue as** in German.
 - [x] 1.1 Start with `language_lookup_prefers_the_closest_match`, with `de-AT`, a list with weights, `fr`, a broken header and no header. Add the lookup and `Texts` for English and German to `stube-identity`.
 - [x] 1.2 Start with `invitation_is_german_for_a_german_browser` and `invitation_stays_english_for_others`. Move the texts of the pages for joining and recovery codes and of **Continue as** into `Texts`, with `lang` and `Vary`. Include the texts that `webauthn.js` shows.
 - [x] 1.3 Start with `sign_in_is_german_for_a_german_browser`. Do the same for signing in, recovery links and the general error pages. A second pull request.
-- [ ] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests; the first covers Account security, setup and linking.
+- [x] 1.5 Start with `account_security_is_german_for_a_german_browser`. Do the same for **Account security**, setup and linking a sign-in, then for the pages that list what an app may do and for setting up a device. Two pull requests.
 - [x] 1.4 Let `guide-pictures-live.test.ts` join once more with a German browser. Add the word list to the `stube-ui` skill.
 
 ## 2. Choose the language

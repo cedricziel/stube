@@ -1189,3 +1189,55 @@ async fn continue_as_page_offers_another_account() {
     assert!(page.body.contains("Continue as"), "{}", page.body);
     assert!(page.body.contains("Use another account"), "{}", page.body);
 }
+
+async fn set_language(fx: &Fixture, language: &str) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.accounts SET language = $1")
+        .bind(language)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn consent_is_german_for_a_german_account() {
+    let fx = Fixture::new().await;
+    let (browser, _) = signed_in_member(&fx).await;
+    Spy::attach(&fx).await;
+    set_language(&fx, "de").await;
+
+    let page = browser
+        .authorize(&params(TOOL, TOOL_REDIRECT, "core:read files:write"))
+        .await;
+    for text in [
+        "<html lang=\"de\">",
+        "Tool Zugriff erlauben?",
+        "(nicht geprüft)",
+        "möchte als <strong>alice</strong> (alice) in <strong>Home</strong>",
+        "Es darf dann:",
+        "Darf ansehen, ändern und löschen",
+        "<li>files ansehen und ändern</li>",
+        "<li>Konto und Haushalt ansehen, etwa Mitglieder, Aktivität und Freigaben</li>",
+        "Stube kann nicht prüfen, wer diese Anwendung betreibt.",
+        ">Erlauben</button>",
+        ">Ablehnen</button>",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+    assert!(!page.body.contains("It will be able to"), "{}", page.body);
+
+    let mut mcp = params(TOOL, TOOL_REDIRECT, "files:read files:write");
+    mcp.push(("resource", "https://home.example/mcp"));
+    set_language(&fx, "de-x-formal").await;
+    let page = browser.authorize(&mcp).await;
+    for text in [
+        "Werkzeuge: Files",
+        "<strong lang=\"en\">Delete file</strong>: darf ansehen, ändern und löschen",
+        "Änderungen",
+        "Sie werden gefragt, bevor",
+        "Löschen oder Überschreiben ohne Nachfrage erlauben",
+    ] {
+        assert!(page.body.contains(text), "{text}: {}", page.body);
+    }
+}

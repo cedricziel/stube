@@ -1,69 +1,66 @@
 {% extends "base.html" %}
-{% block title %}Set up this device{% endblock %}
+{% block lang %}{{ t.lang }}{% endblock %}
+{% block title %}{{ t.device_setup.title }}{% endblock %}
 {% block head %}<script src="/static/device-setup.js" defer></script>{% endblock %}
 {% block content %}
-<h1>Set up this device</h1>
-<noscript><p class="error">This page needs JavaScript. Turn it on, then open the link again.</p></noscript>
-<p id="setup-checking" role="status" hidden>Checking the link…</p>
+{% let d = &t.device_setup %}
+<h1>{{ d.title }}</h1>
+<noscript><p class="error">{{ d.needs_javascript }}</p></noscript>
+<p id="setup-checking" role="status" hidden data-and="{{ d.and }}" data-unreachable="{{ d.unreachable }}" data-next-page="{{ d.next_page }}" data-file="{{ d.file_on_its_way }}" data-no-page="{{ d.no_page }}" data-no-file="{{ d.no_file }}">{{ d.checking }}</p>
 <div id="setup-failed" hidden>
 <p class="error" role="alert"></p>
-<button type="button">Try again</button>
+<button type="button">{{ d.try_again }}</button>
 </div>
 <div id="setup-missing" role="alert" hidden>
-<p>This page has no link anymore. Reloading it, or copying its address into another browser, leaves the link behind.</p>
-<p>Use Safari. Open the link again from Stube, or choose <b>Set up this device</b> there to make a new one.</p>
+{{ d.missing|safe }}
 </div>
 <div id="setup-dead" role="alert" hidden>
-<p>This link does not work. A link works once and for 10 minutes. Open Stube and choose <b>Set up this device</b> to make a new one.</p>
+{{ d.dead|safe }}
 </div>
 <div id="setup-used" role="alert" hidden>
-<p>This link is used up, so Stube has answered it. On an iPhone, iPad or Mac, look for the file in Settings or in Downloads.</p>
-<p>If nothing is there, open Stube and choose <b>Set up this device</b> again with the same device name.</p>
+{{ d.used|safe }}
 </div>
 <div id="setup-ready" hidden>
-<p class="intro">Adds <span data-of="apps"></span> of <b data-of="household"></b> to the device’s own apps.</p>
+<p class="intro">{{ d.adds }} <span data-of="apps"></span> {{ d.of }} <b data-of="household"></b> {{ d.to_own_apps }}</p>
 <dl class="facts">
-<dt>Server</dt><dd data-of="server"></dd>
-<dt>Account</dt><dd data-of="username"></dd>
-<dt>Device</dt><dd data-of="device"></dd>
+<dt>{{ d.server }}</dt><dd data-of="server"></dd>
+<dt>{{ d.account }}</dt><dd data-of="username"></dd>
+<dt>{{ d.device }}</dt><dd data-of="device"></dd>
 </dl>
-<p class="warning">Check that this account is yours. With someone else’s link, what you add to <span data-of="apps"></span> on this device goes to them.</p>
-<p>If you added <span data-of="apps"></span> of this household to the device by hand before, remove those accounts first. Otherwise you see everything twice.</p>
+<p class="warning">{{ d.check_account.0 }} <span data-of="apps"></span> {{ d.check_account.1 }}</p>
+<p>{{ d.added_by_hand.0 }} <span data-of="apps"></span> {{ d.added_by_hand.1 }}</p>
 <div data-on="phone">
-<h2>On an iPhone or iPad</h2>
+<h2>{{ d.on_phone }}</h2>
 <ol class="steps">
-<li>Use Safari. Tap <b>Download setup file</b>, then allow the download.</li>
-<li>Open Settings and tap the downloaded profile. If you do not see it, open General, then VPN &amp; Device Management.</li>
-<li>Tap Install. Do this within 8 minutes, or the device deletes the file.</li>
-</ol>
+{% for step in d.phone_steps %}<li>{{ step|safe }}</li>
+{% endfor %}</ol>
 </div>
 <div data-on="mac">
-<h2>On a Mac</h2>
+<h2>{{ d.on_mac }}</h2>
 <ol class="steps">
-<li>Click <b>Download setup file</b> and open the file.</li>
-<li>Open System Settings, then General, then Device Management. Open the profile and install it.</li>
-<li>Delete <code>stube.mobileconfig</code> from Downloads. It holds a password that opens <span data-of="apps"></span>.</li>
+{% for step in d.mac_steps %}<li>{{ step|safe }}</li>
+{% endfor %}<li>{{ d.mac_delete.0|safe }} <span data-of="apps"></span>{{ d.mac_delete.1 }}</li>
 </ol>
 </div>
 <div data-on="android">
-<h2>On Android</h2>
+<h2>{{ d.on_android }}</h2>
 <ol class="steps">
-<li>Android needs an extra app for this. Install <b>DAVx5</b> first.</li>
-<li id="setup-own" hidden>For <span data-of="own"></span>, also install <b>Tasks.org</b>. DAVx5 syncs your lists, and Tasks.org shows them.</li>
-<li>Tap <b>Continue with DAVx5</b>. The next page opens it with everything filled in.</li>
+<li>{{ d.android_first|safe }}</li>
+<li id="setup-own" hidden>{{ d.tasks_org.0 }} <span data-of="own"></span>{{ d.tasks_org.1|safe }}</li>
+<li>{{ d.android_continue|safe }}</li>
 </ol>
 </div>
-<p data-on="phone mac">The device calls the file unsigned, because a home server has no certificate that Apple knows. That is expected.</p>
+<p data-on="phone mac">{{ d.unsigned }}</p>
 <form method="post" action="/device-setup">
 <input type="hidden" name="token">
-<button type="submit" class="primary" data-on="phone mac">Download setup file</button>
-<button type="submit" class="primary" name="to" value="davx5" data-on="android">Continue with DAVx5</button>
+<button type="submit" class="primary" data-on="phone mac">{{ d.download }}</button>
+<button type="submit" class="primary" name="to" value="davx5" data-on="android">{{ d.continue_davx5 }}</button>
 </form>
 <div id="setup-sent">
 <p role="status"></p>
-<button type="button" hidden>No file arrived</button>
+<button type="button" hidden>{{ d.no_file }}</button>
 </div>
-<h2>To remove it later</h2>
-<p><span data-on="phone mac">Remove the profile in the same place.</span> <span data-on="android">Remove the account in DAVx5.</span> The accounts and their data then leave the device. To stop the device from syncing, disconnect it in Stube.</p>
+<h2>{{ d.remove_heading }}</h2>
+<p><span data-on="phone mac">{{ d.remove_profile }}</span> <span data-on="android">{{ d.remove_davx5 }}</span> {{ d.remove_effect }}</p>
 </div>
 {% endblock %}

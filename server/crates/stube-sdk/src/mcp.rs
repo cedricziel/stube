@@ -660,6 +660,9 @@ pub struct ConsentRequest<'a> {
     pub scopes: &'a [String],
     /// The role the person holds in the household.
     pub role: crate::principal::Role,
+    /// The BCP 47 tag of the language the screen is in, such as `de`; `en` unless
+    /// [`in_language`](Self::in_language) says otherwise.
+    pub language: &'a str,
 }
 
 impl<'a> ConsentRequest<'a> {
@@ -680,7 +683,15 @@ impl<'a> ConsentRequest<'a> {
             client,
             scopes,
             role,
+            language: "en",
         }
+    }
+
+    /// The same request for a screen in `language`.
+    #[must_use]
+    pub const fn in_language(mut self, language: &'a str) -> Self {
+        self.language = language;
+        self
     }
 }
 
