@@ -757,6 +757,8 @@ impl Fixture {
             "music:read".to_owned(),
             "photos:read".to_owned(),
             "photos:write".to_owned(),
+            "workflows:read".to_owned(),
+            "workflows:write".to_owned(),
         ])
         .bind(
             tool_names()
@@ -888,6 +890,9 @@ impl Fixture {
                     "photos_get_album_suggestion".to_owned(),
                     "photos_list_phone_backups".to_owned(),
                     "photos_set_state".to_owned(),
+                    "workflows_list".to_owned(),
+                    "workflows_create".to_owned(),
+                    "workflows_get".to_owned(),
                 ])
                 .collect::<Vec<_>>(),
         )

@@ -133,7 +133,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 13c-create. Create and read rules that stay off
 
-- [ ] 13c-create.1 After 13b, fail `rule_definition_parity_and_denial`, `rule_create_replays_once`, `rule_hides_its_definition_after_access_ends` and `rule_list_pages_only_own_rules` before exposing create, list and read through one service in REST and MCP. Store the chosen row, both fields and the target with the rule in a Workflows migration that also allows empty approved scopes while a rule is off. A rule starts off, with no binding, approval or effect. After access to the source or the list ends, return only the rule's ID, revision, on or off state and that it is not available. Decide that with one view check in the read transaction, never with the host's check, which locks the source. Extend export to the new columns with the same rule. Regenerate the clients.
+- [x] 13c-create.1 After 13b, fail `rule_definition_parity_and_denial`, `rule_create_replays_once`, `rule_hides_its_definition_after_access_ends` and `rule_list_pages_only_own_rules` before exposing create, list and read through one service in REST and MCP. Store the chosen row, both fields and the target with the rule in a Workflows migration that also allows empty approved scopes while a rule is off. A rule starts off, with no binding, approval or effect. After access to the source or the list ends, return only the rule's ID, revision, on or off state and that it is not available. Decide that with one view check in the read transaction, never with the host's check, which locks the source. Extend export to the new columns with the same rule. Regenerate the clients.
 
 ## 13c-change. Edit, turn off and delete rules
 

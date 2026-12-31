@@ -13,7 +13,11 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use std::{collections::BTreeMap, path::Path, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::Arc,
+};
 
 use parity::Fixture;
 use serde_json::{Value, json};
@@ -26,12 +30,13 @@ use stube_sdk::ctx::{ModuleCtx, ModuleCtxBuilder, ModuleMetrics, SharedMetrics};
 use stube_sdk::db::sqlx;
 use stube_sdk::events::Events;
 use stube_sdk::exports::{ExportSink, ExportTarget, Exporter, FileWriter};
+use stube_sdk::household_modules::HouseholdModules;
 use stube_sdk::jobs::Jobs;
 use stube_sdk::{
     AccountId, AllContributions, BoxFuture, Capability, GlobalId, HouseholdId, HouseholdTx, Jti,
     Manifest, Migration, Module, Principal, PrincipalKind::User, Problem, Role, Scopes, TxScope,
 };
-use stube_testkit::fakes::{AllModulesOn, NoCursors, NoSealer};
+use stube_testkit::fakes::{NoCursors, NoSealer};
 use stube_workflows::Workflows;
 use uuid::Uuid;
 
@@ -66,6 +71,27 @@ struct Harness {
     principals: [Principal; 3],
 }
 
+struct AllEnabled;
+
+impl HouseholdModules for AllEnabled {
+    fn is_enabled<'a>(
+        &'a self,
+        _: HouseholdId,
+        _: &'a str,
+    ) -> BoxFuture<'a, Result<bool, Problem>> {
+        Box::pin(async { Ok(true) })
+    }
+
+    fn enabled_set(&self, _: HouseholdId) -> BoxFuture<'_, Result<BTreeSet<String>, Problem>> {
+        Box::pin(async {
+            Ok(["tasks", "tables", "workflows"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect())
+        })
+    }
+}
+
 struct Rule {
     id: Uuid,
     global: GlobalId,
@@ -85,8 +111,13 @@ async fn harness() -> Harness {
     let f = Fixture::with_modules(vec![Box::new(FixtureWorkflows(Workflows::default()))]).await;
     let module = Workflows::default();
     let manifest = module.manifest();
-    let contributions =
-        Arc::new(stube::server::contributions_for(vec![Box::new(module.clone())]).unwrap());
+    let contributions = Arc::new(
+        stube::server::contributions_for(vec![
+            Box::new(module.clone()),
+            Box::new(stube_tasks::Tasks::default()),
+        ])
+        .unwrap(),
+    );
     let schema = Arc::new(stube_authz::validator::compile(&contributions).unwrap());
     let engine = Arc::new(stube_authz::engine::Engine::new(schema));
     let authz = stube_authz::ModuleAuthz::new(Arc::clone(&engine), manifest.id);
@@ -103,12 +134,13 @@ async fn harness() -> Harness {
         ModuleMetrics::new(manifest.id, Arc::new(SharedMetrics::default())),
     )
     .sealer(Arc::new(NoSealer))
-    .household_modules(Arc::new(AllModulesOn))
+    .household_modules(Arc::new(AllEnabled))
     .cursors(Arc::new(NoCursors))
     .tx_source(Arc::new(source))
     .service::<dyn Authz>(Capability::Authz, Arc::new(authz))
     .service::<dyn Jobs>(Capability::Jobs, Arc::clone(&jobs))
     .service::<dyn Events>(Capability::Events, events)
+    .service::<()>(Capability::Mcp, Arc::new(()))
     .service::<()>(Capability::RecordComparisons, Arc::new(()))
     .build()
     .unwrap();
@@ -323,7 +355,7 @@ async fn only_owner_can_manage_rule() {
     let authz: Arc<dyn Authz> = h.engine.clone();
     let api = stube::objects::Api::new(
         Arc::clone(&h.contributions),
-        Arc::new(AllModulesOn),
+        Arc::new(AllEnabled),
         authz,
         h.f.db().clone(),
     );
