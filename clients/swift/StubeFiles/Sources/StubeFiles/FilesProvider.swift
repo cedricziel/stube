@@ -10,7 +10,7 @@
 
         public required convenience init(domain: NSFileProviderDomain) {
             let group = Bundle.main.object(forInfoDictionaryKey: "StubeKeychainGroup") as? String ?? ""
-            let signIn = SignIn(store: KeychainStore(group: group))
+            let signIn = SignIn(store: KeychainStore(group: group, place: domain.identifier.rawValue))
             let home = NSLocalizedString("Home", bundle: .main, comment: "The member's own space")
             self.init(
                 domain: domain, place: FilesPlace(homeName: home) { try await signIn.client(fresh: $0) },
