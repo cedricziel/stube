@@ -5011,6 +5011,10 @@
             "$ref": "#/components/schemas/FilesSpaceAudience",
             "description": "Who a shared space is for; left out for a home."
           },
+          "can_edit": {
+            "description": "Whether the caller may change what the space holds. A folder inside it can still be\nshared with them for editing when this is `false`. Older servers leave it out.",
+            "type": "boolean"
+          },
           "id": {
             "description": "The space id.",
             "format": "uuid",

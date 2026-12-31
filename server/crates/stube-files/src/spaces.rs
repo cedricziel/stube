@@ -48,6 +48,10 @@ pub struct Space {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub audience: Option<Audience>,
+    /// Whether the caller may change what the space holds. A folder inside it can still be
+    /// shared with them for editing when this is `false`. Older servers leave it out.
+    #[schema(required = false)]
+    pub can_edit: bool,
 }
 
 /// What a space is.
@@ -174,9 +178,12 @@ pub async fn list_in(
     .fetch_all(tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
-    let visible = visible_roots(ctx, tx, principal, &rows).await?;
+    let visible = allowed_roots(ctx, tx, principal, "view", &rows).await?;
+    let editable = allowed_roots(ctx, tx, principal, "edit", &rows).await?;
     let mut spaces = Vec::new();
-    for ((id, kind, _account, orphaned, name, root), shown) in rows.into_iter().zip(visible) {
+    for ((id, kind, _account, orphaned, name, root), (shown, can_edit)) in
+        rows.into_iter().zip(visible.into_iter().zip(editable))
+    {
         if !shown {
             continue;
         }
@@ -199,6 +206,7 @@ pub async fn list_in(
             root: folder_id(root),
             state: state_of(ctx, tx, principal, root).await?,
             audience,
+            can_edit,
         });
     }
     Ok(spaces)
@@ -207,11 +215,12 @@ pub async fn list_in(
 /// `(id, kind, account_id, orphaned_from, name, root_id)`.
 type SpaceRow = (Uuid, String, Option<Uuid>, Option<Uuid>, String, Uuid);
 
-/// One flag per space row: whether `principal` may `view` its root.
-async fn visible_roots(
+/// One flag per space row: whether `principal` holds `permission` on its root.
+async fn allowed_roots(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
     principal: &Principal,
+    permission: &str,
     rows: &[SpaceRow],
 ) -> Result<Vec<bool>, Problem> {
     let objects: Vec<ObjectRef> = rows
@@ -219,11 +228,24 @@ async fn visible_roots(
         .map(|(_, _, _, _, _, root)| folder(*root))
         .collect();
     let authz = ctx.authz()?;
-    let mut visible = Vec::with_capacity(objects.len());
+    let mut allowed = Vec::with_capacity(objects.len());
     for page in objects.chunks(stube_sdk::authz::MAX_BATCH) {
-        visible.extend(authz.check_batch(tx, principal, "view", page).await?);
+        allowed.extend(authz.check_batch(tx, principal, permission, page).await?);
     }
-    Ok(visible)
+    Ok(allowed)
+}
+
+/// Whether `principal` may change what the space at `root` holds.
+async fn can_edit(
+    ctx: &ModuleCtx,
+    tx: &mut HouseholdTx,
+    principal: &Principal,
+    root: Uuid,
+) -> Result<bool, Problem> {
+    Ok(ctx
+        .authz()?
+        .check(tx, principal, "edit", &folder(root))
+        .await?)
 }
 
 /// Who the shared space at `root` was made for, read from the grant on its root; the wider
@@ -368,6 +390,7 @@ pub async fn create_in(
         root: folder_id(root),
         state,
         audience: Some(request.audience),
+        can_edit: can_edit(ctx, tx, principal, root).await?,
     })
 }
 
@@ -418,6 +441,7 @@ pub async fn rename(
     .map_err(|e| Problem::internal(&e))?;
     let state = state_of(ctx, &mut tx, principal, root).await?;
     let audience = audience_of(ctx, &mut tx, root).await?;
+    let can_edit = can_edit(ctx, &mut tx, principal, root).await?;
     tx.commit().await?;
     Ok(Space {
         id,
@@ -426,6 +450,7 @@ pub async fn rename(
         root: folder_id(root),
         state,
         audience,
+        can_edit,
     })
 }
 

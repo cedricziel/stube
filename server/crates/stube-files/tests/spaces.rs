@@ -497,3 +497,41 @@ async fn a_shared_space_says_who_it_is_for() {
     assert_eq!(body[1]["audience"], "everyone");
     assert!(body[2].get("audience").is_none(), "{body}");
 }
+
+#[tokio::test]
+async fn a_space_says_whether_the_caller_may_change_it() {
+    let db = migrated().await;
+    let h = household(db.db(), "A").await;
+    let admin = member(db.db(), h, "admin").await;
+    let bob = member(db.db(), h, "member").await;
+    let guest = member(db.db(), h, "guest").await;
+    let ctx = context(db.db());
+    for (name, audience, role) in [
+        ("Family", Audience::Members, SpaceRole::Editor),
+        ("Rules", Audience::Everyone, SpaceRole::Viewer),
+    ] {
+        spaces::create(&ctx, &admin, new_space(name, audience, role))
+            .await
+            .unwrap();
+    }
+
+    let flags = |spaces: Vec<Space>| -> Vec<(Option<String>, bool)> {
+        let mut flags: Vec<_> = spaces.into_iter().map(|s| (s.name, s.can_edit)).collect();
+        flags.sort();
+        flags
+    };
+    let named = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        flags(list(&ctx, &bob).await),
+        [
+            (None, true),
+            (named("Family"), true),
+            (named("Rules"), false)
+        ]
+    );
+    // A guest never learns of the members' space, and may only read the other one.
+    assert_eq!(
+        flags(list(&ctx, &guest).await),
+        [(None, true), (named("Rules"), false)]
+    );
+}

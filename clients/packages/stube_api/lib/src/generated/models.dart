@@ -5077,6 +5077,7 @@ class FilesSearchResponse {
 class FilesSpace {
   const FilesSpace({
     this.audience,
+    this.canEdit,
     required this.id,
     required this.kind,
     required this.name,
@@ -5088,6 +5089,7 @@ class FilesSpace {
     audience: json['audience'] == null
         ? null
         : FilesSpaceAudience.fromJson(json['audience'] as String),
+    canEdit: json['can_edit'] == null ? null : json['can_edit'] as bool,
     id: json['id'] as String,
     kind: FilesSpaceKind.fromJson(json['kind'] as String),
     name: json['name'] == null ? null : json['name'] as String,
@@ -5096,6 +5098,7 @@ class FilesSpace {
   );
 
   final FilesSpaceAudience? audience;
+  final bool? canEdit;
   final String id;
   final FilesSpaceKind kind;
   final String? name;
@@ -5103,6 +5106,7 @@ class FilesSpace {
   final String state;
   Map<String, dynamic> toJson() => {
     if (audience != null) 'audience': audience!.toJson(),
+    if (canEdit != null) 'can_edit': canEdit!,
     'id': id,
     'kind': kind.toJson(),
     'name': name,
