@@ -587,6 +587,12 @@ export const en = {
     replace: "Replace them with the file",
     replaceNote: "Changes made in Stube since then are lost",
     withPrivate: (shown: string) => `Also import ${shown} marked private`,
+    withUnclearPrivate: (count: number, shown: string) =>
+      count === 1
+        ? `Also import ${shown}, which may be private`
+        : `Also import ${shown}, some of which may be private`,
+    withUnclearNote:
+      "Others can then see private events too.",
     withPrivateNote: "They are not private any more then.",
     do: (shown: string) => `Import ${shown}`,
     nothing: "Nothing to import",
@@ -617,6 +623,11 @@ export const en = {
         one: "event marked private",
         many: "events marked private",
         why: "They stay out of a calendar that others can see unless you include them.",
+      },
+      may_be_private: {
+        one: "event that may be private",
+        many: "events that may be private",
+        why: "Stube cannot tell which events in this file are private. They stay out of a calendar that others can see unless you include them.",
       },
       task: {
         one: "task",

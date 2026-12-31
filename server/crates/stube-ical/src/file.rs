@@ -2,6 +2,7 @@
 //! as [`Resource`] stores them. The lines of an event stay as they are in the file.
 use crate::{Budget, MAX_BYTES, MAX_CHANGED_DAYS, MAX_LINES, Resource, Span, zones::Clock};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ops::Range,
 };
@@ -10,6 +11,26 @@ use stube_content_lines::{Line, lines, unescape};
 /// The largest file that is read.
 pub const MAX_FILE_BYTES: usize = 32 << 20;
 pub(crate) const MAX_COMPONENTS: usize = 50_000;
+/// The most `UID` lines in parts within other parts, such as alarms. More count as damage.
+pub(crate) const MAX_INNER_UIDS: usize = 200_000;
+/// What a part names at most once, besides the names that [`Open::read`] keeps.
+const ONCE: [&str; 15] = [
+    "COMPLETED",
+    "CREATED",
+    "DTEND",
+    "DTSTAMP",
+    "DTSTART",
+    "DUE",
+    "DURATION",
+    "GEO",
+    "LAST-MODIFIED",
+    "LOCATION",
+    "ORGANIZER",
+    "PRIORITY",
+    "SEQUENCE",
+    "STATUS",
+    "TRANSP",
+];
 /// The most characters of a title in a report.
 const MAX_TITLE: usize = 100;
 /// The parts that stand directly in a calendar. One of them ends any other that was left open.
@@ -127,6 +148,7 @@ pub struct CalendarFile {
     text: String,
     events: Vec<FileEvent>,
     left_out: Vec<LeftOut>,
+    private_unclear: bool,
 }
 
 impl std::fmt::Debug for CalendarFile {
@@ -149,19 +171,48 @@ impl CalendarFile {
             Ok(text) => (text, false),
             Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), true),
         };
-        let mut outline = Outline::read(&text, budget)?;
+        let Outline {
+            calendars,
+            groups,
+            left_out,
+            private_uids,
+            assigned_marks,
+            damaged: damaged_structure,
+            ..
+        } = Outline::read(&text, budget)?;
         let mut file = Self {
             events: Vec::new(),
-            left_out: std::mem::take(&mut outline.left_out),
+            left_out,
             text,
+            private_unclear: false,
         };
-        for group in outline.groups {
-            match file.event(&outline.calendars, &group, damaged, budget)? {
+        for group in groups {
+            match file.event(&calendars, &group, damaged, budget)? {
                 Ok(event) => file.events.push(event),
                 Err(reason) => file.left_out.push(group.left_out(reason)),
             }
         }
         file.left_out.sort_by_key(|part| part.line);
+        let found_marks = count_private_class_marks(&file.text);
+        let damaged = damaged
+            || damaged_structure
+            || file
+                .left_out
+                .iter()
+                .any(|part| part.reason == Reason::Unreadable);
+        let precise = !damaged && assigned_marks == found_marks;
+        if !precise && found_marks > 0 {
+            file.private_unclear = true;
+            for event in &mut file.events {
+                event.private = true;
+            }
+        } else {
+            for event in &mut file.events {
+                if private_uids.contains(&event.uid) {
+                    event.private = true;
+                }
+            }
+        }
         Ok(file)
     }
 
@@ -175,6 +226,13 @@ impl CalendarFile {
     #[must_use]
     pub fn left_out(&self) -> &[LeftOut] {
         &self.left_out
+    }
+
+    /// Whether the file has a private mark, but cannot be read fully or has a mark that
+    /// belongs to no event. Every event of it may be private then and needs consent.
+    #[must_use]
+    pub fn private_is_unclear(&self) -> bool {
+        self.private_unclear
     }
 
     /// The text to store for one of [`Self::events`].
@@ -395,26 +453,101 @@ struct Open {
     start: usize,
     line: usize,
     lines: usize,
-    /// How many parts are open within it.
-    depth: usize,
-    /// Its `UID`, or the name of a time zone.
-    id: Option<String>,
+    /// The one `UID` line.
+    uid: Option<String>,
+    /// Whether the part had a `UID` line at all.
+    uid_seen: bool,
+    /// Whether the part had exactly one usable `UID`.
+    uid_ok: bool,
+    /// The `TZID` of a `VTIMEZONE`, which is not an event UID.
+    zone: Option<String>,
     day: Option<String>,
     title: Option<String>,
-    private: bool,
+    /// Non-public `CLASS` lines read inside this part, including nested components.
+    private_marks: usize,
+    /// Usable `UID` values read inside nested components.
+    nested_uids: HashSet<String>,
+    /// One bit for each of [`ONCE`] that the part has.
+    once: u32,
 }
 
 impl Open {
-    fn read(&mut self, name: &str, line: &Line<'_>) {
+    fn new(name: String, start: usize, line: usize) -> Self {
+        Self {
+            name,
+            start,
+            line,
+            lines: 1,
+            uid: None,
+            uid_seen: false,
+            uid_ok: false,
+            zone: None,
+            day: None,
+            title: None,
+            private_marks: 0,
+            nested_uids: HashSet::new(),
+            once: 0,
+        }
+    }
+
+    fn read(&mut self, name: &str, line: &Line<'_>) -> bool {
+        let value = line.value().unwrap_or_default();
+        let mut damaged = false;
+        match name {
+            "CLASS" => {
+                if !value.trim().eq_ignore_ascii_case("PUBLIC") {
+                    self.private_marks += 1;
+                }
+            }
+            "UID" => {
+                if self.uid_seen {
+                    damaged = true;
+                    self.uid_ok = false;
+                } else {
+                    self.uid_seen = true;
+                    self.uid = Some(value.to_owned());
+                    self.uid_ok = usable_uid(value);
+                }
+            }
+            "TZID" if self.name == "VTIMEZONE" => {
+                if self.zone.is_some() {
+                    damaged = true;
+                } else {
+                    self.zone = Some(value.to_owned());
+                }
+            }
+            "RECURRENCE-ID" => {
+                if self.day.is_some() {
+                    damaged = true;
+                }
+                self.day = Some(value.to_owned());
+            }
+            "SUMMARY" => {
+                if self.title.is_some() {
+                    damaged = true;
+                } else {
+                    self.title = title(value);
+                }
+            }
+            _ => {
+                if let Some(at) = ONCE.iter().position(|once| *once == name) {
+                    damaged = self.once & (1 << at) != 0;
+                    self.once |= 1 << at;
+                }
+            }
+        }
+        damaged
+    }
+
+    fn read_nested(&mut self, name: &str, line: &Line<'_>) {
         let value = line.value().unwrap_or_default();
         match name {
-            "BEGIN" => self.depth += 1,
-            "END" => self.depth = self.depth.saturating_sub(1),
-            _ if self.depth > 0 => {}
-            "UID" | "TZID" if self.id.is_none() => self.id = Some(value.to_owned()),
-            "RECURRENCE-ID" => self.day = Some(value.to_owned()),
-            "SUMMARY" if self.title.is_none() => self.title = title(value),
-            "CLASS" => self.private = !value.trim().eq_ignore_ascii_case("PUBLIC"),
+            "UID" if usable_uid(value) => {
+                self.nested_uids.insert(value.to_owned());
+            }
+            "CLASS" if !value.trim().eq_ignore_ascii_case("PUBLIC") => {
+                self.private_marks += 1;
+            }
             _ => {}
         }
     }
@@ -426,6 +559,72 @@ impl Open {
             reason,
         }
     }
+}
+
+/// Whether a `UID` line holds one value that a feed can use.
+fn usable_uid(value: &str) -> bool {
+    !value.trim().is_empty() && value.len() <= crate::MAX_UID_BYTES
+}
+
+/// A property name that iCalendar allows, before parameters or the colon.
+fn valid_property_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+}
+
+/// A line without a byte order mark before it.
+fn line_without_bom<'a>(line: &'a Line<'_>) -> Line<'a> {
+    let text = line.text.trim_start_matches('\u{feff}');
+    let skipped = line.text.len() - text.len();
+    Line {
+        range: line.range.start + skipped..line.range.end,
+        text: Cow::Borrowed(text),
+    }
+}
+
+fn colon_outside_quotes(text: &str) -> Option<usize> {
+    let mut quoted = false;
+    text.char_indices().find_map(|(at, c)| {
+        quoted ^= c == '"';
+        (c == ':' && !quoted).then_some(at)
+    })
+}
+
+fn mark_in_piece(piece: &str) -> bool {
+    let Some(start) = piece
+        .char_indices()
+        .find(|(_, c)| c.is_ascii_alphanumeric())
+        .map(|(at, _)| at)
+    else {
+        return false;
+    };
+    let rest = &piece[start..];
+    let end = rest
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(rest.len());
+    if !rest[..end].eq_ignore_ascii_case("CLASS") {
+        return false;
+    }
+    let after = &rest[end..];
+    colon_outside_quotes(after)
+        .is_none_or(|at| !after[at + 1..].trim().eq_ignore_ascii_case("PUBLIC"))
+}
+
+/// Counts all non-public `CLASS` marks on unfolded lines and after bare CR.
+fn count_private_class_marks(source: &str) -> usize {
+    let mut marks = 0;
+    for line in lines(source) {
+        for piece in line.text.split('\r') {
+            marks += usize::from(mark_in_piece(piece));
+        }
+    }
+    marks
+}
+
+fn known_top_level(value: &str) -> bool {
+    PARTS.contains(&value) || value == "VAVAILABILITY" || value.starts_with("X-")
 }
 
 /// Where everything is in a file.
@@ -441,77 +640,173 @@ struct Outline {
     /// Where each text of a time zone first is, so that nothing compares a long one again.
     zones: HashMap<blake3::Hash, Range<usize>>,
     components: usize,
+    /// Every UID of a part with one usable UID and at least one non-public CLASS.
+    private_uids: HashSet<String>,
+    /// How many non-public CLASS marks were assigned to one part with one usable UID.
+    assigned_marks: usize,
+    /// The structure was not read exactly as written.
+    damaged: bool,
 }
 
 impl Outline {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one state machine over the lines of a calendar file"
+    )]
     fn read(text: &str, budget: &Budget) -> Result<Self, BadFile> {
         let mut outline = Self::default();
-        let mut inside = false;
+        let mut stack: Vec<String> = Vec::new();
         let mut open: Option<Open> = None;
-        let (mut line_number, mut counted) = (1, 0);
-        // Some programs begin with a byte order mark.
-        let mark = text.len() - text.trim_start_matches('\u{feff}').len();
-        for (count, line) in lines(&text[mark..]).enumerate() {
+        let (mut line_number, mut counted, mut inner_uids) = (1, 0, 0);
+        for (count, raw) in lines(text).enumerate() {
             if count % 1_024 == 0 && budget.is_late() {
                 return Err(BadFile::TooMuchWork);
             }
-            let range = line.range.start + mark..line.range.end + mark;
-            line_number += text[counted..range.start].matches('\n').count();
-            counted = range.start;
-            let name = line.name().to_ascii_uppercase();
+            let raw_range = raw.range.clone();
+            line_number += text[counted..raw_range.start].matches('\n').count();
+            counted = raw_range.start;
+            let line = line_without_bom(&raw);
+            if line.text.is_empty() && outline.calendars.is_empty() {
+                continue;
+            }
+            if line.text.contains('\r') {
+                outline.damaged = true;
+            }
+            let range = line.range.clone();
+            if stack.len() >= 2
+                && let Some(part) = &mut open
+            {
+                part.lines += 1;
+            }
+            let raw_name = line.name();
+            if line.value().is_none() || !valid_property_name(raw_name) {
+                if stack.is_empty() && outline.calendars.is_empty() {
+                    return Err(BadFile::NotCalendar);
+                }
+                outline.damaged = true;
+                continue;
+            }
+            let name = raw_name.to_ascii_uppercase();
             let value = line.value().unwrap_or_default().trim().to_ascii_uppercase();
-            match (name.as_str(), value.as_str()) {
-                ("BEGIN", "VCALENDAR") if !inside => {
+            if !stack.is_empty() && name == "BEGIN" && value == "VCALENDAR" {
+                return Err(BadFile::CutShort);
+            }
+
+            if stack.is_empty() {
+                if name == "BEGIN" && value == "VCALENDAR" {
                     if outline.calendars.len() == MAX_COMPONENTS {
                         return Err(BadFile::TooLarge);
                     }
                     outline.calendars.push(Calendar::default());
-                    inside = true;
+                    stack.push("VCALENDAR".to_owned());
+                } else if outline.calendars.is_empty() {
+                    return Err(BadFile::NotCalendar);
+                } else {
+                    outline.damaged = true;
                 }
-                _ if outline.calendars.is_empty() => return Err(BadFile::NotCalendar),
-                ("BEGIN", "VCALENDAR") => return Err(BadFile::CutShort),
-                _ if !inside => {}
-                ("END", "VCALENDAR") => {
-                    outline.left_open(open.take());
-                    inside = false;
-                }
-                ("BEGIN", part) if open.is_none() || PARTS.contains(&part) => {
-                    outline.left_open(open.take());
+                continue;
+            }
+
+            if stack.len() == 1 && stack[0] == "VCALENDAR" {
+                if name == "END" && value == "VCALENDAR" {
+                    if let Some(part) = open.take() {
+                        outline.left_open(part);
+                    }
+                    stack.pop();
+                } else if name == "BEGIN" {
+                    if !known_top_level(&value) {
+                        outline.damaged = true;
+                    }
                     outline.components += 1;
                     if outline.components > MAX_COMPONENTS {
                         return Err(BadFile::TooLarge);
                     }
-                    open = Some(Open {
-                        name: value,
-                        start: range.start,
-                        line: line_number,
-                        lines: 1,
-                        depth: 0,
-                        id: None,
-                        day: None,
-                        title: None,
-                        private: false,
-                    });
+                    open = Some(Open::new(value.clone(), range.start, line_number));
+                    stack.push(value);
+                } else if name == "END" {
+                    outline.damaged = true;
+                } else {
+                    outline.about(&name, &value, range)?;
                 }
-                _ => match &mut open {
-                    Some(part) => {
-                        part.lines += 1;
-                        let ends = name == "END"
-                            && value == part.name
-                            && (part.depth == 0 || PARTS.contains(&&*value));
-                        if !ends {
-                            part.read(&name, &line);
-                        } else if let Some(part) = open.take() {
+                continue;
+            }
+
+            if name == "BEGIN" {
+                if PARTS.contains(&value.as_str()) {
+                    outline.damaged = true;
+                    if let Some(part) = open.take() {
+                        outline.left_open(part);
+                    }
+                    stack.truncate(1);
+                    outline.components += 1;
+                    if outline.components > MAX_COMPONENTS {
+                        return Err(BadFile::TooLarge);
+                    }
+                    open = Some(Open::new(value.clone(), range.start, line_number));
+                    stack.push(value);
+                    continue;
+                }
+                if value.is_empty() {
+                    outline.damaged = true;
+                }
+                stack.push(value);
+                continue;
+            }
+
+            if name == "END" {
+                if stack
+                    .last()
+                    .is_some_and(|expected| expected.as_str() == value.as_str())
+                {
+                    stack.pop();
+                    if stack.len() == 1
+                        && let Some(part) = open.take()
+                    {
+                        outline.close(part, text, range.end);
+                    }
+                    continue;
+                }
+                outline.damaged = true;
+                if value == "VCALENDAR" {
+                    if let Some(part) = open.take() {
+                        outline.left_open(part);
+                    }
+                    stack.clear();
+                    continue;
+                }
+                if stack.len() > 2 {
+                    let ends_part = stack.get(1).is_some_and(|part_name| {
+                        value.as_str() == part_name.as_str() && PARTS.contains(&part_name.as_str())
+                    });
+                    if ends_part {
+                        if let Some(part) = open.take() {
                             outline.close(part, text, range.end);
                         }
+                        stack.truncate(1);
+                    } else {
+                        stack.pop();
                     }
-                    None => outline.about(&name, &value, range)?,
-                },
+                }
+                continue;
+            }
+
+            let Some(part) = &mut open else {
+                continue;
+            };
+            if stack.len() == 2 {
+                if part.read(&name, &line) {
+                    outline.damaged = true;
+                }
+            } else if name == "UID" && inner_uids == MAX_INNER_UIDS {
+                outline.damaged = true;
+            } else {
+                inner_uids += usize::from(name == "UID");
+                part.read_nested(&name, &line);
             }
         }
         if outline.calendars.is_empty() {
             Err(BadFile::NotCalendar)
-        } else if inside {
+        } else if !stack.is_empty() {
             Err(BadFile::CutShort)
         } else {
             Ok(outline)
@@ -524,20 +819,37 @@ impl Outline {
             // An older format, which only looks the same.
             ("VERSION", _) if value != "2.0" => Err(BadFile::NotCalendar),
             ("PRODID", Some(calendar)) => {
-                calendar.program.get_or_insert(range);
+                if calendar.program.is_some() {
+                    self.damaged = true;
+                } else {
+                    calendar.program = Some(range);
+                }
                 Ok(())
             }
             _ => Ok(()),
         }
     }
 
-    /// A part without an end.
-    fn left_open(&mut self, part: Option<Open>) {
-        let part = part.map(|part| part.left_out(Reason::Unreadable));
-        self.left_out.extend(part);
+    fn assign_marks(&mut self, part: &mut Open) {
+        // The text of a time zone is stored with every event that names it.
+        if part.private_marks == 0 || !part.uid_ok || part.name == "VTIMEZONE" {
+            return;
+        }
+        self.assigned_marks += part.private_marks;
+        if let Some(uid) = &part.uid {
+            self.private_uids.insert(uid.clone());
+        }
+        self.private_uids.extend(part.nested_uids.drain());
     }
 
-    fn close(&mut self, part: Open, text: &str, end: usize) {
+    /// A part without an end.
+    fn left_open(&mut self, part: Open) {
+        self.damaged = true;
+        self.left_out.push(part.left_out(Reason::Unreadable));
+    }
+
+    fn close(&mut self, mut part: Open, text: &str, end: usize) {
+        self.assign_marks(&mut part);
         let calendar = self.calendars.len() - 1;
         let range = part.start..end;
         let reason = match part.name.as_str() {
@@ -546,7 +858,8 @@ impl Outline {
                 return;
             }
             "VTIMEZONE" => {
-                if let (Some(name), Some(calendar)) = (part.id, self.calendars.last_mut()) {
+                if let (Some(name), Some(calendar)) = (part.zone.clone(), self.calendars.last_mut())
+                {
                     let same = blake3::hash(&text.as_bytes()[range.clone()]);
                     let first = self.zones.entry(same).or_insert(range);
                     calendar.zones.entry(name).or_insert_with(|| first.clone());
@@ -561,14 +874,16 @@ impl Outline {
     }
 
     fn close_event(&mut self, part: Open, calendar: usize, text: &str, range: Range<usize>) {
-        let unnamed = part.id.is_none();
-        let uid = part
-            .id
-            .clone()
-            .unwrap_or_else(|| made_up(&text[range.clone()]));
+        let unnamed = !part.uid_seen;
+        let uid = match &part.uid {
+            Some(uid) => uid.clone(),
+            None => made_up(&text[range.clone()]),
+        };
+        let private = part.private_marks > 0;
         let next = self.groups.len();
         let group = *self.named.entry(uid.clone()).or_insert(next);
         if !self.days.insert((group, part.day.clone())) {
+            self.groups[group].private |= private;
             self.left_out.push(part.left_out(Reason::Repeated));
             return;
         }
@@ -576,7 +891,7 @@ impl Outline {
             self.groups.push(Group {
                 uid,
                 unnamed,
-                private: part.private,
+                private,
                 line: part.line,
                 title: part.title,
                 parts: vec![(calendar, range)],
@@ -585,7 +900,7 @@ impl Outline {
             return;
         }
         let group = &mut self.groups[group];
-        group.private |= part.private;
+        group.private |= private;
         group.lines += part.lines;
         group.parts.push((calendar, range));
         if part.day.is_none() || group.title.is_none() {

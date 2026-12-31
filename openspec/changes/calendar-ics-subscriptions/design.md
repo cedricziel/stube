@@ -182,7 +182,7 @@ Clients know its `kind`. A new kind would break lists of kinds that they hold on
 | `refreshed_at` | All who see it | The last success, or null |
 | `server` | Owner | The host name of the address, in ASCII form |
 | `answered_by` | Owner | The host name of the last answer, only when it is another one than `server` |
-| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `no_uid`, `empty` or `sealed` |
+| `problem` | Owner | `address`, `unreachable`, `answer`, `not_calendar`, `too_large`, `no_uid`, `private`, `empty` or `sealed` |
 | `skipped` | Owner | How many events could not be read |
 | `private` | Owner | How many events the feed marks as private. They are not stored |
 
@@ -366,19 +366,26 @@ imports, so an import never waits for a school.
 the budget of each answer hold, as for an imported event.
 
 **Private events.** They are never stored, whoever sees the calendar. Otherwise a later share
-would show them, and a rule at that moment would come too late for search and phones. Public is
-only a missing `CLASS` or `PUBLIC`, in any case of letters. RFC 5545, section 3.8.1.3, asks to
-treat an unknown value as private, and an empty one counts as unknown.
+would show them, and a rule at that moment would come too late for search and phones. A missing
+`CLASS`, or a `CLASS` of `PUBLIC` in any case, is public. Any `CLASS` line whose value is not
+`PUBLIC` is a private mark, so repeated `CLASS` lines are not public when any of them is not.
+RFC 5545, section 3.8.1.3, asks to treat an unknown value as private.
 
-The choice is made for a whole `UID`, before anything is compared. One private day says that
-the series has something to hide, and leaving out only that day would show the original time of
-it. The reader of `stube-ical` must therefore remember "private" for each part it closes: also
-for a part that it drops as repeated, one that is damaged or too large, and one with two
-`CLASS` lines of which any is private. Today the last line wins and a repeated part is dropped
-before it is looked at. That is changed for a feed and for an import alike, where it only leaves
-more out. A read that fails as a whole tells nothing about single events, so the last good ones
-stay, also one that has become private in the meantime. The next good read removes it.
+For a sound file the choice is made for a whole `UID`, before anything is compared: a UID is
+private when any part with it is private, and a trailing space makes a different UID. One
+private day says that the series has something to hide, and leaving out only that day would show
+the original time of it. The reader of `stube-ical` must therefore remember "private" for each
+part it closes: also for a part that it drops as repeated. A file that cannot be read fully, or
+in which a private mark cannot be assigned to one event, and that has any mark other than
+`PUBLIC`, makes every event of it private. A file without any mark other than `PUBLIC` behaves as
+before. A byte order mark at the start of any line is stripped. A read that fails as a whole
+tells nothing about single events, so the last good ones stay, also one that has become private
+in the meantime. The next good read removes it.
 
+**A feed cannot ask.** Nobody can consent to a feed with a file that cannot be read fully, or in
+which a private mark cannot be assigned to one event, and that has any mark other than `PUBLIC`.
+Such a refresh fails as a whole: no event is stored or removed, the stored events stay as they
+are, and the owner sees the reason `private`. This applies to groups 4 onwards.
 **No old copy stays in Stube.** The event is deleted in the transaction that stores the read, and
 search forgets it in the same one and not in a later job. REST, MCP and web read that table.
 CalDAV answers 404 for its address, and the changed tag of the collection makes a phone load the
@@ -501,8 +508,11 @@ To be written in the pull request that builds each part, with the reason:
 - `several-calendars`, groups 4 and 7 here: feeds are no longer a non-goal, `can_change` is
   false for the owner of a subscription, the question before a share of one, and what taking one
   over does to the address.
-- `member-calendars`, group 3b here: an import counts an event as private when any `CLASS` line or
-  a repeated part says so.
+- `member-calendars`, group 3b here: an import counts an event as private when any `CLASS` line
+  or a repeated part says so; a file that cannot be read fully, or in which a private mark cannot
+  be assigned to one event, and that has any mark other than `PUBLIC`, asks for every event as
+  `may_be_private`, while a feed fails the whole refresh and keeps its events. Its import spec
+  carries the same rules.
 - `calendar-reminders`, group 3b here: "keep what another app set" does not cover a feed.
 
 ## Roadmap decisions
