@@ -41,7 +41,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 9. Stop automation chains
 
-- [ ] 9.1 Fail `automation_parent_stops_chain`, `spawned_job_scope_keeps_parent` and `foreign_transaction_never_inherits_parent` before propagating host-stamped automation causation across delivery, Jobs, restart and the outbox. Retry the same job. Forward the original parent through ordinary subscribers and prevent a second automation. Verify module data cannot forge or clear it and private inputs never enter public payloads.
+- [x] 9.1 Fail `automation_parent_stops_chain`, `spawned_job_scope_keeps_parent` and `foreign_transaction_never_inherits_parent` before propagating host-stamped automation causation across delivery, Jobs, restart and the outbox. Retry the same job. Forward the original parent through ordinary subscribers and prevent a second automation. Verify module data cannot forge or clear it and private inputs never enter public payloads.
 
 ## 10. Match trusted Records deliveries
 
