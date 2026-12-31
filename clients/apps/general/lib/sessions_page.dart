@@ -58,7 +58,10 @@ class _SessionsPageState extends State<SessionsPage> {
   String _date(DateTime instant) {
     final local = instant.toLocal();
     final dates = MaterialLocalizations.of(context);
-    return '${dates.formatShortDate(local)} ${dates.formatTimeOfDay(TimeOfDay.fromDateTime(local))}';
+    return _says.moment(
+      dates.formatShortDate(local),
+      dates.formatTimeOfDay(TimeOfDay.fromDateTime(local)),
+    );
   }
 
   String _target(DeviceSession session) =>
@@ -91,7 +94,12 @@ class _SessionsPageState extends State<SessionsPage> {
                       ].join(' · '),
                     ),
                     if (session == _selected) ...[
-                      Text('${_target(session)}?'),
+                      Text(
+                        _says.signOutQuestion(
+                          session.client,
+                          _date(session.createdAt),
+                        ),
+                      ),
                       TextButton(
                         onPressed: () => setState(() => _selected = null),
                         style: touchTarget(),

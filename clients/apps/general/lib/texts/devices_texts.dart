@@ -50,6 +50,9 @@ abstract class DevicesTexts {
   /// The page that connects a phone.
   String connectTitle(String app);
 
+  /// Names the app in the page where the title doesn't.
+  String? connectIntro(String app);
+
   /// Its values could not be read.
   String get phoneNotLoaded;
 
@@ -215,6 +218,12 @@ abstract class DevicesTexts {
   /// The same with the [client] and [when] it signed in.
   String signOutOf(String client, String when);
 
+  /// Asks before a device is signed out.
+  String signOutQuestion(String client, String when);
+
+  /// A day and a time on it.
+  String moment(String date, String time);
+
   /// Agrees to it, for a screen reader with what [signOutOf] says.
   String confirmSignOut([String? what]);
 
@@ -245,6 +254,8 @@ class EnglishDevicesTexts extends DevicesTexts {
   String get waitingForSignIn => 'Waiting for your sign-in';
   @override
   String connectTitle(String app) => 'Connect a phone to $app';
+  @override
+  String? connectIntro(String app) => null;
   @override
   String get phoneNotLoaded => 'Could not load what your phone needs.';
   @override
@@ -434,6 +445,11 @@ class EnglishDevicesTexts extends DevicesTexts {
   @override
   String signOutOf(String client, String when) =>
       'Sign out $client signed in $when';
+  @override
+  String signOutQuestion(String client, String when) =>
+      'Sign out $client signed in $when?';
+  @override
+  String moment(String date, String time) => '$date $time';
   @override
   String confirmSignOut([String? what]) =>
       what == null ? 'Confirm sign out' : 'Confirm: $what';

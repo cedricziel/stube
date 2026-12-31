@@ -807,6 +807,37 @@ void main() {
     expect(find.textContaining('empty replacement'), findsNothing);
   });
 
+  for (final (language, failed, again) in [
+    (
+      StubeLanguage.english,
+      "Couldn't load the backup status.",
+      'Retry server status',
+    ),
+    (
+      StubeLanguage.german,
+      'Der Stand der Backups konnte nicht geladen werden.',
+      'Serverstatus neu laden',
+    ),
+  ]) {
+    testWidgets('a_backup_status_that_did_not_load_says_so_${language.name}', (
+      tester,
+    ) async {
+      list
+        ..instanceAdmin = true
+        ..backupReport = {'backup': 'unreadable'};
+      await open(tester, language: language);
+      await chooseSettings(tester);
+      await tester.pumpAndSettle();
+      expect(find.text(failed), findsOneWidget);
+      list.backupReport = {'backup': null, 'alert': null};
+      await tester.ensureVisible(find.text(again));
+      await tester.tap(find.text(again));
+      await tester.pumpAndSettle();
+      expect(find.text(failed), findsNothing);
+      expect(find.text('Backups'), findsOneWidget);
+    });
+  }
+
   final backupUpdateCases = [
     (
       StubeLanguage.english,
