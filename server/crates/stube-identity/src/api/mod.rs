@@ -8,6 +8,7 @@ mod device_setup;
 mod document;
 mod household;
 mod households;
+mod hub_sign_in;
 mod identity_providers;
 mod invitations;
 mod join_rules;
@@ -16,7 +17,6 @@ mod recovery_links;
 mod service_accounts;
 mod sign_out;
 mod tokens;
-mod watch_sign_in;
 
 use std::sync::{Arc, OnceLock};
 
@@ -152,8 +152,8 @@ impl ApiServices {
         self
     }
 
-    /// The services letting Hub sign the Watch in through `devices`; without them that
-    /// route answers `not-ready`.
+    /// The services letting Hub sign other clients in through `devices`; without them
+    /// those routes answer `not-ready`.
     #[must_use]
     pub fn with_devices(mut self, devices: DeviceGrants) -> Self {
         self.devices = Some(devices);
@@ -313,7 +313,7 @@ pub fn routes(handle: &ApiHandle) -> Vec<RouteSpec> {
         .chain(tokens::routes())
         .chain(device_setup::routes())
         .chain(sign_out::routes())
-        .chain(watch_sign_in::routes())
+        .chain(hub_sign_in::routes())
         .map(|route| spec(handle, route))
         .chain(admin)
         .collect()
@@ -362,11 +362,12 @@ const SEALED: [(&str, &str); 6] = [
 ];
 
 /// Routes whose secret is not even kept sealed: a retry runs again. Its result replaces the
-/// first one's, except that an unused Watch code expires by itself.
-const UNSTORED: [(&str, &str); 3] = [
+/// first one's, except that an unused code of `hub_sign_in` expires by itself.
+const UNSTORED: [(&str, &str); 4] = [
     ("POST", "/accounts/{id}/recovery-link"),
     ("POST", "/me/device-setups"),
     ("POST", "/me/watch-sign-ins"),
+    ("POST", "/me/files-provider-sign-ins"),
 ];
 
 /// Requests an `instance:admin` token may make although it carries no

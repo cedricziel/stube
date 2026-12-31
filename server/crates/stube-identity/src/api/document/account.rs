@@ -66,6 +66,13 @@ pub(super) fn describe(operation: OperationBuilder, method: &str, path: &str) ->
             "201",
             json("The code, sent only this once", "CreatedWatchSignIn"),
         ),
+        ("POST", "/me/files-provider-sign-ins") => operation.response(
+            "201",
+            json(
+                "The code, sent only this once",
+                "CreatedFilesProviderSignIn",
+            ),
+        ),
         _ => household(credentials(operation, method, path), method, path),
     }
 }

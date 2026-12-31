@@ -1,8 +1,8 @@
 //! The webview handoff (client-architecture amendment I7, design D28): the
 //! General app's refresh family begets a `stube-web` family of its own, so
 //! the webview holds a session without ever seeing the app's refresh token,
-//! and signing the app out ends the web session. The Watch's family (`watch`)
-//! begins the same way.
+//! and signing the app out ends the web session. The families of `by_hub`
+//! begin the same way.
 
 use stube_db::InstanceTx;
 use stube_sdk::principal::INSTANCE_ADMIN_SCOPE;
@@ -19,7 +19,7 @@ use crate::oauth::clients::{APP_CLIENT_ID, Client, GRANT_TOKEN_EXCHANGE};
 /// The app family a handoff continues, read under a row lock.
 #[derive(sqlx::FromRow)]
 pub(super) struct Parent {
-    id: Uuid,
+    pub(super) id: Uuid,
     client_id: String,
     account_id: AccountId,
     household_id: Option<HouseholdId>,

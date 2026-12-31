@@ -53,12 +53,12 @@ use crate::tokens::jwt::{
 use crate::tokens::keys::{KeyAlg, KeyError, SigningKeys};
 use crate::tokens::verify::{Checked, Resource, SKEW, TokenVerifiers};
 
+pub(crate) mod by_hub;
 pub mod device;
 mod exchange;
 mod handoff;
 mod revocation;
 mod rotation;
-pub(crate) mod watch;
 
 use exchange::{Exchange, Subject};
 
@@ -1335,6 +1335,27 @@ async fn revoke_children_since(
     .bind(since)
     .execute(tx.conn())
     .await?;
+    Ok(())
+}
+
+/// Revokes the families of `client` that began as a handoff from `parent`.
+async fn revoke_siblings(
+    tx: &mut InstanceTx,
+    parent: Uuid,
+    client: &str,
+    now: OffsetDateTime,
+) -> Result<(), sqlx::Error> {
+    let siblings: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM core.refresh_families \
+         WHERE parent_sid = $1 AND client_id = $2 AND revoked_at IS NULL",
+    )
+    .bind(parent)
+    .bind(client)
+    .fetch_all(tx.conn())
+    .await?;
+    for sibling in siblings {
+        revoke_family(tx, sibling, now).await?;
+    }
     Ok(())
 }
 

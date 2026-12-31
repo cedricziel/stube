@@ -3666,6 +3666,30 @@ class CreatedDeviceSetup {
   };
 }
 
+class CreatedFilesProviderSignIn {
+  const CreatedFilesProviderSignIn({
+    required this.code,
+    required this.expiresIn,
+    required this.server,
+  });
+
+  factory CreatedFilesProviderSignIn.fromJson(Map<String, dynamic> json) =>
+      CreatedFilesProviderSignIn(
+        code: json['code'] as String,
+        expiresIn: json['expires_in'] as int,
+        server: json['server'] as String,
+      );
+
+  final String code;
+  final int expiresIn;
+  final String server;
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'expires_in': expiresIn,
+    'server': server,
+  };
+}
+
 class CreatedInvitation {
   const CreatedInvitation({
     required this.createdAt,
