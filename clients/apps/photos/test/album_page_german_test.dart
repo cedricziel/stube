@@ -233,8 +233,12 @@ void main() {
       await settle(tester);
     }
 
+    // To the middle: at the top a tile would lie under the pinned bar.
+    Future<void> reveal(WidgetTester tester, Finder target) =>
+        Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+
     Future<void> tap(WidgetTester tester, Finder target) async {
-      await tester.ensureVisible(target);
+      await reveal(tester, target);
       await tester.pump();
       await tester.tap(target);
       await tester.pump(const Duration(milliseconds: 400));
@@ -305,13 +309,17 @@ void main() {
       expect(find.text('Album „Hof“ bearbeiten'), findsOneWidget);
       checkScreen(tester);
       await tap(tester, find.text('Nur Favoriten anzeigen'));
+      // Below the cover and the whole description on this phone.
+      await tester.drag(find.byType(StubeMediaGrid), const Offset(0, -400));
+      await tester.pumpAndSettle();
       expect(find.byType(StubeMediaTile), findsOneWidget);
     });
 
     testWidgets('removing_photos_is_in_${language.name}', (tester) async {
       server.kept.add(_asset(2));
       await openAlbum(tester);
-      await tester.ensureVisible(tile(1));
+      await reveal(tester, tile(1));
+      await tester.pump();
       await tester.tap(tile(1), buttons: kSecondaryButton);
       await tester.pumpAndSettle();
       checkScreen(tester);
@@ -472,6 +480,7 @@ void main() {
               says.removeQuestion(count, 'Hof', video: video, own: yes),
         ],
         says.notShared,
+        says.onlyYou,
         says.gone,
         says.removed('Hof'),
         says.removedCount(3, 'Hof', video: true, kept: 2),

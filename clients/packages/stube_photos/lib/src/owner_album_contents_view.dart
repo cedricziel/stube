@@ -2522,7 +2522,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       words = null;
     } else if (!audience.everyone && audience.accounts.isEmpty) {
       // Guest links are not part of the audience.
-      words = _says.notShared;
+      words = _says.onlyYou;
     } else {
       words = list.sharedWith(audience, people);
     }

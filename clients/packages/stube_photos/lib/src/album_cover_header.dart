@@ -4,8 +4,10 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-/// The top of an album on a phone: its cover edge to edge with the title on it, which shrinks
-/// into a bar with the title as the pictures scroll.
+import 'photos_album_cover.dart';
+
+/// The top of an album on a phone: a bar, its cover as a big arch in the middle, and the title
+/// below. As the pictures scroll, the cover and words leave and the bar takes the title.
 class AlbumCoverHeader extends StatelessWidget {
   /// Creates the header.
   const AlbumCoverHeader({
@@ -28,7 +30,7 @@ class AlbumCoverHeader extends StatelessWidget {
   /// The quiet line under it: dates and how many items there are.
   final String? line;
 
-  /// The cover picture; without one the header is a plain accent surface.
+  /// The cover picture; without one the arch holds the photo icon.
   final ImageProvider? cover;
 
   /// Where the back arrow leads.
@@ -52,8 +54,7 @@ class AlbumCoverHeader extends StatelessWidget {
   /// Whether the album holds nothing, so the header is no higher than its words.
   final bool empty;
 
-  /// The height with the cover in full view, at ordinary text sizes.
-  static const height = 250.0;
+  static const _smallestArch = 96.0;
 
   /// The height of the bar it shrinks to, on a window with [padding] at the top.
   static double barHeight(double padding) => padding + kToolbarHeight;
@@ -80,26 +81,39 @@ class AlbumCoverHeader extends StatelessWidget {
     final words =
         measure(title, text.headlineSmall, 2) +
         (line == null ? 0 : measure(line!, text.bodyMedium, 3));
+    // Large text needs the room, so the cover gives it up, and leaves where
+    // only a stamp would be left. An empty album without a cover has none.
+    final room =
+        PhotosAlbumCover.archHeightFor(MediaQuery.sizeOf(context).height) /
+        math.max(1, scaler.scale(1));
+    final arch = (empty && cover == null) || room < _smallestArch ? null : room;
     return SliverPersistentHeader(
       pinned: true,
       delegate: _CoverDelegate(
         this,
         top: top,
-        // Large text gets the room it needs below the buttons.
-        extent: math.max(
-          empty && cover == null ? 0 : height,
-          barHeight(top) + tokens.space2 + words + tokens.space4,
-        ),
+        arch: arch,
+        extent:
+            barHeight(top) +
+            (arch == null ? 0 : arch + tokens.space3) +
+            words +
+            tokens.space4,
       ),
     );
   }
 }
 
 class _CoverDelegate extends SliverPersistentHeaderDelegate {
-  _CoverDelegate(this.header, {required this.top, required this.extent});
+  _CoverDelegate(
+    this.header, {
+    required this.top,
+    required this.arch,
+    required this.extent,
+  });
 
   final AlbumCoverHeader header;
   final double top;
+  final double? arch;
   final double extent;
 
   @override
@@ -115,136 +129,65 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
   Widget build(BuildContext context, double shrinkOffset, bool overlaps) {
     final theme = Theme.of(context);
     final tokens = theme.extension<StubeTokens>()!;
-    final shade = Color(tokens.colors.media);
     final gone = (shrinkOffset / (maxExtent - minExtent)).clamp(0.0, 1.0);
     final collapsed = gone >= 1;
-    final picture = collapsed ? null : header.cover;
-    // The bar comes in over the second half of the way.
+    // The title comes into the bar over the second half of the way.
     final bar = (gone * 2 - 1).clamp(0.0, 1.0);
-    // The buttons change once the surface behind them is nearly there, so
-    // they are readable all the way.
-    final onBar = bar >= 0.75;
-    final low = header.empty && header.cover == null;
-    final onPicture = picture != null
-        ? Color(tokens.colors.onMedia)
-        : low
-        ? theme.colorScheme.onSurface
-        : theme.colorScheme.onPrimaryContainer;
-    final colour = onBar ? theme.colorScheme.onSurface : onPicture;
-    final backing = shade.withValues(
-      alpha: picture != null && !onBar ? 0.6 : 0,
-    );
-    final button = IconButton.styleFrom(
-      foregroundColor: colour,
-      disabledForegroundColor: colour.withValues(alpha: 0.6),
-      backgroundColor: backing,
-      disabledBackgroundColor: backing,
-    );
-    Widget words(String value, TextStyle? style, int lines, Color colour) =>
-        Text(
-          value,
-          maxLines: lines,
-          overflow: TextOverflow.ellipsis,
-          style: style?.copyWith(color: colour),
-        );
-    BoxDecoration fade(double from, double to) => BoxDecoration(
-      gradient: LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          shade.withValues(alpha: from),
-          shade.withValues(alpha: to),
-        ],
-      ),
+    final colour = theme.colorScheme.onSurface;
+    Widget words(String value, TextStyle? style, int lines) => Text(
+      value,
+      maxLines: lines,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: style?.copyWith(color: colour),
     );
     final share = header.share;
     final content = ClipRect(
       child: ColoredBox(
-        color: collapsed || low
-            ? theme.colorScheme.surface
-            : theme.colorScheme.primaryContainer,
+        color: theme.colorScheme.surface,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (picture != null) ...[
-              Image(
-                image: picture,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                errorBuilder: (_, _, _) => const SizedBox.shrink(),
-              ),
-              // Only the status bar lies on a band; each button has a disc.
-              Positioned(
-                left: 0,
-                top: 0,
-                right: 0,
-                height: top + tokens.space2,
-                child: DecoratedBox(
-                  key: const ValueKey('album-cover-top-shade'),
-                  decoration: fade(0.45, 0),
-                ),
-              ),
-            ],
             if (!collapsed)
               Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
+                left: tokens.space5,
+                right: tokens.space5,
+                bottom: tokens.space4,
                 // The words leave before they reach the buttons.
                 child: Opacity(
                   opacity: (1 - gone * 2).clamp(0.0, 1.0),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (picture != null)
-                        SizedBox(
-                          height: tokens.space10,
-                          child: DecoratedBox(decoration: fade(0, 0.7)),
+                      if (arch case final height?) ...[
+                        PhotosAlbumCover.arch(
+                          image: header.cover,
+                          height: height,
                         ),
-                      DecoratedBox(
-                        decoration: picture != null
-                            ? fade(0.7, 0.85)
-                            : const BoxDecoration(),
-                        child: Padding(
-                          padding: EdgeInsets.only(
-                            left: tokens.space5,
-                            right: tokens.space5,
-                            bottom: tokens.space4,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Semantics(
-                                header: true,
-                                child: words(
-                                  header.title,
-                                  theme.textTheme.headlineSmall,
-                                  2,
-                                  onPicture,
-                                ),
-                              ),
-                              if (header.line case final line?)
-                                words(
-                                  line,
-                                  theme.textTheme.bodyMedium,
-                                  3,
-                                  onPicture,
-                                ),
-                            ],
-                          ),
+                        SizedBox(height: tokens.space3),
+                      ],
+                      Semantics(
+                        header: true,
+                        child: words(
+                          header.title,
+                          theme.textTheme.headlineSmall,
+                          2,
                         ),
                       ),
+                      if (header.line case final line?)
+                        words(line, theme.textTheme.bodyMedium, 3),
                     ],
                   ),
                 ),
               ),
-            if (bar > 0)
-              Positioned.fill(
-                child: ColoredBox(
-                  color: theme.colorScheme.surface.withValues(alpha: bar),
-                ),
-              ),
+            // The cover leaves under the bar.
+            Positioned(
+              left: 0,
+              top: 0,
+              right: 0,
+              height: minExtent,
+              child: ColoredBox(color: theme.colorScheme.surface),
+            ),
             Positioned(
               left: tokens.space1,
               right: tokens.space1,
@@ -256,32 +199,17 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                     IconButton(
                       focusNode: selection.focus,
                       tooltip: StubeTexts.ofScreen(context).cancel,
-                      style: button,
                       onPressed: selection.onClose,
                       icon: const Icon(Icons.close),
                     ),
                     Expanded(
-                      child: Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: backing,
-                            borderRadius: BorderRadius.circular(tokens.space4),
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: tokens.space3,
-                            ),
-                            child: Semantics(
-                              liveRegion: true,
-                              child: words(
-                                selection.label,
-                                theme.textTheme.titleLarge,
-                                1,
-                                colour,
-                              ),
-                            ),
-                          ),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          selection.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleLarge,
                         ),
                       ),
                     ),
@@ -289,7 +217,6 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                     IconButton(
                       focusNode: header.backFocus,
                       tooltip: header.backLabel,
-                      style: button,
                       onPressed: header.onBack,
                       icon: const Icon(Icons.arrow_back),
                     ),
@@ -300,11 +227,11 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                               opacity: bar,
                               child: Semantics(
                                 header: true,
-                                child: words(
+                                child: Text(
                                   header.title,
-                                  theme.textTheme.titleLarge,
-                                  1,
-                                  theme.colorScheme.onSurface,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleLarge,
                                 ),
                               ),
                             )
@@ -315,15 +242,12 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
                     IconButton(
                       focusNode: share.focusNode,
                       tooltip: share.label,
-                      style: button,
                       onPressed: share.onPressed,
                       icon: share.icon,
                     ),
                   if (header.menu.isNotEmpty && header.selection == null)
                     PopupMenuButton<VoidCallback>(
                       tooltip: StubeTexts.ofScreen(context).moreActions,
-                      iconColor: colour,
-                      style: button,
                       onSelected: (run) => run(),
                       itemBuilder: (context) => [
                         for (final action in header.menu)
@@ -341,14 +265,12 @@ class _CoverDelegate extends SliverPersistentHeaderDelegate {
         ),
       ),
     );
-    // Light status bar icons while the picture is behind them, else what the surface needs.
-    // Without saying which, Android keeps the last ones.
-    final lightIcons =
-        (picture != null && bar < 0.5) || theme.brightness == Brightness.dark;
+    // Status bar icons for the surface behind them. Without saying which, Android keeps the
+    // last ones.
     return KeyedSubtree(
       key: const ValueKey('album-cover-header'),
       child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: lightIcons
+        value: theme.brightness == Brightness.dark
             ? SystemUiOverlayStyle.light
             : SystemUiOverlayStyle.dark,
         child: content,

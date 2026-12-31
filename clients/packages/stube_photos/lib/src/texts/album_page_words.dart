@@ -97,6 +97,9 @@ abstract class AlbumPageWords {
   /// Nobody else in the household sees the album.
   String get notShared;
 
+  /// The album page's line for an owner's album that nobody else sees.
+  String get onlyYou;
+
   /// When the photos were taken, from [first] to [last].
   String days(DateTime first, DateTime last, MaterialLocalizations dates);
 
@@ -273,6 +276,8 @@ class EnglishAlbumPageWords extends AlbumPageWords {
   String get hideDescription => 'Hide description';
   @override
   String get notShared => 'Not shared with anyone at home';
+  @override
+  String get onlyYou => 'Saved on Stube · only you can see it';
   @override
   String days(DateTime first, DateTime last, MaterialLocalizations dates) {
     final month = dates.formatMonthYear(first);
