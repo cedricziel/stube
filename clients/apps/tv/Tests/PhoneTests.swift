@@ -1,12 +1,12 @@
 import Foundation
 import Testing
-
 @testable import TVMedia
 
 @MainActor private final class Fake {
     var replies: [(Int, String)] = []
     var waits: [Int] = []
     var requests: [URLRequest] = []
+    var onExchange: (() async -> Void)?
     var saved: String?
     var server = "https://home.example"
     var metadata: String {
@@ -16,10 +16,11 @@ import Testing
         "grant_types_supported":["urn:ietf:params:oauth:grant-type:device_code"]}
         """
     }
+
     let code = """
-        {"verification_uri":"https://home.example/device","verification_uri_complete":"https://home.example/device?user_code=WDJB-MJHT",
-        "device_code":"secret","user_code":"WDJB-MJHT","expires_in":600,"interval":5}
-        """
+    {"verification_uri":"https://home.example/device","verification_uri_complete":"https://home.example/device?user_code=WDJB-MJHT",
+    "device_code":"secret","user_code":"WDJB-MJHT","expires_in":600,"interval":5}
+    """
     let success =
         #"{"access_token":"access","refresh_token":"new","token_type":"Bearer","expires_in":600,"scope":"music:read"}"#
     func connection() -> Connection {
@@ -28,15 +29,23 @@ import Testing
             oauth: OAuth(
                 send: { request in
                     self.requests.append(request)
+                    if request.url?.path == "/exchange" {
+                        let hook = self.onExchange
+                        self.onExchange = nil
+                        await hook?()
+                    }
                     if self.replies.isEmpty { throw URLError(.notConnectedToInternet) }
                     let (status, json) = self.replies.removeFirst()
                     return (
                         Data(json.utf8),
                         HTTPURLResponse(
                             url: request.url!, statusCode: status, httpVersion: nil,
-                            headerFields: ["Retry-After": "12"])!
+                            headerFields: ["Retry-After": "12"]
+                        )!
                     )
-                }, wait: { self.waits.append($0) }))
+                }, wait: { self.waits.append($0) }
+            )
+        )
     }
 }
 
@@ -52,7 +61,7 @@ import Testing
     #expect(c.api != nil && c.scopes == ["music:read"])
     #expect(f.saved == "new")
     #expect(f.requests[1].url?.path == "/pair")
-    #expect(String(decoding: f.requests[1].httpBody!, as: UTF8.self).contains("photos%3Aread%20music%3Aread"))
+    #expect(try String(decoding: #require(f.requests[1].httpBody), as: UTF8.self).contains("photos%3Aread%20music%3Aread"))
     await c.signOut()
     #expect(f.saved == nil && c.api == nil)
     #expect(f.requests.last?.url?.path == "/end")
@@ -65,9 +74,9 @@ import Testing
     await c.connect()
     #expect(f.saved == "old" && c.api == nil)
     f.replies = [(200, f.metadata), (200, f.success)]
-    async let a: Void = c.connect()
-    async let b: Void = c.connect()
-    _ = await (a, b)
+    f.onExchange = { [weak c] in await c?.connect() }
+    await c.connect()
+    #expect(f.onExchange == nil)
     #expect(f.saved == "new" && c.api != nil)
     #expect(f.requests.count == 3)
     f.replies = [(200, f.metadata), (400, #"{"error":"invalid_grant"}"#)]
