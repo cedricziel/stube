@@ -63,7 +63,8 @@ apps must work offline, and a module could not bring its own.
 The shell reads the account's language while it starts and passes it on as
 `session.locale`. A module reads that field, as it does for dates, and picks its catalogue.
 The contract does not change. German catalogues load on demand, so the first load does not
-grow for others. The components of `@stube/ui` have texts of their own, such as "Try again",
+grow for others. A window whose German fails, or has not arrived after ten seconds, opens in
+English and stays English. The components of `@stube/ui` have texts of their own, such as "Try again",
 and every window uses them. They stay in English until a window provides them in its
 language (`provideUiTexts`), so a window that is not translated yet does not mix two
 languages. The sharing panel is translated before the first app that opens it, and the list
