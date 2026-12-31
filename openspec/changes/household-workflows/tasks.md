@@ -49,7 +49,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 10b. Protect the registered consumer
 
-- [ ] 10b.1 Fail `another_consumer_cannot_rebind_or_disable` before storing the host-selected subscriber with the authorized Records binding. Preserve the consumer on exact retries, generation changes and disable. Reject another consumer even for the same creator. Never let a consumer adopt a legacy binding with no subscriber. Obtain the name from the registered contribution when the host wires activation.
+- [x] 10b.1 Fail `another_consumer_cannot_rebind_or_disable` before storing the host-selected subscriber with the authorized Records binding. Preserve the consumer on exact retries, generation changes and disable. Reject another consumer even for the same creator. Never let a consumer adopt a legacy binding with no subscriber. Obtain the name from the registered contribution when the host wires activation.
 
 ## 11. Hand crossings to Jobs
 
