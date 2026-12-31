@@ -81,7 +81,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12c2b-upgrade. Verify existing household access across migration and rollback
 
-- [ ] 12c2b-upgrade.1 After 12c2b-schema, retain `approval_upgrade_keeps_members_and_groups` and `record_approvals_rollback_and_reapply` as upgrade tests. Seed existing memberships and group grants on core/db 0014 and core/authz 0007. Verify access after upgrade, execute the documented rollback of schema and tracking rows in one transaction, accept the previous versions and reapply both migrations.
+- [x] 12c2b-upgrade.1 After 12c2b-schema, retain `approval_upgrade_keeps_members_and_groups` and `record_approvals_rollback_and_reapply` as upgrade tests. Seed existing memberships and group grants on core/db 0014 and core/authz 0007. Verify access after upgrade, execute the documented rollback of schema and tracking rows in one transaction, accept the previous versions and reapply both migrations.
 
 ## 12c2b. Store a generation's approval
 
