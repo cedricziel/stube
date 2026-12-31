@@ -159,6 +159,8 @@ To update a module, replace both files and restart the server.
 
 To remove it, delete its folder and restart. Its records stay, but nobody can reach or export them until the package returns. Keep a copy of the package.
 
+To delete the records instead, turn the module off while its package is still there. Then a household owner chooses **Delete data** beside its switch in **Admin → Apps**.
+
 ## Not offered yet
 
 Stube does not yet install modules from GitHub Releases or check signatures. A module has no screens, background jobs, events, search, files or network access.
