@@ -137,9 +137,13 @@ plain data and map to the WIT record `notification-kind`.
 A page or screen is in one language throughout. One that is translated only in part stays
 in English and says so in `lang`.
 
-The consent page is the one that shows words of others. The titles of MCP tools stay
-English, as all texts of MCP tools do, and are marked `lang="en"`; so is the clause a tool
-gives for when Stube asks. What the MCP host says about the tools is in the reader's
+The consent page is the one that shows words of others. A module can give the title of each
+MCP tool, and the clause for when Stube asks, in other languages (`title_in` and
+`may_always_confirm_in` on `ToolSpec`, by primary language tag; module contract 1.63,
+additive). The words fit "du" and "Sie". Only the consent page reads them: `tools/list` stays
+English, as all texts of MCP tools do. A title without the reader's language stays English and
+is marked `lang="en"`; a clause without it follows a colon. Every bundled tool has German
+words, and a test fails for one that does not. What the MCP host says about the tools is in the reader's
 language: `ConsentRequest` carries the tag (module contract 1.58, additive). A module is
 called by the name its navigation entry has in that language. The reason a protocol
 request is refused comes from the protocol and stays on an English page.

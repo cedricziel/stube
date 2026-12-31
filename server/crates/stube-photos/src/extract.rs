@@ -329,8 +329,7 @@ pub(crate) async fn extract(
         .map_err(|_| retry("database"))?;
     let place = resolved
         .geo
-        .map(|geo| crate::place::find(geo.latitude, geo.longitude))
-        .unwrap_or_default();
+        .map_or_default(|geo| crate::place::find(geo.latitude, geo.longitude));
     let revision: Option<i64> = sqlx::query_scalar(concat!(
         "UPDATE m_photos.assets SET file_etag = $3, taken_local = $4, taken_at = $5, \
          tz_offset_min = $6, tz_known = $7, taken_source = $8, latitude = $9, longitude = $10, \
@@ -475,7 +474,7 @@ pub(crate) async fn extract(
             .dedup_key(format!(
                 "derive:{asset}:{}:{etag}:{}:{}",
                 row.content_version,
-                observed.map(|(f, _)| f.to_string()).unwrap_or_default(),
+                observed.map_or_default(|(f, _)| f.to_string()),
                 observed.map_or(0, |(_, v)| v),
             ));
         ctx.jobs()

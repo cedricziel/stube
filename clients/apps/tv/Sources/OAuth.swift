@@ -11,6 +11,12 @@ struct Grant: Decodable {
     let expiresIn: Int
 }
 
+/// Whose sign-in the TV has.
+struct Person: Decodable, Equatable {
+    let name: String?
+    let householdName: String?
+}
+
 enum SignInError: String, Error {
     case update = "Update your Stube server."
     case invalid = "Check your HTTPS server address."
@@ -26,7 +32,7 @@ enum SignInError: String, Error {
 struct OAuth {
     struct Discovery: Decodable {
         let issuer: URL
-        let deviceAuthorizationEndpoint, tokenEndpoint, revocationEndpoint: URL?
+        let deviceAuthorizationEndpoint, tokenEndpoint, revocationEndpoint, userinfoEndpoint: URL?
         let grantTypesSupported: [String]?
     }
     private let grant = "urn:ietf:params:oauth:grant-type:device_code"
@@ -73,7 +79,7 @@ struct OAuth {
             origin.query == nil, ["", "/"].contains(origin.path)
         else { throw SignInError.invalid }
         try check(origin, origin: origin)
-        let data = try await request(origin.appending(path: ".well-known/oauth-authorization-server"))
+        let data = try await request(origin.appending(path: ".well-known/openid-configuration"))
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let metadata = try decoder.decode(Discovery.self, from: data)
@@ -83,7 +89,8 @@ struct OAuth {
         guard metadata.issuer.query == nil, ["", "/"].contains(metadata.issuer.path) else {
             throw SignInError.invalid
         }
-        for url in [metadata.issuer, start, token, metadata.revocationEndpoint].compactMap({ $0 }) {
+        let others = [metadata.revocationEndpoint, metadata.userinfoEndpoint].compactMap { $0 }
+        for url in [metadata.issuer, start, token] + others {
             try check(url, origin: origin)
         }
         return metadata
@@ -100,7 +107,14 @@ struct OAuth {
                 let data = try await request(endpoint, ["grant_type": "refresh_token", "refresh_token": refresh])
                 return try decoder.decode(Grant.self, from: data)
             }
-            let data = try await request(start, ["scope": "photos:read music:read"])
+            let libraries = "photos:read music:read"
+            let data: Data
+            do {
+                data = try await request(start, ["scope": libraries + " openid profile"])
+            } catch let refusal as Refusal where refusal.error == "invalid_scope" {
+                // An older server gives a TV no names.
+                data = try await request(start, ["scope": libraries])
+            }
             let code = try decoder.decode(Challenge.self, from: data)
             try check(code.verificationUri, origin: info.issuer)
             try check(code.verificationUriComplete, origin: info.issuer)
@@ -144,6 +158,16 @@ struct OAuth {
             default: throw SignInError.unavailable
             }
         }
+    }
+
+    /// The names behind `token`, or nil when the server does not answer.
+    func person(_ token: String, at url: URL) async -> Person? {
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await send(request), response.statusCode == 200 else { return nil }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try? decoder.decode(Person.self, from: data)
     }
 
     func revoke(_ token: String, at url: URL) async throws {

@@ -223,6 +223,11 @@ repeating it SHALL change nothing.
 - **WHEN** a feed that still has other events no longer has an event
 - **THEN** the event is gone from REST, MCP, CalDAV, web, Hub and search
 
+#### Scenario: Repeated event or day
+
+- **WHEN** a feed has the same event or changed day twice
+- **THEN** the first one is stored and the repeated one counts in `skipped`
+
 #### Scenario: Interrupted or overlapping refresh
 
 - **WHEN** a job stops in the middle and runs again, or an older read ends after a newer one
@@ -257,10 +262,11 @@ time, reason, count or server name, also when no new read has begun.
 
 ### Requirement: Every event of a feed needs a UID
 
-When any event of a feed has no `UID`, an empty one, two different ones, or is so damaged that
-its `UID` cannot be read, the whole refresh SHALL fail. Stube cannot tell which stored event
-it is, so it SHALL change, add and remove nothing and SHALL make up no `UID`. This SHALL
-hold for feeds and not for the import of a file.
+When a closed event of a feed has no `UID`, an empty or otherwise unusable one, or two different
+`UID` lines, the whole refresh SHALL fail with `no_uid`. An event without an end is structure
+damage and SHALL fail as `damaged`, before `no_uid`. Stube cannot tell which stored event it
+is, so it SHALL change, add and remove nothing and SHALL make up no `UID`. This SHALL hold for
+feeds and not for the import of a file.
 
 #### Scenario: Good events and one without a UID
 
@@ -270,17 +276,22 @@ hold for feeds and not for the import of a file.
 
 #### Scenario: No usable UID
 
-- **WHEN** an event has an empty `UID`, two different ones, or no end and no `UID` before the damage, or an event without a `UID` is private
-- **THEN** the refresh fails in the same way
+- **WHEN** a closed event has a missing, empty or otherwise unusable `UID`, or two different `UID` lines
+- **THEN** the refresh fails with `no_uid` in the same way
 
-#### Scenario: A damaged event with a UID
+#### Scenario: An event without an end
 
-- **WHEN** an event is damaged and its one `UID` can be read
-- **THEN** the refresh goes on, and the last good version of that event stays
+- **WHEN** an event has no end
+- **THEN** the refresh fails as `damaged`, not `no_uid`
+
+#### Scenario: A closed event with a UID that cannot be used
+
+- **WHEN** a closed event has a line fault, invalid text or is too large, and its one `UID` can be read
+- **THEN** the refresh goes on, the last good version of that event stays and it counts in `skipped`
 
 #### Scenario: A UID that is no longer there
 
-- **WHEN** every event of a readable feed has one `UID`, and a stored `UID` is not among them
+- **WHEN** every event of a feed whose structure is sound has one `UID`, and a stored `UID` is not among them
 - **THEN** that event is removed
 
 #### Scenario: Repaired
@@ -320,7 +331,7 @@ shared or not. Only the owner SHALL learn how many events are left out for this 
 
 #### Scenario: Private and damaged
 
-- **WHEN** an event that was visible comes back marked `PRIVATE` and is also damaged or too large
+- **WHEN** an event that was visible comes back marked `PRIVATE` and, in a sound feed, is too large or cannot be used
 - **THEN** its stored version is removed and it counts in `private` only
 
 #### Scenario: Only private events remain
@@ -381,10 +392,16 @@ refreshed. Only the owner SHALL learn the reason. The next good read SHALL end t
 - **THEN** all events stay and the state is `failing` with the reason `empty` for the owner
 - **AND** a new subscription to an empty calendar is `current` with no events
 
-#### Scenario: One damaged event
+#### Scenario: One bad line
 
-- **WHEN** one event of the feed is damaged and the others can be read
-- **THEN** the others are refreshed, the last good version of the damaged one stays, and the owner sees that one event could not be read
+- **WHEN** one event of the feed has a line fault or cannot be used, and the others can be read
+- **THEN** the others are refreshed, the last good version of that event stays, and the owner sees a skipped event
+
+#### Scenario: Structure damaged
+
+- **WHEN** a line cannot be tied to one event, as decision 5 of `calendar-ics-subscriptions` defines
+- **THEN** nothing is stored, changed or deleted, the last good events and their time stay, and the owner sees the reason `damaged` and "This calendar cannot be read fully"
+- **AND** a damaged file with a private mark fails as `private` before `damaged`, which comes before `no_uid`
 
 #### Scenario: Working again
 

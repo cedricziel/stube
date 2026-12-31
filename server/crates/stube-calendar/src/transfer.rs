@@ -156,7 +156,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "move_event",
         "Move an event to another calendar",
         "Move an event with all its days to another calendar, by its ID from calendar_list_calendars. In the shared calendar every member of the household except guests can see and change it. In the private calendar the others no longer see it. The event gets a new ID and etag, which the answer names. The person is asked each time.",
-    )
+    ).title_in("de", "Termin in einen anderen Kalender verschieben")
     .input_schema(json!({"type":"object","properties":{
         "id":{"type":"string","description":"Global stube:calendar:event UUIDv7 identifier"},
         "if_match":{"type":"string","description":"The current quoted etag, from calendar_get_event or calendar_list_occurrences"},
@@ -167,7 +167,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
     .annotations(ToolAnnotations::new(false, true, true, false))
     .always_confirm()
     // So that a yes counts only if the question said that a reminder rings for others.
-    .may_always_confirm(crate::reminders::ALWAYS_ASKS)
+    .may_always_confirm(crate::reminders::ALWAYS_ASKS).may_always_confirm_in("de", crate::reminders::ALWAYS_ASKS_DE)
     .transactional_replay()
     .rest_counterpart("POST", PATH)
     .build()

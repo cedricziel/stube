@@ -12,11 +12,13 @@
 		D5E0000000000000000000A3 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = D5E0000000000000000000A2 /* InfoPlist.strings */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
 		27A100052F00000100000001 /* PrivateLinkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100062F00000100000001 /* PrivateLinkTests.swift */; };
+		27A100092F00000100000001 /* PageHandoffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A1000A2F00000100000001 /* PageHandoffTests.swift */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		27A100012F00000100000001 /* AuthenticationSessionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100022F00000100000001 /* AuthenticationSessionCoordinator.swift */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		27A100032F00000100000001 /* PrivateLinkInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100042F00000100000001 /* PrivateLinkInbox.swift */; };
+		27A100072F00000100000001 /* PageHandoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27A100082F00000100000001 /* PageHandoff.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
@@ -101,6 +103,7 @@
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
 		27A100062F00000100000001 /* PrivateLinkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateLinkTests.swift; sourceTree = "<group>"; };
+		27A1000A2F00000100000001 /* PageHandoffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageHandoffTests.swift; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = AppFrameworkInfo.plist; path = Flutter/AppFrameworkInfo.plist; sourceTree = "<group>"; };
@@ -108,6 +111,7 @@
 		27A100022F00000100000001 /* AuthenticationSessionCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthenticationSessionCoordinator.swift; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		27A100042F00000100000001 /* PrivateLinkInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivateLinkInbox.swift; sourceTree = "<group>"; };
+		27A100082F00000100000001 /* PageHandoff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageHandoff.swift; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
@@ -152,6 +156,7 @@
 				ABC261800000000000000024 /* ShoppingTests.swift */,
 				331C807B294A618700263BE5 /* RunnerTests.swift */,
 				27A100062F00000100000001 /* PrivateLinkTests.swift */,
+				27A1000A2F00000100000001 /* PageHandoffTests.swift */,
 			);
 			path = RunnerTests;
 			sourceTree = "<group>";
@@ -205,6 +210,7 @@
 				27A100022F00000100000001 /* AuthenticationSessionCoordinator.swift */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				27A100042F00000100000001 /* PrivateLinkInbox.swift */,
+				27A100082F00000100000001 /* PageHandoff.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -429,6 +435,7 @@
 				ABC261800000000000000034 /* ShoppingTests.swift in Sources */,
 				331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */,
 				27A100052F00000100000001 /* PrivateLinkTests.swift in Sources */,
+				27A100092F00000100000001 /* PageHandoffTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -443,6 +450,7 @@
 				27A100012F00000100000001 /* AuthenticationSessionCoordinator.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				27A100032F00000100000001 /* PrivateLinkInbox.swift in Sources */,
+				27A100072F00000100000001 /* PageHandoff.swift in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

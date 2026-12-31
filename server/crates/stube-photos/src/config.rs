@@ -22,7 +22,7 @@ const MAX_LIBRARY_SET: std::ops::RangeInclusive<u32> = 1_000..=10_000_000;
 /// How long a hidden-view re-authentication stays valid, and its range.
 const HIDDEN_REAUTH_TEXT: (&str, &str) = ("1m", "24h");
 const HIDDEN_REAUTH: std::ops::RangeInclusive<Duration> =
-    Duration::from_secs(60)..=Duration::from_secs(24 * 3600);
+    Duration::from_secs(60)..=Duration::from_hours(24);
 
 /// How long one decode may run, and its range.
 const DECODE_TIMEOUT_TEXT: (&str, &str) = ("1s", "1h");

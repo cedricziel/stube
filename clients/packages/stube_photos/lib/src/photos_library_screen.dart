@@ -16,6 +16,7 @@ import 'album_page.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'owner_albums_section.dart';
 import 'photos_archive_save.dart';
+import 'photos_kept_notice.dart';
 import 'photos_library_failure.dart';
 import 'photos_library_filter.dart';
 import 'photos_library_go_to_month.dart';
@@ -33,6 +34,7 @@ import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
+import 'texts/album_words.dart';
 import 'texts/library_words.dart';
 import 'texts/viewer_words.dart';
 
@@ -211,6 +213,7 @@ class PhotosLibraryScreen extends StatefulWidget {
     this.onRefreshStarted,
     this.onDestinationVisibilityChanged,
     this.onReauthenticate,
+    this.keepsContent = false,
     this.readSucceeded,
     this.offline,
     this.onOpenBackup,
@@ -270,6 +273,10 @@ class PhotosLibraryScreen extends StatefulWidget {
 
   /// Opens sign-in again without ending this account's session.
   final VoidCallback? onReauthenticate;
+
+  /// Whether the photos stay on screen when a read is refused or fails, under a notice. Access
+  /// that was taken and an ended sign-in remove them either way.
+  final bool keepsContent;
 
   /// Told whether the bucket list read succeeded in this session, so the app can offer Search
   /// only after it did. It is only written, and it changes nothing here.
@@ -408,6 +415,19 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
 
   var _clearing = false;
   var _reauthenticationRequired = false;
+
+  static const _refused = StubeProblem(
+    type: 'urn:stube:problem:unauthenticated',
+    title: '',
+    status: 401,
+  );
+
+  /// Why the photos on screen could not be read again; a 401 asks to sign in.
+  StubeProblem? _kept;
+
+  /// The read in place under way, and whether to read once more after it.
+  Future<void>? _inPlace;
+  var _readAgain = false;
   PhotosLibraryStatus? _status;
   PhotosLibraryStatus? _retryIntentInFlight;
 
@@ -1089,6 +1109,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _armRetryTimer();
       return;
     }
+    if (_holdsContent) return _refreshInPlace();
     widget.onRefreshStarted?.call();
     // Publish the accepted generation before loadLatest synchronously notifies
     // listeners. Otherwise _onLoaderChanged can interpret this intentional
@@ -1104,6 +1125,110 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       return waiter.future;
     }
     return _runLatest(generation, resetMissingMonthRetries);
+  }
+
+  /// Whether there are photos on screen that a read must not take away.
+  bool get _holdsContent =>
+      widget.keepsContent &&
+      _indexAccepted &&
+      _status == null &&
+      !_reauthenticationRequired &&
+      !_loadingLatest &&
+      _loader.indexError == null &&
+      _loader.monthKeys.isNotEmpty &&
+      !photosSignInEnded(widget.session);
+
+  /// Reads the Library again beside the photos on screen, which change only when it succeeds.
+  Future<void> _refreshInPlace() {
+    _readAgain = true;
+    return _inPlace ??= _readInPlace().whenComplete(() => _inPlace = null);
+  }
+
+  Future<void> _readInPlace() async {
+    final loader = _loader;
+    final session = widget.session;
+    bool current() =>
+        mounted &&
+        identical(loader, _loader) &&
+        identical(session, widget.session) &&
+        _isCurrentSession();
+    var applied = false;
+    while (_readAgain && current()) {
+      _readAgain = false;
+      widget.onRefreshStarted?.call();
+      _requestRefreshGeneration = loader.refreshGeneration();
+      loader.adoptRefresh(carry: _thumbnailLoader.carry);
+      try {
+        final look = await loader.stageLook();
+        if (!current()) return;
+        // Null means another read of the index took over.
+        if (look == null) continue;
+        applied = loader.applyLook(look, carry: _thumbnailLoader.carry);
+        // The view moved on to a month that was not read.
+        if (!applied) _readAgain = true;
+      } on Object catch (error) {
+        if (current()) {
+          _handleFailure(error, PhotosLibraryRequest.bucketIndex);
+        }
+        return;
+      }
+    }
+    if (!applied || !current()) return;
+    setState(() => _kept = null);
+    _handledMonthErrors.clear();
+    for (final month in loader.monthErrors.keys.toList()) {
+      unawaited(loader.loadMonth(month));
+    }
+    _thumbnailLoader.forgetRefusals();
+    _showMonthsInView();
+  }
+
+  /// Keeps the photos on screen over [error], where that takes no one's decision away.
+  bool _keep(Object error, PhotosLibraryRequest request) {
+    if (!_holdsContent) return false;
+    switch (photosLibraryFailure(error, request: request)) {
+      case PhotosLibraryReauthenticate():
+        setState(() => _kept = _refused);
+      case PhotosLibraryShowStatus(
+        status: PhotosLibraryRetryable(:final problem),
+        clearsLibrary: false,
+      ):
+        setState(() => _kept = problem);
+        _holdRequests(problem.retryAfter);
+      default:
+        return false;
+    }
+    return true;
+  }
+
+  Widget? _keptNotice() {
+    final problem = _kept;
+    if (problem == null || _status != null || _reauthenticationRequired) {
+      return null;
+    }
+    final signIn = problem.status == 401;
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Padding(
+      padding: AlbumPage.inset(context)
+          .add(EdgeInsets.symmetric(vertical: tokens.space2)),
+      child: PhotosKeptNotice(
+        message: signIn
+            ? ViewerWords.of(context).signInToGoOn
+            : problem is LibraryProblem
+            ? _says.problem(problem.fault).title
+            : _says.problem(LibraryFault.other).title,
+        isError: !signIn,
+        signIn: signIn && widget.onReauthenticate != null
+            ? (label: _says.signInAgain, onPressed: widget.onReauthenticate)
+            : null,
+        tryAgain: (
+          label: AlbumWords.of(context).tryAgain,
+          onPressed: _retryIsBlocked
+              ? null
+              : () => unawaited(_loadLatest(resetMissingMonthRetries: true)),
+        ),
+      ),
+    );
   }
 
   void _invalidateForRefresh() {
@@ -1138,6 +1263,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       _indexAccepted = false;
       _reauthenticationRequired = false;
       _status = null;
+      _kept = null;
       _closeSelectionAction();
       _handledIndexError = null;
       _handledMonthErrors.clear();
@@ -1207,6 +1333,12 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     _notifyStillOrderChanged();
     if (!_isCurrentSession()) {
       _clearForSessionLoss();
+      return;
+    }
+    // A newer refresh was asked for: what is kept waits for it.
+    if (_holdsContent &&
+        _requestRefreshGeneration != null &&
+        _requestRefreshGeneration != _loader.refreshGeneration()) {
       return;
     }
     _thumbnailLoader.retainAcceptedMonths(
@@ -1408,6 +1540,17 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   /// Shows what a failed request means for the whole Library.
   void _handleFailure(Object error, PhotosLibraryRequest request) {
     _failureGeneration++;
+    // A token that is gone reports as a passing failure, but nobody is signed in.
+    if (widget.keepsContent &&
+        error is! StateError &&
+        photosSignInEnded(widget.session)) {
+      _clearBeforeStatus(() {
+        _reauthenticationRequired = true;
+        _status = null;
+      });
+      return;
+    }
+    if (_keep(error, request)) return;
     switch (photosLibraryFailure(error, request: request)) {
       case PhotosLibraryIgnore() || PhotosLibraryRefreshIndex():
         return;
@@ -1473,6 +1616,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     if (!mounted) return;
     setState(() {
       if (clearLibrary) {
+        _kept = null;
         _indexAccepted = false;
         _selection = null;
         _inView = null;
@@ -1776,21 +1920,20 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
   Widget _reauthenticationMessage() => _scrollableStatus(
     Padding(
       padding: AlbumPage.inset(context),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Semantics(
-            liveRegion: true,
-            child: StubeMessageBlock.info(message: _says.signInToView),
-          ),
-          if (widget.onReauthenticate != null)
-            FilledButton(
-              onPressed: _isDestinationVisible ? widget.onReauthenticate : null,
-              child: Text(_says.signInAgain),
+      child: widget.onReauthenticate == null
+          ? Semantics(
+              liveRegion: true,
+              child: StubeMessageBlock.info(message: _says.signInToView),
+            )
+          : PhotosKeptNotice(
+              message: _says.signInToView,
+              signIn: (
+                label: _says.signInAgain,
+                onPressed: _isDestinationVisible
+                    ? widget.onReauthenticate
+                    : null,
+              ),
             ),
-        ],
-      ),
     ),
   );
 
@@ -2261,7 +2404,18 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
     }
     // At large text the chips lead the list and scroll away with it.
     final chips = _filterChips();
-    final leading = stubeLargeText(context) ? chips : null;
+    final large = stubeLargeText(context);
+    final kept = _keptNotice();
+    // At large text the notice scrolls with the list too, or it would fill the screen.
+    final leading = !large
+        ? null
+        : kept == null
+        ? chips
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [?chips, kept],
+          );
     Widget content;
     if (!_isCurrentSession() || _reauthenticationRequired) {
       content = _reauthenticationMessage();
@@ -2326,12 +2480,16 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         child: _withOfflineBanner(content),
       ),
     );
-    final body = chips == null
+    final body = chips == null && !widget.keepsContent
         ? library
         : Column(
             children: [
-              // Both keep their place, so the grid under them keeps its own.
-              if (leading == null) chips else const SizedBox.shrink(),
+              // All keep their place, so the grid under them keeps its own.
+              if (leading == null && chips != null)
+                chips
+              else
+                const SizedBox.shrink(),
+              if (!large && kept != null) kept else const SizedBox.shrink(),
               Expanded(child: library),
             ],
           );
@@ -2500,6 +2658,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         ownershipChanges: _previewOwnership,
         createClient: createClient,
         copies: widget.sendCopy,
+        onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
         onReauthenticationRequired: () {
           unawaited(
             _handleThumbnailReauthentication(_loader, session, _loadGeneration),
@@ -2967,6 +3126,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
       onReauthenticationRequired: () {
         unawaited(_handleThumbnailReauthentication(owner, session, generation));
       },
+      onSignInAgain: widget.keepsContent ? widget.onReauthenticate : null,
     );
   }
 
@@ -2983,6 +3143,7 @@ class _PhotosLibraryScreenState extends State<PhotosLibraryScreen>
         !_isCurrentSession()) {
       return;
     }
+    if (_keep(_refused, PhotosLibraryRequest.month)) return;
     _clearBeforeStatus(() {
       _reauthenticationRequired = true;
       _status = null;

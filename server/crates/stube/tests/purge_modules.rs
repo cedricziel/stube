@@ -309,3 +309,84 @@ async fn default_purge_empties_every_shipped_module_for_one_household() {
         );
     }
 }
+
+/// A list with one item, and a rule of another module that watches the item.
+const RECORDS: &str = "
+INSERT INTO core.record_collections (household_id, module, id, owner_id, title)
+VALUES (current_setting('stube.household_id')::uuid, 'MODULE',
+        '00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000005', 'Pantry');
+INSERT INTO core.record_fields (household_id, module, collection_id, id, name, kind, ordinal)
+SELECT current_setting('stube.household_id')::uuid, 'MODULE',
+       '00000000-0000-7000-8000-000000000031', id::uuid, name, 'decimal', ordinal
+FROM (VALUES ('00000000-0000-7000-8000-000000000032', 'Stock', 0),
+             ('00000000-0000-7000-8000-000000000033', 'Minimum', 1)) AS f (id, name, ordinal);
+INSERT INTO core.record_rows (household_id, module, collection_id, id, cells)
+VALUES (current_setting('stube.household_id')::uuid, 'MODULE',
+        '00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000034', '{}');
+INSERT INTO core.record_comparisons (household_id, binding_id, generation, module, collection_id,
+                                     row_id, stock_field_id, minimum_field_id, creator_id)
+VALUES (current_setting('stube.household_id')::uuid, gen_random_uuid(), 1, 'MODULE',
+        '00000000-0000-7000-8000-000000000031', '00000000-0000-7000-8000-000000000034',
+        '00000000-0000-7000-8000-000000000032', '00000000-0000-7000-8000-000000000033',
+        '00000000-0000-7000-8000-000000000005');
+";
+
+/// How many collections, fields and rows `module` has, and rules with a source.
+async fn records(db: &stube_db::Db, module: &str, household: HouseholdId) -> Vec<i64> {
+    let mut tx = begin(db, module, household).await;
+    let counts = sqlx::query_scalar(
+        "SELECT ARRAY[
+           (SELECT count(*) FROM core.record_collections WHERE module = $1),
+           (SELECT count(*) FROM core.record_fields WHERE module = $1),
+           (SELECT count(*) FROM core.record_rows WHERE module = $1),
+           (SELECT count(*) FROM core.record_comparisons WHERE module = $1 AND row_id IS NOT NULL)]",
+    )
+    .bind(module)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    counts
+}
+
+#[tokio::test]
+async fn purge_deletes_the_records_of_one_module_for_one_household() {
+    let test_db = TestDb::new().await.unwrap();
+    let db = test_db.db().clone();
+    let sources = [
+        stube_db::core_migrations(),
+        stube_identity::migrations(),
+        stube_authz::migrations(),
+        stube_gateway::migrations(),
+        stube_jobs::migrations(),
+        stube_search::migrations(),
+        stube_notify::migrations(),
+    ];
+    migrate(&db, &sources).await.unwrap();
+    let households = Households::new(db.clone());
+    let a = households.create("A").await.unwrap().id;
+    let b = households.create("B").await.unwrap().id;
+    for household in [a, b] {
+        for module in ["tables", "shelf"] {
+            let mut tx = begin(&db, module, household).await;
+            let seed = RECORDS.replace("MODULE", module);
+            sqlx::raw_sql(sqlx::AssertSqlSafe(seed))
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+    }
+    let full = [1, 2, 1, 1];
+    assert_eq!(records(&db, "tables", a).await, full);
+
+    let mut tx = begin(&db, "tables", a).await;
+    stube::module_purge::purge_data(&mut tx, "tables", None)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(records(&db, "tables", a).await, [0; 4]);
+    assert_eq!(records(&db, "shelf", a).await, full, "another module");
+    assert_eq!(records(&db, "tables", b).await, full, "another household");
+}

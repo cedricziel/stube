@@ -36,7 +36,7 @@ class GermanMacTexts extends MacTexts {
   @override
   String get checkNow => 'Jetzt prüfen';
   @override
-  String get reload => 'Aktualisieren';
+  String get reload => 'Neu laden';
   @override
   String get cancel => 'Abbrechen';
   @override

@@ -45,6 +45,8 @@ Stube imports all these events or, if something goes wrong, none.
 - **Events marked private:** another calendar can mark a single event as private or
   confidential. Stube leaves these out of **Household** and tells you how many there are.
   Select **Also import** to share them too. In **Private** they are imported like the others.
+  If Stube cannot tell which events in the file are private, it treats every event as
+  possibly private and leaves all of them out of **Household** unless you include them.
 - **Left out:** choose a line to see which entries these are, and where they are in the
   file. Tasks and journal entries are not events. A damaged entry has to be repaired in the
   other calendar, or added by hand.
@@ -59,6 +61,8 @@ and does not open any address in the file.
 - **The file is too large:** a file can have 32 MiB and 50,000 entries, and a calendar holds
   20,000 events. Save a shorter time from the other calendar, for example without the oldest
   years.
+- **The file is damaged:** Stube may not be able to read all of it. Repair it in the other
+  calendar, or add the missing events by hand.
 - **This is not a calendar file:** check that the file ends in .ics and that it is not a .zip.
 - **Stube is reading other calendar files:** wait a moment and choose **Try again**.
 

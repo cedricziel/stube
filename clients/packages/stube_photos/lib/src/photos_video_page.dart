@@ -8,6 +8,7 @@ import 'package:video_player/video_player.dart';
 
 import 'album_removal_question.dart';
 import 'device_word.dart';
+import 'photos_kept_notice.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_link_problem.dart';
 import 'photos_send_copy.dart';
@@ -28,6 +29,7 @@ class PhotosVideoPage extends StatefulWidget {
     required this.isCurrent,
     required this.createClient,
     required this.onReauthenticationRequired,
+    this.onSignInAgain,
     this.ownershipChanges,
     this.onDenied,
     this.motion = false,
@@ -73,6 +75,10 @@ class PhotosVideoPage extends StatefulWidget {
 
   /// Starts sign-in again.
   final VoidCallback onReauthenticationRequired;
+
+  /// Starts sign-in again from this page. With it a refusal is said here, a playing video
+  /// stays, and [onReauthenticationRequired] is called only for an ended sign-in.
+  final VoidCallback? onSignInAgain;
 
   @override
   State<PhotosVideoPage> createState() => _PhotosVideoPageState();
@@ -146,6 +152,9 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     });
   }
 
+  /// The server refused a read although the sign-in has not ended.
+  var _signInNeeded = false;
+
   bool _live(int run) => mounted && run == _run && widget.isCurrent();
 
   @override
@@ -216,6 +225,7 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     setState(() {
       _release();
       _problem = null;
+      _signInNeeded = false;
     });
     try {
       final source = await _client(run)
@@ -247,7 +257,14 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
       widget.createClient(session: widget.session, isCurrent: () => _live(run));
 
   void _refused(StubeProblem problem) {
-    if (problem.status == 401) widget.onReauthenticationRequired();
+    // A token that is gone reports as a passing failure, but nobody is signed in.
+    final ended =
+        widget.onSignInAgain != null && photosSignInEnded(widget.session);
+    if (problem.status == 401 && widget.onSignInAgain != null && !ended) {
+      setState(() => _signInNeeded = true);
+      return;
+    }
+    if (problem.status == 401 || ended) widget.onReauthenticationRequired();
     setState(() => _problem = problem);
     if (problem.status == 403 || problem.status == 404) {
       widget.onDenied?.call();
@@ -394,6 +411,8 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
                       ),
                     ),
                   Expanded(child: _body(context, says)),
+                  if (_signInNeeded && _player != null)
+                    Flexible(child: _refusal()),
                   if (widget.attribution case final line?)
                     Padding(
                       padding: EdgeInsets.symmetric(vertical: tokens.space2),
@@ -423,7 +442,27 @@ class _PhotosVideoPageState extends State<PhotosVideoPage> {
     );
   }
 
+  /// Asks the server again after a refusal; a player stays while it does.
+  Future<void> _tryAfterRefusal() async {
+    setState(() => _signInNeeded = false);
+    if (_player == null) return _open();
+    final run = _run;
+    try {
+      await _client(run).checkVideo(widget.assetId, motion: widget.motion);
+    } on StubeProblem catch (problem) {
+      if (_live(run)) _refused(problem);
+    } on Object {
+      // Out of reach: what plays stays.
+    }
+  }
+
+  Widget _refusal() => PhotosViewerRefusal(
+    onSignIn: widget.onSignInAgain!,
+    onTryAgain: () => unawaited(_tryAfterRefusal()),
+  );
+
   Widget _body(BuildContext context, ViewerWords says) {
+    if (_signInNeeded && _player == null) return Center(child: _refusal());
     final problem = _problem;
     if (problem != null) {
       return Center(

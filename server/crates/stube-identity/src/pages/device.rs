@@ -140,7 +140,7 @@ pub(super) async fn page(State(pages): State<Pages>, request: Request) -> Respon
         .and_then(|Query(link)| UserCode::parse(&link.user_code));
     match pages.session(request.headers()).await {
         Ok(Some(session)) => {
-            let code = code.as_ref().map(UserCode::display).unwrap_or_default();
+            let code = code.as_ref().map_or_default(UserCode::display);
             entry_page(&session, code, false)
         }
         Ok(None) => sign_in(code.as_ref()),

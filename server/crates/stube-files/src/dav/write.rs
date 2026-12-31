@@ -874,13 +874,13 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_silent_body_ends_after_the_idle_limit() {
-        let day = Duration::from_secs(86_400);
+        let day = Duration::from_hours(24);
         assert_eq!(run(drip(0, IDLE), day).await, (0, 60));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_slow_but_steady_body_outlasts_the_request_time_limit() {
-        let day = Duration::from_secs(86_400);
+        let day = Duration::from_hours(24);
         let every = Duration::from_secs(45);
         // Ten chunks over 450 s, then silence.
         assert_eq!(run(drip(10, every), day).await, (10, 510));

@@ -229,7 +229,7 @@ pub(super) async fn callback(
         return unavailable();
     };
     let headers = request.into_parts().0.headers;
-    let callback = query.map(|Query(callback)| callback).unwrap_or_default();
+    let callback = query.map_or_default(|Query(callback)| callback);
     let flow = flow_id(&callback.state).and_then(|id| {
         let browser = cookie(&headers, &format!("{FLOW_COOKIE}{id}"))?;
         Some((id, browser))

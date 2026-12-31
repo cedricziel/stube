@@ -190,7 +190,7 @@ fn moves_one_day() {
             moved_days += 1;
 
             let left = delete_day(&source, id, now()).unwrap();
-            let mut after = left.map(|left| days(&left)).unwrap_or_default();
+            let mut after = left.map_or_default(|left| days(&left));
             after.sort_by(|a, b| a.0.cmp(&b.0));
             assert_eq!(after, expected, "deleted {path:?} {id}");
         }

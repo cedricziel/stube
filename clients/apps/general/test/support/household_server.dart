@@ -203,6 +203,15 @@ class HouseholdServer {
   /// What discovery gives as the server's address.
   String publicUrl = home;
 
+  /// A problem status for a sign-in of the system's file access, or null to give a code.
+  int? filesPlaceStatus;
+
+  /// Answers such a sign-in only once this completes.
+  Completer<void>? holdFilesPlace;
+
+  /// The households the codes were given for.
+  final filesPlaceCodes = <String?>[];
+
   /// Answers a revocation only once this completes.
   Completer<void>? holdRevocation;
 
@@ -519,6 +528,21 @@ class HouseholdServer {
           (row) => row['id'] == request.url.pathSegments.last,
         );
         return http.Response('', 204);
+      case '/api/v1/household':
+        return _json({
+          'id': household,
+          'name': members[household],
+          'created_at': '2025-01-03T10:00:00Z',
+        });
+      case '/api/v1/me/files-provider-sign-ins':
+        if (holdFilesPlace case final gate?) await gate.future;
+        if (filesPlaceStatus case final status?) return _problem(status);
+        filesPlaceCodes.add(household);
+        return _json({
+          'code': 'place-code-${filesPlaceCodes.length}',
+          'expires_in': 60,
+          'server': home,
+        });
       case '/api/v1/me/sessions':
         if (household != homeId || request.method != 'GET') {
           return _problem(403);

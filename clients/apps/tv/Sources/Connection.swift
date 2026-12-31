@@ -47,6 +47,7 @@ final class Connection {
     var message: String?
     var code: Challenge?
     var scopes = Set<String>()
+    private(set) var person: Person?
     private(set) var busy = false
     private(set) var remembered = false
     private let read: (String) throws -> String?
@@ -149,14 +150,15 @@ final class Connection {
             let grant = try await oauth.authorize(info, refresh: try read(server)) { code = $0 }
             try Task.checkCancellation()
             let allowed = Set(grant.scope.split(separator: " ").map(String.init))
-            guard !allowed.isEmpty, allowed.isSubset(of: ["photos:read", "music:read"]),
+            let libraries = allowed.intersection(["photos:read", "music:read"])
+            guard !libraries.isEmpty, allowed.subtracting(libraries).isSubset(of: ["openid", "profile"]),
                 grant.tokenType.lowercased() == "bearer", !grant.refreshToken.isEmpty,
                 !grant.accessToken.isEmpty, grant.expiresIn > 0
             else { throw SignInError.scopes }
             try save(server, grant.refreshToken)
             remembered = true
             guard !suspended else { return }
-            scopes = allowed
+            scopes = libraries
             if let api {
                 try api.replace(server: server, token: grant.accessToken)
             } else {
@@ -167,6 +169,11 @@ final class Connection {
                     return
                 }
                 await self?.connect()
+            }
+            if allowed.contains("profile"), let url = info.userinfoEndpoint,
+                let known = await oauth.person(grant.accessToken, at: url), remembered
+            {
+                person = known
             }
         } catch {
             clearMedia()
@@ -183,6 +190,7 @@ final class Connection {
 
     private func forget() {
         clearMedia()
+        person = nil
         do {
             if remembered { try save(server, nil) }
             remembered = false

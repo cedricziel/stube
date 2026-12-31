@@ -1,6 +1,6 @@
 import Foundation
 
-/// What Account shows: only what the TV already holds, because it may not read names.
+/// The server and libraries that Account shows.
 struct AccountSummary {
     struct Library: Identifiable {
         let id, name, icon: String
@@ -36,6 +36,16 @@ struct AccountSummary {
         var body: some View {
             let summary = AccountSummary(server: connection.server, scopes: connection.scopes)
             VStack(alignment: .leading, spacing: 48) {
+                if let name = connection.person?.name {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Signed in as").font(.headline).foregroundStyle(.secondary)
+                        Text(name).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.7)
+                        if let household = connection.person?.householdName {
+                            Text(household).font(.headline).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Connected to").font(.headline).foregroundStyle(.secondary)
                     Text(summary.server).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.7)

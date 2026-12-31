@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 /// What the consent page says after "Stube always asks".
 pub(crate) const ALWAYS_ASKS: &str = "when it sets a reminder that rings for other people";
+pub(crate) const ALWAYS_ASKS_DE: &str = "wenn es eine Erinnerung setzt, die bei anderen klingelt";
 
 /// Who has the calendar that a reminder goes to.
 enum Audience {

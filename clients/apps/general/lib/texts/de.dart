@@ -42,7 +42,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String get loading => 'Wird geladen';
   @override
-  String get tryAgain => 'Erneut versuchen';
+  String get tryAgain => 'Noch einmal versuchen';
   @override
   String get notPrivate =>
       'Stube Hub kann deine Anmeldung nicht aus den Backups dieses Geräts heraushalten und speichert sie deshalb hier nicht. Es wurde nichts gespeichert.';
@@ -142,7 +142,7 @@ class GermanHubTexts extends HubTexts {
   String get householdsNotLoaded =>
       'Deine Haushalte konnten nicht geladen werden.';
   @override
-  String get signInOnceMore => 'Erneut anmelden';
+  String get signInOnceMore => 'Noch einmal anmelden';
   @override
   String get householdMembers => 'Mitglieder des Haushalts';
   @override
@@ -202,7 +202,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String get backups => 'Backups';
   @override
-  String get backupStatusAgain => 'Serverstatus erneut laden';
+  String get backupStatusAgain => 'Serverstatus neu laden';
   @override
   String get noBackup => 'Noch kein Backup verzeichnet';
   @override
@@ -234,7 +234,7 @@ class GermanHubTexts extends HubTexts {
   String get backupFailed =>
       'Der letzte Versuch ist fehlgeschlagen. Sieh im Protokoll des Backup-Dienstes nach und schließe den bisherigen Speicher vor dem nächsten Versuch wieder an.';
   @override
-  String get checkAgain => 'Erneut prüfen';
+  String get checkAgain => 'Noch einmal prüfen';
   @override
   String get howToRecover => 'So stellst du Stube wieder her';
   @override
@@ -252,7 +252,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String get search => 'Suche';
   @override
-  String get tasksInProgress => 'Laufende Aufgaben';
+  String get tasksInProgress => 'Läuft gerade';
   @override
   String returnTo(String app) => 'Zurück zu $app';
   @override
@@ -354,7 +354,7 @@ class GermanHubTexts extends HubTexts {
   String notOpenedInBrowser(String app) =>
       'Die App $app konnte nicht im Browser geöffnet werden.';
   @override
-  String tryAgainWith(String app) => '$app erneut versuchen';
+  String tryAgainWith(String app) => '$app noch einmal versuchen';
   @override
   String get opensInBrowser => 'Öffnet sich in deinem Browser.';
   @override

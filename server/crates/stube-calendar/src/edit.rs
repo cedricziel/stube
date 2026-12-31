@@ -6,7 +6,7 @@ use crate::{
         operation, parameter, respond, revision, revision_answer,
     },
     fields::{self, CalendarEventChange, CalendarEventFields, CalendarReminder, faults, refusal},
-    reminders::ALWAYS_ASKS,
+    reminders::{ALWAYS_ASKS, ALWAYS_ASKS_DE},
 };
 use axum::{
     Extension, Json,
@@ -627,12 +627,12 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "create_event",
             "Add a calendar event",
             "Add an event to a calendar from its title, start, end, repeat, place, notes and reminders. Name the calendar by its ID from calendar_list_calendars. Every member of the household except guests sees and can change an event in the shared calendar. Nobody else sees one in the private calendar. For the others, the list says who sees them. Use the private calendar unless the person asked to share the event. A reminder rings on the phones and computers that have the calendar, for everyone who has it, and not in Stube. The person is asked first when others have it.",
-        )
+        ).title_in("de", "Termin anlegen")
         .input_schema(inline("CalendarEventFields", &schemas))
         .output_schema(inline("CalendarSavedEvent", &schemas))
         .output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(false, false, false, false))
-        .may_always_confirm(ALWAYS_ASKS)
+        .may_always_confirm(ALWAYS_ASKS).may_always_confirm_in("de", ALWAYS_ASKS_DE)
         .transactional_replay()
         .rest_counterpart("POST", EVENTS)
         .build()?,
@@ -640,7 +640,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "get_event",
             "Read a calendar event",
             "Read an event or one of its days, or the event as it goes on from a day with and_following: title, start, end, repeat, place, notes and reminders, its current quoted etag, and the whole event as iCalendar text.",
-        )
+        ).title_in("de", "Termin lesen")
         .input_schema(json!({"type":"object","properties":{"id":id,"recurrence_id":day,"and_following":following},"required":["id"],"additionalProperties":false}))
         .output_schema(inline("CalendarEvent", &read_schemas()))
         .output_trust(OutputTrust::UserControlled)
@@ -651,12 +651,12 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "update_event",
             "Change a calendar event",
             "Change the named fields of an event, or of one day when recurrence_id is given, or of that day and all following ones with and_following, for everyone who can see it and on their phones. Everything else stays as it is. When a new start or repeat would lose days that were changed one by one, the answer says how many: ask the person before you send discard_changed_days true. The list of reminders replaces the old one: send the id of each that stays. The person is asked first when a new or moved one rings for others. With and_following, the event ends before that day and the answer names a new event for the rest; its reminders count as new.",
-        )
+        ).title_in("de", "Termin ändern")
         .input_schema(change)
         .output_schema(inline("CalendarSavedEvent", &schemas))
         .output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(false, true, true, false))
-        .may_always_confirm(ALWAYS_ASKS)
+        .may_always_confirm(ALWAYS_ASKS).may_always_confirm_in("de", ALWAYS_ASKS_DE)
         .transactional_replay()
         .rest_counterpart("PATCH", PATH)
         .build()?,
@@ -664,7 +664,7 @@ pub(super) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "delete_event",
             "Delete a calendar event",
             "Delete an event with all its days, or one day when recurrence_id is given, or that day and all following ones with and_following, for everyone who can see it, also on their phones. This cannot be undone. The etag in the answer is the new revision when other days are left.",
-        )
+        ).title_in("de", "Termin löschen")
         .input_schema(json!({"type":"object","properties":{"id":id,"if_match":if_match,"recurrence_id":day,"and_following":following},"required":["id","if_match"],"additionalProperties":false}))
         .output_schema(json!({"type":"object","properties":{"deleted":{"type":"boolean"},"etag":{"type":"string"}},"required":["deleted"]}))
         .output_trust(OutputTrust::Trusted)

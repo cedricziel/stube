@@ -2062,6 +2062,7 @@
         "description": "Why a part of the file is not imported.",
         "enum": [
           "private",
+          "may_be_private",
           "task",
           "journal",
           "repeated",
@@ -2099,9 +2100,13 @@
             "type": "integer"
           },
           "private": {
-            "description": "How many events in the file are marked private or confidential.",
+            "description": "How many events are private, or may be private because Stube cannot tell which\nevents in the file are private.",
             "minimum": 0,
             "type": "integer"
+          },
+          "private_unclear": {
+            "description": "Whether Stube cannot tell which events in the file are private.",
+            "type": "boolean"
           },
           "replaced": {
             "description": "How many of the different ones the file replaces. The others stay as they are.",
@@ -2122,6 +2127,7 @@
           "different",
           "replaced",
           "private",
+          "private_unclear",
           "left_out"
         ],
         "type": "object"
@@ -3691,6 +3697,26 @@
           "url",
           "qr_svg",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "CreatedFilesProviderSignIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "integer"
+          },
+          "server": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "expires_in",
+          "server"
         ],
         "type": "object"
       },
@@ -12485,7 +12511,7 @@
             }
           },
           {
-            "description": "Also imports events marked private or confidential into a calendar that other people see",
+            "description": "Also imports events marked private or confidential, or events that may be private because Stube cannot tell which events in a file are private, into a calendar that other people see",
             "in": "query",
             "name": "include_private",
             "required": false,
@@ -34287,6 +34313,73 @@
         "responses": {
           "204": {
             "description": "The provider is no longer linked"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing scope or permission"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "core:write"
+            ]
+          }
+        ],
+        "tags": [
+          "core"
+        ]
+      }
+    },
+    "/api/v1/me/files-provider-sign-ins": {
+      "post": {
+        "operationId": "createFilesProviderSignIn",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedFilesProviderSignIn"
+                }
+              }
+            },
+            "description": "The code, sent only this once"
           },
           "401": {
             "content": {

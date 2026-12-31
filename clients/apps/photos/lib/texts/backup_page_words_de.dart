@@ -81,7 +81,7 @@ class GermanBackupPageWords extends BackupPageWords {
   String get setUp => 'Sicherung einrichten';
 
   @override
-  String get checkAgain => 'Erneut prüfen';
+  String get checkAgain => 'Noch einmal prüfen';
 
   @override
   String unresolved(BackupUnresolved reason, String device) {

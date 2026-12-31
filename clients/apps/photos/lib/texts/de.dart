@@ -19,7 +19,7 @@ class GermanPhotosTexts extends PhotosTexts {
   @override
   String get opening => 'Stube Photos wird geöffnet';
   @override
-  String get tryAgain => 'Erneut versuchen';
+  String get tryAgain => 'Noch einmal versuchen';
   @override
   String get useDifferentAddress => 'Andere Adresse verwenden';
   @override

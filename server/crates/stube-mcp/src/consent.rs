@@ -48,6 +48,10 @@ pub struct ConsentTool {
     pub name: String,
     /// The human title.
     pub title: String,
+    /// The title by primary language tag, from the module.
+    pub title_in: BTreeMap<String, String>,
+    /// [`Self::may_always_confirm`] by primary language tag.
+    pub may_always_confirm_in: BTreeMap<String, String>,
     /// The scopes a call needs.
     pub scopes: Vec<String>,
     /// What a call may do.
@@ -91,19 +95,34 @@ impl ConsentTool {
             .map_or(self.name.as_str(), |(module, _)| module)
     }
 
-    fn item(&self, t: &texts::Texts) -> ConsentItem {
+    fn item(&self, language: &str) -> ConsentItem {
+        let t = texts::of(language);
+        let primary = primary(language);
         let outside = if self.outside { t.outside } else { "" };
         let confirmation = match &self.may_always_confirm {
             _ if self.always_confirm => t.always.to_owned(),
-            Some(when) => (t.sometimes)(when),
+            Some(when) => match self.may_always_confirm_in.get(primary) {
+                Some(when) => (t.sometimes_translated)(when),
+                None => (t.sometimes)(when),
+            },
             None => String::new(),
         };
-        ConsentItem::new(
-            self.title.clone(),
+        let title = self.title_in.get(primary);
+        let item = ConsentItem::new(
+            title.unwrap_or(&self.title).clone(),
             format!("{}{outside}{confirmation}", (t.access)(self.access)),
             self.access == ToolAccess::Delete || self.outside,
-        )
+        );
+        match title {
+            Some(_) => item.translated(),
+            None => item,
+        }
     }
+}
+
+/// The language of a tag without its region and variants: `de` of `de-x-formal`.
+fn primary(language: &str) -> &str {
+    language.split('-').next().unwrap_or_default()
 }
 
 /// When the agent asks before it changes something, and the choice to let it delete
@@ -205,6 +224,9 @@ impl Consent {
                 ConsentTool {
                     name: entry.name().to_owned(),
                     title: tool.map_or_else(|| entry.name().to_owned(), |tool| tool.title.clone()),
+                    title_in: tool.map_or_else(BTreeMap::new, |tool| tool.title_in.clone()),
+                    may_always_confirm_in: tool
+                        .map_or_else(BTreeMap::new, |tool| tool.may_always_confirm_in.clone()),
                     scopes: entry.scopes().to_vec(),
                     // Without a contribution nothing is known, so assume the most.
                     access: match tool {
@@ -248,7 +270,7 @@ impl Consent {
         if owner == stube_sdk::CORE_ID {
             return t.core_tools.to_owned();
         }
-        let primary = language.split('-').next().unwrap_or_default();
+        let primary = primary(language);
         let name = self.area_names.get(owner).and_then(|n| n.get(primary));
         let name = name.cloned().unwrap_or_else(|| {
             let mut letters = owner.chars();
@@ -306,7 +328,10 @@ impl ConsentExtension for Consent {
         let changes = changes(&exposed, req.role, t);
         let mut areas: BTreeMap<&str, Vec<ConsentItem>> = BTreeMap::new();
         for tool in exposed {
-            areas.entry(tool.owner()).or_default().push(tool.item(t));
+            areas
+                .entry(tool.owner())
+                .or_default()
+                .push(tool.item(req.language));
         }
         let mut sections: Vec<ConsentSection> = areas
             .into_iter()
@@ -427,6 +452,8 @@ mod tests {
             scopes: vec![scope.to_owned()],
             access,
             outside: false,
+            title_in: BTreeMap::new(),
+            may_always_confirm_in: BTreeMap::new(),
             always_confirm: false,
             may_always_confirm: None,
         }
@@ -635,6 +662,43 @@ mod tests {
             may_always_confirm: Some("when it rings for other people".to_owned()),
             ..tool
         }
+    }
+
+    #[test]
+    fn a_module_names_its_tools_in_the_language_of_the_reader() {
+        let german = |words: &str| BTreeMap::from([("de".to_owned(), words.to_owned())]);
+        let add = ConsentTool {
+            title_in: german("Termin anlegen"),
+            may_always_confirm_in: german("wenn er bei anderen klingelt"),
+            ..asks_when_it_rings(tool("demo_add", "Add", "demo:write", ToolAccess::Change))
+        };
+        let other = asks_when_it_rings(tool(
+            "demo_edit",
+            "Change",
+            "demo:write",
+            ToolAccess::Change,
+        ));
+        let consent = Consent::new(vec![add, other], Arc::new(Fixed(Mutex::new(None))));
+        let scopes = vec!["demo:write".to_owned()];
+        let client = ClientId::new("agent");
+        let request = request(&scopes, Role::Member, &client).in_language("de-x-formal");
+
+        let items = consent.sections(&request).swap_remove(0).items;
+
+        assert_eq!(items[0].label, "Termin anlegen");
+        assert_eq!(
+            items[0].detail,
+            "darf ansehen und ändern. Stube fragt immer nach, wenn er bei anderen klingelt."
+        );
+        assert!(items[0].translated);
+        // A module without German keeps its English words, marked as such.
+        assert_eq!(items[1].label, "Change");
+        assert!(
+            items[1]
+                .detail
+                .ends_with("nach: when it rings for other people.")
+        );
+        assert!(!items[1].translated);
     }
 
     #[test]

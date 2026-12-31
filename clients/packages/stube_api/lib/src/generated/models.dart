@@ -2002,6 +2002,7 @@ class CalendarImportPart {
 /// Why a part of the file is not imported.
 enum CalendarImportReason {
   private('private'),
+  mayBePrivate('may_be_private'),
   task('task'),
   journal('journal'),
   repeated('repeated'),
@@ -2033,6 +2034,7 @@ class CalendarImportReport {
     required this.leftOut,
     required this.new_,
     required this.private,
+    required this.privateUnclear,
     required this.replaced,
     required this.same,
   });
@@ -2050,6 +2052,7 @@ class CalendarImportReport {
             .toList(),
         new_: json['new'] as int,
         private: json['private'] as int,
+        privateUnclear: json['private_unclear'] as bool,
         replaced: json['replaced'] as int,
         same: json['same'] as int,
       );
@@ -2060,6 +2063,7 @@ class CalendarImportReport {
   final List<CalendarImportLeftOut> leftOut;
   final int new_;
   final int private;
+  final bool privateUnclear;
   final int replaced;
   final int same;
   Map<String, dynamic> toJson() => {
@@ -2069,6 +2073,7 @@ class CalendarImportReport {
     'left_out': leftOut.map((item) => item.toJson()).toList(),
     'new': new_,
     'private': private,
+    'private_unclear': privateUnclear,
     'replaced': replaced,
     'same': same,
   };
@@ -3663,6 +3668,30 @@ class CreatedDeviceSetup {
     'expires_at': expiresAt,
     'qr_svg': qrSvg,
     'url': url,
+  };
+}
+
+class CreatedFilesProviderSignIn {
+  const CreatedFilesProviderSignIn({
+    required this.code,
+    required this.expiresIn,
+    required this.server,
+  });
+
+  factory CreatedFilesProviderSignIn.fromJson(Map<String, dynamic> json) =>
+      CreatedFilesProviderSignIn(
+        code: json['code'] as String,
+        expiresIn: json['expires_in'] as int,
+        server: json['server'] as String,
+      );
+
+  final String code;
+  final int expiresIn;
+  final String server;
+  Map<String, dynamic> toJson() => {
+    'code': code,
+    'expires_in': expiresIn,
+    'server': server,
   };
 }
 

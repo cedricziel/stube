@@ -158,7 +158,7 @@ pub async fn expand(tx: &mut HouseholdTx, principal: &Principal) -> Result<Subje
         SubjectType::ACCOUNT.type_name.as_ref(),
         account.uuid(),
     ));
-    for relation in role.map(household_usersets).unwrap_or_default() {
+    for relation in role.map_or_default(household_usersets) {
         set.subjects
             .insert(SubjectRef::new(HOUSEHOLD, household.uuid()).with_relation(*relation));
     }

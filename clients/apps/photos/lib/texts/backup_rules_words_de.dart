@@ -27,7 +27,7 @@ class GermanBackupRulesWords extends BackupRulesWords {
   String get cancel => 'Abbrechen';
 
   @override
-  String get tryAgain => 'Erneut versuchen';
+  String get tryAgain => 'Noch einmal versuchen';
 
   @override
   String get savesTo => 'Wird gesichert in';
