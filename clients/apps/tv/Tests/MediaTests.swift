@@ -58,9 +58,17 @@ private let pages = [
     "thumb_v":"1","has_motion":false}]}
     """#,
     "https://home.invalid/api/music/v1/tracks?sort=title": #"""
-    {"items":[{"id":"d","title":"Track","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
-    "artists":[{"id":"e","name":"Artist"}],
-    "album":{"id":"a","title":"Album","artwork":"stube:music:artwork:\#(uuid)"}}]}
+    {"items":[{"id":"d","title":"  Track  ","file":"f","file_name":"t.mp3","mime":"audio/mpeg","size":1,
+    "artists":[{"id":"e","name":"  Artist  "}],
+    "album":{"id":"a","title":"  Album  ","artwork":"stube:music:artwork:\#(uuid)"}}]}
+    """#,
+    "https://home.invalid/api/music/v1/tracks?cursor=blank&sort=title": #"""
+    {"items":[
+    {"id":"blank","title":"   ","file":"f","file_name":"  Voice Memo.m4a  ","mime":"audio/mp4","size":1,
+    "artists":[{"id":"e","name":"   "},{"id":"f","name":" Ada Lovelace "}],
+    "album":{"id":"a","title":"   ","artwork":"stube:music:artwork:\#(uuid)"}},
+    {"id":"unnamed","title":"\t ","file":"f","file_name":"   ","mime":"audio/mpeg","size":1,
+    "artists":[]}]}
     """#,
 ]
 
@@ -142,6 +150,9 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
     #expect(contents.items.map(\.kind) == ["video"])
     #expect(contents.nextCursor == nil)
     let music = try await api.page(.tracks)
+    #expect(music.items.first?.displayTitle == "Track")
+    #expect(music.items.first?.displayArtists == ["Artist"])
+    #expect(music.items.first?.displayAlbum == "Album")
     #expect(music.items.first?.artists == ["Artist"])
     #expect(music.items.first?.album == "Album")
     #expect(music.items.first?.artwork == "stube:music:artwork:\(uuid)")
@@ -155,4 +166,21 @@ private final class Fixture: URLProtocol, @unchecked Sendable {
             server: "https://home.invalid", token: "stube_pat_wrong", config: config
         ).read(.artwork("stube:music:artwork:\(uuid)"))
     }
+}
+
+@Test func blankTrackDetailsUseFileNameAndDropEmptyLines() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Fixture.self]
+    let api = try Media(server: "https://home.invalid", token: "stube_pat_test", config: config)
+    defer { api.close() }
+    let music = try await api.page(.tracks, cursor: "blank")
+    let named = try #require(music.items.first)
+    #expect(named.displayTitle == "Voice Memo.m4a")
+    #expect(named.displayArtists == ["Ada Lovelace"])
+    #expect(named.displayAlbum == nil)
+    #expect(named.displayTitle == named.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines))
+    let unnamed = try #require(music.items.dropFirst().first)
+    #expect(unnamed.displayTitle == "Untitled")
+    #expect(unnamed.displayArtists.isEmpty)
+    #expect(unnamed.displayAlbum == nil)
 }

@@ -14,6 +14,11 @@ The Apple TV app SHALL display each authorized track's album cover, title, artis
 - **WHEN** a track has no album artwork or the artwork read answers HTTP 404
 - **THEN** the card shows a placeholder and still displays the track title, artists and album title
 
+#### Scenario: Blank track metadata
+
+- **WHEN** a track has a blank or whitespace-only title, artist or album
+- **THEN** displayed strings are trimmed, a blank title falls back to the source file name and then localized "Untitled", blank artist credits are dropped, and empty artist or album lines are not rendered
+
 #### Scenario: Access refused
 
 - **WHEN** the artwork read returns HTTP 401 with type `urn:stube:problem:unauthenticated` or HTTP 403 with type `urn:stube:problem:forbidden`

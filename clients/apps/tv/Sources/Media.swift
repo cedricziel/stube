@@ -11,7 +11,7 @@ struct Page {
 
 struct Entry: Identifiable {
     let id: String
-    var title, cover, kind, takenLocal, album, artwork: String?
+    var title, cover, kind, takenLocal, album, artwork, fileName: String?
     var artists: [String] = []
 }
 
@@ -23,9 +23,36 @@ extension Entry {
         self.init(id: asset.id, kind: asset.kind, takenLocal: asset.takenLocal)
     }
     init(_ track: TrackSummary) {
+        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = track.album?.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fileName = track.fileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artists = track.artists.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         self.init(
-            id: track.id, title: track.title, album: track.album?.title,
-            artwork: track.album?.artwork, artists: track.artists.map(\.name))
+            id: track.id, title: title.isEmpty ? nil : title,
+            album: album?.isEmpty == false ? album : nil,
+            artwork: track.album?.artwork,
+            fileName: fileName.isEmpty ? nil : fileName, artists: artists)
+    }
+
+    var displayTitle: String {
+        for candidate in [title, fileName] {
+            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
+                return value
+            }
+        }
+        return String(localized: "Untitled")
+    }
+
+    var displayArtists: [String] {
+        artists.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    var displayAlbum: String? {
+        guard let album = album?.trimmingCharacters(in: .whitespacesAndNewlines), !album.isEmpty else {
+            return nil
+        }
+        return album
     }
 }
 

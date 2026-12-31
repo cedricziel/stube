@@ -17,14 +17,16 @@
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(track.title ?? String(localized: "Untitled"))
+                    Text(track.displayTitle)
                         .font(.title3.weight(.semibold))
                         .lineLimit(1)
-                    Text(track.artists.joined(separator: ", "))
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let album = track.album, !album.isEmpty {
+                    if !track.displayArtists.isEmpty {
+                        Text(track.displayArtists.joined(separator: ", "))
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    if let album = track.displayAlbum {
                         Text(album)
                             .font(.callout)
                             .foregroundStyle(.secondary)
