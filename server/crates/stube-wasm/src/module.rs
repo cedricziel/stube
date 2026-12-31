@@ -250,6 +250,9 @@ fn action(tool: Tool) -> Result<Action, PackageError> {
     if rights != Rights::Read {
         spec = spec.transactional_replay();
     }
+    for (tag, title) in tool.title_in {
+        spec = spec.title_in(tag, title);
+    }
     // The host does not ask the component about single calls, so it asks the person every time.
     if tool.always_confirm || tool.may_always_confirm.is_some() {
         spec = spec.always_confirm();
@@ -517,5 +520,39 @@ impl Module for Package {
                 .run(ctx, call.principal(), action, input, call.replay())
                 .await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bindings::stube::core::mcp_types as wit;
+
+    #[test]
+    fn translated_title_reaches_the_consent_page() {
+        let tool = Tool {
+            always_confirm: false,
+            may_always_confirm: None,
+            transactional_replay: false,
+            action: "add_item".into(),
+            title: "Add an item".into(),
+            title_in: vec![("de".into(), "Artikel hinzufügen".into())],
+            may_always_confirm_in: Vec::new(),
+            description: "Adds an item.".into(),
+            input_schema: r#"{"type": "object"}"#.into(),
+            output_schema: r#"{"type": "object"}"#.into(),
+            annotations: wit::ToolAnnotations {
+                read_only: false,
+                destructive: false,
+                idempotent: false,
+                open_world: false,
+            },
+            extra_scopes: Vec::new(),
+            exposure: wit::Exposure::Internal,
+            output_trust: wit::OutputTrust::Trusted,
+            rest_counterpart: None,
+        };
+        let action = action(tool).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(action.spec.title_in["de"], "Artikel hinzufügen");
     }
 }

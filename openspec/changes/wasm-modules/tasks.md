@@ -14,7 +14,7 @@ Unblocks the author, who cannot generate bindings from the files today.
 Removes the risk that one module takes the server down with it.
 
 - [x] 2.1 Fail `endless_loop_ends_at_the_deadline_while_others_run`, `memory_limit_ends_only_the_call` and `trap_hides_its_text_and_next_call_works` before adding `stube-wasm` with the limits of D8.
-- [x] 2.2 Fail `component_with_a_wasi_import_is_refused` and `component_from_the_first_contract_still_loads` before adding the loader. Commit the component of contract 1.62 with its source beside it: every later version loads that same file. Extend `deny.toml` for the licence of the Wasmtime crates only.
+- [x] 2.2 Fail `component_with_a_wasi_import_is_refused` and `component_from_the_first_contract_still_loads` before adding the loader. Commit the component of contract 1.63 with its source beside it: every later version loads that same file. Extend `deny.toml` for the licence of the Wasmtime crates only.
 
 ## 3. Keep data as the calling member
 

@@ -81,8 +81,8 @@ RUST_LOG=warn "$ml_bin" serve >"$work/ml.log" 2>&1 &
 ml_pid=$!
 # One module from the operator's folder that works and one that does not.
 mkdir -p "$work/modules/shelf" "$work/modules/broken"
-cp "$components/contract-1.62.wasm" "$work/modules/shelf/module.wasm"
-printf 'id = "shelf"\nname = "Shelf"\nversion = "1.0.0"\ncontract = "^1.62"\n' >"$work/modules/shelf/module.toml"
+cp "$components/contract-1.63.wasm" "$work/modules/shelf/module.wasm"
+printf 'id = "shelf"\nname = "Shelf"\nversion = "1.0.0"\ncontract = "^1.63"\n' >"$work/modules/shelf/module.toml"
 env -u STUBE_CONFIG \
 STUBE_WASM_MODULES__FOLDER="$work/modules" \
 STUBE_SERVER__LISTEN=127.0.0.1:$port \

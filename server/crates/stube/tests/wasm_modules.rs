@@ -19,7 +19,7 @@ use stube_sdk::{AccountId, HouseholdId, Module};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-const COMPONENT: &[u8] = include_bytes!("../../stube-wasm/tests/components/contract-1.62.wasm");
+const COMPONENT: &[u8] = include_bytes!("../../stube-wasm/tests/components/contract-1.63.wasm");
 const TOOLS: &[&str] = &[
     "new_list",
     "add_item",
@@ -64,7 +64,7 @@ struct Shelf {
 impl Shelf {
     async fn new() -> Self {
         let dir = TempDir::new().unwrap();
-        package(dir.path(), "shelf", "^1.62", COMPONENT);
+        package(dir.path(), "shelf", "^1.63", COMPONENT);
         let found = find(&naming(dir.path(), &dir, &[]), built_in)
             .await
             .unwrap();
@@ -371,15 +371,15 @@ async fn folder_unset_changes_nothing() {
 async fn faulty_package_is_left_out_and_the_rest_starts() {
     let dir = TempDir::new().unwrap();
     let folder = dir.path().join("modules");
-    package(&folder, "shelf", "^1.62", COMPONENT);
-    package(&folder, "broken", "^1.62", b"not a component");
+    package(&folder, "shelf", "^1.63", COMPONENT);
+    package(&folder, "broken", "^1.63", b"not a component");
     package(&folder, "future", "^2", COMPONENT);
-    package(&folder, "tables", "^1.62", COMPONENT);
-    package(&folder, "core", "^1.62", COMPONENT);
+    package(&folder, "tables", "^1.63", COMPONENT);
+    package(&folder, "core", "^1.63", COMPONENT);
     std::fs::create_dir(folder.join("empty")).unwrap();
     std::os::unix::fs::symlink("nowhere", folder.join("dangling")).unwrap();
     std::fs::write(folder.join("README.txt"), "not a package").unwrap();
-    package(&folder, "renamed", "^1.62", COMPONENT);
+    package(&folder, "renamed", "^1.63", COMPONENT);
     std::fs::rename(folder.join("renamed"), folder.join("other")).unwrap();
 
     // A left-out module can still have a section.

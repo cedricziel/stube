@@ -47,6 +47,8 @@ fn tool(action: &str, title: &str, effect: Effect, properties: Value) -> ToolSpe
         transactional_replay: false,
         action: action.to_owned(),
         title: title.to_owned(),
+        title_in: Vec::new(),
+        may_always_confirm_in: Vec::new(),
         description: title.to_owned(),
         input_schema: json!({"type": "object", "additionalProperties": false,
             "required": required, "properties": properties})
