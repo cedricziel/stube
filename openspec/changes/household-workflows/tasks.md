@@ -47,6 +47,10 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [ ] 10.1 Fail `foreign_receipt_never_claimed` before binding private matches to the registered consumer and the host's actual household delivery. Reject mismatched events, stale generations, snapshots and automation parents. A rejected or rolled-back delivery preserves legitimate receipts. Consume only in the same transaction as successful subscriber work.
 
+## 10b. Protect the registered consumer
+
+- [ ] 10b.1 Fail `another_consumer_cannot_rebind_or_disable` before storing the host-selected subscriber with the authorized Records binding. Preserve the consumer on exact retries, generation changes and disable. Reject another consumer even for the same creator. Never let a consumer adopt a legacy binding with no subscriber. Obtain the name from the registered contribution when the host wires activation.
+
 ## 11. Hand crossings to Jobs
 
 - [ ] 11.1 Fail `reordered_duplicate_delivery_one_run`, `enqueue_rollback_preserves_receipt` and `old_generation_cannot_select_new_input` before atomically consuming a receipt, storing one run per crossing and enqueueing an opaque Job. Start at stock 3 and minimum 3, commit 2, 1, 3, 2 and deliver revisions 5, 2, 5, 2. Require two runs through concurrent retries, restart and expiry of queue deduplication.
