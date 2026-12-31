@@ -8963,6 +8963,25 @@
         ],
         "type": "object"
       },
+      "PhotosMergePersons": {
+        "additionalProperties": false,
+        "description": "Who is the same person.",
+        "properties": {
+          "sources": {
+            "description": "The global ids, `stube:photos:person:<uuid>`, of 1 to 50 people whose faces the person\ngets. They are gone afterwards.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "type": "object"
+      },
       "PhotosNewAlbum": {
         "additionalProperties": false,
         "description": "A new album as its owner describes it.",
@@ -9007,7 +9026,7 @@
             ]
           },
           "revision": {
-            "description": "Rises when the name or `hidden` changes.",
+            "description": "Rises when the name or `hidden` changes, and when others are merged into them.",
             "format": "int64",
             "type": "integer"
           }
@@ -25336,6 +25355,152 @@
           {
             "oidc": [
               "photos:read"
+            ]
+          }
+        ],
+        "tags": [
+          "photos"
+        ]
+      }
+    },
+    "/api/photos/v1/persons/{id}/merge": {
+      "post": {
+        "description": "Makes one person of several, for the whole household: the person of the path gets all faces of the others, who are gone afterwards. The person keeps their name, or takes that of the first of the others who has one. This cannot be undone.",
+        "operationId": "mergePersons",
+        "parameters": [
+          {
+            "description": "The local UUID of the person who stays",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A retry with the same key (RFC 9651 string, 1 to 255 characters) replays the stored response of an earlier request only while the caller is still authorized; the route rechecks permission and otherwise answers 403 or hides an inaccessible object with 404, without the stored response.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhotosMergePersons"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PhotosPerson"
+                }
+              }
+            },
+            "description": "The person who stays",
+            "headers": {
+              "ETag": {
+                "description": "The revision, `\"<revision>\"`, for `If-Match`",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`validation`: the pointer names the field"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Missing or invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`forbidden`: guests change nobody"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`not-found`: the caller does not see one of the people"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`faces-disabled`: faces are not recognised in this household; `conflict`: the people got faces all the time, so try again"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Rate limit exceeded"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "`library-too-large`: the caller sees more photos than Stube can check"
+          }
+        },
+        "security": [
+          {
+            "oidc": [
+              "photos:write"
             ]
           }
         ],

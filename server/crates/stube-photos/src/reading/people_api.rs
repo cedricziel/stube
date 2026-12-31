@@ -44,7 +44,7 @@ pub(super) struct PhotosPerson {
     hidden: bool,
     /// The clearest of their faces that the caller sees.
     pub(super) cover: PhotosFaceInPhoto,
-    /// Rises when the name or `hidden` changes.
+    /// Rises when the name or `hidden` changes, and when others are merged into them.
     pub(super) revision: i64,
 }
 
@@ -207,7 +207,7 @@ struct OwnedFaceRow {
     name: Option<String>,
 }
 
-fn global(kind: &str, id: Uuid) -> Result<String, Problem> {
+pub(super) fn global(kind: &str, id: Uuid) -> Result<String, Problem> {
     let id = GlobalId::from_parts(crate::MODULE_ID, kind, id);
     Ok(id.map_err(|error| Problem::internal(&error))?.to_string())
 }
@@ -411,19 +411,27 @@ pub(super) async fn find(
     is_on: bool,
     person: Uuid,
 ) -> Result<(PersonRow, std::sync::Arc<Listed>), Problem> {
-    let not_found = || Problem::core(CoreProblem::NotFound);
     if !is_on || !may(store.ctx()?, tx, principal, "view").await? {
-        return Err(not_found());
+        return Err(Problem::core(CoreProblem::NotFound));
     }
     let (_, seen) = store.seen(tx, principal).await?;
+    Ok((row_of(tx, &seen, person).await?, seen))
+}
+
+/// `person` as somebody sees them who sees the photos of `seen`.
+pub(super) async fn row_of(
+    tx: &mut HouseholdTx,
+    seen: &Listed,
+    person: Uuid,
+) -> Result<PersonRow, Problem> {
     let wanted = Wanted {
         only: Some(person),
         include_hidden: true,
         limit: 1,
         ..Wanted::default()
     };
-    let row = rows(tx, &seen, &wanted).await?.into_iter().next();
-    Ok((row.ok_or_else(not_found)?, seen))
+    let row = rows(tx, seen, &wanted).await?.into_iter().next();
+    row.ok_or_else(|| Problem::core(CoreProblem::NotFound))
 }
 
 pub(super) async fn read(
@@ -598,6 +606,7 @@ pub(super) fn routes(store: &PhotosStore) -> Vec<RouteSpec> {
     routes.push(route("/assets/{id}/faces", get(handler), operation));
     routes.push(super::crop::route(store));
     routes.extend(people_edit::routes(store));
+    routes.push(super::people_merge::route(store));
     routes
 }
 

@@ -450,5 +450,5 @@ fn clients_get_no_events_about_people() {
         .filter(|(_, event)| event.type_.contains(".person."))
         .map(|(_, event)| event.client_visible)
         .collect();
-    assert_eq!(of_people, [false; 3]);
+    assert_eq!(of_people, [false; 4]);
 }

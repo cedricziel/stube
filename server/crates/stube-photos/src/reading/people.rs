@@ -13,13 +13,15 @@ use crate::intelligence::{PersonPhotos, PhotosStore};
 
 pub(super) const CREATED: &str = "dev.stube.photos.person.created";
 pub(super) const UPDATED: &str = "dev.stube.photos.person.updated";
+/// Instead of `deleted`, for somebody whose faces another person got.
+pub(super) const MERGED: &str = "dev.stube.photos.person.merged";
 pub(super) const DELETED: &str = "dev.stube.photos.person.deleted";
 
 /// Declares people and the events about them. Clients do not get them: they could learn of people in
 /// photos that they may not see.
 pub(super) fn contribute(contributions: &mut Contributions) {
     contributions.add(crate::authz::person());
-    for event in [CREATED, UPDATED, DELETED] {
+    for event in [CREATED, UPDATED, MERGED, DELETED] {
         contributions.add(EventType::new(event));
     }
 }

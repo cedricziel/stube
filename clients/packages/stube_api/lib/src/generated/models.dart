@@ -8990,6 +8990,23 @@ class PhotosLookupResult {
   };
 }
 
+/// Who is the same person.
+class PhotosMergePersons {
+  const PhotosMergePersons({required this.sources});
+
+  factory PhotosMergePersons.fromJson(Map<String, dynamic> json) =>
+      PhotosMergePersons(
+        sources: (json['sources'] as List<dynamic>)
+            .map((item) => item as String)
+            .toList(),
+      );
+
+  final List<String> sources;
+  Map<String, dynamic> toJson() => {
+    'sources': sources.map((item) => item).toList(),
+  };
+}
+
 /// A new album as its owner describes it.
 class PhotosNewAlbum {
   const PhotosNewAlbum({this.description, required this.title});
