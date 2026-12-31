@@ -349,10 +349,11 @@ impl Batch {
     ) -> Result<Vec<Uuid>, sqlx::Error> {
         // The photo before its row, as `photos.derive` and a deletion lock them. The lock keeps
         // a photo until this is stored. One that somebody else holds is changing: waiting for
-        // it while holding others could end in a deadlock.
+        // it while holding others could end in a deadlock. In order, because their faces are
+        // locked in this order too.
         let held: Vec<(Uuid, i64, bool)> = sqlx::query_as(
             "SELECT id, revision, state = 'ready' AND trashed_at IS NULL FROM m_photos.assets \
-             WHERE household_id = $1 AND id = ANY($2) FOR SHARE SKIP LOCKED",
+             WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE SKIP LOCKED",
         )
         .bind(tx.household())
         .bind(self.assets())
