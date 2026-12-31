@@ -5,6 +5,7 @@ use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -49,12 +50,22 @@ pub(crate) struct Recorded {
     pub(crate) headers: BTreeMap<String, String>,
 }
 
+/// The body a test server writes.
+#[derive(Debug, Clone)]
+pub(crate) enum Body {
+    Fixed(Vec<u8>),
+    Chunked(Vec<Vec<u8>>),
+    /// Writes `Content-Length` but closes without sending a body.
+    Declared(usize),
+}
+
 /// One reply from the test server.
 #[derive(Debug, Clone)]
 pub(crate) struct Reply {
     pub(crate) status: u16,
     pub(crate) headers: Vec<(String, String)>,
-    pub(crate) body: Vec<u8>,
+    pub(crate) body: Body,
+    pub(crate) delay: Duration,
 }
 
 impl Reply {
@@ -62,7 +73,8 @@ impl Reply {
         Self {
             status: 200,
             headers: Vec::new(),
-            body: body.into(),
+            body: Body::Fixed(body.into()),
+            delay: Duration::ZERO,
         }
     }
 
@@ -70,8 +82,19 @@ impl Reply {
         Self {
             status,
             headers: Vec::new(),
-            body: body.into(),
+            body: Body::Fixed(body.into()),
+            delay: Duration::ZERO,
         }
+    }
+
+    pub(crate) fn body(mut self, body: Body) -> Self {
+        self.body = body;
+        self
+    }
+
+    pub(crate) fn delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
     }
 }
 
@@ -137,8 +160,8 @@ fn serve_connection(
     handler: &Arc<Handler>,
     recorded: &Mutex<Vec<Recorded>>,
 ) -> std::io::Result<()> {
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
-    stream.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let connection = rustls::ServerConnection::new(config)
         .map_err(|error| std::io::Error::other(error.to_string()))?;
     let mut tls = rustls::StreamOwned::new(connection, stream);
@@ -150,6 +173,9 @@ fn serve_connection(
         .unwrap_or_else(PoisonError::into_inner)
         .push(request.clone());
     let reply = handler(&request);
+    if !reply.delay.is_zero() {
+        std::thread::sleep(reply.delay);
+    }
     write_reply(&mut tls, &reply)
 }
 
@@ -215,11 +241,42 @@ fn write_reply(
     for (name, value) in &reply.headers {
         let _ = write!(head, "{name}: {value}\r\n");
     }
-    let _ = writeln!(head, "Content-Length: {}", reply.body.len());
+    let chunked = matches!(reply.body, Body::Chunked(_));
+    if chunked {
+        head.push_str("Transfer-Encoding: chunked\r\n");
+    } else {
+        let len = match &reply.body {
+            Body::Fixed(bytes) => bytes.len(),
+            Body::Declared(len) => *len,
+            Body::Chunked(_) => unreachable!(),
+        };
+        let _ = writeln!(head, "Content-Length: {len}");
+    }
     head.push_str("Connection: close\r\n\r\n");
     stream.write_all(head.as_bytes())?;
-    let _ = stream.write_all(&reply.body);
-    stream.flush()
+    stream.flush()?;
+    match &reply.body {
+        Body::Fixed(bytes) => {
+            let _ = stream.write_all(bytes);
+        }
+        Body::Declared(_) => {}
+        Body::Chunked(chunks) => {
+            for chunk in chunks {
+                if stream
+                    .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .is_err()
+                {
+                    return Ok(());
+                }
+                if stream.write_all(chunk).is_err() || stream.write_all(b"\r\n").is_err() {
+                    return Ok(());
+                }
+            }
+            let _ = stream.write_all(b"0\r\n\r\n");
+        }
+    }
+    let _ = stream.flush();
+    Ok(())
 }
 
 /// A scripted host lookup for egress tests.

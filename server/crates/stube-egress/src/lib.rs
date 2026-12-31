@@ -11,5 +11,5 @@ mod resolver;
 mod test_server;
 
 pub use address::{AddressPolicy, PolicyError, is_global, own_networks};
-pub use egress::{BuildError, Egress, MAX_ACCEPT_BYTES, TIMEOUT};
+pub use egress::{BuildError, Egress, MAX_ACCEPT_BYTES, MAX_RESPONSE_BYTES, TIMEOUT};
 pub use resolver::{CheckedResolver, LookupTimeout, NoAllowedAddress};
