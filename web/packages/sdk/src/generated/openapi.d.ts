@@ -10341,12 +10341,21 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Refused. The answer is empty, so the page that posted the form stays. */
+            /** @description Posted from another site. The answer is empty. */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Refused. A page in the browser's language says why. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": unknown;
+                };
             };
         };
     };
@@ -11246,12 +11255,21 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Refused. The answer is empty, so the page that posted the form stays. */
+            /** @description Posted from another site. The answer is empty. */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Refused. A page in the browser's language says why. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": unknown;
+                };
             };
         };
     };

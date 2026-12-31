@@ -41,13 +41,6 @@ const SHARED: &[&str] = &[
 /// Routes that answer anyone, with or without a token, and so tell a link nothing.
 const PUBLIC: &[&str] = &["GET /.well-known/stube", "POST /api/v1/share-links/redeem"];
 
-/// Downloads a guest's form posts. A token in a header gets the same empty `204` as any
-/// other refusal of theirs.
-const FORM_DOWNLOADS: &[&str] = &[
-    "POST /api/files/v1/files/{id}/link-download",
-    "POST /api/files/v1/folders/{id}/link-download",
-];
-
 /// Routes that let the token through to a handler that then knows nothing for a link. The
 /// preview route knows one thing, the large picture of an iPhone photo inside the shared
 /// folder; `stube-files` tests that in `tests/sharing/link_view.rs`.
@@ -260,7 +253,7 @@ async fn a_view_link_reaches_only_the_classed_routes() {
         }
     }
 
-    let classed: BTreeSet<String> = [SHARED, PUBLIC, REFUSED_BY_HANDLER, FORM_DOWNLOADS]
+    let classed: BTreeSet<String> = [SHARED, PUBLIC, REFUSED_BY_HANDLER]
         .concat()
         .into_iter()
         .map(str::to_owned)
@@ -425,14 +418,26 @@ async fn a_link_downloads_with_a_form_and_nothing_else_does() {
     assert!(zip.bytes.windows(10).any(|w| w == b"inside.txt"));
     assert!(!zip.bytes.windows(6).any(|w| w == b"SECRET"));
 
-    let refused = |at: &str, body: &str| {
+    let refused = |at: &str, body: &str, status: u16, title: &str| {
         let reply = f.form(at, body, &[]);
-        assert_eq!((reply.status, reply.text.as_str()), (204, ""), "{at}");
+        assert_eq!(reply.status, status, "{at}: {}", reply.text);
+        assert_eq!(reply.headers["content-type"], "text/html; charset=utf-8");
+        assert!(!reply.headers.contains_key("content-disposition"), "{at}");
+        assert!(reply.text.contains(&format!("<h1>{title}</h1>")), "{at}");
+        tells_nothing(&link, title, &reply);
+        reply.text
     };
+    let dead = "This link does not work";
+    let gone = "This is not here any more";
     let outside = format!("/api/files/v1/files/{}/link-download", link.outside);
-    refused(&outside, &own);
-    refused(&file, &member);
-    refused(&folder, &member);
+    let missing = format!("/api/files/v1/files/{}/link-download", uuid::Uuid::now_v7());
+    // A file outside the folder reads as one that never was.
+    assert_eq!(
+        refused(&outside, &own, 404, gone),
+        refused(&missing, &own, 404, gone)
+    );
+    refused(&file, &member, 403, dead);
+    refused(&folder, &member, 403, dead);
     let ended = f.rest_with_idempotency(
         &f.token_for(f.account, "user", "core:read core:write", "/api"),
         "DELETE",
@@ -441,8 +446,8 @@ async fn a_link_downloads_with_a_form_and_nothing_else_does() {
         "end",
     );
     assert_eq!(ended.status, 204, "{}", ended.text);
-    refused(&file, &own);
-    refused(&folder, &own);
+    refused(&file, &own, 403, dead);
+    refused(&folder, &own, 403, dead);
     f.stop().await;
 }
 
