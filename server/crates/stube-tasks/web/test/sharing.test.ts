@@ -234,6 +234,36 @@ test("leaves a list of somebody else", async () => {
   expect(ctx.route.path).toBe("/shopping");
 });
 
+const { owner: _, ...left } = { ...others, can_change: false, can_take_over: true };
+
+test("takes over a list whose owner has left", async () => {
+  const { view, state, press, dialog, ctx } = start(left);
+  await view.findByText(/You can only look at it\. Its owner has left\. You can take it over\./);
+  expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
+  await press("Take over list");
+  const asked = await dialog();
+  asked.getByText(
+    "Its owner has left. You become its owner, so you can change its tasks, and share, rename and delete it. Nobody else gets or loses access.",
+  );
+  state.lists[2] = { ...own, seen_by: "people", people: [ANNA] };
+  await fireEvent.click(asked.getByRole("button", { name: "Take over list" }));
+  await view.findByText("The list “Move house” is yours now.");
+  expect(state.sent).toEqual([["POST", `/api/tasks/v1/lists/${HOUSE}/take-over`, undefined]]);
+  await view.findByRole("button", { name: "Share" });
+  expect(view.queryByRole("button", { name: "Take over list" })).toBeNull();
+  expect(ctx.route.path).toBe("/lists/" + HOUSE);
+});
+
+test("says that somebody else was faster to take over a list", async () => {
+  const { view, state, press, dialog } = start(left);
+  await press("Take over list");
+  state.refuse = 409;
+  state.lists[2] = others;
+  await fireEvent.click((await dialog()).getByRole("button", { name: "Take over list" }));
+  await view.findByText("This list has an owner now.");
+  expect(view.queryByRole("button", { name: "Take over list" })).toBeNull();
+});
+
 test("says who sees a task after a move, and offers only lists to change", async () => {
   const { view, press, dialog } = start({ ...own, seen_by: "people", people: [ANNA] }, "/shopping");
   await press("Edit Bins");

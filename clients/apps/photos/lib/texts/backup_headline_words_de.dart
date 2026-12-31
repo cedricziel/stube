@@ -189,6 +189,34 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
   String waiting(int n) => '$n warten';
 
   @override
+  String get backingUpNow => 'Sicherung läuft';
+
+  @override
+  String inThisBackup(int done, int total) =>
+      '$done von $total in dieser Sicherung';
+
+  @override
+  String startedAt(String time) => 'seit $time';
+
+  @override
+  String get upNext => 'Als Nächstes';
+
+  @override
+  String toGo(int n) => 'noch $n';
+
+  @override
+  String get justSaved => 'Gerade gesichert';
+
+  @override
+  String get pictureSending => 'Wird gesichert';
+
+  @override
+  String get pictureWaiting => 'Wartet auf die Sicherung';
+
+  @override
+  String get pictureSaved => 'Gesichert';
+
+  @override
   String get skippedWhenContinued =>
       'Fotos, die schon bei Stube sind, werden beim Weitermachen übersprungen.';
 
@@ -208,6 +236,45 @@ class GermanBackupHeadlineWords extends BackupHeadlineWords {
 
   @override
   String get goesOnByItself => 'Geht von selbst weiter';
+
+  @override
+  String get goesOnByItselfOnWifi => 'Geht im WLAN von selbst weiter';
+
+  @override
+  String pausedAt(String time) => 'Angehalten um $time';
+
+  @override
+  String savedOnStube(int saved, int total, int waiting, String device) =>
+      '$saved von ${total == 1 ? '1 Objekt' : '$total Objekten'} '
+      '${saved == 1 ? 'ist' : 'sind'} bei Stube gesichert. '
+      '$waiting ${waiting == 1 ? 'liegt' : 'liegen'} vorerst nur auf diesem '
+      '${_noun(device)}. ${_say('Behalte', 'Behalten Sie')} '
+      '${waiting == 1 ? 'es' : 'sie'}, bis die Sicherung fertig ist.';
+
+  @override
+  String saved(int n) => '$n gesichert';
+
+  @override
+  String get useMobileData => 'Mobile Daten nutzen …';
+
+  @override
+  String get allowMobileData => 'Mobile Daten nutzen';
+
+  @override
+  String mobileDataQuestion({
+    required int items,
+    required int? photos,
+    required String setting,
+  }) =>
+      '${switch (photos) {
+        null => '${_items(items)} ${items == 1 ? 'wartet' : 'warten'}.',
+        1 => '1 Foto wartet.',
+        _ => '$photos Fotos warten.',
+      }} '
+      'Fotos über mobile Daten senden? Das verbraucht '
+      '${_say('dein', 'Ihr')} Datenvolumen. Videos warten weiter auf WLAN. '
+      '${_say('Du kannst', 'Sie können')} es auf dieser Seite unter '
+      '„$setting“ wieder ausschalten.';
 
   @override
   String get pressToCarryOn => _say(

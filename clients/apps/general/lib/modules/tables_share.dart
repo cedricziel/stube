@@ -413,7 +413,7 @@ class _SharePanelState extends State<_SharePanel> {
             children: [
               for (final role in TableGrantRole.values)
                 ChoiceChip(
-                  label: Text(copy.role(role.wire)),
+                  label: ChipLabel(copy.role(role.wire)),
                   selected: grant.role == role,
                   onSelected: _busy
                       ? null
@@ -494,7 +494,7 @@ class _SharePanelState extends State<_SharePanel> {
           children: [
             for (final member in candidates)
               ChoiceChip(
-                label: Text(_labelOf(member, roster)),
+                label: ChipLabel(_labelOf(member, roster)),
                 selected: _picked == member.id,
                 onSelected: _busy
                     ? null
@@ -511,7 +511,7 @@ class _SharePanelState extends State<_SharePanel> {
           children: [
             for (final role in TableGrantRole.values)
               ChoiceChip(
-                label: Text(copy.role(role.wire)),
+                label: ChipLabel(copy.role(role.wire)),
                 selected: _role == role,
                 onSelected: _busy ? null : (_) => setState(() => _role = role),
               ),

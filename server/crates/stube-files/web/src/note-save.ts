@@ -108,8 +108,27 @@ export interface Report {
   readonly alone?: true;
 }
 
+export interface Keys {
+  readonly key: string;
+  readonly copyKey: string;
+}
+
 /** The keys of saves the server has not answered definitively, by base version and text. */
-const unanswered = new Map<string, { readonly key: string; readonly copyKey: string }>();
+const unanswered = new Map<string, Keys>();
+
+const attemptOf = ({ base, text, reconcile }: Pick<Request, "base" | "text"> & { reconcile?: true | undefined }) =>
+  `${base.file} ${base.etag} ${text}${reconcile ? " reconcile" : ""}`;
+
+/** The keys {@link save} sends `request` with: those of its last try, or `known` from before a reload. */
+export function keysOf(
+  request: Pick<Request, "base" | "text"> & { readonly reconcile?: true | undefined },
+  known?: Keys,
+): Keys {
+  const attempt = attemptOf(request);
+  const keys = unanswered.get(attempt) ?? known ?? { key: newKey(), copyKey: newKey() };
+  unanswered.set(attempt, keys);
+  return keys;
+}
 
 /** How often a text is joined again because the note moved on meanwhile. */
 const JOINS = 3;
@@ -149,10 +168,8 @@ function watched(api: ApiAccess): { api: ApiAccess; sent: () => boolean } {
 }
 
 export async function save(api: ApiAccess, request: Request, texts: NoteTexts): Promise<Report> {
-  const { base, text } = request;
-  const attempt = `${base.file} ${base.etag} ${text}${request.reconcile ? " reconcile" : ""}`;
-  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
-  unanswered.set(attempt, keys);
+  const attempt = attemptOf(request);
+  const keys = keysOf(request);
   // No window's signal: closing one must not stop a save the person asked for.
   const signal = new AbortController().signal;
   const link = watched(api);

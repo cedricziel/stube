@@ -30,6 +30,12 @@ describe("the server's problems in the language of a window", () => {
     expect(
       inPageLanguage(refused("urn:stube:problem:rate-limited")).title,
     ).toBe("Zu oft versucht");
+    expect(
+      inPageLanguage(refused("urn:stube:problem:blobs:storage-unavailable"))
+        .detail,
+    ).toBe(
+      "Der Speicher ist gerade nicht verfügbar. Versuche es später noch einmal.",
+    );
     const missing = inPageLanguage(refused("urn:stube:problem:not-found"));
     expect(missing.title).toBe("Das wurde nicht gefunden");
     expect(missing.detail).toBe("Der Server meldet: „Too late.“");

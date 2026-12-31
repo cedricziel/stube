@@ -24,8 +24,8 @@ use axum::body::Bytes;
 use axum::routing::MethodRouter;
 use http::{HeaderValue, Method};
 use serde::de::DeserializeOwned;
-use stube_db::Db;
-use stube_sdk::authz::ObjectRef;
+use stube_db::{Db, DbError};
+use stube_sdk::authz::{AuthzError, ObjectRef};
 use stube_sdk::openapi::openapi::path::OperationBuilder;
 use stube_sdk::problem::FieldError;
 use stube_sdk::sealer::Sealer;
@@ -486,6 +486,11 @@ fn account_problem(error: AccountError) -> Problem {
         AccountError::NotFound => Problem::core(CoreProblem::NotFound),
         AccountError::Forbidden | AccountError::Promotion => Problem::core(CoreProblem::Forbidden),
         AccountError::VersionMismatch => Problem::core(CoreProblem::PreconditionFailed),
+        // A long import holds back every change of members until it is saved.
+        AccountError::Db(DbError::Sqlx(error)) => match AuthzError::of_wait(&error) {
+            busy @ AuthzError::Busy => busy.into(),
+            _ => internal(error),
+        },
         error @ (AccountError::Db(_) | AccountError::Random(_) | AccountError::Event(_)) => {
             internal(error)
         }

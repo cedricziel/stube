@@ -36,6 +36,7 @@
   import { Desk, type Draft } from "./desk.ts";
   import { noteTexts } from "../texts/note.ts";
   import { notesTexts } from "../texts/notes.ts";
+  import { Shelf } from "./shelf.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
   import Tags from "./Tags.svelte";
@@ -48,7 +49,18 @@
   const LOOK_MS = 30_000;
   const t = notesTexts();
   const n = noteTexts();
-  const desk = new Desk(untrack(() => ctx.api), n);
+  /** This browser keeps text that is not saved. */
+  let keeps = $state(true);
+  const desk = untrack(
+    () =>
+      new Desk(
+        ctx.api,
+        n,
+        new Shelf(ctx, (now) => {
+          keeps = now;
+        }),
+      ),
+  );
   // The queue goes on once the window closes, as for Files.
   untrack(() => {
     uploads.attach({
@@ -175,6 +187,7 @@
     };
     const again = (): void => {
       void look();
+      void resume();
       later();
     };
     // Each look walks the whole notebook on the server, so none is made for a page nobody sees.
@@ -183,13 +196,18 @@
       if (!document.hidden) again();
     };
     later();
+    const online = (): void => void resume();
+    online();
     const unload = (event: BeforeUnloadEvent): void => {
       if (desk.waiting || desk.adding) event.preventDefault();
     };
     document.addEventListener("visibilitychange", shown);
     window.addEventListener("beforeunload", unload);
+    window.addEventListener("online", online);
     return () => {
       for (const stop of off) stop();
+      window.removeEventListener("online", online);
+      void desk.close();
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
       window.removeEventListener("beforeunload", unload);
@@ -281,6 +299,17 @@
       if (other && into === id) made.delete(other.id);
     });
   }
+
+  /** Saves the texts an earlier page left on this device. */
+  const resume = (): Promise<void> =>
+    desk.resume(({ name }, { written, message }) => {
+      const title = titleOf(name);
+      if (!written) ctx.toast(`${title}: ${message}`, { kind: "error" });
+      else if (written.copy)
+        ctx.toast(n.save.both(title, titleOf(written.name)));
+      else ctx.toast(n.save.resumed(title));
+      if (written) saved();
+    });
 
   /** The note deleted last, until it is back or the person closes the line about it. */
   let deleted = $state.raw<{ readonly note: Entry; readonly book: string }>();
@@ -654,6 +683,7 @@
               onopen={show}
               who={whoOf(home)}
               shared={home?.shared ?? false}
+              {keeps}
               lost={lost || !home}
               canEdit={home?.can_edit ?? false}
               onsaved={saved}

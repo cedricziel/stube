@@ -12,6 +12,8 @@ export { BusyRequest, ClosedRequest, PasswordRequired };
 
 export class RejectedFile extends Error {}
 export class FullRequest extends Error {}
+/** The server cannot store anything now. The file is not lost: it can be sent later. */
+export class AwayRequest extends Error {}
 /** A view link was redeemed: nothing is sent to it. */
 export class ViewLink extends ClosedRequest {
   readonly grant: Grant;
@@ -19,6 +21,17 @@ export class ViewLink extends ClosedRequest {
     super();
     this.grant = grant;
   }
+}
+
+async function isAway(result: Response): Promise<boolean> {
+  if (result.status !== 503) return false;
+  const problem: unknown = await result.json().catch(() => null);
+  return (
+    typeof problem === "object" &&
+    problem !== null &&
+    "type" in problem &&
+    problem.type === "urn:stube:problem:blobs:storage-unavailable"
+  );
 }
 
 async function credential(
@@ -93,6 +106,7 @@ export async function redeemSubmission(
       throw new BusyRequest(wait ? Number(wait) : undefined);
     }
     if ([400, 413, 422].includes(result.status)) throw new RejectedFile();
+    if (await isAway(result)) throw new AwayRequest();
     if (result.status !== 204) throw new Error();
   };
 }

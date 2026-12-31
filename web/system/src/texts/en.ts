@@ -334,7 +334,7 @@ export const en = {
     leaveLast:
       "You lose access to its content at once. It is your only household, so you are signed out.",
     leavePrivate:
-      "Unless you join again, your private calendar, calendars that only you can see, your private contacts and your private task list are deleted after 30 days. Nobody can read them until then. Calendars that you share stay for the people who can see them.",
+      "Unless you join again, your private calendar, contacts and task list, and any others that only you can see, are deleted after 30 days. Nobody can read them until then. Those that you share stay for the people who can see them.",
     leaveAction: "Leave household",
     leftSwitch: (household: string | undefined) =>
       `You left ${household ?? "the household"}. Switch to another household to keep using Stube.`,
@@ -406,7 +406,7 @@ export const en = {
     deleteFinal:
       "This cannot be undone. Export your data first if you want to keep it.",
     deletePrivate:
-      "Your private calendar, calendars that only you can see, your private contacts and your private task list are deleted at once, in every household. Calendars that you share stay for the people who can see them.",
+      "Your private calendar, contacts and task list, and any others that only you can see, are deleted at once, in every household. Those that you share stay for the people who can see them.",
     typeToConfirm: (username: string) => `Type ${username} to confirm`,
     deleted: "Your account was deleted.",
     signedOut: "You are signed out everywhere.",
