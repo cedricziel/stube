@@ -18,6 +18,8 @@
     itemMenu,
     listMembers,
     sharesWithMe,
+    provideUiTexts,
+    type UiTexts,
   } from "@stube/ui";
   import {
     changes,
@@ -32,7 +34,17 @@
   import { pastedItems, refusal } from "./pasted.ts";
   import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const uid = $props.id();
   const t = texts();
   type Schemas = components["schemas"];
@@ -1476,6 +1488,7 @@
                         </small>{/if}
                     </span>
                     {#if !looks}
+                    <div class="actions">
                     <Button
                       variant="quiet"
                       disabled={blocked ||
@@ -1501,6 +1514,7 @@
                         editTask(item);
                       }}
                     />
+                    </div>
                     {/if}
                   {/if}
                 </li>
@@ -1644,6 +1658,7 @@
         {ctx}
         object={idOf(sharing)}
         collection={{ name, ...t.share }}
+        {...t.shareAbout && { description: t.shareAbout }}
         count={async () => {
           const { data } = await client.GET("/api/tasks/v1/lists", {
             signal: ctx.signal,
@@ -1777,7 +1792,9 @@
   }
   h2 {
     font: var(--type-title);
-    flex: 1 1 9rem;
+    /* As wide as its words: the buttons go to the next line before a word breaks. */
+    flex: 1 1 auto;
+    min-width: 0;
   }
   h3 {
     font: var(--type-label);
@@ -1818,6 +1835,15 @@
   span {
     flex: 1;
     min-width: 0;
+  }
+  li > span {
+    flex-basis: 7rem;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-inline-start: auto;
   }
   small {
     display: block;

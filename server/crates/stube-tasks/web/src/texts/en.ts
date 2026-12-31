@@ -224,6 +224,8 @@ export const en = {
   },
   /** For the sharing panel. */
   share: { kind: "list", one: "task", many: "tasks" },
+  /** What the roles allow; empty where the shared sentence fits. */
+  shareAbout: "",
   deletedLists: {
     title: "Deleted lists",
     about:
