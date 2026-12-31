@@ -110,7 +110,7 @@ void main() {
 
   late WatchShopping watch;
   setUp(() {
-    watch = WatchShopping(api, 'home');
+    watch = WatchShopping(api, 'home', 'me');
     name = 'Groceries';
     home = 'home';
     itemReads = 0;
@@ -183,7 +183,11 @@ void main() {
     gate!.complete();
     expect(await loading, {'status': 'reset'});
     expect(
-      await WatchShopping(api, 'home').read({'context': first['context']}),
+      await WatchShopping(
+        api,
+        'home',
+        'me',
+      ).read({'context': first['context']}),
       {'status': 'reset'},
     );
     expect(itemReads, 2);
@@ -216,7 +220,7 @@ void main() {
       0: 'offline',
     }.entries) {
       status = entry.key;
-      expect(await WatchShopping(api, 'home').read({}), {
+      expect(await WatchShopping(api, 'home', 'me').read({}), {
         'status': entry.value,
       });
     }

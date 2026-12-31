@@ -1,6 +1,8 @@
 import Foundation
 
 struct Shopping {
+  static let assigned = "assigned"
+
   static func buildLabel(_ info: [String: Any]) -> String? {
     guard let version = info["CFBundleShortVersionString"] as? String,
       let build = info["CFBundleVersion"] as? String,
@@ -21,8 +23,11 @@ struct Shopping {
     }
     struct Chore: Codable, Identifiable {
       let id, title, dueOn: String
+      let list: String?
 
-      var dueDate: String {
+      var dueDate: String { Self.dateLabel(dueOn) }
+
+      static func dateLabel(_ dueOn: String) -> String {
         let format = Date.ISO8601FormatStyle().year().month().day()
         guard let date = try? format.parse(dueOn) else { return dueOn }
         var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
@@ -31,7 +36,7 @@ struct Shopping {
       }
 
       enum CodingKeys: String, CodingKey {
-        case id, title
+        case id, title, list
         case dueOn = "due_on"
       }
     }
@@ -39,6 +44,8 @@ struct Shopping {
     var lists: [ListInfo]
     let selected: String?
     let items: [Item]
+    let today: String?
+    var next: String?
     var chores: [Chore]?
     var isEmpty: Bool { items.isEmpty && (chores ?? []).isEmpty }
     var remaining: [Item] { items.filter { !$0.checked } }
@@ -58,10 +65,20 @@ struct Shopping {
     }
   }
 
+  struct Completion {
+    let source, chore, due: String
+    let key = UUID().uuidString
+
+    func matches(_ row: Page.Chore) -> Bool {
+      source == row.list && chore == row.id && due == row.dueOn
+    }
+  }
+
   struct Request {
     let id = UUID()
     let context, list: String?
     var change: Change?
+    var completion: Completion?
     var arguments: [String: String] {
       var values = ["context": context, "list": list].compactMapValues { $0 }
       if let change {
@@ -70,10 +87,17 @@ struct Shopping {
         values["revision"] = String(change.revision)
         values["key"] = change.key
       }
+      if let completion {
+        values["source"] = completion.source
+        values["chore"] = completion.chore
+        values["due"] = completion.due
+        values["key"] = completion.key
+      }
       return values
     }
   }
 
+  private(set) var completion: Completion?
   private(set) var unconfirmed: Change?
   private(set) var conflict = false
   private var context, selection: String?
@@ -99,7 +123,7 @@ struct Shopping {
   }
 
   mutating func toggle(_ item: Page.Item, list: String) -> Request? {
-    guard !loading, message == nil, let page = pageForList(list),
+    guard !loading, completion == nil, message == nil, let page = pageForList(list),
       page.items.contains(where: {
         $0.id == item.id && $0.revision == item.revision && $0.checked == item.checked
       }), unconfirmed?.matches(item) != false
@@ -108,6 +132,21 @@ struct Shopping {
     unconfirmed = unconfirmed ?? Change(item: item.id, revision: item.revision, checked: !item.checked)
     var request = begin(list: list)
     request.change = unconfirmed
+    return request
+  }
+
+  mutating func complete(_ row: Page.Chore, list: String) -> Request? {
+    guard !loading, unconfirmed == nil, message == nil, let source = row.list,
+      let page = pageForList(list), let today = page.today, row.dueOn <= today,
+      source == list || list == Self.assigned,
+      page.lists.contains(where: { $0.id == source })
+    else { return nil }
+    let intent = completion ?? Completion(source: source, chore: row.id, due: row.dueOn)
+    guard intent.matches(row), page.chores?.contains(where: intent.matches) == true else { return nil }
+    conflict = false
+    completion = intent
+    var request = begin(list: list)
+    request.completion = intent
     return request
   }
 
@@ -131,6 +170,7 @@ struct Shopping {
     pending = nil
     message = "Offline"
     page?.chores = nil
+    page?.next = nil
     page?.lists.removeAll { $0.id != selection }
     if selection == nil || now >= (deadline ?? .distantPast) {
       page = nil
@@ -154,7 +194,8 @@ struct Shopping {
     case "reset":
       clear("Hub access changed. Refresh to reconnect.")
       return request.context != nil
-    case "conflict" where request.change != nil:
+    case "conflict" where request.change != nil || request.completion != nil:
+      completion = nil
       unconfirmed = nil
       conflict = true
       return true
@@ -165,10 +206,14 @@ struct Shopping {
         !incoming.context.isEmpty,
         context == nil || context == incoming.context,
         request.list == nil || request.list == incoming.selected,
-        incoming.name != nil || (incoming.selected == nil && incoming.isEmpty)
+        incoming.name != nil || (incoming.selected == nil && incoming.isEmpty) ||
+          (incoming.selected == Self.assigned && incoming.today != nil && incoming.chores != nil)
       else {
         clear("List unavailable.")
         return false
+      }
+      if let intent = completion, incoming.chores?.contains(where: intent.matches) != true {
+        completion = nil
       }
       if let change = unconfirmed, !incoming.items.contains(where: change.matches) {
         unconfirmed = nil
@@ -181,6 +226,7 @@ struct Shopping {
       message = nil
     default:
       close()
+      completion = nil
       unconfirmed = nil
       conflict = false
       selection = nil
@@ -201,7 +247,8 @@ struct ShoppingBridge {
   ) -> Bool {
     guard paired, let arguments = message as? [String: String],
       arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }) ||
-        (Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"]
+        ((Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"] ||
+          Set(arguments.keys) == ["context", "list", "source", "chore", "due", "key"])
           && UUID(uuidString: arguments["key"] ?? "") != nil),
       arguments.isEmpty || arguments["context"]?.isEmpty == false
     else { return false }
