@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:general/files_place.dart';
 import 'package:general/files_place_page.dart';
 import 'package:general/modules/module_shell.dart';
 import 'package:general/web_session_cleanup.dart';
+import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -57,6 +59,46 @@ class _Phone {
   ];
 }
 
+/// Like a real server, and unlike [HouseholdServer], the app list wants a token and a refresh
+/// gives one.
+class _WantsToken extends http.BaseClient {
+  _WantsToken(this.inner);
+
+  final http.Client inner;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request is http.Request &&
+        request.url.path == '/oauth/token' &&
+        request.bodyFields['grant_type'] == 'refresh_token') {
+      final token = jsonEncode({
+        'access_token': accessFor(homeId),
+        'refresh_token': 'renewed',
+        'expires_in': 900,
+      });
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(token)),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    }
+    if (request.url.path == '/api/v1/household/modules' &&
+        !request.headers.containsKey('authorization')) {
+      final problem = jsonEncode({
+        'type': 'urn:stube:problem:unauthenticated',
+        'title': 'Unauthenticated',
+        'status': 401,
+      });
+      return http.StreamedResponse(
+        Stream.value(utf8.encode(problem)),
+        401,
+        headers: {'content-type': 'application/problem+json'},
+      );
+    }
+    return inner.send(request);
+  }
+}
+
 /// The setting that shows Stube in the Files app, from the settings row through the real shell
 /// with a synthetic server and native side.
 void main() {
@@ -88,6 +130,7 @@ void main() {
     WidgetTester tester, {
     StubeLanguage language = StubeLanguage.english,
     bool bridged = true,
+    http.Client? client,
   }) async {
     if (bridged) {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -109,7 +152,7 @@ void main() {
         home: ModuleShell(
           session: session,
           sessions: sessions,
-          httpClient: server.client,
+          httpClient: client ?? server.client,
           webSession: WebSessionCleanup(FakeCookieStore()),
           onSignInAgain: () {},
           onSignedOut: (_, _) {},
@@ -152,6 +195,37 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('On'), findsOneWidget);
+  }, variant: _iphone);
+
+  // A restart knows the household only once the app list renewed the token.
+  testWidgets('a_cold_start_reads_the_place_without_a_return_to_hub', (
+    tester,
+  ) async {
+    final client = _WantsToken(server.client);
+    session = (await real(tester, () async {
+      final restored = await AccountSessions(
+        base: phone.accounts,
+        secrets: phone.secrets,
+        hooks: const AccountSignOutHooks.none(),
+        httpClient: client,
+      ).restore([serverAt(home)]);
+      return restored.sessions.single;
+    }))!;
+    expect(session.tokens.household, isNull);
+    native.place = {
+      'household': homeId,
+      'account': accountKeyFor(Uri.parse('https://cabin.example.org'), subject),
+    };
+    await openSettings(tester, client: client);
+    await settleOrFail(
+      tester,
+      done: () => native.changes.isNotEmpty,
+      what: 'the other place to go',
+    );
+    await tester.pumpAndSettle();
+
+    expect(native.changes, ['turnOff']);
+    expect(find.text('Off'), findsOneWidget);
   }, variant: _iphone);
 
   testWidgets('turns_it_off', (tester) async {
