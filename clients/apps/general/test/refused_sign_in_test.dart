@@ -371,7 +371,7 @@ void main() {
         what: 'the sign-out',
       );
       expect(phone.secrets.values, isEmpty);
-    }, skip: page.name == 'Tables'); // Its mount stops counting as current.
+    });
 
     testWidgets('a phone that keeps no token signs out on ${page.name}', (
       tester,

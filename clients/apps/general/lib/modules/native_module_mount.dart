@@ -196,6 +196,9 @@ final class NativeModuleMount extends ChangeNotifier {
     }
     _set(NativeMountPhase.preparing);
     bool live() => _live(run, household);
+    // A client also has to report a sign-in that ended, which leaves it without a household.
+    bool reports() =>
+        live() || (_open(run) && session.tokens.serverConfirmedRevocation);
     try {
       final manifest = await UiManifestClient.forSession(
         session,
@@ -239,9 +242,9 @@ final class NativeModuleMount extends ChangeNotifier {
           final api = host.sessionApiClient(
             session,
             httpClient: httpClient,
-            isCurrent: live,
+            isCurrent: reports,
             onAuthenticationFailure: (ended) async {
-              if (live()) await onAuthenticationFailure(ended);
+              if (reports()) await onAuthenticationFailure(ended);
             },
           );
           final mine = await host.readMySession(api);
