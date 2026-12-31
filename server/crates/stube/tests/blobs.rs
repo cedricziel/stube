@@ -1086,7 +1086,59 @@ async fn create_empty_upload_returns_201_location_offset_and_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn create_without_core_write_is_403() {
+async fn the_upload_scope_opens_uploads_and_nothing_else() {
+    let fx = Fixture::new().await;
+    let key = signing_key(&fx.db, &fx.dir).await;
+    let bearer = token(
+        &key,
+        &fx.addr,
+        fx.alice.0,
+        Some(fx.household),
+        "core:upload",
+    );
+    let uploader = (fx.alice.0, bearer);
+
+    let open = [("Upload-Complete", "?0".to_owned())];
+    let created = fx.send_body(&uploader, "POST", "/api/v1/uploads", &open, None);
+    assert_eq!(created.status, 201, "{}", created.text());
+    let upload = created.header("location").unwrap().to_owned();
+    let appended = fx.send_body(
+        &uploader,
+        "PATCH",
+        &upload,
+        &[
+            ("Content-Type", "application/partial-upload".to_owned()),
+            ("Upload-Offset", "0".to_owned()),
+            ("Upload-Complete", "?0".to_owned()),
+        ],
+        Some("half"),
+    );
+    assert_eq!(appended.status, 204, "{}", appended.text());
+    let cancelled = fx.send(&uploader, "DELETE", &upload, &[]);
+    assert_eq!(cancelled.status, 204, "{}", cancelled.text());
+    let checked = fx.send_json(
+        &uploader,
+        "/api/v1/blobs/check",
+        &check_body(&[&"ab".repeat(32)]),
+        &[],
+    );
+    assert_eq!(checked.status, 200, "{}", checked.text());
+
+    for (method, path, body) in [
+        ("PATCH", "/api/v1/household", r#"{"name":"Mine"}"#),
+        ("POST", "/api/v1/me/app-passwords", r#"{"name":"x"}"#),
+        ("GET", "/api/v1/me/sessions", ""),
+    ] {
+        let json = [("Content-Type", "application/json".to_owned())];
+        let body = (!body.is_empty()).then_some(body);
+        let refused = fx.send_body(&uploader, method, path, &json, body);
+        assert_eq!(refused.status, 403, "{method} {path}: {}", refused.text());
+        assert!(refused.text().contains("urn:stube:problem:forbidden"));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn create_without_the_upload_scope_is_403() {
     let fx = Fixture::new().await;
 
     let reply = fx.send_body(

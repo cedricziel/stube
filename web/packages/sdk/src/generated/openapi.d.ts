@@ -21374,7 +21374,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks the `core:write` scope; only the caller's own references and live claims count, so another account's blobs read as absent */
+            /** @description `forbidden`: the token lacks the `core:upload` scope; only the caller's own references and live claims count, so another account's blobs read as absent */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26468,7 +26468,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks `core:write` or the principal has no account */
+            /** @description `forbidden`: the token lacks `core:upload` or the principal has no account */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26605,7 +26605,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks `core:write` */
+            /** @description `forbidden`: the token lacks `core:upload` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26792,7 +26792,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description `forbidden`: the token lacks `core:write` */
+            /** @description `forbidden`: the token lacks `core:upload` */
             403: {
                 headers: {
                     [name: string]: unknown;
