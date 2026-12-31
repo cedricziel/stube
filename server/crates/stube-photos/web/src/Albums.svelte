@@ -263,7 +263,7 @@
   // The switch scrolls on a narrow window: the chosen list stays in view, also when a count widens it.
   // The row is scrolled by hand, since scrollIntoView would also move where the next Tab starts.
   $effect(() => {
-    // The list of left-behind albums has no switch.
+    // Reading the counts runs this again when a badge widens the row. The left-behind list has no switch.
     if (newMineCount + newSharedCount < 0 || listing === "left") return;
     const chosenList = switcher?.querySelector('[aria-pressed="true"]');
     if (!switcher || !chosenList) return;

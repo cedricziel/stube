@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { removeInViewer } from "./remove-in-viewer.ts";
 
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -95,23 +96,6 @@ const named = (name: string): HTMLButtonElement => {
   if (!found) throw new Error(`no ${name} button`);
   return found;
 };
-/** "Remove from album" in the viewer; on a phone it is behind "More". */
-async function removeInViewer(): Promise<void> {
-  const more = () => viewer()?.querySelector<HTMLElement>(".viewer-actions button[aria-label='More']");
-  const shown = () =>
-    [...(viewer()?.querySelectorAll<HTMLElement>(".viewer-actions button") ?? [])].find(
-      (one) => one.textContent.trim() === "Remove from album" && one.checkVisibility(),
-    );
-  await waitFor(() => {
-    expect([more()?.checkVisibility(), shown() !== undefined]).toContain(true);
-  });
-  const opener = more();
-  if (opener?.checkVisibility()) await userEvent.click(opener);
-  const action = shown();
-  if (!action) throw new Error("no Remove from album in the viewer");
-  await userEvent.click(action);
-}
-
 /** "Remove from album" in the bar; on a phone it is in "More". */
 async function removeAction(): Promise<HTMLElement> {
   const shown = () =>

@@ -33,7 +33,8 @@ export const { texts: pageTexts, load: loadTexts } = catalogue<PhotosTexts>(
   () => import("./de-formal.ts").then((m) => m.deFormal),
 );
 
-/** Whether the page speaks another language than the one the code is written in. */
+/** Whether the page speaks another language than the one the code is written in. A few narrow layouts also
+    go by it: translated words are longer, so they give way to icons sooner. */
 export const translated = (): boolean => pageTexts().failures !== undefined;
 
 /** A failure title written in English beside the request it belongs to, as the page says it. */

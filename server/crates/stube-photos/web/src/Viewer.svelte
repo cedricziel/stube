@@ -653,7 +653,7 @@
     onsetcover(asset.id);
   }
 
-  /** The album's two labelled buttons, which a narrow viewer offers behind "More" so the tools keep to two rows. */
+  /** The album's actions: labelled buttons, or behind "More" on a narrow viewer so the tools keep to two rows. */
   const albumItems = $derived.by((): MenuItem[] => {
     const list: MenuItem[] = [];
     if (canSetCover && onsetcover && asset)
@@ -962,14 +962,9 @@
         {#if albumItems.length > 0}
           <span class="behind-more"><MenuButton label={texts.selection.more} icon="more" items={albumItems} /></span>
         {/if}
-        {#if canSetCover && onsetcover && asset}
-          <Button class="beside" variant="quiet" loading={coverPending} onclick={coverNow}>{texts.viewer.setCover}</Button
-          >
-        {/if}
-        {#if canRemove && onremove && asset}
-          <Button class="beside" variant="quiet" loading={removeBusy} onclick={removeNow}>{texts.viewer.removeFromAlbum}</Button
-          >
-        {/if}
+        {#each albumItems as item (item.id)}
+          <Button class="beside" variant="quiet" loading={item.disabled} onclick={item.onselect}>{item.label}</Button>
+        {/each}
         {#if canDownload && asset}
           <!-- Fetched on the click, through the session's transport; nothing is requested before it. -->
           <IconButton
