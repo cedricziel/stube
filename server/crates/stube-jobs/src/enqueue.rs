@@ -10,6 +10,7 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, JobId, Jobs, ScheduleId, Schedul
 use stube_sdk::scope::HouseholdTx;
 use stube_sdk::scope::module_lock_name;
 use stube_sdk::{BoxFuture, CORE_ID, HouseholdId};
+use uuid::Uuid;
 
 use crate::registry::KindRegistry;
 
@@ -35,6 +36,7 @@ impl Jobs for ModuleJobs {
         req: EnqueueRequest,
     ) -> BoxFuture<'a, Result<JobId, JobError>> {
         let household = tx.household();
+        let automation_parent = crate::automation::parent(tx);
         Box::pin(async move {
             insert(
                 tx.conn(),
@@ -42,6 +44,7 @@ impl Jobs for ModuleJobs {
                 self.module,
                 Some(household),
                 None,
+                automation_parent,
                 req,
             )
             .await
@@ -124,7 +127,7 @@ pub async fn enqueue_instance(
     registry: &KindRegistry,
     req: EnqueueRequest,
 ) -> Result<JobId, JobError> {
-    insert(tx.conn(), registry, CORE_ID, None, None, req)
+    insert(tx.conn(), registry, CORE_ID, None, None, None, req)
         .await
         .map(|inserted| inserted.id)
 }
@@ -140,7 +143,7 @@ pub async fn enqueue_instance_in(
     registry: &KindRegistry,
     req: EnqueueRequest,
 ) -> Result<JobId, JobError> {
-    insert(conn, registry, CORE_ID, None, None, req)
+    insert(conn, registry, CORE_ID, None, None, None, req)
         .await
         .map(|inserted| inserted.id)
 }
@@ -160,6 +163,7 @@ pub(crate) async fn insert(
     caller: &'static str,
     household: Option<HouseholdId>,
     schedule: Option<ScheduleId>,
+    automation_parent: Option<Uuid>,
     req: EnqueueRequest,
 ) -> Result<Inserted, JobError> {
     let info = registry
@@ -192,9 +196,15 @@ pub(crate) async fn insert(
         module_enabled(conn, registry, household, info.module).await?;
     }
     if let Some(dedup_key) = req.dedup_key.as_deref() {
-        crate::runner::lock_retry_dedup(conn, household, &info.kind.kind, dedup_key)
-            .await
-            .map_err(internal)?;
+        crate::runner::lock_retry_lineage(
+            conn,
+            household,
+            &info.kind.kind,
+            dedup_key,
+            automation_parent,
+        )
+        .await
+        .map_err(internal)?;
     }
 
     // A duplicate of a scheduled or pending job is a no-op that returns that job: it
@@ -204,10 +214,11 @@ pub(crate) async fn insert(
     let id = loop {
         let inserted: Option<JobId> = sqlx::query_scalar(
             "INSERT INTO core.jobs (id, household_id, queue, kind, module, payload, priority, \
-                                    state, max_attempts, run_at, dedup_key, schedule_id) \
+                                    state, max_attempts, run_at, dedup_key, schedule_id, \
+                                    automation_parent) \
              VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, 'scheduled', $8, coalesce($9, now()), \
-                     $10, $11) \
-             ON CONFLICT (household_id, kind, dedup_key) \
+                     $10, $11, $12) \
+             ON CONFLICT (household_id, kind, dedup_key, automation_parent) \
                WHERE dedup_key IS NOT NULL AND state IN ('scheduled', 'pending') DO NOTHING \
              RETURNING id",
         )
@@ -222,6 +233,7 @@ pub(crate) async fn insert(
         .bind(req.run_at)
         .bind(&req.dedup_key)
         .bind(schedule)
+        .bind(automation_parent)
         .fetch_optional(&mut *conn)
         .await
         .map_err(payload_or_internal)?;
@@ -231,11 +243,13 @@ pub(crate) async fn insert(
         let existing: Option<JobId> = sqlx::query_scalar(
             "SELECT id FROM core.jobs \
              WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 AND dedup_key = $3 \
+               AND automation_parent IS NOT DISTINCT FROM $4 \
                AND state IN ('scheduled', 'pending')",
         )
         .bind(household)
         .bind(&info.kind.kind)
         .bind(&req.dedup_key)
+        .bind(automation_parent)
         .fetch_optional(&mut *conn)
         .await
         .map_err(internal)?;

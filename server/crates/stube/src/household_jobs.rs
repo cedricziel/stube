@@ -437,22 +437,26 @@ struct AdminJobTarget {
     household_id: Option<Uuid>,
     kind: String,
     dedup_key: Option<String>,
+    automation_parent: Option<Uuid>,
     state: String,
 }
+
+type AdminJobIdentity = (Option<Uuid>, String, Option<String>, Option<Uuid>);
 
 async fn lock_admin_job(
     tx: &mut stube_db::InstanceTx,
     id: Uuid,
     mutation: Mutation,
 ) -> Result<AdminJobTarget, Problem> {
-    let initial: Option<(Option<Uuid>, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
-        "SELECT household_id, kind, dedup_key FROM core.jobs WHERE id = $1",
+    let initial: Option<AdminJobIdentity> = stube_sdk::db::sqlx::query_as(
+        "SELECT household_id, kind, dedup_key, automation_parent \
+             FROM core.jobs WHERE id = $1",
     )
     .bind(id)
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let (household_id, kind, dedup_key) =
+    let (household_id, kind, dedup_key, automation_parent) =
         initial.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     if matches!(mutation, Mutation::Retry)
         && let Some(dedup_key) = dedup_key.as_deref()
@@ -461,9 +465,15 @@ async fn lock_admin_job(
             .map(stube_sdk::HouseholdId::from_uuid)
             .transpose()
             .map_err(|error| Problem::internal(&error))?;
-        stube_jobs::runner::lock_retry_dedup(tx.conn(), household, &kind, dedup_key)
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+        stube_jobs::runner::lock_retry_lineage(
+            tx.conn(),
+            household,
+            &kind,
+            dedup_key,
+            automation_parent,
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     }
     let state: Option<String> = stube_sdk::db::sqlx::query_scalar(
         "SELECT state::text FROM core.jobs WHERE household_id IS NOT DISTINCT FROM $1 \
@@ -478,6 +488,7 @@ async fn lock_admin_job(
         household_id,
         kind,
         dedup_key,
+        automation_parent,
         state: state.ok_or_else(|| Problem::core(CoreProblem::NotFound))?,
     })
 }
@@ -493,11 +504,13 @@ async fn admin_retry_conflicts(
     stube_sdk::db::sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core.jobs \
          WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 AND dedup_key = $3 \
-           AND (state IN ('scheduled', 'pending') OR (id > $4 AND state = 'running'))) ",
+           AND automation_parent IS NOT DISTINCT FROM $4 \
+           AND (state IN ('scheduled', 'pending') OR (id > $5 AND state = 'running'))) ",
     )
     .bind(target.household_id)
     .bind(&target.kind)
     .bind(dedup_key)
+    .bind(target.automation_parent)
     .bind(id)
     .fetch_one(tx.conn())
     .await
@@ -831,10 +844,10 @@ async fn lock_and_load_mutation_job(
     shown: &[String],
     id: Uuid,
     mutation: Mutation,
-) -> Result<(String, String, Option<String>), Problem> {
+) -> Result<(String, String, Option<String>, Option<Uuid>), Problem> {
     let household = tx.household();
-    let initial: Option<(String, Option<String>)> = stube_sdk::db::sqlx::query_as(
-        "SELECT kind, dedup_key FROM core.jobs \
+    let initial: Option<(String, Option<String>, Option<Uuid>)> = stube_sdk::db::sqlx::query_as(
+        "SELECT kind, dedup_key, automation_parent FROM core.jobs \
          WHERE household_id = $1 AND id = $2 AND kind = ANY($3)",
     )
     .bind(household)
@@ -843,25 +856,32 @@ async fn lock_and_load_mutation_job(
     .fetch_optional(tx.conn())
     .await
     .map_err(|error| Problem::internal(&error))?;
-    let (initial_kind, initial_dedup_key) =
+    let (initial_kind, initial_dedup_key, initial_parent) =
         initial.ok_or_else(|| Problem::core(CoreProblem::NotFound))?;
     if matches!(mutation, Mutation::Retry)
         && let Some(dedup_key) = initial_dedup_key
     {
-        stube_jobs::runner::lock_retry_dedup(tx.conn(), Some(household), &initial_kind, &dedup_key)
-            .await
-            .map_err(|error| Problem::internal(&error))?;
+        stube_jobs::runner::lock_retry_lineage(
+            tx.conn(),
+            Some(household),
+            &initial_kind,
+            &dedup_key,
+            initial_parent,
+        )
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     }
 
-    let job: Option<(String, String, Option<String>)> = stube_sdk::db::sqlx::query_as(
-        "SELECT state::text, kind, dedup_key FROM core.jobs \
-         WHERE household_id = $1 AND id = $2 FOR UPDATE",
-    )
-    .bind(household)
-    .bind(id)
-    .fetch_optional(tx.conn())
-    .await
-    .map_err(|error| Problem::internal(&error))?;
+    let job: Option<(String, String, Option<String>, Option<Uuid>)> =
+        stube_sdk::db::sqlx::query_as(
+            "SELECT state::text, kind, dedup_key, automation_parent FROM core.jobs \
+             WHERE household_id = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(household)
+        .bind(id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|error| Problem::internal(&error))?;
     job.ok_or_else(|| Problem::core(CoreProblem::NotFound))
 }
 
@@ -870,15 +890,18 @@ async fn retry_conflicts_with_active_duplicate(
     id: Uuid,
     kind: &str,
     dedup_key: &str,
+    automation_parent: Option<Uuid>,
 ) -> Result<bool, Problem> {
     stube_sdk::db::sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM core.jobs \
          WHERE household_id = $1 AND kind = $2 AND dedup_key = $3 \
-           AND (state IN ('scheduled', 'pending') OR (id > $4 AND state = 'running'))) ",
+           AND automation_parent IS NOT DISTINCT FROM $4 \
+           AND (state IN ('scheduled', 'pending') OR (id > $5 AND state = 'running'))) ",
     )
     .bind(tx.household())
     .bind(kind)
     .bind(dedup_key)
+    .bind(automation_parent)
     .bind(id)
     .fetch_one(tx.conn())
     .await
@@ -895,12 +918,14 @@ async fn mutate(
 ) -> Result<JobItem, Problem> {
     let mut tx = household_tx(ctx, principal).await?;
     require_manage(ctx, principal, &mut tx, true).await?;
-    let (state, kind, dedup_key) = lock_and_load_mutation_job(&mut tx, shown, id, mutation).await?;
+    let (state, kind, dedup_key, automation_parent) =
+        lock_and_load_mutation_job(&mut tx, shown, id, mutation).await?;
     refuse_purge_retry(mutation, &kind)?;
     if matches!(mutation, Mutation::Retry)
         && (state == "dead" || state == "cancelled")
         && let Some(dedup_key) = dedup_key
-        && retry_conflicts_with_active_duplicate(&mut tx, id, &kind, &dedup_key).await?
+        && retry_conflicts_with_active_duplicate(&mut tx, id, &kind, &dedup_key, automation_parent)
+            .await?
     {
         return Err(Problem::core(CoreProblem::Conflict));
     }
