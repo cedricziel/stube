@@ -152,9 +152,11 @@ class _ModuleBrowserActionState extends State<ModuleBrowserAction> {
     );
     final primary = widget.variant == ModuleBrowserActionVariant.primary;
     return Column(
-      crossAxisAlignment: primary
-          ? CrossAxisAlignment.stretch
-          : CrossAxisAlignment.start,
+      crossAxisAlignment: !primary
+          ? CrossAxisAlignment.start
+          : StubeScaffold.isWide(context)
+          ? CrossAxisAlignment.center
+          : CrossAxisAlignment.stretch,
       children: <Widget>[
         if (primary)
           FilledButton(onPressed: onPressed, style: touchTarget(), child: label)

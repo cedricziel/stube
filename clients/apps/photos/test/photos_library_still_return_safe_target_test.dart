@@ -813,7 +813,11 @@ void main() {
 
         var node = await press(_c, LogicalKeyboardKey.tab);
         expect(inGrid(node), isFalse, reason: '$label: Tab from the last tile');
-        // Go to month is the bar's first action, Account the next.
+        // Tab starts over: the rail, then the bar with Go to month and Account.
+        expect(inNavigation(node), isTrue, reason: '$label: Tab starts over');
+        while (inNavigation(FocusManager.instance.primaryFocus)) {
+          await key(tester, LogicalKeyboardKey.tab);
+        }
         await key(tester, LogicalKeyboardKey.tab);
         expect(
           account.hasPrimaryFocus,
@@ -824,14 +828,15 @@ void main() {
         final select = Focus.of(tester.element(find.text('Select')));
         expect(node, select, reason: '$label: Shift+Tab reaches Select');
         await key(tester, LogicalKeyboardKey.tab, shift: true);
-        node = FocusManager.instance.primaryFocus;
         expect(
-          inGrid(node),
-          isFalse,
-          reason: '$label: Shift+Tab leaves Select',
+          account.hasPrimaryFocus,
+          isTrue,
+          reason: '$label: Shift+Tab reaches the bar',
         );
+        await key(tester, LogicalKeyboardKey.tab, shift: true);
+        await key(tester, LogicalKeyboardKey.tab, shift: true);
         expect(
-          inNavigation(node),
+          inNavigation(FocusManager.instance.primaryFocus),
           isTrue,
           reason: '$label: Shift+Tab reaches navigation',
         );

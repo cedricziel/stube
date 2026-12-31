@@ -370,12 +370,12 @@ void main() {
         );
 
         final shown = size.width < 600 ? (count > 4 ? 3 : count) : count;
-        final nav = size.width < 600 ? 'App' : 'App';
+        final label = size.width < 600 ? inBar : inRail;
         for (var i = 0; i < shown; i++) {
-          await tester.ensureVisible(find.text('$nav $i'));
+          await tester.ensureVisible(label('App $i'));
           await tester.pump();
           expect(
-            find.text('$nav $i').hitTestable(),
+            label('App $i').hitTestable(),
             findsOneWidget,
             reason: 'App $i is reachable at $size',
           );
@@ -386,7 +386,7 @@ void main() {
         expect(find.byIcon(Icons.person).hitTestable(), findsOneWidget);
         expect(find.text('Page 0').hitTestable(), findsOneWidget);
 
-        await tester.tap(find.text('App ${shown - 1}'));
+        await tester.tap(label('App ${shown - 1}'));
         expect(chosen, <int>[shown - 1]);
       }
     });

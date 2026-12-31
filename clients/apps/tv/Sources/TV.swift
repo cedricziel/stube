@@ -80,7 +80,7 @@ struct Library: View {
         NavigationStack {
             Group {
                 if listing == .tracks {
-                    TracksShelf(api: api, connection: connection).navigationTitle(title)
+                    MusicShelf(api: api, connection: connection)
                 } else {
                     Shelf(api: api, listing: listing).navigationTitle(listing == .albums ? "" : title)
                 }

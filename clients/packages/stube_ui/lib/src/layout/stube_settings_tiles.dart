@@ -89,6 +89,7 @@ class StubeValueTile extends StatelessWidget {
     this.destructive = false,
     this.enabled = true,
     this.address = false,
+    this.heading = false,
     super.key,
   });
 
@@ -114,6 +115,10 @@ class StubeValueTile extends StatelessWidget {
   /// Whether [value] names a server, so a long address breaks at its dots.
   final bool address;
 
+  /// Whether a screen reader finds [title], and only it, as a heading: for a row with more of
+  /// its own below it.
+  final bool heading;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
@@ -124,9 +129,13 @@ class StubeValueTile extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.symmetric(horizontal: tokens?.space4 ?? 0),
       leading: icon == null ? null : StubeIcon(icon!),
-      title: Text(
-        title,
-        style: destructive ? TextStyle(color: scheme.error) : null,
+      title: Semantics(
+        container: heading,
+        header: heading ? true : null,
+        child: Text(
+          title,
+          style: destructive ? TextStyle(color: scheme.error) : null,
+        ),
       ),
       subtitle: value == null
           ? null

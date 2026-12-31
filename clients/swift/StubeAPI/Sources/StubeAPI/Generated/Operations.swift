@@ -43,6 +43,17 @@ extension StubeClient {
             query: [("v", v), ("include_hidden", includeHidden.map { String($0) })])
     }
 
+    /// The request `getMusicAlbum` sends.
+    public func getMusicAlbumRequest(id: String) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "albums", id],
+            query: [])
+    }
+
+    public func getMusicAlbum(id: String) async throws -> AlbumDetail {
+        try await send(getMusicAlbumRequest(id: id))
+    }
+
     /// A cover or artist picture as a JPEG without metadata, with a strong ETag. Stored sizes are 128, 300, 600 and 1200 pixels on the longer side; the answer is the smallest that is at least `size`, else the largest. A picture is never enlarged.
     public func getMusicArtworkRequest(id: String, size: Int? = nil) throws -> URLRequest {
         try request(
@@ -95,6 +106,17 @@ extension StubeClient {
 
     public func listChores(listId: String? = nil, cursor: String? = nil, limit: Int? = nil) async throws -> ChorePage {
         try await send(listChoresRequest(listId: listId, cursor: cursor, limit: limit))
+    }
+
+    /// The request `listMusicAlbums` sends.
+    public func listMusicAlbumsRequest(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) throws -> URLRequest {
+        try request(
+            ["api", "music", "v1", "albums"],
+            query: [("cursor", cursor), ("limit", limit.map { String($0) }), ("sort", sort)])
+    }
+
+    public func listMusicAlbums(cursor: String? = nil, limit: Int? = nil, sort: String? = nil) async throws -> AlbumPage {
+        try await send(listMusicAlbumsRequest(cursor: cursor, limit: limit, sort: sort))
     }
 
     /// The request `listShopping` sends.
