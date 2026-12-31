@@ -42,22 +42,22 @@ Blob writes SHALL check the free space of the staging directory and of a local b
 
 ### Requirement: Uploads wait until storage is back
 
-The storage SHALL carry a marker file, `.stube-storage` beside `v1`, with a random id that the database records too. A blob SHALL NOT be marked `present` unless that marker is there both before its content is written and after. Otherwise the write SHALL fail with a temporary error (500), so that clients keep the file and send it again. This holds for every way content is stored and for every backend.
+The storage SHALL carry a marker file, `.stube-storage` beside `v1`, with a random id that the database records too. A blob SHALL NOT be marked `present` unless that marker is there both before its content is written and after. Otherwise the write SHALL answer 503 `blobs:storage-unavailable`, so that clients keep the file and send it again. This holds for every way content is stored and for every backend.
 
 #### Scenario: Disk not mounted
 
 - **WHEN** the directory of the local backend is empty because its disk is not mounted, and a client uploads
-- **THEN** the upload fails with 500 and nothing is marked `present`; once the disk is back it works again without a restart
+- **THEN** the upload fails with 503 and nothing is marked `present`; once the disk is back it works again without a restart
 
 #### Scenario: Disk goes away during an upload
 
 - **WHEN** the marker disappears after the upload began and before its blob is marked `present`
-- **THEN** the upload fails with 500 and its staged content stays
+- **THEN** the upload fails with 503 and its staged content stays
 
 #### Scenario: Resumable upload
 
 - **WHEN** the last append arrives while the marker is missing
-- **THEN** it fails with 500, the upload stays open, and the client completes it once the marker is there, without sending its content again
+- **THEN** it fails with 503, the upload stays open, and the client completes it once the marker is there, without sending its content again
 
 #### Scenario: Another server's storage
 
@@ -281,17 +281,31 @@ A full-body read SHALL verify the BLAKE3 hash while streaming and SHALL NOT comp
 
 ### Requirement: Storage that is away is not a damaged file
 
-A read whose object is missing SHALL answer `blob-corrupted` only if the storage carries this server's marker. Without the marker it SHALL fail with a temporary error (500), and no blob SHALL be marked corrupt because its object is missing. The marker SHALL be looked up only when an object is missing, never on a normal read.
+A read whose object is missing SHALL answer `blob-corrupted` only if the storage carries this server's marker. Without the marker it SHALL answer 503 `blobs:storage-unavailable`, and no blob SHALL be marked corrupt because its object is missing. The marker SHALL be looked up only when an object is missing, never on a normal read.
 
 #### Scenario: Disk not mounted
 
 - **WHEN** a member opens a file while the disk is not mounted
-- **THEN** the answer is a temporary error, the blob stays `present`, and the file opens again once the disk is back
+- **THEN** the answer is 503, the blob stays `present`, and the file opens again once the disk is back
 
 #### Scenario: One lost object
 
 - **WHEN** the marker is there and the object of one blob is missing
 - **THEN** reads of that blob answer `blob-corrupted` and other blobs are read as before
+
+### Requirement: Storage that is away is said plainly
+
+When the storage cannot be read or written now, a request that needs it SHALL answer 503 `urn:stube:problem:blobs:storage-unavailable` with `Retry-After` and the detail "Storage is not available right now. Try again later.", and SHALL log the cause. A failed database SHALL stay an internal error. Clients SHALL say it in the person's language. A guest's page SHALL say it instead of blaming their connection, and SHALL keep the chosen files.
+
+#### Scenario: Member
+
+- **WHEN** a member opens, downloads or uploads a file, or opens a photo, while the disk is not mounted
+- **THEN** each request answers 503 with the sentence, and works again once the disk is back
+
+#### Scenario: Guest
+
+- **WHEN** a guest sends a file through an upload link while the disk is not mounted
+- **THEN** the page says that storage is not available, and sending again works once the disk is back
 
 ### Requirement: Streaming with bounded memory
 

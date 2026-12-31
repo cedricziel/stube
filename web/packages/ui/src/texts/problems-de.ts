@@ -24,6 +24,11 @@ export const du: ServerProblems = {
       title: "Stube startet noch",
       detail: "Versuche es in einer Minute noch einmal.",
     },
+    "blobs:storage-unavailable": {
+      title: "Der Speicher ist nicht verfügbar",
+      detail:
+        "Der Speicher ist gerade nicht verfügbar. Versuche es später noch einmal.",
+    },
     internal: {
       title: "Auf dem Server ist etwas schiefgegangen",
       detail:
@@ -64,6 +69,11 @@ export const sie: ServerProblems = {
     "not-ready": {
       title: "Stube startet noch",
       detail: "Versuchen Sie es in einer Minute noch einmal.",
+    },
+    "blobs:storage-unavailable": {
+      title: "Der Speicher ist nicht verfügbar",
+      detail:
+        "Der Speicher ist gerade nicht verfügbar. Versuchen Sie es später noch einmal.",
     },
     internal: {
       title: "Auf dem Server ist etwas schiefgegangen",
