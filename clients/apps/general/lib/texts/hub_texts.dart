@@ -98,6 +98,21 @@ abstract class HubTexts {
   /// What signing out does.
   String get signOutMeaning;
 
+  /// Before signing out: [count] notes have text that is nowhere else, which signing out deletes.
+  String unsavedNotes(int count);
+
+  /// [count] of those notes are in another household, where only a switch lets the person save.
+  String unsavedElsewhere(int count);
+
+  /// Opens Notes in place of signing out.
+  String get saveFirst;
+
+  /// Signs out and deletes that text.
+  String get signOutAndDelete;
+
+  /// Signed out, but that text is still on the device.
+  String get unsavedTextLeft;
+
   /// The account's heading when it has no name.
   String get signedInUnnamed;
 

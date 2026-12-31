@@ -163,6 +163,35 @@ After Photos was off for a household, it SHALL take over the deletions and the t
 - **WHEN** Files fails, does not know, or the file is on a mount that is offline
 - **THEN** the asset keeps its albums, caption and favourites, and Photos asks again later unless Files said that the file exists
 
+### Requirement: A photo is not left waiting
+
+A photo that stays `pending` after its jobs gave up SHALL be queued again once its file can be read, within about two hours after the photo jobs that already wait have run, and at most three times for one content version. A photo whose job still waits or runs SHALL NOT be queued again. A check while storage is away SHALL use up no try. A photo whose file was read and cannot be decoded SHALL NOT be queued again.
+
+#### Scenario: Storage was away for hours
+
+- **WHEN** photos arrive or wait while storage cannot be read for longer than their jobs try, and storage is back
+- **THEN** their details and pictures appear without anybody doing anything, also for photos given up before the update
+
+#### Scenario: Only the pictures are missing
+
+- **WHEN** the details of a photo were read and the job for its pictures gave up without storage
+- **THEN** the pictures appear after storage is back
+
+#### Scenario: A large import
+
+- **WHEN** the jobs of many new photos wait in line for hours
+- **THEN** each photo is read once and uses up no try, and a photo that was given up before gets its turn after them
+
+#### Scenario: One lost file
+
+- **WHEN** the file of one photo is lost and the others can be read
+- **THEN** the others are queued again and the lost one uses up no try
+
+#### Scenario: A photo that never ends
+
+- **WHEN** the jobs of a photo never end with an answer although its file can be read
+- **THEN** it is queued again three times and then left alone until its content changes
+
 ### Requirement: Live Photo videos pair with their still
 
 A video SHALL become the motion partner of a photo when both are in one Files space and folder (an unknown space never pairs) and either share a stem, the video lasts at most 5 seconds and the capture times differ by at most 2 seconds, or their Apple content identifiers are equal. A motion partner SHALL be excluded from timeline, albums, map and search and SHALL be served through `GET /api/photos/v1/assets/{id}/motion` of the photo. A group over 16 photos or 16 videos yields no pair.

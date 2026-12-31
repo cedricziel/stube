@@ -67,6 +67,19 @@ class GermanHubTexts extends HubTexts {
   String get signOutMeaning =>
       'Stube Hub vergisst deine Anmeldung auf diesem Gerät. Deine Daten bleiben auf dem Server.';
   @override
+  String unsavedNotes(int count) =>
+      'Text in ${count == 1 ? '1 Notiz' : '$count Notizen'} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht.';
+  @override
+  String unsavedElsewhere(int count) =>
+      '${count == 1 ? '1 Notiz ist' : '$count Notizen sind'} in einem anderen Haushalt. Wechsle zuerst dorthin, um den Text zu speichern.';
+  @override
+  String get saveFirst => 'Erst speichern';
+  @override
+  String get signOutAndDelete => 'Abmelden und löschen';
+  @override
+  String get unsavedTextLeft =>
+      'Du bist abgemeldet, aber der ungespeicherte Text deiner Notizen konnte nicht von diesem Gerät gelöscht werden. Melde dich noch einmal an und ab, um ihn zu löschen.';
+  @override
   String get signedInUnnamed => 'Du bist angemeldet';
   @override
   String signedInAs(String name) => 'Angemeldet als $name';
@@ -615,6 +628,12 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub vergisst Ihre Anmeldung auf diesem Gerät. Ihre Daten bleiben auf dem Server.';
+  @override
+  String unsavedElsewhere(int count) =>
+      '${count == 1 ? '1 Notiz ist' : '$count Notizen sind'} in einem anderen Haushalt. Wechseln Sie zuerst dorthin, um den Text zu speichern.';
+  @override
+  String get unsavedTextLeft =>
+      'Sie sind abgemeldet, aber der ungespeicherte Text Ihrer Notizen konnte nicht von diesem Gerät gelöscht werden. Melden Sie sich noch einmal an und ab, um ihn zu löschen.';
   @override
   String get signedInUnnamed => 'Sie sind angemeldet';
   @override

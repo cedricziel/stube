@@ -582,14 +582,9 @@ class AndroidHostPlatform extends HostWebViewPlatform {
       (page as AndroidHostController).selector!;
 
   @override
-  platform_interface.PlatformWebViewController createPlatformWebViewController(
+  HostController createController(
     platform_interface.PlatformWebViewControllerCreationParams params,
-  ) {
-    final controller = AndroidHostController(params);
-    controller.onLoad = (request) => answerLoad(controller, request);
-    controllers.add(controller);
-    return controller;
-  }
+  ) => AndroidHostController(params);
 }
 
 class AndroidHostController extends HostController

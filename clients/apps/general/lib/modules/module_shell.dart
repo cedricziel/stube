@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_core/desktop_folder.dart' show DesktopFolder;
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_core/upload.dart' show accountUploader, uploadHttpClient;
+import 'package:stube_module/kept_text.dart';
 import 'package:stube_module/module_web_view.dart'
     show
         HostPageAssets,
@@ -2375,6 +2376,13 @@ class _ModuleShellState extends State<ModuleShell> with WidgetsBindingObserver {
     );
     final settings = SignedInPage(
       session: widget.session,
+      // Without web pages Notes never ran here.
+      kept: widget.loadHostPage == null
+          ? null
+          : KeptText(widget.session.server.origin),
+      onOpenNotes: _hostsWeb('notes')
+          ? () => _selectDestination('notes')
+          : null,
       sessions: widget.sessions,
       onSignedOut: widget.onSignedOut,
       onSigningOutChanged: (busy) {
