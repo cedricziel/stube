@@ -37,6 +37,7 @@
   import { Shelf } from "./shelf.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
+  import Rescue from "./Rescue.svelte";
   import Tags from "./Tags.svelte";
   import { DAILY, dayOf } from "./names.ts";
   import { Tree, titleOf } from "./tree.ts";
@@ -132,6 +133,18 @@
         : "Shared with you";
   /** A text that could not be saved, and whose notebook is gone. */
   const astray = $derived(books && desk.astray(books));
+  /** A text from the device whose note is gone, and whether the person looks at it. */
+  const gone = $derived(desk.gone);
+  let rescuing = $state(false);
+  /** The person has the text elsewhere, so it leaves the device. */
+  function rescued(id: string, saved?: { readonly book: string; readonly note: string }): void {
+    rescuing = false;
+    desk.drop(id);
+    if (!saved) return;
+    fresh = undefined;
+    ctx.navigate(fillRoute(ROUTES[0] ?? "", saved));
+    if (loaded === saved.book) void read(saved.book);
+  }
   const rows = $derived(current?.rows(open) ?? []);
   /** Too narrow for the folders and a note beside each other. */
   const narrow = $derived(width > 0 && width < 560);
@@ -544,6 +557,20 @@
 
 <svelte:document {onkeydown} />
 
+{#if gone && books}
+  {#key gone[0]}
+    <Rescue
+      {ctx}
+      draft={gone[1]}
+      books={books.filter((one) => one.can_edit)}
+      bind:open={rescuing}
+      ondone={(saved?: { readonly book: string; readonly note: string }) => {
+        rescued(gone[0], saved);
+      }}
+    />
+  {/key}
+{/if}
+
 <div class="notes" class:narrow bind:clientWidth={width}>
   {#if problem && !books}
     <ProblemView {problem} onretry={() => void start()} />
@@ -599,6 +626,12 @@
             >
               Show the text
             </Button>
+          </div>
+        {/if}
+        {#if gone}
+          <div class="astray" role="alert">
+            <p>You can't open the note {titleOf(gone[1].name)} any more. Your unsaved text is still here.</p>
+            <Button size="sm" onclick={() => (rescuing = true)}>Show my text</Button>
           </div>
         {/if}
         {#if problem}

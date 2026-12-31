@@ -47,7 +47,7 @@ Notes reads the note from the server first.
 - No answer: the text goes back as well. A save names the version it began from, so it cannot replace a newer one.
 - The note changed meanwhile: the rules of `notes-daily-use` apply. The text they began from comes from the version whose hash matches exactly. The text that was sent need not be in the history, since a save may have joined it with another. Without such a version both texts are kept.
 - A new note: the creation is sent again with its key. Once the key is too old to repeat, Notes asks before it makes the note.
-- Access ended, or the note is gone: Notes shows the person's own text with **Copy text** and **Save as a new note**, in a notebook they choose. It is deleted after either. The answer does not say which of the two happened.
+- Access ended, or the note is gone: Notes shows the person's own text with **Copy text** and **Save as a new note**, in a notebook they choose. Saving deletes it from the device. Copying does not, since a clipboard is soon overwritten: **Delete from this device** does, after a short question. The answer does not say which of the two happened.
 
 Notes saves these texts as soon as it opens, also those of notes that nobody opens, and tries again when the connection is back. **Save first** in D6 relies on it. If a note has two texts, the second one is saved as if from another window.
 
