@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 use std::io::Read as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
@@ -9,6 +10,7 @@ use axum::extract::{Extension, State};
 use axum::http::Method;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
+use nix::fcntl::OFlag;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -125,16 +127,18 @@ fn keep(text: String) -> &'static str {
 /// Bytes of `module.toml`.
 const MANIFEST: usize = 64 << 10;
 
-/// The bytes of one file. A device or a pipe could keep the server from starting, so only a
-/// regular file is opened, and never more than `limit` is read.
+/// The bytes of one file. A device or a pipe could keep the server from starting, so opening
+/// never waits, only a regular file is read, and never more than `limit` of it.
 fn bounded(path: &Path, limit: usize) -> std::io::Result<Vec<u8>> {
-    if !std::fs::metadata(path)?.is_file() {
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlag::O_NONBLOCK.bits())
+        .open(path)?;
+    if !file.metadata()?.is_file() {
         return Err(std::io::Error::other("it is not a file"));
     }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     if bytes.len() > limit {
         let error = format!("it has more than {limit} bytes");
         return Err(std::io::Error::other(error));
