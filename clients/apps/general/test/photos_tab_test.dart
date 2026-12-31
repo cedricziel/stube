@@ -65,7 +65,7 @@ void main() {
       server,
       hooks: cleanup.hooks,
       signOutLockTimeout: const Duration(milliseconds: 150),
-      moreScopes: const ['calendar:read'],
+      moreScopes: const ['calendar:read', 'photos:read'],
     );
     registry = ServerRegistry.release(
       httpClient: server,
