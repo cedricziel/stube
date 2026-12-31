@@ -20,7 +20,13 @@
         }
         /// Reading only, until the extension can save.
         var capabilities: NSFileProviderItemCapabilities {
-            item.kind == .folder ? [.allowsReading, .allowsContentEnumerating] : .allowsReading
+            var allowed: NSFileProviderItemCapabilities = .allowsReading
+            if item.kind == .folder { allowed.insert(.allowsContentEnumerating) }
+            #if targetEnvironment(simulator)
+                // The simulator hides items that cannot be written. The extension still refuses it.
+                allowed.insert(.allowsWriting)
+            #endif
+            return allowed
         }
         var itemVersion: NSFileProviderItemVersion {
             NSFileProviderItemVersion(
