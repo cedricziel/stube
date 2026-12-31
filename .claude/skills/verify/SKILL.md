@@ -669,6 +669,8 @@ Run `python3 scripts/tests/test_fastlane_config.py` with Ruby on PATH. From `cli
 
 ## Apple TV client
 
+At the last of two or more photos, check that Play/Pause and the VoiceOver action Replay slideshow restart at the first photo and wait for its preview.
+
 For signing changes, run `python3 scripts/tests/test_fastlane_config.py`. With Xcode 27, XcodeGen and signing access, run `bundle exec fastlane ios tv_archive version:1.0.0 build_number:1` from `clients`. Inspect the exported IPA for the tvOS platform, version, signed identifier and Top Shelf images. Only the separate tv_beta lane uploads.
 
 Run `make tv-check` from the repository root on macOS with Xcode 27 and XcodeGen. It builds a disposable copy outside the repository with Debug tvOS simulator signing for team `WPW3QSLZ2F` and checks the binary's `application-identifier` is `WPW3QSLZ2F.dev.getstube.tv`; it does not launch a simulator. Run `swift test` separately in `clients/apps/tv` with injected credential storage for playback and sign-in tests. With a disposable household, approve the matching code on a phone and check remote selection of an album, a still, a video and a track. Check changing album covers, Left/Right between stills, Play/Pause, Back to the last photo, background re-entry, Sign out and revoked access after restart. Never capture live codes or credentials.

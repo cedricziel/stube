@@ -32,10 +32,8 @@ struct AlbumViewer: View {
         .accessibilityValue(viewerStatus)
         .accessibilityActions {
             if sequence.position > 1 { Button("Previous photo") { step(-1) } }
-            if sequence.canAdvance {
-                Button("Next photo") { step(1) }
-                Button(sequence.isPlaying ? "Pause slideshow" : "Play slideshow") { toggle() }
-            }
+            if sequence.canAdvance { Button("Next photo") { step(1) } }
+            if sequence.count > 1 { Button(playbackTitle) { toggle() } }
         }
         .onMoveCommand { direction in
             switch direction {
@@ -68,18 +66,23 @@ struct AlbumViewer: View {
         }
     }
 
+    private var playbackTitle: LocalizedStringKey {
+        if sequence.status == .last { return "Replay slideshow" }
+        return sequence.isPlaying ? "Pause slideshow" : "Play slideshow"
+    }
+
+    private var playbackIcon: String {
+        if sequence.status == .last { return "arrow.counterclockwise" }
+        return sequence.isPlaying ? "pause.fill" : "play.fill"
+    }
+
     private var cueView: some View {
         VStack {
             Spacer()
             HStack(spacing: 16) {
                 Text("\(sequence.position) of \(sequence.count)")
-                if sequence.canAdvance {
-                    Label(
-                        sequence.isPlaying ? "Pause slideshow" : "Play slideshow",
-                        systemImage: sequence.isPlaying ? "pause.fill" : "play.fill"
-                    )
-                } else if sequence.count > 1 {
-                    Text("Last photo")
+                if sequence.count > 1 {
+                    Label(playbackTitle, systemImage: playbackIcon)
                 }
             }
             .font(.callout.weight(.medium))
