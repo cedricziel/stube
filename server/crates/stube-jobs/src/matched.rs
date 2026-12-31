@@ -8,6 +8,7 @@ use stube_sdk::jobs::{EnqueueRequest, JobError, JobId};
 use stube_sdk::scope::Actor;
 use uuid::Uuid;
 
+use crate::approval::{Consent, lock_live};
 use crate::enqueue::{insert, internal};
 use crate::registry::KindRegistry;
 
@@ -40,7 +41,21 @@ pub(crate) async fn enqueue(
     let tx = delivery.household_tx().ok_or(JobError::Forbidden)?;
     let parent = crate::automation::parent(tx);
     let mut savepoint = tx.conn().begin().await.map_err(internal)?;
-    lock_live_approval(&mut savepoint, &verified).await?;
+    let consent = Consent {
+        household,
+        binding: matched.binding(),
+        approval: verified.approval,
+        generation: matched.generation(),
+        module: matched.row().module(),
+        row: matched.row().uuid(),
+        consumer: verified.subscriber,
+    };
+    if !lock_live(&mut savepoint, &consent)
+        .await
+        .map_err(internal)?
+    {
+        return Err(JobError::Forbidden);
+    }
     let job = insert(
         &mut savepoint,
         registry,
@@ -88,100 +103,6 @@ fn verify<'a>(
         approval: approval?,
         matched,
     })
-}
-
-/// Rechecks the approval and holds what it depends on until the delivery ends, so a
-/// revocation either waits for this delivery or is seen by it.
-///
-/// A real delivery already holds the binding in share mode, taken before its receipts.
-/// That cannot deadlock while code that locks a binding exclusively holds its creator's
-/// membership and grant in share mode at most.
-async fn lock_live_approval(
-    conn: &mut PgConnection,
-    verified: &Verified<'_>,
-) -> Result<(), JobError> {
-    let (household, matched) = (verified.household, verified.matched);
-    let (creator, tuple): (Uuid, Option<Uuid>) = sqlx::query_as(
-        "SELECT creator_id, tuple_id FROM core.record_approvals \
-         WHERE household_id = $1 AND binding_id = $2 AND approval_id = $3",
-    )
-    .bind(household)
-    .bind(matched.binding())
-    .bind(verified.approval)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal)?
-    .ok_or(JobError::Forbidden)?;
-    sqlx::query(
-        "SELECT 1 FROM core.memberships \
-         WHERE household_id = $1 AND account_id = $2 FOR KEY SHARE",
-    )
-    .bind(household)
-    .bind(creator)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal)?
-    .ok_or(JobError::Forbidden)?;
-    if let Some(tuple) = tuple {
-        sqlx::query(
-            "SELECT 1 FROM core.authz_tuples WHERE household_id = $1 AND id = $2 FOR SHARE",
-        )
-        .bind(household)
-        .bind(tuple)
-        .fetch_optional(&mut *conn)
-        .await
-        .map_err(internal)?
-        .ok_or(JobError::Forbidden)?;
-    }
-    sqlx::query(
-        "SELECT 1 FROM core.record_comparisons \
-         WHERE household_id = $1 AND binding_id = $2 AND generation = $3 \
-           AND module = $4 AND row_id = $5 AND consumer = $6 AND creator_id = $7 \
-         FOR SHARE",
-    )
-    .bind(household)
-    .bind(matched.binding())
-    .bind(matched.generation())
-    .bind(matched.row().module())
-    .bind(matched.row().uuid())
-    .bind(verified.subscriber)
-    .bind(creator)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal)?
-    .ok_or(JobError::Forbidden)?;
-    sqlx::query(
-        "SELECT 1 FROM core.record_approvals \
-         WHERE household_id = $1 AND binding_id = $2 AND approval_id = $3 \
-           AND generation = $4 AND consumer = $5 \
-         FOR SHARE",
-    )
-    .bind(household)
-    .bind(matched.binding())
-    .bind(verified.approval)
-    .bind(matched.generation())
-    .bind(verified.subscriber)
-    .fetch_optional(&mut *conn)
-    .await
-    .map_err(internal)?
-    .ok_or(JobError::Forbidden)?;
-    // Checked last: a grant can lapse while the locks above are waited for.
-    let live: bool = sqlx::query_scalar(
-        "SELECT $2::uuid IS NULL OR EXISTS ( \
-           SELECT 1 FROM core.authz_tuples \
-           WHERE household_id = $1 AND id = $2 \
-             AND (expires_at IS NULL OR expires_at > clock_timestamp()))",
-    )
-    .bind(household)
-    .bind(tuple)
-    .fetch_one(conn)
-    .await
-    .map_err(internal)?;
-    if live {
-        Ok(())
-    } else {
-        Err(JobError::Forbidden)
-    }
 }
 
 /// Binds the crossing to `job`; refuses a crossing that already has an execution. The key
