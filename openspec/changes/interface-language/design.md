@@ -139,7 +139,7 @@ in English and says so in `lang`.
 
 The consent page is the one that shows words of others. A module can give the title of each
 MCP tool, and the clause for when Stube asks, in other languages (`title_in` and
-`may_always_confirm_in` on `ToolSpec`, by primary language tag; module contract 1.62,
+`may_always_confirm_in` on `ToolSpec`, by primary language tag; module contract 1.61,
 additive). The words fit "du" and "Sie". Only the consent page reads them: `tools/list` stays
 English, as all texts of MCP tools do. A title without the reader's language stays English and
 is marked `lang="en"`; a clause without it follows a colon. Every bundled tool has German
