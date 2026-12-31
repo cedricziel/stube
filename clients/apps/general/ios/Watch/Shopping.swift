@@ -149,6 +149,7 @@ struct Shopping {
   private(set) var conflict = false
   private var context, selection: String?
   private var pending: (id: UUID, suspended: Bool)?
+  private(set) var face: FaceCount?
   private(set) var page: Page?
   private(set) var updated: Date?
   private(set) var message: String?
@@ -157,7 +158,7 @@ struct Shopping {
   var loading: Bool { pending != nil }
   var deadline: Date? {
     guard let updated else { return nil }
-    let expiry = updated.addingTimeInterval(300)
+    let expiry = updated.addingTimeInterval(FaceCount.lifetime)
     guard selection == Self.todayRoute, let zone = TimeZone(identifier: page?.zone ?? "") else {
       return expiry
     }
@@ -228,6 +229,7 @@ struct Shopping {
 
   mutating func disconnect(at now: Date) {
     pending = nil
+    face = nil
     draft = nil
     message = "Offline"
     page?.chores = nil
@@ -240,6 +242,7 @@ struct Shopping {
   }
 
   mutating func expire(at now: Date) {
+    if face?.value(at: now) == nil { face = nil }
     guard let deadline, now >= deadline else { return }
     draft = nil
     addition = nil
@@ -260,6 +263,7 @@ struct Shopping {
     case "conflict" where request.change != nil || request.completion != nil || request.addition != nil:
       addition = nil
       completion = nil
+      face = nil
       unconfirmed = nil
       conflict = true
       return true
@@ -298,8 +302,13 @@ struct Shopping {
       selection = incoming.selected
       page = incoming
       updated = now
+      face = incoming.name.map { _ in
+        FaceCount(
+          count: incoming.remaining.count, deadline: now.addingTimeInterval(FaceCount.lifetime))
+      }
       message = nil
     default:
+      face = nil
       close()
       completion = nil
       unconfirmed = nil

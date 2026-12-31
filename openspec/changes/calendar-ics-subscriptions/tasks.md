@@ -5,7 +5,7 @@ estimates without generated files. Each group runs its focused checks and the `v
 and passes every applicable required CI check. A group that changes the API runs
 `make api-client`. In each task the named tests come first and fail.
 
-Groups 1 to 3 can be merged one by one. Groups 4 to 8 are one stack and are merged together.
+Groups 1, 2, 3a and 3b can be merged one by one. Groups 4 to 8 are one stack and are merged together.
 The first release is groups 1 to 10, and the form to subscribe comes last in it. Contract 1.59
 and migration 0011 of Calendar are reserved for this change. New Rust tests about subscriptions
 are in `server/crates/stube/tests/calendar_subscriptions.rs`, unless another place is named.
@@ -31,15 +31,20 @@ reads from the home network.
 - [ ] 2.5 Start with `no_record_has_path_or_query`, which reads all log lines and spans at the finest level for a good, a redirected and a failed request, `identity_deny_list_counts_too`, `malformed_deny_range_stops_the_start` and `worker_gets_the_client_too`. Add `[http_outbound] deny`, register the service in server and worker, and amend `notifications-and-outbound`.
 - [ ] 2.6 Start with a check in `scripts/tests` that the operator guide names `[http_outbound] deny` where it describes running in a container. Write the note of design decision 1: what a container does not see, how to find the prefix of the home, an example, and what to do when the prefix changes.
 
-## 3. Cancelled events, and what a feed needs of a file
+## 3a. Cancelled events
 
-About 490 lines. A person sees at once which event of an imported calendar is cancelled.
+About 320 lines. A person sees at once which event of an imported calendar is cancelled.
 
-- [ ] 3.1 Start with `cancelled_series_and_cancelled_day` in `stube-ical`, and `cancelled_parity` and `other_days_answer_as_before` in `tests/calendar.rs`, which compares with the published schema and asks as a person without access and from another household. Add `cancelled` to the days over REST and MCP.
-- [ ] 3.2 Start with "says that an event is cancelled" in the tests of the calendar page, in month, week, day and day list, at 360 pixels, with an axe check, and "a cancelled event is no longer the next one" in `watch_today_test.dart`. Show it on web and Hub, and in English, German and formal German.
+- [x] 3.1 Start with `cancelled_series_and_cancelled_day` in `stube-ical`, and `cancelled_parity` and `other_days_answer_as_before` in `tests/calendar.rs`, which compares with the published schema and asks as a person without access and from another household. Add `cancelled` to the days over REST and MCP.
+- [x] 3.2 Start with "says that an event is cancelled" in the tests of the calendar page, in month, week, day and day list, at 360 pixels, with an axe check, and "a cancelled event is no longer the next one" in `watch_today_test.dart`. Show it on web and Hub, and in English, German and formal German.
+- [x] 3.5 Update `docs/calendar/README.md` for cancelled events, with one picture and its command.
+
+## 3b. What a feed needs of a file
+
+About 320 lines. A feed and an import tell one usable UID apart, and keep a private UID private.
+
 - [ ] 3.3 Start with `alarms_are_taken_out_and_nothing_else`, with folded lines, an alarm without an end and the word `VALARM` in a text, and `left_out_event_names_its_uid`, `event_without_one_uid_is_told_apart`, for none, an empty one, two different ones, the same one twice and damage before and after it, and `import_still_names_an_event_without_uid`, in `stube-ical`. Add them. Amend `calendar-reminders`.
 - [ ] 3.4 Start with `any_private_part_makes_the_series_private` in `stube-ical`, a table of a missing, public, private, confidential, unknown and empty `CLASS`, lower case, two `CLASS` lines in both orders, a private changed day, and a private part that is repeated, damaged, too large or without an end, and `left_out_event_says_that_it_is_private`. Keep the mark for every part, and amend `member-calendars`.
-- [ ] 3.5 Update `docs/calendar/README.md` for cancelled events, with one picture and its command.
 
 ## 4. Store a subscription that nobody can write to
 

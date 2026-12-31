@@ -144,8 +144,9 @@ pub fn module_lock_name(household: HouseholdId, module: &str) -> String {
     format!("stube/household-module/{household}/{module}")
 }
 
-/// How long a commit waits for a change of a module choice that is under way.
-const TOGGLE_WAIT: &str = "2500ms";
+/// How long a commit waits for a change that is under way to a module choice or to the
+/// job it acts for.
+const COMMIT_WAIT: &str = "2500ms";
 
 /// A database transaction bound to one household: row-level security limits its
 /// queries to that household's rows while the binding is in place.
@@ -163,9 +164,57 @@ pub struct HouseholdTx {
     search_path: String,
     /// The module whose data the commit must still be allowed to change.
     guarded_module: Option<String>,
+    /// The job attempt that must still be current at the commit.
+    guarded_job: Option<Box<JobAttempt>>,
     /// Built only by the host (`new` is behind `core-mint`), so only there is it read.
     #[cfg(any(test, feature = "core-mint"))]
     state: TxState,
+}
+
+/// One claim of a job.
+struct JobAttempt {
+    job: uuid::Uuid,
+    claim_token: uuid::Uuid,
+}
+
+impl fmt::Debug for JobAttempt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JobAttempt")
+            .field("job", &self.job)
+            .finish_non_exhaustive()
+    }
+}
+
+impl JobAttempt {
+    /// Holds the job row and says why the commit may not follow. Only the commit comes
+    /// after this: the attempt's own heartbeat updates the row, so holding it any longer
+    /// would cost the attempt its lease.
+    async fn refusal(&self, conn: &mut PgConnection) -> Option<Problem> {
+        let held = async {
+            sqlx::query("SELECT set_config('lock_timeout', $1, true)")
+                .bind(COMMIT_WAIT)
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query_scalar::<_, bool>(
+                "SELECT cancel_requested FROM core.jobs \
+                 WHERE id = $1 AND claim_token = $2 AND state = 'running' FOR SHARE",
+            )
+            .bind(self.job)
+            .bind(self.claim_token)
+            .fetch_optional(conn)
+            .await
+        };
+        match held.await {
+            Ok(Some(false)) => None,
+            Ok(Some(true)) => Some(Problem::core(CoreProblem::Conflict)),
+            // Another attempt decides about the job, so this one reports nothing final.
+            Ok(None) => Some(Problem::core(CoreProblem::NotReady)),
+            Err(error) => {
+                tracing::warn!(%error, "job attempt check failed; rolling back");
+                Some(Problem::core(CoreProblem::NotReady))
+            }
+        }
+    }
 }
 
 #[cfg(any(test, feature = "core-mint"))]
@@ -202,6 +251,7 @@ impl HouseholdTx {
             household,
             search_path,
             guarded_module: None,
+            guarded_job: None,
             state: TxState::default(),
         }
     }
@@ -216,6 +266,14 @@ impl HouseholdTx {
         if module != crate::CORE_ID {
             self.guarded_module = Some(module);
         }
+    }
+
+    /// Makes the commit depend on `job` still running under `claim_token` with no
+    /// cancellation requested.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn guard_job(&mut self, job: uuid::Uuid, claim_token: uuid::Uuid) {
+        self.guarded_job = Some(Box::new(JobAttempt { job, claim_token }));
     }
 
     /// This transaction's state of type `T`, created on first use; for core services
@@ -280,7 +338,9 @@ impl HouseholdTx {
     ///
     /// The transaction is rolled back with `not-found` when the household turned the
     /// module off, `not-ready` when a change of that choice did not finish in time, and
-    /// `internal` when the binding changed. `internal` also when the database fails.
+    /// `internal` when the binding changed. `internal` also when the database fails. A
+    /// transaction the host tied to a job attempt is rolled back with `conflict` when the
+    /// job was cancelled and with `not-ready` when the attempt is no longer current.
     /// The cause is logged.
     pub async fn commit(mut self) -> Result<(), Problem> {
         // The check rides on the query every commit sends, so it costs no round trip.
@@ -295,7 +355,7 @@ impl HouseholdTx {
             )
             .bind(self.household)
             .bind(module.clone())
-            .bind(TOGGLE_WAIT)
+            .bind(COMMIT_WAIT)
             .bind(module_lock_name(self.household, module)),
             None => sqlx::query_as(
                 "SELECT current_setting('stube.household_id', true), \
@@ -329,6 +389,10 @@ impl HouseholdTx {
                 "household transaction binding changed inside the transaction; rolling back"
             );
             Some(Problem::core(CoreProblem::Internal))
+        };
+        let refusal = match (refusal, &self.guarded_job) {
+            (None, Some(attempt)) => attempt.refusal(&mut self.tx).await,
+            (refusal, _) => refusal,
         };
         if let Some(problem) = refusal {
             self.tx.rollback().await.map_err(internal)?;

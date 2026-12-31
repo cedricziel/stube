@@ -58,6 +58,7 @@ Future<Map<String, Object>> watchToday(
           );
           if (page.incomplete) return;
           for (final event in page.items) {
+            if (event.cancelled == true) continue;
             if (event.tooOften && !event.allDay) return;
             if (event.allDay || !event.start.startsWith('${date}T')) {
               continue;

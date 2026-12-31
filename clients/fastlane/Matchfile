@@ -8,6 +8,7 @@ app_identifier([
   "dev.stube.photos",
   "dev.stube.general",
   "dev.stube.general.watchkitapp",
+  "dev.stube.general.watchkitapp.hubtasks",
 ])
 readonly(true)
 git_private_key(ENV["MATCH_GIT_PRIVATE_KEY"]) if ENV["MATCH_GIT_PRIVATE_KEY"]

@@ -73,6 +73,7 @@ export const en = {
   calendar: "Calendar",
   calendars: "Calendars",
   untitled: "Untitled",
+  cancelled: "Cancelled",
   close: "Close",
   cancel: "Cancel",
   tryAgain: "Try again",

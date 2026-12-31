@@ -59,3 +59,9 @@ Ship one group per PR. Start each task with the named failing test. Record simul
 - [x] 4.1 Start with `nextVisibleOccurrenceToday`. Handle recurrence, hidden calendars, local midnight and daylight saving. Link due work to Tasks and refresh after completion.
 - [x] 4.2 Start with `deniedSectionClearsIndependently`. Cover partial failures, empty days and late replies. Document pairing and recovery in the household guide.
 - [ ] 4.3 Run Calendar parity and Watch tests, the stube-ui visual review and physical locked-phone journey. Record REST, MCP, web, Hub and Watch results including denied variants in #2618. Run verify and pass all applicable required CI checks.
+
+## 5. Glance at the last shared list
+
+- [x] 5.1 Start with `faceCountExpires` and `accessLost`. Publish only a confirmed count and deadline and clear on invalidation.
+- [x] 5.2 Start with `test_complication_distribution`. Embed the circular complication, configure Match and verify the signed product.
+- [ ] 5.3 Run Mac tests, unsigned watchOS build, spec-check, verify and CI. Check privacy and launch on a provisioned pair in #2618.

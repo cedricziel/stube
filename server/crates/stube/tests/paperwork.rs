@@ -699,6 +699,23 @@ async fn what_clients_see(pool: &sqlx::PgPool) -> Vec<String> {
     seen
 }
 
+/// Until every event has its place in the order, which the server gives shortly after the write.
+async fn wait_until_in_order(pool: &sqlx::PgPool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        let open: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM core.events WHERE position IS NULL")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        if open == 0 {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{open} events");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
 /// The dates of the documents in search, which decide the order of the results.
 async fn document_dates(pool: &sqlx::PgPool) -> Vec<String> {
     sqlx::query_scalar(
@@ -734,6 +751,7 @@ async fn letters_from_before_the_update_are_listed_without_anyone_acting() {
         sqlx::query(statement).execute(&pool).await.unwrap();
     }
     assert_eq!(without_details(&f, &owner), Vec::<String>::new());
+    wait_until_in_order(&pool).await;
     let (seen, dates) = (what_clients_see(&pool).await, document_dates(&pool).await);
 
     sqlx::query(

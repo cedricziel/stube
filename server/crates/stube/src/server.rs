@@ -199,6 +199,7 @@ impl Loaded {
             .flat_map(|(manifest, _)| manifest.content_reads.iter().copied())
             .collect();
         let mut context_modules = selected.clone();
+        context_modules.extend(action_modules(&order, &selected, &engines.contributions));
         context_modules.extend(
             engines
                 .contributions
@@ -242,9 +243,11 @@ impl Loaded {
         crate::thumbnails::start(&thumbnails, &services, &sections).await;
 
         let mut handlers = Vec::new();
+        let mut contexts = BTreeMap::new();
         for (manifest, module) in order.iter().filter(|(m, _)| context_modules.contains(m.id)) {
             let section = sections.get(manifest.id).cloned().unwrap_or(Value::Null);
             let context = crate::ctx::module_ctx(manifest, section, &services)?;
+            contexts.insert(manifest.id, context.clone());
             if selected.contains(manifest.id) {
                 handlers.push((manifest.id, module, context));
             }
@@ -268,14 +271,49 @@ impl Loaded {
             &contributions,
         );
 
-        Ok(WorkerServices {
+        let mut runtime_kinds = (*kinds).clone();
+        runtime_kinds.run_actions(Arc::new(crate::actions::Actions {
             db: services.db.clone(),
             kinds,
+            contributions,
+            contexts,
+        }));
+        Ok(WorkerServices {
+            db: services.db.clone(),
+            kinds: Arc::new(runtime_kinds),
             subscriptions,
             jobs,
             _scratch: scratch,
         })
     }
+}
+
+/// The modules a worker needs beside `selected` so that their jobs can run approved
+/// actions: every owner of an action and of a comparison source.
+fn action_modules(
+    order: &stube_sdk::StartupOrder<'_>,
+    selected: &BTreeSet<&'static str>,
+    contributions: &AllContributions,
+) -> BTreeSet<&'static str> {
+    let compares = |manifest: &Manifest| {
+        manifest
+            .capabilities
+            .iter()
+            .any(|capability| capability.name() == Capability::RecordComparisons.name())
+    };
+    let comparing: BTreeSet<_> = order
+        .iter()
+        .filter(|(manifest, _)| compares(manifest))
+        .map(|(manifest, _)| manifest.id)
+        .collect();
+    if comparing.is_disjoint(selected) {
+        return BTreeSet::new();
+    }
+    contributions
+        .get::<Box<dyn stube_sdk::actions::ActionHandler>>()
+        .map(|(owner, _)| owner)
+        .chain(comparing)
+        .collect()
 }
 
 pub(crate) struct WorkerServices {
@@ -1292,6 +1330,12 @@ pub async fn serve(
         );
     }
     let sweepers = stube_gateway::Sweepers::spawn(&services.db);
+    let actions = crate::actions::Actions {
+        db: services.db.clone(),
+        kinds: Arc::clone(&services.kind_registry),
+        contributions: Arc::clone(&contributions),
+        contexts: snapshot_contexts.get().cloned().unwrap_or_default(),
+    };
     let snapshot_pager = Arc::new(ContributionSnapshotPager {
         contributions: Arc::clone(&contributions),
         contexts: snapshot_contexts,
@@ -1307,6 +1351,7 @@ pub async fn serve(
     );
     let mut runtime_kinds = (*services.kind_registry).clone();
     runtime_kinds.register(stube_sdk::CORE_ID, backfill.kind());
+    runtime_kinds.run_actions(Arc::new(actions));
     let runtime_kinds = Arc::new(runtime_kinds);
     // The job and event loops (D5, D11): every queue configured `run_in = "serve"`.
     let jobs = stube_jobs::runtime::Runtime::start(

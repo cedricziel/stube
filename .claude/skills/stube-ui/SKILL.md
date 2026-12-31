@@ -38,6 +38,8 @@ The Flutter workspace has no tvOS target. In `clients/apps/tv` use SwiftUI syste
 | Hub Watch companion | `clients/apps/general/ios` | watchOS runs a separate SwiftUI target. Use native controls and system styles. Hub owns sign-in, household selection and API access. Pass only the fields each view needs over WatchConnectivity. For checks and undo, revalidate shared membership on the phone and keep the original revision and idempotency key on retry. For weekly completions recheck the signed-in assignee and shared list, keep the displayed date and key on retry, and never take over. For Today, pass the phone’s local day and IANA zone to Calendar, request shown occurrences and keep section failures independent. Verify refresh with the paired phone locked before expanding the companion. |
 | Login, consent, share pages      | identity's `pages` (askama templates)                            | Server-rendered with one stylesheet and a strict CSP; forms carry CSRF tokens. No client framework.                                    |
 
+The Hub Watch complication uses WidgetKit. Only the unchecked count and five-minute deadline cross the watchOS App Group boundary. Keep WidgetKit previews anonymous and clear the timeline on known access loss.
+
 ## What a module declares
 
 A module never ships navigation code. It declares a `ClientSurface` (nav entry, deep-link routes, "open with" handlers by MIME type, share targets) and a `SettingsSchema` (JSON Schema). The clients render navigation and settings from these. See core-foundation design D14 and D16.
