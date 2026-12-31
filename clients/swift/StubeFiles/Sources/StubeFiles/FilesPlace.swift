@@ -30,11 +30,12 @@ public actor FilesPlace {
     private static let batch = 100
 
     private let homeName: String
-    private let client: @Sendable () async throws -> StubeClient
+    private let client: @Sendable (_ fresh: Bool) async throws -> StubeClient
     private var spaces: [FilesSpace] = []
 
-    /// `client` is asked before every request, so it can renew the sign-in.
-    public init(homeName: String, client: @escaping @Sendable () async throws -> StubeClient) {
+    /// `client` is asked before every request, and for a `fresh` one after the server refused
+    /// its token. Pass `SignIn.client(fresh:)`.
+    public init(homeName: String, client: @escaping @Sendable (_ fresh: Bool) async throws -> StubeClient) {
         self.homeName = homeName
         self.client = client
     }
@@ -44,8 +45,8 @@ public actor FilesPlace {
     }
 
     public func children(of folder: String, after cursor: String?) async throws -> PlacePage {
-        let page = try await missingIsGone {
-            try await client().listFolderChildren(id: Self.local(folder), cursor: cursor, limit: 200)
+        let page = try await ask {
+            try await $0.listFolderChildren(id: Self.local(folder), cursor: cursor, limit: 200)
         }
         return PlacePage(items: try await items(page.items), next: page.nextCursor)
     }
@@ -77,7 +78,7 @@ public actor FilesPlace {
 
         let page: FilesChanges
         do {
-            page = try await missingIsGone { try await client().listSpaceChanges(id: id, since: known.state) }
+            page = try await ask { try await $0.listSpaceChanges(id: id, since: known.state) }
         } catch let error as StubeResponseError where error.status == 410 {
             throw PlaceError.expired
         } catch PlaceError.gone {
@@ -99,7 +100,7 @@ public actor FilesPlace {
         var found: [FilesNode] = []
         for start in stride(from: 0, to: ids.count, by: Self.batch) {
             let some = Array(ids[start..<min(start + Self.batch, ids.count)])
-            found += try await client().batchStatNodes(body: FilesNodeIds(ids: some)).items
+            found += try await ask { try await $0.batchStatNodes(body: FilesNodeIds(ids: some)) }.items
         }
         return try await items(found)
     }
@@ -117,15 +118,25 @@ public actor FilesPlace {
     }
 
     private func readSpaces() async throws -> [FilesSpace] {
-        spaces = try await client().listSpaces().items
+        spaces = try await ask { try await $0.listSpaces() }.items
         return spaces
     }
 
-    private func missingIsGone<Answer: Sendable>(_ ask: () async throws -> Answer) async throws -> Answer {
+    private func ask<Answer: Sendable>(
+        _ question: @Sendable (StubeClient) async throws -> Answer
+    ) async throws -> Answer {
         do {
-            return try await ask()
-        } catch let error as StubeResponseError where error.status == 404 {
-            throw PlaceError.gone
+            do {
+                return try await question(client(false))
+            } catch let error as StubeResponseError where error.status == 401 {
+                return try await question(client(true))
+            }
+        } catch let error as StubeResponseError {
+            switch error.status {
+            case 401: throw SignInError.ended
+            case 404: throw PlaceError.gone
+            default: throw error
+            }
         }
     }
 

@@ -18,14 +18,29 @@ public struct StubeClient: Sendable {
 
     /// Throws `StubeClientError.origin` unless `origin` is an HTTPS address without a path.
     public init(origin: String, token: String, session: URLSession) throws {
+        self.origin = try Self.checked(origin)
+        self.token = token
+        self.session = session
+    }
+
+    /// A form to send to the token endpoint of `origin`, still without a body and without a
+    /// bearer token. Throws `StubeClientError.origin` as `init` does.
+    public static func tokenRequest(origin: String) throws -> URLRequest {
+        guard let url = URL(string: try checked(origin) + "/oauth/token") else { throw StubeClientError.origin }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        return request
+    }
+
+    private static func checked(_ origin: String) throws -> String {
         guard let url = URL(string: origin, encodingInvalidCharacters: false),
             url.scheme == "https", let host = url.host, !host.isEmpty,
             url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
             ["", "/"].contains(url.path)
         else { throw StubeClientError.origin }
-        self.origin = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
-        self.token = token
-        self.session = session
+        return origin.hasSuffix("/") ? String(origin.dropLast()) : origin
     }
 
     func request(_ path: [String], query: [(String, String?)]) throws -> URLRequest {
@@ -95,8 +110,8 @@ private let unreserved = CharacterSet(
 
 /// A redirect could carry the token to another server. Foundation on Linux (Swift 6.0) ignores this
 /// delegate, so there the session has to refuse redirects itself.
-final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(
+public final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    public func urlSession(
         _ session: URLSession, task: URLSessionTask,
         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
         completionHandler: @escaping @Sendable (URLRequest?) -> Void
