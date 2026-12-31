@@ -49,10 +49,13 @@ pub(super) struct PhotosSplitPerson {
 }
 
 impl PhotosSplitPerson {
+    /// The faces as they are named, also twice, so that a fault can point at each.
     fn parse(body: &[u8]) -> Result<(Vec<Uuid>, Option<String>), Problem> {
         let body: Self = serde_json::from_slice(body)
             .map_err(|error| Problem::validation([FieldError::new("", error.to_string())]))?;
-        let faces = distinct(&body.faces, "faces", "face", MAX_FACES)?;
+        distinct(&body.faces, "faces", "face", MAX_FACES)?;
+        let faces = body.faces.iter().filter_map(|id| uuid_of(id, "face"));
+        let faces = faces.collect();
         let name = body.name.as_deref().map(|name| {
             trimmed(name).ok_or_else(|| Problem::validation([FieldError::new("/name", NAME_FAULT)]))
         });
@@ -137,13 +140,13 @@ async fn hold_people(
         .collect())
 }
 
-/// Makes somebody new, called `name`, of `faces`, which are `person`'s so far.
+/// Makes somebody new, called `name`, of the faces `named`, which are `person`'s so far.
 async fn split(
     store: &PhotosStore,
     scope: &TxScope,
     principal: &Principal,
     person: Uuid,
-    (faces, name): (&[Uuid], Option<&str>),
+    (named, name): (&[Uuid], Option<&str>),
     completion: Option<&IdempotencyCompletion>,
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
@@ -153,7 +156,9 @@ async fn split(
     if !is_on {
         return Err(faces_disabled());
     }
-    let held = hold(&mut tx, faces).await?;
+    let faces: BTreeSet<Uuid> = named.iter().copied().collect();
+    let faces = Vec::from_iter(faces);
+    let held = hold(&mut tx, &faces).await?;
     let before = hold_people(&mut tx, &[person]).await?;
     // Read last: what the caller sees may have changed while this waited.
     let (_, seen) = store.seen(&mut tx, principal).await?;
@@ -168,7 +173,7 @@ async fn split(
         .filter(|face| face.person_id == Some(person))
         .map(|face| face.id)
         .collect();
-    let faults: Vec<FieldError> = faces
+    let faults: Vec<FieldError> = named
         .iter()
         .enumerate()
         .filter(|(_, face)| !theirs.contains(face))
@@ -186,7 +191,7 @@ async fn split(
         .execute(tx.conn())
         .await
         .map_err(|error| Problem::internal(&error))?;
-    give(&mut tx, faces, new).await?;
+    give(&mut tx, &faces, new).await?;
     let row = row_of(&mut tx, &seen, new).await?;
     let created = people::state(row.revision, row.hidden);
     people::publish(ctx, &mut tx, CREATED, new, &created).await?;

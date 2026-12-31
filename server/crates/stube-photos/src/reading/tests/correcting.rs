@@ -4,7 +4,7 @@ use axum::body::Body;
 use http::{Method, Request, header};
 use serde_json::Value;
 
-use super::grouping::like_anna;
+use super::grouping::{MODEL, like_anna};
 use super::seeing::{global, link};
 use super::*;
 use crate::test_support::{through_album, wait_for_lock_waiter};
@@ -150,7 +150,7 @@ async fn a_split_that_does_not_fit_is_refused() {
     nameless["name"] = json!("  ");
     for (body, pointer) in [
         (of(&[annas, bens]), "/faces/1"),
-        (of(&[annas, bens, annas, bens]), "/faces/1"),
+        (of(&[annas, annas, bens]), "/faces/2"),
         (of(&[]), "/faces"),
         (of(&vec![annas; 501]), "/faces"),
         (json!({"faces": [global("person", anna)]}), "/faces/0"),
@@ -284,6 +284,51 @@ async fn a_face_that_is_not_theirs_never_comes_back() {
     assert_eq!(world.person_of(faces[0]).await, None);
     // Nobody's already.
     assert_eq!(world.assign(&alice, faces[0], None).await, (200, taken));
+}
+
+#[tokio::test]
+async fn a_grouping_that_runs_meanwhile_does_not_undo_what_somebody_says() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let (anna, ben) = (
+        world.person(Some("Anna"), false).await,
+        world.person(Some("Ben"), false).await,
+    );
+    world.face(like_anna(1.0, 1), Some(anna)).await;
+    world.shown(ben, &alice).await;
+    let face = world.face(like_anna(0.9, 1), None).await;
+    world.belongs(world.photo_of_face(face).await, &alice).await;
+    let ctx = world.reading.store.ctx().unwrap();
+    let waiting = cluster::next(ctx, &world.scope(), MODEL).await.unwrap();
+    let found = world.found(1000).await;
+
+    assert_eq!(world.assign(&alice, face, Some(ben)).await.0, 200);
+    let written = cluster::write(ctx, &world.scope(), &waiting, &found).await;
+    assert!(written.unwrap());
+    assert_eq!(
+        world.person_of(face).await,
+        Some((ben, "manual".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn a_face_that_is_nobodys_may_begin_somebody_new() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let anna = world.person(Some("Anna"), false).await;
+    let photo = world.shows(anna, &alice).await;
+    let face = world.face_in(photo).await;
+    let tried = "UPDATE m_photos.ml_faces SET seed_tried = true WHERE asset_id = $1";
+    world.run(tried, photo).await;
+
+    assert_eq!(world.assign(&alice, face, None).await.0, 200);
+    let mut tx = begin(world.test_db.db(), world.home).await;
+    let tried: bool = sqlx::query_scalar("SELECT seed_tried FROM m_photos.ml_faces WHERE id = $1")
+        .bind(face)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+    assert!(!tried);
 }
 
 #[tokio::test]

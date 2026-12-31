@@ -109,6 +109,42 @@ fn corrections_happen_once(f: &Fixture, anna: &str, photo: &str) {
     assert_eq!(back.body["person"]["id"], anna, "{}", back.text);
 }
 
+/// Bob says that the one face he sees is `anna`, and then that it is somebody new. While he does
+/// not see her he does not get the first answer again. Gives both requests, to repeat them later.
+fn bob_corrects(f: &Fixture, as_bob: &str, anna: &str, face: &str) -> [Correction; 2] {
+    let owner = f.token("user", SCOPES, "/api", f.home);
+    let id = anna.rsplit(':').next().unwrap();
+    let path = format!("/api/photos/v1/faces/{face}/person");
+    let given = |person: Option<&str>| {
+        let reply = f.rest(&owner, "PUT", &path, Some(json!({"person": person})));
+        assert_eq!(reply.status, 200, "{}", reply.text);
+    };
+    let assign = ("PUT", path.clone(), json!({"person": anna}).to_string());
+    for _ in 0..2 {
+        assert_eq!(repeat(f, as_bob, &assign).status, 200);
+    }
+    given(None);
+    let refused = repeat(f, as_bob, &assign);
+    assert_eq!(refused.status, 404, "he sees the face, but her no more");
+    given(Some(anna));
+
+    let faces = json!({"faces": [format!("stube:photos:face:{face}")], "name": "Lena"});
+    let split = format!("/api/photos/v1/persons/{id}/split");
+    let split = ("POST", split, faces.to_string());
+    for _ in 0..2 {
+        assert_eq!(repeat(f, as_bob, &split).status, 201);
+    }
+    given(Some(anna));
+    [assign, split]
+}
+
+type Correction = (&'static str, String, String);
+
+fn repeat(f: &Fixture, token: &str, (method, path, body): &Correction) -> Reply {
+    let key = [("Idempotency-Key", format!("\"bob {method}\""))];
+    f.rest_with_headers(token, method, path, &key, Some(body))
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() {
     let fake = fake_worker().await;
@@ -191,6 +227,7 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     assert_eq!(updated, 1);
 
     corrections_happen_once(&f, &anna, &all[2]);
+    let corrections = bob_corrects(&f, &as_bob, &anna, found);
     assert_eq!(photos(&f, f.account, &anna), all);
 
     // Whoever does not see her any more does not get the earlier answer either.
@@ -201,6 +238,10 @@ async fn members_open_a_persons_photos_and_see_only_their_own_and_shared_ones() 
     wait_for(&admin, gone).await;
     let again = f.rest_with_headers(&as_bob, "PATCH", &path, &headers, Some(&name));
     assert_eq!((again.status, again.problem()), (404, not_found));
+    for request in &corrections {
+        let again = repeat(&f, &as_bob, request);
+        assert_eq!((again.status, again.problem()), (404, not_found));
+    }
 
     switch(false);
     assert_eq!(f.rest(&owner, "GET", &path, None).status, 404);

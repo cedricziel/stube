@@ -409,7 +409,7 @@ Hidden persons SHALL be omitted from listings unless `include_hidden=true`, and 
 
 ### Requirement: Splitting a person and reassigning faces
 
-`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL move those faces into a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both SHALL require `edit` on, and the visible-face rule for, every person involved (else 404), `view` on the assets, and `Idempotency-Key`.
+`POST /api/photos/v1/persons/{id}/split` with `{"faces": [1 to 500 face IDs], "name"?}` and MCP `photos_split_person` SHALL make them a new person as `manual` and answer 201. `PUT /api/photos/v1/faces/{id}/person` with `{"person": ID | null}` and MCP `photos_assign_face` SHALL assign a face manually, or with `null` detach and reject it. Both support `Idempotency-Key` and SHALL require `edit` on, and the visible-face rule for, everybody involved (else 404) and `view` on the assets.
 
 #### Scenario: Split
 
