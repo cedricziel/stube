@@ -168,12 +168,24 @@ impl Contribution for EventSubscriber {
 }
 
 /// A host-minted private comparison match attached to a household delivery.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct RecordMatch {
     binding: uuid::Uuid,
     generation: i64,
     row: GlobalId,
     revision: i64,
+    /// Host-only identity shared by clones of the same mint.
+    #[cfg(any(test, feature = "core-mint"))]
+    identity: Arc<()>,
+}
+
+impl PartialEq for RecordMatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.binding == other.binding
+            && self.generation == other.generation
+            && self.row == other.row
+            && self.revision == other.revision
+    }
 }
 
 impl RecordMatch {
@@ -182,13 +194,21 @@ impl RecordMatch {
     #[doc(hidden)]
     #[cfg(any(test, feature = "core-mint"))]
     #[must_use]
-    pub const fn mint(binding: uuid::Uuid, generation: i64, row: GlobalId, revision: i64) -> Self {
+    pub fn mint(binding: uuid::Uuid, generation: i64, row: GlobalId, revision: i64) -> Self {
         Self {
             binding,
             generation,
             row,
             revision,
+            identity: Arc::new(()),
         }
+    }
+
+    /// Whether both values came from the same host mint; clones keep it.
+    #[must_use]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn same_mint(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.identity, &other.identity)
     }
 
     /// The comparison binding UUID.

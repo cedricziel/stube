@@ -50,3 +50,7 @@
 ## 12. Host Contacts inside Hub
 
 - [x] 12.1 Start with `contacts_open_inside_hub` to verify the authenticated in-app view. Request Contacts scopes only on servers advertising the module.
+
+## 13. A quieter contact page
+
+- [x] 13.1 Keep Delete under the contact's actions; prove with the web test `asks before deleting`.

@@ -121,3 +121,8 @@ correction through web, Hub, REST and MCP.
 #### Scenario: Denied write or replay
 - **WHEN** a guest attempts creation, correction or replay through either surface
 - **THEN** both return 403 urn:stube:problem:forbidden without disclosing or modifying a card
+
+#### Scenario: Deleting is out of the way
+
+- **WHEN** a member who may change a contact opens its page on the web
+- **THEN** Edit is a button and Delete is under a button named for that contact's actions, and it still asks before it deletes

@@ -640,6 +640,92 @@ final class BackupLedger {
     },
   );
 
+  /// The other shared-album items that [blake3] is recorded for, as what they hold in Files or
+  /// are about to send, though they were taken at another time than the item of [key]. iOS can
+  /// hand out one shared item's file for another (mobile-apps A43), so at most one of them is
+  /// right. Items whose time is unknown, or the same, are no sign of that.
+  Future<List<AssetRow>> sharedWithSameBytes(AssetKey key, String blake3) =>
+      _read(() async {
+        final row = await _require(key);
+        final takenAt = row.takenAt;
+        if (takenAt == null || row.sharedAlbumIds == null) return const [];
+        return (_db.select(_db.assets)..where(
+              (a) =>
+                  _sharedAndDated(a, key.deviceId) &
+                  a.localId.equals(key.localId).not() &
+                  a.takenAt.equals(takenAt).not() &
+                  (a.fileBlake3.equals(blake3) | a.blake3.equals(blake3)),
+            ))
+            .get();
+      });
+
+  /// The local ids of the backed-up shared-album items of [deviceId] that hold the same bytes
+  /// as one taken at another time.
+  Future<Set<String>> sharedMixups(String deviceId) => _read(() async {
+    final rows =
+        await (_db.select(_db.assets)..where(
+              (a) =>
+                  _sharedAndDated(a, deviceId) &
+                  a.status.equals('done') &
+                  a.fileBlake3.isNotNull(),
+            ))
+            .get();
+    final sharing = <String, List<AssetRow>>{};
+    for (final row in rows) {
+      (sharing[row.fileBlake3!] ??= []).add(row);
+    }
+    return {
+      for (final group in sharing.values)
+        if ({for (final row in group) row.takenAt}.length > 1)
+          for (final row in group) row.localId,
+    };
+  });
+
+  Expression<bool> _sharedAndDated($AssetsTable a, String deviceId) =>
+      a.deviceId.equals(deviceId) &
+      a.sharedAlbumIds.isNotNull() &
+      a.takenAt.isNotNull();
+
+  /// Has the backed-up shared items [localIds] read again. Their Files links stay until a read
+  /// says whether they are theirs.
+  Future<void> readSharedAgain(String deviceId, Set<String> localIds) =>
+      _tx(() async {
+        for (final localId in localIds) {
+          await _setParts(
+            deviceId,
+            localId,
+            (row) => row.status == 'done' && row.sharedAlbumIds != null,
+            const AssetsCompanion(
+              status: Value('pending'),
+              blake3: Value(null),
+              size: Value(null),
+              attempts: Value(0),
+              lastProblem: Value(null),
+              retryNotBefore: Value(null),
+            ),
+          );
+        }
+      });
+
+  /// Forgets the Files link of a row being read whose file turned out to hold another item's
+  /// bytes: nothing of this item is backed up, and it is sent under its own name. The file
+  /// itself stays in Files.
+  Future<void> dropWrongLink(AssetKey key) => _tx(() async {
+    final row = await _require(key);
+    if (row.status != 'hashing') {
+      throw LedgerInvalidTransition(from: row.status, to: 'hashing');
+    }
+    await _update(
+      key,
+      const AssetsCompanion(
+        fileId: Value(null),
+        fileName: Value(null),
+        fileBlake3: Value(null),
+        fileSize: Value(null),
+      ),
+    );
+  });
+
   /// Drops the resources of [deviceId] that wait as [holdShared] left them and whose asset
   /// [keep] does not want. One with a Files link stays.
   Future<void> dropSharedWaiting(

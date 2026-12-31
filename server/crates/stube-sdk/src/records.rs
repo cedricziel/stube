@@ -1,7 +1,8 @@
 //! Typed household collections. The host binds the module and owns transactions.
-use crate::{BoxFuture, IdempotencyCompletion, Principal, Problem};
+use crate::{BoxFuture, HouseholdTx, IdempotencyCompletion, Principal, Problem};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::fmt;
 use uuid::Uuid;
 
 /// The caller's current collection rights.
@@ -221,6 +222,44 @@ pub struct ComparisonSource {
     pub stock: crate::GlobalId,
     /// Global ID of the minimum decimal field.
     pub minimum: crate::GlobalId,
+}
+
+/// A member's confirmed comparison before the host binds it to an execution.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ComparisonApproval {
+    /// Global ID of the comparison rule.
+    pub rule: crate::GlobalId,
+    /// The exact approved rule generation.
+    pub generation: i64,
+    /// The comparison binding UUID.
+    pub binding: Uuid,
+    /// The registered consumer subscriber.
+    pub consumer: String,
+    /// The confirmed comparison source.
+    pub source: ComparisonSource,
+    /// The approved action.
+    pub action: String,
+    /// The approved target object.
+    pub target: crate::GlobalId,
+    /// The confirmed action input.
+    pub input: serde_json::Value,
+}
+
+impl fmt::Debug for ComparisonApproval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComparisonApproval").finish_non_exhaustive()
+    }
+}
+
+/// Host-owned comparison approvals; only the host confirms and binds them.
+pub trait ComparisonApprovals: Send + Sync {
+    /// Confirms `approval` for `actor` inside the household transaction `tx`.
+    fn confirm<'a>(
+        &'a self,
+        actor: &'a Principal,
+        tx: &'a mut HouseholdTx,
+        approval: ComparisonApproval,
+    ) -> BoxFuture<'a, Result<(), Problem>>;
 }
 
 /// A single authorized inventory snapshot. Drop it to cancel a download.

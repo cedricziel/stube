@@ -19,6 +19,7 @@ use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
 use crate::ctx::CapabilityError;
+use crate::events::{DeliveryTx, RecordMatch};
 use crate::ids::HouseholdId;
 use crate::module::Capability;
 use crate::problem::{CoreProblem, Problem};
@@ -131,6 +132,9 @@ pub enum JobError {
     /// The job's claim is no longer current; the handler's transaction must roll back.
     #[error("lease-lost")]
     LeaseLost,
+    /// The caller lacks the host-issued authority this request requires.
+    #[error("forbidden")]
+    Forbidden,
     /// A request field is invalid, e.g. a payload that is not JSON or a bad cron line.
     #[error("invalid {field}: {reason}")]
     Invalid {
@@ -155,6 +159,7 @@ impl JobError {
     pub fn into_problem(self) -> Problem {
         match self {
             Self::ModuleDisabled => Problem::core(CoreProblem::NotFound).not_replayable(),
+            Self::Forbidden => Problem::core(CoreProblem::Forbidden),
             other => Problem::internal(&other),
         }
     }
@@ -298,6 +303,18 @@ pub trait Jobs: Send + Sync {
         tx: &'a mut HouseholdTx,
         name: &'a str,
     ) -> BoxFuture<'a, Result<(), JobError>>;
+
+    /// Enqueues a job for `matched`, a host-issued match from the current `delivery`.
+    /// The default refuses so a legacy implementation never falls back to an ordinary
+    /// enqueue.
+    fn enqueue_matched<'a>(
+        &'a self,
+        _delivery: &'a mut DeliveryTx,
+        _matched: &'a RecordMatch,
+        _req: EnqueueRequest,
+    ) -> BoxFuture<'a, Result<JobId, JobError>> {
+        Box::pin(async { Err(JobError::Forbidden) })
+    }
 }
 
 /// Runs claimed jobs of one kind. Handlers get no open transaction: they open short

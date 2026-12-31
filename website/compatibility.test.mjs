@@ -41,3 +41,13 @@ test("flags rclone 1.60.1 partial writes and same-size copy skips", () => {
   assert.match(text, /Do not rely on this command for backups/);
   assert.match(text, /Stube 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13, app rclone 1\.60\.1\+dfsg-2\+b5 \(v1\.60\.1-DEV\), generic WebDAV vendor other, Debian 12\.15 amd64, 2026-12-31\]\(https:\/\/github\.com\/cedricziel\/stube\/issues\/2635#rclone-webdav-on-debian-12\)/);
 });
+
+test("records Thunderbird VTODO ratings, evidence, discovery warning and workaround", () => {
+  const data = loadMatrix();
+  const row = data.clients.find(c => c.app === "Thunderbird" && c.workflow === "CalDAV VTODO");
+  assert.deepEqual(row.results, ["Verified", "Verified", "Verified", "Partial", "U", "U", "Verified"]);
+  const text = render(data);
+  assert.match(text, /Thunderbird warning:.*full `\/dav\/tasks\/` address.*workaround: complete weekly chores in Stube/is);
+  assert.match(text, /Ticking a weekly chore in this Thunderbird version can make its due date and assignee disappear from Stube.*\[issue #3344\]\(https:\/\/github\.com\/cedricziel\/stube\/issues\/3344\)/s);
+  assert.match(text, /Stube 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13, app Thunderbird 153\.9\.0esr build 20261207181813, Debian 12\.15 amd64, 2026-12-31\]\(https:\/\/github\.com\/cedricziel\/stube\/issues\/2635#thunderbird-tasks-on-debian-12\)/);
+});

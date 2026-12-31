@@ -81,7 +81,11 @@ test("opens a person in German", async () => {
     "Webseite",
   ])
     expect(shown).toContain(words);
-  for (const name of ["Bearbeiten", "Löschen", "Nach Privat verschieben"])
+  for (const name of [
+    "Bearbeiten",
+    "Aktionen für Dr. Ada Example",
+    "Nach Privat verschieben",
+  ])
     expect(screen.getByRole("button", { name })).toBeTruthy();
   expect(
     screen.getByText(/^Kontakte mit dem Hinweis „Privat“ siehst nur du\./),

@@ -10,6 +10,8 @@ Check your app or explore the [roadmap](roadmap.md).
 
 > **rclone warning:** With rclone 1.60.1 in generic WebDAV mode, plain `rclone copy` can report success and skip edits if file size stays the same. `--ignore-times` transfers every file again, including unchanged files. Do not rely on this command for backups.
 
+> **Thunderbird warning:** Discovery used the full `/dav/tasks/` address. Ticking a weekly chore in this Thunderbird version can make its due date and assignee disappear from Stube ([issue #3344](https://github.com/cedricziel/stube/issues/3344)). Workaround: complete weekly chores in Stube.
+
 | App | Workflow | Discover | Sign in | Read | Write | Delta sync | Conflicts | Revoke | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Apple Calendar | CalDAV events | U | U | U | U | U | U | U | — |
@@ -17,7 +19,7 @@ Check your app or explore the [roadmap](roadmap.md).
 | Apple Reminders | CalDAV VTODO | U | U | U | U | U | U | U | — |
 | Thunderbird | CalDAV events | U | U | U | U | U | U | U | — |
 | Thunderbird | CardDAV contacts | U | U | U | U | U | U | U | — |
-| Thunderbird | CalDAV VTODO | U | U | U | U | U | U | U | — |
+| Thunderbird | CalDAV VTODO | Verified | Verified | Verified | Partial | U | U | Verified | [Stube 671dc9458a1a66cacb3cd13bd7c40e3e56f78a13, app Thunderbird 153.9.0esr build 20261207181813, Debian 12.15 amd64, 2026-12-31](https://github.com/cedricziel/stube/issues/2635#thunderbird-tasks-on-debian-12) |
 | DAVx⁵ on Android | CalDAV events | U | U | U | U | U | U | U | — |
 | DAVx⁵ on Android | CardDAV contacts | U | U | U | U | U | U | U | — |
 | DAVx⁵ + Tasks.org | CalDAV VTODO | U | U | U | U | U | U | U | — |

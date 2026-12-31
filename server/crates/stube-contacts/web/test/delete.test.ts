@@ -11,20 +11,27 @@ async function ask() {
   const fake = new Fake({ "ada.vcf": ada, "shop.vcf": shop });
   const shown = show(fake);
   await shown.choose(/Ada/);
-  await shown.press("Delete");
+  await shown.remove();
   await shown.view.findByRole("dialog");
   return { fake, ...shown };
 }
 
 test("asks before deleting", async () => {
-  const { fake, container, view, press } = await ask();
+  const { fake, container, view, press, remove } = await ask();
   expect(view.getByRole("dialog").textContent).toMatch(
     /Delete “Dr. Ada Example”.*everyone in the household/s,
   );
   await sound(container);
   await press("Cancel");
   expect(fake.sent("DELETE")).toEqual([]);
-  await press("Delete");
+  // Back on the button that the question came from.
+  await waitFor(() => {
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(
+      "Actions for Dr. Ada Example",
+    );
+  });
+  expect(view.queryByRole("button", { name: "Delete" })).toBeNull();
+  await remove();
   await press("Delete contact");
   await waitFor(() => {
     expect(view.queryByRole("option", { name: /Ada/ })).toBeNull();
@@ -60,7 +67,7 @@ test("keeps a contact that someone changed", async () => {
 });
 
 test("back does not hide a running deletion", async () => {
-  const { fake, view, press } = await ask();
+  const { fake, view, press, remove } = await ask();
   const { ctx } = fake;
   // Before it is sent, Back closes the question.
   ctx.navigate("/", { replace: true });
@@ -68,7 +75,7 @@ test("back does not hide a running deletion", async () => {
     expect(view.queryByRole("dialog")).toBeNull();
   });
   expect(ctx.route.path).toBe(route("ada.vcf"));
-  await press("Delete");
+  await remove();
   let answer: (response: Response) => void = () => undefined;
   fake.next.push(() => new Promise((resolve) => (answer = resolve)));
   await press("Delete contact");
