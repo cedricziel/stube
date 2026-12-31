@@ -15,16 +15,20 @@ export function catalogue<T>(
   deFormal: () => Promise<T>,
 ): Catalogue<T> {
   let current = en;
+  /** The language asked for last: one that arrives after another was asked for is dropped. */
+  let asked = "en";
   return {
     texts: () => current,
     load(locale) {
       if (!/^de(-|$)/i.test(locale)) {
+        asked = "en";
         current = en;
         return null;
       }
-      const german = /^de-x-formal$/i.test(locale) ? deFormal() : de();
-      return german.then((loaded) => {
-        current = loaded;
+      const language = /^de-x-formal$/i.test(locale) ? "de-x-formal" : "de";
+      asked = language;
+      return (language === "de" ? de() : deFormal()).then((loaded) => {
+        if (asked === language) current = loaded;
       });
     },
   };

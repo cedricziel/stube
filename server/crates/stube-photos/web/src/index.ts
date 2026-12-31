@@ -37,9 +37,9 @@ export function mount(element: HTMLElement, ctx: ModuleContext): MountHandle {
       ]),
     });
   };
-  // A link window brings its own words. German that does not arrive leaves the window English.
+  // A link window brings its own words.
   const german = link ? null : translateWindow(element, ctx.session.locale, loadTexts);
-  if (german) void german.then(show, () => { show(); });
+  if (german) void german.then(show);
   else show();
   return {
     unmount: () => {
