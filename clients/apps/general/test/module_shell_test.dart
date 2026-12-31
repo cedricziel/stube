@@ -823,7 +823,7 @@ void main() {
     ),
     (
       StubeLanguage.german,
-      'Erneut prüfen',
+      'Noch einmal prüfen',
       (
         title: 'Letztes Update: ',
         copied: 'Vorher wurde eine Kopie der Datenbank gemacht.',
@@ -836,7 +836,7 @@ void main() {
     ),
     (
       StubeLanguage.germanFormal,
-      'Erneut prüfen',
+      'Noch einmal prüfen',
       (
         title: 'Letztes Update: ',
         copied: 'Vorher wurde eine Kopie der Datenbank gemacht.',
@@ -944,7 +944,7 @@ void main() {
           for (final text in tester.widgetList<Text>(find.byType(Text)))
             text.data,
         ],
-        [expected, 'Erneut versuchen'],
+        [expected, 'Noch einmal versuchen'],
       );
     });
   }
@@ -966,7 +966,7 @@ void main() {
     list.status = 403;
     await open(tester, language: StubeLanguage.german);
     expect(find.text('Das ist nicht erlaubt'), findsOneWidget);
-    await tester.tap(find.text('Erneut anmelden'));
+    await tester.tap(find.text('Noch einmal anmelden'));
     await tester.pump();
     expect(signInAgain, 1);
   });

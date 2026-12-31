@@ -59,7 +59,7 @@ For read-only list and detail tools, see Music’s `src/mcp.rs` and `stube/tests
 
 A route that accepts a secret in its body (a link password, a pairing code) sets `RouteMeta::counted_per_address()` (module contract 1.11), so that a caller cannot leave the per-address limit by attaching a valid token.
 
-A module needs no `PurgeHook` when its household data lives only in its own `m_<id>` tables: the default purge deletes that household's rows from every table with a `household_id` column, referencing tables first. Contribute a `PurgeHook` (module contract 1.10, `db` capability) only for state outside those tables, such as scratch files; call `stube_sdk::default_purge(tx, ctx.module_id())` for the rest, write through the given transaction and make outside effects repeatable. The core deletes the module's settings either way, and blob references, tuples and search documents belong to the core's `dev.stube.core.module.purged` subscribers.
+A module needs no `PurgeHook` when its household data lives only in Records and in its own `m_<id>` tables: the default purge deletes that household's rows from every table with a `household_id` column, referencing tables first. Contribute a `PurgeHook` (module contract 1.10, `db` capability) only for state outside those tables, such as scratch files; call `stube_sdk::default_purge(tx, ctx.module_id())` for the rest, write through the given transaction and make outside effects repeatable. The core deletes the module's settings and its Records collections either way, and blob references, tuples and search documents belong to the core's `dev.stube.core.module.purged` subscribers.
 
 For jobs, prefer a typed `JobKind::typed` payload and set the queue, lease and attempt limit to the work's needs. Household managers do not see a job unless its kind calls `household_visible()`; do that only for work a person starts as such, never for work that follows from saving an entry. `JobCtx` deliberately carries no `ModuleCtx`. A module whose job handler needs core services retains the context passed to `Module::worker_context_ready`; the host calls it for modules that own kinds on the worker's selected queues without calling `start` or `stop`. Fence writes against current row versions and make retries idempotent.
 
@@ -203,6 +203,11 @@ always asks", so keep them fixed. Answer `CallConfirmation::Always` for such a c
 unattended writes. Read as the caller, change nothing, and answer `Always` when you cannot
 tell, also for an object that the caller may not see, so the answer gives nothing away. Test
 both answers, the unknown object, and an app that cannot ask.
+
+Give every tool its German consent-page title with `ToolSpecBuilder::title_in("de", …)`, and a
+`may_always_confirm` clause with `may_always_confirm_in("de", "wenn es …")` (contract 1.63).
+Use words that fit "du" and "Sie". `tools/list` stays English. A bundled tool without them
+fails `consent_words.rs`.
 
 ### Retrying MCP writes
 

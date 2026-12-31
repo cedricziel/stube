@@ -22,6 +22,7 @@ import WatchConnectivity
     )
     registerPrivateLinks(messenger: engineBridge.applicationRegistrar.messenger())
     filesPlace = FilesPlaceHandler(messenger: engineBridge.applicationRegistrar.messenger())
+    PageHandoff.shared.register(messenger: engineBridge.applicationRegistrar.messenger())
     if WCSession.isSupported() {
       watch = WatchHandler()
       watch?.register(engineBridge.applicationRegistrar.messenger())

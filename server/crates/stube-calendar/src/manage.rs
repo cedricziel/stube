@@ -358,7 +358,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "create_calendar",
             "Add a calendar",
             "Add a calendar with a name, for events that belong together. Only the person sees it and what is in it. Without a colour it gets one that the person does not use yet. Each person can add 20.",
-        )
+        ).title_in("de", "Kalender anlegen")
         .input_schema(json!({"type":"object","properties":{"name":name,"colour":colour},"required":["name"],"additionalProperties":false}))
         .output_schema(output.clone())
         .output_trust(OutputTrust::UserControlled)
@@ -370,7 +370,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "update_calendar",
             "Rename or recolour a calendar",
             "Give a calendar that the person added another name or colour. Its events and their IDs stay. Private and Household keep their names.",
-        )
+        ).title_in("de", "Kalender umbenennen oder umfärben")
         .input_schema(json!({"type":"object","properties":{
             "calendar":{"type":"string","description":"The ID of the calendar from calendar_list_calendars"},
             "name":name,"colour":colour},"required":["calendar"],"additionalProperties":false}))

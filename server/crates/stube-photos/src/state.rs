@@ -90,6 +90,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
          kept with its photo, or hidden by the caller. Share-link callers and callers \
          without an account are refused.",
     )
+    .title_in("de", "Als Favorit markieren oder archivieren")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {

@@ -521,7 +521,7 @@ mod tests {
         world.seed(world.home, account, "a.after", 1, 1).await;
 
         let mut tx = world.begin(world.home).await;
-        let ended = OffsetDateTime::now_utc() - Duration::from_secs(2 * 86_400);
+        let ended = OffsetDateTime::now_utc() - Duration::from_hours(48);
         remove_account(&mut tx, account, ended).await.unwrap();
         tx.commit().await.unwrap();
 

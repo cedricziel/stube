@@ -195,8 +195,7 @@ impl Browser {
         let csp = response
             .headers()
             .get(header::CONTENT_SECURITY_POLICY)
-            .map(|v| v.to_str().unwrap().to_owned())
-            .unwrap_or_default();
+            .map_or_default(|v| v.to_str().unwrap().to_owned());
         let set_cookie = response
             .headers()
             .get(header::SET_COOKIE)

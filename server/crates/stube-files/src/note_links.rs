@@ -408,6 +408,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Links to a note",
         "Lists the notes that link to a note with [[name]]. Only notes you may open are listed.",
     )
+    .title_in("de", "Links auf eine Notiz anzeigen")
     .input_schema(
         json!({"type":"object","required":["id"],"additionalProperties":false,
         "properties":{"id":{"type":"string","description":"The note's global file ID"}}}),

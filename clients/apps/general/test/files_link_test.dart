@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:general/files_link.dart';
 import 'package:general/texts/en.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart';
 
 import 'support/household_server.dart';
@@ -314,5 +315,55 @@ void main() {
     );
     expect(eventPath('$id/../form', ''), isNull);
     expect(eventPath('stube:calendar:calendar:$uuid', ''), isNull);
+  });
+
+  group('the address of a page', () {
+    final modules = [
+      for (final (id, routes, shares) in [
+        ('files', ['/files', '/files/shared', '/files/save'], ['/files/save']),
+        ('notes', ['/notes/book/{book}/note/{note}'], const <String>[]),
+      ])
+        ModuleItem.fromJson({
+          ...navModule(id, id),
+          'surface': {
+            'nav': {'name': id, 'icon': 'grid'},
+            'routes': routes,
+            'open_with': const <Object>[],
+            'share_targets': [
+              for (final route in shares) {'mime': '*/*', 'route': route},
+            ],
+          },
+        }),
+    ];
+    ({String module, String path})? page(String address) =>
+        modulePage(address, origin, modules);
+
+    test('declared_pages_are_read', () {
+      expect(page('$origin/app/files/shared'), (
+        module: 'files',
+        path: '/shared',
+      ));
+      expect(page('$origin/app/notes/book/b:1/note/n%3A2'), (
+        module: 'notes',
+        path: '/book/b:1/note/n%3A2',
+      ));
+    });
+
+    test('other_addresses_are_not_pages', () {
+      for (final address in [
+        'https://other.example.org/app/files/shared',
+        '$origin/app/files/shared?q=tax',
+        '$origin/app/files/shared#x',
+        '$origin/app/files/unknown',
+        '$origin/app/files/save',
+        '$origin/app/notes/book/b/note/..',
+        '$origin/app/notes/book/b/note/%2e%2e',
+        '$origin/app/notes/book/b',
+        '$origin/app/missing/shared',
+        '$origin/files/shared',
+      ]) {
+        expect(page(address), isNull, reason: address);
+      }
+    });
   });
 }

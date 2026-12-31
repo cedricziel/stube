@@ -351,7 +351,7 @@ async fn what_a_stopped_server_leaves_is_given_up_after_a_day() {
 /// The database is older than the file: its row is `pending`, and the upload finished since.
 #[tokio::test]
 async fn a_finished_file_outlives_its_old_row_in_a_restored_database() {
-    let day = Duration::from_secs(86_400);
+    let day = Duration::from_hours(24);
     for (gc_delete, gc_grace, row, object) in [
         (false, 7 * day, false, true),
         (false, Duration::ZERO, false, true),

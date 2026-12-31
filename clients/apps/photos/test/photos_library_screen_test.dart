@@ -158,8 +158,10 @@ void main() {
     int refreshRequest = 0,
     VoidCallback? onRefreshStarted,
     ValueChanged<bool>? onDestinationVisibilityChanged,
+    bool keepsContent = false,
   }) => PhotosLibraryScreen(
     session: session,
+    keepsContent: keepsContent,
     createLoader: (activeSession) => PhotosLibraryMonthLoader(
       readBuckets: readBuckets,
       readMonth: readMonth,
@@ -2355,6 +2357,36 @@ void main() {
       }
     },
   );
+
+  testWidgets('photos_library_screen_kept_photos_end_with_their_session', (
+    tester,
+  ) async {
+    final oldSession = await session(tester);
+    final newSession = await session(tester);
+    var down = false;
+    Widget view(AccountSession activeSession, int refreshRequest) => app(
+      screen(
+        session: activeSession,
+        keepsContent: true,
+        refreshRequest: refreshRequest,
+        readBuckets: () async =>
+            down ? throw unavailable : buckets(['2026-07']),
+        readMonth: (key) async => month([julyId], key),
+      ),
+    );
+
+    await tester.pumpWidget(view(oldSession, 0));
+    await pumpUpdates(tester);
+    down = true;
+    await tester.pumpWidget(view(oldSession, 1));
+    await pumpUpdates(tester);
+    expect(listed(tester), [julyId]);
+    expect(find.text('Try again'), findsOneWidget);
+
+    await tester.pumpWidget(view(newSession, 1));
+    await pumpUpdates(tester);
+    expect(find.byType(StubeMediaTile), findsNothing);
+  });
 
   testWidgets(
     'photos_library_screen_navigation_refresh_during_a_month_cooldown_waits',

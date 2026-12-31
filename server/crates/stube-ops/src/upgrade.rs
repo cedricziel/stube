@@ -18,7 +18,7 @@ use super::{Error, FULL, KnownMigrations, Result, root, setting, snapshot};
 /// The states of the schema whose newest `pre-upgrade` set is kept.
 const KEEP: usize = 2;
 /// How long to wait for a backup that holds the destination.
-const WAIT: Duration = Duration::from_secs(30 * 60);
+const WAIT: Duration = Duration::from_mins(30);
 const WITHOUT_COPY: &str = "STUBE_UPGRADE__WITHOUT_COPY";
 
 /// What the applied migrations say about the update this binary brings.

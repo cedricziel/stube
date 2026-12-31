@@ -172,9 +172,9 @@ fn named_regions(sources: &Sources<'_>) -> Vec<NamedRegion> {
             })
             .collect()
     };
-    let sidecar = sources.sidecar.map(named).unwrap_or_default();
+    let sidecar = sources.sidecar.map_or_default(named);
     if sidecar.is_empty() {
-        sources.embedded.map(named).unwrap_or_default()
+        sources.embedded.map_or_default(named)
     } else {
         sidecar
     }

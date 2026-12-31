@@ -204,7 +204,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "Latest reports from up to 50 of your phones. Times are Unix milliseconds. \
          Missing reports or scans at least 24 hours old cannot confirm recent coverage. \
          For incomplete scans or missed resources, open Backup on the source phone to review and retry.",
-    )
+    ).title_in("de", "Sicherungen vom Handy prüfen")
         .input_schema(json!({"type":"object","properties":{},"additionalProperties":false}))
         .output_schema(output)
         .annotations(ToolAnnotations::new(true, false, true, false))

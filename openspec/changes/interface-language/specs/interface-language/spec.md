@@ -157,3 +157,19 @@ no declared sentence as it was stored.
 
 - **WHEN** a member lists notifications
 - **THEN** they see only their own, in any language
+
+### Requirement: Name MCP tools in the person's language on the consent page
+
+The consent page SHALL show the title of an MCP tool, and when Stube always asks before it,
+in the person's language if the module gives those words. Otherwise it SHALL show the
+English words and mark an English title with `lang="en"`. `tools/list` SHALL stay English.
+
+#### Scenario: A German person allows an assistant
+
+- **WHEN** a person who reads German opens the consent page of an MCP client
+- **THEN** every bundled tool is named in German
+
+#### Scenario: A module without German words
+
+- **WHEN** a tool of a module gives no German title
+- **THEN** the page shows its English title, marked as English

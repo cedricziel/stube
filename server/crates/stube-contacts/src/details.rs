@@ -212,7 +212,7 @@ pub(super) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "get_card",
         "Read a contact",
         "Read a whole contact: its name, phones, emails and addresses with labels, birthday, company, job title, notes, what else a phone saved, and whether there is a photo.",
-    )
+    ).title_in("de", "Kontakt lesen")
     .input_schema(json!({"type":"object","additionalProperties":false,"required":["card"],"properties":{
         "card":{"type":"string","description":"The contact's href from contacts_list_cards, or its global ID from core_search, which needs no book"},
         "book":books::argument()}}))

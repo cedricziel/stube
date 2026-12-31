@@ -323,8 +323,12 @@
       {/if}
       {#if place?.seen_by !== "you" && preview.private}
         <Checkbox
-          label={w.withPrivate(events(preview.private))}
-          description={w.withPrivateNote}
+          label={preview.private_unclear
+            ? w.withUnclearPrivate(preview.private, events(preview.private))
+            : w.withPrivate(events(preview.private))}
+          description={preview.private_unclear
+            ? w.withUnclearNote
+            : w.withPrivateNote}
           disabled={locked}
           checked={withPrivate}
           onchange={(include: boolean) => {

@@ -486,6 +486,159 @@ async fn private_events_need_consent_in_shared() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one server test over the damaged files and the UID bound"
+)]
+async fn damaged_files_with_private_marks_ask_before_replacing() {
+    let f = enabled().await;
+    let anna = Person::new(&f, f.account, callers(&f));
+    let existing = file(&[event("two", "SUMMARY:Before\r\n")]);
+    let first = anna.import(&f, &anna.shared, PLAIN, &existing);
+    assert_eq!(first.status, 200, "{}", first.text);
+    let before = stored(&f).await;
+    assert_eq!(before.len(), 1);
+
+    let cases: [(bool, &str, usize, String); 4] = [
+        (
+            true,
+            "may_be_private",
+            1,
+            file(&[
+                "CLASS:PRIVATE\r\n".to_owned(),
+                event("two", "SUMMARY:After\r\n"),
+            ]),
+        ),
+        (
+            true,
+            "may_be_private",
+            1,
+            file(&[
+                event("two", "SUMMARY:After\r\n"),
+                "BEGIN:VTIMEZONE\r\nTZID:X\r\nCLASS:PRIVATE\r\nEND:VTIMEZONE\r\n".to_owned(),
+            ]),
+        ),
+        (
+            true,
+            "may_be_private",
+            1,
+            file(&[event("two", "SUMMARY:After\r\n\u{200b}CLASS:PRIVATE\r\n")]),
+        ),
+        (
+            false,
+            "private",
+            2,
+            file(&[
+                event("two", "SUMMARY:After\r\n"),
+                event(
+                    "outer",
+                    "SUMMARY:Outer\r\nBEGIN:VEVNT\r\nUID:two\r\n\
+                     RECURRENCE-ID:20270323T090000Z\r\nDTSTART:20270323T090000Z\r\n\
+                     SUMMARY:Secret\r\nCLASS:PRIVATE\r\nEND:VEVNT\r\n",
+                ),
+            ]),
+        ),
+    ];
+    let private_reason = |report: &Value, reason: &str, count: usize| {
+        report["left_out"].as_array().is_some_and(|groups| {
+            groups.iter().any(|group| {
+                group["reason"] == reason
+                    && group["count"] == count
+                    && group["parts"]
+                        .as_array()
+                        .is_some_and(|parts| parts.len() == count)
+            })
+        })
+    };
+    for (index, (unclear, reason, private, source)) in cases.iter().enumerate() {
+        let asked = anna.ask(
+            &f,
+            &args(
+                &anna.shared,
+                source,
+                &json!({"replace": true, "include_private": true}),
+            ),
+        );
+        assert!(
+            asked.body["result"]["requestState"].is_string(),
+            "case {index}: {}",
+            asked.text
+        );
+        assert_eq!(stored(&f).await, before, "case {index} unanswered");
+
+        let question = anna.question(
+            &f,
+            &args(
+                &anna.shared,
+                source,
+                &json!({"replace": true, "include_private": true}),
+            ),
+        );
+        let phrase = if *unclear {
+            format!(
+                "may share private events, because Stube cannot tell which events in this file are private ({private})"
+            )
+        } else {
+            format!("shares private events ({private})")
+        };
+        assert!(question.contains(&phrase), "case {index}: {question}");
+
+        let expected = [0_u64, 0, 0, 0, u64::try_from(*private).unwrap()];
+        let preview = anna.import(&f, &anna.shared, "?dry_run=true&replace=true", source);
+        assert_eq!(preview.status, 200, "case {index}: {}", preview.text);
+        assert_eq!(counts(&preview.body), expected, "case {index}");
+        assert!(
+            private_reason(&preview.body, reason, *private),
+            "case {index}: {}",
+            preview.text
+        );
+        assert_eq!(preview.body["private_unclear"], *unclear, "case {index}");
+        assert_eq!(stored(&f).await, before, "case {index} preview");
+
+        let replaced = anna.import(&f, &anna.shared, "?replace=true", source);
+        assert_eq!(replaced.status, 200, "case {index}: {}", replaced.text);
+        assert_eq!(counts(&replaced.body), expected, "case {index}");
+        assert_eq!(stored(&f).await, before, "case {index} REST");
+
+        let tool_preview = anna.tool(
+            &f,
+            &args(
+                &anna.shared,
+                source,
+                &json!({"dry_run": true, "replace": true}),
+            ),
+        );
+        assert_eq!(
+            counts(tool_preview.structured()),
+            expected,
+            "case {index}: {}",
+            tool_preview.text
+        );
+        assert!(
+            private_reason(tool_preview.structured(), reason, *private),
+            "case {index}: {}",
+            tool_preview.text
+        );
+        assert_eq!(
+            tool_preview.structured()["private_unclear"],
+            *unclear,
+            "case {index}"
+        );
+        assert_eq!(stored(&f).await, before, "case {index} MCP preview");
+
+        let tool = anna.tool(&f, &args(&anna.shared, source, &json!({"replace": true})));
+        assert_eq!(
+            counts(tool.structured()),
+            expected,
+            "case {index}: {}",
+            tool.text
+        );
+        assert_eq!(stored(&f).await, before, "case {index} MCP");
+    }
+    f.stop().await;
+}
+
 /// The fixture gives the assistant the approval to change things unattended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn standing_approval_cannot_import() {
