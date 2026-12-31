@@ -1055,6 +1055,9 @@ void main() {
       signedOut = 0;
       endpointStatus = 200;
       session = await sessionFor(_account, tokenEndpoint: tokenEndpoint);
+      // One transfer at a time: two first links at once can make the folder twice.
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      conditions = _cellular;
       library.assetList = [photo(2), photo(1)];
       claim([1, 2]);
     });
@@ -1134,9 +1137,7 @@ void main() {
       final ended = await refusing().run() as RunEnded;
 
       expect((ended.stopReason, ended.uploaded), (null, 2));
-      // Two transfers refused at once each refresh, as they do today.
-      expect(refreshes, greaterThan(1));
-      expect(signedOut, 0);
+      expect((refreshes, signedOut), (2, 0));
     });
 
     test('a_refresh_that_could_not_happen_is_not_a_refusal', () async {
