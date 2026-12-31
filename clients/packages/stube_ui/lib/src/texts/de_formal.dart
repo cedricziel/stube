@@ -122,6 +122,47 @@ class FormalGermanTexts extends GermanTexts {
       title: 'Die Anmeldung konnte nicht erneuert werden',
       detail: 'Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
     ),
+    'urn:stube:problem:not-found' => (
+      title: 'Nicht gefunden',
+      detail:
+          'Vielleicht wurde es gelöscht, oder Sie haben keinen Zugriff mehr.',
+    ),
+    'urn:stube:problem:validation' => (
+      title: 'Etwas stimmt hier noch nicht',
+      detail: 'Prüfen Sie Ihre Angaben und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:step-up-required' => (
+      title: 'Bestätigen Sie zuerst, dass Sie es sind',
+      detail: 'Melden Sie sich neu an und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:household-required' => (
+      title: 'Kein Haushalt gewählt',
+      detail: 'Wählen Sie einen Haushalt und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:conflict' => (
+      title: 'Das passt nicht zum aktuellen Stand',
+      detail: 'Laden Sie neu und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:precondition-failed' => (
+      title: 'Das wurde inzwischen geändert',
+      detail: 'Laden Sie neu und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:cannot-calculate-changes' => (
+      title: 'Dieser Stand ist zu alt',
+      detail: 'Laden Sie neu.',
+    ),
+    'urn:stube:problem:idempotency-key-reused' => (
+      title: 'Das wurde schon einmal gesendet',
+      detail: 'Laden Sie neu und sehen Sie nach, bevor Sie es noch einmal versuchen.',
+    ),
+    'urn:stube:problem:unavailable' => (
+      title: 'Der Server antwortet nicht',
+      detail: 'Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
+    ),
+    'urn:stube:problem:search:invalid-cursor' => (
+      title: 'Diese Suche ist nicht mehr aktuell',
+      detail: 'Suchen Sie noch einmal.',
+    ),
     _ => super.problem(type, title: title, detail: detail),
   };
 }

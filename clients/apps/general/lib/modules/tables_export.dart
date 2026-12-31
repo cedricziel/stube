@@ -255,8 +255,7 @@ class _ExportPanelState extends State<_ExportPanel> {
     if (failure == null) return null;
     return switch (failure) {
       _ExportFailure.unavailable => copy.exportUnavailable,
-      _ExportFailure.problem =>
-        _problemText(_failureProblem!) ?? copy.couldNotExport,
+      _ExportFailure.problem => _problemText(copy, _failureProblem!),
       _ExportFailure.empty => copy.exportEmpty,
       _ExportFailure.couldNotExport => copy.couldNotExport,
     };
