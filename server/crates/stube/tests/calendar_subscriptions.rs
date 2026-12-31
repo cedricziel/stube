@@ -6934,3 +6934,146 @@ async fn taking_over_ends_a_read_under_way() {
         f.stop().await;
     }
 }
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario checks the owner, another account, household before and after a share and a guest"
+)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn export_has_events_and_no_address() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let ben = Person::new(&f, f.new_member().await).await;
+    let path_secret = "export-path-secret-4a9c";
+    let query_secret = "export-query-secret-7b2d";
+    let address = format!("https://school.example/{path_secret}/feed.ics?{query_secret}=1");
+    outbound.response(
+        200,
+        sports_feed(SPORTS, SPORTS_END, ""),
+        "files.example.net",
+    );
+    let token = web(&f, anna.account);
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": address, "name": "School"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    let calendar = Uuid::parse_str(last(&id)).unwrap();
+    wait_feed_jobs(&f, 1).await;
+    let refreshed = sub_item(&f, &anna, &id)["subscription"]["refreshed_at"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let folder = format!("calendar/added/{calendar}");
+    let about_path = format!("{folder}/calendar.json");
+    let secrets = [
+        "school.example",
+        "files.example.net",
+        path_secret,
+        query_secret,
+    ];
+    let check_no_secrets = |files: &std::collections::BTreeMap<String, String>| {
+        for (name, text) in files {
+            for secret in secrets {
+                assert!(!name.contains(secret), "{name}");
+                assert!(!text.contains(secret), "{name}: {text}");
+            }
+        }
+    };
+    let check_about = |files: &std::collections::BTreeMap<String, String>| {
+        let about: Value =
+            serde_json::from_str(files.get(&about_path).expect("calendar.json")).unwrap();
+        assert_eq!(about["name"], "School", "{about}");
+        assert_eq!(about["subscribed"], true, "{about}");
+        assert_eq!(about["refreshed_at"], refreshed, "{about}");
+        assert!(about.get("address").is_none(), "{about}");
+    };
+
+    let mine = export_files(&f, &anna.callers.0, "account").await;
+    check_no_secrets(&mine);
+    check_about(&mine);
+    assert!(
+        mine.iter().any(|(name, text)| {
+            name.starts_with(&format!("{folder}/"))
+                && name.contains(".ics")
+                && text.contains("Sports day")
+        }),
+        "{mine:?}"
+    );
+
+    let theirs = export_files(&f, &ben.callers.0, "account").await;
+    check_no_secrets(&theirs);
+    assert!(
+        !theirs
+            .keys()
+            .any(|name| name.starts_with(&format!("{folder}/")) || name == &about_path),
+        "{theirs:?}"
+    );
+    assert!(!theirs.values().any(|text| text.contains("Sports day")));
+
+    let before = household_export(&f).await;
+    check_no_secrets(&before);
+    assert!(
+        !before
+            .keys()
+            .any(|name| name.starts_with(&format!("{folder}/")) || name == &about_path),
+        "{before:?}"
+    );
+
+    let home = format!("stube:core:household:{}", f.home.uuid());
+    share_calendar(&f, &anna, &id, &home, "viewer");
+    let after = household_export(&f).await;
+    check_no_secrets(&after);
+    check_about(&after);
+    assert!(
+        after.values().any(|text| text.contains("Sports day")),
+        "{after:?}"
+    );
+
+    outbound.ok(feed(&school(
+        "solo@example",
+        "Solo event",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    let made = subscribe_with(
+        &f,
+        &token,
+        &json!({"address": FEED_URL, "name": "Solo"}),
+        &keyed().0,
+    );
+    assert_eq!(made.status, 201, "{}", made.text);
+    let solo = Uuid::parse_str(last(made.body["id"].as_str().unwrap())).unwrap();
+    wait_feed_jobs(&f, 2).await;
+    let solo_folder = format!("calendar/added/{solo}");
+    let solo_about = format!("{solo_folder}/calendar.json");
+    set_role(&f, anna.account, "guest").await;
+    let guest = export_files(&f, &anna.callers.0, "account").await;
+    check_no_secrets(&guest);
+    assert!(
+        !guest
+            .keys()
+            .any(|name| name.starts_with(&format!("{folder}/")) || name == &about_path),
+        "{guest:?}"
+    );
+    assert!(
+        !guest
+            .values()
+            .any(|text| { text.contains("\"name\":\"School\"") || text.contains("Sports day") }),
+        "{guest:?}"
+    );
+    assert!(
+        guest.values().any(|text| text.contains("Solo event")),
+        "{guest:?}"
+    );
+    let solo_json: Value = serde_json::from_str(&guest[&solo_about]).unwrap();
+    assert_eq!(solo_json["name"], "Solo", "{solo_json}");
+    assert_eq!(solo_json["subscribed"], true, "{solo_json}");
+    assert!(solo_json["refreshed_at"].is_string(), "{solo_json}");
+    f.stop().await;
+}
