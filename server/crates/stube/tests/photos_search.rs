@@ -1713,40 +1713,121 @@ fn resolve_args(linked: &Linked) -> serde_json::Value {
     json!({ "ids": [global(linked.photo), file.to_string()] })
 }
 
-/// Resolving an asset and its Files file together: only the file resolves.
-fn assert_asset_omitted(body: &serde_json::Value, linked: &Linked) {
+/// The title anyone but a link gets: the capture time, never the file name.
+const PHOTO_TITLE: &str = "2026-07-12_100000.jpg";
+
+/// The resolved photo of [`resolve_args`], which carries the title, the type and where to
+/// open it, and nothing of the photo's place, camera or file name.
+fn assert_photo_resolved(body: &serde_json::Value, linked: &Linked) {
+    assert_eq!(body["not_found"], json!([]), "{body}");
     let items = body["items"].as_array().unwrap();
-    assert_eq!(items.len(), 1, "{body}");
-    assert_eq!(items[0]["type"], "files/file", "{body}");
-    assert_eq!(body["not_found"], json!([global(linked.photo)]), "{body}");
+    let photo = items
+        .iter()
+        .find(|item| item["type"] == "photos/asset")
+        .unwrap();
+    let mut keys: Vec<_> = photo.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "deep_link",
+            "icon",
+            "id",
+            "mime",
+            "title",
+            "type",
+            "updated_at"
+        ],
+        "{photo}"
+    );
+    assert_eq!(photo["id"], global(linked.photo), "{photo}");
+    assert_eq!(photo["title"], PHOTO_TITLE, "{photo}");
+    let text = photo.to_string();
+    for secret in ["IMG_4021", "Marienplatz", "Munich", "Tensorcam", "Trips"] {
+        assert!(!text.contains(secret), "{photo} tells {secret}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn objects_resolve_still_omits_assets() {
+async fn objects_resolve_names_a_viewable_photo_by_its_capture_time() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
 
     let path = "/api/v1/objects/resolve";
     let reply = f.rest(&admin_token(&f), "POST", path, Some(resolve_args(&linked)));
     assert_eq!(reply.status, 200, "{}", reply.text);
-    assert_asset_omitted(&reply.body, &linked);
+    assert_photo_resolved(&reply.body, &linked);
+    // Search still finds it once, with its own title.
+    let found = search(&f, &linked.owner_token, FIELDS[0]);
+    assert_eq!(found, [global(linked.photo)]);
     f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn core_resolve_tool_still_omits_assets() {
+async fn core_resolve_tool_names_a_viewable_photo() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
 
     let agent = f.token("agent", "core:read photos:read files:read", "/mcp", f.home);
     let reply = f.mcp_call(&agent, "core_resolve", &resolve_args(&linked));
     assert_eq!(reply.status, 200, "{}", reply.text);
-    assert_asset_omitted(reply.structured(), &linked);
+    assert_photo_resolved(reply.structured(), &linked);
     f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn asset_share_creation_stays_not_found() {
+async fn a_photo_the_caller_may_not_view_does_not_resolve() {
+    let f = fixture().await;
+    let linked = linked_photo(&f).await;
+    let foreign = plant_foreign(&f, f.account).await;
+    let stranger = user_token(&f, f.new_member().await);
+
+    let ids = json!({ "ids": [global(linked.photo), global(foreign), global(Uuid::now_v7())] });
+    let reply = f.rest(
+        &stranger,
+        "POST",
+        "/api/v1/objects/resolve",
+        Some(ids.clone()),
+    );
+
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["items"], json!([]), "{}", reply.text);
+    assert_eq!(reply.body["not_found"], ids["ids"], "{}", reply.text);
+    f.stop().await;
+}
+
+/// Hiding is per account and keeps `view`: the hider still finds their link and its photo.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_photo_still_resolves_and_keeps_its_link_listed() {
+    let f = fixture().await;
+    let linked = linked_photo(&f).await;
+    let owner = admin_token(&f);
+    create_asset_link(&f, linked.photo, "hidden");
+    let mut tx = ModuleTxSource::new(f.db().clone(), "photos")
+        .unwrap()
+        .begin(&TxScope::for_job(f.home, "photos.search-test"))
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO m_photos.asset_account_state (household_id, asset_id, account_id, hidden) \
+         VALUES (core.current_household(), $1, $2, true)",
+    )
+    .bind(linked.photo)
+    .bind(f.account)
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let path = "/api/v1/objects/resolve";
+    let reply = f.rest(&owner, "POST", path, Some(resolve_args(&linked)));
+    assert_photo_resolved(&reply.body, &linked);
+    assert_eq!(my_link_to(&f, linked.photo)["object"]["title"], PHOTO_TITLE);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_direct_share_of_a_photo_is_refused() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
     let friend = format!("stube:core:account:{}", f.new_member().await.uuid());
@@ -1762,20 +1843,99 @@ async fn asset_share_creation_stays_not_found() {
         "control: the Files file"
     );
     let asset = create(global(linked.photo), "asset");
-    assert_eq!(asset.status, 404, "{}", asset.text);
-    assert_eq!(asset.problem(), "urn:stube:problem:not-found");
+    assert_eq!(asset.status, 400, "{}", asset.text);
+    assert_eq!(asset.problem(), "urn:stube:problem:validation");
+    assert_eq!(
+        asset.body["errors"][0]["pointer"], "/role",
+        "{}",
+        asset.text
+    );
+    f.stop().await;
+}
+
+/// A link to `photo`, made by the household's admin, who holds its file.
+fn create_asset_link(f: &Fixture, photo: Uuid, key: &str) -> serde_json::Value {
+    let body = json!({ "object": global(photo), "role": "viewer" });
+    let path = "/api/v1/share-links";
+    let reply = f.rest_with_idempotency(&admin_token(f), "POST", path, Some(body), key);
+    assert_eq!(reply.status, 201, "{}", reply.text);
+    reply.body
+}
+
+/// The maker's own listing of the link to `photo`.
+fn my_link_to(f: &Fixture, photo: Uuid) -> serde_json::Value {
+    let reply = f.rest(
+        &admin_token(f),
+        "GET",
+        "/api/v1/share-links?mine=true",
+        None,
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    reply.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|link| link["object"]["id"] == global(photo))
+        .unwrap()
+        .clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_photo_link_opens_that_photo_and_nothing_more() {
+    let f = fixture().await;
+    let linked = linked_photo(&f).await;
+    let created = create_asset_link(&f, linked.photo, "open");
+    assert_eq!(created["object"]["title"], PHOTO_TITLE, "{created}");
+    let redeem = f.rest_anonymous(
+        "POST",
+        "/api/v1/share-links/redeem",
+        Some(json!({"token": created["token"]})),
+    );
+    assert_eq!(redeem.status, 200, "{}", redeem.text);
+    let visitor = redeem.body["access_token"].as_str().unwrap().to_owned();
+    let asset = format!("/api/photos/v1/assets/{}", linked.photo);
+
+    let read = f.rest(&visitor, "GET", &asset, None);
+    assert_eq!(read.status, 200, "{}", read.text);
+    let mut keys: Vec<_> = read.body.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["height", "id", "kind", "state", "width"]);
+    let original = f.rest(&visitor, "GET", &format!("{asset}/original"), None);
+    assert_eq!(original.status, 403, "{}", original.text);
+    // Resolving, which would name the capture time, is not open to a link.
+    let path = "/api/v1/objects/resolve";
+    let resolved = f.rest(&visitor, "POST", path, Some(resolve_args(&linked)));
+    assert_eq!(resolved.status, 403, "{}", resolved.text);
+    assert!(!resolved.text.contains(PHOTO_TITLE), "{}", resolved.text);
+    // Making the link put no entry about the photo into the activity feed.
+    let feed = f.rest(&admin_token(&f), "GET", "/api/v1/activity", None);
+    assert_eq!(feed.status, 200, "{}", feed.text);
+    assert!(!feed.text.contains(&global(linked.photo)), "{}", feed.text);
+
+    // In the trash the visitor gets nothing, and the maker can still end the link.
+    update_asset(&f, linked.photo, "trashed_at = now()").await;
+    let gone = f.rest(&visitor, "GET", &asset, None);
+    assert_eq!(gone.status, 404, "{}", gone.text);
+    let preview = f.rest(&visitor, "GET", &format!("{asset}/thumbnail/preview"), None);
+    assert_eq!(preview.status, 404, "{}", preview.text);
+    let listed = my_link_to(&f, linked.photo);
+    assert_eq!(listed["object"]["title"], "Unavailable item", "{listed}");
+    let path = format!("/api/v1/share-links/{}", listed["id"].as_str().unwrap());
+    let ended = f.rest(&admin_token(&f), "DELETE", &path, None);
+    assert_eq!(ended.status, 204, "{}", ended.text);
     f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn asset_link_creation_stays_not_found() {
+async fn a_video_takes_no_link() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
+    update_asset(&f, linked.photo, "kind = 'video'").await;
 
-    // `linked_photo` already created a link on the Files file (201): the control.
     let body = json!({ "object": global(linked.photo), "role": "viewer" });
     let path = "/api/v1/share-links";
-    let reply = f.rest_with_idempotency(&admin_token(&f), "POST", path, Some(body), "asset");
+    let reply = f.rest_with_idempotency(&admin_token(&f), "POST", path, Some(body), "video");
+
     assert_eq!(reply.status, 404, "{}", reply.text);
     assert_eq!(reply.problem(), "urn:stube:problem:not-found");
     f.stop().await;
@@ -1841,23 +2001,31 @@ async fn photo_activity(f: &Fixture, linked: &Linked) -> [serde_json::Value; 2] 
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn activity_rendering_unchanged() {
+async fn activity_names_a_photo_to_its_viewers_only() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
 
-    // The activity names the asset but renders nothing of it: no name, summary or link.
+    // An entry about a photo now renders, with the title a viewer gets.
     let [rest, _] = photo_activity(&f, &linked).await;
     let item = &rest["orderedItems"][0];
     assert_eq!(item["type"], "Create", "{rest}");
-    assert_eq!(
-        item["object"],
-        json!({"type": "Object", "id": global(linked.photo)})
+    assert_eq!(item["object"]["id"], global(linked.photo), "{rest}");
+    assert_eq!(item["object"]["name"], PHOTO_TITLE, "{rest}");
+    assert!(!rest.to_string().contains("IMG_4021.jpg"), "{rest}");
+    // Somebody who may not view the photo gets no entry that names it.
+    let stranger = user_token(&f, f.new_member().await);
+    let other = f.rest(&stranger, "GET", "/api/v1/activity", None);
+    assert_eq!(other.status, 200, "{}", other.text);
+    assert!(
+        !other.text.contains(&global(linked.photo)),
+        "{}",
+        other.text
     );
     f.stop().await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn core_activity_tool_unchanged() {
+async fn core_activity_tool_matches_rest_for_a_photo() {
     let f = fixture().await;
     let linked = linked_photo(&f).await;
 
@@ -1866,8 +2034,7 @@ async fn core_activity_tool_unchanged() {
         page.as_object_mut().unwrap().remove("id");
     }
     assert_eq!(tool, rest);
-    let bare = json!({"type": "Object", "id": global(linked.photo)});
-    assert_eq!(tool["orderedItems"][0]["object"], bare);
+    assert_eq!(tool["orderedItems"][0]["object"]["name"], PHOTO_TITLE);
     f.stop().await;
 }
 

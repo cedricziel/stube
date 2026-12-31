@@ -126,6 +126,18 @@ void main() {
     );
   });
 
+  testWidgets('open_invitation_follows_the_field', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(app());
+    await tap(tester, find.text(offer));
+
+    final field = tester.getRect(find.byType(TextField));
+    final open = tester.getRect(button('Open invitation'));
+    expect(open.top - field.bottom, lessThanOrEqualTo(32));
+  });
+
   testWidgets('a_pasted_link_opens_in_the_browser_and_leads_to_sign_in', (
     tester,
   ) async {
@@ -166,7 +178,7 @@ void main() {
     await paste(tester, link);
     expect(opened, isEmpty, reason: 'nothing before the answer');
 
-    await tap(tester, button('Use $moved'));
+    await tap(tester, button('Use ${shownAddress(Uri.parse(moved))}'));
 
     expect(opened, [Uri.parse('$moved/invite/$token')]);
     expect((await storage.load()).map((s) => '${s.origin}'), [moved]);

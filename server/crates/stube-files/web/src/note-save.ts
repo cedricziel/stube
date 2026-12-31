@@ -7,6 +7,8 @@ import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { appendUpload, createUpload, INSUFFICIENT_STORAGE, transient } from "@stube/upload";
 import { createFile, ensureFolder, fileContent, listSpaces, newKey, pathId, type FileNode } from "./api.ts";
 import { clientOf } from "./client.ts";
+import type { NoteTexts } from "./texts/note.ts";
+import { tooOldToRepeat } from "@stube/ui";
 
 export const NOTE_LIMIT = 1024 * 1024;
 
@@ -75,6 +77,8 @@ export interface Request {
   readonly text: string;
   /** Joins two texts that began as `base`; undefined when both have to be kept. */
   readonly join?: ((base: string, mine: string, theirs: string) => Promise<string | undefined>) | undefined;
+  /** The version is unknown: update, join or keep both from `base.text` and the file as it is now. */
+  readonly reconcile?: true;
 }
 
 export interface Report {
@@ -88,6 +92,8 @@ export interface Report {
      */
     readonly base: Base | undefined;
     readonly name: string;
+    /** When the server says the version was changed. */
+    readonly modified_at?: string;
     /** The folder of a separate file, unset when the note itself was written. */
     readonly parent?: string;
     /** The ID of that separate file. */
@@ -97,32 +103,113 @@ export interface Report {
   readonly why?: string;
   /** No answer came, so the change may have been made. */
   readonly unsure?: true;
+  /** A keyed write may have landed: its answer was lost, or a gateway/proxy replaced it. */
+  readonly unanswered?: true;
   /** The same save may be taken later, without anything the person decides about this note. */
   readonly later?: true;
   /** Someone else changed the note, and the person can add no file beside it. */
   readonly alone?: true;
+  /** The person may not change the note any more, or it is gone. */
+  readonly denied?: true;
+  /** The refused save was an undo, which was dropped and the file is shown as it is. */
+  readonly undoRefused?: true;
+  /** The server version already accepted before an undo was refused. */
+  readonly accepted?: Base;
+  /** The refused undo stays for the next close or open instead of being dropped. */
+  readonly retained?: true;
+  /** The new note may be there already, so the person decides about the text in the list. */
+  readonly aside?: true;
+}
+
+export interface Keys {
+  readonly key: string;
+  readonly copyKey: string;
+  /** When a new note was first sent. The server forgets a key after a day. */
+  readonly at?: number | undefined;
 }
 
 /** The keys of saves the server has not answered definitively, by base version and text. */
-const unanswered = new Map<string, { readonly key: string; readonly copyKey: string }>();
+const unanswered = new Map<string, Keys>();
+
+const attemptOf = ({ base, text, reconcile }: Pick<Request, "base" | "text"> & { reconcile?: true | undefined }) =>
+  `${base.file} ${base.etag} ${text}${reconcile ? " reconcile" : ""}`;
+
+/** The keys {@link save} sends `request` with: those of its last try, or `known` from before a reload. */
+export function keysOf(
+  request: Pick<Request, "base" | "text"> & { readonly reconcile?: true | undefined },
+  known?: Keys,
+): Keys {
+  const attempt = attemptOf(request);
+  const keys = unanswered.get(attempt) ?? known ?? { key: newKey(), copyKey: newKey() };
+  unanswered.set(attempt, keys);
+  return keys;
+}
+
+/** What a new note is made from. */
+type New = Omit<Request, "base" | "reconcile" | "join"> & { readonly within?: string | undefined };
+
+/** The same for {@link saveCopy}. `renew` gives up a key that is too old to repeat. */
+export function newKeysOf({ parent, within, name, text }: New, known?: Keys, renew = false): Keys {
+  const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
+  const last = unanswered.get(attempt) ?? known;
+  const keys = last && !(renew && tooOld(last)) ? last : { key: newKey(), copyKey: newKey(), at: Date.now() };
+  unanswered.set(attempt, keys);
+  return keys;
+}
+
+/** Whether sending a new note again under `keys` could make a second one. */
+export const tooOld = ({ at }: Keys): boolean => at !== undefined && tooOldToRepeat(at);
 
 /** How often a text is joined again because the note moved on meanwhile. */
 const JOINS = 3;
 
-export async function save(api: ApiAccess, request: Request): Promise<Report> {
-  const { base, text } = request;
-  const attempt = `${base.file} ${base.etag} ${text}`;
-  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
-  unanswered.set(attempt, keys);
+const CONFLICT = "urn:stube:problem:conflict";
+
+const conflictInFlight = (error: unknown): boolean =>
+  error instanceof ProblemError && error.status === 409 && error.type === CONFLICT;
+
+/** A broken transport or a proxy's own answer, after a keyed request may have reached the server. */
+const ambiguous = (error: unknown): boolean => {
+  if (!(error instanceof ProblemError)) return true;
+  if (conflictInFlight(error)) return true;
+  return (
+    !error.type.startsWith("urn:stube:problem:") &&
+    (error.status === 408 || error.status >= 500)
+  );
+};
+
+function watched(api: ApiAccess): { api: ApiAccess; sent: () => boolean } {
+  let sent = false;
+  return {
+    api: {
+      ...api,
+      fetch: (path, init = {}) => {
+        const method = (init.method ?? "GET").toUpperCase();
+        if (
+          (method === "PUT" && path.endsWith("/content")) ||
+          (method === "POST" && /^\/api\/files\/v1\/files(?:\?|$)/.test(path))
+        )
+          sent = true;
+        return api.fetch(path, init);
+      },
+    },
+    sent: () => sent,
+  };
+}
+
+export async function save(api: ApiAccess, request: Request, texts: NoteTexts): Promise<Report> {
+  const attempt = attemptOf(request);
+  const keys = keysOf(request);
   // No window's signal: closing one must not stop a save the person asked for.
   const signal = new AbortController().signal;
+  const link = watched(api);
   try {
-    const report = await write(api, request, keys, signal);
+    const report = await write(link.api, request, keys, texts.save, signal);
     unanswered.delete(attempt);
     return report;
   } catch (error) {
-    if (!transient(error)) unanswered.delete(attempt);
-    return refusal(error);
+    if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
+    return refusal(error, link.sent(), texts.save);
   }
 }
 
@@ -132,30 +219,30 @@ export async function save(api: ApiAccess, request: Request): Promise<Report> {
  */
 export async function saveCopy(
   api: ApiAccess,
-  { parent, name, text, within }: Omit<Request, "base"> & { readonly within?: string | undefined },
+  { parent, name, text, within }: New,
+  texts: NoteTexts,
 ): Promise<Report> {
   const attempt = `${parent ?? ""} ${within ?? ""} ${name} ${text}`;
-  const keys = unanswered.get(attempt) ?? { key: newKey(), copyKey: newKey() };
-  unanswered.set(attempt, keys);
+  const keys = newKeysOf({ parent, name, text, within }, undefined, true);
   // As in `save`.
   const signal = new AbortController().signal;
+  const link = watched(api);
   try {
-    let folder = parent ?? (await notesFolder(api, signal));
-    for (const part of within?.split("/") ?? []) folder = await ensureFolder(api, folder, part, signal);
-    const blob = await uploadText(api, text, signal);
-    const written = await beside(api, { parent: folder, name, text }, blob, keys.copyKey, signal);
+    let folder = parent ?? (await notesFolder(link.api, signal));
+    for (const part of within?.split("/") ?? [])
+      folder = await ensureFolder(link.api, folder, part, signal);
+    const blob = await uploadText(link.api, text, signal);
+    const written = await beside(link.api, { parent: folder, name, text }, blob, keys.copyKey, signal);
     unanswered.delete(attempt);
     return {
-      message:
-        `Your text is saved as ${written.name}${parent ? "" : " in Notes in your Home"}.` +
-        (written.base ? " Save note now updates it." : ""),
+      message: texts.save.copied(written.name, !parent, written.base !== undefined),
       written,
     };
   } catch (error) {
-    if (!transient(error)) unanswered.delete(attempt);
+    if (!(transient(error) || conflictInFlight(error))) unanswered.delete(attempt);
     return refused(error)
-      ? { message: "You can't add files to this folder. Your text is still here.", alone: true }
-      : refusal(error);
+      ? { message: texts.save.noFolder, alone: true }
+      : refusal(error, link.sent(), texts.save);
   }
 }
 
@@ -192,7 +279,13 @@ async function beside(
   );
   // The copy exists now; failing to read its version only means the next save is a copy too.
   const base = await holding(api, copy.id, text, signal).catch(() => undefined);
-  return { base, name: copy.name, parent, copy: copy.id };
+  return {
+    base,
+    name: copy.name,
+    parent,
+    copy: copy.id,
+    modified_at: copy.modified_at,
+  };
 }
 
 /** Replaces the contents while the file is at `etag`. */
@@ -214,24 +307,37 @@ async function put(
 
 async function write(
   api: ApiAccess,
-  { base, parent, name, text, join }: Request,
+  { base, parent, name, text, join, reconcile }: Request,
   keys: { readonly key: string; readonly copyKey: string },
+  t: NoteTexts["save"],
   signal: AbortSignal,
 ): Promise<Report> {
   const blob = await uploadText(api, text, signal);
-  const saved = (next: Base | undefined, now: string, moved: boolean): Report => ({
-    message: `Saved ${now}.${moved ? " It was renamed or moved since you opened it." : ""}`,
-    written: { base: next, name: now },
+  const saved = (
+    next: Base | undefined,
+    now: string,
+    moved: boolean,
+    modified_at?: string,
+  ): Report => ({
+    message: t.saved(now, moved),
+    written: {
+      base: next,
+      name: now,
+      ...(modified_at !== undefined && { modified_at }),
+    },
   });
-  try {
-    const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
-    return saved(
-      etag ? { file: base.file, etag, text } : undefined,
-      item.name,
-      item.name !== name || (parent !== null && item.parent !== parent),
-    );
-  } catch (error) {
-    if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+  if (!reconcile && base.etag) {
+    try {
+      const { item, etag } = await put(api, base.file, base.etag, blob, keys.key, signal);
+      return saved(
+        etag ? { file: base.file, etag, text } : undefined,
+        item.name,
+        item.name !== name || (parent !== null && item.parent !== parent),
+        item.modified_at,
+      );
+    } catch (error) {
+      if (!(error instanceof ProblemError) || error.status !== 412) throw error;
+    }
   }
   // The same text there means it is saved already: a lost reply, or the same edit elsewhere.
   const current = await holding(api, base.file, text, signal);
@@ -241,18 +347,14 @@ async function write(
     if (next) return saved(next, name, false);
   }
   const alone: Report = {
-    message:
-      `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is still here.` +
-      " You can't add files to its folder, so save a copy in your own Notes folder.",
+    message: t.changedAlone(name),
     alone: true,
   };
   if (parent === null) return alone;
   try {
     const written = await beside(api, { parent, name, text }, blob, keys.copyKey, signal);
     return {
-      message:
-        `Someone else changed ${name} since you opened it, so nothing was overwritten. Your text is saved as ${written.name}.` +
-        (written.base ? ` Save note now updates ${written.name}.` : ""),
+      message: t.changedCopied(name, written.name, written.base !== undefined),
       written,
     };
   } catch (error) {
@@ -293,24 +395,31 @@ async function together(
   return undefined;
 }
 
-function refusal(error: unknown): Report {
-  if (!(error instanceof ProblemError) || transient(error))
+function refusal(error: unknown, keyed: boolean, t: NoteTexts["save"]): Report {
+  if (
+    !(error instanceof ProblemError) ||
+    transient(error) ||
+    conflictInFlight(error)
+  ) {
     return {
-      message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
-      why: "Stube didn't confirm it.",
+      message: t.unsure,
+      why: t.unsureWhy,
       unsure: true,
+      ...(keyed && ambiguous(error) && { unanswered: true }),
     };
+  }
   const why =
     error.status === 404
-      ? "You can no longer open this note."
+      ? t.gone
       : error.status === 403
-        ? "You can view this note but not change it."
+        ? t.viewOnly
         : error.type === INSUFFICIENT_STORAGE
-          ? "There isn't enough storage space."
-          : `${error.title}.`;
+          ? t.full
+          : t.other(error.title);
   return {
-    message: `${why} Nothing was saved. Your text is still here.`,
+    message: t.refused(why),
     why,
     ...(error.type === INSUFFICIENT_STORAGE && { later: true as const }),
+    ...(refused(error) && { denied: true as const }),
   };
 }

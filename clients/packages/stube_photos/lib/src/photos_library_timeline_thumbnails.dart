@@ -34,8 +34,12 @@ class PhotosLibraryTimelineThumbnails extends StatefulWidget {
     this.headingMonth,
     this.isVisible = true,
     this.now,
+    this.header,
     super.key,
   });
+
+  /// See [PhotosLibraryTimelineGrid.header].
+  final Widget? header;
 
   /// All months, newest first.
   final List<PhotosLibraryTimelineMonth> months;
@@ -182,6 +186,7 @@ class _PhotosLibraryTimelineThumbnailsState
           tileReturn: widget.tileReturn,
           headingFocus: widget.headingFocus,
           headingMonth: widget.headingMonth,
+          header: widget.header,
           imageForAsset: (item) => loader.imageFor(
             item,
             scope: widget.scopeOf?.call(item),

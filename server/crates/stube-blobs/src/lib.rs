@@ -18,6 +18,7 @@ pub mod expiry;
 pub mod gc;
 pub mod handle;
 pub mod layout;
+pub mod marker;
 pub mod orphans;
 pub mod read;
 mod refs;
@@ -46,7 +47,7 @@ pub const BLOB_CORRUPTED: &str = "dev.stube.core.blob.corrupted";
 pub const UPLOAD_COMPLETED: &str = "dev.stube.core.upload.completed";
 
 /// The migrations of `core/blobs`, applied after `core/db`.
-const MIGRATIONS: [Migration; 2] = [
+const MIGRATIONS: [Migration; 3] = [
     Migration {
         version: 1,
         name: "blobs",
@@ -56,6 +57,11 @@ const MIGRATIONS: [Migration; 2] = [
         version: 2,
         name: "payer_only_refs",
         sql: include_str!("../migrations/0002_payer_only_refs.sql"),
+    },
+    Migration {
+        version: 3,
+        name: "blob_storage",
+        sql: include_str!("../migrations/0003_blob_storage.sql"),
     },
 ];
 

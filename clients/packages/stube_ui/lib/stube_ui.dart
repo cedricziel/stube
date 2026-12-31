@@ -2,9 +2,11 @@
 /// the shared components.
 library;
 
+export 'package:stube_tokens/stube_tokens.dart' show StubeOpacity;
+
 export 'src/account/server_connect_screen.dart';
 export 'src/account/server_switch_dialog.dart';
-export 'src/account/shown_address.dart' show shownAddress;
+export 'src/account/shown_address.dart' show AddressText, shownAddress;
 export 'src/account/sign_in_panel.dart';
 export 'src/account/sign_in_step.dart';
 export 'src/account/stube_language_tile.dart';

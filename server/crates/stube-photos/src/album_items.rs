@@ -1122,16 +1122,12 @@ mod tests {
         tx.commit().await.unwrap();
     }
 
-    /// A direct `viewer` tuple on the photo: `view` without `library`.
+    /// `view` without `library` on the photo, through another album.
     async fn share_view(w: &World, photo: Uuid, to: &Principal) {
-        let viewer = TupleWrite::permanent(TupleKey::new(
-            ObjectRef::new("photos/asset", photo),
-            "viewer",
-            SubjectRef::new("core/account", to.account_id().unwrap().uuid()),
-        ));
+        let view = crate::test_support::through_album(photo, to);
         let mut tx = begin(w.db(), w.home).await;
         crate::test_support::engine()
-            .write(&mut tx, to, &[viewer], &[])
+            .write(&mut tx, to, &view, &[])
             .await
             .unwrap();
         tx.commit().await.unwrap();

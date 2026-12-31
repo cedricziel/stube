@@ -11,11 +11,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_storage.dart';
+import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
 import 'package:photos/main.dart';
 import 'package:stube_core/stube_core.dart';
 import 'package:stube_ui/stube_ui.dart';
 
 import 'support/app_fixture.dart';
+
+final shownHome = home.replaceFirst('https://', '');
 
 void main() {
   late Phone phone;
@@ -303,6 +306,16 @@ void main() {
           headers: {'content-type': 'application/json'},
         );
       });
+      // The phone words its own notifications in it, also without the app.
+      final told = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(noticeLanguageChannel, (call) async {
+        told.add(call.arguments);
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(noticeLanguageChannel, null),
+      );
       Future<void> chosen(StubeLanguage? choice) => settleOrFail(
         tester,
         done: () =>
@@ -333,6 +346,7 @@ void main() {
       await tester.tap(text('Deutsch (du)'));
       await chosen(StubeLanguage.german);
       await tester.pumpAndSettle();
+      expect(told.last, 'de');
       expect(find.widgetWithText(AppBar, 'Einstellungen'), findsOneWidget);
       expect(text('Deutsch (du)'), findsOneWidget);
 
@@ -341,6 +355,7 @@ void main() {
       await tester.tap(text('Wie auf diesem Gerät'));
       await chosen(null);
       await tester.pumpAndSettle();
+      expect(told.last, isNull);
       expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
       expect(changes, [
         {'language': 'de'},
@@ -402,7 +417,7 @@ void main() {
         // The server list keeps the address but drops the sign-in setup it cannot trust, so the
         // server is saved and cannot be checked: not "isn't saved".
         expect(
-          text("Couldn't check $home right now. Try again."),
+          text("Couldn't check $shownHome right now. Try again."),
           findsOneWidget,
         );
         expect(button('Try again'), findsOneWidget);
@@ -442,6 +457,9 @@ void main() {
           .writeAsStringSync('another task');
 
       await pumpApp(tester);
+      // A lock is waited for before it is said.
+      await tester.pump(const Duration(seconds: 31));
+      await settle(tester);
 
       expect(
         text('Another task is using your account. Try again in a moment.'),

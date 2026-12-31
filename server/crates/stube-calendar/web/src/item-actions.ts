@@ -1,10 +1,15 @@
 import type { MenuItem } from "@stube/ui";
 import type { Calendar, Days } from "./api.ts";
 import type { Occurrence } from "./month.ts";
+import { texts } from "./texts/index.ts";
 
 /** What a view puts on the element of an event, so that its menu finds the event again. */
 export const keyOf = ({ id, recurrence_id }: Occurrence) =>
   `${id} ${recurrence_id ?? ""}`;
+
+/** The events that a block or a "+N" button of the hours stands for. */
+export const keysOf = ({ dataset }: HTMLElement) =>
+  (dataset["event"] ?? dataset["held"] ?? "").split("\n");
 
 /** What has a menu in a view. */
 export const ITEMS =
@@ -40,6 +45,7 @@ export function eventActions(
   places: readonly Calendar[],
   { open, move, remove }: EventSteps,
 ): MenuItem[] {
+  const t = texts().menu;
   /** This day can be opened alone, or all days. */
   const both = row.repeats && !row.too_often && row.recurrence_id !== null;
   /** What the event itself is here, when there is no such choice. */
@@ -62,24 +68,24 @@ export function eventActions(
   return [
     ...(both
       ? [
-          item("open", "Open this day", () => {
+          item("open", t.openOne, () => {
             open("one");
           }),
           ...(following
             ? [
-                item("open-following", "Open this and all following days", () => {
+                item("open-following", t.openFollowing, () => {
                   open("following");
                 }),
               ]
             : []),
-          item("open-all", "Open all days", () => {
+          item("open-all", t.openAll, () => {
             open("all");
           }),
         ]
       : [
           item(
             "open",
-            "Open",
+            t.open,
             () => {
               open(whole);
             },
@@ -90,7 +96,7 @@ export function eventActions(
       ? others.map((to) =>
           item(
             `move ${to.id}`,
-            row.repeats ? `Move all days to ${to.name}` : `Move to ${to.name}`,
+            row.repeats ? t.moveAllTo(to.name) : t.moveTo(to.name),
             () => {
               move(to);
             },
@@ -103,7 +109,7 @@ export function eventActions(
       ? [
           item(
             "delete",
-            "Delete this day",
+            t.deleteOne,
             () => {
               remove("one");
             },
@@ -113,7 +119,7 @@ export function eventActions(
             ? [
                 item(
                   "delete-following",
-                  "Delete this and all following days",
+                  t.deleteFollowing,
                   () => {
                     remove("following");
                   },
@@ -123,7 +129,7 @@ export function eventActions(
             : []),
           item(
             "delete-all",
-            "Delete all days",
+            t.deleteAll,
             () => {
               remove("all");
             },
@@ -133,7 +139,7 @@ export function eventActions(
       : [
           item(
             "delete",
-            "Delete event",
+            t.delete,
             () => {
               remove(whole);
             },
@@ -172,9 +178,10 @@ export function calendarActions(
     saving,
   }: CalendarSteps,
 ): MenuItem[] {
+  const t = texts().menu;
   const file: MenuItem = {
     id: "save",
-    label: "Save as a file",
+    label: t.save,
     disabled: saving,
     onselect: () => {
       save(calendar);
@@ -187,12 +194,14 @@ export function calendarActions(
       : [
           {
             id: "colour",
-            label: "Change colour for you",
+            label: t.recolour,
             onselect: () => {
               recolour(calendar);
             },
           },
         ];
+  // It has no events to save, and each changes in its contact.
+  if (calendar.birthdays) return colour;
   if (calendar.kind !== "added") return [...colour, file];
   if (!calendar.mine)
     return [
@@ -202,7 +211,7 @@ export function calendarActions(
         ? [
             {
               id: "take-over",
-              label: "Take over calendar",
+              label: t.takeOver,
               onselect: () => {
                 takeOver(calendar);
               },
@@ -213,7 +222,7 @@ export function calendarActions(
         ? [
             {
               id: "leave",
-              label: "Leave calendar",
+              label: t.leave,
               danger: true,
               onselect: () => {
                 leave(calendar);
@@ -224,7 +233,7 @@ export function calendarActions(
         ? [
             {
               id: "hide",
-              label: "Hide (you cannot leave a household calendar)",
+              label: t.hide,
               onselect: () => {
                 hide(calendar);
               },
@@ -235,14 +244,14 @@ export function calendarActions(
   return [
     {
       id: "share",
-      label: "Share calendar",
+      label: t.share,
       onselect: () => {
         share(calendar);
       },
     },
     {
       id: "change",
-      label: "Rename or change colour",
+      label: t.rename,
       onselect: () => {
         rename(calendar);
       },
@@ -252,7 +261,7 @@ export function calendarActions(
     file,
     {
       id: "delete",
-      label: "Delete calendar",
+      label: t.deleteCalendar,
       danger: true,
       onselect: () => {
         remove(calendar);

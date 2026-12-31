@@ -4,10 +4,12 @@
 
 /// Every WIT document of `stube:core`, by name.
 const DOCUMENTS: &[(&str, &str)] = &[
+    ("actions", include_str!("../wit/actions.wit")),
     ("activity", include_str!("../wit/activity.wit")),
     ("authz", include_str!("../wit/authz.wit")),
     ("blobs", include_str!("../wit/blobs.wit")),
     ("content", include_str!("../wit/content.wit")),
+    ("dates", include_str!("../wit/dates.wit")),
     ("events", include_str!("../wit/events.wit")),
     ("manifest", include_str!("../wit/manifest.wit")),
     ("mcp", include_str!("../wit/mcp.wit")),
@@ -43,6 +45,7 @@ fn interfaces(resolve: &wit_parser::Resolve, package: wit_parser::PackageId) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wit_parser::{Type, TypeDefKind};
 
     #[test]
     fn search_and_activity_wit_parses() {
@@ -111,6 +114,18 @@ mod tests {
     }
 
     #[test]
+    fn dates_wit_declares_the_import_and_the_export() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "dates")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("dates", source);
+        let interfaces = interfaces(&resolve, package);
+        assert_eq!(interfaces, ["dates-types", "dates", "date-source"]);
+    }
+
+    #[test]
     fn event_handler_wit_carries_opaque_delivery_scope() {
         let (_, source) = DOCUMENTS
             .iter()
@@ -143,6 +158,39 @@ mod tests {
     }
 
     #[test]
+    fn records_wit_declares_comparison_source_string_ids() {
+        let (_, source) = DOCUMENTS
+            .iter()
+            .find(|(document, _)| *document == "records")
+            .copied()
+            .unwrap();
+        let (resolve, package) = parse("records", source);
+        let interface = resolve.packages[package]
+            .interfaces
+            .values()
+            .map(|id| &resolve.interfaces[*id])
+            .find(|interface| interface.name.as_deref() == Some("records"))
+            .expect("`records` interface");
+        let TypeDefKind::Record(record) = &resolve.types[interface.types["comparison-source"]].kind
+        else {
+            panic!("comparison-source must be a record");
+        };
+        assert_eq!(record.fields.len(), 4);
+        let mut fields = Vec::new();
+        for field in &record.fields {
+            assert_eq!(
+                field.ty,
+                Type::String,
+                "comparison-source field `{}` must be a string ID",
+                field.name
+            );
+            fields.push(field.name.as_str());
+        }
+        fields.sort_unstable();
+        assert_eq!(fields, ["collection", "minimum", "row", "stock"]);
+    }
+
+    #[test]
     fn package_version_matches_contract_version() {
         let line = format!("package stube:core@{};", crate::MODULE_CONTRACT_VERSION);
         for (name, source) in DOCUMENTS {
@@ -152,7 +200,7 @@ mod tests {
             );
         }
         // The parsed documents report the same version in their package name.
-        for name in ["search", "activity", "records"] {
+        for name in ["actions", "search", "activity", "records"] {
             let (_, source) = DOCUMENTS
                 .iter()
                 .find(|(document, _)| *document == name)

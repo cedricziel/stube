@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
   import { Button, Dialog, TextField, unanswered } from "@stube/ui";
   import { untrack } from "svelte";
   import {
@@ -9,11 +9,14 @@
     attachMount,
     getNode,
     newKey,
-    toProblem,
+    refusedWith,
   } from "./api.ts";
   import FolderPicker from "./FolderPicker.svelte";
   import { offerName } from "./mounts.ts";
   import { canReceive } from "./moves.ts";
+  import { dialogTexts } from "./texts/dialogs.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { mountsTexts } from "./texts/mounts.ts";
 
   let {
     ctx,
@@ -34,6 +37,9 @@
     onclose: () => void;
   } = $props();
 
+  const t = mountsTexts();
+  const words = dialogTexts();
+  const w = frameTexts();
   const id = $props.id();
   let open = $state(true);
   let name = $state(untrack(() => offerName(offer)));
@@ -62,12 +68,12 @@
   const destination = $derived(path?.at(-1));
   const space = $derived(spaces.find((s) => s.root === path?.[0]?.id));
   const reason = $derived.by((): string | undefined => {
-    if (!destination) return "Choose where the folder appears.";
-    if (listingFailed) return `${labelOf(destination)} could not be opened.`;
+    if (!destination) return t.attach.choose;
+    if (listingFailed) return w.unopened(labelOf(destination));
     if (!canReceive(destination))
-      return `${labelOf(destination)} is on an external disk, which is read-only here.`;
+      return w.refused.external(labelOf(destination));
     if (canAdd === false)
-      return `You don't have permission to add items to ${labelOf(destination)}.`;
+      return w.move.notInto(labelOf(destination));
     return undefined;
   });
   /** Who sees the files: the place decides, and a person must know before attaching. */
@@ -75,8 +81,8 @@
     !space || reason !== undefined
       ? undefined
       : space.kind === "home"
-        ? "In your Home only you see these files, unless the folder you chose is shared."
-        : `Everyone who can open ${space.name ?? "this space"} sees these files.`,
+        ? t.attach.onlyYou
+        : t.attach.everyone(space.name ?? null),
   );
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -84,7 +90,7 @@
     if (!destination || reason !== undefined || busy) return;
     const wanted = name.trim();
     if (wanted === "") {
-      nameError = "Enter a name.";
+      nameError = words.enterName;
       return;
     }
     const request = { config_id: offer.config_id, parent: destination.id, name: wanted };
@@ -98,11 +104,14 @@
       onattached(wanted);
       open = false;
     } catch (error) {
-      if (!unanswered(error) || toProblem(error).status === 409) sent = null;
-      const problem = toProblem(error);
-      if (problem.type === "urn:stube:problem:files:name-conflict")
-        nameError = `${labelOf(destination)} already has something with this name.`;
-      else failure = problem.detail ?? problem.title;
+      if (!unanswered(error) || (error instanceof ProblemError && error.status === 409)) sent = null;
+      if (refusedWith(error, "urn:stube:problem:files:name-conflict"))
+        nameError = t.attach.taken(labelOf(destination));
+      else
+        failure =
+          error instanceof ProblemError
+            ? t.refused(error.detail ?? error.title)
+            : w.unread.detail;
     } finally {
       busy = false;
     }
@@ -111,12 +120,12 @@
 
 <Dialog
   bind:open
-  title="Attach {offerName(offer)}"
-  description="Files shows the folder and never changes anything on the disk."
+  title={t.attach.title(offerName(offer))}
+  description={t.attach.about}
   {onclose}
 >
   <form id="{id}-form" class="attach" onsubmit={submit}>
-    <TextField label="Name in Files" bind:value={name} error={nameError} />
+    <TextField label={t.attach.name} bind:value={name} error={nameError} />
     <FolderPicker
       api={ctx.api}
       signal={ctx.signal}
@@ -139,7 +148,7 @@
         open = false;
       }}
     >
-      Cancel
+      {words.cancel}
     </Button>
     <Button
       variant="primary"
@@ -148,7 +157,7 @@
       disabled={reason !== undefined}
       loading={busy}
     >
-      Attach
+      {t.attach.attach}
     </Button>
   {/snippet}
 </Dialog>

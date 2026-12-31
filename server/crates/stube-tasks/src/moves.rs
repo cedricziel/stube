@@ -10,6 +10,7 @@ use uuid::Uuid;
 use crate::{
     chores::Chore,
     deletions::Kind,
+    lists::SeenBy,
     search::{self, Indexed},
     shopping::Item,
     store::{Store, failed},
@@ -34,7 +35,7 @@ pub(super) async fn apply(
     let from = found.as_ref().ok().and_then(|task| task.list);
     store.people(ctx, from).await?;
     let task = found?;
-    let to = store.list(Some(input.list_id), kind).await?;
+    let to = store.list_to_change(Some(input.list_id), kind).await?;
     if task.revision != input.revision {
         return Err(Problem::core(CoreProblem::Conflict));
     }
@@ -57,11 +58,13 @@ pub(super) async fn apply(
             .fetch_one(store.tx.conn())
             .await
             .map_err(failed)?;
+            let phone = store.renamed(new, input.list_id).await?;
             let item = Item {
                 id: new,
                 label,
                 checked,
                 revision,
+                phone,
             };
             (Indexed::Item, json!(item), revision)
         }
@@ -80,6 +83,7 @@ pub(super) async fn apply(
             .fetch_one(store.tx.conn())
             .await
             .map_err(failed)?;
+            let phone = store.renamed(new, input.list_id).await?;
             let chore = Chore {
                 id: new,
                 title,
@@ -88,11 +92,12 @@ pub(super) async fn apply(
                     AccountId::from_uuid(assignee).map_err(|error| Problem::internal(&error))?,
                 ),
                 revision,
+                phone,
             };
             (Indexed::Chore, json!(chore), revision)
         }
     };
-    if !from.is_some_and(|list| store.only_mine(list)) {
+    if !from.is_some_and(|list| store.is_own(list)) {
         search::remove(ctx, &mut store.tx, indexed, id, revision).await?;
     }
     search::sync(ctx, &mut store.tx, indexed, new).await?;
@@ -121,11 +126,17 @@ async fn words(ctx: &ModuleCtx, principal: &Principal, kind: Kind, args: &Value)
     let named = |key: &str| Uuid::parse_str(args[key].as_str()?).ok();
     let (id, list) = (named("id")?, named("list_id")?);
     let mut store = Store::open(ctx, principal).await.ok()?;
-    store.task(kind, id).await.ok()?;
-    let to = store.list(Some(list), kind).await.ok()?;
-    let (text, assignee): (String, Option<Uuid>) = sqlx::query_as(match kind {
-        Kind::Item => "SELECT label,NULL::uuid FROM shopping_items WHERE id=$1",
-        Kind::Chore => "SELECT title,assignee FROM chores WHERE id=$1",
+    let from = store.task(kind, id).await.ok()?.list;
+    let to = store.list_to_change(Some(list), kind).await.ok()?;
+    let (text, assignee, more): (String, Option<Uuid>, bool) = sqlx::query_as(match kind {
+        Kind::Item => {
+            "SELECT label,NULL::uuid,coalesce(has_more,false) FROM shopping_items
+             LEFT JOIN phone_tasks ON item_id=id WHERE id=$1"
+        }
+        Kind::Chore => {
+            "SELECT title,assignee,coalesce(has_more,false) FROM chores
+             LEFT JOIN phone_tasks ON chore_id=id WHERE id=$1"
+        }
     })
     .bind(id)
     .fetch_one(store.tx.conn())
@@ -147,11 +158,22 @@ async fn words(ctx: &ModuleCtx, principal: &Principal, kind: Kind, args: &Value)
             .ok()?;
         let name = short(&name, 20);
         let seen = if store.is_added(list) {
-            "To a list of yours, seen only by you"
+            match store.seen(ctx, list).await.ok()? {
+                (SeenBy::You, _) => "To a list of yours, seen only by you".to_owned(),
+                (_, words) => format!("To an added list, {words}"),
+            }
         } else {
-            "To the household, seen by all but guests"
+            "To the household, seen by all but guests".to_owned()
         };
-        format!("{seen}{yours}: {text}, list {name}")
+        // People see on their phones what they did not see before.
+        let before = store.audience(ctx, from).await.ok()?;
+        let wider = !store.audience(ctx, to).await.ok()?.is_subset(&before);
+        let notes = if more && wider {
+            ", with what a phone added, such as notes"
+        } else {
+            ""
+        };
+        format!("{seen}{notes}{yours}: {text}, list {name}")
     };
     store.into_transaction().commit().await.ok()?;
     Some(words)

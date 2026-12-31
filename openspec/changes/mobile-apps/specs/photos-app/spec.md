@@ -49,6 +49,14 @@ The avatar SHALL open a full "Settings" page: name and server name, then Backup 
 - **WHEN** a backup run goes on, or ends, while Settings is open
 - **THEN** the Photo backup row says what the Library's pill would say, without reopening the page
 
+#### Scenario: The Library header with large text on a narrow phone
+
+- **WHEN** the Library is shown narrower than 400 with text at 150% or more
+- **THEN** the title is read whole, the backup pill takes a line below the header with all its words, and the filter chips wrap onto further lines instead of running past the edge
+- **AND** a title that still does not fit beside the bar's buttons gets smaller instead of being cut, and the filter chips start where the title does
+- **AND** the filter chips scroll away with the photos and keep the keyboard's focus as the list changes, while at the usual text size they stay above the list
+- **AND** selecting photos there leaves the chips in the list, switched off, so that no photo moves under the finger
+
 #### Scenario: A backup that cannot be told
 
 - **WHEN** how the backup stands is not yet read or unknown
@@ -240,6 +248,37 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 - **AND** the notice goes when automatic backup is turned off or once a backup succeeds; a scheduled run that handed the system all it takes counts as one
 - **AND** while automatic backup is off, or this phone is not set up, nothing is said and the Library opens no backup record
 
+#### Scenario: The phone says when backup is stuck, only for a person who asked
+
+- **GIVEN** the Backup screen's switch for the notice, which is offered only while automatic backup is on and is off until the person turns it on
+- **WHEN** they turn it on
+- **THEN** the phone asks for permission to show notifications then and not before
+- **AND** when the permission is refused or later withdrawn, the switch shows off, says that notifications are off for Stube Photos and offers the phone's settings
+
+#### Scenario: One notice for each stuck period
+
+- **GIVEN** the notice and automatic backup are on
+- **WHEN** photos or videos wait and nothing has been saved for 24 hours, counted from when Stube Photos last saw something saved or, when that is later, first saw something waiting
+- **THEN** the phone shows one notice, also while Stube Photos is not running, with no file name, album, account, server or count
+- **AND** no further notice comes until something is saved or nothing waits any more
+- **AND** a notice that the phone did not take, or would not show because notifications are off, is not counted: the next time Stube Photos looks, it plans it again
+- **AND** a run that saves the last waiting item takes the notice back at once, also when the run is ended right after
+- **AND** nothing is shown when the last try stopped only for the phone itself (Wi-Fi, charger, battery saver, no network or roaming); items that failed, are too large or were left out do not count as waiting
+- **AND** signing out turns the switch off and takes back a pending or shown notice; switching to another account takes it back
+
+#### Scenario: A tap on the notice opens Backup
+
+- **GIVEN** the notice is shown
+- **WHEN** the person taps it, with Stube Photos closed, in the background or open
+- **THEN** the Backup screen opens, once
+- **AND** when a sign-in or the backup setup step comes first, that page shows instead and the tap is forgotten
+
+#### Scenario: What the phone cannot know
+
+- **WHEN** Stube Photos has not run since photos were added (an iPhone decides whether an app runs in the background, and a force-stopped Android app does not run at all)
+- **THEN** no notice is promised for those photos, and the switch says so
+- **AND** Android may show the notice later than 24 hours while the phone sleeps
+
 #### Scenario: With no run going nothing is said to wait for its turn
 
 - **WHEN** items are not backed up and no run is going
@@ -297,6 +336,101 @@ On first launch the Photos app SHALL guide the person through adding a server, s
 
 - **WHEN** the suggested device name is the name of an earlier backup folder that was found
 - **THEN** the form suggests it with the next free number; and when a chosen name is taken all the same, the name field says so in a whole sentence at any text size and is scrolled into view, and the folder of that name is neither used nor changed
+
+### Requirement: Backup setup is offered after the first sign-in
+
+After a sign-in in Photos, the app SHALL offer backup setup before the library, with "Not now", until that account on that phone answers it, by "Not now" or by setting a backup up. It SHALL NOT offer it to an account that was on the phone at app start and was never offered it, or that has a backup there. It SHALL ask for the photo permission only after the person allows access under its explanation.
+
+#### Scenario: The choices before the system question
+
+- **WHEN** the page that asks for photo access shows, before the system question
+- **THEN** it shows "All photos", "Selected photos" and "Don't allow" as three rows with an icon and one line each on what the choice means for the backup, and on Android alone a fourth row for the location of photos, which says that without it only videos are backed up and photos wait
+
+#### Scenario: The first sign-in offers backup
+
+- **WHEN** a person signs in for the first time on a phone and chooses "Not now"
+- **THEN** the library is shown, nothing is registered and no permission is asked, and neither a restart nor signing in again offers the step, so an update of the app shows it to nobody who answered
+
+#### Scenario: The app goes while the step shows
+
+- **WHEN** the system ends the app, or the person leaves it with the system's Back, before the step is answered
+- **THEN** the next start offers the step again
+
+#### Scenario: A session from before the update
+
+- **WHEN** the app starts with an account that was signed in before, also if that sign-in later ends and the person signs in again
+- **THEN** the step is not offered
+
+#### Scenario: Backup is already set up
+
+- **WHEN** a person signs in to an account whose backup is set up on this phone, or whose setup there cannot be told
+- **THEN** the step is not offered
+
+### Requirement: A run in progress is read at a glance
+
+While a run made in the open app sends, the Backup screen SHALL show a ring with the share of the run's items that are saved, "Backing up", how many of the run are saved, the network and the time the run started, and below a line the item being sent with its size and its own bar. It SHALL leave out whatever it does not know and SHALL NOT estimate when the run ends. A scheduled background run has no such card.
+
+#### Scenario: A run is sending
+
+- **WHEN** a person looks at the Backup screen while a run sends
+- **THEN** it shows the ring, "286 of 1327 in this backup", "On Wi-Fi · started 17:45", the file's name and size with its bar, the run's bytes and how many are left
+
+#### Scenario: The library is still being read
+
+- **WHEN** the run does not know its total yet
+- **THEN** the ring turns without a figure and no count of the whole is shown
+
+#### Scenario: Large text
+
+- **WHEN** the text is enlarged
+- **THEN** the ring stands above its words and no word is cut
+
+### Requirement: A run shows what is next and what is saved
+
+Below the running card the Backup screen SHALL show "Up next" with how many of the run are still to go and up to four small pictures, the item being sent first and the waiting ones faded, and "Just saved" with up to three. The pictures SHALL come from the phone's own library, SHALL NOT cause a download from iCloud, and where the phone holds none a plain tile stands. Each tile SHALL be named for a screen reader.
+
+#### Scenario: An item kept only in iCloud
+
+- **WHEN** the phone holds no small picture of an item and an original only in iCloud
+- **THEN** its tile is plain and nothing is downloaded
+
+### Requirement: A held backup says how much is safe
+While a backup waits or is paused, the Backup screen SHALL set the status mark above its words, show a crossed-out cloud where the server cannot be reached over the current network, and name the time the wait began only when the app saw it begin. It SHALL offer no button that only waits.
+
+#### Scenario: A full store
+- **WHEN** the backup is paused because the storage is full and nobody saw it begin
+- **THEN** the screen names no time
+
+#### Scenario: A run loses Wi-Fi
+- **WHEN** a run the app is watching starts to wait for Wi-Fi with 412 of 1,327 items saved
+- **THEN** the screen says since when, that it goes on by itself on Wi-Fi, and that 915 items are only on this phone
+
+#### Scenario: What is safe
+- **WHEN** a held backup's library is counted
+- **THEN** the screen says how many items are saved on Stube and how many are only on this phone, with a bar of the two
+
+#### Scenario: The library is not counted
+- **WHEN** the backup waits and the library is being counted
+- **THEN** no number of saved items is given
+
+### Requirement: Mobile data is offered where a backup waits for Wi-Fi
+While a backup waits for Wi-Fi and mobile data is not allowed, the Backup screen SHALL offer to use mobile data, also where nothing goes on by itself, unless it knows that only videos wait. Before anything is saved it SHALL say how many items wait, as photos where that is known, that videos keep waiting, and where to turn it off. Confirming SHALL allow mobile data for photos only.
+
+#### Scenario: A press on mobile data
+- **WHEN** automatic backup is off and the person presses "Back up now" on mobile data
+- **THEN** mobile data is offered
+
+#### Scenario: Only videos wait
+- **WHEN** the backup waits for Wi-Fi and no photo waits
+- **THEN** mobile data is not offered
+
+#### Scenario: Cancel
+- **WHEN** the person cancels the question
+- **THEN** the saved rules are unchanged and nothing is sent
+
+#### Scenario: Confirmed
+- **WHEN** the person confirms with a photo and a video waiting
+- **THEN** the photo is sent and the video waits for Wi-Fi
 
 ### Requirement: Timeline
 
@@ -423,14 +557,14 @@ The timeline SHALL adjust the number of tiles that fit the content area. Compact
 #### Scenario: Widen the Library month grid
 
 - **WHEN** a member widens the Library content area from 390 to 600 to 840 logical pixels and back
-- **THEN** each day's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
+- **THEN** each month's grid shows three, five and seven columns respectively and returns to three, keeping the photos in order
 - **AND** a narrow 320 logical pixel pane retains two columns even in a wide window
 
 #### Scenario: Resize partway through a month
 
 - **WHEN** a member scrolls partway through a day and resizes the visible Library pane, even if the number of columns stays the same
 - **THEN** the first photo of the top visible row stays in the top row as far as the scroll limits allow
-- **AND** when a day heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
+- **AND** when a month heading or a gap between rows crosses the top edge, the next row keeps its distance from the edge where space allows
 - **AND** if access to that photo ends during the resize, it disappears and the grid skips its repositioning
 
 #### Scenario: Jump within a Library month
@@ -528,6 +662,18 @@ The app SHALL list albums, create, rename and delete albums, and add and remove 
 - **WHEN** a member opens New album or Edit album in Hub or Photos
 - **THEN** the name field takes focus and the keyboard's Done action submits only when the corresponding button is enabled
 - **AND** Escape performs the editor's Cancel or Done action without leaving the underlying list or picker, and cannot cancel a pending write
+
+#### Scenario: The album editor's fields and buttons
+
+- **WHEN** a member opens New album or Edit album
+- **THEN** the name and description are boxed fields, and the buttons are as wide as the fields, with the one that creates or saves first
+- **AND** Delete album stands apart below them as text in the error colour, and the question that follows deletes with a filled button in that colour
+
+#### Scenario: Share album at large text
+
+- **WHEN** an owner opens Share album on a narrow phone with text at twice the size
+- **THEN** what the people can do and what they do not see follow the people, so that Who can see it is on the first screen
+- **AND** what a phone's backup may add and share is still said before the Share buttons
 
 #### Scenario: Distinguish albums with the same name
 
@@ -732,12 +878,11 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 #### Scenario: An open album on a phone starts with its cover
 
 - **WHEN** a person opens an album in Photos or Hub in a window narrower than 600
-- **THEN** its cover, read as the preview, reaches from the top of the window under the status bar to about 250 down, with the album's name and, once all items are loaded, the days they were taken and their number on a shade that keeps white words readable over a white picture
-- **AND** Back, Share where the person owns the album, and More actions lie on the cover, each on its own dark disc that keeps its icon at 3:1 over a white picture, with only a short shade behind the status bar; every other action of the album is in More actions
-- **AND** scrolling shrinks the cover into a bar with Back, the name, Share and More actions
-- **AND** a row below the cover says who the album is shared with, or Shared by with the owner's name, or Not shared with anyone at home, with up to three initials, and offers Add where the person may add; Add is then not in More actions
-- **AND** the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing; the app never says an album is not shared unless the server's audience says so
-- **AND** an album without a chosen or automatic cover shows its first photo, a cover that cannot be read leaves the accent surface, an empty album has a header no higher than its name and count, and large text makes the header taller instead of cutting words
+- **THEN** a bar holds Back, Share where the person owns the album, and More actions, and below it stand the cover, read as the preview, under a round arch in the middle, then the album's name and, once all items are loaded, the days they were taken and their number, both centred; every other action of the album is in More actions
+- **AND** scrolling moves the cover and the words away under the bar, which takes the name
+- **AND** a row below says who the album is shared with, or Shared by with the owner's name, with up to three initials, and offers Add where the person may add; Add is then not in More actions
+- **AND** an owner's album that the server's audience names nobody for says Only you can see this album; an album takes no link and no guest, so the audience of people is all there is; the line under the name of the person's own shared album ends with Shared; where the audience cannot be read, that follows what the list said until sharing was opened, and the row says nothing
+- **AND** an album without a chosen or automatic cover shows its first photo, a cover that cannot be read leaves the photo icon, an empty album without a cover has no arch, and large text makes the arch smaller, and leaves it out where only a stamp would be left, instead of cutting words or pushing every picture off the screen
 
 #### Scenario: The bar follows its own tab
 
@@ -938,6 +1083,21 @@ The app SHALL open one still selected from album contents in the Library's full-
 - **WHEN** an album photo opens in Hub or Photos
 - **THEN** the title shows the local capture date and time from the album entry without converting time zones or requesting photo details, and changes with the photo
 
+#### Scenario: The photo date with large text
+
+- **WHEN** a photo is open on a phone with text at twice the size
+- **THEN** the date and time have their own line below the bar, so the bar's buttons do not shrink them below the position under the photo
+
+#### Scenario: Albums with large text on a narrow phone
+
+- **WHEN** the person opens their albums on a narrow phone with text at twice the size
+- **THEN** the albums are one to a line, and the order's name and the motion photo's title are shown whole
+
+#### Scenario: An album that cannot be read
+
+- **WHEN** an album's photos cannot be read and the person still may see the album
+- **THEN** the page says the photos couldn't be loaded, why, and offers Try again: to check the connection when no server answered, the server's reason when it gave one, and otherwise to try again in a moment
+
 #### Scenario: Back retains loaded album contents
 
 - **WHEN** the person activates Back from a still preview
@@ -1124,6 +1284,70 @@ The app SHALL share an album, or a single photo or video through Photos' asset l
 
 - **WHEN** the platform does not say whether the person picked a destination
 - **THEN** the app does not claim a copy was sent, and the temporary file is deleted
+
+### Requirement: Share link from the viewer
+
+The viewer SHALL offer "Share link" for a still photo to a member the server says holds `share` on it, and SHALL NOT offer it for a video or to someone who sees the photo only through an album.
+
+#### Scenario: Photo seen through an album only
+
+- **WHEN** a member opens a photo they may view but not share
+- **THEN** the viewer offers no "Share link" action
+
+#### Scenario: A link exists
+
+- **WHEN** a member opens the sheet for a photo they already made a link to
+- **THEN** it says that the address cannot be shown again, shows each link's expiry and whether it has a password, and offers "End link" and "New link"
+
+### Requirement: The link sheet says what a link gives
+
+Its sheet SHALL say before a link is made that people with the link see and can download a smaller copy without location or camera data, and for a Live Photo that the motion is not included. A link lasts 7 days unless the maker chooses 1 or 30, and a password is optional. The texts SHALL be in English and German.
+
+#### Scenario: A Live Photo
+
+- **WHEN** a member opens "Share link" for a Live Photo
+- **THEN** the sheet says that the motion is not included
+
+### Requirement: The link sheet keeps a typed password
+
+The sheet SHALL say from the start that a password needs at least 12 characters and, asked to make a link with a shorter one, SHALL show that as the field's error without asking the server. A tap beside the sheet SHALL NOT close it while a password is typed, and a refusal SHALL leave the form open with it.
+
+#### Scenario: A short password
+
+- **WHEN** a member types fewer than 12 characters and chooses "Create link"
+- **THEN** the field says that it needs at least 12 characters, keeps the text, and no link is asked for
+
+### Requirement: A new link's address is shown once
+
+After making a link the sheet SHALL offer "Send link", which opens the system share sheet with the address alone, and "Copy link"; without a share sheet "Copy link" is primary. Until the link was sent or copied, a tap beside the sheet SHALL NOT close it; "Close" and Back do. The address and the password SHALL stay in memory only.
+
+#### Scenario: A tap beside an unsent link
+
+- **WHEN** a member made a link, neither sent nor copied it, and taps beside the sheet
+- **THEN** the sheet stays
+
+### Requirement: Linking needs an answer from the server
+
+Without a connection the sheet SHALL say so and offer "Try again". When a request to make a link gets no answer, it SHALL say that the link may have been made and that it can be ended there, in the sheet's list.
+
+#### Scenario: The answer is lost
+
+- **WHEN** the connection drops after "Create link" was pressed
+- **THEN** the sheet says the link may have been made and lists the links that exist
+
+### Requirement: Shared links in Albums
+
+While the person has a live link to a photo, the foot of My albums SHALL show "Shared links (N)", which opens a page listing those links, the newest first: the photo's picture, labelled for screen readers with its date, when the link expires, whether it has a password, and "End link". A photo that cannot be read SHALL show the photo icon. Links made on the web are listed too.
+
+#### Scenario: The last link is ended
+
+- **WHEN** the person ends the only listed link
+- **THEN** the page says "No shared links", and after Back there is no row
+
+#### Scenario: No connection
+
+- **WHEN** the page is opened without a connection
+- **THEN** it says so and offers "Try again"
 
 ### Requirement: Save to device
 

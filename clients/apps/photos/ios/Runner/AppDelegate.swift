@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -25,7 +26,10 @@ import UIKit
     #if DEBUG
       BackgroundTaskDebug.startIfRequested(center)
     #endif
-    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    // Set before launching ends, or the tap that launched the app is lost.
+    UNUserNotificationCenter.current().delegate = StuckNoticeTap.shared
+    return launched
   }
 
   /// The system woke the app because an upload session of ours has something to deliver. The wake is
@@ -52,8 +56,10 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     AppChannels.registerForBackup(messenger: messenger)
+    StuckNoticeTap.shared.window = StuckNoticeChannel.register(messenger: messenger)
     registerShareSnapshot(messenger: messenger)
     PhotoSaveChannel.register(messenger: messenger)
+    ThumbnailChannel.register(messenger: messenger)
     // The window schedules and cancels; the tasks themselves run on the headless engine.
     BackgroundTasksChannel.register(messenger: messenger, serves: false)
     // The person's own run, kept going by the system when they leave the app (iOS 26 and later).
@@ -119,6 +125,7 @@ enum AppChannels {
     DeviceConditionsChannel.register(messenger: messenger)
     StagingSpaceChannel.register(messenger: messenger)
     BackgroundUploadChannel.register(messenger: messenger)
+    StuckNoticeChannel.register(messenger: messenger)
   }
 
   /// Keeps the app's own folder (the server list and the accounts' records:

@@ -17,27 +17,30 @@
   } from "@stube/ui";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { SvelteMap } from "svelte/reactivity";
-  import { fileContentUrl, toProblem } from "../api.ts";
+  import { fileContentUrl } from "../api.ts";
   import { Asking } from "../asking.svelte.ts";
   import { type MayLeave, inTime } from "../leave.ts";
   import LeaveQuestion from "../LeaveQuestion.svelte";
   import { goToHeading } from "../note-heading.ts";
   import { readNote as parse } from "../note-read.ts";
   import { type Base, exact, readNote, saveCopy } from "../note-save.ts";
-  import { type Read, Ticks } from "../note-tick.ts";
+  import { type Failure as TickFailure, type Read, Ticks } from "../note-tick.ts";
   import { type NotePart, holdsPicture } from "../note-parts.ts";
   import NoteView from "../NoteView.svelte";
   import { pictureOf } from "../previews.ts";
   import { type Coming, isPicture, named as pictureNamed } from "./adding.svelte.ts";
   import { type Entry, listNotes } from "./api.ts";
+  import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
-  import { type Desk, join } from "./desk.ts";
+  import { type Desk, type Draft, join } from "./desk.ts";
   import LinkedFrom from "./LinkedFrom.svelte";
   import { dayOf, firstLine, nameOf } from "./names.ts";
   import { Pace } from "./pace.ts";
   import Rename from "./Rename.svelte";
   import Versions from "./Versions.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
+  import { noteTexts } from "../texts/note.ts";
+  import { notesTexts } from "../texts/notes.ts";
 
   type Writer = typeof import("../write/Writer.svelte").default;
 
@@ -54,6 +57,7 @@
     folder,
     who = "",
     shared = false,
+    keeps = true,
     read,
     canEdit,
     lost = false,
@@ -87,6 +91,8 @@
     read?: Read | undefined;
     /** Others can open the notebook too. */
     shared?: boolean;
+    /** Text that is not saved outlives the page. */
+    keeps?: boolean;
     canEdit: boolean;
     /** The person may no longer open the notebook. */
     lost?: boolean;
@@ -101,7 +107,7 @@
     /** Where a note opens: a new object for each time a link was followed. */
     spot: { readonly heading: string | undefined };
     /** Opens the note that a link names, or starts it. */
-    onfollow: (link: NoteLink, from: string) => void;
+    onfollow: (link: NoteLink | PathLink, from: string) => void;
     /** Set where the note takes the place of the folders. */
     onback?: (() => void) | undefined;
     onopen?: (id: string) => void;
@@ -122,6 +128,11 @@
     source?: boolean;
   } = $props();
 
+  const t = noteTexts();
+  const around = notesTexts();
+  // A pane keeps its note after it is gone, while a save it started may still finish.
+  const noteId = untrack(() => id);
+
   let phase = $state<"loading" | "ready" | "large" | "binary" | "failed">(
     "loading",
   );
@@ -131,16 +142,22 @@
   let parts = $state.raw<readonly NotePart[] | null>();
   /** The checkboxes of the text shown. */
   let ticks = $state.raw<Ticks>();
+  /** The text with its ticks that was typed over. */
+  let over = "";
   /** The editor, once it is here; null when it could not be loaded. */
   let Writer = $state.raw<Writer | null>();
   /** The person changed more than checkboxes since the last save. */
   let own = $state(false);
   let saving = $state(false);
   let failure = $state("");
+  /** A refused undo waits after a blocked close until the person retries or types. */
+  let heldUndo = $state(false);
   /** What was refused may go through later, so it is tried again like a save without an answer. */
   let later = false;
   /** The person can add no file beside this note, so their text can only go to their Home. */
   let alone = $state(false);
+  /** The person may not change the note any more. A copy is one of their own. */
+  let denied = $state(false);
   let said = $state("");
   /** The last save got no answer. It is tried again without being asked. */
   let offline = $state(false);
@@ -171,25 +188,49 @@
   const changed = $derived(
     fresh
       ? text.trim() !== start.trim()
-      : own && base !== undefined && text !== (ticks?.text ?? base.text),
+      : own &&
+          base !== undefined &&
+          (text !== (ticks?.text ?? base.text) || desk.unsettled(noteId, text, base)),
   );
+  /** What is on the page, as the desk takes it. */
+  const drafted = (): Draft => ({
+    book: origin.book,
+    parent: entry?.parent ?? origin.folder,
+    ...(!entry && { within: origin.within }),
+    name: entry?.name ?? named ?? nameOf(text, t.note),
+    text,
+    base,
+  });
+  // Taken back after a refusal: what was typed must not come back with the note.
+  $effect(() => {
+    if (phase !== "ready") return;
+    if (fresh) {
+      if (changed) desk.typed(noteId, drafted());
+      else desk.release(noteId);
+      return;
+    }
+    if (!base) return;
+    if (own) desk.typed(noteId, drafted());
+    if (saving || ticks?.waiting || desk.unsettled(noteId, text, base)) return;
+    if (text === (ticks?.text ?? base.text)) desk.release(noteId, base);
+  });
   /** The note is a page to write in. Without its version nothing could be saved. */
   const writing = $derived(
     Writer != null && canEdit && !lost && (fresh || base !== undefined),
   );
   const status = $derived(
     offline && changed
-      ? "Not saved: no connection"
+      ? t.status.offline
       : failure && changed
-        ? "Not saved"
+        ? t.status.failed
         : saving || (changed && !fresh)
-          ? "Saving…"
+          ? t.status.saving
           : changed
-            ? "Not saved yet"
+            ? t.status.notYet
             : said,
   );
   const title = $derived(
-    entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
+    entry ? titleOf(entry.name) : named ? titleOf(named) : t.new,
   );
 
   const first = $derived(firstLine(text));
@@ -295,7 +336,7 @@
   const adding = bare
     ? undefined
     : untrack(() =>
-        desk.addingTo(id, (words) => {
+        desk.addingTo(noteId, (words) => {
           ctx.toast(words, { kind: "error" });
         }),
       );
@@ -322,7 +363,7 @@
   function asNote() {
     return untrack(() => {
       const [from, { book, folder, within }] = [entry, origin];
-      const title = from ? titleOf(from.name) : titleOf(named ?? nameOf(text));
+      const title = from ? titleOf(from.name) : titleOf(named ?? nameOf(text, t.note));
       const parent = from?.parent ?? folder;
       const inside = from ? undefined : within;
       return {
@@ -338,11 +379,11 @@
     const pictures = files.filter(isPicture);
     const others = files.filter((file) => !isPicture(file)).map(({ name }) => name);
     if (others.length)
-      ctx.toast(`${others.join(", ")}: this kind of file can't be shown in a note. Add it in Files.`, { kind: "error" });
+      ctx.toast(t.pictures.others(others.join(", ")), { kind: "error" });
     if (!adding || !pictures.length) return;
     const note = asNote();
     adding.add(
-      pictures.map((file) => pictureNamed(file, note.title, dayOf(new Date()))),
+      pictures.map((file) => pictureNamed(file, note.title, dayOf(new Date()), t.write.coming.unnamed)),
       at,
       own,
       note,
@@ -355,7 +396,7 @@
     const hidden = (): void => {
       if (!document.hidden) return;
       void ticks?.flush();
-      void keep();
+      if (!heldUndo) void keep();
     };
     // A phone may end a page it hid, and nothing runs after that.
     document.addEventListener("visibilitychange", hidden);
@@ -384,10 +425,10 @@
     gone = true;
     pace.stop();
     void ticks?.flush();
-    if (!given) void keep();
+    if (!given && !(heldUndo && desk.closing)) desk.track(keep());
   });
 
-  const asking = new Asking();
+  const asking = new Asking(t);
   /** The person left without the text that could not be saved. */
   let given = false;
   /** Saves everything typed or ticked so far. False when something is still not saved. */
@@ -403,7 +444,7 @@
         name: title,
         unsaved: () => changed,
         save: flush,
-        why: () => (offline ? "There is no connection." : failure),
+        why: () => (offline ? t.noConnection : failure),
       })
       .then((yes) => (given = yes));
   }
@@ -414,11 +455,18 @@
 
   // Somebody else's change shows by itself, unless there is text of one's own to keep.
   let seen: string | undefined;
+  let ownEntry: string | undefined;
   $effect(() => {
     // A tick is saved over the version that was read, and finds such a change itself.
     if (ticks?.waiting) return;
     const now = entry?.modified_at;
-    if (seen !== undefined && seen !== now && !changed && !saving) void load();
+    if (seen !== undefined && seen !== now && !changed && !saving) {
+      if (ownEntry !== undefined && ownEntry === now) ownEntry = undefined;
+      else {
+        ownEntry = undefined;
+        void load();
+      }
+    }
     seen = now;
   });
 
@@ -428,12 +476,12 @@
       () => null,
     );
     if (Writer || gone) return;
-    failure = "The editor could not be loaded. Reload the page to write.";
+    failure = t.noEditor;
     if (phase === "ready") await format(text);
   }
 
   async function open(): Promise<void> {
-    const left = await desk.left(id);
+    const left = await desk.left(noteId);
     if (gone) return;
     if (!left) {
       if (read) {
@@ -455,10 +503,16 @@
     text = left.text;
     base = left.base;
     origin = { book: left.book, folder: left.parent, within: left.within };
-    if (base || left.name !== nameOf(left.text)) named = left.name;
+    if (base || left.name !== nameOf(left.text, t.note)) named = left.name;
     phase = "ready";
-    offline = true;
-    pace.typed();
+    if (desk.undoRetained(noteId, left.text)) {
+      heldUndo = true;
+      failure = t.status.failed;
+      pace.stop();
+    } else {
+      offline = true;
+      pace.typed();
+    }
   }
 
   async function load(): Promise<void> {
@@ -466,6 +520,11 @@
     try {
       const found = await readNote(ctx.api, entry.id, ctx.signal);
       if (gone || changed) return;
+      if (ticks?.waiting) {
+        // Looks again once the tick is saved or taken back.
+        seen = "";
+        return;
+      }
       problem = undefined;
       if (!found) {
         phase = "large";
@@ -487,7 +546,7 @@
       phase = "ready";
     } catch (error) {
       if (gone || ctx.signal.aborted) return;
-      problem = toProblem(error);
+      problem = around.problem(error);
       phase = "failed";
     }
   }
@@ -500,10 +559,18 @@
     if (read === text) parts = next;
   }
 
+  /** Drops ticks bound to an earlier file version, as when the page moves to a copy. */
+  function forgetTicks(): void {
+    ticks = undefined;
+    if (!gone) desk.follow(noteId, undefined);
+  }
+
   /** Saves the ticks made in this version of the note. */
   function follow(read: string): void {
-    ticks = undefined;
-    if (!entry || !canEdit || base?.text !== read) return;
+    forgetTicks();
+    if (gone || !entry || !canEdit || base?.text !== read) return;
+    let apart = false;
+    over = read;
     const now: Ticks = new Ticks(
       ctx.api,
       title,
@@ -512,21 +579,65 @@
       {
         show: (next, other) => {
           // Text of one's own is not put over what somebody else wrote: its save finds that out.
-          if (other !== undefined && own) return;
-          base = next;
-          if (other !== undefined) text = now.text;
-          if (!gone) onsaved();
+          // The version stays the one it was typed over, also when the ticks are saved after that.
+          if (other !== undefined && own) apart = true;
+          if (apart && own) {
+            // The saved ticks are in both texts, so that one taken back since is a change.
+            if (other === undefined && base) base = { ...base, text: over };
+          } else {
+            over = now.text;
+            base = next;
+            if (other !== undefined) text = now.text;
+            if (!gone) onsaved();
+          }
+          if (other === undefined) {
+            // The server took a save, so what an earlier one was refused for is over.
+            offline = later = alone = false;
+            failure = "";
+          }
+          if (!gone && other === undefined && text !== now.text) pace.typed();
         },
-        back: (before) => {
-          if (!own) text = before;
+        back: (before, trouble) => {
+          // Typed and taken back: there is no text of one's own to keep.
+          if (text === before) own = false;
+          if (!own) {
+            text = before;
+            return;
+          }
+          if (!trouble || gone) return;
+          if (trouble.kind === "changed") {
+            // Nothing was refused. The save of the text joins their change or keeps both.
+            pace.typed();
+            return;
+          }
+          loud = true;
+          if (trouble.kind === "unsure") {
+            offline = true;
+            later = false;
+            failure = "";
+            pace.again();
+          } else if (trouble.kind === "later") {
+            offline = false;
+            later = true;
+            failure = t.save.refused(trouble.why);
+            pace.again();
+          } else {
+            offline = false;
+            later = false;
+            failure = t.save.refused(trouble.why);
+            pace.stop();
+          }
         },
-        say: (words) => {
+        texts: t,
+        say: (words, trouble: TickFailure | undefined) => {
+          // With text of one's own, the save that carries it is what is said.
+          if (trouble && own && (!gone || saving)) return;
           ctx.toast(words, { kind: "error" });
         },
       },
     );
     ticks = now;
-    desk.follow(id, now);
+    desk.follow(noteId, now);
   }
 
   const pace = new Pace(() => void autosave());
@@ -541,9 +652,16 @@
 
   /** Puts what was typed into the file. True when nothing is left to save. */
   async function keep(quiet = false): Promise<boolean> {
-    if (!changed) return true;
+    const pageTitle = untrack(() => title);
+    const stillChanged = (): boolean => changed;
+    if (!changed) {
+      // Until the page is ready, a draft that was refused may still be on its way into it.
+      if (phase === "ready") desk.release(noteId, base);
+      return true;
+    }
     pace.saving();
     loud = !quiet || offline || failure !== "";
+    if (!quiet) heldUndo = false;
     const sent = text;
     const from = entry;
     const away = lost;
@@ -551,25 +669,82 @@
     said = "";
     // Tried again by itself, what was said about it stands until there is an answer.
     if (!quiet) failure = "";
-    const draft = {
-      book: origin.book,
-      parent: from?.parent ?? origin.folder,
-      ...(!from && { within: origin.within }),
-      name: from?.name ?? named ?? nameOf(sent),
-      text: sent,
-    };
-    if (ticks?.waiting) {
+    const draft = drafted();
+    const pending = ticks;
+    if (pending?.waiting) {
       // Two saves of one version would make the second a conflict.
-      desk.hold(id, { ...draft, base });
-      await ticks.flush();
+      desk.hold(noteId, draft);
+      const trouble = await pending.flush();
+      // Somebody who leaves gets one try for the text itself, and is told what became of it.
+      if (trouble && trouble.kind !== "changed" && !gone) {
+        saving = false;
+        return false;
+      }
+      // Taken back while the ticks were on their way: there is nothing to save.
+      if (from && base && (text === base.text || text === pending.text)) {
+        desk.release(noteId, base);
+        saving = false;
+        return true;
+      }
     }
-    const report = await desk.save(id, { ...draft, base }).finally(() => {
+    const report = await desk.save(noteId, { ...draft, base }).finally(() => {
       saving = false;
     });
+    if (report.aside) {
+      given = true;
+      pace.stop();
+      ctx.toast(report.message, { kind: "error" });
+      if (!gone) onclose();
+      return true;
+    }
     offline = report.unsure === true;
     later = report.later === true;
     const { written } = report;
+    if (written) ownEntry = written.modified_at;
     alone = report.alone === true;
+    denied = report.denied === true;
+    if (report.undoRefused) {
+      offline = false;
+      later = false;
+      failure = "";
+      denied = false;
+      alone = false;
+      ctx.toast(gone ? `${pageTitle}: ${report.message}` : report.message, {
+        kind: "error",
+      });
+      if (report.retained) {
+        pace.stop();
+        return false;
+      }
+      if (gone) {
+        pace.stop();
+        return true;
+      }
+      const accepted = report.accepted;
+      if (accepted?.text !== undefined) {
+        if (text === sent) {
+          base = accepted;
+          text = accepted.text;
+          own = false;
+          said = "";
+          if (entry) follow(accepted.text);
+          pace.stop();
+          if (report.alone) {
+            await load();
+            return !changed;
+          }
+          return true;
+        }
+        base = accepted;
+        own = true;
+        pace.answered();
+        pace.typed();
+        return false;
+      }
+      pace.answered();
+      if (!stillChanged()) await load();
+      return !stillChanged();
+    }
     if (offline && !gone) {
       loud = true;
       pace.again();
@@ -581,14 +756,16 @@
     if (!written) {
       failure = alone
         ? from
-          ? `Someone else changed ${title} meanwhile, and you can't add notes to this folder. Your text is still here.`
-          : "You can't add notes to this notebook any more. Your text is still here."
+          ? t.save.changedNoPlace(title)
+          : t.save.noNotebook
         : report.message;
       if (gone)
         ctx.toast(
           from
-            ? `${title}: ${failure}`
-            : `${failure}${away ? "" : " New note opens it again."}`,
+            ? `${pageTitle}: ${failure}`
+            : away
+              ? failure
+              : t.save.reopen(failure),
           {
             kind: "error",
           },
@@ -607,30 +784,33 @@
       : undefined;
     if (from && other) {
       ctx.toast(
-        `Someone else changed ${title} meanwhile. Their text is kept, and yours is in ${titleOf(written.name)}.`,
+        t.save.both(pageTitle, titleOf(written.name)),
       );
     }
     if (from && other && !written.base && text !== sent) {
-      // Nothing can go into the other note without its version. The next save keeps this apart too.
-      failure = "What you typed last is not saved yet.";
-      onsaved();
+      // The version of the other note is not known: the next save reads that note first.
+      forgetTicks();
+      base = { file: other.id, etag: "", text: sent };
+      if (!gone) pace.typed();
+      onsaved(gone ? undefined : other);
       return false;
     }
     const next = written.base;
-    if (from && !other && next?.text !== undefined && next.text !== sent) {
+    if (next?.text !== undefined && next.text !== sent) {
       await receive(next, next.text, sent);
-      if (!quiet || gone) onsaved();
+      if (!quiet || gone || other) onsaved(gone ? undefined : other);
       return !changed;
     }
     // After somebody else's change, this pane goes on with the separate note.
     base =
       written.base ?? (other ? undefined : base && { ...base, text: sent });
-    if (text === sent) own = false;
-    else if (!gone) pace.typed();
+    own = text !== sent;
+    if (own && !gone) pace.typed();
     if (base && entry) follow(sent);
-    said = "Saved";
+    said = t.status.saved;
     if (other && !written.base) {
       // The file is there, but not its version. Reading it finds that, unless more was typed.
+      forgetTicks();
       if (text !== sent) {
         onsaved();
         return false;
@@ -660,8 +840,9 @@
     }
     if (shown === undefined) {
       // Typed next to their change. The next save finds that out, and keeps both.
-      if (base) base = { ...base, text: sent };
-      follow(sent);
+      // A new note has no older version: none is named, so the save reads the file first.
+      forgetTicks();
+      base = { ...(base ?? { file: next.file, etag: "" }), text: sent };
       pace.typed();
       return;
     }
@@ -670,30 +851,30 @@
     own = shown !== both;
     follow(both);
     if (own) pace.typed();
-    said = "Saved";
+    said = t.status.saved;
     // Two people who write at the same time add something to each other all the time.
-    if (!told) ctx.toast(`Changes somebody else made in ${title} were added.`);
+    if (!told) ctx.toast(t.save.joined(title));
     told = true;
   }
 
   async function keepCopy(): Promise<void> {
     saving = true;
-    const { written, message } = await saveCopy(ctx.api, {
-      parent: null,
-      name: entry?.name ?? named ?? nameOf(text),
-      text,
-    });
+    const { written, message } = await saveCopy(
+      ctx.api,
+      { parent: null, name: entry?.name ?? named ?? nameOf(text, t.note), text },
+      t,
+    );
     saving = false;
     if (!written) {
       failure = message;
       return;
     }
-    ctx.toast(`Your text is in ${titleOf(written.name)}, in your own Notes.`);
+    ctx.toast(t.save.ownNotes(titleOf(written.name)));
     discard();
   }
 
   function discard(): void {
-    desk.drop(id);
+    desk.drop(noteId);
     pace.stop();
     offline = false;
     if (!entry) {
@@ -733,11 +914,9 @@
     renaming = true;
   }
   /** Whether a picture is still on its way, which `then` would lose. */
-  function pending(then: string): boolean {
+  function pending(then: "move" | "delete"): boolean {
     if (!adding?.items.length) return false;
-    ctx.toast(
-      `Some pictures are not in this note yet. Wait for them or remove them, then ${then} the note.`,
-    );
+    ctx.toast(t.pictures.waiting[then]);
     return true;
   }
   /** Asks for a folder, once the file has all that was typed: a move changes the links in it. */
@@ -768,7 +947,7 @@
       if ((await keep()) && same()) await ondelete({ ...note, parent: place });
     } catch {
       if (!ctx.signal.aborted)
-        ctx.toast(`${titleOf(note.name)} was not deleted. Try again.`, {
+        ctx.toast(t.notDeleted(titleOf(note.name)), {
           kind: "error",
         });
     } finally {
@@ -788,7 +967,7 @@
       : [
           {
             id: "picture",
-            label: "Add a picture",
+            label: t.menu.picture,
             onselect: () => area?.choosePictures(),
           },
         ]),
@@ -796,7 +975,7 @@
       ? [
           {
             id: "rename",
-            label: "Rename",
+            label: t.menu.rename,
             onselect: () => {
               void rename();
             },
@@ -805,7 +984,7 @@
             ? [
                 {
                   id: "name",
-                  label: `Name the file “${wanted}”`,
+                  label: t.menu.nameFile(wanted),
                   onselect: () => {
                     void rename(wanted);
                   },
@@ -816,7 +995,7 @@
             ? [
                 {
                   id: "move",
-                  label: "Move",
+                  label: t.menu.move,
                   onselect: () => {
                     void move();
                   },
@@ -825,7 +1004,7 @@
             : []),
           {
             id: "versions",
-            label: "Versions",
+            label: t.menu.versions,
             onselect: () => {
               void look();
             },
@@ -834,7 +1013,7 @@
       : []),
     {
       id: "source",
-      label: source ? "Show finished text" : "Show Markdown",
+      label: source ? t.menu.finished : t.menu.markdown,
       onselect: () => {
         source = !source;
       },
@@ -843,7 +1022,7 @@
       ? [
           {
             id: "delete",
-            label: "Delete",
+            label: t.menu.delete,
             danger: true,
             onselect: () => {
               void remove();
@@ -860,7 +1039,7 @@
     <header>
       {#if onback}
         <IconButton
-          label="Back to the notes"
+          label={t.back}
           icon="chevron-left"
           onclick={onback}
         />
@@ -877,15 +1056,15 @@
         {status}
       </p>
       {#if phase === "ready" && writing}
-        <MenuButton label="More" icon="more" variant="quiet" {items} />
+        <MenuButton label={t.menu.more} icon="more" variant="quiet" {items} />
       {/if}
     </header>
   {/if}
   {#if lost && changed}
     <div class="alert" role="alert">
-      <p>You can no longer open this notebook. Your text is not saved.</p>
+      <p>{t.lost.unsaved}</p>
       <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
-        Save a copy in my Home
+        {t.action.copy}
       </Button>
     </div>
   {:else if failure}
@@ -894,15 +1073,20 @@
       {#if changed}
         {#if alone}
           <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
-            Save a copy in my Home
+            {t.action.copy}
           </Button>
         {:else}
           <Button size="sm" loading={saving} onclick={() => void keep()}>
-            Save note
+            {t.action.save}
           </Button>
+          {#if denied}
+            <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
+              {t.action.copy}
+            </Button>
+          {/if}
         {/if}
         <Button size="sm" variant="quiet" onclick={discard}>
-          Discard my changes
+          {t.action.discard}
         </Button>
       {/if}
     </div>
@@ -910,6 +1094,11 @@
   {#if offline && changed}
     <!-- For a low window, where the line that says it has given up its room. -->
     <p class="low" role="status">{status}</p>
+    {#if !keeps}
+      <p class="unkept" role="status">
+        {t.status.unkept}
+      </p>
+    {/if}
   {/if}
   {#if fresh && !lost}<p class="who">{who}</p>{/if}
   {#if adding}<p class="unseen" role="status">{adding.said}</p>{/if}
@@ -937,11 +1126,11 @@
     }}
     onfocusout={() => {
       inside = false;
-      if (fresh && changed) pace.typed();
+      if (!given && fresh && changed) pace.typed();
     }}
     tabindex={writing ? undefined : 0}
     role="region"
-    aria-label={lost && !changed ? "Note" : title}
+    aria-label={lost && !changed ? t.note : title}
   >
     {#if phase === "ready" && above && !(lost && !changed)}
       <h1 class="name" class:gone={begins}>
@@ -950,7 +1139,7 @@
         {:else if entry && canEdit}
           <button
             type="button"
-            title="Rename"
+            title={t.menu.rename}
             onclick={() => {
               void rename();
             }}>{title}</button
@@ -961,27 +1150,27 @@
     {#if lost && !changed}
       <EmptyState
         icon="lock"
-        title="You can no longer open this notebook"
-        description="Someone may have stopped sharing it, or it was removed."
+        title={t.lost.title}
+        description={t.lost.about}
       />
     {:else if phase === "loading"}
-      <div class="center"><Spinner label="Opening note" /></div>
+      <div class="center"><Spinner label={t.opening} /></div>
     {:else if phase === "failed" && problem}
       <ProblemView {problem} onretry={() => void load()} />
     {:else if phase === "large" || phase === "binary"}
       <EmptyState
         icon="file-text"
         title={phase === "large"
-          ? "This note is too long to show here"
-          : "This note can't be shown as text"}
-        description="It is unchanged. You can open or download it in Files."
+          ? t.page.tooLong
+          : t.page.notText}
+        description={t.page.unchanged}
       >
         {#snippet actions()}
           <Button
             onclick={() =>
               void ctx.openModule("files", `/file/${entry?.id ?? ""}`)}
           >
-            Open in Files
+            {t.page.openInFiles}
           </Button>
         {/snippet}
       </EmptyState>
@@ -991,10 +1180,10 @@
         bind:text
         {source}
         titled={begins || !(bare || above)}
-        label={entry ? `Text of ${title}` : "Text of the new note"}
+        label={entry ? t.page.textOf(title) : t.page.textOfNew}
         placeholder={fresh && !named
-          ? "The first line is the name"
-          : "Write, or type / for more"}
+          ? t.page.firstLine
+          : t.page.write}
         focused={fresh}
         {...bare ? {} : { find: (words: string) => tree?.offers(words, place) ?? [] }}
         known={({ name }: NoteLink) =>
@@ -1003,33 +1192,38 @@
         picture={pictureAt}
         {...adding && { adding, onpictures: addPictures }}
         notes={known}
-        onfollow={(link: NoteLink) => {
-          if (link.name) onfollow(link, place);
+        onfollow={(link: NoteLink | PathLink) => {
+          if ("path" in link || link.name) onfollow(link, place);
           else if (link.heading) area?.goTo(link.heading);
         }}
         {...ontag && { ontag }}
         ontick={(at: number, done: boolean) => {
-          if (changed || !ticks) return false;
+          if (changed || saving || !ticks) return false;
           own = false;
           ticks.set(at, done);
+          over = ticks.text;
           return true;
         }}
         oninput={() => {
           own = true;
           given = false;
+          if (heldUndo) {
+            heldUndo = false;
+            failure = "";
+          }
           pace.typed();
         }}
       />
     {:else if canEdit && !lost && Writer === undefined}
-      <div class="center"><Spinner label="Opening note" /></div>
+      <div class="center"><Spinner label={t.opening} /></div>
     {:else if parts?.length}
       <NoteView
         tree={parts}
         titled={begins}
         known={({ name }: NoteLink) =>
           !name || tree?.resolve(name, place) !== undefined}
-        onfollow={(link: NoteLink) => {
-          if (link.name) onfollow(link, place);
+        onfollow={(link: NoteLink | PathLink) => {
+          if ("path" in link || link.name) onfollow(link, place);
           else goToHeading(page, link.heading);
         }}
         {ontag}
@@ -1038,7 +1232,7 @@
     {:else if text.trim()}
       <pre>{text}</pre>
     {:else}
-      <EmptyState icon="file-text" title="This note is empty" />
+      <EmptyState icon="file-text" title={t.empty} />
     {/if}
     {#if entry && !bare && !lost && phase === "ready"}
       <LinkedFrom api={ctx.api} id={entry.id} {tree} {onopen} />
@@ -1086,7 +1280,8 @@
   .pane:not(:global([data-low])) > .low {
     display: none;
   }
-  .low {
+  .low,
+  .unkept {
     margin: 0;
     padding-inline: var(--space-4);
     color: var(--ink-muted);

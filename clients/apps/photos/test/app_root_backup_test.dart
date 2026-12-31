@@ -20,6 +20,7 @@ import 'package:photos/backup/backup_ledger.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/native_uploads.dart';
 import 'package:photos/backup/run_progress.dart';
+import 'package:photos/backup/stuck_notice.dart';
 import 'package:photos/main.dart';
 import 'package:photos/photos_backup_composition.dart';
 import 'package:photos/photos_backup_page.dart';
@@ -32,6 +33,7 @@ import 'package:stube_ui/stube_ui.dart';
 
 import 'backup/support/fake_native_uploads.dart';
 import 'support/app_fixture.dart';
+import 'support/fake_stuck_notice.dart';
 import 'support/identity_fixture.dart';
 
 const _secondServer = 'https://second.example.org';
@@ -178,6 +180,8 @@ class _Opens {
   }
 }
 
+final _shownSecondServer = _secondServer.replaceFirst('https://', '');
+
 void main() {
   /// Leaves a page, and Settings too when the page was opened from there.
   Future<void> backToLibrary(WidgetTester tester) async {
@@ -207,6 +211,7 @@ void main() {
   Future<void> enrol(
     AccountSession s, {
     int failed = 0,
+    int waiting = 0,
     String? stopped,
   }) async {
     final file = ledgerOf(s)..parent.createSync(recursive: true);
@@ -220,7 +225,7 @@ void main() {
       createdAt: _t0,
     );
     await ledger.recordScan('dev-1', [
-      for (var i = 0; i < failed; i++)
+      for (var i = 0; i < failed + waiting; i++)
         ScannedResource(localId: 'IMG_$i', resource: 'photo', modifiedAt: _t0),
     ]);
     for (var i = 0; i < failed; i++) {
@@ -261,6 +266,9 @@ void main() {
     PhotosBackup Function(AccountSession, bool Function())? backupBuilder,
     NativeUploads? nativeUploads,
     BackgroundTasks? backgroundTasks,
+    StuckNoticePlatform? stuckNotice,
+    bool offerSetup = false,
+    Finder? until,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -286,12 +294,12 @@ void main() {
         backupBuilder: backupBuilder,
         nativeUploads: nativeUploads,
         backgroundTasks: backgroundTasks,
+        stuckNotice: stuckNotice,
+        offerBackupAfterSignIn: offerSetup,
       ),
     );
-    await settle(
-      tester,
-      done: () => find.byType(PhotosLibraryNavigation).evaluate().isNotEmpty,
-    );
+    final shown = until ?? find.byType(PhotosLibraryNavigation);
+    await settle(tester, done: () => shown.evaluate().isNotEmpty);
   }
 
   Future<void> real_(WidgetTester tester, Duration d) =>
@@ -433,6 +441,162 @@ void main() {
           },
         }),
       );
+
+  /// Alex with an item that waits, automatic backup on, the notice turned on, and the app open
+  /// until the notice is scheduled.
+  Future<(FakeStuckNotice, StuckNotice)> startWithNotice(
+    WidgetTester tester,
+  ) async {
+    await arrange(tester);
+    final fake = FakeStuckNotice();
+    final record = alex.record;
+    final notice = StuckNotice(
+      ledgerOf(alex).parent,
+      backupScopeFor(record.server, record.accountId),
+      fake,
+    );
+    await tester.runAsync(() async {
+      await enrol(alex, waiting: 1);
+      writeStuckSetup(notice.durable, notice.scope);
+      await notice.turnOn();
+    });
+    automaticSinceDays(alex);
+    await start(tester, silentNetwork(), stuckNotice: fake);
+    await settleOrFail(
+      tester,
+      done: () => fake.pending != null,
+      what: 'the notice to be scheduled',
+    );
+    return (fake, notice);
+  }
+
+  testWidgets('sign_out_takes_the_notice_back', (tester) async {
+    final (fake, notice) = await startWithNotice(tester);
+
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await settleOrFail(
+      tester,
+      done: () =>
+          find.widgetWithText(ListTile, 'Sign out').evaluate().isNotEmpty,
+      what: 'the Sign out entry of the account menu',
+    );
+    await tester.tap(find.widgetWithText(ListTile, 'Sign out'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
+    await settleOrFail(
+      tester,
+      done: () => fake.pending == null,
+      what: 'the notice to be taken back',
+    );
+    expect(await tester.runAsync(notice.isOn), isFalse);
+  });
+
+  testWidgets('switching_account_takes_the_notice_back', (tester) async {
+    final (fake, notice) = await startWithNotice(tester);
+
+    await tester.tap(find.byTooltip('Account'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Bea'));
+    await settleOrFail(
+      tester,
+      done: () => fake.pending == null,
+      what: 'the notice to be taken back',
+    );
+    expect(await tester.runAsync(notice.isOn), isTrue);
+  });
+
+  group('a tap on the stuck notice', () {
+    final page = find.byType(PhotosBackupPage);
+
+    Future<void> shown(WidgetTester tester) => settleOrFail(
+      tester,
+      done: () => page.evaluate().isNotEmpty,
+      what: 'the Backup page',
+    );
+
+    testWidgets('opens_backup_when_the_app_was_closed', (tester) async {
+      await arrange(tester);
+      final fake = FakeStuckNotice()..tapped = true;
+      await start(tester, silentNetwork(), stuckNotice: fake);
+
+      await shown(tester);
+      expect(fake.tapped, isFalse);
+    });
+
+    testWidgets('opens_backup_over_what_the_app_shows', (tester) async {
+      await arrange(tester);
+      final fake = FakeStuckNotice();
+      await start(tester, silentNetwork(), stuckNotice: fake);
+      expect(page, findsNothing);
+      await tester.tap(find.byTooltip('Account'));
+      await tester.pumpAndSettle();
+
+      fake.tap();
+      await shown(tester);
+      await tester.pumpAndSettle();
+      // A second tap does not stack a second page.
+      fake.tap();
+      await real_(tester, const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(PhotosBackupPage, skipOffstage: false),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('opens_backup_on_return_from_the_background', (tester) async {
+      await arrange(tester);
+      final fake = FakeStuckNotice();
+      await start(tester, silentNetwork(), stuckNotice: fake);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      fake.tapped = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await shown(tester);
+    });
+
+    testWidgets('gives_way_to_the_setup_step', (tester) async {
+      await arrange(tester);
+      final durable = ledgerOf(alex).parent..createSync(recursive: true);
+      File('${durable.path}/backup-step-offered').createSync();
+      final fake = FakeStuckNotice()..tapped = true;
+      final step = find.byKey(const ValueKey('photos-backup-step'));
+      await start(
+        tester,
+        silentNetwork(),
+        stuckNotice: fake,
+        offerSetup: true,
+        until: step,
+      );
+      await real_(tester, const Duration(milliseconds: 200));
+
+      expect(step, findsOneWidget);
+      expect(page, findsNothing);
+      expect(fake.tapped, isFalse);
+    });
+
+    testWidgets('gives_way_to_the_first_sign_in', (tester) async {
+      platform(TargetPlatform.android);
+      phone = (await tester.runAsync(Phone.create))!;
+      addTearDown(phone.dispose);
+      final fake = FakeStuckNotice()..tapped = true;
+      final connect = find.byType(ServerConnectScreen);
+      await tester.pumpWidget(
+        StubeApp(
+          httpClient: silentNetwork(),
+          openStorage: phone.open,
+          secrets: phone.secrets,
+          stuckNotice: fake,
+        ),
+      );
+      await settle(tester, done: () => connect.evaluate().isNotEmpty);
+      await real_(tester, const Duration(milliseconds: 200));
+
+      expect(page, findsNothing);
+      expect(fake.tapped, isFalse);
+    });
+  });
 
   testWidgets('phone_reports_without_local_enrollment', (tester) async {
     await arrange(tester);
@@ -685,9 +849,7 @@ void main() {
     await tester.tap(find.byTooltip('Account'));
     await tester.pumpAndSettle();
     await tester.tap(
-      find.byKey(
-        const ValueKey<String>('photos-account:Bea on $_secondServer'),
-      ),
+      find.byKey(ValueKey<String>('photos-account:Bea on $_shownSecondServer')),
     );
     await settle(
       tester,
@@ -877,7 +1039,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(
-            const ValueKey<String>('photos-account:Bea on $_secondServer'),
+            ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
           ),
         );
         await settle(
@@ -1285,7 +1447,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(
-          const ValueKey<String>('photos-account:Bea on $_secondServer'),
+          ValueKey<String>('photos-account:Bea on $_shownSecondServer'),
         ),
       );
       await settle(
@@ -1811,6 +1973,48 @@ void main() {
           .session;
       expect(identical(after, before), isFalse, reason: 'a new session');
       expect(asked, isNot(contains('cancel')));
+    });
+
+    testWidgets('a_refused_schedule_is_asked_again_on_the_return', (
+      tester,
+    ) async {
+      var refuses = true;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            asked.add(call.method);
+            if (refuses) throw PlatformException(code: 'schedule_refused');
+            return null;
+          });
+      await arrange(tester);
+      chooseAutomatic(alex);
+      await start(tester, silentNetwork(), backgroundTasks: BackgroundTasks());
+      for (var i = 0; i < 80 && asked.isEmpty; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      Future<void> comeBack() async {
+        for (final state in const [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await real_(tester, const Duration(milliseconds: 200));
+      }
+
+      refuses = false;
+      await comeBack();
+      for (var i = 0; i < 80 && asked.length < 2; i++) {
+        await real_(tester, const Duration(milliseconds: 25));
+      }
+      expect(asked, ['schedule', 'schedule']);
+
+      // One the system took is not asked for again at every return.
+      await comeBack();
+      expect(asked, ['schedule', 'schedule']);
     });
 
     testWidgets('an_android_phone_is_asked_without_being_told_how', (

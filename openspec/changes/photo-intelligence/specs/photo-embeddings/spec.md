@@ -35,6 +35,11 @@ When Photos calls the intelligence hook's `preview_ready()` for an asset (new, o
 - **WHEN** the worker answers `image-invalid` for an asset five times
 - **THEN** the asset is marked failed for the active model, it is counted in `semantic.failed`, and it is not retried until an administrator requests a reprocess or the asset changes
 
+#### Scenario: One photo breaks the worker
+
+- **WHEN** the worker answers 500 or ends each time it is asked about one photo, and reads the others
+- **THEN** the other photos of its batch are embedded, and that photo is marked failed after five attempts
+
 #### Scenario: Household turned semantic search off
 
 - **WHEN** the household setting `semantic_search` is `false` and a photo's preview becomes ready
@@ -66,7 +71,7 @@ The household setting `semantic_search` SHALL default to `true`, also for househ
 
 ### Requirement: The first reading stays in the background
 
-Photos SHALL read an existing library in batches of at most 16 photos and 64 MiB of previews, one batch at a time per server, with new and changed photos first and the library's newest photos next. After a batch of library photos it SHALL rest at least as long as the batch took. Reading SHALL continue where it stopped after a restart, an update or a stopped worker.
+Photos SHALL read an existing library in batches of at most 4 photos and 64 MiB of previews, one batch at a time per server, with new and changed photos first and the library's newest photos next. After a batch of library photos it SHALL rest at least as long as the batch took. Reading SHALL continue where it stopped after a restart, an update or a stopped worker.
 
 #### Scenario: Server restarted during the first reading
 
@@ -75,7 +80,7 @@ Photos SHALL read an existing library in batches of at most 16 photos and 64 MiB
 
 ### Requirement: Reading photos gives way to uploads and previews
 
-Photos SHALL NOT start a batch while previews of the household's photos are being made. A photo whose preview has made no progress for 10 minutes SHALL NOT hold it back. Reading SHALL use a queue of its own, and no database transaction SHALL be open while the worker computes.
+Photos SHALL NOT start a batch while previews of the household's photos are being made. A photo whose preview has made no progress for 10 minutes, and any photo in a mounted folder, SHALL NOT hold it back. Reading SHALL use a queue of its own, and no database transaction SHALL be open while the worker computes.
 
 #### Scenario: A phone backup during the first reading
 
@@ -86,6 +91,11 @@ Photos SHALL NOT start a batch while previews of the household's photos are bein
 
 - **WHEN** one photo has waited for its preview for 11 minutes because its disk is not connected, and no other preview was made in the last 2 minutes
 - **THEN** the reading goes on
+
+#### Scenario: A large mounted folder
+
+- **WHEN** previews of 50,000 photos in a mounted folder are being made and a member uploads a photo
+- **THEN** the uploaded photo is read as soon as it has its preview
 
 #### Scenario: Other jobs while the worker hangs
 
@@ -235,7 +245,12 @@ The photos module SHALL register a query embedder for the active model's space (
 #### Scenario: Query embedding fails
 
 - **WHEN** the worker is unreachable during a `hybrid` search
-- **THEN** the query embedder returns an error within 2 seconds, further searches in the next 30 seconds do not wait for the worker at all, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
+- **THEN** the query embedder returns an error within 2 seconds, further searches in the next 30 seconds do not ask the worker at all, and the search answers 200 with lexical results and `semantic: false` (requirement "Unified search degrades when the query embedder fails")
+
+#### Scenario: Worker busy with photos
+
+- **WHEN** the worker does not answer a search text in time
+- **THEN** the search answers with lexical results and `semantic: false`, further searches in the next 5 seconds do not ask the worker, and the first one after that asks it again
 
 #### Scenario: Query text not retained
 
@@ -244,7 +259,7 @@ The photos module SHALL register a query embedder for the active model's space (
 
 ### Requirement: People are found through the person search source
 
-Asset search documents SHALL carry no person names and no person IDs: `document_extras` returns only the embedding. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
+Asset search documents SHALL carry no person names and no person IDs: photo-intelligence adds only the embedding to them. Named, not hidden persons SHALL be indexed as `photos/person` documents (title = name) whose hits pass person `view` and the visible-face rule. Renames, merges, splits, hiding and deletion SHALL resubmit the affected person documents in the same transaction.
 
 #### Scenario: Member finds a person by name
 
@@ -398,7 +413,7 @@ An omitted search mode SHALL behave as `hybrid` where a query embedder exists. T
 
 ### Requirement: A person's own matches are found behind other people's
 
-When the caller may open more objects than `[search] prefilter_limit`, the semantic list SHALL be searched outwards from the search text until 200 results the caller may view are found, the space's maximum distance is reached, or `[search] semantic_scan_max` candidates were examined. This amends search-and-activity's requirement "Ranking is computed over visible documents only" for the semantic list; the word list keeps its window.
+When the caller may open more objects than `[search] prefilter_limit`, the semantic list SHALL hold the nearest `[search] scan_window` objects the caller may view among the nearest `[search] semantic_scan_max` candidates within the space's maximum distance. All those candidates SHALL be checked. This amends search-and-activity's requirement "Ranking is computed over visible documents only" for the semantic list; the word list keeps its window.
 
 #### Scenario: Own match behind 600 private photos, large library
 
@@ -412,7 +427,7 @@ When the caller may open more objects than `[search] prefilter_limit`, the seman
 
 ### Requirement: Looking further reveals nothing
 
-Results, facet counts and continuation of a semantic search SHALL be the same whether or not the household holds closer objects the caller may not view, as long as `semantic_scan_max` is not reached. The answer SHALL NOT say that it was reached. It SHALL NOT be sent before the response floor, which SHALL cover the longest search the bound allows on the reference hardware.
+Results, facet counts and continuation of a semantic search SHALL be the same whether or not the household holds closer objects the caller may not view, as long as `semantic_scan_max` is not reached. The answer SHALL NOT say that it was reached. It SHALL NOT be sent before `[search] semantic_floor_ms`, which by default SHALL be longer than the longest search measured with the default bound and 100,000 photos.
 
 #### Scenario: Hidden photos change nothing
 

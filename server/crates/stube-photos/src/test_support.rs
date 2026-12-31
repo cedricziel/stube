@@ -9,6 +9,7 @@ use stube_db::households::Households;
 use stube_db::migrate::{MigrateError, MigrationSource};
 use stube_db::testing::TestDb;
 use stube_db::{Db, ModuleTxSource};
+use stube_sdk::authz::{ObjectRef, SubjectRef, TupleKey, TupleWrite};
 use stube_sdk::blobs::{
     BlobError, BlobHash, BlobMeta, BlobRead, Blobs, ByteRange, ByteStream, Grant, PutReceipt,
 };
@@ -27,6 +28,25 @@ impl ContributionValidator for Unchecked {
     fn validate(&self, _: &AllContributions) -> Result<(), Vec<ContributionError>> {
         Ok(())
     }
+}
+
+/// `view` on `asset` without `library`, as an album's viewer has it: the asset sits in an
+/// album that `to`, a household member, may view. A person cannot be given one photo.
+pub(crate) fn through_album(asset: uuid::Uuid, to: &Principal) -> [TupleWrite; 2] {
+    let album = uuid::Uuid::now_v7();
+    let account = to.account_id().unwrap().uuid();
+    [
+        TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/asset", asset),
+            "in_album",
+            SubjectRef::new("photos/album", album),
+        )),
+        TupleWrite::permanent(TupleKey::new(
+            ObjectRef::new("photos/album", album),
+            "viewer",
+            SubjectRef::new("core/account", account),
+        )),
+    ]
 }
 
 /// Validators that accept every kind Photos contributes, for tests that only need the
@@ -58,11 +78,16 @@ pub(crate) async fn migrated() -> TestDb {
 
 /// Applies what Photos needs and its own migrations.
 pub(crate) async fn migrate(db: &Db) -> Result<(), MigrateError> {
+    migrate_to(db, crate::migrations::MIGRATIONS.len()).await
+}
+
+/// Like [`migrate`], with only the first `count` migrations of Photos.
+pub(crate) async fn migrate_to(db: &Db, count: usize) -> Result<(), MigrateError> {
     let sources = [
         stube_db::core_migrations(),
         stube_identity::migrations(),
         stube_authz::migrations(),
-        MigrationSource::module(crate::MODULE_ID, crate::migrations::MIGRATIONS),
+        MigrationSource::module(crate::MODULE_ID, &crate::migrations::MIGRATIONS[..count]),
     ];
     stube_db::migrate::migrate(db, &sources).await?;
     Ok(())

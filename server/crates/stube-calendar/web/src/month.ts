@@ -1,4 +1,6 @@
+import { birthdayWords } from "./birthdays.ts";
 import type { Schemas } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 /** One day of an event, as the server answers it. */
 export type Occurrence = Schemas["CalendarOccurrence"];
@@ -157,13 +159,15 @@ export function timeWords(locale: string, zone: string) {
       (twice(at, time) ? ` (UTC${value.slice(19)})` : "")
     );
   }
+  const t = texts().time;
   return (event: Occurrence, day: string) => {
-    if (event.too_often) return "Repeats too often to show";
+    if (event.birthday) return birthdayWords(event);
+    if (event.too_often) return t.tooOften;
     if (event.all_day) {
       const last = lastDay(event);
       return last === event.start
-        ? "All day"
-        : `All day · ${date(event.start)} – ${date(last)}`;
+        ? t.allDay
+        : t.allDays(date(event.start), date(last));
     }
     return event.start === event.end
       ? moment(event.start, day)
@@ -219,6 +223,7 @@ export function shortRange(locale: string, today: string) {
  * missing, neither a number nor an empty day is a fact.
  */
 export function dayWords(locale: string) {
+  const t = texts().day;
   const long = dateFormat(locale, { dateStyle: "full" });
   return (
     day: string,
@@ -227,13 +232,13 @@ export function dayWords(locale: string) {
     incomplete: boolean,
   ) => {
     const count = events?.get(day)?.length ?? 0;
-    const known = `${String(count)} ${count === 1 ? "event" : "events"}`;
-    const none = incomplete ? "events may be missing" : "no events";
+    const known = texts().events(count);
+    const none = incomplete ? t.maybeMissing : t.none;
     return [
       long(day),
-      ...(day === today ? ["today"] : []),
+      ...(day === today ? [t.today] : []),
       ...(events
-        ? [count === 0 ? none : incomplete ? `at least ${known}` : known]
+        ? [count === 0 ? none : incomplete ? t.atLeast(known) : known]
         : []),
     ].join(", ");
   };

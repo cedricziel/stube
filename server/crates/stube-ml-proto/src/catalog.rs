@@ -192,6 +192,9 @@ pub struct CatalogEntry {
     /// trained without an attention mask.
     #[serde(default)]
     pub attend_padding: bool,
+    /// The cosine distance beyond which a photo no longer shows what a text says.
+    #[serde(default)]
+    pub max_distance: Option<f32>,
     /// Its SPDX licence.
     pub licence: String,
     /// Rough resident memory when loaded.
@@ -432,6 +435,7 @@ mod tests {
             std: (task == Task::ImageText).then_some([0.5; 3]),
             lowercase: false,
             attend_padding: false,
+            max_distance: None,
             licence: licence.to_owned(),
             memory_estimate_mib: 1,
             profiles: vec!["default".to_owned()],

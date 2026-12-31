@@ -190,6 +190,11 @@ final RegExp _contactId = RegExp(
 String? contactPath(String id) =>
     _contactId.hasMatch(id) ? '/contact/$id' : null;
 
+/// Whether [path] is one that [contactPath] makes.
+bool isContactPath(String path) =>
+    path.startsWith('/contact/') &&
+    contactPath(path.substring('/contact/'.length)) == path;
+
 final RegExp _eventId = RegExp(
   r'^stube:calendar:event:'
   r'([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$',

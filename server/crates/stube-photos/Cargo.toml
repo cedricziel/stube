@@ -38,7 +38,7 @@ tracing = { workspace = true }
 utoipa = { workspace = true, default-features = false, features = ["macros"] }
 sqlx = { workspace = true, features = ["macros", "postgres", "time", "uuid"] }
 url.workspace = true
-uuid = { workspace = true, features = ["serde"] }
+uuid = { workspace = true, features = ["serde", "v7"] }
 tokio = { workspace = true, features = ["process", "sync", "time"] }
 image = { workspace = true, default-features = false, features = ["jpeg", "png", "webp"] }
 
@@ -49,12 +49,14 @@ stube-web-embed.workspace = true
 async_zip = { workspace = true, default-features = false, features = ["tokio"] }
 futures-lite = { workspace = true }
 image = { workspace = true, default-features = false, features = ["jpeg", "webp"] }
+axum = { workspace = true, features = ["http1", "tokio"] }
 tower = { workspace = true, features = ["util"] }
 sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "uuid"] }
 stube-authz.workspace = true
 stube-gateway.workspace = true
 stube-db = { workspace = true, features = ["testing"] }
 stube-identity.workspace = true
+stube-jobs.workspace = true
 stube-ml-proto = { workspace = true, features = ["testing"] }
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-testkit = { workspace = true }

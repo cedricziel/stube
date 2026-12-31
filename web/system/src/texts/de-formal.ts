@@ -1,48 +1,9 @@
 import { de } from "./de.ts";
 import type { Texts } from "./index.ts";
 
-const server = de.problems.server;
-
 /** German with "Sie": only the texts that differ from `de.ts`. */
 export const deFormal: Texts = {
   ...de,
-  problems: {
-    ...de.problems,
-    server: server && {
-      ...server,
-      known: {
-        ...server.known,
-        unauthenticated: {
-          title: "Sie sind nicht mehr angemeldet",
-          detail: "Melden Sie sich an und versuchen Sie es noch einmal.",
-        },
-        "step-up-required": {
-          title: "Bestätigen Sie zuerst, dass Sie es sind",
-          detail:
-            "Melden Sie sich noch einmal an und versuchen Sie es dann erneut.",
-        },
-        "precondition-failed": {
-          title: "Das wurde inzwischen geändert",
-          detail:
-            "Jemand hat das inzwischen geändert. Sehen Sie es sich an und versuchen Sie es noch einmal.",
-        },
-        "rate-limited": {
-          title: "Zu oft versucht",
-          detail:
-            "Warten Sie einen Moment und versuchen Sie es dann noch einmal.",
-        },
-        "not-ready": {
-          title: "Stube startet noch",
-          detail: "Versuchen Sie es in einer Minute noch einmal.",
-        },
-        internal: {
-          title: "Auf dem Server ist etwas schiefgegangen",
-          detail:
-            "Auf dem Server ist etwas schiefgegangen. Versuchen Sie es später noch einmal.",
-        },
-      },
-    },
-  },
   settings: {
     ...de.settings,
     groups: { ...de.settings.groups, you: "Sie" },
@@ -58,6 +19,8 @@ export const deFormal: Texts = {
     everywhereAdvice:
       "Melden Sie Ihre anderen Geräte auf einmal ab. Sie entscheiden, ob dieses angemeldet bleibt.",
     othersSignedOut: "Ihre anderen Geräte wurden abgemeldet.",
+    unsaved: (count) =>
+      `Text in ${count === 1 ? "1 Notiz" : `${String(count)} Notizen`} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht. Um ihn zu behalten, brechen Sie ab und öffnen Sie zuerst Notizen.`,
   },
   security: {
     intro: "Damit zeigen Sie beim Anmelden, dass Sie es sind.",
@@ -140,6 +103,25 @@ export const deFormal: Texts = {
       "Fügen Sie in dieser App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
       `Wählen Sie „Private“ und „Household“ aus und lassen Sie die App synchronisieren. Beide erscheinen dann in der App „${app}“ auf Ihrem Handy.`,
     ],
+    reminders: {
+      iphone: [
+        "Öffnen Sie auf dem iPhone „Einstellungen“, dann „Apps“, „Erinnerungen“ und „Erinnerungen-Accounts“.",
+        "Tippen Sie auf „Account hinzufügen“, dann auf „Andere“ und auf „CalDAV-Account“.",
+        "Geben Sie Serveradresse, Benutzername und App-Passwort ein. Schalten Sie „Erinnerungen“ ein und sichern Sie den Account.",
+        "Ihre Listen erscheinen in „Erinnerungen“ mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.",
+      ],
+      mac: [
+        "Öffnen Sie auf dem Mac die Systemeinstellungen und dort „Internetaccounts“.",
+        "Klicken Sie auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „CalDAV-Account“.",
+        "Geben Sie Benutzername, App-Passwort und Serveradresse ein. Wenn der Mac nach dem Accounttyp fragt, wählen Sie „Manuell“.",
+        "Schalten Sie „Erinnerungen“ ein. Dort erscheinen Ihre Listen mit den Namen, die sie in Stube haben. Lehnen Sie ab, wenn der Mac etwas zusammenführen oder hochladen will.",
+      ],
+      android: [
+        "Installieren Sie die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert Ihre Listen, und Tasks.org zeigt sie an.",
+        "Fügen Sie in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
+        "Wählen Sie Ihre Listen aus und lassen Sie DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.",
+      ],
+    },
     use: (app, account) =>
       `Verwenden Sie in „${app}“ den Eintrag „Private“ für Ihre eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehnen Sie ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
@@ -150,7 +132,7 @@ export const deFormal: Texts = {
   deviceSetup: {
     ...de.deviceSetup,
     intro:
-      "Bringt Ihre Kalender und Kontakte in die Apps, die schon auf einem Gerät sind. Sie tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
+      "Verbindet die Apps, die schon auf einem Gerät sind, zum Beispiel den Kalender. Sie wählen aus, was sie zeigen, und tippen weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
     fromHere:
       "Ein Handy oder Tablet richten Sie von hier aus mit einem Code ein. Auf einem Mac öffnen Sie diese Seite dort und wählen",
     fileAdvice:
@@ -164,10 +146,14 @@ export const deFormal: Texts = {
     beforeFile:
       "Verwenden Sie Safari. Andere Browser bieten vielleicht nicht an, die Datei zu installieren.",
     removeOld:
-      "Haben Sie Kalender oder Kontakte früher schon von Hand auf dem Gerät eingerichtet? Dann entfernen Sie diese Accounts dort zuerst. Sonst sehen Sie alles doppelt.",
+      "Haben Sie eine der Apps unten früher schon von Hand auf dem Gerät eingerichtet? Dann entfernen Sie diesen Account dort zuerst. Sonst sehen Sie alles doppelt.",
     nameAdvice: "Sie finden ihn in der Liste der verbundenen Handys.",
     replaces: (name) =>
       `${name} ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät geben Sie einen anderen Namen ein.`,
+    leftOut:
+      "Eine App, die Sie weglassen, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
+    leftOutOther:
+      "Auf iPhone, iPad und Mac wird eine App, die Sie weglassen, entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
     keeps: (name) =>
       `Eine Verbindung namens ${name} öffnet eine App, die Sie hier nicht ausgewählt haben, und bleibt deshalb bestehen. Sie können sie in der Liste der verbundenen Handys trennen.`,
   },
@@ -185,7 +171,7 @@ export const deFormal: Texts = {
     leaveLast:
       "Sie verlieren sofort den Zugriff auf die Inhalte. Das ist Ihr einziger Haushalt, deshalb werden Sie abgemeldet.",
     leavePrivate:
-      "Wenn Sie nicht wieder beitreten, werden Ihr privater Kalender, Kalender, die nur Sie sehen, Ihre privaten Kontakte und Ihre private Aufgabenliste nach 30 Tagen gelöscht. Bis dahin kann niemand sie lesen. Kalender, die Sie teilen, bleiben für alle, die sie sehen können.",
+      "Wenn Sie nicht wieder beitreten, werden Ihr privater Kalender, Ihre privaten Kontakte, Ihre private Aufgabenliste und alle weiteren, die nur Sie sehen, nach 30 Tagen gelöscht. Bis dahin kann niemand sie lesen. Was Sie davon teilen, bleibt für alle, die es sehen können.",
     leftSwitch: (household) =>
       `Sie haben ${household ?? "den Haushalt"} verlassen. Wechseln Sie zu einem anderen Haushalt, um Stube weiter zu verwenden.`,
     leftSignOut: (household) =>
@@ -224,7 +210,7 @@ export const deFormal: Texts = {
     deleteFinal:
       "Das lässt sich nicht rückgängig machen. Exportieren Sie Ihre Daten vorher, wenn Sie sie behalten wollen.",
     deletePrivate:
-      "Ihr privater Kalender, Kalender, die nur Sie sehen, Ihre privaten Kontakte und Ihre private Aufgabenliste werden sofort gelöscht, in jedem Haushalt. Kalender, die Sie teilen, bleiben für alle, die sie sehen können.",
+      "Ihr privater Kalender, Ihre privaten Kontakte, Ihre private Aufgabenliste und alle weiteren, die nur Sie sehen, werden sofort gelöscht, in jedem Haushalt. Was Sie davon teilen, bleibt für alle, die es sehen können.",
     typeToConfirm: (username) => `Geben Sie zur Bestätigung ${username} ein`,
     deleted: "Ihr Konto wurde gelöscht.",
     signedOut: "Sie sind überall abgemeldet.",

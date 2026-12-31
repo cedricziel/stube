@@ -36,6 +36,7 @@ impl BlobStore {
     ///
     /// [`BlobError::NotFound`] when there is no present blob `hash`;
     /// [`BlobError::Corrupted`] when it was marked corrupt or its object is gone;
+    /// [`BlobError::Unavailable`] when the storage is away or cannot be read;
     /// [`BlobError::RangeNotSatisfiable`] when `range` selects no byte.
     pub async fn read(
         &self,
@@ -135,16 +136,15 @@ impl BlobStore {
                 ..GetOptions::default()
             }
         };
-        let object = self
-            .backend()
-            .store()
-            .get_opts(&key, options)
-            .await
-            .map_err(|e| match e {
-                // The row says present, so a gone object is a lost blob.
-                object_store::Error::NotFound { .. } => BlobError::Corrupted,
-                e => BlobError::Backend(e.to_string()),
-            })?;
+        let object = match self.backend().store().get_opts(&key, options).await {
+            Ok(object) => object,
+            // The row says present, so the blob is lost, unless the whole storage is away.
+            Err(object_store::Error::NotFound { .. }) => {
+                self.confirm_lost(&key).await?;
+                return Err(BlobError::Corrupted);
+            }
+            Err(e) => return Err(crate::space::store_failed(&e)),
+        };
         Ok(Box::pin(object.into_stream().map(|chunk| {
             chunk.map_err(|e| std::io::Error::other(e.to_string()))
         })))
@@ -166,11 +166,14 @@ impl BlobStore {
         let mut read = 0u64;
         let mut object = match store.get(&key).await {
             Ok(object) => object.into_stream(),
-            Err(object_store::Error::NotFound { .. }) => return Ok(false),
-            Err(e) => return Err(BlobError::Backend(e.to_string())),
+            Err(object_store::Error::NotFound { .. }) => {
+                self.confirm_lost(&key).await?;
+                return Ok(false);
+            }
+            Err(e) => return Err(crate::space::store_failed(&e)),
         };
         while let Some(chunk) = object.next().await {
-            let chunk = chunk.map_err(|e| BlobError::Backend(e.to_string()))?;
+            let chunk = chunk.map_err(|e| crate::space::store_failed(&e))?;
             read = read.saturating_add(chunk.len() as u64);
             if read > size {
                 return Ok(false);

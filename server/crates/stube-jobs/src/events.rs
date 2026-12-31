@@ -3,6 +3,7 @@
 //! the sequencer only on commit.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -109,6 +110,7 @@ impl Events for ModuleEvents {
     ) -> BoxFuture<'a, Result<EventId, EventError>> {
         Box::pin(async move {
             let household = tx.household();
+            let automation_parent = crate::automation::parent(tx);
             let declared = self
                 .types
                 .get(&ev.type_)
@@ -130,7 +132,7 @@ impl Events for ModuleEvents {
                     ev.collection, ev.collection_state, self.module
                 )));
             }
-            write(tx.conn(), household, self.module, ev).await
+            write(tx.conn(), household, self.module, ev, automation_parent).await
         })
     }
 
@@ -167,6 +169,7 @@ pub(crate) async fn write(
     household: HouseholdId,
     module: &str,
     ev: NewEvent,
+    automation_parent: Option<Uuid>,
 ) -> Result<EventId, EventError> {
     let data: Value = serde_json::from_str(&ev.data)
         .ok()
@@ -186,8 +189,8 @@ pub(crate) async fn write(
     .to_cloudevent_json();
     sqlx::query(
         "INSERT INTO core.events (id, household_id, type, module, subject, collection, \
-                                  coll_state, envelope) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                                  coll_state, envelope, automation_parent) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(id.uuid())
     .bind(household)
@@ -197,6 +200,7 @@ pub(crate) async fn write(
     .bind(&ev.collection)
     .bind(&ev.collection_state)
     .bind(envelope)
+    .bind(automation_parent)
     .execute(&mut *conn)
     .await
     .map_err(internal)?;
@@ -223,7 +227,7 @@ pub async fn publish_instance(
     ev: NewEvent,
 ) -> Result<EventId, EventError> {
     bind_scope(tx.conn(), &household.uuid().to_string(), "").await?;
-    let id = write(tx.conn(), household, CORE_ID, ev).await?;
+    let id = write(tx.conn(), household, CORE_ID, ev, None).await?;
     bind_scope(tx.conn(), "", "instance").await?;
     Ok(id)
 }
@@ -252,9 +256,9 @@ pub(crate) async fn dead_lettered(
     household: HouseholdId,
     id: JobId,
 ) -> Result<EventId, EventError> {
-    let data: Value = sqlx::query_scalar(
+    let (data, automation_parent): (Value, Option<Uuid>) = sqlx::query_as(
         "SELECT jsonb_build_object('kind', kind, 'queue', queue, 'attempt', attempt, \
-                                   'error_code', error_code) \
+                                   'error_code', error_code), automation_parent \
          FROM core.jobs WHERE id = $1",
     )
     .bind(id)
@@ -262,7 +266,7 @@ pub(crate) async fn dead_lettered(
     .await
     .map_err(internal)?;
     let ev = NewEvent::new(DEAD_LETTERED, id.into(), data.to_string());
-    write(conn, household, CORE_ID, ev).await
+    write(conn, household, CORE_ID, ev, automation_parent).await
 }
 
 #[expect(
@@ -275,7 +279,7 @@ fn internal(error: sqlx::Error) -> EventError {
 }
 
 /// A stored event, as the router and the delivery lanes read it (D7).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub struct StoredEvent {
     /// The event.
@@ -298,6 +302,24 @@ pub struct StoredEvent {
     pub subject_version: Option<i64>,
     /// The data.
     pub data: Value,
+    /// The host-stamped automation root event this event derives from, if any.
+    pub(crate) automation_parent: Option<Uuid>,
+}
+
+impl fmt::Debug for StoredEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredEvent")
+            .field("id", &self.id)
+            .field("household", &self.household)
+            .field("position", &self.position)
+            .field("household_position", &self.household_position)
+            .field("type_", &self.type_)
+            .field("module", &self.module)
+            .field("subject", &self.subject)
+            .field("time", &self.time)
+            .field("subject_version", &self.subject_version)
+            .finish_non_exhaustive()
+    }
 }
 
 impl StoredEvent {
@@ -339,7 +361,8 @@ pub async fn next_after(
     loop {
         let rows: Vec<StoredRow> = sqlx::query_as(
             "SELECT id, position, household_position, type, module, subject, created_at, \
-                    envelope -> 'data', (envelope ->> 'subjectversion')::bigint \
+                    envelope -> 'data', (envelope ->> 'subjectversion')::bigint, \
+                    automation_parent \
              FROM core.events \
              WHERE household_id = $1 AND position > $2 AND position <= $4 \
              ORDER BY position LIMIT $3",
@@ -370,6 +393,7 @@ pub async fn next_after(
                     time: row.6,
                     subject_version: row.8,
                     data: row.7.clone(),
+                    automation_parent: row.9,
                 }));
             }
         }
@@ -388,4 +412,5 @@ type StoredRow = (
     OffsetDateTime,
     Value,
     Option<i64>,
+    Option<Uuid>,
 );

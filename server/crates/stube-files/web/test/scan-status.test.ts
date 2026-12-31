@@ -1,15 +1,21 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, screen, within } from "@testing-library/dom";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import type { FileNode, ScanReading } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
 import { HOME, SPACES, fileId, filesContext, folder, node } from "./fixtures.ts";
 
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => {
+// The first page and the first look of axe cost a multiple of the next ones, so they come before the tests.
+beforeAll(async () => {
+  await axeViolations(await details({}));
+  await clear();
+}, 60_000);
+afterEach(clear);
+async function clear(): Promise<void> {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
-});
+}
 
 async function details(extra: Partial<FileNode>): Promise<HTMLElement> {
   const file = node(fileId(7), "Brief.pdf", { media_type: "application/pdf", ...extra });
@@ -36,9 +42,7 @@ it.each<[ScanReading, string]>([
 
   const term = within(pane).getByText("Scan");
   expect(term.nextElementSibling?.textContent).toBe(sentence);
-  await waitFor(async () => {
-    expect(await axeViolations(pane)).toEqual([]);
-  });
+  expect(await axeViolations(pane)).toEqual([]);
 });
 
 it("Details says nothing about a file that is not a scan", async () => {

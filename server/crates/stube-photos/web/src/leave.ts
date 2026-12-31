@@ -2,6 +2,7 @@ import type { ApiAccess } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
 import { clientOf } from "./client.ts";
 import { listAlbumAssets } from "./albums.ts";
+import { said } from "./texts/index.ts";
 import { sharesWithMe, unshare, type ReceivedShare } from "@stube/ui";
 
 const ACCOUNT = "stube:core:account:";
@@ -36,12 +37,12 @@ export async function reach(api: ApiAccess, album: string, signal: AbortSignal):
 }
 
 /** Leaves the household's share. The route takes the share's global id. */
-async function leaveShare(api: ApiAccess, id: string, signal: AbortSignal): Promise<void> {
+async function leaveShare(api: ApiAccess, id: string, signal: AbortSignal, failure: string): Promise<void> {
   try {
     await clientOf(api).POST("/api/v1/shares/{id}/leave", {
       params: { path: { id } },
       signal,
-      failure: "Could not leave the album.",
+      failure: said(failure),
     });
   } catch (error) {
     if (!(error instanceof ProblemError) || error.status !== 404) throw error;
@@ -52,8 +53,13 @@ async function leaveShare(api: ApiAccess, id: string, signal: AbortSignal): Prom
  * Leaves the household's share first, then ends the member's own: a failure in between is repaired
  * by leaving again. A share that is gone already counts as ended.
  */
-export async function leave(api: ApiAccess, how: Reach, signal: AbortSignal): Promise<void> {
-  for (const id of how.household) await leaveShare(api, id, signal);
+export async function leave(
+  api: ApiAccess,
+  how: Reach,
+  signal: AbortSignal,
+  failure = "Could not leave the album.",
+): Promise<void> {
+  for (const id of how.household) await leaveShare(api, id, signal, failure);
   for (const id of how.own) {
     try {
       await unshare(api, "shares", id, signal);
@@ -90,22 +96,4 @@ export async function countAdded(
     // Leaving does not depend on the number.
   }
   return "some";
-}
-
-/**
- * What the dialog asks, by the photos others then lose and whether the album is left behind, so that
- * nobody can share it with the member again.
- */
-export function question(title: string, lost: number | "some", behind: boolean): string {
-  const asked = `Leave “${title}”? You will no longer see it.`;
-  const never = " Nobody can share it with you again, so this cannot be undone.";
-  if (lost !== "some" && lost < 1) return behind ? asked + never : asked;
-  const photos =
-    lost === "some"
-      ? "any photos"
-      : lost === 1
-        ? "the photo"
-        : `the ${new Intl.NumberFormat("en").format(lost)} photos`;
-  const gone = `${asked} Others will no longer see ${photos} you added`;
-  return behind ? `${gone}.${never}` : `${gone}, until the album is shared with you again.`;
 }

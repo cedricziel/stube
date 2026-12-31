@@ -1,6 +1,6 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import {
   HOME,
@@ -239,8 +239,57 @@ describe("Link mode", () => {
     ]);
   });
 
+  it("a_guest_opens_an_iphone_photo", async () => {
+    const photo = node(fileId(26), "IMG_4012.HEIC", { media_type: "image/heic", version: 3 });
+    const picture = `GET /api/files/v1/files/${pathId(photo.id)}/thumbnail?v=3&size=large`;
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:photo");
+    vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const { el, ctx } = open(photo, {
+      ...folder(photo, []),
+      [picture]: () => new Response("webp", { headers: { "content-type": "image/webp" } }),
+    });
+    await waitFor(() => {
+      expect(el.querySelector("img")?.getAttribute("src")).toBe("blob:photo");
+    });
+    expect(el.querySelector("img")?.alt).toBe(photo.name);
+    expect(ctx.calls.api.filter((call) => /content|thumbnail/.test(call))).toEqual([picture]);
+
+    // Download saves the original.
+    const save = button(el, "Download");
+    if (!save) throw new Error("no Download");
+    fireEvent.click(save);
+    await waitFor(() => {
+      expect(ctx.calls.saves).toEqual([photo.id]);
+    });
+  });
+
+  it("a_guest_can_still_save_a_file_that_is_only_called_a_photo", async () => {
+    const film = node(fileId(28), "film.heic", { media_type: "image/heic", version: 1 });
+    const { el } = open(film, {
+      ...folder(film, []),
+      [`GET /api/files/v1/files/${pathId(film.id)}/thumbnail?v=1&size=large`]: () =>
+        new Response(JSON.stringify({ type: "urn:stube:problem:not-found", title: "Not found", status: 404 }), {
+          status: 404,
+          headers: { "content-type": "application/problem+json" },
+        }),
+    });
+    await waitFor(() => {
+      expect(el.textContent).toContain("This file can't be shown here. Download it to open it.");
+    });
+    expect(button(el, "Download")).toBeDefined();
+  });
+
+  it("asks for no picture of an iPhone photo on a mounted folder", async () => {
+    const photo = node(fileId(27), "IMG_4013.HEIC", { media_type: "image/heic", origin: "external" });
+    const { el, ctx } = open(photo, folder(photo, []));
+    await waitFor(() => {
+      expect(el.textContent).toContain("Can't be downloaded from this link");
+    });
+    expect(ctx.calls.api.filter((call) => call.includes("/thumbnail"))).toEqual([]);
+  });
+
   /** The share page allows no frames, so a framed preview would stay blank. */
-  it("offers a PDF as a download only", async () => {
+  it("a_guest_still_downloads_a_pdf", async () => {
     const paper = node(fileId(25), "invitation.pdf", {
       media_type: "application/pdf",
     });
@@ -250,7 +299,7 @@ describe("Link mode", () => {
     });
     expect(el.textContent).toContain("Download it to open it.");
     expect(el.querySelector("iframe")).toBeNull();
-    expect(ctx.calls.api.filter((call) => call.includes("/content"))).toEqual(
+    expect(ctx.calls.api.filter((call) => /content|thumbnail/.test(call))).toEqual(
       [],
     );
   });

@@ -30,7 +30,7 @@ const SCAN_JOB: &str = "files.mount-scan";
 const FILE_CREATED: &str = "dev.stube.files.file.created";
 const FILE_UPDATED: &str = "dev.stube.files.file.updated";
 const FILE_MOVED: &str = "dev.stube.files.file.moved";
-const FILE_DELETED: &str = "dev.stube.files.file.deleted";
+const FILE_TRASHED: &str = "dev.stube.files.file.trashed";
 const FOLDER_CREATED: &str = "dev.stube.files.folder.created";
 
 struct World {
@@ -734,7 +734,7 @@ async fn a_watched_move_between_directories_keeps_the_id_and_moved_event() {
         world.events.published()
     );
     assert_eq!(
-        world.events.of_type(FILE_DELETED).len(),
+        world.events.of_type(FILE_TRASHED).len(),
         0,
         "a move is not a delete and a create"
     );
@@ -800,7 +800,7 @@ async fn a_watched_rename_keeps_the_id_through_the_queue() {
         "the watched move keeps its row"
     );
     assert_eq!(
-        world.events.of_type(FILE_DELETED).len(),
+        world.events.of_type(FILE_TRASHED).len(),
         0,
         "a paired rename is not a delete"
     );
@@ -1417,7 +1417,7 @@ async fn renamed_on_host_emits_moved_with_same_id() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn removed_on_host_emits_deleted() {
+async fn removed_on_host_emits_trashed() {
     let world = World::new().await;
     world.write("gone.txt", b"doomed");
     world.write("kept.txt", b"kept");
@@ -1430,10 +1430,10 @@ async fn removed_on_host_emits_deleted() {
     assert_eq!(report.deleted, 1, "{report:?}");
     assert!(world.row("gone.txt").await.is_none());
     assert_eq!(world.paths().await, ["", "kept.txt"]);
-    let deleted = world.events.of_type(FILE_DELETED);
-    assert_eq!(deleted.len(), 1);
+    let gone = world.events.of_type(FILE_TRASHED);
+    assert_eq!(gone.len(), 1);
     assert_eq!(
-        deleted[0].subject.to_string(),
+        gone[0].subject.to_string(),
         format!("stube:files:file:{id}")
     );
 }
@@ -1488,7 +1488,7 @@ async fn edited_and_renamed_file_is_replaced() {
         2,
         "the first scan and the replacement"
     );
-    assert_eq!(world.events.of_type(FILE_DELETED).len(), 1);
+    assert_eq!(world.events.of_type(FILE_TRASHED).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1593,7 +1593,7 @@ async fn targeted_scan_removes_a_deleted_child() {
 
     assert!(world.row("photos/gone.jpg").await.is_none());
     assert!(world.row("photos/one.jpg").await.is_some());
-    assert_eq!(world.events.of_type(FILE_DELETED).len(), 1);
+    assert_eq!(world.events.of_type(FILE_TRASHED).len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]

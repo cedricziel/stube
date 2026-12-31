@@ -44,7 +44,26 @@ pub async fn lock_retry_dedup(
     kind: &str,
     dedup_key: &str,
 ) -> Result<(), sqlx::Error> {
-    let lock_key = serde_json::json!([household, kind, dedup_key]).to_string();
+    lock_retry_lineage(conn, household, kind, dedup_key, None).await
+}
+
+/// Serializes keyed enqueues and retries for one automation lineage; ordinary work
+/// (`None`) keeps the original three-field lock key.
+///
+/// # Errors
+///
+/// The database failed to acquire the transaction-scoped lock.
+pub async fn lock_retry_lineage(
+    conn: &mut PgConnection,
+    household: Option<HouseholdId>,
+    kind: &str,
+    dedup_key: &str,
+    automation_parent: Option<Uuid>,
+) -> Result<(), sqlx::Error> {
+    let lock_key = match automation_parent {
+        Some(parent) => serde_json::json!([household, kind, dedup_key, parent]).to_string(),
+        None => serde_json::json!([household, kind, dedup_key]).to_string(),
+    };
     sqlx::query(
         "SELECT pg_advisory_xact_lock( \
            hashtextextended('stube/jobs/retry/' || $1, 0))",
@@ -122,21 +141,27 @@ pub async fn finish_to(
         // Finalizers for duplicate keys can otherwise lock their own rows first and
         // then deadlock while cancelling one another. Serialize those retries before
         // taking any job-row lock.
-        let dedup_key: Option<String> = sqlx::query_scalar(
-            "SELECT dedup_key FROM core.jobs \
+        let waiting: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT dedup_key, automation_parent FROM core.jobs \
              WHERE id = $1 AND claim_token = $2 AND state = 'running' \
                AND NOT cancel_requested",
         )
         .bind(job.id)
         .bind(job.claim_token)
         .fetch_optional(&mut *conn)
-        .await?
-        .flatten();
-        if let Some(dedup_key) = dedup_key {
-            lock_retry_dedup(conn, job.household, &job.kind, &dedup_key).await?;
+        .await?;
+        if let Some((Some(dedup_key), automation_parent)) = waiting {
+            lock_retry_lineage(
+                conn,
+                job.household,
+                &job.kind,
+                &dedup_key,
+                automation_parent,
+            )
+            .await?;
         }
-        let current: Option<(Option<String>,)> = sqlx::query_as(
-            "SELECT dedup_key FROM core.jobs \
+        let current: Option<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+            "SELECT dedup_key, automation_parent FROM core.jobs \
              WHERE id = $1 AND claim_token = $2 AND state = 'running' \
                AND NOT cancel_requested FOR UPDATE",
         )
@@ -144,7 +169,7 @@ pub async fn finish_to(
         .bind(job.claim_token)
         .fetch_optional(&mut *conn)
         .await?;
-        if let Some((Some(dedup_key),)) = current {
+        if let Some((Some(dedup_key), automation_parent)) = current {
             // Running duplicates stay leased, but their next non-success outcome must not
             // schedule after this retry claims the key.
             sqlx::query(
@@ -155,12 +180,14 @@ pub async fn finish_to(
                      updated_at = now(), \
                      finished_at = CASE WHEN state = 'running' THEN finished_at ELSE now() END \
                  WHERE household_id IS NOT DISTINCT FROM $1 AND kind = $2 \
-                   AND dedup_key = $3 AND id < $4 \
+                   AND dedup_key = $3 AND automation_parent IS NOT DISTINCT FROM $4 \
+                   AND id < $5 \
                    AND state IN ('scheduled', 'pending', 'running')",
             )
             .bind(job.household)
             .bind(&job.kind)
             .bind(dedup_key)
+            .bind(automation_parent)
             .bind(job.id)
             .execute(&mut *conn)
             .await?;
@@ -176,6 +203,7 @@ pub async fn finish_to(
                        WHERE j.id = $1 AND j.dedup_key IS NOT NULL \
                          AND d.household_id IS NOT DISTINCT FROM j.household_id \
                          AND d.kind = j.kind AND d.dedup_key = j.dedup_key \
+                         AND d.automation_parent IS NOT DISTINCT FROM j.automation_parent \
                          AND d.state IN ('scheduled', 'pending') AND d.id > j.id) \
                      AS superseded) \
          UPDATE core.jobs SET \
@@ -500,7 +528,14 @@ async fn wait_for_enqueuers(db: &Db, job: &Claimed, dedup_key: &str) {
     loop {
         let wait = async {
             let mut tx = db.instance_tx().await?;
-            lock_retry_dedup(tx.conn(), job.household, &job.kind, dedup_key).await?;
+            lock_retry_lineage(
+                tx.conn(),
+                job.household,
+                &job.kind,
+                dedup_key,
+                job.automation_parent,
+            )
+            .await?;
             tx.commit().await
         };
         match wait.await {
@@ -541,7 +576,8 @@ pub async fn run_claimed(
         completed: Arc::clone(&completed),
     });
     let attempt = u32::try_from(job.attempt).unwrap_or(0);
-    let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control);
+    let ctx = JobCtx::new(job.id, &job.kind, job.household, attempt, control)
+        .with_automation_parent(job.automation_parent);
     let run = info.kind.handler.clone();
     let (waiting_db, waiting_job, mut stop) = (db.clone(), job.clone(), cancelled);
     let mut handler = tokio::spawn(async move {

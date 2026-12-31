@@ -443,9 +443,10 @@ class _SignedInScreenState extends State<SignedInScreen> {
                   children: <Widget>[
                     StubeValueTile(
                       title: 'Server',
+                      address: true,
                       value: [
                         if (serverName.isNotEmpty) serverName,
-                        canonicalOrigin(session.record.server).toString(),
+                        shownAddress(session.record.server),
                       ].join('\n'),
                       icon: 'info',
                     ),

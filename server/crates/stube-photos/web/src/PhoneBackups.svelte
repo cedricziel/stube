@@ -6,6 +6,7 @@
   import { Button, Dialog, EmptyState, ProblemView, Spinner } from "@stube/ui";
   import FootLine from "./FootLine.svelte";
   import { clientOf, type Schemas } from "./client.ts";
+  import { phonesTexts } from "./texts/phones-en.ts";
 
   let {
     api,
@@ -35,15 +36,15 @@
   let refresh = $state(0);
   let reports: Report[] | null = $state(null);
   let problem: ProblemError | null = $state(null);
-  const title = "Could not check phone backups";
+  const words = phonesTexts();
   const date = (ms: number) =>
-    new Date(ms).toLocaleString(undefined, {
+    new Date(ms).toLocaleString(words.locale, {
       dateStyle: "short",
       timeStyle: "short",
     });
 
-  /** What can be said of the phones without opening the list; "Phone backups" when nothing can. */
-  let summary = $state(untrack(() => last?.summary ?? "Phone backups"));
+  /** What can be said of the phones without opening the list; the list's name when nothing can. */
+  let summary = $state(untrack(() => last?.summary ?? words.title));
   let attention = $state(untrack(() => last?.attention ?? false));
   /** Whether the line has had an answer; it is not shown before, so it never moves under a finger. */
   let known = $state(untrack(() => last !== undefined));
@@ -57,22 +58,21 @@
     Date.now() - report.last_completed_ms < 86_400_000 &&
     report.failed === 0 &&
     report.queued === 0;
-  const phones = (n: number): string => (n === 1 ? "1 phone" : `${String(n)} phones`);
   function summarize(all: readonly Report[]): void {
     const behind = all.filter((report) => !fine(report)).length;
     attention = behind > 0;
     summary =
       all.length === 0
-        ? "Phone backups"
+        ? words.title
         : behind === 0
-          ? `${phones(all.length)} up to date`
-          : `${String(behind)} of ${phones(all.length)} need${behind === 1 ? "s" : ""} a look`;
+          ? words.upToDate(all.length)
+          : words.behind(behind, all.length);
   }
 
   async function read(request: AbortSignal): Promise<Report[]> {
     const { data } = await clientOf(api).GET("/api/photos/v1/phone-backups", {
       signal: request,
-      failure: title,
+      failure: words.checkFailed,
     });
     return data.reports;
   }
@@ -86,7 +86,7 @@
         return true;
       } catch {
         // Nothing is claimed about phones that could not be asked about.
-        summary = "Phone backups";
+        summary = words.title;
         attention = false;
         known = true;
         return signal.aborted;
@@ -108,7 +108,7 @@
           error instanceof ProblemError
             ? error
             : new ProblemError(
-                { type: "urn:stube:problem:internal", title, status: 500 },
+                { type: "urn:stube:problem:internal", title: words.checkFailed, status: 500 },
                 new Response(null, { status: 500 }),
               );
     }
@@ -147,56 +147,50 @@
       open = true;
     }}
   >
-    Phone backups
+    {words.title}
   </Button>
 {/if}
-<Dialog bind:open title="Phone backups">
+<Dialog bind:open title={words.title}>
   {#if problem}
     <ProblemView {problem} onretry={reload} />
   {:else if reports === null}
-    <Spinner label="Checking phone backups" />
+    <Spinner label={words.checking} />
   {:else if reports.length === 0}
     <EmptyState
       icon="photos"
-      title="No phone reports yet"
-      description="Open Backup in Stube Photos on your phone and choose Back up now."
+      title={words.none}
+      description={words.noneMeaning}
     />
   {:else}
     <div class="reports">
       {#each reports as report (report.device_id)}
         {@const last = report.last_completed_ms}
         <section>
-          <h3>
-            Phone {report.device_id.slice(-6)} · {date(report.observed_ms)}
-          </h3>
-          {#if !report.completed}<p>Scan interrupted.</p>{/if}
+          <h3>{words.phone(report.device_id.slice(-6), date(report.observed_ms))}</h3>
+          {#if !report.completed}<p>{words.interrupted}</p>{/if}
           {#if !last}
-            <p>No completed scan yet.</p>
+            <p>{words.never}</p>
           {:else if Date.now() - last >= 86_400_000}
-            <p>No completed scan in 24 hours. Last completed {date(last)}.</p>
+            <p>{words.stale(date(last))}</p>
           {:else}
-            <p>Scan completed {date(last)}.</p>
+            <p>{words.completed(date(last))}</p>
           {/if}
           <p>
-            {report.done} backed up · {report.failed} failed · {report.queued} waiting
-            · {report.skipped} skipped · {report.unread_shared} unread in shared albums
+            {words.counts(report.done, report.failed, report.queued, report.skipped, report.unread_shared)}
           </p>
         </section>
       {/each}
-      <p>
-        Only selected, accessible media count. To review missed items or retry,
-        open Backup on that phone.
-      </p>
+      <p>{words.explain}</p>
     </div>
   {/if}
   {#snippet actions()}
-    {#if reports}<Button onclick={reload}>Refresh</Button>{/if}
+    {#if reports}<Button onclick={reload}>{words.refresh}</Button>{/if}
     <Button
       onclick={() => {
         open = false;
       }}
     >
-      Close
+      {words.close}
     </Button>
   {/snippet}
 </Dialog>

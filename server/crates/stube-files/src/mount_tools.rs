@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use stube_sdk::mcp::{IncompleteTool, ToolAnnotations, ToolCallCtx, ToolReplay, ToolSpec};
 use stube_sdk::{FieldError, ModuleCtx, Principal, Problem};
 
-use crate::mounts::{self, AttachRequest};
+use crate::mounts::{self, AttachRequest, ChangeMount};
 use crate::scan::{self, RescanRequest};
 
 /// A mount's ID in its canonical spelling. The host checks it before it asks the person.
@@ -17,7 +17,13 @@ const MOUNT: &str =
     "^stube:files:mount:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 
 /// The tools' actions, for the dispatch in [`crate::Files`].
-pub(crate) const ACTIONS: [&str; 4] = ["mounts", "mount_attach", "mount_scan", "mount_detach"];
+pub(crate) const ACTIONS: [&str; 5] = [
+    "mounts",
+    "mount_attach",
+    "mount_reading",
+    "mount_scan",
+    "mount_detach",
+];
 
 pub(crate) async fn call(
     ctx: &ModuleCtx,
@@ -36,6 +42,13 @@ pub(crate) async fn call(
             "items": mounts::list(ctx, principal).await?,
             "available": mounts::available(ctx, principal).await?,
         })),
+        "mount_reading" => {
+            let background_reading = args["background_reading"].as_bool().ok_or_else(|| {
+                Problem::validation([FieldError::new("/background_reading", "is required")])
+            })?;
+            let change = ChangeMount { background_reading };
+            serde_json::to_value(mounts::change(ctx, principal, id, change).await?)
+        }
         "mount_scan" => {
             serde_json::to_value(scan::rescan(ctx, principal, id, &RescanRequest::default()).await?)
         }
@@ -64,12 +77,15 @@ pub(crate) async fn target(ctx: &ModuleCtx, principal: &Principal, args: &Value)
     format!("{label}, shown in Files as {}", said("name"))
 }
 
-pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
+/// One attached folder in an answer.
+fn mount_schema() -> Value {
     let text = json!({"type": "string"});
     let count = json!({"type": ["integer", "null"]});
-    let mount = json!({
+    json!({
         "type": "object",
-        "required": ["id", "config_id", "folder", "state", "problem", "entries"],
+        "required": [
+            "id", "config_id", "folder", "state", "problem", "entries", "background_reading",
+        ],
         "properties": {
             "id": text,
             "config_id": text,
@@ -81,8 +97,17 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
             "problem": {"type": ["string", "null"]},
             "entries": {"type": "integer"},
             "last_scan": {"type": ["object", "null"]},
+            "background_reading": {
+                "type": "boolean",
+                "description": "Whether Music may read the files in the background",
+            },
         },
-    });
+    })
+}
+
+pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
+    let text = json!({"type": "string"});
+    let mount = mount_schema();
     let job = json!({"type": "object", "required": ["job"], "properties": {"job": text}});
     let id = json!({
         "type": "object",
@@ -133,11 +158,29 @@ pub(crate) fn tools() -> Result<[ToolSpec; 4], IncompleteTool> {
                 "name": {"type": "string", "description": "The name it gets in Files"},
             },
         }))
-        .output_schema(mount)
+        .output_schema(mount.clone())
         .annotations(ToolAnnotations::new(false, false, false, false))
         .always_confirm()
         .transactional_replay()
         .rest_counterpart("POST", "/mounts")
+        .build()?,
+        ToolSpec::builder(
+            "mount_reading",
+            "Let Music read a mounted folder",
+            "Switches on or off whether Music reads the songs in a mounted folder in the background to find titles and artists. Off keeps what it found. People can open the files either way.",
+        )
+        .input_schema(json!({
+            "type": "object",
+            "required": ["id", "background_reading"],
+            "additionalProperties": false,
+            "properties": {
+                "id": id["properties"]["id"],
+                "background_reading": {"type": "boolean"},
+            },
+        }))
+        .output_schema(mount)
+        .annotations(ToolAnnotations::new(false, false, true, false))
+        .rest_counterpart("PATCH", "/mounts/{id}")
         .build()?,
         ToolSpec::builder(
             "mount_scan",

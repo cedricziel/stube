@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { ModuleContext, ProblemError } from "@stube/sdk";
-  import { Button, Dialog, EmptyState, Icon, ProblemView, Spinner } from "@stube/ui";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
+  import { Button, Dialog, EmptyState, Icon, ProblemView, Spinner, Switch } from "@stube/ui";
   import { untrack } from "svelte";
   import AttachMount from "./AttachMount.svelte";
   import {
@@ -15,10 +15,14 @@
     listAvailableMounts,
     listMounts,
     scanMount,
+    setMountReading,
     toProblem,
   } from "./api.ts";
   import type { Formats } from "./format.ts";
   import { adviceOf, leftOut, nameOf, offerName, refusalOf, stateOf } from "./mounts.ts";
+  import { dialogTexts } from "./texts/dialogs.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { mountsTexts } from "./texts/mounts.ts";
 
   let {
     ctx,
@@ -42,6 +46,12 @@
   /** How long a scan asked for may wait in the queue before the page stops waiting for it. */
   const QUEUE_MS = 60_000;
 
+  const t = mountsTexts();
+  const { cancel } = dialogTexts();
+  const { loading, unread } = frameTexts();
+  /** The server's words, or null when it gave no answer. */
+  const whyOf = (error: unknown): string | null =>
+    error instanceof ProblemError ? error.title : null;
   const locale = untrack(() => ctx.session.locale);
   let mounts = $state.raw<readonly Mount[] | null>(null);
   let available = $state.raw<readonly AvailableMount[]>([]);
@@ -59,6 +69,8 @@
   /** The question on screen, about one mount. */
   let asking = $state.raw<{ readonly kind: "detach" | "empty"; readonly mount: Mount } | null>(null);
   let answering = $state(false);
+  /** The switch that is being saved, and what it was set to. */
+  let switching = $state.raw<{ readonly id: string; readonly on: boolean } | null>(null);
 
   const nameFor = (mount: Mount): string =>
     found[mount.folder]?.name ?? nameOf(mount.config_id);
@@ -105,12 +117,12 @@
       for (const mount of all) {
         const was = before?.find((each) => each.id === mount.id)?.state;
         if (was === "scanning" && mount.state === "ready" && mount.problem === null)
-          ctx.toast(`${nameFor(mount)} is up to date.`, { kind: "success" });
+          ctx.toast(t.upToDate(nameFor(mount)), { kind: "success" });
       }
     } catch (error) {
       if (ctx.signal.aborted) return;
       // What is on screen stays; the next look may work again.
-      if (mounts === null) problem = toProblem(error);
+      if (mounts === null) problem = toProblem(error, unread);
       else console.error(error);
     }
   }
@@ -152,12 +164,25 @@
       };
     } catch (error) {
       if (!ctx.signal.aborted)
-        ctx.toast(refusalOf(error, nameFor(mount)), { kind: "error" });
+        ctx.toast(refusalOf(error, nameFor(mount), t), { kind: "error" });
     } finally {
       busy = null;
     }
     // A changed count, for one, needs the current one.
     await read();
+  }
+
+  async function setReading(mount: Mount, on: boolean): Promise<void> {
+    switching = { id: mount.id, on };
+    try {
+      await setMountReading(ctx.api, mount.id, on, ctx.signal);
+      await read();
+    } catch (error) {
+      if (!ctx.signal.aborted)
+        ctx.toast(t.readingKept(nameFor(mount), whyOf(error)), { kind: "error" });
+    } finally {
+      switching = null;
+    }
   }
 
   async function answer(): Promise<void> {
@@ -172,9 +197,7 @@
       }
     } catch (error) {
       if (!ctx.signal.aborted)
-        ctx.toast(`${nameFor(mount)} was not detached: ${toProblem(error).title}`, {
-          kind: "error",
-        });
+        ctx.toast(t.detach.failed(nameFor(mount), whyOf(error)), { kind: "error" });
     } finally {
       answering = false;
       asking = null;
@@ -191,25 +214,24 @@
       }}
     />
   {:else if mounts === null}
-    <div class="center"><Spinner label="Loading" /></div>
+    <div class="center"><Spinner label={loading} /></div>
   {:else if mounts.length === 0 && offered.length === 0}
     <EmptyState
       icon="folder"
-      title="No folders to attach"
-      description="A folder on the server’s disks appears here once the server admin offers it to this household."
+      title={t.none.title}
+      description={t.none.about}
     />
   {:else}
     <p class="intro">
-      Folders on the server’s disks. You can open and download the files in them. Files never
-      changes anything on the disk.
+      {t.intro}
     </p>
     {#if mounts.length > 0}
-      <ul aria-label="Attached folders">
+      <ul aria-label={t.attached}>
         {#each mounts as mount (mount.id)}
           {@const name = nameFor(mount)}
           {@const place = found[mount.folder]}
-          {@const advice = isWaiting(mount) ? null : adviceOf(mount, locale)}
-          {@const skipped = leftOut(mount.last_scan, formats, locale)}
+          {@const advice = isWaiting(mount) ? null : adviceOf(mount, locale, t.advice)}
+          {@const skipped = leftOut(mount.last_scan, formats, locale, t)}
           <li data-mount={mount.id}>
             <div class="head">
               <Icon name={advice ? "warning" : "folder"} />
@@ -226,15 +248,16 @@
                   <span class="name">{name}</span>
                 {/if}
                 <span class="meta">
-                  {place ? `In ${place.above.map(labelOf).join(" / ")}` : "In a place you cannot open"}
+                  {place ? t.in(place.above.map(labelOf).join(" / ")) : t.inLocked}
                 </span>
                 <span class="meta" data-state>
                   {isWaiting(mount)
-                    ? "Scan starts soon"
+                    ? t.state.soon
                     : stateOf(
                         mount,
                         locale,
                         mount.last_scan_at ? formats.date(mount.last_scan_at) : null,
+                        t.state,
                       )}
                 </span>
                 {#if skipped}<span class="meta">{skipped}</span>{/if}
@@ -242,13 +265,24 @@
             </div>
             {#if advice}<p class="advice">{advice.text}</p>{/if}
             {#if mount.state !== "detaching"}
+              <Switch
+                label={t.reading}
+                description={t.readingAbout}
+                disabled={switching !== null}
+                bind:checked={
+                  () => (switching?.id === mount.id ? switching.on : mount.background_reading),
+                  (on) => {
+                    void setReading(mount, on);
+                  }
+                }
+              />
               <div class="actions">
                 {#if advice?.action}
                   {@const action = advice.action}
                   <Button
                     size="sm"
                     loading={busy === mount.id}
-                    aria-label="{action.label}: {name}"
+                    aria-label={t.of(action.label, name)}
                     onclick={() => {
                       void scan(mount, action.body);
                     }}>{action.label}</Button
@@ -258,29 +292,29 @@
                   <Button
                     size="sm"
                     variant="quiet"
-                    aria-label="Use the empty folder: {name}"
+                    aria-label={t.of(t.empty.use, name)}
                     onclick={() => {
                       asking = { kind: "empty", mount };
-                    }}>Use the empty folder…</Button
+                    }}>{t.empty.open}</Button
                   >
                 {/if}
                 {#if mount.state === "ready" && !isWaiting(mount)}
                   <Button
                     size="sm"
                     loading={busy === mount.id}
-                    aria-label="Scan again: {name}"
+                    aria-label={t.of(t.scan, name)}
                     onclick={() => {
                       void scan(mount, {});
-                    }}>Scan again</Button
+                    }}>{t.scan}</Button
                   >
                 {/if}
                 <Button
                   size="sm"
                   variant="quiet"
-                  aria-label="Detach: {name}"
+                  aria-label={t.of(t.detach.detach, name)}
                   onclick={() => {
                     asking = { kind: "detach", mount };
-                  }}>Detach…</Button
+                  }}>{t.detach.open}</Button
                 >
               </div>
             {/if}
@@ -289,8 +323,8 @@
       </ul>
     {/if}
     {#if offered.length > 0}
-      <h2>Ready to attach</h2>
-      <ul aria-label="Ready to attach">
+      <h2>{t.ready}</h2>
+      <ul aria-label={t.ready}>
         {#each offered as offer (offer.config_id)}
           <li class="offer" data-offer={offer.config_id}>
             <Icon name="folder" />
@@ -298,10 +332,10 @@
             <Button
               size="sm"
               variant={offered.length === 1 && mounts.length === 0 ? "primary" : "secondary"}
-              aria-label="Attach: {offerName(offer)}"
+              aria-label={t.of(t.attach.attach, offerName(offer))}
               onclick={() => {
                 attaching = offer;
-              }}>Attach…</Button
+              }}>{t.attach.open}</Button
             >
           </li>
         {/each}
@@ -318,9 +352,7 @@
     {labelOf}
     {showHidden}
     onattached={(name: string) => {
-      ctx.toast(`${name} is attached. Its files appear while it is scanned.`, {
-        kind: "success",
-      });
+      ctx.toast(t.attach.done(name), { kind: "success" });
       void read();
     }}
     onclose={() => {
@@ -334,23 +366,22 @@
   <Dialog
     open
     locked={answering}
-    title={kind === "detach" ? `Detach ${nameFor(mount)}?` : "Use the empty folder?"}
+    title={kind === "detach" ? t.detach.title(nameFor(mount)) : t.empty.title}
     onclose={() => {
       asking = null;
     }}
   >
     {#if kind === "detach"}
       <p>
-        The folder disappears from Files and from the apps that show its files, for everyone. Shares
-        and links to its files stop working.
+        {t.detach.about}
       </p>
-      <p><strong>The files on the disk stay as they are.</strong> You can attach the folder again.</p>
+      <p><strong>{t.detach.stays}</strong></p>
+      <p>{t.detach.lost}</p>
     {:else}
       <p>
-        Do this only if the folder is meant to be empty. If its disk is just not connected, connect it
-        and check again instead.
+        {t.empty.about}
       </p>
-      <p>What Files still lists from {nameFor(mount)} is removed from the list after a scan.</p>
+      <p>{t.empty.after(nameFor(mount))}</p>
     {/if}
     {#snippet actions()}
       <Button
@@ -358,14 +389,14 @@
         disabled={answering}
         onclick={() => {
           asking = null;
-        }}>Cancel</Button
+        }}>{cancel}</Button
       >
       <Button
         variant="danger"
         loading={answering}
         onclick={() => {
           void answer();
-        }}>{kind === "detach" ? "Detach" : "Use the empty folder"}</Button
+        }}>{kind === "detach" ? t.detach.detach : t.empty.use}</Button
       >
     {/snippet}
   </Dialog>

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
+import 'backup_pill.dart';
 import 'texts/photos_texts.dart';
 
 /// Photos' two destinations, Library first, with the Account avatar on the bar
@@ -201,13 +202,18 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
               setState(() => _albumBar = notice.covers);
               return true;
             },
-            // The albums are not translated yet.
-            child: StubeUntranslated(child: widget.albums),
+            child: widget.albums,
           ),
         ),
       ),
     ];
+    final showBar = _current == 0 || !_albumBar;
+    final line = BackupPill.takesALine(context);
     final retainedPages = _RetainedPages(
+      backupLine: switch (widget.backupPill) {
+        final pill? when line && showBar => BackupPillLine(child: pill),
+        _ => null,
+      },
       current: _current,
       pages: pages,
       notice: widget.notice,
@@ -218,7 +224,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
         current: _current,
         onSelected: _selectDestination,
         aboveNavigation: widget.aboveNavigation,
-        showBar: _current == 0 || !_albumBar,
+        showBar: showBar,
         destinations: <StubeDestination>[
           StubeDestination(
             label: says.library,
@@ -243,7 +249,7 @@ class _PhotosLibraryNavigationState extends State<PhotosLibraryNavigation> {
             ),
         ],
         actions: <Widget>[
-          ?widget.backupPill,
+          if (!line) ?widget.backupPill,
           if (_current == 0 && _monthTitle.goToMonth.value != null)
             PhotosLibraryGoToMonthAction(title: _monthTitle),
           if (_current == 1)
@@ -321,17 +327,22 @@ class _RetainedPages extends StatelessWidget {
     required this.current,
     required this.pages,
     required this.notice,
+    required this.backupLine,
   }) : super(key: const ValueKey<String>('photos-retained-destinations'));
 
   final int current;
   final List<Widget> pages;
   final String? notice;
 
+  /// The backup's state where the bar has no room for it.
+  final Widget? backupLine;
+
   @override
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     return Column(
       children: <Widget>[
+        ?backupLine,
         if (notice case final text?)
           SafeArea(
             bottom: false,

@@ -18,6 +18,7 @@ function network(send: Send) {
     class {
       upload: { onprogress?: (event: { loaded: number }) => void } = {};
       status = 0;
+      responseText = "";
       onload?: () => void;
       onerror?: () => void;
       #url = "";
@@ -40,9 +41,10 @@ function network(send: Send) {
             (loaded) => this.upload.onprogress?.({ loaded }),
           ),
         ).then(
-          (answer) => {
+          async (answer) => {
             this.#answer = answer;
             this.status = answer.status;
+            this.responseText = await answer.text();
             this.onload?.();
           },
           () => this.onerror?.(),
@@ -306,6 +308,32 @@ it("moves progress within a file, guards leaving and keeps focus", async () => {
       await says(target, "Done, thank you.");
       expect(document.activeElement?.textContent).toContain("Done, thank you");
       expect(leaving()).toBe(false);
+    },
+  );
+});
+
+it("keeps the files and says so when storage is not available", async () => {
+  let uploads = 0;
+  await withPage(
+    (path) => {
+      if (path.endsWith("/redeem")) return Response.json(redeemed);
+      uploads += 1;
+      return uploads === 1
+        ? Response.json(
+            { type: "urn:stube:problem:blobs:storage-unavailable" },
+            { status: 503, headers: { "retry-after": "60" } },
+          )
+        : stored();
+    },
+    async (target) => {
+      await pick(target, new File(["a"], "cake.jpg"));
+      await press(target, "Send 1 file");
+      await says(
+        target,
+        "Storage is not available right now. Try again later.",
+      );
+      await press(target, "Send 1 file");
+      await says(target, "Done, thank you. 1 file arrived.");
     },
   );
 });

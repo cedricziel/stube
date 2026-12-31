@@ -7,7 +7,7 @@ import {
 } from "@testing-library/dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathId } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
 import {
   HOME,

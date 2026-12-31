@@ -28,6 +28,7 @@ import 'backup/overdue_backup.dart';
 import 'backup/restore_attention.dart';
 import 'backup/run_keeper.dart';
 import 'backup/staging_space.dart' show freeBytesOf;
+import 'backup/stuck_notice.dart';
 import 'backup_pill.dart';
 import 'import/album_guard.dart' show AlbumListing;
 import 'import/albums_adapter.dart' show SdkAlbums;
@@ -57,12 +58,14 @@ import 'import/share_snapshot_setup.dart';
 import 'import/share_work_schedule.dart';
 import 'overdue_backup_notice.dart';
 import 'photos_backup_composition.dart';
+import 'photos_backup_offer.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_page.dart';
 import 'photos_sign_out.dart';
 import 'sign_out_import_hook.dart';
 import 'sign_out_ledger.dart';
 import 'signed_in_screen.dart';
+import 'stuck_notice_tile.dart';
 import 'texts/en.dart';
 import 'texts/import_words.dart';
 import 'texts/photos_texts.dart';
@@ -355,8 +358,10 @@ class AppRoot extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.offerBackupAfterSignIn = false,
     this.nativeUploads,
     this.backgroundTasks,
+    this.stuckNotice,
     this.offerAutomaticBackup = true,
     super.key,
   });
@@ -365,6 +370,9 @@ class AppRoot extends StatefulWidget {
   /// to back up automatically when an account signs in or the account list changes. None means the
   /// platform's own where it has one (iPhone and Android) and nothing elsewhere; a test passes a fake.
   final BackgroundTasks? backgroundTasks;
+
+  /// The phone's side of the notice for a stuck backup; the platform's own when null.
+  final StuckNoticePlatform? stuckNotice;
 
   /// Whether the Backup screen and the setup offer "Keep backing up automatically". Only where
   /// there is a system schedule to ask ([backgroundTasks], the phone's own): without one the
@@ -484,10 +492,13 @@ class AppRoot extends StatefulWidget {
   /// Arms the App Group snapshot the iPhone Share extension reads; none means the app writes none.
   final ShareSnapshotSetup? shareSnapshot;
 
-  /// What the backup onboarding flow calls (mobile-apps 17.1); none in production yet, so no
-  /// signed-in person is offered it. When set, a signed-in account that has not finished or
-  /// skipped it in this run sees it before its Library.
+  /// What the backup setup offered after a sign-in calls (mobile-apps 68); none means the ports
+  /// of the Backup screen.
   final PhotosBackupOnboardingPorts? backupOnboarding;
+
+  /// Whether a sign-in offers backup setup with the ports of the Backup screen, where the phone
+  /// can back up. Giving [backupOnboarding] offers it too.
+  final bool offerBackupAfterSignIn;
 
   @override
   State<AppRoot> createState() => AppRootState();
@@ -1308,18 +1319,24 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   /// screen is gone.
   PhotosTexts _says = const EnglishPhotosTexts();
 
+  /// The language now, for the phone's card of a run, which outlives the screens.
+  StubeLanguage _language = StubeLanguage.english;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _says = PhotosTexts.signedOutOf(context);
     // A language chosen for an account is part of what the share sheet is told.
-    StubeLanguageScope.of(context);
+    _language = StubeLanguageScope.of(context);
+    unawaited(tellNoticeLanguage(StubeLanguageScope.chosenOf(context)));
     _publishShareSnapshot();
   }
 
   @override
   void initState() {
     super.initState();
+    _stuckPhone?.listen(() => unawaited(_takeStuckTap()));
+    unawaited(_takeStuckTap());
     WidgetsBinding.instance.addObserver(this);
     _backupNews = BackupNews((accountKey) {
       _newPhotosFor.add(accountKey);
@@ -1360,6 +1377,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
   @override
   void dispose() {
     _bindingRetry?.cancel();
+    _lockPatience?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _backupNews?.dispose();
     _newPhotosPacer.dispose();
@@ -1388,6 +1406,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     unawaited(_imports?.dispose());
     _imports = null;
     _retireBackup();
+    _stuckPhone?.listen(null);
     _openRunChanges.dispose();
     _importsOffer.dispose();
     _recoveryOffer.dispose();
@@ -1413,6 +1432,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _inBackground = true;
       _bindingRetry?.cancel();
     }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.resumed) {
+      if (_page case _SignedIn(:final session)) _lookForStuck(session);
+    }
     if (state == AppLifecycleState.resumed) {
       _inBackground = false;
       _bindingAwaited = null;
@@ -1422,8 +1445,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _reevaluateShareImport(poll: true);
       _publishShareSnapshot();
       _lookAgainAtOwedImport();
+      unawaited(_takeStuckTap());
       if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
+      unawaited(_retrySchedule());
     }
   }
 
@@ -1636,18 +1661,159 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final base = _services?.directories.base;
       if (identical(_scheduledFor, session) || base == null) return;
       _scheduledFor = session;
-      // Another session may show before the reads end; then this one says nothing.
-      unawaited(
-        keepScheduledFor(
-          session,
-          base,
-          tasks,
-          isCurrent: () => mounted && identical(_scheduledFor, session),
-        ),
-      );
+      _scheduleRefused = false;
+      unawaited(_scheduleFor(session, base, tasks));
     } else if ((page is _SignIn || page is _Connect) && _scheduledFor != null) {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
+    }
+  }
+
+  StuckNoticePlatform? get _stuckPhone =>
+      widget.stuckNotice ??
+      switch (defaultTargetPlatform) {
+        TargetPlatform.iOS ||
+        TargetPlatform.android => const MethodChannelStuckNotice(),
+        _ => null,
+      };
+
+  StuckNotice? _stuckNoticeOf(
+    AccountDirectories directories,
+    AccountRecord account,
+  ) {
+    final phone = _stuckPhone;
+    return phone == null
+        ? null
+        : StuckNotice(
+            directories.durableFor(account.server, account.accountId),
+            backupScopeFor(account.server, account.accountId),
+            phone,
+          );
+  }
+
+  StuckNoticeWords get _stuckWords =>
+      stuckNoticeWords(PhotosTexts.inLanguage(_language).backupWords.rules);
+
+  // One look at a time: they write the same file.
+  Future<void> _stuckWork = Future.value();
+
+  void _onStuckNotice(Future<void> Function() work) {
+    _stuckWork = _stuckWork.then((_) => work()).catchError((Object _) {
+      // The next look tries again; nothing on screen depends on it.
+    });
+  }
+
+  /// Brings the notice for a stuck backup in line with what the phone knows now.
+  void _lookForStuck(AccountSession session) => _onStuckNotice(() async {
+    final services = _services;
+    if (services == null || !_backupAllowed || !_isActiveSession(session)) {
+      return;
+    }
+    final notice = _stuckNoticeOf(services.directories, session.record);
+    if (notice == null || !await notice.isOn()) return;
+    if (!_isActiveSession(session)) return;
+    final reading = await _backupFor(
+      session,
+      services.directories,
+    ).stuckReading();
+    if (!_isActiveSession(session)) return;
+    await notice.look(
+      reading,
+      _stuckWords,
+      now: (widget.now ?? DateTime.now)(),
+    );
+  });
+
+  // A tap on the notice that no page has answered yet.
+  var _stuckTapped = false;
+
+  Future<void> _takeStuckTap() async {
+    final phone = _stuckPhone;
+    if (phone == null || !await phone.takeTap() || !mounted) return;
+    _stuckTapped = true;
+    _openTappedBackup();
+  }
+
+  /// Opens the Backup page the tap asked for. A sign-in or setup page that comes first wins.
+  void _openTappedBackup() {
+    if (!_stuckTapped || !mounted) return;
+    switch (_page) {
+      case _Connect() || _SignIn():
+        _stuckTapped = false;
+      case _SignedIn(:final session):
+        final step = _backupStep;
+        if (step != null && step.account == session.record.accountKey) {
+          // Not yet known whether setup is offered: the next build says.
+          if (step.offered) _stuckTapped = false;
+          return;
+        }
+        _stuckTapped = false;
+        final route = _backupRoute;
+        if (route == null) {
+          _openBackup(session);
+        } else {
+          _backupNavigator?.popUntil((shown) => identical(shown, route));
+        }
+      case _Opening() || _NotPrivate() || _TryAgain():
+        // No account to show yet: the next page decides.
+        break;
+    }
+  }
+
+  AccountSession? _stuckFor;
+
+  /// The notice belongs to the account shown: another one's is taken back.
+  void _keepStuckNotice(_Page page) {
+    final services = _services;
+    if (services == null || page is! _SignedIn) return;
+    final session = page.session;
+    final old = _stuckFor;
+    if (identical(old, session)) return;
+    _stuckFor = session;
+    if (old != null && old.record.accountKey != session.record.accountKey) {
+      final notice = _stuckNoticeOf(services.directories, old.record);
+      if (notice != null) {
+        _onStuckNotice(() => notice.pause(now: (widget.now ?? DateTime.now)()));
+      }
+    }
+    _lookForStuck(session);
+  }
+
+  // Whether the system did not take what was last asked of it for the account shown.
+  var _scheduleRefused = false;
+
+  Future<void> _scheduleFor(
+    AccountSession session,
+    Directory base,
+    BackgroundTasks tasks,
+  ) async {
+    // Another session may show before the reads end; then this one says nothing.
+    bool isCurrent() => mounted && identical(_scheduledFor, session);
+    final taken = await keepScheduledFor(
+      session,
+      base,
+      tasks,
+      isCurrent: isCurrent,
+    );
+    if (isCurrent()) _scheduleRefused = !taken;
+  }
+
+  /// Asks the system once more after it refused: the person may have allowed it since, such as
+  /// with "Background App Refresh" in the iPhone's settings. A request it took is left alone, as
+  /// asking again would put its earliest start off.
+  Future<void> _retrySchedule() async {
+    final session = _scheduledFor;
+    final tasks = _tasks;
+    final base = _services?.directories.base;
+    if (session == null || tasks == null || base == null) return;
+    final control = identical(_backupSession, session)
+        ? _backup?.automatic
+        : null;
+    if (!_scheduleRefused && control?.scheduleFailure.value == null) return;
+    if (control == null) return _scheduleFor(session, base, tasks);
+    await control.reschedule();
+    if (identical(_scheduledFor, session)) {
+      _scheduleRefused = control.scheduleFailure.value != null;
     }
   }
 
@@ -2097,46 +2263,85 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     }
     final launch = _firstRestore;
     _firstRestore = false;
-    final RestoreResult result;
-    try {
-      result = await services.sessions.restore(services.registry.servers);
-    } on Object {
-      _show(turn, _TryAgain(_says.signInUnreadable));
-      return;
-    }
-    _retainNativeUploads(result);
-    final Selection selection;
-    if (result.storage == RestoreStorage.ok) {
+    // Another task can hold the account's lock as the app starts, so it is waited for.
+    var patient = launch;
+    final patience = launch
+        ? (_lockPatience = Timer(_lockWait, () => patient = false))
+        : null;
+    late _Page page;
+    while (true) {
+      final RestoreResult result;
       try {
-        selection = await _usableSelection(services, result);
-      } on SelectionUnavailable {
-        _show(turn, _TryAgain(_says.choiceUnreadable));
+        result = await services.sessions.restore(services.registry.servers);
+      } on Object {
+        patience?.cancel();
+        _show(turn, _TryAgain(_says.signInUnreadable));
         return;
       }
-    } else {
-      selection = Selection.none;
-      _suppressedAccounts = const {};
+      // A round that answers after something newer began writes nothing.
+      if (!_isCurrent(turn)) {
+        patience?.cancel();
+        return;
+      }
+      _retainNativeUploads(result);
+      await _markKnownAccounts(services, result);
+      final Selection selection;
+      if (result.storage == RestoreStorage.ok) {
+        try {
+          selection = await _usableSelection(services, result);
+        } on SelectionUnavailable {
+          patience?.cancel();
+          _show(turn, _TryAgain(_says.choiceUnreadable));
+          return;
+        }
+      } else {
+        selection = Selection.none;
+        _suppressedAccounts = const {};
+      }
+      if (!_isCurrent(turn)) {
+        patience?.cancel();
+        return;
+      }
+      final usable = _withoutSuppressed(result, _suppressedAccounts);
+      _restoredSessions = usable.storage == RestoreStorage.ok
+          ? usable.sessions
+          : const [];
+      _unavailableAccounts = usable.storage == RestoreStorage.ok
+          ? usable.unavailable
+          : const [];
+      _signedOutAccounts = usable.storage == RestoreStorage.ok
+          ? usable.signedOut
+          : const [];
+      page = _route(
+        usable,
+        services.registry,
+        selection,
+        signOutNotice: signOutNotice,
+      );
+      final held = page;
+      // With another account to open, waiting would only hide it.
+      if (!patient ||
+          held is! _TryAgain ||
+          held.message != _says.accountInUse ||
+          held.openable.isNotEmpty) {
+        break;
+      }
+      await Future<void>.delayed(_lockRetry);
+      if (!_isCurrent(turn)) {
+        patience?.cancel();
+        return;
+      }
     }
-    final usable = _withoutSuppressed(result, _suppressedAccounts);
-    _restoredSessions = usable.storage == RestoreStorage.ok
-        ? usable.sessions
-        : const [];
-    _unavailableAccounts = usable.storage == RestoreStorage.ok
-        ? usable.unavailable
-        : const [];
-    _signedOutAccounts = usable.storage == RestoreStorage.ok
-        ? usable.signedOut
-        : const [];
-    final page = _route(
-      usable,
-      services.registry,
-      selection,
-      signOutNotice: signOutNotice,
-    );
+    patience?.cancel();
     _launchBind = launch;
     _show(turn, page);
     _launchBind = false;
   }
+
+  /// How long a locked account is waited for at app start, and how often it is asked for.
+  static const _lockWait = Duration(seconds: 30);
+  static const _lockRetry = Duration(seconds: 2);
+  Timer? _lockPatience;
 
   /// Whether the file holds a server the person chose to follow, usable or not.
   bool _followsStored = false;
@@ -3248,43 +3453,46 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         valueListenable: sessions,
         builder: (_, current, _) {
           final session = current.session;
-          return PhotosSearchScreen(
-            key: ObjectKey(session),
-            accountKey: session.record.accountId,
-            session: session,
-            createVideoClient: _previewClientFor(session),
-            identity: DiscoveryIdentity(
-              origin: session.server.origin,
-              accountKey: session.record.accountKey,
-            ),
-            snapshot: () => view.snapshot,
-            snapshots: view.snapshots,
-            now: widget.now,
-            gate: _searchGate,
-            albums: PhotosSearchAlbumsHost(
+          return StubeTranslated(
+            child: PhotosSearchScreen(
+              key: ObjectKey(session),
+              accountKey: session.record.accountId,
               session: session,
-              httpClient: widget.httpClient,
-              isSessionActive: _isActiveSession,
-              onAuthenticationFailure: _authenticationFailure,
-              retryDeadline: _ownerAlbumRetryDeadline,
-              onRetryAfter: _rememberOwnerAlbumRetryDeadline,
-              copies: _sendCopy,
-              filledByBackup: (album) => _filledByBackup(session, album),
-              now: widget.now,
-            ),
-            focusLoadingOnOpen: current.rebound,
-            focusQueryOnOpen: focusQuery && !current.rebound,
-            foregroundStarted: _foregroundStarted.stream,
-            foregroundConfirmed: _foregroundConfirmed.stream,
-            createClient: (generation) => PhotosSearchClient(
-              session: session,
-              httpClient: widget.httpClient,
-              isCurrent: () => _isActiveSession(session),
-              searchGeneration: generation,
+              createVideoClient: _previewClientFor(session),
+              identity: DiscoveryIdentity(
+                origin: session.server.origin,
+                accountKey: session.record.accountKey,
+              ),
               snapshot: () => view.snapshot,
+              snapshots: view.snapshots,
+              now: widget.now,
+              gate: _searchGate,
+              albums: PhotosSearchAlbumsHost(
+                session: session,
+                httpClient: widget.httpClient,
+                isSessionActive: _isActiveSession,
+                onAuthenticationFailure: _authenticationFailure,
+                retryDeadline: _ownerAlbumRetryDeadline,
+                onRetryAfter: _rememberOwnerAlbumRetryDeadline,
+                copies: _sendCopy,
+                filledByBackup: (album) => _filledByBackup(session, album),
+                now: widget.now,
+              ),
+              focusLoadingOnOpen: current.rebound,
+              focusQueryOnOpen: focusQuery && !current.rebound,
+              foregroundStarted: _foregroundStarted.stream,
+              foregroundConfirmed: _foregroundConfirmed.stream,
+              createClient: (generation) => PhotosSearchClient(
+                session: session,
+                httpClient: widget.httpClient,
+                isCurrent: () => _isActiveSession(session),
+                searchGeneration: generation,
+                snapshot: () => view.snapshot,
+              ),
+              onRetryAvailability: _retrySearchAvailability,
+              onReauthenticate: () =>
+                  unawaited(_reauthenticateLibrary(session)),
             ),
-            onRetryAvailability: _retrySearchAvailability,
-            onReauthenticate: () => unawaited(_reauthenticateLibrary(session)),
           );
         },
       ),
@@ -3304,9 +3512,100 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     );
   }
 
-  /// Accounts that finished or skipped the onboarding in this run. Nothing is stored: whether a
-  /// skip is remembered is for the registration wiring to decide.
-  final Set<String> _onboarded = <String>{};
+  /// The account that just signed in, while it is decided ([offered] false) whether it is offered
+  /// backup setup, and while the step shows.
+  ({String account, bool offered})? _backupStep;
+
+  /// Accounts the last start found with an offered step that nobody answered: each is offered it
+  /// again when it is on screen.
+  final Set<String> _backupStepOwed = <String>{};
+
+  bool get _offersBackupStep =>
+      widget.backupOnboarding != null ||
+      (widget.offerBackupAfterSignIn && _backupAllowed);
+
+  /// Takes the accounts a start found on this phone: none of them is new to it, so a later
+  /// sign-in of theirs is not their first. One whose step was not answered still owes it.
+  Future<void> _markKnownAccounts(
+    _Services services,
+    RestoreResult result,
+  ) async {
+    if (!_offersBackupStep) return;
+    for (final record in [
+      for (final session in result.sessions) session.record,
+      ...result.signedOut,
+      for (final entry in result.unavailable) entry.record,
+    ]) {
+      // A sign-in that is still being decided is new, whoever restores it meanwhile.
+      if (record.accountKey == _backupStep?.account) continue;
+      final owes = await knownAccountOwesBackupStep(
+        services.directories.durableFor(record.server, record.accountId),
+      );
+      if (owes) _backupStepOwed.add(record.accountKey);
+    }
+  }
+
+  Future<void> _decideBackupStep(AccountSession session) async {
+    final account = session.record.accountKey;
+    bool waiting() =>
+        mounted && _backupStep == (account: account, offered: false);
+    final offer = await takeBackupStep(
+      durable: _services!.directories.durableFor(
+        session.record.server,
+        session.record.accountId,
+      ),
+      scope: backupScopeFor(session.record.server, session.record.accountId),
+      openLedger: widget.openBackupLedger ?? openExistingBackupLedger,
+      stillWanted: waiting,
+    );
+    if (!waiting()) return;
+    setState(
+      () => _backupStep = offer ? (account: account, offered: true) : null,
+    );
+  }
+
+  void _askBackupStep(AccountSession session) {
+    _backupStepOwed.remove(session.record.accountKey);
+    _backupStep = (account: session.record.accountKey, offered: false);
+    unawaited(_decideBackupStep(session));
+  }
+
+  void _answerBackupStep(AccountSession session) {
+    answerBackupStep(
+      _services!.directories.durableFor(
+        session.record.server,
+        session.record.accountId,
+      ),
+    );
+    setState(() => _backupStep = null);
+  }
+
+  Widget _backupStepPage(AccountSession session) => StubeTranslated(
+    child: Builder(
+      builder: (context) => Scaffold(
+        key: const ValueKey<String>('photos-backup-step'),
+        appBar: AppBar(
+          title: Text(
+            PhotosTexts.ofScreen(context).backupWords.page.setUpTitle,
+          ),
+        ),
+        body: SafeArea(
+          child: PhotosBackupOnboarding(
+            key: ValueKey<String>(session.record.accountKey),
+            scope: backupScopeFor(
+              session.record.server,
+              session.record.accountId,
+            ),
+            ports:
+                widget.backupOnboarding ??
+                _backupFor(session, _services!.directories).ports,
+            now: widget.now ?? DateTime.now,
+            onFinished: (_) => _answerBackupStep(session),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Route<void>? _backupRoute;
   AccountSession? _backupRouteSession;
@@ -3381,8 +3680,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           clock: widget.now,
           tasks: _tasks,
           offerAutomatic: widget.offerAutomaticBackup,
+          words: () => PhotosTexts.inLanguage(_language).backupWords,
         );
     made.openRunning.addListener(_openRunChanged);
+    made.runEnds.listen((_) => _lookForStuck(session));
+    made.automatic?.on.addListener(() => _lookForStuck(session));
+    made.onSaved = (waiting) => _onStuckNotice(() async {
+      final notice = _stuckNoticeOf(directories, session.record);
+      if (notice == null || !_isActiveSession(session)) return;
+      await notice.saved(
+        _stuckWords,
+        now: (widget.now ?? DateTime.now)(),
+        waiting: waiting,
+      );
+    });
     _backup = made;
     _backupSession = session;
     return made;
@@ -3619,6 +3930,17 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               mismatch: PhotosTexts.of(context)
                   .otherAccountForBackup('${record.name}'),
             ),
+            stuckNotice: switch (_stuckNoticeOf(
+              services.directories,
+              session.record,
+            )) {
+              final notice? => StuckNoticeTile(
+                key: ObjectKey((session, 'stuck')),
+                notice: notice,
+                onTurnedOn: () => _lookForStuck(session),
+              ),
+              null => null,
+            },
             overdueNotice: OverdueBackupNotice(
               key: ObjectKey(session),
               read: () => _readOverdueBackup(session),
@@ -3638,6 +3960,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         _backupRoute = null;
         _backupRouteSession = null;
         _backupNavigator = null;
+        _lookForStuck(session);
         onLeft?.call();
       }),
     );
@@ -3678,6 +4001,13 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
           openExistingBackupLedger,
       now: (widget.now ?? DateTime.now)(),
       running: _backupRunning(session),
+      countUnrecorded: (ledger, deviceId, {required record}) async {
+        if (!_isActiveSession(session)) return null;
+        return _backupFor(
+          session,
+          services.directories,
+        ).unrecorded(ledger, deviceId, record: record);
+      },
     );
   }
 
@@ -4092,6 +4422,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _unbindDiscovery(session);
       _forgetShareSnapshot(session);
       _endNativeUploadsOf(session);
+      // Signing out takes the notice back, and the switch is off again.
+      final notice = _stuckNoticeOf(_services!.directories, session.record);
+      if (notice != null) _onStuckNotice(notice.turnOff);
     }
     if (recoveryNotice != null && mounted && _isCurrent(turn)) {
       await _start(signOutNotice: recoveryNotice);
@@ -4193,7 +4526,9 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     declineLabel: declineLabel,
     onDecline: onDecline,
     onSignedIn: (session) {
-      if (mounted) unawaited(_openAccount(session, reauthenticated: true));
+      if (!mounted) return;
+      if (_offersBackupStep) _askBackupStep(session);
+      unawaited(_openAccount(session, reauthenticated: true));
     },
     onUseAnotherAddress: useAnotherAddress,
   );
@@ -4228,7 +4563,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
               child: TextButton(
                 onPressed: onOpen,
                 style: touchTarget(),
-                child: Text(item.label, textAlign: TextAlign.center),
+                child: AddressText(item.label, textAlign: TextAlign.center),
               ),
             ),
           ),
@@ -4305,7 +4640,20 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
     _closeSearchRouteIfSessionEnded();
     _closeBackupRouteIfSessionEnded();
     _retireBackupIfStale();
+    if (page is _SignedIn) {
+      final account = page.session.record.accountKey;
+      // Another account on screen: the other's step waits, unanswered, until it is shown again.
+      if (_backupStep case final step? when step.account != account) {
+        if (step.offered) _backupStepOwed.add(step.account);
+        _backupStep = null;
+      }
+      if (_backupStepOwed.contains(account)) _askBackupStep(page.session);
+    }
     _keepSchedule(page);
+    _keepStuckNotice(page);
+    if (_stuckTapped) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openTappedBackup());
+    }
     _backUpAfterFirstFrame(page);
     return switch (page) {
       _Opening() => Scaffold(body: StubeLoading(label: _says.opening)),
@@ -4353,24 +4701,10 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
         ),
       ),
       _SignedIn(:final session)
-          when widget.backupOnboarding != null &&
-              !_onboarded.contains(session.record.accountKey) =>
-        Scaffold(
-          appBar: AppBar(title: const Text('Back up your photos and videos')),
-          body: SafeArea(
-            child: PhotosBackupOnboarding(
-              key: ValueKey<String>(session.record.accountKey),
-              scope: backupScopeFor(
-                session.record.server,
-                session.record.accountId,
-              ),
-              ports: widget.backupOnboarding!,
-              now: widget.now ?? DateTime.now,
-              onFinished: (_) =>
-                  setState(() => _onboarded.add(session.record.accountKey)),
-            ),
-          ),
-        ),
+          when _backupStep?.account == session.record.accountKey =>
+        _backupStep!.offered
+            ? _backupStepPage(session)
+            : Scaffold(body: StubeLoading(label: _says.opening)),
       _SignedIn(:final session, :final notice, :final accountChoices) =>
         SignedInScreen(
           session: session,
@@ -4499,7 +4833,7 @@ class _Message extends StatelessWidget {
             child: Semantics(
               header: true,
               liveRegion: true,
-              child: Text(
+              child: AddressText(
                 message,
                 style: Theme.of(context).textTheme.titleLarge,
               ),

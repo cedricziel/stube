@@ -79,7 +79,7 @@ class _ShareReviewPageState extends State<ShareReviewPage> {
       child: Scaffold(
         appBar: AppBar(title: Text(says.shareTitle)),
         body: step == ShareReviewStep.loading
-            ? const StubeLoading()
+            ? StubeLoading(label: HubTexts.of(context).loading)
             : StubeActionPage(
                 body: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

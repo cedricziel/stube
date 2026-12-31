@@ -13,10 +13,14 @@ kind = "module"
 
 [dependencies]
 axum = { workspace = true, default-features = false, features = ["query"] }
+blake3.workspace = true
 http.workspace = true
 futures-util = { workspace = true, default-features = false, features = ["std"] }
+quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+stube-dav.workspace = true
+stube-ical.workspace = true
 stube-sdk.workspace = true
 stube-web-embed.workspace = true
 tracing.workspace = true
@@ -33,6 +37,7 @@ stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/app_root.dart';
 import 'package:photos/backup/account_scope.dart';
 import 'package:photos/backup/backup_start.dart';
+import 'package:photos/backup/item_picture.dart';
 import 'package:photos/backup/library_source.dart' show LibraryAccess;
 import 'package:photos/backup/restore_check.dart';
 import 'package:photos/photos_backup_onboarding.dart';
@@ -63,6 +64,7 @@ final _screens = {
   'photo-access',
   'photo-access-off',
   'backup-restored',
+  'backup-idle',
   'backup-running',
   'backup-paused',
   'backup-failed',
@@ -77,6 +79,7 @@ const _forcePreviewUnavailable = bool.fromEnvironment(
   'PHOTOS_PREVIEW_EXPORT_FAIL',
 );
 const _dark = bool.fromEnvironment('PHOTOS_SCREEN_DARK');
+const _drawTiles = bool.fromEnvironment('PHOTOS_SCREEN_TILES');
 
 /// Another window for the album screens, as width x height, and its text size.
 const _window = String.fromEnvironment('PHOTOS_SCREEN_SIZE');
@@ -91,6 +94,9 @@ final _textScale = double.parse(
   const String.fromEnvironment('PHOTOS_SCREEN_TEXT', defaultValue: '1'),
 );
 const _pixelRatio = 3.0;
+
+/// How wide [_thumbnail] draws a grid picture; a preview is larger.
+const _thumbnailWidth = 64;
 const _syntheticThumbnailColors = {
   '00000000-0000-7000-8000-000000000001': 0xffb5122f,
   '00000000-0000-7000-8000-000000000002': 0xff99c62c,
@@ -145,6 +151,8 @@ void main() {
       tester.view.physicalSize = _size * _pixelRatio;
       tester.view.devicePixelRatio = _pixelRatio;
       addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = _textScale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('photos-screen-capture'),
@@ -182,17 +190,35 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = _textScale;
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      // Drawn blocks of colour in place of the phone's pictures, or plain tiles.
+      final pictures = _drawTiles
+          ? (await tester.runAsync(_DrawnPictures.draw))!
+          : null;
       await tester.pumpWidget(
         RepaintBoundary(
           key: const ValueKey('photos-screen-capture'),
           child: switch (screen) {
-            'backup-running' ||
-            'backup-paused' => _backup(paused: screen == 'backup-paused'),
+            'backup-idle' => _atRest(),
+            'backup-running' || 'backup-paused' => _backup(
+              paused: screen == 'backup-paused',
+              pictures: pictures,
+            ),
             _ => _backupLeft(screen),
           },
         ),
       );
       await tester.pump(const Duration(milliseconds: 300));
+      if (pictures != null) {
+        for (final bytes in pictures.drawn.values) {
+          await tester.runAsync(
+            () => precacheImage(
+              MemoryImage(bytes),
+              tester.element(find.byType(PhotosBackupStatusScreen)),
+            ),
+          );
+        }
+        await tester.pump();
+      }
       await _export(tester, screen, _size, output!);
       return;
     }
@@ -306,6 +332,8 @@ void main() {
         return _json([_shareWithSam]);
       }
       if (request.url.queryParameters['filter'] == 'shared') {
+        // With nothing shared the account page stays on the empty own albums.
+        if (screen == 'albums-empty') return _json([]);
         return _json([
           for (final (id, title) in const [
             ('33333333-3333-7333-8333-333333333333', 'Summer by the lake'),
@@ -671,6 +699,27 @@ void main() {
           hasLength(greaterThanOrEqualTo(3)),
           reason: 'synthetic thumbnails are decoded, one also on the cover',
         );
+        // The grid's thumbnails alone make three, so the cover is waited for by itself,
+        // and until its preview has taken the place of the thumbnail.
+        // Large text on a small phone leaves the header without a cover.
+        final arch = find.descendant(
+          of: find.byType(AlbumCoverHeader),
+          matching: find.byType(PhotosAlbumCover),
+        );
+        if (arch.evaluate().isNotEmpty) {
+          bool covered() => tester
+              .widgetList<RawImage>(
+                find.descendant(of: arch, matching: find.byType(RawImage)),
+              )
+              .map((picture) => picture.image?.width ?? 0)
+              .any(
+                (width) => _forcePreviewUnavailable
+                    ? width > 0
+                    : width > _thumbnailWidth,
+              );
+          await settle(tester, done: covered);
+          expect(covered(), isTrue, reason: 'the cover is decoded');
+        }
         if (screen == 'album-share') {
           tester
               .widget<IconButton>(
@@ -782,37 +831,113 @@ Widget _restoredBackup() => MaterialApp(
 );
 
 /// The Backup screen while a run goes, or held part-way through one.
-Widget _backup({required bool paused}) => MaterialApp(
+final class _DrawnPictures extends BackupItemPictures {
+  _DrawnPictures(this.drawn);
+
+  final Map<String, Uint8List> drawn;
+
+  static Future<_DrawnPictures> draw() async {
+    const colors = {
+      'now': 0xff1f6f64,
+      'b': 0xff8a5a00,
+      'c': 0xff5b4b8a,
+      'd': 0xff8a2f4b,
+      'x': 0xff2f5d8a,
+      'y': 0xff4f7a28,
+      'z': 0xff7a4a28,
+    };
+    final drawn = <String, Uint8List>{};
+    for (final MapEntry(:key, :value) in colors.entries) {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..drawColor(Color(value), BlendMode.src)
+        ..drawCircle(
+          const Offset(130, 70),
+          45,
+          Paint()..color = const Color(0x66ffffff),
+        );
+      final image = await recorder.endRecording().toImage(200, 200);
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      drawn[key] = data!.buffer.asUint8List();
+    }
+    return _DrawnPictures(drawn);
+  }
+
+  @override
+  Future<Uint8List?> thumbnail(String localId) async => drawn[localId];
+
+  @override
+  Future<String?> name(String localId) async => null;
+}
+
+Widget _atRest() => MaterialApp(
   debugShowCheckedModeBanner: false,
   theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
   home: PhotosBackupStatusScreen(
     status: ValueNotifier(
       PhotosBackupStatus(
-        phase: paused ? PhotosBackupPhase.waiting : PhotosBackupPhase.backingUp,
-        hold: paused ? PhotosBackupHold.waitingForWifi : null,
-        progress: const PhotosBackupProgress(
-          doneItems: 23,
-          totalItems: 41,
-          currentName: 'IMG_2041.HEIC',
-        ),
-        waitingCount: paused ? 18 : 0,
-        waiting: [
-          if (paused)
-            for (final name in ['IMG_2041.HEIC', 'IMG_2042.HEIC'])
-              PhotosBackupWaitingItem(
-                id: name,
-                name: name,
-                hold: PhotosBackupHold.waitingForWifi,
-              ),
-        ],
+        phase: PhotosBackupPhase.idle,
         lastRun: DateTime(2026, 6, 12, 8, 56),
       ),
     ),
     onRetryFailed: () {},
     now: () => DateTime(2026, 6, 12, 9),
-    destination: paused ? null : 'to home.example.org · on Wi-Fi, charging',
+    start: const BackupStartsAllTime(),
+    notRecorded: 0,
+    range: const PhotosBackupRange(),
   ),
 );
+
+Widget _backup({required bool paused, BackupItemPictures? pictures}) =>
+    MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: _dark ? StubeTheme.dark() : StubeTheme.light(),
+      home: PhotosBackupStatusScreen(
+        status: ValueNotifier(
+          PhotosBackupStatus(
+            phase: paused
+                ? PhotosBackupPhase.waiting
+                : PhotosBackupPhase.backingUp,
+            hold: paused ? PhotosBackupHold.waitingForWifi : null,
+            progress: paused
+                ? null
+                : PhotosBackupProgress(
+                    doneItems: 286,
+                    totalItems: 1327,
+                    currentName: 'IMG_2041.HEIC',
+                    currentBytesSent: 2000000,
+                    currentBytesTotal: 3400000,
+                    currentId: 'now',
+                    nextIds: const ['b', 'c', 'd'],
+                    savedIds: const ['x', 'y', 'z'],
+                    startedAt: DateTime(2026, 6, 12, 17, 45),
+                  ),
+            savedCount: paused ? 412 : null,
+            heldSince: paused ? DateTime(2026, 6, 12, 8, 58) : null,
+            waitingCount: paused ? 915 : 0,
+            waiting: [
+              if (paused)
+                for (final (id, name) in [
+                  ('now', 'IMG_2041.HEIC'),
+                  ('b', 'IMG_2042.HEIC'),
+                ])
+                  PhotosBackupWaitingItem(
+                    id: id,
+                    name: name,
+                    hold: PhotosBackupHold.waitingForWifi,
+                  ),
+            ],
+            lastRun: DateTime(2026, 6, 12, 8, 56),
+          ),
+        ),
+        pictures: pictures,
+        onRetryFailed: () {},
+        onUseMobileData: paused ? (_, _) {} : null,
+        notRecorded: 0,
+        now: () => DateTime(2026, 6, 12, 9),
+        destination: paused ? null : 'On Wi-Fi',
+      ),
+    );
 
 final _queuedRows = [
   for (final day in ['10', '11'])
@@ -1077,7 +1202,7 @@ Future<Uint8List> _thumbnail(String seed) async {
   final picture = recorder.endRecording();
   final image = await (large
       ? picture.toImage(1280, 960)
-      : picture.toImage(64, 64));
+      : picture.toImage(_thumbnailWidth, _thumbnailWidth));
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   final result = bytes!.buffer.asUint8List();
   image.dispose();

@@ -1,5 +1,5 @@
 // The bar around the Library in German, with "du" and with "Sie": its places, the account, the
-// state of the backup and a notice about the account. The albums inside it are still English. The
+// state of the backup and a notice about the account. The albums inside it have the same language. The
 // page that saves photos as a ZIP is in German too, on a small phone with large text as well.
 
 import 'dart:io';
@@ -117,13 +117,13 @@ void main() {
         ),
         findsOneWidget,
       );
-      check(textsOnScreen(tester).where((text) => text != 'english'));
+      check(textsOnScreen(tester).where((text) => text != language.name));
       expect(tester.takeException(), isNull);
 
-      // The albums keep the language of their texts.
+      // The albums are in the same language.
       await tester.tap(find.text('Alben').last);
       await tester.pumpAndSettle();
-      expect(find.text('english'), findsOneWidget);
+      expect(find.text(language.name), findsOneWidget);
       semantics.dispose();
     });
 

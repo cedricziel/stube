@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use stube_db::{Db, InstanceTx, ModuleTxSource};
 use stube_sdk::HouseholdId;
-use stube_sdk::events::{DeliveryTx, SubscriberScope};
+use stube_sdk::events::{DeliveryTx, RecordMatch, SubscriberScope};
 use stube_sdk::jobs::ErrorCode;
 use stube_sdk::problem::Problem;
 use stube_sdk::scope::{TxScope, TxSource};
@@ -18,6 +18,9 @@ use uuid::Uuid;
 use crate::enqueue::lock_shared;
 use crate::events::{StoredEvent, next_after};
 use crate::subscriptions::{SubscriberInfo, Subscriptions, module_enabled};
+
+/// The event type a live comparison subscriber is allowed to consume.
+const COMPARISON_EVENT: &str = "dev.stube.records.record.updated";
 
 /// How long a claim holds a lane before another runner may take it.
 pub const LEASE: Duration = Duration::from_secs(60);
@@ -72,6 +75,9 @@ pub enum DeliverError {
     /// The delivery transaction was not the subscriber's scope, which only a bug produces.
     #[error("delivery transaction is not the subscriber's scope")]
     Scope,
+    /// The lane does not match the registered subscriber or its module prefix.
+    #[error("delivery lane does not match the subscriber")]
+    Mismatch,
 }
 
 impl From<Problem> for DeliverError {
@@ -149,6 +155,9 @@ pub async fn deliver_lane(
     default_off: &[&str],
     lane: &Lane,
 ) -> Result<Delivered, DeliverError> {
+    if lane.subscriber != sub.subscriber.name {
+        return Err(DeliverError::Mismatch);
+    }
     match sub.subscriber.scope {
         SubscriberScope::Household => deliver_household_lane(db, sub, default_off, lane).await,
         SubscriberScope::Instance => deliver_instance_lane(db, sub, lane).await,
@@ -199,17 +208,36 @@ async fn deliver_household_lane(
                 module_enabled(delivery.conn(), lane.household, &sub.module, default_off).await?;
         }
         let deliver = enabled || event.type_.starts_with("dev.stube.core.");
-        if deliver
-            && let Err(code) = sub
+        let comparison = trusted_comparison(sub, &event);
+        let suppress = comparison && event.automation_parent.is_some();
+        if deliver && !suppress {
+            let parent = if comparison {
+                Some(event.id.uuid())
+            } else {
+                event.automation_parent
+            };
+            delivery.set_automation_parent(parent);
+            if comparison {
+                if event.household != lane.household {
+                    return Err(DeliverError::Mismatch);
+                }
+                let matches = consume_record_matches(&mut delivery, &event, lane).await?;
+                if !delivery.attach_record_matches(matches) {
+                    return Err(DeliverError::Mismatch);
+                }
+            }
+            let envelope = event.envelope();
+            if let Err(code) = sub
                 .subscriber
                 .handler
-                .handle(&mut delivery, &event.envelope())
+                .handle(&mut delivery, &envelope)
                 .await
-        {
-            // Undoes the handler's writes: the transaction never advanced the cursor.
-            drop(delivery);
-            record_failure(db, lane, &code, HOUSEHOLD_BACKOFF_CAP).await?;
-            return Ok(Delivered::Failed);
+            {
+                // Undoes the handler's writes: the transaction never advanced the cursor.
+                drop(delivery);
+                record_failure(db, lane, &code, HOUSEHOLD_BACKOFF_CAP).await?;
+                return Ok(Delivered::Failed);
+            }
         }
         let Some(mut tx) = delivery.into_household() else {
             return Ok(Delivered::LeaseLost);
@@ -241,6 +269,91 @@ async fn deliver_household_lane(
     // target meanwhile, is claimable at once instead of after the lease.
     release(db, lane).await?;
     Ok(Delivered::Advanced)
+}
+
+/// Whether this is a trusted live opt-in comparison delivery.
+fn trusted_comparison(sub: &SubscriberInfo, event: &StoredEvent) -> bool {
+    sub.subscriber.record_matches
+        && sub
+            .subscriber
+            .name
+            .strip_prefix(&sub.module)
+            .is_some_and(|rest| rest.starts_with('.') && rest.len() > 1)
+        && !sub.subscriber.backfill
+        && sub.subscriber.scope == SubscriberScope::Household
+        && sub.subscriber.patterns.len() == 1
+        && sub.subscriber.patterns[0] == COMPARISON_EVENT
+        && event.type_ == COMPARISON_EVENT
+        && event.module == "records"
+}
+
+/// The collection and positive revision of a well-formed Records row update, matching
+/// both its subject version and its payload.
+fn record_update_revision(event: &StoredEvent) -> Option<(Uuid, i64)> {
+    if event.type_ != COMPARISON_EVENT
+        || event.module != "records"
+        || event.subject.type_name() != "record"
+    {
+        return None;
+    }
+    let collection = event
+        .data
+        .get("collection_id")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|collection| collection.parse::<stube_sdk::GlobalId>().ok())?;
+    if collection.module() != event.subject.module() || collection.type_name() != "collection" {
+        return None;
+    }
+    let revision = event
+        .data
+        .get("revision")
+        .and_then(serde_json::Value::as_i64)?;
+    (revision > 0 && event.subject_version == Some(revision))
+        .then_some((collection.uuid(), revision))
+}
+
+/// Consume this delivery's private receipts for its registered consumer, returning
+/// only host-minted matches; no cells, fields or collection identifiers are exposed.
+async fn consume_record_matches(
+    delivery: &mut DeliveryTx,
+    event: &StoredEvent,
+    lane: &Lane,
+) -> Result<Vec<RecordMatch>, DeliverError> {
+    let Some((collection, revision)) = record_update_revision(event) else {
+        return Ok(Vec::new());
+    };
+    let rows: Vec<(Uuid, i64, i64)> = sqlx::query_as(
+        "DELETE FROM core.record_crossings AS crossing \
+         USING core.record_comparisons AS comparison \
+         WHERE crossing.household_id = $1 \
+           AND comparison.household_id = crossing.household_id \
+           AND crossing.binding_id = comparison.binding_id \
+           AND crossing.event_id = $2 \
+           AND crossing.module = $3 \
+           AND comparison.module = $3 \
+           AND crossing.row_id = $4 \
+           AND comparison.row_id = $4 \
+           AND crossing.generation = comparison.generation \
+           AND crossing.revision = $6 \
+           AND comparison.collection_id = $5 \
+           AND comparison.consumer = $7 \
+         RETURNING comparison.binding_id, crossing.generation, crossing.revision",
+    )
+    .bind(lane.household)
+    .bind(event.id.uuid())
+    .bind(event.subject.module())
+    .bind(event.subject.uuid())
+    .bind(collection)
+    .bind(revision)
+    .bind(&lane.subscriber)
+    .fetch_all(delivery.conn())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(binding, generation, revision)| {
+            RecordMatch::mint(binding, generation, event.subject.clone(), revision)
+        })
+        .collect())
 }
 
 /// Delivers an instance-scope subscriber's lane in an instance transaction, so a purge

@@ -337,11 +337,11 @@ describe("The name of a picture and the link to it", () => {
     ["image.HEIC", "", "Garden 2026-12-29.HEIC"],
     ["Beds.jpeg", "image/jpeg", "Beds.jpeg"],
   ])("a_name_says_something %j %j", (name, type, wanted) => {
-    expect(named(picture(name, type), "Garden", DAY).name).toBe(wanted);
+    expect(named(picture(name, type), "Garden", DAY, "Picture").name).toBe(wanted);
   });
 
   it("a_title_with_signs_makes_a_name_a_link_can_hold", () => {
-    expect(named(picture(), "C# [draft] a|b", DAY).name).toBe(`C draft a b ${DAY}.png`);
+    expect(named(picture(), "C# [draft] a|b", DAY, "Picture").name).toBe(`C draft a b ${DAY}.png`);
   });
 
   it.each([

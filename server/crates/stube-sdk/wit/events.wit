@@ -1,7 +1,15 @@
-package stube:core@1.48.0;
+package stube:core@1.55.0;
 
 interface event-types {
-  resource household-tx;
+  record record-match {
+    binding: string,
+    generation: s64,
+    row: string,
+    revision: s64,
+  }
+  resource household-tx {
+    record-matches: func() -> list<record-match>;
+  }
   resource tx-scope;
   record event-envelope {
     id: string,

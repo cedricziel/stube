@@ -93,7 +93,8 @@ const tiles = () => [...document.querySelectorAll<HTMLElement>('[role="listbox"]
 const viewer = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 const button = (name: string) => {
   const found = [...(viewer()?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
-    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name,
+    // The narrow and the wide form of an action are both there; only one of them is shown.
+    (b) => (b.getAttribute("aria-label") ?? b.textContent.trim()) === name && b.checkVisibility(),
   );
   if (!found) throw new Error(`no ${name} button`);
   return found;
@@ -117,6 +118,13 @@ describe.each([
       expect(viewer()).not.toBeNull();
     });
 
+    // On a phone the action is behind "More".
+    if (width < 496) {
+      await waitFor(() => {
+        expect(button("More").getBoundingClientRect().height).toBeGreaterThan(0);
+      });
+      await userEvent.click(button("More"));
+    }
     const remove = button("Remove from album");
     const box = remove.getBoundingClientRect();
     expect(box.left).toBeGreaterThanOrEqual(0);

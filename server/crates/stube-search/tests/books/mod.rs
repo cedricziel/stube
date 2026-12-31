@@ -257,6 +257,7 @@ impl Library {
         let metrics = SharedMetrics::default();
         let mut config = stube_search::SearchConfig::default();
         config.post_filter_floor_ms = 0;
+        config.semantic_floor_ms = 0;
         let search = SearchService::new(
             db.db().clone(),
             Arc::new(kinds),

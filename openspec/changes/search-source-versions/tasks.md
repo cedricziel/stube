@@ -32,6 +32,10 @@ One group, one PR, commit scope `core`. Each task names the failing test that pr
 - [x] 6.1 Only a person's run is announced and has a state to read; prove with `contacts_private::runs_the_core_starts_are_not_announced` and `reindex::tests::emits_completed_event`.
 - [x] 6.2 A person's run has its own kind of job, `core.search-run`, and may be active beside a run of the core (migration `0009_search_runs_side_by_side`, schema only; its header states the rollback); prove with `reindex::tests::a_person_can_start_a_run_beside_one_of_the_core`, `reindex::tests::a_run_queued_by_an_older_server_still_ends` and `versions::tests::a_persons_run_is_failed_only_when_its_job_ended`.
 
+## 7. A rebuild gives way
+
+- [x] 7.1 What people change is written before the documents of a rebuild (`household-paperwork` group 6); prove with `index::tests::a_rebuild_gives_way_to_what_people_change`, `a_waiting_change_keeps_its_turn_when_a_rebuild_reaches_it` and `a_rebuild_replaces_an_indexed_revision_that_waits_again`.
+
 ## Spec amendments
 
 - `search-and-activity` `design.md` (D4 steps 1 and 3, problem types, "Events and jobs") and `specs/search/spec.md` ("Concurrent reindex", "Reindex runs can be inspected"): what the requirement "Runs of the core are its own work" says.

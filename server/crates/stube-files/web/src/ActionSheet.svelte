@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button, Dialog, Icon, type MenuItem } from "@stube/ui";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     open = $bindable(false),
@@ -15,6 +16,8 @@
     /** Called after the sheet closes, however it closed. */
     onclose?: () => void;
   } = $props();
+
+  const t = filesTexts();
 
   const iconed = $derived(items.some((item) => item.icon));
 </script>
@@ -47,7 +50,7 @@
         open = false;
       }}
     >
-      Cancel
+      {t.actions.cancel}
     </Button>
   {/snippet}
 </Dialog>

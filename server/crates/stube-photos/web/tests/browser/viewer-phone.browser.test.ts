@@ -65,8 +65,7 @@ describe.each([
     expect(buttons(dialog).map((button) => button.name)).toEqual(
       expect.arrayContaining([
         "Close",
-        "Set as album cover",
-        "Remove from album",
+        "More",
         "Previous photo",
         "Next photo",
       ]),

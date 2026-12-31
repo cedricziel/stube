@@ -5,25 +5,15 @@
   import type { Formats } from "./format.ts";
   import type { ModuleContext } from "@stube/sdk";
   import { copyProblem, copyPrivate, type Trial } from "./private-copy.ts";
-  import { inspect, picker, supported, type Directory, type Preview } from "./nextcloud.ts";
-  import type { ArchiveRefusal } from "./nextcloud-archive.ts";
-
-  const ARCHIVE_FAILURE: Record<ArchiveRefusal, string> = {
-    "too-large":
-      "This ZIP is too large. The ZIP and its unpacked contents must each be 64 MiB or smaller. Choose a smaller folder and download it as a ZIP.",
-    "too-many-items":
-      "This ZIP has more than 1,000 items including folders. Choose a smaller folder and download it as a ZIP.",
-    encrypted:
-      "This ZIP contains encrypted entries. Make an unencrypted ZIP of one folder and try again.",
-    "unsafe-path":
-      "This ZIP contains an unsafe entry or path, such as a link, a backslash or “..”. Make a new ZIP of one folder and try again.",
-    "ambiguous-path":
-      "This ZIP has duplicate names or both a file and a folder with the same name. Make a new ZIP of one folder and try again.",
-    "one-folder":
-      "This ZIP must contain one top-level folder. Download that folder as a ZIP and try again.",
-    unreadable:
-      "Couldn’t read this ZIP. Check that it is complete and try a new ZIP of one folder.",
-  };
+  import {
+    inspect,
+    picker,
+    supported,
+    type Directory,
+    type Preview,
+  } from "./nextcloud.ts";
+  import { importTexts } from "./texts/import.ts";
+  import { noteTexts } from "./texts/note.ts";
 
   let {
     ctx,
@@ -36,6 +26,8 @@
     formats: Formats;
     onclose: () => void;
   } = $props();
+  const t = importTexts();
+  const { upload } = noteTexts();
   let resume = $state(false);
   let reason = $state("");
   let name = $state("");
@@ -75,7 +67,7 @@
       const preview = await inspect(root, run);
       if (!run.aborted) {
         result = preview;
-        name = preview.name + " trial";
+        name = t.found.trial(preview.name);
       }
     } catch (error) {
       if (
@@ -83,8 +75,8 @@
         !(error instanceof DOMException && error.name === "AbortError")
       )
         failure = archive
-          ? ARCHIVE_FAILURE[archiveModule?.archiveRefusal(error) ?? "unreadable"]
-          : "Couldn’t read this folder. Check folder access and try again.";
+          ? t.archive[archiveModule?.archiveRefusal(error) ?? "unreadable"]
+          : t.unreadable;
     } finally {
       busy = false;
     }
@@ -127,7 +119,7 @@
       resume = !finished;
       complete = finished && !signal.aborted;
     } catch (error) {
-      reason = copyProblem(error);
+      reason = copyProblem(error, t.problems, upload.noSpace);
       complete = false;
     } finally {
       copying = null;
@@ -140,7 +132,7 @@
       await forget(trial.progress);
       open = false;
     } catch (error) {
-      reason = copyProblem(error);
+      reason = copyProblem(error, t.problems, upload.noSpace);
     }
   }
 
@@ -151,11 +143,7 @@
   }
 </script>
 
-<Dialog
-  bind:open
-  title={trial ? "Nextcloud copy" : "Preview Nextcloud folder"}
-  {onclose}
->
+<Dialog bind:open title={trial ? t.copyTitle : t.title} {onclose}>
   <div class="summary">
     <input
       bind:this={input}
@@ -169,56 +157,58 @@
       }}
     />
     {#if busy}
-      <ProgressBar label="Reading local folder" />
-      <p role="status">Reading local folder…</p>
+      <ProgressBar label={t.start.reading} />
+      <p role="status">{t.start.readingNow}</p>
     {:else if trial}
-      <strong>Home / <bdi>{trial.name}</bdi></strong>
+      <strong>{t.copy.home} / <bdi>{trial.name}</bdi></strong>
       {#if resume}
         {#if reason}<p role="alert">{reason}</p>{/if}
         <p role="status">
-          This device has a saved copy in progress. Resume only if this is the
-          same source. Forgetting progress leaves both libraries unchanged.
+          {t.copy.kept}
         </p>
       {:else}
         <p role="status">
-          {count} of {trial.rows.length} verified · {result?.gaps.length ?? 0} excluded
+          {t.copy.progress(count, trial.rows.length, result?.gaps.length ?? 0)}
         </p>
         {#if copying}
-          <ProgressBar label="Copying and verifying" />
-          <p>Copying and verifying…</p>
+          <ProgressBar label={t.copy.now} />
+          <p>{t.copy.nowLong}</p>
         {:else if !complete}
           <p role="alert">
-            Copy stopped. {reason}
+            {t.copy.stopped(reason)}
           </p>
           <p>
-            Closing keeps earlier copies. Reselect the same {fromZip
-              ? "ZIP"
-              : "folder"} and destination to resume.
+            {fromZip ? t.copy.againZip : t.copy.againFolder}
           </p>
         {/if}
         <!-- Folded, or a large folder's rows push Stop and Retry out of view. -->
         <details>
-          <summary>Progress by item</summary>
+          <summary>{t.copy.items}</summary>
           <ul>
             {#each trial.rows as row, index (row.path)}
               <li>
-                <bdi>{row.path || trial.name}</bdi> — {index < count
-                  ? "Verified"
-                  : index === count
-                    ? copying
-                      ? "Checking"
-                      : "Unverified"
-                    : "Remaining"}
+                <bdi>
+                  {t.copy.item(
+                    row.path || trial.name,
+                    index < count
+                      ? t.copy.verified
+                      : index > count
+                        ? t.copy.remaining
+                        : copying
+                          ? t.copy.checking
+                          : t.copy.unverified,
+                  )}
+                </bdi>
               </li>
             {/each}
           </ul>
         </details>
         {#if result?.gaps.length}
           <details>
-            <summary>Excluded ({result.gaps.length})</summary>
+            <summary>{t.excluded(result.gaps.length)}</summary>
             <ul>
               {#each result.gaps as gap, index (index)}
-                <li><bdi>{gap}</bdi></li>
+                <li><bdi>{t.gap(gap.path, t.gaps[gap.why])}</bdi></li>
               {/each}
             </ul>
           </details>
@@ -226,39 +216,38 @@
       {/if}
       {#if !complete && !copying && trial.progress}
         <Button variant="quiet" onclick={() => void discard()}>
-          Forget progress
+          {t.copy.forget}
         </Button>
       {/if}
     {:else if result}
       <div role="status">
         <strong><bdi>{result.name}</bdi></strong>
         <p>
-          {result.files}
-          {result.files === 1 ? "file" : "files"} · {result.folders}
-          {result.folders === 1 ? "folder" : "folders"} · {formats.size(
-            result.bytes,
+          {t.found.counts(
+            result.files,
+            result.folders,
+            formats.size(result.bytes),
           )}
         </p>
         <p>
-          Includes the selected folder. Available space in Stube is unknown.
+          {t.found.about}
         </p>
         {#if !fromZip}<p>
-            The browser leaves some names out without listing them, such as
-            desktop.ini or names with : or ?. Compare the counts with Nextcloud.
+            {t.found.hidden}
           </p>{/if}
         {#if result.gaps.length}<strong>
-            Excluded ({result.gaps.length})
+            {t.excluded(result.gaps.length)}
           </strong>{/if}
       </div>
       {#if result.gaps.length}
         <ul>
           {#each result.gaps as gap, index (index)}
-            <li><bdi>{gap}</bdi></li>
+            <li><bdi>{t.gap(gap.path, t.gaps[gap.why])}</bdi></li>
           {/each}
         </ul>
       {/if}
       {#if result.entries.length > 1}<details>
-          <summary>Included items</summary>
+          <summary>{t.found.included}</summary>
           <ul>
             {#each result.entries.slice(1) as entry (entry.path)}
               <li><bdi>{entry.path || result.name}</bdi></li>
@@ -266,41 +255,33 @@
           </ul>
         </details>{/if}
       <p>
-        Copy to private Home for {ctx.session.displayName}. Existing files stay
-        untouched. This device saves progress until completion. {ctx.objects
-          .save
-          ? "Use a private device."
-          : "Use a private browser profile."}
+        {t.found.copyFor(ctx.session.displayName)}
+        {ctx.objects.save ? t.found.inApp : t.found.inBrowser}
       </p>
       <details>
-        <summary>Account and household</summary>
-        <p>Account {ctx.session.accountId}</p>
-        <p>Household {ctx.session.householdId}</p>
+        <summary>{t.found.who}</summary>
+        <p>{t.found.account(ctx.session.accountId ?? "")}</p>
+        <p>{t.found.household(ctx.session.householdId)}</p>
       </details>
       <TextField
-        label="New folder in Home"
+        label={t.found.name}
         bind:value={name}
-        error={supported(name) ? undefined : "Enter a valid folder name."}
+        error={supported(name) ? undefined : t.found.badName}
       />
     {:else}
       {#if useZip}
         <p>
-          Choose a Nextcloud ZIP with one folder. Only this snapshot is checked.
-          The ZIP and its contents must each fit in 64 MiB with at most 1,000
-          entries.
+          {t.start.zip}
         </p>
       {:else}
         <p>
-          Choose one folder synced by Nextcloud on this device. Make it
-          available offline first. A ZIP downloaded from Nextcloud, up to 64 MiB,
-          keeps names that a browser can’t read from a folder.
+          {t.start.folder}
         </p>
       {/if}
       {#if failure}<p role="alert">{failure}</p>{/if}
     {/if}
     {#if !trial}<p>
-        Only local items count. Shares, earlier versions and unsynced items are
-        excluded. Nothing is uploaded until you confirm.
+        {t.start.local}
       </p>{/if}
   </div>
   {#snippet actions()}
@@ -315,18 +296,18 @@
         open = false;
       }}
     >
-      {busy || copying ? "Stop" : "Close"}
+      {busy || copying ? t.stop : t.close}
     </Button>
     {#if complete}
-      <Button variant="primary" onclick={showCopy}>Open in Files</Button>
+      <Button variant="primary" onclick={showCopy}>{t.copy.open}</Button>
     {:else if trial && !copying}
       <Button variant="primary" onclick={() => void copy()}>
-        {resume ? "Resume copy" : "Retry copy"}
+        {resume ? t.copy.resume : t.copy.retry}
       </Button>
     {:else if !busy && !trial}
       {#if !useZip}
         <Button variant="secondary" onclick={() => input?.click()}>
-          Choose ZIP
+          {t.start.chooseZip}
         </Button>
       {/if}
       {#if !result}
@@ -337,7 +318,7 @@
             else void choose();
           }}
         >
-          {useZip ? "Choose ZIP" : "Choose folder"}
+          {useZip ? t.start.chooseZip : t.start.chooseFolder}
         </Button>
       {:else}
         <Button
@@ -345,7 +326,7 @@
           disabled={!home || !supported(name)}
           onclick={() => void copy()}
         >
-          Copy to private Home
+          {t.found.copy}
         </Button>
       {/if}
     {/if}

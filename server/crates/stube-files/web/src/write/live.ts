@@ -8,9 +8,10 @@ import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate
 import type { SyntaxNode, SyntaxNodeRef } from "@lezer/common";
 import { Checkbox } from "@stube/ui";
 import { mount, unmount } from "svelte";
-import { addressOf, decode } from "../address.ts";
+import { type PathLink, addressOf, decode, lastOf, pathOf } from "../address.ts";
+import { isHeading } from "../note-heading.ts";
 import type { NoteLink } from "../note-marks.ts";
-import { keyOf } from "../notes/tree.ts";
+import { titleOf as nameOf } from "../notes/tree.ts";
 import { rowOf } from "./table.ts";
 import { inLink, noteLinkOf, propertiesOf } from "./grammar.ts";
 
@@ -22,6 +23,8 @@ interface Span {
 export interface Page {
   /** The first line is the title of the page. */
   readonly titled: boolean;
+  /** What a link says that leads to no note. */
+  readonly missing: string;
   /** Whether a link leads to a note the reader may open. */
   known: (link: NoteLink) => boolean;
   /** The person ticked the box whose sign stands at `at`. */
@@ -177,10 +180,8 @@ const mark = {
   InlineCode: Decoration.mark({ class: "code" }),
 } as Record<string, Decoration>;
 const linked = Decoration.mark({ class: "link" });
-const missing = Decoration.mark({
-  class: "link missing",
-  attributes: { title: "No note with this name yet" },
-});
+const missing = (title: string): Decoration =>
+  Decoration.mark({ class: "link missing", attributes: { title } });
 const tagged = Decoration.mark({ class: "tag" });
 
 /** The page has its own title, so the note's first level is the second. */
@@ -214,6 +215,7 @@ export type Target =
       readonly poses: boolean;
     }
   | { readonly is: "note"; readonly link: NoteLink }
+  | { readonly is: "path"; readonly to: PathLink | NoteLink; readonly says: string }
   | { readonly is: "tag"; readonly tag: string };
 
 /** Where the link `node` leads. */
@@ -235,6 +237,11 @@ function targetOf(state: EditorState, node: SyntaxNodeRef): Target | undefined {
     .replace(/\\([!-/:-@[-`{-~])/g, "$1");
   const bare = labelled ? typed : typed.replace(/^www\./i, "https://www.");
   const found = addressOf(!labelled && /^[^:/\s]+@/.test(bare) ? `mailto:${bare}` : bare);
+  if (found === "relative" && node.name === "Link") {
+    const to = pathOf(bare);
+    const says = to && ("path" in to ? nameOf(lastOf(to.path)) : to.heading);
+    return to && says ? { is: "path", to, says } : undefined;
+  }
   if (typeof found === "string") return undefined;
   const words = close ? wordsIn(state, node.node, close.from) : "";
   return { is: "address", ...found, poses: posesAs(words, found.says) };
@@ -287,7 +294,7 @@ export function headingAt(state: EditorState, wanted: string): number | undefine
   (ensureSyntaxTree(state, state.doc.length, 500) ?? syntaxTree(state)).iterate({
     enter: ({ name, node }) => {
       if (found !== undefined) return false;
-      if (levelOf(name) && keyOf(wordsIn(state, node)) === keyOf(wanted)) found = node.from;
+      if (levelOf(name) && isHeading(wordsIn(state, node), wanted)) found = node.from;
       return undefined;
     },
   });
@@ -423,7 +430,7 @@ function decorate(view: EditorView, page: Page): DecorationSet {
             const ends = ref.node.getChildren("LinkMark");
             const [open, close] = ends;
             // A link that leads nowhere the page goes is shown as typed.
-            if (target?.is !== "address" || !open || !close) return;
+            if ((target?.is !== "address" && target?.is !== "path") || !open || !close) return;
             const show = touched(from, to);
             if (close.from > open.to)
               out.push(
@@ -434,7 +441,7 @@ function decorate(view: EditorView, page: Page): DecorationSet {
               );
             else if (!show) return;
             sign(open.from, open.to, show);
-            if (target.poses && !show)
+            if (target.is === "address" && target.poses && !show)
               out.push(
                 Decoration.replace({
                   widget: new Words(` (${target.says})`, "sign"),
@@ -489,7 +496,7 @@ function decorate(view: EditorView, page: Page): DecorationSet {
             const target = targetOf(state, ref);
             if (target?.is !== "note" || inLink(ref.node)) return;
             const { link } = target;
-            out.push((page.known(link) ? linked : missing).range(from, to));
+            out.push((page.known(link) ? linked : missing(page.missing)).range(from, to));
             const show = touched(from, to);
             const typed = doc.sliceString(from, to);
             const bar = link.text ? typed.indexOf("|") + 1 : 2;

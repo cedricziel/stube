@@ -324,6 +324,21 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  testWidgets('the list name box stands clear of the buttons', (t) async {
+    await open(t);
+    await tap(t, 'New list');
+    final field = t.getRect(find.byType(TextField));
+    Rect button(String label) => t.getRect(
+      find.ancestor(
+        of: find.text(label),
+        matching: find.bySubtype<ButtonStyleButton>(),
+      ),
+    );
+    final space = StubeTheme.light().extension<StubeTokens>()!.space2;
+    expect(field.top - button('Refresh').bottom, greaterThanOrEqualTo(space));
+    expect(button('Create').top - field.bottom, greaterThanOrEqualTo(space));
+  });
+
   testWidgets(
     'paired Watch refreshes without mounting Tasks and clears on logout',
     (t) async {

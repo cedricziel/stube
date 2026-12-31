@@ -8,10 +8,11 @@
     versions,
     restoreVersion,
     newKey,
-    toProblem,
+    refusedWith,
   } from "./api.ts";
   import type { Formats } from "./format.ts";
   import { type Save, type Sitting, sittings } from "./sittings.ts";
+  import { versionsTexts } from "./texts/versions.ts";
 
   /** Pages read at once for a sitting that has not ended: about ten hours of writing. */
   const PAGES = 6;
@@ -39,6 +40,7 @@
     /** It has a dialog of its own, which names it, waits and says when there is nothing to see. */
     alone?: boolean;
   } = $props();
+  const t = versionsTexts();
   let history = $state<FileVersions>();
   let chosen = $state<Save>();
   /** The sittings that are open, by the number of their newest save. */
@@ -57,14 +59,17 @@
     controller.signal,
   ]);
   const all = $derived(history?.keeps_all === true);
-  const heading = $derived(all ? "Versions" : "Previous save");
+  const heading = $derived(all ? t.title : t.previous);
   const title = $derived(
     all
-      ? "Restore this version?"
+      ? chosen
+        ? saved(chosen)
+        : t.one
       : undo
-        ? "Undo this restore?"
-        : "Restore previous save?",
+        ? t.restore.askUndo
+        : t.restore.askPrevious,
   );
+  const about = $derived(chosen ? t.restore.about : t.restore.aboutPrevious);
   onMount(() => {
     void load();
     return () => {
@@ -85,17 +90,16 @@
 
   const who = ({ saved_by }: Save): string | undefined =>
     saved_by && names
-      ? (names.get(account(saved_by)) ?? "someone who left")
+      ? (names.get(account(saved_by)) ?? t.left)
       : undefined;
 
   /** "Saved <when> by <who>", or what is known of a save from before all were kept. */
   function saved(version: Save): string {
     if (!version.saved_at)
       return version.replaced_at
-        ? `Replaced ${formats.date(version.replaced_at)}`
-        : "Saved";
-    const by = who(version);
-    return `Saved ${formats.date(version.saved_at)}${by ? ` by ${by}` : ""}`;
+        ? t.replacedAt(formats.date(version.replaced_at))
+        : t.saved;
+    return t.savedAt(formats.date(version.saved_at), who(version));
   }
 
   function groupsOf(read: FileVersions): Sitting[] {
@@ -124,17 +128,16 @@
     const first = saves.at(-1);
     if (!last?.saved_at || !first?.saved_at) return last ? saved(last) : "";
     const when = whole
-      ? formats.span(first.saved_at, last.saved_at)
-      : `Until ${formats.date(last.saved_at)}`;
-    const by = who(last);
-    return by ? `${when}, ${by}` : when;
+      ? formats.span(first.saved_at, last.saved_at, t.today)
+      : t.until(formats.date(last.saved_at));
+    return t.sitting(when, who(last));
   }
   const keyOf = ({ saves: [last] }: Sitting): string =>
     String(last?.version ?? "now");
 
   function gone(): void {
     history = undefined;
-    message = "History is no longer available.";
+    message = t.problems.gone;
   }
 
   async function load(): Promise<void> {
@@ -150,9 +153,9 @@
     } catch (error) {
       if (
         !signal.aborted &&
-        toProblem(error).type !== "urn:stube:problem:not-found"
+        !refusedWith(error, "urn:stube:problem:not-found")
       ) {
-        message = "Could not load earlier saves.";
+        message = t.problems.unread;
         retry = true;
       }
     } finally {
@@ -193,8 +196,8 @@
       const had = wholeOf(groupsOf(history)).length;
       history = await onward(await joined(history), had);
     } catch (error) {
-      if (toProblem(error).type === "urn:stube:problem:not-found") gone();
-      else message = "Could not load more versions.";
+      if (refusedWith(error, "urn:stube:problem:not-found")) gone();
+      else message = t.problems.moreUnread;
     } finally {
       busy = false;
     }
@@ -223,25 +226,24 @@
       attempt = undefined;
       if (history.keeps_all) {
         await load();
-        message = "Version restored.";
+        message = t.restore.done;
       }
       else {
-        message = undo ? "Restore undone." : "Previous save restored.";
+        message = undo ? t.restore.undone : t.restore.donePrevious;
         undo = !undo;
       }
       if (!signal.aborted) refresh();
     } catch (error) {
-      const problem = toProblem(error);
-      if (problem.type === "urn:stube:problem:precondition-failed") {
+      if (refusedWith(error, "urn:stube:problem:precondition-failed")) {
         history = undefined;
-        message = "The file changed. Refresh history before restoring.";
+        message = t.problems.changed;
         retry = true;
-      } else if (problem.type === "urn:stube:problem:not-found") {
+      } else if (refusedWith(error, "urn:stube:problem:not-found")) {
         gone();
-      } else if (problem.type === "urn:stube:problem:insufficient-storage") {
-        message = "Storage is full. Nothing was changed.";
+      } else if (refusedWith(error, "urn:stube:problem:insufficient-storage")) {
+        message = t.problems.full;
       } else {
-        message = "Could not confirm the restore. Try again.";
+        message = t.problems.unsure;
       }
     } finally {
       busy = false;
@@ -252,17 +254,17 @@
 
 {#snippet back(save: Save, words: string)}
   {#if save.version === undefined}
-    <span class="now">Current</span>
+    <span class="now">{t.now}</span>
   {:else}
     <Button
       variant="quiet"
-      aria-label="Restore: {words}"
+      aria-label={t.showOf(words)}
       disabled={busy}
       onclick={() => {
         ask(save);
       }}
     >
-      Restore
+      {t.show}
     </Button>
   {/if}
 {/snippet}
@@ -278,9 +280,9 @@
     {#if !alone}<h3>{heading}</h3>{/if}
     {#if message}<p role="status">{message}</p>{/if}
     {#if history && all}
-      <p>All versions are kept and use storage.</p>
+      <p>{t.kept}</p>
       {#if history.items?.length}
-        <ul aria-label="Versions">
+        <ul aria-label={t.title}>
           {#each groups as group (keyOf(group))}
             {@const [last] = group.saves}
             {@const key = keyOf(group)}
@@ -303,14 +305,14 @@
                     />
                     <span>
                       {titled(group)}{group.whole
-                        ? ` · ${String(group.saves.length)} saves`
+                        ? ` · ${t.saves(group.saves.length)}`
                         : ""}
                     </span>
                   </button>
                   {@render back(last, titled(group))}
                 </div>
                 {#if opened.has(key)}
-                  <ul aria-label="Saves: {titled(group)}">
+                  <ul aria-label={t.savesOf(titled(group))}>
                     {#each group.saves as save (save.version ?? "now")}
                       <li>{@render line(save, saved(save))}</li>
                     {/each}
@@ -318,7 +320,7 @@
                       <li>
                         {@render line(
                           group.before,
-                          `Before this: ${saved(group.before)}`,
+                          t.before(saved(group.before)),
                         )}
                       </li>
                     {/if}
@@ -330,49 +332,51 @@
         </ul>
         {#if history.next_cursor}
           <Button loading={busy} onclick={() => void more()}>
-            Show more versions
+            {t.more}
           </Button>
         {/if}
       {:else}
-        <p>No earlier versions yet.</p>
+        <p>{t.none}</p>
       {/if}
     {:else if history?.previous}
       <p>
-        Replaced {formats.date(history.previous.replaced_at)} · {formats.size(
+        {t.replacedAt(formats.date(history.previous.replaced_at))} · {formats.size(
           history.previous.size,
         )}
       </p>
-      <p>Files keeps one previous save.</p>
+      <p>{t.keptOne}</p>
       <Button
         onclick={() => {
           ask();
         }}
         disabled={busy}
       >
-        {undo ? "Undo restore" : "Restore previous save"}
+        {undo ? t.restore.undo : t.restore.previous}
       </Button>
     {:else if history}
-      <p>No previous save yet.</p>
+      <p>{t.noPrevious}</p>
     {/if}
     {#if retry || (history && !history.previous && !history.items?.length)}
-      <Button onclick={() => void load()}>Refresh history</Button>
+      <Button onclick={() => void load()}>{t.refresh}</Button>
     {/if}
   </section>
 {:else if alone && loading}
-  <Spinner label="Loading versions" />
+  <Spinner label={t.loading} />
 {:else if alone}
-  <p>There are no versions of this note that you can see.</p>
+  <p>{t.nothing}</p>
 {/if}
 
 <Dialog bind:open {title}>
+  {#if open && chosen?.version !== undefined}
+    {@const { version } = chosen}
+    {#await import("./SavedText.svelte") then { default: SavedText }}
+      <SavedText {ctx} {id} {version} />
+    {:catch}
+      <p role="status">{t.text.unread}</p>
+    {/await}
+  {/if}
   <p>
-    Anyone with access to <strong>{name}</strong> will see the restored
-    contents.
-    {#if chosen}
-      {saved(chosen)}. The current contents are kept as a version.
-    {:else}
-      The current contents will become the previous save.
-    {/if}
+    {about[0]} <strong>{name}</strong>{about[1]}
   </p>
   {#snippet actions()}
     <Button
@@ -382,10 +386,10 @@
         open = false;
       }}
     >
-      Cancel
+      {chosen ? t.back : t.cancel}
     </Button>
     <Button variant="primary" loading={busy} onclick={() => void restore()}>
-      Restore
+      {t.restore.action}
     </Button>
   {/snippet}
 </Dialog>

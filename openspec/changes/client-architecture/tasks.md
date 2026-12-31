@@ -172,6 +172,7 @@ Requires: client-architecture group 11 ("Desktop state")
 - [ ] 21.4 Prove desktop persistence in real browsers with e2e `e2e/desktop.spec.ts::layout_survives_reload`. Blocked on group 18 (the Playwright harness).
 - [x] 21.9 Back closes an open dialog first (launcher, search, sheets, viewers) and never leaves Stube while one is open; the full-page launcher has a Close button; prove with failing tests `dialog-back.test.ts::back_closes_the_dialog_and_stays_on_the_screen`, `back.test.ts::closing_the_launcher_is_not_a_step_home` and `back.test.ts::the_full_page_launcher_has_a_close_button`.
 - [x] 21.10 No launcher entry for a system app without a view; `/app/settings` and `/app/admin` open Settings and Admin; a browser on an unknown address gets a page; prove with failing tests `launcher.test.ts::offers_no_search_app`, `deeplink.test.ts::settings_and_admin_answer_to_their_short_addresses` and `lib.rs::a_browser_on_an_unknown_address_gets_a_page_and_a_client_the_problem`.
+- [x] 21.11 Notifications, search results, app entries and apps opening another keep unfinished input, as links do, and a field in a search landmark counts as search; prove with failing tests `deeplink.test.ts::opening_an_item_or_an_app_keeps_the_input_of_the_only_window`, `deeplink.test.ts::an_app_entry_of_the_launcher_keeps_the_input_of_a_window` and, in real Chromium, `browser/window.test.ts` ("unfinished input in a window"); the notice offers "Open anyway", proven by `deeplink.test.ts::open_anyway_moves_the_only_window_once_the_person_chooses_to`.
 
 ## 22. Shared event stream
 
@@ -300,7 +301,9 @@ Requires: authorization group 12 ("Share links: redemption"); identity group 25 
   - If seen again: in Safari (iOS 27.2 Simulator), switching links in one tab twice stayed on "Opening your link…". The cause was not found and it could not be brought back, so the change of 38.7 is not proven against it; the time limits only stop it lasting for good.
 - [x] 38.8 Say in the guest documentation that the page uses a temporary helper in the browser that stores no files, and update the `stube-ui` skill (link mode); verify the docs build.
 - [x] 38.9 Let a link's guest save large files and folders without the page holding them (amended: a form post instead of `showSaveFilePicker` or the worker, see D27). Serve the two `link-download` routes with `AuthMethods::LinkForm`; prove with failing tests `link_form::tests` in the gateway and `a_link_downloads_with_a_form_and_nothing_else_does` in `stube/tests/link_reach.rs`.
+- [x] 38.9a Answer a guest's failed Save with a page that says why instead of an empty `204`; prove with `a_failed_save_says_why` in `link_form::tests`, `stube/tests/link_reach.rs` and `stube/tests/storage_away_answer.rs`.
 - [x] 38.10 Share page and Files: check with a normal request first, so an ended link or a missing file is told on the page, then submit the form and clear its token field; say "Your browser is downloading this file." and start one download for two presses in a row. A guest's download no longer reads a blob. Prove with failing tests `share/save.test.ts` and the link downloads of `link-mode.test.ts` that nothing reads the body.
+- [x] 38.11 Share page: its own words in German for a shared photo and, before the content is known, for any German browser; `lang` says which. Prove with failing tests `web/shell/test/browser/share-german.test.ts`.
 
 ## 39. Webview session handoff
 

@@ -23,6 +23,7 @@ import {
   sortBox,
   sortServer,
 } from "./album-sort-helpers.ts";
+import { hasMore, nearEnd } from "./near-end.ts";
 
 beforeAll(polyfillSortScreen);
 
@@ -30,8 +31,7 @@ const closed = () =>
   waitFor(() => {
     expect(screen.queryByRole("dialog", { name: "Edit album" })).toBeNull();
   });
-const more = () =>
-  fireEvent.click(screen.getByRole("button", { name: "Show more photos" }));
+const more = nearEnd;
 
 describe("Album sort", () => {
   it("the_edit_dialog_offers_the_three_sorts_by_readable_names_and_starts_on_the_albums", async () => {
@@ -113,7 +113,7 @@ describe("Album sort and the photos already read", () => {
     open(albumPath(A), server.options);
     await heading("Album 1");
     await shownAs([4, 3]);
-    await more();
+    more();
     await shownAs([4, 3, 2, 1]);
     expect(server.reads.map((read) => read.cursor)).toEqual([
       null,
@@ -125,7 +125,7 @@ describe("Album sort and the photos already read", () => {
     await save(dialog);
     await closed();
     await shownAs([1, 2]);
-    await more();
+    more();
     await shownAs([1, 2, 3, 4]);
 
     expect(server.reads.map((read) => read.cursor)).toEqual([
@@ -146,7 +146,7 @@ describe("Album sort and the photos already read", () => {
     open(albumPath(A), server.options);
     await heading("Album 1");
     await shownAs([4, 3]);
-    await more();
+    more();
     await waitFor(() => {
       expect(server.reads).toHaveLength(2);
     });
@@ -161,9 +161,7 @@ describe("Album sort and the photos already read", () => {
     await settle();
 
     expect(shown()).toEqual([1, 2]);
-    expect(
-      screen.queryByRole("button", { name: "Show more photos" }),
-    ).not.toBeNull();
+    expect(hasMore()).toBe(true);
   });
 
   it("a_late_first_page_of_the_old_sort_never_replaces_the_new_one", async () => {

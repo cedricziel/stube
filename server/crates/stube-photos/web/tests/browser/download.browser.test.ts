@@ -282,7 +282,7 @@ describe.each([320, 414, 1280])("Download at %s px", (width) => {
       ).toEqual([[true, made.name]]);
     });
     await expect
-      .element(page.getByText(/Downloading 12 items, about 31\.2 MB\./))
+      .element(page.getByText(/Downloading 12 items, about 31\.2\sMB\./))
       .toBeVisible();
     fits();
   });

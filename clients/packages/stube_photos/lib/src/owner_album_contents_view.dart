@@ -19,14 +19,16 @@ import 'photo_capture_time.dart';
 import 'photos_archive_save.dart';
 import 'photos_library_still_preview.dart';
 import 'photos_library_thumbnail_loader.dart';
-import 'photos_new_mark.dart';
 import 'photos_people_initials.dart';
 import 'photos_search_albums_controller.dart' show albumCoverAssetId;
+import 'photos_selection_action.dart' show PhotosSelectionKind;
 import 'photos_send_copy.dart';
 import 'photos_share_several_panel.dart';
 import 'photos_sheet_over.dart';
 import 'photos_video_page.dart';
 import 'shared_album_leave.dart';
+import 'texts/album_page_words.dart';
+import 'texts/album_words.dart';
 import 'texts/library_words.dart';
 import 'texts/viewer_words.dart';
 
@@ -78,7 +80,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
     this.contributions = const CoreAlbumContributions(),
     this.fillsPage = false,
     this.innerBack,
-    this.backLabel = 'Back to Albums',
+    this.backLabel,
     this.now,
     super.key,
   });
@@ -149,7 +151,7 @@ class OwnerAlbumContentsView extends StatefulWidget {
   final bool fillsPage;
 
   /// What the page's Back says it returns to; the album list unless a search opened the album.
-  final String backLabel;
+  final String? backLabel;
 
   /// Lets the host close what is open inside the album before the album itself.
   final AlbumInnerBack? innerBack;
@@ -220,7 +222,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Whether the person is asked to take the chosen photos out, and whether that is running.
   bool _askingRemoval = false;
   bool _removingChosen = false;
-  String? _removalProblem;
+  String Function(AlbumPageWords says)? _removalProblem;
 
   /// The page that chooses another album for the chosen photos.
   Route<void>? _pickerRoute;
@@ -258,7 +260,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   /// The video open on its page.
   String? _videoId;
-  Route<String>? _addRoute;
+  Route<AlbumText>? _addRoute;
   Route<void>? _coverRoute;
 
   /// The cover as this page changed it, until the caller's [OwnerAlbumContentsView.album]
@@ -266,7 +268,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   ({String? id})? _coverNow;
   String? get _coverId =>
       _coverNow == null ? widget.album.cover : _coverNow!.id;
-  String? _removalNotice;
+
+  /// What happened to photos, worded where it is shown.
+  String Function(BuildContext context)? _removalNotice;
 
   /// Who can see the album, when the account may add to it.
   AlbumAudience? _audience;
@@ -493,7 +497,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// What the header says is new, for the length of the visit.
   String? get _newLabel => _accessLost
       ? null
-      : newWords(neverOpened: _neverOpened ?? false, count: _newCount);
+      : AlbumWords.of(context)
+            .newWords(neverOpened: _neverOpened ?? false, count: _newCount);
 
   Future<void> _loadPage({String? cursor, bool replace = true}) async {
     if (_remaining != null) {
@@ -598,11 +603,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!_current(generation)) return;
       final problem = error is StubeProblem
           ? error
-          : const StubeProblem(
-              type: 'urn:stube:problem:internal',
-              title: 'Could not load album contents',
-              status: 500,
-            );
+          : error is http.ClientException || error is TimeoutException
+          ? _noAnswer
+          : _notLoaded;
       final accessLost =
           problem.type == 'urn:stube:problem:forbidden' ||
           problem.type == 'urn:stube:problem:not-found' ||
@@ -814,7 +817,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     var sent = false;
-    final route = MaterialPageRoute<String>(
+    final route = MaterialPageRoute<AlbumText>(
       builder: (_) => AlbumAddPage(
         album: widget.album,
         session: session,
@@ -838,7 +841,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     widget.onMembershipChanged?.call();
     setState(() {
       _clearContents();
-      _removalNotice = notice;
+      _removalNotice = notice == null
+          ? null
+          : (context) => notice(AlbumWords.of(context));
     });
     unawaited(_loadPage());
   }
@@ -1291,6 +1296,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       onAuthenticationFailure: widget.onAuthenticationFailure,
     );
     final onCoverChanged = widget.onCoverChanged;
+    final says = AlbumPageWords.of(context);
+    final shared = StubeTexts.ofScreen(context);
     void changed(PhotosAlbum album) {
       onCoverChanged?.call(album.cover);
       if (mounted) setState(() => _coverNow = (id: album.cover));
@@ -1303,8 +1310,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         if (!messenger.mounted || !isSessionActive(session)) return;
         showStubeToast(
           messenger,
-          'Couldn’t change the cover back',
+          says.coverNotRestored,
           kind: StubeToastKind.error,
+          says: shared,
         );
       }
     }
@@ -1313,41 +1321,44 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       isScrollControlled: true,
       useSafeArea: true,
       enableDrag: false,
-      builder: (_) => AlbumCoverSheet(
-        title: widget.album.title,
-        assetId: asset.id,
-        shared:
-            widget.album.shared ||
-            (_audience?.everyone ?? false) ||
-            (_audience?.accounts.isNotEmpty ?? false),
-        read: () => client.album(albumId),
-        save: (revision, cover) =>
-            client.setAlbumCover(albumId, revision, cover),
-        pictureOf: _pictureOf,
-        pictures: _viewerChanges,
-        onRetryAfter: _retryAfter,
-        onSaved: (before, after) {
-          changed(after);
-          if (!messenger.mounted || !isSessionActive(session)) return;
-          showStubeToast(
-            messenger,
-            'Cover changed',
-            kind: StubeToastKind.success,
-            // Without knowing whether the cover before was chosen there is nothing to
-            // go back to.
-            action: before.coverChosen == null
-                ? null
-                : (
-                    label: 'Undo',
-                    onPressed: () => unawaited(
-                      undo(
-                        after.revision,
-                        before.coverChosen! ? before.cover : null,
+      builder: (_) => StubeTranslated(
+        child: AlbumCoverSheet(
+          title: widget.album.title,
+          assetId: asset.id,
+          shared:
+              widget.album.shared ||
+              (_audience?.everyone ?? false) ||
+              (_audience?.accounts.isNotEmpty ?? false),
+          read: () => client.album(albumId),
+          save: (revision, cover) =>
+              client.setAlbumCover(albumId, revision, cover),
+          pictureOf: _pictureOf,
+          pictures: _viewerChanges,
+          onRetryAfter: _retryAfter,
+          onSaved: (before, after) {
+            changed(after);
+            if (!messenger.mounted || !isSessionActive(session)) return;
+            showStubeToast(
+              messenger,
+              says.coverChanged,
+              kind: StubeToastKind.success,
+              says: shared,
+              // Without knowing whether the cover before was chosen there is nothing to
+              // go back to.
+              action: before.coverChosen == null
+                  ? null
+                  : (
+                      label: says.undo,
+                      onPressed: () => unawaited(
+                        undo(
+                          after.revision,
+                          before.coverChosen! ? before.cover : null,
+                        ),
                       ),
                     ),
-                  ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
     _coverRoute = route;
@@ -1417,8 +1428,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       // Without its photo the viewer closes.
       setState(() {
         _clearContents();
+        final title = widget.album.title;
         _removalNotice = removed
-            ? 'Removed from ${widget.album.title}'
+            ? (context) => AlbumPageWords.of(context).removed(title)
             : _goneNotice;
       });
       unawaited(_reload = _loadPage());
@@ -1444,7 +1456,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     }
   }
 
-  static const _goneNotice = 'This photo is no longer available in this album.';
+  static String _goneNotice(BuildContext context) =>
+      AlbumPageWords.of(context).gone;
 
   String? _tileId(FocusNode? node) {
     final tileContext = node?.context;
@@ -1579,8 +1592,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         if (whole ? chosen!.contains(asset.id) : asset.id == tile.id) asset,
     ];
     final video = items.any((asset) => asset.kind == 'video');
+    final says = LibraryWords.of(context);
     return (
-      label: 'Actions for ${albumItemWords(items.length, video: video)}',
+      label: says.actionsFor(items.length, video: video),
       actions: () {
         // An answer of the server or a question is still due.
         if (_accessLost || _removingChosen || _askingRemoval) return const [];
@@ -1589,26 +1603,35 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         return [
           if (chosen == null)
             StubeMenuAction(
-              label: 'Open',
+              label: says.open,
               onSelected: () =>
                   tile.video ? _openVideo(tile.id) : _openStill(tile.id),
             ),
           if (!whole && !_loading)
             StubeMenuAction(
-              label: 'Select',
+              label: says.select,
               onSelected: () => chosen == null
                   ? _startChoosing(tile.id)
                   : _toggleChosen(tile.id),
             ),
           if (actions.share case final share?)
-            StubeMenuAction(label: 'Share', onSelected: share),
+            StubeMenuAction(
+              label: says.action(PhotosSelectionKind.share),
+              onSelected: share,
+            ),
           if (actions.add case final add?)
-            StubeMenuAction(label: 'Add to album', onSelected: add),
+            StubeMenuAction(
+              label: says.action(PhotosSelectionKind.addToAlbum),
+              onSelected: add,
+            ),
           if (actions.save case final save? when dialog != null)
-            StubeMenuAction(label: archiveAction(dialog), onSelected: save),
+            StubeMenuAction(
+              label: says.action(archiveKind(dialog)),
+              onSelected: save,
+            ),
           if (actions.remove case final remove?)
             StubeMenuAction(
-              label: 'Remove from album',
+              label: says.action(PhotosSelectionKind.removeFromAlbum),
               destructive: true,
               onSelected: remove,
             ),
@@ -1643,9 +1666,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final chosen = _single == null ? _chosen! : {_single!};
     final count = visible.where((a) => chosen.contains(a.id)).length;
     return (
-      label: count == _selectionLimit
-          ? '$count selected (limit)'
-          : '$count selected',
+      label: LibraryWords.of(context)
+          .selected(count, limit: count == _selectionLimit),
       onClose: () => setState(_endSelection),
       focus: _askingRemoval ? null : _cancelSelection,
     );
@@ -1663,8 +1685,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final actions = _actionsOn(items);
     final dialog = widget.copies?.archiveDialog;
     final video = items.any((asset) => asset.kind == 'video');
-    final words = albumItemWords(ids.length, video: video);
-    final stays = ids.length == 1 ? 'It stays' : 'They stay';
+    final says = AlbumPageWords.of(context);
     final zips = dialog != null && ids.length >= 2;
     final tooMany = ids.length > photosShareMaxItems;
     return AlbumSelectionBar(
@@ -1677,35 +1698,25 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       saveKind: zips ? archiveKind(dialog) : null,
       question: !_askingRemoval || ids.isEmpty
           ? null
-          : 'Remove $words from “${widget.album.title}”? '
-                '${own ? '$stays in your library.' : '$stays in the library of whoever added them.'}',
+          : says.removeQuestion(
+              ids.length,
+              widget.album.title,
+              video: video,
+              own: own,
+            ),
       removing: _removingChosen,
-      onConfirm: () => unawaited(_removeChosen(ids, words, video: video)),
+      onConfirm: () => unawaited(_removeChosen(ids, video: video)),
       onKeep: () => setState(_keepChosen),
-      problem: _removalProblem,
+      problem: _removalProblem?.call(says),
       hint: !own
-          ? _ownHint
+          ? says.onlyOwn(owned: _owned, shares: widget.copies != null)
           : tooMany && widget.copies != null
-          ? const EnglishLibraryWords().tooManyToShare
+          ? LibraryWords.of(context).tooManyToShare
           : null,
     );
   }
 
-  String get _ownHint {
-    final shares = widget.copies != null;
-    if (_owned) {
-      return 'Only your own photos can be '
-          '${shares ? 'shared or ' : ''}added to another album.';
-    }
-    return 'Only photos you added can be '
-        '${shares ? 'shared, ' : ''}removed or added to another album.';
-  }
-
-  Future<void> _removeChosen(
-    List<String> ids,
-    String words, {
-    required bool video,
-  }) async {
+  Future<void> _removeChosen(List<String> ids, {required bool video}) async {
     final chosen = _chosen;
     final single = _single;
     if ((chosen ?? single) == null || _removingChosen || _remaining != null) {
@@ -1732,10 +1743,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (!current()) return;
       widget.onMembershipChanged?.call();
       final removed = ids.length - skipped.length;
-      final said = skipped.isEmpty
-          ? 'Removed $words from ${widget.album.title}'
-          : 'Removed ${albumItemWords(removed, video: video)} from '
-                '${widget.album.title}. ${skipped.length} could not be removed.';
+      final title = widget.album.title;
+      String said(BuildContext context) =>
+          AlbumPageWords.of(context)
+              .removedCount(removed, title, video: video, kept: skipped.length);
       if (skipped.isEmpty) {
         setState(() {
           _clearContents();
@@ -1772,8 +1783,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       }
       setState(() {
         _removingChosen = false;
-        _removalProblem =
-            problem?.title ?? 'Could not remove these photos. Try again.';
+        _removalProblem = (says) => says.notRemoved(problem);
       });
     }
   }
@@ -1790,29 +1800,32 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         identical(session, widget.session) &&
         widget.isSessionActive(session);
     final route = MaterialPageRoute<void>(
-      builder: (_) => AlbumPickerPage(
-        title: albumItemWords(ids.length, video: video),
-        back: _pickerBack,
-        child: OwnerAlbumsSection(
-          session: session,
-          addAssetIds: ids,
-          addsVideo: video,
-          onAdded: (failed) {
-            if (chosen && current() && _chosen != null && failed.isNotEmpty) {
-              setState(() => _chosen = {...failed});
-            }
-          },
-          pickerBack: _pickerBack,
-          httpClient: widget.httpClient,
-          isSessionActive: (_) => current(),
-          onAuthenticationFailure: widget.onAuthenticationFailure,
-          retryDeadline: widget.retryDeadline,
-          onRetryAfter: (_, deadline) {
-            widget.onRetryAfter(session, deadline);
-            _watchDeadline();
-          },
-          contributions: widget.contributions,
-          now: widget.now,
+      builder: (_) => StubeTranslated(
+        child: AlbumPickerPage(
+          count: ids.length,
+          video: video,
+          back: _pickerBack,
+          child: OwnerAlbumsSection(
+            session: session,
+            addAssetIds: ids,
+            addsVideo: video,
+            onAdded: (failed) {
+              if (chosen && current() && _chosen != null && failed.isNotEmpty) {
+                setState(() => _chosen = {...failed});
+              }
+            },
+            pickerBack: _pickerBack,
+            httpClient: widget.httpClient,
+            isSessionActive: (_) => current(),
+            onAuthenticationFailure: widget.onAuthenticationFailure,
+            retryDeadline: widget.retryDeadline,
+            onRetryAfter: (_, deadline) {
+              widget.onRetryAfter(session, deadline);
+              _watchDeadline();
+            },
+            contributions: widget.contributions,
+            now: widget.now,
+          ),
         ),
       ),
     );
@@ -1939,6 +1952,31 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     );
   }
 
+  AlbumPageWords get _says => AlbumPageWords.of(context);
+
+  String get _backLabel =>
+      widget.backLabel ?? AlbumWords.of(context).backToAlbums;
+
+  static const _notLoaded = StubeProblem(
+    type: 'urn:stube:problem:internal',
+    title: 'Could not load album contents',
+    status: 500,
+  );
+
+  static const _noAnswer = StubeProblem(
+    type: 'urn:stube:problem:unavailable',
+    title: 'Could not load album contents',
+    status: 503,
+  );
+
+  String _whyNotLoaded(StubeProblem error) {
+    if (identical(error, _noAnswer)) return _says.noAnswerWhy;
+    if (identical(error, _notLoaded)) return _says.notLoadedWhy;
+    final says = StubeTexts.ofScreen(context)
+        .problem(error.type, title: error.title, detail: error.detail);
+    return says.detail ?? says.title;
+  }
+
   bool get _owned => widget.album.role == 'owner';
 
   bool get _canEdit =>
@@ -1951,10 +1989,14 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
 
   List<Widget> _pageStatus() => [
     if (_loadingMore)
-      const StubeLoading(label: 'Loading more album contents')
+      StubeLoading(label: _says.loadingMore)
     else if (_error case final error?)
       StubeProblemView(
         problem: error,
+        // An album that was taken away says so in the server's words.
+        words: _accessLost
+            ? null
+            : (title: _says.notLoaded, detail: _whyNotLoaded(error)),
         onRetry: _accessLost ? null : _retry,
         now: widget.now ?? DateTime.now,
       ),
@@ -1965,10 +2007,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         _error == null &&
         !_loading &&
         _remaining == null)
-      TextButton(
-        onPressed: _loadMore,
-        child: const Text('Load more album contents'),
-      ),
+      TextButton(onPressed: _loadMore, child: Text(_says.loadMore)),
   ];
 
   void _retryAfter(Duration delay) {
@@ -2054,7 +2093,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final share = _owned && !_accessLost
         ? StubeBarAction(
             focusNode: _shareButton,
-            label: 'Share album ${widget.album.title}',
+            label: _says.share(widget.album.title),
             icon: const Icon(Icons.person_add_alt_outlined),
             onPressed: _hasLoadedContents && _remaining == null
                 ? () => setState(() => _sharing = true)
@@ -2063,7 +2102,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         : null;
     final add = _mayAdd && !_accessLost
         ? StubeBarAction(
-            label: 'Add photos',
+            label: AlbumWords.of(context).addPhotos,
             icon: const Icon(Icons.add_photo_alternate_outlined),
             onPressed: _hasLoadedContents && _remaining == null
                 ? () => unawaited(_openAdd())
@@ -2075,7 +2114,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       ?share,
       if (_canEdit && widget.onEdit != null)
         StubeBarAction(
-          label: 'Edit album ${widget.album.title}',
+          label: _says.edit(widget.album.title),
           icon: const Icon(Icons.edit_outlined),
           onPressed: () {
             if (_current(generation) && _canEdit) widget.onEdit?.call();
@@ -2083,21 +2122,21 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ),
       if (_chosen == null && visibleAssets.isNotEmpty && !_accessLost)
         StubeBarAction(
-          label: 'Select photos',
+          label: _says.selectPhotos,
           icon: const Icon(Icons.check_circle_outline),
           menuOnly: true,
           onPressed: _loading ? null : _startChoosing,
         ),
       if (_owned && (_assets.isNotEmpty || _favouritesOnly))
         StubeBarAction(
-          label: _favouritesOnly ? 'Show all items' : 'Show favourites only',
+          label: _favouritesOnly ? _says.showAll : _says.favouritesOnly,
           selected: _favouritesOnly,
           icon: const Icon(Icons.favorite_border),
           selectedIcon: const Icon(Icons.favorite),
           onPressed: () => setState(() => _favouritesOnly = !_favouritesOnly),
         ),
       StubeBarAction(
-        label: 'Refresh album contents',
+        label: _says.refresh,
         icon: const Icon(Icons.refresh),
         onPressed:
             _loading ||
@@ -2115,7 +2154,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           ) &&
           !_leaving)
         StubeBarAction(
-          label: archiveAction(dialog),
+          label: LibraryWords.of(context).action(archiveKind(dialog)),
           icon: const Icon(Icons.download_outlined),
           menuOnly: true,
           onPressed: _loading || _remaining != null
@@ -2131,7 +2170,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ),
       if (onLeft != null)
         StubeBarAction(
-          label: 'Leave album',
+          label: AlbumWords.of(context).leaveAlbum,
           icon: const Icon(Icons.logout),
           menuOnly: true,
           onPressed: _leaving || _remaining != null
@@ -2146,7 +2185,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       primary: widget.fillsPage,
       title: widget.album.title,
       subtitle: _subtitle,
-      backLabel: widget.backLabel,
+      backLabel: _backLabel,
       backFocus: _albumsBack,
       onBack: widget.onBack,
       actions: actions,
@@ -2205,18 +2244,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       if (phone && _hasLoadedContents && !_accessLost) _peopleRow(add),
       if (_hasLoadedContents && description.isNotEmpty)
         _descriptionLines(description, inset),
-      if (_removalNotice != null)
+      if (_removalNotice case final notice?)
         Padding(
           padding: inset,
-          child: Semantics(liveRegion: true, child: Text(_removalNotice!)),
+          child: Semantics(liveRegion: true, child: Text(notice(context))),
         ),
-      if (_loading && _assets.isEmpty)
-        const StubeLoading(label: 'Loading album contents'),
+      if (_loading && _assets.isEmpty) StubeLoading(label: _says.loading),
       if (_loading && _assets.isNotEmpty && !_loadingMore)
-        const StubeLoading(label: 'Refreshing album contents'),
+        StubeLoading(label: _says.refreshing),
       ..._pageStatus(),
       if (awaitingThumbnail && visibleAssets.isEmpty && !_loading)
-        const StubeLoading(label: 'Checking album access'),
+        StubeLoading(label: _says.checkingAccess),
       if (_waitingForDeadline && _assets.isEmpty && error == null)
         Padding(
           padding: inset,
@@ -2224,10 +2262,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Try again later'),
+              Text(AlbumWords.of(context).tryLater),
               TextButton(
                 onPressed: _remaining == null ? _retry : null,
-                child: const Text('Retry'),
+                child: Text(AlbumWords.of(context).reload),
               ),
             ],
           ),
@@ -2238,16 +2276,13 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
           error == null &&
           !_loading)
         _favouritesOnly
-            ? const StubeEmptyState(
-                title: 'No favourites in loaded items',
-                description:
-                    'Choose Show all items to see the rest of the album.',
+            ? StubeEmptyState(
+                title: _says.noFavourites,
+                description: _says.noFavouritesMeaning,
               )
             : StubeEmptyState(
-                title: 'No photos in this album',
-                description: _owned || _mayAdd
-                    ? 'Photos added to this album will appear here.'
-                    : 'Photos its owner shares will appear here.',
+                title: _says.empty,
+                description: _says.emptyMeaning(mayAdd: _owned || _mayAdd),
               ),
     ];
     final selection = (_chosen == null && _single == null) || _accessLost
@@ -2264,7 +2299,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             title: widget.album.title,
             line: _coverLine,
             cover: _coverPicture(),
-            backLabel: widget.backLabel,
+            backLabel: _backLabel,
             backFocus: _albumsBack,
             onBack: widget.onBack,
             share: share,
@@ -2283,7 +2318,17 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(child: scrolled),
-        if (question != null) SafeArea(top: false, child: question),
+        if (question != null)
+          SafeArea(
+            top: false,
+            // Large text can make it taller than a small phone.
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 2 / 3,
+              ),
+              child: SingleChildScrollView(primary: false, child: question),
+            ),
+          ),
         ?selection,
       ],
     );
@@ -2320,7 +2365,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
             selectionMode: _chosen != null,
             selected: _chosen ?? const {},
             onTap: (item) => _toggleChosen(item.id),
-            longPressLabel: 'Select',
+            longPressLabel: LibraryWords.of(context).select,
             menuOf: (item) => _photoMenu(item, visibleAssets),
             onLongPress: _loading || _accessLost
                 ? null
@@ -2335,12 +2380,9 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                     StubeMediaItem(
                       id: asset.id,
                       caption: [
-                        asset.kind == 'photo'
-                            ? 'Photo ${index + 1}'
-                            : 'Item ${index + 1}',
+                        _says.tile(index + 1, photo: asset.kind == 'photo'),
                         ?photoCaptureTime(asset.takenLocal),
-                        ?_attribution(asset.id)
-                            ?.call(const EnglishViewerWords()),
+                        ?_attribution(asset.id)?.call(ViewerWords.of(context)),
                       ].join(', '),
                       favourite: asset.favourite,
                       hasMotion: asset.hasMotion,
@@ -2402,7 +2444,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
   /// Who shared the album, if someone else did, and how many items it holds.
   String? get _subtitle {
     final parts = [
-      if (widget.ownerName case final name? when !_owned) 'Shared by $name',
+      if (widget.ownerName case final name? when !_owned)
+        AlbumWords.of(context).sharedBy(name),
       ?_countLabel,
       ?_newLabel,
     ];
@@ -2445,10 +2488,10 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
                       onPressed: () =>
                           setState(() => _showDescription = !_showDescription),
                       child: Text(
-                        _showDescription ? 'Less' : 'More',
+                        _showDescription ? _says.less : _says.more,
                         semanticsLabel: _showDescription
-                            ? 'Hide description'
-                            : 'Show description',
+                            ? _says.hideDescription
+                            : _says.showDescription,
                       ),
                     ),
                   ),
@@ -2465,21 +2508,23 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final names = _names;
     final people = [
       if (_owned && audience != null && !audience.everyone && names != null)
-        for (final id in audience.accounts) albumPersonName(names, id),
+        for (final id in audience.accounts)
+          AlbumWords.of(context).person(names, id),
       if (!_owned) ?widget.ownerName,
     ];
     // Null where nothing is known.
     final String? words;
+    final list = AlbumWords.of(context);
     if (!_owned) {
       final owner = widget.ownerName;
-      words = owner == null ? 'Shared with you' : 'Shared by $owner';
+      words = owner == null ? list.sharedWithYou : list.sharedBy(owner);
     } else if (audience == null) {
       words = null;
     } else if (!audience.everyone && audience.accounts.isEmpty) {
       // Guest links are not part of the audience.
-      words = 'Not shared with anyone at home';
+      words = _says.onlyYou;
     } else {
-      words = albumSharedWith(audience, people);
+      words = list.sharedWith(audience, people);
     }
     if (words == null && add == null) return const SizedBox.shrink();
     final who = Row(
@@ -2493,7 +2538,7 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ? null
         : TextButton(
             onPressed: add.onPressed,
-            child: Text('Add', semanticsLabel: add.label),
+            child: Text(list.add, semanticsLabel: add.label),
           );
     // Large text leaves no room for both side by side.
     final stacked = MediaQuery.textScalerOf(context).scale(1) > 1.3;
@@ -2534,7 +2579,12 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         (audience == null
             ? widget.album.shared && !_sharingSeen
             : audience.everyone || audience.accounts.isNotEmpty);
-    final parts = [?_dates, ?_countLabel, ?_newLabel, if (shared) 'Shared'];
+    final parts = [
+      ?_dates,
+      ?_countLabel,
+      ?_newLabel,
+      if (shared) AlbumWords.of(context).shared,
+    ];
     return parts.isEmpty ? null : parts.join(' · ');
   }
 
@@ -2548,16 +2598,11 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
         ?DateTime.tryParse(photoCaptureTime(asset.takenLocal) ?? ''),
     ]..sort();
     if (days.isEmpty) return null;
-    final words = MaterialLocalizations.of(context);
-    final first = DateUtils.dateOnly(days.first);
-    final last = DateUtils.dateOnly(days.last);
-    if (first == last) {
-      return '${first.day} ${words.formatMonthYear(first)}';
-    }
-    if (DateUtils.isSameMonth(first, last)) {
-      return '${first.day}–${last.day} ${words.formatMonthYear(first)}';
-    }
-    return '${words.formatShortDate(first)} – ${words.formatShortDate(last)}';
+    return _says.days(
+      DateUtils.dateOnly(days.first),
+      DateUtils.dateOnly(days.last),
+      MaterialLocalizations.of(context),
+    );
   }
 
   /// How many items the album holds: counted once all of them are loaded, else as the list said.
@@ -2566,6 +2611,8 @@ class _OwnerAlbumContentsViewState extends State<OwnerAlbumContentsView> {
     final count = _hasLoadedContents && _nextCursor == null && _error == null
         ? _assets.length
         : widget.album.count;
-    return count == 0 && !_hasLoadedContents ? null : AlbumPage.count(count);
+    return count == 0 && !_hasLoadedContents
+        ? null
+        : AlbumWords.of(context).count(count);
   }
 }

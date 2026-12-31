@@ -47,7 +47,7 @@ class GermanTasksTexts extends TasksTexts {
   String get unconfirmed => 'Die Änderung wurde nicht bestätigt.';
   @override
   String get listNotEmpty =>
-      'Diese Liste hat noch Aufgaben. Lösche sie und versuche es dann noch einmal.';
+      'Diese Liste hat noch Aufgaben. Lösche die Aufgaben und versuche es dann noch einmal.';
   @override
   String get checkDetails => 'Prüfe die Angaben und versuche es noch einmal.';
   @override
@@ -84,10 +84,10 @@ class GermanTasksTexts extends TasksTexts {
   @override
   String get enterListName => 'Gib einen Namen mit 1 bis 80 Zeichen ein.';
   @override
-  String check({required bool done}) => done ? 'Wieder öffnen' : 'Erledigt';
+  String check({required bool done}) => done ? 'Wieder öffnen' : 'Erledigen';
   @override
   String complete({required bool takeOver}) =>
-      takeOver ? 'Übernehmen und erledigen' : 'Erledigt';
+      takeOver ? 'Übernehmen und erledigen' : 'Erledigen';
   @override
   String editList({required bool renameOnly}) =>
       renameOnly ? 'Umbenennen' : 'Liste bearbeiten';
@@ -125,6 +125,12 @@ class GermanTasksTexts extends TasksTexts {
   String get moveShows =>
       'Dann können alle in diesem Haushalt außer Gästen sie sehen und ändern.';
   @override
+  String get moveNotes =>
+      'Was du auf dem Handy ergänzt hast, zum Beispiel Notizen, geht mit.';
+  @override
+  String onPhone({required bool done}) =>
+      done ? 'Auf dem Handy wieder öffnen.' : 'Auf dem Handy abhaken.';
+  @override
   String get becomesYours => 'Sie wird deine Aufgabe.';
   @override
   String moved(String name, String list) =>
@@ -158,6 +164,31 @@ class GermanTasksTexts extends TasksTexts {
       '„$name“ kann nicht mehr wiederhergestellt werden.';
   @override
   String restored(String name) => 'Die Liste „$name“ wurde wiederhergestellt.';
+  @override
+  String get recentlyDeleted => 'Zuletzt gelöscht';
+  @override
+  String completedTasks(int n) => '$n erledigte Aufgaben';
+  @override
+  String recentUntil(List<String> names, int count, String until) =>
+      names.isEmpty
+      ? 'Wiederherstellbar bis $until'
+      : '${names.join(', ')}${count > names.length ? ' und ${count - names.length} weitere' : ''}, bis $until';
+  @override
+  String get nothingDeleted =>
+      'In den letzten 30 Tagen wurde nichts aus dieser Liste gelöscht.';
+  @override
+  String recentRestored(String name) => '„$name“ wurde wiederhergestellt.';
+  @override
+  String get recentNotLoaded =>
+      'Die gelöschten Aufgaben konnten nicht geladen werden. Versuche es noch einmal.';
+  @override
+  String get connectPhone => 'Handy verbinden';
+  @override
+  String get connectUnknown =>
+      'Dieser Server braucht ein Update, um ein Handy mit den Aufgaben zu verbinden.';
+  @override
+  String get recentUnknown =>
+      'Dieser Server braucht ein Update, um gelöschte Aufgaben zu zeigen.';
   @override
   String listDeleted(String name, {required bool restorable}) =>
       'Die Liste „$name“ wurde gelöscht.${restorable ? ' Du kannst sie unter „Gelöschte Listen“ wiederherstellen.' : ''}';
@@ -228,7 +259,7 @@ class FormalGermanTasksTexts extends GermanTasksTexts {
       'Für einen neuen Versuch ist es zu spät. Prüfen Sie die Liste, bevor Sie es noch einmal versuchen.';
   @override
   String get listNotEmpty =>
-      'Diese Liste hat noch Aufgaben. Löschen Sie sie und versuchen Sie es dann noch einmal.';
+      'Diese Liste hat noch Aufgaben. Löschen Sie die Aufgaben und versuchen Sie es dann noch einmal.';
   @override
   String get checkDetails =>
       'Prüfen Sie die Angaben und versuchen Sie es noch einmal.';
@@ -258,10 +289,16 @@ class FormalGermanTasksTexts extends GermanTasksTexts {
   String get moveHides =>
       'Dann sehen nur Sie sie. Für die anderen verschwindet sie.';
   @override
+  String get moveNotes =>
+      'Was Sie auf dem Handy ergänzt haben, zum Beispiel Notizen, geht mit.';
+  @override
   String get becomesYours => 'Sie wird Ihre Aufgabe.';
   @override
   String deleteListEffect(int tasks) =>
       '${tasks == 0 ? 'Die Liste wird gelöscht. Sie hat keine Aufgaben.' : 'Die Liste wird mit ${tasks == 1 ? 'ihrer Aufgabe' : 'ihren $tasks Aufgaben'} gelöscht.'} Sie können sie 30 Tage lang unter „Gelöschte Listen“ wiederherstellen.';
+  @override
+  String get recentNotLoaded =>
+      'Die gelöschten Aufgaben konnten nicht geladen werden. Versuchen Sie es noch einmal.';
   @override
   String listDeleted(String name, {required bool restorable}) =>
       'Die Liste „$name“ wurde gelöscht.${restorable ? ' Sie können sie unter „Gelöschte Listen“ wiederherstellen.' : ''}';

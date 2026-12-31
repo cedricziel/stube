@@ -21,6 +21,7 @@ final class HubNativeContext implements host.NativeModuleContext {
     required this.progressSink,
     required this.theme,
     this.onBadge,
+    this.onConnectPhone,
     String path = '/',
   }) : _route = host.ModuleRoute(path: path);
 
@@ -41,6 +42,10 @@ final class HubNativeContext implements host.NativeModuleContext {
 
   /// Takes the count the module sets on its window, or null when the app shows none.
   final void Function(int? count)? onBadge;
+
+  /// Shows how to connect a phone to the module and answers whether it did, or null when the app
+  /// has no such page.
+  final bool Function()? onConnectPhone;
 
   /// Where `progress` rows go, or null when the app shows none.
   final ModuleProgressSink? progressSink;
@@ -127,9 +132,16 @@ final class HubNativeContext implements host.NativeModuleContext {
   }
 
   @override
-  Future<void> openModule(String moduleId, {String? path}) => Future.error(
-    UnsupportedError('Hub cannot open another module from a module yet'),
-  );
+  Future<void> openModule(String moduleId, {String? path}) async {
+    // The one place outside its own page that a module may open.
+    if (!ended &&
+        moduleId == 'system:settings' &&
+        path == '/app-passwords?connect=${module.id}' &&
+        (onConnectPhone?.call() ?? false)) {
+      return;
+    }
+    throw UnsupportedError('Hub cannot open this from a module yet');
+  }
 
   @override
   Future<void> get disposed => _disposed.future;

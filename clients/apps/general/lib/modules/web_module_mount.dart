@@ -60,6 +60,7 @@ final class WebModuleMount extends ChangeNotifier {
     this.openProgress,
     this.saveDialog,
     this.onConnectPhone,
+    this.onOpenContact,
     this.isBusy,
   }) : expectedHouseholdId = session.tokens.household;
 
@@ -102,6 +103,9 @@ final class WebModuleMount extends ChangeNotifier {
   /// Shows how to connect a phone to [moduleId] and answers whether it did; null leaves `ctx.openModule` unavailable.
   final bool Function()? onConnectPhone;
 
+  /// Shows a contact at its route inside Contacts and answers whether it did.
+  final bool Function(String path)? onOpenContact;
+
   /// Whether the module is running a task that a new page would end, such as an upload it
   /// reports through `ctx.progress`; null means it never is.
   final bool Function()? isBusy;
@@ -136,6 +140,9 @@ final class WebModuleMount extends ChangeNotifier {
       !_retired && _host?.state == ModuleWebViewState.mounted
       ? ModuleHostMode.web
       : ModuleHostMode.browser;
+
+  /// The module route that shows, or that shows as soon as the page is there.
+  String get route => _routes.last;
 
   /// Whether Back can return to an earlier module route.
   bool get canGoBack =>
@@ -419,8 +426,13 @@ final class WebModuleMount extends ChangeNotifier {
         if (_live(run)) onToast(message, kind);
       },
       openModule: (id, path) {
+        // A contact and the phone setup are all that a hosted module may open outside its page.
+        if (id == 'contacts') {
+          return _live(run) &&
+              path != null &&
+              (onOpenContact?.call(path) ?? false);
+        }
         final connect = onConnectPhone;
-        // The one place outside its own page that a hosted module may open.
         if (connect == null ||
             !_live(run) ||
             id != 'system:settings' ||

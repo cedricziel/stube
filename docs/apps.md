@@ -8,19 +8,35 @@ This is a product direction. The [roadmap](roadmap.md#build-and-share-household-
 
 Opening an authenticated web link to a published table resolves the app through Tables and opens its original grid with your current role. The link is checked again when the window regains focus or visibility; a revoked or removed link shows **Not found** and clears the open rows. Readers stay read-only, while editors and owners keep their existing actions. Direct table links keep working when only the app link is removed.
 
+## Open a published app link in Hub
+
+Opening an authenticated Hub link to a published table resolves the app through Tables and opens its original grid with your current role. Hub checks the link again when the app returns to the foreground; a revoked or removed link shows **Not found** and clears the open rows, drafts and dialogs. Readers stay read-only, while editors and owners keep their existing actions. Direct table links keep working when only the app link is removed.
+
+## Open published apps from the Hub launcher
+
+Authorized household apps appear as tiles on Hub's **Home** only while Tables is enabled and you can read the table. Choosing one opens its original grid in the Tables section and keeps ordinary module navigation available. Entries live only in the session: signing out, switching households, a failed refresh or losing access clears them.
+
 ## Open published apps from the web launcher
 
 Authorized household apps appear in **Launcher** with **Ctrl+K** or **Command+K** and as tiles on **Home** only while Tables is enabled and you can read the table. Choosing one opens its original grid in the Tables window, reusing an open Tables window so only one window shows it. Entries live only in the session: signing out, switching households, a failed refresh or losing access clears them, while ordinary module navigation stays available.
 
 ## Publish a table on the web
 
-This web flow works today. The Hub steps in the example above are still planned.
+This flow works on the web, and from the Hub table grid as described below.
 
 In Tables, open a table you own. Choose **Publish as app**, check the name and icon, then choose **Publish**. Everyone who can already see the table finds the app in their launcher. Publishing gives nobody new access.
 
 On the web, open **Launcher** with **Ctrl+K** or **Command+K**, then choose the app or type its name. The app also appears as a tile on **Home**.
 
 To remove it, open the same table and choose **Remove app**. Check that the confirmation shows the app’s chosen name, then confirm with **Remove app**. The app leaves launchers and its link stops working. The table, its rows and sharing stay unchanged. Publishing again creates a fresh app and link.
+
+Only the table owner can publish or remove its app.
+
+## Publish a table in Hub
+
+In Hub, open a table you own in Tables. Choose **Publish as app**, check the name and icon, then choose **Publish**. Everyone who can already see the table finds the app on **Home**. Publishing gives nobody new access.
+
+To remove it, open the same table and choose **Remove app**. Check that the confirmation shows the app’s chosen name, then confirm with **Remove app**. The app leaves Home and its link stops working. The table, its rows and its sharing stay unchanged. Publishing again creates a fresh app and link.
 
 Only the table owner can publish or remove its app.
 
@@ -70,3 +86,15 @@ The long-term test is whether an independent author can ship a sophisticated app
 6. **Discover community work.** Once independent authors need discovery, use `stube-contrib` as a reviewed catalogue of publisher identities, repository locations and metadata. Generate a static index of validated releases. Authors keep their source and release cadence. Listing confers no runtime authority. Direct and offline installation remain available.
 
 The distribution proof is a third party publishing two versions, a household installing the first, declining an expanded permission in the second and continuing to use and export its data. Decide the runtime implementation, signature format, key rotation and catalogue governance in their owning changes.
+
+<!-- contributors -->
+
+## Capture Hub household apps screenshots
+
+From `clients/apps/general`, opt in to save real-widget renders of the launcher and published table flow with synthetic data in compact and wide layouts, in both Day and Evening themes:
+
+```bash
+HUB_APP_SHOTS=/tmp/apps-hub-shots flutter test --no-pub test/hub_household_apps_test.dart --plain-name opt_in_household_apps_shots
+```
+
+<!-- /contributors -->

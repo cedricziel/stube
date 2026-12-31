@@ -347,7 +347,11 @@ pub enum BlobError {
     /// The stored content does not match its hash.
     #[error("the stored blob is corrupted")]
     Corrupted,
-    /// The storage backend failed; the message is for the log only.
+    /// The storage cannot be read or written now, as when its disk is not mounted. Try again
+    /// later: no content is known to be lost. The message is for the log only.
+    #[error("storage is not available: {0}")]
+    Unavailable(String),
+    /// The blob store failed otherwise; the message is for the log only.
     #[error("blob backend: {0}")]
     Backend(String),
 }
@@ -380,6 +384,10 @@ pub fn check_batch(contents: &[Bytes]) -> Result<(), BlobError> {
 pub const RANGE_NOT_SATISFIABLE: &str = "urn:stube:problem:blobs:range-not-satisfiable";
 /// The problem type of [`BlobError::DigestMismatch`].
 pub const DIGEST_MISMATCH: &str = "urn:stube:problem:blobs:digest-mismatch";
+/// The problem type of [`BlobError::Unavailable`], a 503 with `Retry-After`.
+pub const STORAGE_UNAVAILABLE: &str = "urn:stube:problem:blobs:storage-unavailable";
+/// How many seconds a client waits before it asks [`BlobError::Unavailable`] storage again.
+const RETRY_AFTER_SECONDS: &str = "60";
 /// The problem type of [`BlobError::Corrupted`].
 pub const BLOB_CORRUPTED: &str = "urn:stube:problem:blobs:blob-corrupted";
 
@@ -414,6 +422,20 @@ impl From<BlobError> for Problem {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Blob corrupted",
             ),
+            BlobError::Unavailable(_) => {
+                tracing::warn!(%error, "a request needs storage that is not available");
+                Self::module(
+                    "blobs",
+                    "storage-unavailable",
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Storage is not available",
+                )
+                .with_detail("Storage is not available right now. Try again later.")
+                .with_header(
+                    header::RETRY_AFTER,
+                    HeaderValue::from_static(RETRY_AFTER_SECONDS),
+                )
+            }
             // A module passing another module's owner is a bug in that module.
             BlobError::ForeignOwner | BlobError::Backend(_) => Self::internal(&error),
         }
@@ -428,8 +450,9 @@ pub trait Blobs: Send + Sync {
         std::time::Duration::from_secs(24 * 60 * 60)
     }
 
-    /// The storage used and left in `scope`'s household for its principal; `None`
-    /// where the store cannot tell or nobody is acting.
+    /// The storage used and left in `scope`'s household for its principal; `None` where the
+    /// store cannot tell. A job is told what the household holds and what work in the
+    /// background may still take, which leaves room to uploads.
     ///
     /// # Errors
     ///
@@ -758,6 +781,11 @@ mod tests {
             (BlobError::DigestMismatch, DIGEST_MISMATCH, 400),
             (BlobError::Corrupted, BLOB_CORRUPTED, 500),
             (
+                BlobError::Unavailable("no disk on fire".into()),
+                STORAGE_UNAVAILABLE,
+                503,
+            ),
+            (
                 BlobError::Backend("disk on fire".into()),
                 "urn:stube:problem:internal",
                 500,
@@ -781,6 +809,10 @@ mod tests {
             response.headers().get(header::CONTENT_RANGE).unwrap(),
             "bytes */5000"
         );
+        let response = axum::response::IntoResponse::into_response(Problem::from(
+            BlobError::Unavailable("no disk".into()),
+        ));
+        assert_eq!(response.headers().get(header::RETRY_AFTER).unwrap(), "60");
         for scope in [
             QuotaScope::Household,
             QuotaScope::Account,

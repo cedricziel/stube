@@ -9,7 +9,7 @@ import { page } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
 import { pathId } from "../../src/api.ts";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 import { HOME, SETTINGS, SPACES, fileId, filesContext, folder, folderId, node, problem } from "../../test/fixtures.ts";
 
 const picture = (n: number, name: string) => node(fileId(n), name, { media_type: "image/jpeg", size: 2_400_000 });

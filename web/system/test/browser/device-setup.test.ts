@@ -13,7 +13,7 @@ const details = {
   household: "Example family",
   username: "ada",
   device: "iPhone",
-  apps: ["Calendar", "Contacts"],
+  apps: ["Calendar", "Contacts", "Tasks"],
 };
 
 /** Opens the server's page with `hash`, as identity renders it. */
@@ -92,9 +92,12 @@ describe("Device setup page", () => {
     await screen.findByText("Example family");
 
     expect(document.body.textContent).toContain(
-      "With someone else’s link, what you add to your calendar and contacts goes to them.",
+      "With someone else’s link, what you add to Calendar, Contacts and Tasks on this device goes to them.",
     );
     expect(document.body.textContent).toContain("remove those accounts first");
+    expect(document.body.textContent).toContain(
+      "Adds Calendar, Contacts and Tasks of Example family",
+    );
   });
 
   it("lets a person try again when no file arrived", async () => {
@@ -178,6 +181,22 @@ describe("Device setup page", () => {
       ).filter(Boolean),
     ).toEqual([action]);
     vi.restoreAllMocks();
+  });
+
+  it("names the app that shows the lists, only with Tasks", async () => {
+    const step = () => document.getElementById("setup-own");
+    open(`#${TOKEN}`, () => Response.json({ ...details, own: ["Tasks"] }));
+    await screen.findByText("Example family");
+    expect(step()?.hidden).toBe(false);
+    expect(step()?.textContent).toBe(
+      "For Tasks, also install Tasks.org. DAVx5 syncs your lists, and Tasks.org shows them.",
+    );
+    document.body.replaceChildren();
+    open(`#${TOKEN}`, () =>
+      Response.json({ ...details, apps: ["Calendar"], own: [] }),
+    );
+    await screen.findByText("Example family");
+    expect(step()?.hidden).toBe(true);
   });
 
   it("asks for the Android link with its own button", async () => {

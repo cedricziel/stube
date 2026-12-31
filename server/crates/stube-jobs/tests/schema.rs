@@ -176,3 +176,61 @@ async fn instance_tx_after_household_tx_on_same_connection_claims_without_error(
     expected.sort();
     assert_eq!(claimed, expected);
 }
+
+macro_rules! m {
+    ($version:literal, $name:literal) => {
+        stube_sdk::Migration {
+            version: $version,
+            name: $name,
+            sql: include_str!(concat!("../migrations/000", $version, "_", $name, ".sql")),
+        }
+    };
+}
+const JOBS_BEFORE_AUTOMATION: [stube_sdk::Migration; 6] = [
+    m!(1, "jobs"),
+    m!(2, "jobs_finished"),
+    m!(3, "events"),
+    m!(4, "event_backfill"),
+    m!(5, "event_backfill_generation"),
+    m!(6, "jobs_admin_listing"),
+];
+
+#[tokio::test]
+async fn automation_parent_migrates_existing_rows() {
+    let test_db = TestDb::new().await.unwrap();
+    let db = test_db.db();
+    let old = stube_db::migrate::MigrationSource::core("jobs", &JOBS_BEFORE_AUTOMATION);
+    migrate(db, &[stube_db::core_migrations(), old])
+        .await
+        .unwrap();
+    let a = household(db, "A").await;
+    let old_job = job(db, Some(a)).await;
+    let old_event = Uuid::now_v7();
+    let source = ModuleTxSource::new(db.clone(), "records").unwrap();
+    let mut tx = source.begin(&TxScope::for_job(a, "test")).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core.events (id, household_id, type, module, subject, envelope) \
+         VALUES ($1, $2, 'dev.stube.records.record.updated', 'records', $3, '{}'::jsonb)",
+    )
+    .bind(old_event)
+    .bind(a.uuid())
+    .bind(format!("stube:tables:record:{old_event}"))
+    .execute(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    migrate(db, &[stube_jobs::migrations()]).await.unwrap();
+    let mut tx = db.instance_tx().await.unwrap();
+    let parents: (Option<Uuid>, Option<Uuid>) = sqlx::query_as(
+        "SELECT j.automation_parent, e.automation_parent \
+         FROM core.jobs j CROSS JOIN core.events e \
+         WHERE j.id = $1 AND e.id = $2",
+    )
+    .bind(old_job)
+    .bind(old_event)
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(parents, (None, None));
+}

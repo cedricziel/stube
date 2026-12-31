@@ -4,11 +4,11 @@
   import { SvelteMap, SvelteSet, SvelteURLSearchParams } from "svelte/reactivity";
   import type { ModuleContext, Route } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
-  import { Button, EmptyState, focusedElement, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, type Point } from "@stube/ui";
+  import { Button, EmptyState, focusedElement, Icon, itemMenu, Menu, ProblemView, RadioGroup, Spinner, provideUiTexts, type Point, type UiTexts } from "@stube/ui";
   import Download from "./Download.svelte";
   import FootLine from "./FootLine.svelte";
   import { offersDownload } from "./save-original.ts";
-  import Albums from "./Albums.svelte";
+  import Lazy from "./Lazy.svelte";
   import AssetLink from "./AssetLink.svelte";
   import PhotoTile from "./PhotoTile.svelte";
   import {
@@ -26,9 +26,10 @@
   import SelectionBar from "./SelectionBar.svelte";
   import { ACCEPT, homeRoot, inSessionHousehold } from "./upload-destination.ts";
   import { uploads } from "./uploads.ts";
+  import { uploadTexts } from "./texts/upload-en.ts";
   import { provideUploading } from "./upload-context.ts";
   import Viewer from "./Viewer.svelte";
-  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, type AlbumSummary } from "./albums.ts";
+  import { ALBUMS_PATH, addBlock, albumPath, canUseAlbums, parseAlbumRoute, readProblem, type AlbumSummary } from "./albums.ts";
   import NewAlbum from "./NewAlbum.svelte";
   import AlbumMenu from "./AlbumMenu.svelte";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
@@ -38,6 +39,7 @@
   import AddToAlbum from "./AddToAlbum.svelte";
   import { provideCaller } from "./members.ts";
   import { emptyState } from "./empty-state.ts";
+  import { photosTexts, translated } from "./texts/index.ts";
   import { leavesView, type StateFlag } from "./state.ts";
   import {
     coverage,
@@ -80,8 +82,15 @@
   // Fetched beside the timeline rather than with it; see the module's bundle budget.
   const phoneBackups = import("./PhoneBackups.svelte");
   phoneBackups.catch(() => undefined);
+  const mountedPhotos = import("./Mounted.svelte");
+  mountedPhotos.catch(() => undefined);
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let { ctx, uiTexts }: { ctx: ModuleContext; uiTexts?: UiTexts | undefined } = $props();
+  // For the shared panels inside, so that the window speaks one language.
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
+  const texts = photosTexts();
   /**
    * The route of the timeline: the last one that was not the Albums screen or a single asset. The
    * timeline keeps working from it while either is on top, so it is neither reset nor reloaded.
@@ -100,6 +109,7 @@
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
+      words: uploadTexts(),
     });
   });
   /** A link, and a person without a home space, have nowhere to upload to. */
@@ -128,7 +138,7 @@
     importLibrary ??= import("./ImportLibrary.svelte");
     importLibrary.catch(() => {
       importLibrary = undefined;
-      void announce("The import could not be opened. Try again.");
+      void announce(texts.timeline.importFailed);
     });
     importing = true;
   }
@@ -149,6 +159,15 @@
   provideCaller(untrack(() => ctx.session.accountId));
   /** Whether the member may use albums; a link or a guest has neither the screen nor its way in. */
   const albumsAllowed = untrack(() => canUseAlbums(ctx.session));
+  // The Albums screen is a part of its own, so that the window starts without it. It is asked for
+  // at once, to be there when it is wanted; a failure is said where it is shown.
+  const loadAlbums = (): Promise<typeof import("./Albums.svelte")> => import("./Albums.svelte");
+  let albumsPart: typeof import("./Albums.svelte") | undefined = $state.raw();
+  if (albumsAllowed)
+    loadAlbums().then(
+      (part) => (albumsPart = part),
+      () => undefined,
+    );
   /** What the route asks of the Albums section, `null` outside it and for a session without albums. */
   const albumRoute = $derived(albumsAllowed ? parseAlbumRoute(current.path) : null);
   const onAlbums = $derived(albumRoute !== null);
@@ -184,9 +203,14 @@
   }
   /** Kept here, as the tabs move from one title line to the other. */
   let albumNews = $state(0);
+  /** The tab whose focus waits for a title line that is not there yet. */
+  let heldFocus: "albums" | null = null;
   function selectSection(section: "timeline" | "albums"): void {
+    heldFocus = null;
     // The tabs of the other title line take over, and the chosen one keeps the focus.
-    if (focusedElement()?.closest("nav[aria-label='Photos sections']")) {
+    if (focusedElement()?.closest("nav[data-photos-sections]")) {
+      // The albums line comes with its screen, which may still be on its way.
+      if (section === "albums") heldFocus = section;
       void tick().then(() => {
         focusSection(section);
       });
@@ -196,8 +220,16 @@
   }
 
   const focusSection = (section: string): void => {
-    page?.querySelector<HTMLElement>(`nav[aria-label='Photos sections'] [data-section='${section}']`)?.focus();
+    page?.querySelector<HTMLElement>(`nav[data-photos-sections] [data-section='${section}']`)?.focus();
   };
+
+  /** Somebody who has moved on meanwhile keeps their place. */
+  function tabsShown(): void {
+    const held = heldFocus;
+    heldFocus = null;
+    const at = focusedElement();
+    if (held && (!at || at === document.body)) focusSection(held);
+  }
 
   /** The timeline's own query, which the Timeline tab goes back to. */
   const timelineQuery = $derived(route.query.toString());
@@ -234,7 +266,7 @@
     const size = selection.ids.size;
     if (size === announcedCount) return;
     announcedCount = size;
-    void announce(`${String(size)} selected`);
+    void announce(texts.selection.count(size));
   });
   // What the grid no longer holds leaves the selection. A month whose read failed in a way that may
   // pass keeps its items (see `keepsItems`), so its tiles stay selected; one that is gone or not
@@ -247,7 +279,7 @@
     selection = pruneSelection(selection, held);
   });
   function choose(change: Change): void {
-    if (change.refused) void announce(`You can select up to ${String(SELECTION_CAP)} photos`);
+    if (change.refused) void announce(texts.selection.cap(SELECTION_CAP));
     else selection = change.selection;
   }
   // A range or a month waits for the months it covers; the grid is busy meanwhile. Every action that
@@ -280,7 +312,7 @@
       const active = document.activeElement;
       if (!active || active === document.body) viewport?.focus();
     });
-    if (wasSelecting && announceExit) void announce("0 selected");
+    if (wasSelecting && announceExit) void announce(texts.selection.count(0));
   }
 
   let selectToggle: HTMLElement | undefined = $state();
@@ -292,7 +324,7 @@
     const hint = one === undefined ? {} : { hint: "F" };
     return [
       ...(albumsAllowed
-        ? [{ id: "add", label: "Add to album", keep: true, disabled: bulkBusy, onselect: () => {
+        ? [{ id: "add", label: texts.selection.addToAlbum, keep: true, disabled: bulkBusy, onselect: () => {
             openAdd(one);
           } }]
         : []),
@@ -300,7 +332,7 @@
         ? [
             {
               id: "favourite",
-              label: labels.favourite,
+              label: texts.selection.actions[labels.favourite],
               loading: bulkBusy,
               ...hint,
               onselect: () => void bulk("favourite", labels.favourite === "Favourite", one),
@@ -311,7 +343,7 @@
         ? [
             {
               id: "archive",
-              label: labels.archived,
+              label: texts.selection.actions[labels.archived],
               loading: bulkBusy,
               onselect: () => void bulk("archived", labels.archived === "Archive", one),
             },
@@ -328,7 +360,7 @@
         ? [
             {
               id: "month",
-              label: `Select ${monthLabel(current.key)}`,
+              label: texts.selection.month(monthLabel(current.key, texts.locale)),
               pressed:
                 covered === "all" ? ("true" as const) : covered === "some" ? ("mixed" as const) : ("false" as const),
               onselect: () => void selectMonth(current),
@@ -346,7 +378,7 @@
   function openAdd(one?: string): void {
     const ids = one === undefined ? [...selection.ids] : [one];
     if (bulkBusy || ids.length === 0) return;
-    const block = addBlock(ids.length);
+    const block = addBlock(ids.length, texts);
     if (block !== null) {
       void announce(block);
       return;
@@ -523,7 +555,7 @@
     const baseline = intent;
     let own = 0;
     bulkBusy = true;
-    const counts = await writeState(ctx.api, ids, flag, value, ctx.signal);
+    const counts = await writeState(ctx.api, ids, flag, value, ctx.signal, texts);
     if ("failed" in counts) {
       if (!current()) return;
       bulkBusy = false;
@@ -549,7 +581,7 @@
       }
       own = intent - before;
     }
-    const summary = bulkSummary(flag, value, counts.updated, counts.missing);
+    const summary = bulkSummary(flag, value, counts.updated, counts.missing, texts);
     if (one === undefined || flag === "archived") ctx.toast(summary);
     else void announce(summary);
     await revalidate();
@@ -591,7 +623,6 @@
     if (started !== generation || intent !== mine) return "stale";
     return covered.every(usable) ? "ok" : "failed";
   }
-  const UNLOADED = "Some months couldn't be loaded; nothing was selected";
   /**
    * Selects from the anchor to the asset, reading the months in between that are not loaded yet.
    * The anchor is the one at the start (or `from`, where there was none), so a range that was slow
@@ -610,7 +641,7 @@
     const outcome = await ensureMonths(span(), mine);
     if (outcome === "stale") return;
     if (outcome === "failed") {
-      void announce(UNLOADED);
+      void announce(texts.timeline.monthsUnread);
       return;
     }
     const ordered = span().flatMap(monthIdsOf);
@@ -622,7 +653,7 @@
       const outcome = await ensureMonths([bucket], mine);
       if (outcome === "stale") return;
       if (outcome === "failed") {
-        void announce(UNLOADED);
+        void announce(texts.timeline.monthsUnread);
         return;
       }
     }
@@ -636,8 +667,8 @@
   /** Whether the page is narrow enough (720 px) for the scrubber to be a rail beside the grid. */
   let pageWidth = $state(0);
   const compact = $derived(pageWidth > 0 && pageWidth <= 720);
-  /** Below 390 px the word Upload does not fit beside the tabs; its icon stands for it. */
-  const slim = $derived(pageWidth > 0 && pageWidth < 390);
+  /** Where the word Upload does not fit beside the tabs, its icon stands for it. A translation is longer. */
+  const slim = $derived(pageWidth > 0 && pageWidth < (translated() ? 440 : 390));
   /** `--space-16`, which the row height is counted in. */
   let spaceUnit = $state(64);
   let viewport: HTMLDivElement | undefined = $state();
@@ -649,11 +680,9 @@
   const archive = $derived(view === "archive");
   /** The view filter lists the caller's own favourites, which a share link has none of. */
   const members = $derived(ctx.session.kind !== "link");
-  const KINDS: readonly { value: string; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "photo", label: "Photos" },
-    { value: "video", label: "Videos" },
-  ];
+  const KINDS: readonly { value: string; label: string }[] = (["all", "photo", "video"] as const).map(
+    (value) => ({ value, label: texts.timeline.kinds[value] }),
+  );
   let views: HTMLElement | undefined = $state();
   /** The media type the route filters by; anything but a video or photo means every kind. */
   const mediaKind = $derived.by(() => {
@@ -662,11 +691,11 @@
   });
   /** What the requests carry: no `kind` for every kind, never a value the route holds unchecked. */
   const kind = $derived(mediaKind === "all" ? null : mediaKind);
-  const emptyText = $derived(emptyState(view, mediaKind));
+  const emptyText = $derived(emptyState(view, mediaKind, texts));
 
   /** "Sun 12 July": the month's title above says the year. */
   const dayLabel = (date: string): string =>
-    new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "long" }).format(
+    new Intl.DateTimeFormat(texts.locale, { weekday: "short", day: "numeric", month: "long" }).format(
       new Date(`${date}T12:00:00`),
     );
 
@@ -697,13 +726,15 @@
     ctx.navigate(text ? `${route.path}?${text}` : route.path);
   }
 
-  const placeTitle = $derived(favourites ? "Favourites" : archive ? "Archive" : "Timeline");
+  const placeTitle = $derived(
+    favourites ? texts.sidebar.favourites : archive ? texts.sidebar.archive : texts.nav.timeline,
+  );
 
   /** Where the focus goes when the grid has gone: the sidebar's current view, or the chosen pill. */
   const viewControl = (): HTMLElement | null =>
     (compact
       ? views?.querySelector<HTMLElement>("input:checked")
-      : page?.querySelector<HTMLElement>("nav[aria-label='Photos sections'] [aria-current='page']")) ??
+      : page?.querySelector<HTMLElement>("nav[data-photos-sections] [aria-current='page']")) ??
     null;
 
   let hadBuckets = false;
@@ -925,6 +956,7 @@
         kind,
         job.previous?.etag ?? null,
         job.signal,
+        texts.timeline.loadFailed,
       )
         .then((response) => {
           if (job.generation !== generation) return;
@@ -954,13 +986,7 @@
         })
         .catch((error: unknown) => {
           if (ctx.signal.aborted || job.generation !== generation) return;
-          const failure =
-            error instanceof ProblemError
-              ? error
-              : new ProblemError(
-                  { title: "The month could not be loaded", status: 500 },
-                  new Response(null, { status: 500 }),
-                );
+          const failure = readProblem(error, texts.timeline.monthFailed);
           const keep = keepsItems(error);
           contents = {
             ...contents,
@@ -1052,7 +1078,14 @@
   async function refreshList(): Promise<boolean> {
     const started = generation;
     try {
-      const response = await fetchBuckets(ctx.api, view, kind, listEtag, loadSignal);
+      const response = await fetchBuckets(
+        ctx.api,
+        view,
+        kind,
+        listEtag,
+        loadSignal,
+        texts.timeline.loadFailed,
+      );
       if (started !== generation) return false;
       if (response.unchanged) return true;
       buckets = response.value ?? [];
@@ -1065,13 +1098,8 @@
       listFailed = true;
       // As for a month: what may pass takes nothing off the screen, nor a dialog open over it.
       if (buckets.length > 0 && keepsItems(error)) return true;
-      problem =
-        error instanceof ProblemError
-          ? error
-          : new ProblemError(
-              { title: "The timeline could not be loaded", status: 500 },
-              new Response(null, { status: 500 }),
-            );
+      // Also one the server does not explain offers another try.
+      problem = readProblem(error, texts.timeline.loadFailed);
       return true;
     } finally {
       if (started === generation) loading = false;
@@ -1194,7 +1222,7 @@
     refocusSection = untrack(() => {
       if (now === navCompact) return null;
       const focused = focusedElement();
-      return focused instanceof HTMLElement && focused.closest("nav[aria-label='Photos sections']")
+      return focused instanceof HTMLElement && focused.closest("nav[data-photos-sections]")
         ? (focused.dataset["section"] ?? null)
         : null;
     });
@@ -1335,14 +1363,14 @@
       return [
         ...menuOf(actionsOn(chosen)),
         ...(offersDownload(ctx) && downloadButton?.ready()
-          ? [{ id: "download", label: "Download", onselect: downloadButton.start }]
+          ? [{ id: "download", label: texts.download.label, onselect: downloadButton.start }]
           : []),
       ];
     }
     return [
       {
         id: "open",
-        label: "Open",
+        label: texts.selection.open,
         hint: "Enter",
         onselect: () => {
           viewerOpen = true;
@@ -1352,7 +1380,7 @@
         ? [
             {
               id: "select",
-              label: "Select",
+              label: texts.selection.select,
               onselect: () => {
                 selecting = true;
                 toggleTile(asset.id);
@@ -1583,28 +1611,28 @@
 
 {#snippet barJump()}
   <label class="scrubber">
-    <span class="spoken">Jump to month</span>
+    <span class="spoken">{texts.timeline.jumpToMonth}</span>
     {@render scrubber()}
   </label>
 {/snippet}
 
 {#snippet monthJump(holding = false)}
   <label class="scrubber">
-    <span class="spoken">Jump to month</span>
+    <span class="spoken">{texts.timeline.jumpToMonth}</span>
     {#if holding}
       <input type="range" disabled />
     {:else}
       {@render scrubber()}
     {/if}
-    <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+    <span class="scrubbed">{monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}</span>
   </label>
 {/snippet}
 
 {#snippet scrubber()}
   <input
     bind:this={scrubberInput}
-    aria-label="Jump to month"
-    aria-valuetext={monthLabel(activeBucket?.key ?? "2000-01")}
+    aria-label={texts.timeline.jumpToMonth}
+    aria-valuetext={monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}
     type="range"
     min="0"
     max={buckets.length - 1}
@@ -1623,7 +1651,7 @@
 {/snippet}
 
 {#snippet sections(current: "timeline" | "albums")}
-  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} />
+  <PhotosNav api={ctx.api} signal={ctx.signal} {changes} {current} onselect={selectSection} bind:news={albumNews} onshown={tabsShown} />
 {/snippet}
 
 {#snippet timelineTabs()}
@@ -1649,10 +1677,21 @@
   {/await}
 {/snippet}
 
+{#snippet mountedLine()}
+  <!-- As with the phones, a part that cannot be fetched leaves the line out. -->
+  {#await mountedPhotos then { default: Mounted }}
+    <Mounted api={ctx.api} signal={ctx.signal} />
+  {:catch}
+    <!-- Left out. -->
+  {/await}
+{/snippet}
+
 {#snippet foot()}
+  {@render mountedLine()}
   <!-- An export is a download on a computer, so Hub leaves the way in out. -->
   {#if canUpload && offersDownload(ctx)}
-    <FootLine onclick={openImport}>Import an exported library</FootLine>
+    <FootLine onclick={openImport}>{texts.timeline.importExported}</FootLine
+    >
   {/if}
   {@render phoneLine()}
 {/snippet}
@@ -1660,7 +1699,7 @@
 <!-- The button does by keyboard what a drop does. -->
 <main
   class="photos"
-  aria-label="Photos"
+  aria-label={texts.timeline.photos}
   data-route={current.path}
   bind:this={page}
   ondragover={dragOver}
@@ -1674,7 +1713,7 @@
       onclick={() => {
         viewport?.focus();
         if (!gridActive) moveActive(0);
-      }}>Skip to photos</button
+      }}>{texts.timeline.skip}</button
     >
   {/if}
   {#if members && !compact}
@@ -1685,7 +1724,11 @@
         ? albumRoute.kind === "detail"
           ? albumRoute.id
           : "albums"
-        : placeTitle.toLowerCase()}
+        : favourites
+          ? "favourites"
+          : archive
+            ? "archive"
+            : "timeline"}
       albums={albumsAllowed}
       {changes}
       onview={showView}
@@ -1705,30 +1748,34 @@
   <div class="main">
   {#if albumRoute}
     {#key created}
-    <Albums
-      {ctx}
-      api={ctx.api}
-      signal={ctx.signal}
-      route={albumRoute}
-      onnavigate={(path: string) => {
-        ctx.navigate(path);
-      }}
-      openFile={(id: string) => ctx.objects.open(id)}
-      onannounce={(message: string) => {
-        void announce(message);
-      }}
-      onchange={() => {
-        changes += 1;
-      }}
-      onmenu={askAlbum}
-      step={albumStep}
-      onstepped={() => {
-        albumStep = null;
-      }}
-      phones={compact ? foot : undefined}
-      tabs={compact && albumsAllowed ? albumTabs : undefined}
-      phonesFirst={phoneStatus?.attention ?? false}
-    />
+    <Lazy load={loadAlbums} loaded={albumsPart}>
+      {#snippet children({ default: Albums })}
+        <Albums
+          {ctx}
+          api={ctx.api}
+          signal={ctx.signal}
+          route={albumRoute}
+          onnavigate={(path: string) => {
+            ctx.navigate(path);
+          }}
+          openFile={(id: string) => ctx.objects.open(id)}
+          onannounce={(message: string) => {
+            void announce(message);
+          }}
+          onchange={() => {
+            changes += 1;
+          }}
+          onmenu={askAlbum}
+          step={albumStep}
+          onstepped={() => {
+            albumStep = null;
+          }}
+          phones={compact ? foot : undefined}
+          tabs={compact && albumsAllowed ? albumTabs : undefined}
+          phonesFirst={phoneStatus?.attention ?? false}
+        />
+      {/snippet}
+    </Lazy>
     {/key}
   {/if}
   {#if assetRoute}
@@ -1747,7 +1794,7 @@
     />
   {/if}
   <div class="pane" hidden={onAlbums || (assetRoute !== null && assetStatus !== "ready")}>
-  <header class="topbar" class:narrow={compact} class:slim>
+  <header class="topbar" class:narrow={compact} class:slim class:tight={pageWidth > 0 && pageWidth < 340} class:crowded={pageWidth > 0 && pageWidth < 370}>
     <!-- The toolbar keeps its place under the selection bar, so the grid does not move. -->
     <div class="normal" style:visibility={selecting ? "hidden" : null} inert={selecting}>
     {#if compact && albumsAllowed && !onAlbums}
@@ -1761,7 +1808,7 @@
       <div class="pills" bind:this={views}>
         <RadioGroup
           variant="chips"
-          legend="Media type"
+          legend={texts.timeline.mediaType}
           options={KINDS}
           value={mediaKind}
           name="photos-kind"
@@ -1783,13 +1830,13 @@
             selecting = true;
             viewport?.focus();
           }}
-        >Select</Button>
+        >{texts.timeline.select}</Button>
       </span>
     {/if}
     {#if canUpload}
-      <Button variant="primary" class={slim ? "slim-upload" : ""} title="Upload" onclick={() => picker?.click()}>
+      <Button variant="primary" class={slim ? "slim-upload" : ""} title={texts.timeline.upload} onclick={() => picker?.click()}>
         {#if slim}<Icon name="upload" />{/if}
-        <span class:unseen={slim}>Upload</span>
+        <span class:unseen={slim}>{texts.timeline.upload}</span>
       </Button>
       <input
         bind:this={picker}
@@ -1808,11 +1855,11 @@
       <div class="pills filters" bind:this={views}>
         <RadioGroup
           variant="chips"
-          legend="Show"
+          legend={texts.timeline.show}
           options={[
             ...KINDS,
-            { value: "favourites", label: "Favourites" },
-            { value: "archive", label: "Archive" },
+            { value: "favourites", label: texts.sidebar.favourites },
+            { value: "archive", label: texts.sidebar.archive },
           ]}
           value={favourites || archive ? view : mediaKind}
           name="photos-view"
@@ -1839,7 +1886,7 @@
 
 
   {#if loading}
-    <div class="state"><Spinner label="Loading Photos timeline" /></div>
+    <div class="state"><Spinner label={texts.timeline.loading} /></div>
   {:else if problem}
     <div class="state"><ProblemView {problem} onretry={() => {
       void initialize();
@@ -1855,7 +1902,7 @@
       class="timeline"
       class:phone={compact}
       role="listbox"
-      aria-label="Photo timeline"
+      aria-label={texts.timeline.grid}
       aria-multiselectable={selecting ? "true" : undefined}
       aria-busy={ranging ? "true" : undefined}
       aria-activedescendant={activeTileId ?? (activeBucket ? `month-${activeBucket.key}` : undefined)}
@@ -1873,7 +1920,7 @@
           id="month-{layout.bucket.key}"
           class="month"
           role="group"
-          aria-label="{monthLabel(layout.bucket.key)} ({layout.bucket.count} items)"
+          aria-label={texts.timeline.month(monthLabel(layout.bucket.key, texts.locale), layout.bucket.count)}
           data-month-key={layout.bucket.key}
           data-count={layout.bucket.count}
           data-loaded={state?.status === "ready"}
@@ -1881,7 +1928,7 @@
           style:height="{layout.height}px"
         >
           <div class="month-head" style:block-size="{monthHead}px">
-            <h2>{monthLabel(layout.bucket.key)}</h2>
+            <h2>{monthLabel(layout.bucket.key, texts.locale)}</h2>
             {#if selecting}
               <!-- For the pointer only: the header's "Select <month>" button is the keyboard's way. -->
               <button
@@ -1908,9 +1955,9 @@
               void loadMonth(layout.bucket);
             }} />
           {:else if state?.status === "loading" && !state.refreshing}
-            <div class="month-state"><Spinner label="Loading {monthLabel(layout.bucket.key)}" /></div>
+            <div class="month-state"><Spinner label={texts.timeline.loadingMonth(monthLabel(layout.bucket.key, texts.locale))} /></div>
           {:else if showsTiles(state) && state?.items.length === 0}
-            <p class="month-state">No photos in this month.</p>
+            <p class="month-state">{texts.timeline.emptyMonth}</p>
           {:else if state?.items.length}
             {@const rows = layout.rows}
             <div class="tile-canvas" role="presentation" style:height="{rows?.height ?? 0}px">
@@ -1956,13 +2003,13 @@
           class:shown={stripShown}
           aria-hidden="true"
           style:top="calc(var(--touch-target) / 2 + (100% - var(--touch-target)) * {activeIndex / Math.max(1, buckets.length - 1)})"
-        >{monthLabel(activeBucket?.key ?? "2000-01")}</span>
+        >{monthLabel(activeBucket?.key ?? "2000-01", texts.locale)}</span>
       </div>
     {/if}
     </div>
     <Menu
       id="{menuId}-item"
-      label={menuLabel(onSelection ? selection.ids.size : 0)}
+      label={menuLabel(onSelection ? selection.ids.size : 0, texts)}
       items={menuItems}
       at={menu?.at ?? null}
       ontoggle={(open: boolean) => {
@@ -2106,6 +2153,10 @@
     min-block-size: 0;
     padding: var(--space-1) var(--space-3);
   }
+  /* The smallest phones give up some margin, so that a row fits with wider fonts too. */
+  .topbar.narrow.tight {
+    padding-inline: var(--space-2);
+  }
   /* Select and Upload move to a further line together. */
   .buttons {
     display: flex;
@@ -2128,6 +2179,10 @@
   }
   .spacer {
     flex: 1;
+  }
+  /* The buttons push themselves to the end; an empty box would cost its gap. */
+  .topbar.narrow .spacer {
+    display: none;
   }
   .pills :global(label) {
     box-sizing: border-box;
@@ -2152,8 +2207,11 @@
     padding-inline: var(--space-2);
   }
   /* So that all five stay on one line at 360 px, and the photos start higher. */
-  .slim .filters :global(label) {
+  .crowded .filters :global(label) {
     padding-inline: var(--space-1);
+  }
+  .crowded .filters :global(.group) {
+    gap: calc(var(--space-1) / 2);
   }
   h1 {
     margin: 0;

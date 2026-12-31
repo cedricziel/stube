@@ -12,6 +12,7 @@ import 'backup/icloud_download.dart';
 import 'backup/item_picture.dart';
 import 'backup/restore_check.dart';
 import 'device_word.dart';
+import 'photos_backup_run_card.dart';
 import 'photos_backup_status.dart';
 import 'texts/backup_headline_words.dart';
 import 'texts/backup_list_words.dart';
@@ -41,6 +42,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
     this.onTryAgain,
     this.downloading,
     this.onReload,
+    this.onUseMobileData,
     this.actions,
     this.bottom,
     this.start = const BackupStartsAllTime(),
@@ -94,6 +96,12 @@ class PhotosBackupStatusScreen extends StatelessWidget {
 
   /// The person asked to read the backup state again; offered only when it could not be read.
   final VoidCallback? onReload;
+
+  /// The person asked to let photos go over mobile data, with how many items wait and how
+  /// many of them are photos, where that is known. Offered while the backup waits for Wi-Fi
+  /// and photos may be among them; null where mobile data is allowed already or cannot be
+  /// changed.
+  final void Function(int items, int? photos)? onUseMobileData;
 
   /// Account-wide actions available from Backup.
   final List<Widget>? actions;
@@ -151,6 +159,7 @@ class PhotosBackupStatusScreen extends StatelessWidget {
                 onTryAgain: onTryAgain,
                 downloading: downloading,
                 onReload: onReload,
+                onUseMobileData: onUseMobileData,
                 now: now,
                 start: start,
                 selection: selection,
@@ -180,6 +189,7 @@ class _Body extends StatelessWidget {
     required this.onTryAgain,
     required this.downloading,
     required this.onReload,
+    required this.onUseMobileData,
     required this.now,
     required this.start,
     required this.selection,
@@ -210,6 +220,7 @@ class _Body extends StatelessWidget {
   final ValueChanged<String>? onTryAgain;
   final ValueListenable<ICloudDownload?>? downloading;
   final VoidCallback? onReload;
+  final void Function(int items, int? photos)? onUseMobileData;
   final DateTime Function() now;
 
   final BackupStart start;
@@ -371,8 +382,10 @@ class _Body extends StatelessWidget {
                   _StatusCard(
                     child: _Headline(
                       onRetryFailed: onRetryFailed,
+                      onUseMobileData: onUseMobileData,
                       status: status,
                       destination: destination,
+                      pictures: pictures,
                       range: range,
                       now: now,
                       start: start,
@@ -384,6 +397,11 @@ class _Body extends StatelessWidget {
                       unchecked: restore?.status.pending ?? false,
                     ),
                   ),
+                  if (status.phase == PhotosBackupPhase.backingUp)
+                    BackupRunStrips(
+                      progress: status.progress!,
+                      pictures: pictures,
+                    ),
                   if (status.phase == PhotosBackupPhase.unreadable &&
                       onReload != null)
                     Align(
@@ -557,6 +575,7 @@ class _Body extends StatelessWidget {
 class _Headline extends StatelessWidget {
   const _Headline({
     required this.onRetryFailed,
+    required this.onUseMobileData,
     required this.status,
     required this.now,
     required this.start,
@@ -567,9 +586,12 @@ class _Headline extends StatelessWidget {
     required this.unchecked,
     required this.destination,
     required this.range,
+    required this.pictures,
   });
 
+  final BackupItemPictures? pictures;
   final VoidCallback onRetryFailed;
+  final void Function(int items, int? photos)? onUseMobileData;
   final bool unchecked;
   final String? destination;
   final PhotosBackupRange? range;
@@ -694,16 +716,9 @@ class _Headline extends StatelessWidget {
         allBackedUp ? words.allBackedUp : _idleWords(words),
         style: style.titleMedium,
       ),
-      PhotosBackupPhase.backingUp => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Text(
-            words.backingUp(progress!.totalItems, progress.doneItems),
-            style: style.titleMedium,
-          ),
-          if (destination case final destination?)
-            Text(destination, style: muted),
-        ],
+      PhotosBackupPhase.backingUp => BackupRunHeader(
+        progress: progress!,
+        network: destination,
       ),
       PhotosBackupPhase.waiting || PhotosBackupPhase.paused => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -712,9 +727,39 @@ class _Headline extends StatelessWidget {
           PhotosTexts.of(context).backupWords,
           style.titleMedium,
           muted,
+          switch (status.heldSince) {
+            final since? => Text(
+              words.pausedAt(clockWords(context, since)),
+              style: muted,
+            ),
+            null => null,
+          },
         ),
       ),
     };
+    // What is saved and what is only on the phone, of the whole library; nothing while the
+    // library is not counted, or before a restored server was checked.
+    final saved = status.savedCount;
+    final open =
+        status.stillToSend +
+        status.failedCount +
+        (progress == null ? notRecorded ?? 0 : 0);
+    final library =
+        held &&
+            !counting &&
+            !unchecked &&
+            saved != null &&
+            open > 0 &&
+            (progress != null || notRecorded != null)
+        ? (saved: saved, waiting: open)
+        : null;
+    // What mobile data would be for. What the record does not hold yet is not known to be a
+    // photo or a video.
+    final mobileItems =
+        status.stillToSend + (progress == null ? notRecorded ?? 0 : 0);
+    final mobilePhotos = progress != null || notRecorded == 0
+        ? status.waitingPhotoCount
+        : null;
     final failed = status.lastRunError;
     final failedAtRest =
         status.phase == PhotosBackupPhase.idle && status.failedCount > 0;
@@ -726,17 +771,29 @@ class _Headline extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           if (!claimsNothing) ...<Widget>[
-            Row(
-              children: <Widget>[
-                _Mark(
-                  phase: status.phase,
-                  done: allBackedUp,
-                  failed: failedAtRest,
-                ),
-                SizedBox(width: tokens.space3),
-                Expanded(child: lead),
-              ],
-            ),
+            if (running)
+              lead
+            else if (held) ...<Widget>[
+              _Mark(
+                phase: status.phase,
+                done: false,
+                failed: false,
+                offline: _withoutNetwork(hold!),
+              ),
+              SizedBox(height: tokens.space3),
+              lead,
+            ] else
+              Row(
+                children: <Widget>[
+                  _Mark(
+                    phase: status.phase,
+                    done: allBackedUp,
+                    failed: failedAtRest,
+                  ),
+                  SizedBox(width: tokens.space3),
+                  Expanded(child: lead),
+                ],
+              ),
             SizedBox(height: tokens.space2),
           ],
           if (automatic &&
@@ -748,6 +805,8 @@ class _Headline extends StatelessWidget {
           ],
           // Below a headline about something else, else it is the headline above.
           if ((notRecorded ?? 0) > 0 &&
+              // The library's numbers below hold them already.
+              !(library != null && progress == null) &&
               status.phase != PhotosBackupPhase.backingUp &&
               !(status.phase == PhotosBackupPhase.idle &&
                   status.isClean &&
@@ -850,7 +909,20 @@ class _Headline extends StatelessWidget {
               style: style.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ],
-          if (held && status.stillToSend + status.failedCount > 0) ...<Widget>[
+          if (library case (:final saved, :final waiting)) ...<Widget>[
+            SizedBox(height: tokens.space2),
+            Text(
+              words.savedOnStube(saved, saved + waiting, waiting, deviceWord()),
+              style: style.bodyMedium,
+            ),
+            SizedBox(height: tokens.space3),
+            _SavedBar(value: saved / (saved + waiting)),
+            SizedBox(height: tokens.space1),
+            _BarEnds(words.saved(saved), words.waiting(waiting)),
+            SizedBox(height: tokens.space3),
+            StubeMessageBlock.info(message: words.skippedWhenContinued),
+          ] else if (held &&
+              status.stillToSend + status.failedCount > 0) ...<Widget>[
             SizedBox(height: tokens.space2),
             Text(
               words.keepThem(
@@ -861,32 +933,13 @@ class _Headline extends StatelessWidget {
             ),
             if (progress?.totalItems case final total?) ...<Widget>[
               SizedBox(height: tokens.space3),
-              ExcludeSemantics(
-                child: LinearProgressIndicator(
-                  value: progress!.doneItems / total,
-                  // The default track is the glow's soft tint, which reads as a second part.
-                  backgroundColor: scheme.outlineVariant,
-                ),
-              ),
+              _SavedBar(value: progress!.doneItems / total),
               SizedBox(height: tokens.space1),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: <Widget>[
-                  Flexible(
-                    child: Text(
-                      words.sent(progress.doneItems),
-                      style: style.bodySmall,
-                    ),
-                  ),
-                  Flexible(
-                    child: Text(
-                      // Of the same run as what was sent, which may still be among the
-                      // waiting ones until the server confirms it.
-                      words.waiting(progress.leftItems!),
-                      style: style.bodySmall,
-                    ),
-                  ),
-                ],
+              // Of the same run as what was sent, which may still be among the waiting ones
+              // until the server confirms it.
+              _BarEnds(
+                words.sent(progress.doneItems),
+                words.waiting(progress.leftItems!),
               ),
             ],
             SizedBox(height: tokens.space3),
@@ -900,7 +953,22 @@ class _Headline extends StatelessWidget {
               style: running ? style.bodyMedium : muted,
             ),
           ],
-          if (running) _Sending(progress: progress!),
+          if (running) BackupRunItem(progress: progress!, pictures: pictures),
+          // Also where nothing goes on by itself: a press on mobile data ends at once.
+          if (hold == PhotosBackupHold.waitingForWifi &&
+              mobileItems > 0 &&
+              mobilePhotos != 0)
+            if (onUseMobileData case final use?) ...<Widget>[
+              SizedBox(height: tokens.space3),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  key: const ValueKey('photos-backup-use-mobile-data'),
+                  onPressed: () => use(mobileItems, mobilePhotos),
+                  child: Text(words.useMobileData),
+                ),
+              ),
+            ],
           if (status.failedCount > 0) ...<Widget>[
             if (status.retryError) ...<Widget>[
               SizedBox(height: tokens.space3),
@@ -936,19 +1004,24 @@ class _Headline extends StatelessWidget {
     BackupWords all,
     TextStyle? headline,
     TextStyle? muted,
+    Widget? since,
   ) {
     final words = all.headline;
     if (_fullStorage(hold, words) case (final whose, final help)) {
-      return <Widget>[Text(whose, style: headline), Text(help)];
+      return <Widget>[Text(whose, style: headline), ?since, Text(help)];
     }
     final reason = hold.reasonOn(defaultTargetPlatform, words: all);
     if (_isHeadline(hold)) {
       return <Widget>[
-        Text(reason, style: headline),
+        // As `onWifi` does: large text does not break "Wi-Fi" at its hyphen.
+        Text(reason.replaceAll('Wi-Fi', 'Wi-\u2060Fi'), style: headline),
+        ?since,
         Text(
-          automatic || !status.holdEnded
-              ? words.goesOnByItself
-              : words.pressToCarryOn,
+          !(automatic || !status.holdEnded)
+              ? words.pressToCarryOn
+              : hold == PhotosBackupHold.waitingForWifi
+              ? words.goesOnByItselfOnWifi
+              : words.goesOnByItself,
           style: muted,
         ),
       ];
@@ -958,6 +1031,7 @@ class _Headline extends StatelessWidget {
         hold.needsPerson ? words.paused : words.waitingHeadline,
         style: headline,
       ),
+      ?since,
       Text(_reason(hold, all), style: hold.needsPerson ? null : muted),
     ];
   }
@@ -1197,7 +1271,15 @@ String _length(Duration length) =>
 
 /// The state as a picture. The words beside it say the same.
 class _Mark extends StatelessWidget {
-  const _Mark({required this.phase, required this.done, required this.failed});
+  const _Mark({
+    required this.phase,
+    required this.done,
+    required this.failed,
+    this.offline = false,
+  });
+
+  /// Whether the backup is held because the server cannot be reached as things are.
+  final bool offline;
 
   /// Whether items failed and nothing goes on.
   final bool failed;
@@ -1237,16 +1319,69 @@ class _Mark extends StatelessWidget {
         scheme.onPrimaryContainer,
       ),
     };
+    final held =
+        phase == PhotosBackupPhase.waiting || phase == PhotosBackupPhase.paused;
+    final corner = Radius.circular(tokens.radiusMd);
     return ExcludeSemantics(
       child: Container(
         width: tokens.space12,
         height: tokens.space12,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: fill,
-          borderRadius: BorderRadius.circular(tokens.radiusMd),
+          // A held backup's mark is an arch.
+          borderRadius: BorderRadius.vertical(
+            top: held ? Radius.circular(tokens.space12 / 2) : corner,
+            bottom: corner,
+          ),
         ),
-        child: Icon(icon, color: ink),
+        child: offline
+            ? StubeIcon('cloud-off', color: ink)
+            : Icon(icon, color: ink),
       ),
+    );
+  }
+}
+
+bool _withoutNetwork(PhotosBackupHold hold) => const {
+  PhotosBackupHold.waitingForWifi,
+  PhotosBackupHold.offline,
+  PhotosBackupHold.roaming,
+  PhotosBackupHold.serverUnreachable,
+}.contains(hold);
+
+/// How much of it is saved; the words around it say the same.
+class _SavedBar extends StatelessWidget {
+  const _SavedBar({required this.value});
+
+  final double value;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: LinearProgressIndicator(
+      value: value,
+      // The default track is the glow's soft tint, which reads as a second part.
+      backgroundColor: Theme.of(context).colorScheme.outlineVariant,
+    ),
+  );
+}
+
+/// The words at the two ends of a [_SavedBar].
+class _BarEnds extends StatelessWidget {
+  const _BarEnds(this.start, this.end);
+
+  final String start;
+  final String end;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.bodySmall;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: <Widget>[
+        Flexible(child: Text(start, style: style)),
+        Flexible(child: Text(end, style: style)),
+      ],
     );
   }
 }
@@ -1374,80 +1509,6 @@ class _StatusCard extends StatelessWidget {
   }
 }
 
-/// The item under way and how far the run is, below a hairline; the bar turns without figures
-/// while the total is not known.
-class _Sending extends StatelessWidget {
-  const _Sending({required this.progress});
-
-  final PhotosBackupProgress progress;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>()!;
-    final style = Theme.of(context).textTheme;
-    final words = PhotosTexts.of(context).backupWords.lists;
-    final total = progress.totalItems;
-    final left = progress.leftItems;
-    // Nothing left and the bar short of full: say where the rest went.
-    final rest = left == 0 && progress.failedItems > 0
-        ? words.failedCount(progress.failedItems)
-        : words.left(left ?? 0);
-    final done = total == null || total == 0
-        ? null
-        : progress.doneItems / total;
-    // Rounded down: never 100% while something is left.
-    final percent = done == null ? null : '${(done * 100).floor()}%';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        const Divider(),
-        if (_bytes(progress, words) case final detail?) ...<Widget>[
-          Text(detail, style: style.bodySmall),
-          SizedBox(height: tokens.space2),
-        ],
-        Semantics(
-          container: true,
-          child: LinearProgressIndicator(
-            value: done,
-            backgroundColor: Theme.of(context).colorScheme.outlineVariant,
-            // The value must read as a number; what is left goes with the name.
-            semanticsLabel: words.progress(left == null ? null : rest),
-            semanticsValue: percent,
-          ),
-        ),
-        if (percent != null) ...<Widget>[
-          SizedBox(height: tokens.space1),
-          ExcludeSemantics(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                Flexible(child: Text(percent, style: style.bodySmall)),
-                Flexible(child: Text(rest, style: style.bodySmall)),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// The item under way and the run's bytes, as far as they are known.
-String? _bytes(PhotosBackupProgress progress, BackupListWords words) {
-  final sent = progress.currentBytesSent;
-  final total = progress.currentBytesTotal;
-  final all = progress.totalBytes;
-  final bytes = sent != null && total != null
-      ? words.of(words.size(sent), words.size(total))
-      : all != null
-      ? words.of(words.size(progress.doneBytes), words.size(all))
-      : progress.doneBytes > 0
-      ? words.soFar(words.size(progress.doneBytes))
-      : null;
-  final detail = [?progress.currentName, ?bytes].join(' · ');
-  return detail.isEmpty ? null : detail;
-}
-
 class _SectionHeader extends StatelessWidget {
   const _SectionHeader({required this.title});
 
@@ -1497,7 +1558,7 @@ String _at(
 ) {
   final l10n = MaterialLocalizations.of(context);
   if (!at.isAfter(now)) return words.now;
-  final time = l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at));
+  final time = clockWords(context, at);
   final today = DateTime(now.year, now.month, now.day);
   final day = DateTime(at.year, at.month, at.day);
   return today == day

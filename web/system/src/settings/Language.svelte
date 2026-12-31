@@ -91,9 +91,6 @@
         choice = value;
       }}
     />
-    <p class="note">
-      {t.language.progress}
-    </p>
     {#if problem}
       <p class="error" role="alert">{formMessage(problem, [])}</p>
     {/if}

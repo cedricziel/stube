@@ -21,7 +21,7 @@ Groups are computed per request over the viewer's visible set: live assets with 
 
 ### 3. The shown copy
 
-The shown copy is the one with the smallest id (UUIDv7, so the first one Photos saw) whose `state` is not `failed`; if all failed, the smallest id. A later backup has a larger id and never takes over. `pending` does not count against a copy, so re-extraction does not move it.
+The shown copy is the one with the smallest id (UUIDv7, so the first one Photos saw) whose `state` is not `failed`; if all failed, the smallest id. A later backup has a larger id and never takes over. `pending` does not count against a copy, so re-extraction does not move it. Within each of the two groups a copy stored in Stube comes before one in a mounted folder, whatever their ids: a mounted original is away when its disk is, and a link cannot open it.
 
 It changes only when the shown file leaves the viewer's library (trashed, deleted, unshared), gets new content, or an older copy returns from the trash. Every copy stays readable by id, so links, bookmarks and album items that name a hidden copy keep working.
 
@@ -56,7 +56,7 @@ One rule: **a change to a photo applies to every identical copy the caller holds
 The moment is when a copy is about to be lost: its file is trashed (alone or with a folder), deleted, or given new content. In that transaction, for each live asset in the same space with the same content hash:
 
 - the leaving copy's `favourite`, `archived` and `hidden` rows are OR-ed into that asset's rows, for each account that still holds the leaving copy and holds that asset;
-- each album that holds the leaving copy, and whose owner still holds it, gets **one** successor per content: a live copy of that content the owner holds that is already in the album, whatever its space, else the one a listing would show (not failed first, then smallest id) among those the owner holds.
+- each album that holds the leaving copy, and whose owner still holds it, gets **one** successor per content: a live copy of that content the owner holds that is already in the album, whatever its space, else the one a listing would show (not failed first, then stored in Stube, then smallest id) among those the owner holds.
 
 "Still holds the leaving copy" is asked about its **file** (`view`), with the tuples that removed objects kept. A copy unshared earlier hands nothing on, so what the person cleared elsewhere does not come back. The file rather than the asset: removing a file deletes the asset's `source` tuple without retaining it.
 

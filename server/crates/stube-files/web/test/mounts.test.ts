@@ -1,7 +1,11 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it } from "vitest";
 import type { Mount } from "../src/api.ts";
-import { mount } from "../src/index.ts";
+import { mount as mountShown, unmount } from "svelte";
+import App from "../src/App.svelte";
+import { texts as formal } from "../src/texts/de-formal.ts";
+import { mount } from "./mount.ts";
+import WithTexts from "./WithTexts.svelte";
 import { axeViolations } from "./axe.ts";
 import {
   FAMILY,
@@ -31,13 +35,13 @@ afterEach(async () => {
 
 function open(
   mounts: () => readonly Mount[],
-  { offers = [] as string[], api = {}, role = "admin", seen = true } = {},
+  { offers = [] as string[], api = {}, role = "admin", seen = true, german = false } = {},
 ) {
   const el = document.createElement("div");
   document.body.append(el);
   const ctx = filesContext({
     route: "/mounts",
-    session: { role },
+    session: { role, ...(german ? { locale: "de-x-formal" } : {}) },
     api: {
       ...SPACES,
       ...folder(ROOT, []),
@@ -55,6 +59,11 @@ function open(
       ...api,
     },
   });
+  if (german) {
+    const app = mountShown(WithTexts, { target: el, props: { texts: formal, shows: App as never, given: { ctx } } });
+    cleanup.push(() => unmount(app));
+    return { el, ctx };
+  }
   const handle = mount(el, ctx);
   cleanup.push(() => handle.unmount());
   return { el, ctx };
@@ -186,6 +195,42 @@ it("shows how a folder is doing and opens it", async () => {
   expect(ctx.calls.navigate.at(-1)?.path).toBe(`/folder/${MEDIA.id}`);
 });
 
+it("lets Music read a folder, or stops it", async () => {
+  let on = true;
+  const sent: unknown[] = [];
+  const { el, ctx } = open(() => [mountItem({ folder: MEDIA.id, background_reading: on })], {
+    api: {
+      [`PATCH /api/files/v1/mounts/${ID}`]: async (request: Request) => {
+        const body = (await request.json()) as { background_reading: boolean };
+        sent.push(body);
+        if (sent.length === 2) return problem(503, "urn:stube:problem:unavailable", "No answer");
+        on = body.background_reading;
+        return Response.json(mountItem({ folder: MEDIA.id, background_reading: on }));
+      },
+    },
+  });
+  const shown = await card(el);
+  const control = inside(shown, "[role=switch]") as unknown as HTMLButtonElement;
+  const state = (): string | null => control.getAttribute("aria-checked");
+  expect(state()).toBe("true");
+  expect(text(shown)).toContain("Read for Photos and Music");
+  expect(await axeViolations(el)).toEqual([]);
+
+  fireEvent.click(control);
+  await waitFor(() => {
+    expect([state(), control.disabled]).toEqual(["false", false]);
+  });
+  // A refused change shows what still holds.
+  fireEvent.click(control);
+  await waitFor(() => {
+    expect(ctx.calls.toast.at(-1)?.message).toBe("Reading Media was not changed: No answer");
+  });
+  await waitFor(() => {
+    expect([state(), control.disabled]).toEqual(["false", false]);
+  });
+  expect(sent).toEqual([{ background_reading: false }, { background_reading: true }]);
+});
+
 it("leaves a folder that overlaps the server's own to the server admin", async () => {
   const { el } = open(() => [
     mountItem({ folder: MEDIA.id, state: "unavailable", problem: "server_folder" }),
@@ -269,6 +314,7 @@ it("detaching says that the files stay and takes the folder away", async () => {
   const confirm = await button("Detach");
   const dialog = confirm.closest("dialog") as HTMLElement;
   expect(text(dialog)).toContain("The files on the disk stay as they are.");
+  expect(text(dialog)).toContain("Favourites and places in albums are lost for these files");
   expect(await axeViolations(dialog)).toEqual([]);
   fireEvent.click(confirm);
   await button("Attach: Media");
@@ -313,4 +359,78 @@ it("offers an added folder under the name the server admin gave it", async () =>
   fireEvent.click(await button("Attach: Films of 2019"));
   const dialog = (await button("Attach")).closest("dialog") as HTMLElement;
   expect(inside(dialog, "input").value).toBe("Films of 2019");
+});
+
+it("manages_the_folders_of_the_server_in_german", async () => {
+  const { el, ctx } = open(
+    () => [
+      mountItem({
+        folder: MEDIA.id,
+        last_scan: {
+          skipped_symlinks: 3,
+          skipped_special: 0,
+          skipped_other_filesystems: 0,
+          skipped_invalid_names: 1,
+          skipped_too_deep: 0,
+        },
+      }),
+    ],
+    {
+      german: true,
+      offers: ["films"],
+      api: {
+        [`PATCH /api/files/v1/mounts/${ID}`]: () => {
+          throw new TypeError("Connection lost");
+        },
+        [`POST /api/files/v1/mounts/${ID}/scan`]: () => problem(503, "urn:stube:problem:unavailable", "No answer"),
+        [`DELETE /api/files/v1/mounts/${ID}`]: () => problem(503, "urn:stube:problem:unavailable", "No answer"),
+        [ATTACH]: () => problem(409, "urn:stube:problem:files:name-conflict"),
+      },
+    },
+  );
+  const said = async (message: string): Promise<void> => {
+    await waitFor(() => {
+      expect(ctx.calls.toast.at(-1)?.message).toBe(message);
+    });
+  };
+  const shown = await card(el);
+  expect(text(shown)).toContain("In „Family“");
+  expect(text(shown)).toContain("1.204 Objekte · Eingelesen: 02.12.2026");
+  expect(text(shown)).toContain("Nicht dabei: 3 Verknüpfungen und 1 unlesbarer Name.");
+  expect(await axeViolations(el)).toEqual([]);
+
+  fireEvent.click(inside(shown, "[role=switch]"));
+  await said(
+    "Das Lesen von „Media“ wurde nicht geändert. Prüfen Sie die Verbindung und versuchen Sie es noch einmal.",
+  );
+  fireEvent.click(await button("Neu einlesen: „Media“"));
+  await said("Der Server meldet: „No answer“");
+  fireEvent.click(await button("Trennen: „Media“"));
+  const detach = await button("Trennen");
+  expect(text(detach.closest("dialog") as HTMLElement)).toContain("auch wenn Sie den Ordner wieder verbinden.");
+  fireEvent.click(detach);
+  await said("„Media“ wurde nicht getrennt. Der Server meldet: „No answer“");
+
+  fireEvent.click(await button("Verbinden: „Films“"));
+  const dialog = (await button("Verbinden")).closest("dialog") as HTMLElement;
+  await choose("Family");
+  await waitFor(() => {
+    expect(text(dialog)).toContain("Alle, die „Family“ öffnen können, sehen diese Dateien.");
+  });
+  expect(await axeViolations(dialog)).toEqual([]);
+  fireEvent.submit(inside(dialog, "form"));
+  await waitFor(() => {
+    expect(text(dialog)).toContain("In „Family“ gibt es diesen Namen schon.");
+  });
+});
+
+it("says_in_german_what_to_do_about_a_folder", async () => {
+  const { el } = open(() => [mountItem({ folder: MEDIA.id, state: "unavailable", problem: "empty" })], { german: true });
+  expect(text(await card(el))).toContain(
+    "Der Ordner ist jetzt leer, enthielt aber 1.204 Objekte. Wahrscheinlich ist seine Festplatte nicht angeschlossen. Schließen Sie sie an und prüfen Sie dann noch einmal.",
+  );
+  await button("Noch einmal prüfen: „Media“");
+  fireEvent.click(await button("Leeren Ordner verwenden: „Media“"));
+  const dialog = (await button("Leeren Ordner verwenden")).closest("dialog") as HTMLElement;
+  expect(text(dialog)).toContain("Was „Dateien“ noch aus „Media“ anzeigt");
 });

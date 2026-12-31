@@ -5,7 +5,11 @@
 
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
 
+#[path = "lanes/automation.rs"]
+mod automation;
 pub mod common;
+#[path = "lanes/record_matches.rs"]
+mod record_matches;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -60,6 +64,7 @@ struct Recorder {
     fails: Option<ErrorCode>,
     /// Records whether the lane's lease was fresh while the handler ran.
     leases: Option<Arc<Mutex<Vec<bool>>>>,
+    envelopes: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
 impl Recorder {
@@ -128,6 +133,7 @@ impl EventHandler for Recorder {
             self.seen.lock().unwrap().push(Seen {
                 type_: ev.type_.clone(),
             });
+            self.envelopes.lock().unwrap().push(ev.to_cloudevent_json());
             match &self.fails {
                 Some(code) => Err(code.clone()),
                 None => Ok(()),

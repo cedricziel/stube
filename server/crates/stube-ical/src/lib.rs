@@ -42,7 +42,7 @@ pub use jiff::{
 };
 pub use join::JoinedFile;
 pub use span::Span;
-pub use tasks::{Task, TaskChange, TaskRepeat, change_task, create_task};
+pub use tasks::{Task, TaskChange, TaskRepeat, change_task, create_task, separate_task};
 
 #[cfg(test)]
 mod alarm_tests;

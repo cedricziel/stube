@@ -5,6 +5,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
+import 'package:photos/backup/stuck_notice.dart' show MethodChannelStuckNotice;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -50,7 +52,7 @@ final _syntheticPath = RegExp(
   r'\.well-known/(stube|openid-configuration)'
   r'|oauth/token'
   r'|api/v1/(search|me/session|household/(modules|members))'
-  r'|api/photos/v1/albums'
+  r'|api/photos/v1/(albums|status)'
   r'|api/photos/v1/timeline/buckets(/[0-9-]+)?'
   r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview)'
   r')$',
@@ -115,18 +117,25 @@ void main() {
         );
       }
     }
-    // The phone's schedule is kept as the saved choice says at sign-in: the one thing asked of it.
+    // Told at the start: the schedule, as the saved choice says, and the language of notices.
+    // Asked at the start: whether a tap on the stuck notice opened the app (mobile-apps A42),
+    // and nothing else of that channel.
+    final told = {
+      BackgroundTasks.channelName,
+      noticeLanguageChannel.name,
+      MethodChannelStuckNotice.channelName,
+    };
+    expect(scene.stuckAsked, everyElement('takeTap'));
     expect(
       scene.channels.where(
-        (name) =>
-            !name.startsWith('flutter/') && name != BackgroundTasks.channelName,
+        (name) => !name.startsWith('flutter/') && !told.contains(name),
       ),
       isEmpty,
     );
     expect(
       scene.channels.where(
         (name) =>
-            name != BackgroundTasks.channelName &&
+            !told.contains(name) &&
             RegExp('permission|photo', caseSensitive: false).hasMatch(name),
       ),
       isEmpty,

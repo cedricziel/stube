@@ -15,11 +15,11 @@
     getNode,
     listSpaces,
     newKey,
-    toProblem,
   } from "../api.ts";
   import FolderPicker from "../FolderPicker.svelte";
   import { Formats } from "../format.ts";
   import NameDialog from "../NameDialog.svelte";
+  import { notesTexts } from "../texts/notes.ts";
   import { type Notebook, addNotebook, removeNotebook } from "./api.ts";
 
   /** The name of the open notebook, which opens a menu with the others and what can be done. */
@@ -42,6 +42,8 @@
     onclosed: () => void;
   } = $props();
 
+  const t = notesTexts();
+
   let shown = $state<"new" | "folder" | "share" | "remove">();
   const dialog = (name: typeof shown) => ({
     get open() {
@@ -60,7 +62,7 @@
   let busy = $state(false);
   let failure = $state("");
   const says = (error: unknown): string => {
-    const problem = toProblem(error);
+    const problem = t.problem(error);
     return problem.detail ?? problem.title;
   };
 
@@ -92,7 +94,7 @@
     ),
     {
       id: "new",
-      label: "New notebook…",
+      label: t.books.newMenu,
       icon: "plus",
       onselect: () => {
         key = newKey();
@@ -101,7 +103,7 @@
     },
     {
       id: "folder",
-      label: "Use a folder as notebook…",
+      label: t.books.folderMenu,
       icon: "folder",
       onselect: () => void pick(),
     },
@@ -109,7 +111,7 @@
       ? [
           {
             id: "share",
-            label: "Share this notebook…",
+            label: t.books.shareMenu,
             icon: "share",
             onselect: () => {
               shown = "share";
@@ -121,7 +123,7 @@
       ? [
           {
             id: "remove",
-            label: "Remove this notebook…",
+            label: t.books.removeMenu,
             danger: true,
             onselect: () => {
               failure = "";
@@ -148,17 +150,20 @@
   let path = $state.raw<readonly FileNode[] | null>(null);
   let canAdd = $state<boolean>();
   let listingFailed = $state(false);
-  const labelOf = (node: FileNode): string =>
-    node.name || (spaces.find((one) => one.root === node.id)?.name ?? "Home");
+  /** The server calls the root of the person's own space "Home", in every language. */
+  const labelOf = (node: FileNode): string => {
+    const space = spaces.find((one) => one.root === node.id);
+    return space ? (space.name ?? t.books.home) : node.name;
+  };
   const folder = $derived(path && path.length > 1 ? path.at(-1) : undefined);
   const reason = $derived(
     failure ||
       (listingFailed
-        ? "This folder could not be opened."
+        ? t.books.notOpened
         : !path || path.length < 2
-          ? "Open the folder you want to use."
+          ? t.books.openOne
           : canAdd === false
-            ? `You can't change ${folder ? labelOf(folder) : "this folder"}.`
+            ? t.books.readOnly(folder && labelOf(folder))
             : undefined),
   );
 
@@ -215,20 +220,20 @@
   }
 </script>
 
-<MenuButton caret variant="quiet" label={book?.name ?? "Notebooks"} {items} />
+<MenuButton caret variant="quiet" label={book?.name ?? t.books.label} {items} />
 
 <NameDialog
   bind:open={making.open}
-  title="New notebook"
-  action="Create"
+  title={t.books.new}
+  action={t.books.create}
   initial=""
   submit={make}
 />
 
-<Dialog bind:open={picking.open} title="Use a folder as notebook">
+<Dialog bind:open={picking.open} title={t.books.folder}>
   {#if picking.open}
     <p class="about">
-      Its Markdown files show in Notes. Nothing in the folder changes.
+      {t.books.folderAbout}
     </p>
     <FolderPicker
       api={ctx.api}
@@ -256,7 +261,7 @@
         shown = undefined;
       }}
     >
-      Cancel
+      {t.cancel}
     </Button>
     <Button
       variant="primary"
@@ -264,14 +269,14 @@
       disabled={!folder || canAdd !== true}
       onclick={() => void use()}
     >
-      Use this folder
+      {t.books.use}
     </Button>
   {/snippet}
 </Dialog>
 
 <Dialog
   bind:open={sharing.open}
-  title="Share {book?.name ?? 'notebook'}"
+  title={t.books.share(book?.name)}
   onclose={onclosed}
 >
   {#if sharing.open && book}
@@ -283,19 +288,17 @@
         shown = undefined;
       }}
     >
-      Close
+      {t.close}
     </Button>
   {/snippet}
 </Dialog>
 
 <Dialog
   bind:open={removing.open}
-  title="Remove the notebook {book?.name ?? ''}?"
+  title={t.books.removeAsk(book?.name ?? "")}
 >
   <p class="about">
-    The folder and all its notes stay in Files.{book?.shared
-      ? " The notebook is removed for everyone who can see it."
-      : ""} You can use the folder as a notebook again at any time.
+    {t.books.removeAbout(book?.shared ?? false)}
   </p>
   {#if failure}<p class="about" role="alert">{failure}</p>{/if}
   {#snippet actions()}
@@ -305,10 +308,10 @@
         shown = undefined;
       }}
     >
-      Cancel
+      {t.cancel}
     </Button>
     <Button variant="danger" loading={busy} onclick={() => void remove()}>
-      Remove notebook
+      {t.books.remove}
     </Button>
   {/snippet}
 </Dialog>

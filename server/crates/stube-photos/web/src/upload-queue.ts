@@ -13,6 +13,8 @@ import {
   uploadOffset,
 } from "@stube/upload";
 import { clientOf } from "./client.ts";
+import { uploadEn, type UploadTexts } from "./texts/upload-en.ts";
+import { NOTES } from "./upload-notes.ts";
 import { addToAlbum, retriesWithSameKey } from "./albums.ts";
 import {
   accepted,
@@ -49,6 +51,8 @@ export interface UploadItem {
 export interface UploadHost {
   readonly api: ApiAccess;
   progress(taskId: string, state: ProgressState | null): void;
+  /** The words of the progress the shell shows; English when left out. */
+  readonly words?: UploadTexts;
 }
 
 export interface UploadOptions {
@@ -100,11 +104,6 @@ const CHUNK = 8 * 1024 * 1024;
 const ASSET_WAIT = 2 * 60_000;
 /** The most hashes one lookup takes. */
 const LOOKUP_MAX = 1000;
-const KNOWN = "Already in your library";
-const SWITCHED =
-  "You switched to another account or household. Reload this page, then choose the files again.";
-const UNKNOWN = "Could not check where to upload. Try again.";
-
 /** A failure the queue words itself. */
 class Stop extends Error {
   readonly retryable: boolean;
@@ -132,9 +131,9 @@ const full = (error: unknown): error is ProblemError =>
 
 function why(error: unknown): string {
   if (error instanceof Stop) return error.message;
-  if (!(error instanceof ProblemError)) return "The connection was lost";
+  if (!(error instanceof ProblemError)) return NOTES.lost;
   if (error.type === INSUFFICIENT_STORAGE) return noSpaceMessage(error);
-  if (error.status === 413) return "Too large";
+  if (error.status === 413) return NOTES.tooLarge;
   return error.title;
 }
 
@@ -210,12 +209,12 @@ export class UploadQueue {
       const ok = accepted(file);
       this.#next += 1;
       const refused = !ok
-        ? "Not a photo or video that Photos can show"
+        ? NOTES.unsupported
         : file.size === 0
-          ? "This file is empty"
+          ? NOTES.empty
           : this.#page
             ? null
-            : UNKNOWN;
+            : NOTES.unknown;
       this.#items.push({
         id: `photo-${String(this.#next)}`,
         file,
@@ -252,9 +251,9 @@ export class UploadQueue {
    * session, so the queue would otherwise upload into the household switched to.
    */
   async #sameHome(api: ApiAccess, signal: AbortSignal): Promise<void> {
-    if (!this.#page) throw new Stop(UNKNOWN);
+    if (!this.#page) throw new Stop(NOTES.unknown);
     if ((await homeRoot(api, signal)) !== this.#page.home)
-      throw new Stop(SWITCHED, false);
+      throw new Stop(NOTES.switched, false);
   }
 
   /** What the server refused after a switch says nothing useful; the switch does. */
@@ -303,7 +302,7 @@ export class UploadQueue {
     if (!item || item.state === "done" || item.state === "cancelled") return;
     item.state = "cancelled";
     item.preparing = null;
-    item.note = item.saved ? "In your library, not in the album" : null;
+    item.note = item.saved ? NOTES.cancelledSaved : null;
     item.controller.abort();
     const api = this.#host?.api;
     if (api && item.location && !item.blob)
@@ -400,7 +399,7 @@ export class UploadQueue {
       left === 0
         ? null
         : {
-            label: `Uploading ${String(left)} ${left === 1 ? "photo" : "photos"}`,
+            label: (this.#host.words ?? uploadEn).uploading(left),
             done: open.reduce((sum, i) => sum + i.sent, 0),
             total: open.reduce((sum, i) => sum + i.file.size, 0),
           },
@@ -499,7 +498,7 @@ export class UploadQueue {
 
   #known(item: Item): void {
     item.saved = true;
-    item.note = KNOWN;
+    item.note = NOTES.known;
   }
 
   /** The folder of the batch, checked once; null while the person has not agreed to it. */
@@ -519,7 +518,7 @@ export class UploadQueue {
         }
         if (found === "no_home") {
           batch.folder = null;
-          throw new Stop("You have no home space to upload to", false);
+          throw new Stop(NOTES.noHome, false);
         }
         return found.folder;
       },
@@ -645,7 +644,7 @@ export class UploadQueue {
       signal.throwIfAborted();
       asset = await this.#assetOf(api, item.hash, signal);
     }
-    if (!asset) throw new Stop("Uploaded, not yet in the album");
+    if (!asset) throw new Stop(NOTES.late);
     await this.#sameHome(api, signal);
     let skipped;
     try {
@@ -656,12 +655,12 @@ export class UploadQueue {
         error instanceof ProblemError &&
         (error.status === 403 || error.status === 404)
       )
-        throw new Stop("Uploaded, but you can’t add to this album");
+        throw new Stop(NOTES.forbidden);
       throw error;
     }
     if (skipped.some((s) => s.reason !== "already-present")) {
       item.addKey = crypto.randomUUID();
-      throw new Stop("Uploaded, but it could not be added to the album");
+      throw new Stop(NOTES.notAdded);
     }
   }
 }

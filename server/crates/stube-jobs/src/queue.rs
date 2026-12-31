@@ -7,6 +7,7 @@
 //! index probes. The claim takes the lowest `vstart` first.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::time::Duration;
 
 use stube_db::InstanceTx;
@@ -83,8 +84,44 @@ pub async fn promote_due(tx: &mut InstanceTx) -> Result<u64, sqlx::Error> {
     Ok(promoted)
 }
 
+/// Gives the waiting jobs whose kind now runs on another queue to that queue. An older
+/// server wrote them; no claim loop would find them, and a keyed one would swallow every
+/// later enqueue. They turn `scheduled`, so promotion gives them a place in the new queue.
+/// Returns how many moved.
+///
+/// # Errors
+///
+/// The database failed.
+pub async fn move_to_current_queues(
+    tx: &mut InstanceTx,
+    registry: &KindRegistry,
+) -> Result<u64, sqlx::Error> {
+    let (kinds, queues): (Vec<&str>, Vec<&str>) = registry
+        .queues()
+        .flat_map(|queue| {
+            registry
+                .on_queue(queue)
+                .map(move |info| (info.kind.kind.as_str(), queue))
+        })
+        .unzip();
+    let moved = sqlx::query(
+        "WITH misplaced AS MATERIALIZED ( \
+           SELECT j.id, k.queue FROM core.jobs j \
+           JOIN unnest($1::text[], $2::text[]) AS k(kind, queue) ON k.kind = j.kind \
+           WHERE j.state IN ('scheduled', 'pending') AND j.queue <> k.queue \
+           FOR UPDATE OF j SKIP LOCKED) \
+         UPDATE core.jobs j SET queue = m.queue, state = 'scheduled', updated_at = now() \
+         FROM misplaced m WHERE j.id = m.id",
+    )
+    .bind(&kinds)
+    .bind(&queues)
+    .execute(tx.conn())
+    .await?;
+    Ok(moved.rows_affected())
+}
+
 /// A job this process now runs, fenced by its claim token.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Claimed {
     /// The job.
@@ -101,10 +138,25 @@ pub struct Claimed {
     pub attempt: i32,
     /// The attempt limit.
     pub max_attempts: i32,
+    /// The host-stamped automation parent, if this job carries one.
+    pub automation_parent: Option<Uuid>,
     /// Fences every later write of this attempt.
     pub claim_token: Uuid,
     /// How long the job waited between being due and this claim.
     pub waited: Duration,
+}
+
+impl fmt::Debug for Claimed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Claimed")
+            .field("id", &self.id)
+            .field("household", &self.household)
+            .field("kind", &self.kind)
+            .field("attempt", &self.attempt)
+            .field("max_attempts", &self.max_attempts)
+            .field("waited", &self.waited)
+            .finish_non_exhaustive()
+    }
 }
 
 type ClaimedRow = (
@@ -115,6 +167,7 @@ type ClaimedRow = (
     Option<String>,
     i32,
     i32,
+    Option<Uuid>,
     Uuid,
     f64,
 );
@@ -162,7 +215,7 @@ pub async fn claim(
                   WHERE l.kind = j.kind)) \
          FROM c WHERE j.id = c.id \
          RETURNING j.id, j.household_id, j.kind, j.payload::text, j.dedup_key, j.attempt, \
-                   j.max_attempts, j.claim_token, \
+                   j.max_attempts, j.automation_parent, j.claim_token, \
                    greatest(extract(epoch FROM now() - j.run_at), 0)::float8",
     )
     .bind(queue)
@@ -183,6 +236,7 @@ pub async fn claim(
                 dedup_key,
                 attempt,
                 max_attempts,
+                automation_parent,
                 claim_token,
                 waited,
             )| Claimed {
@@ -193,6 +247,7 @@ pub async fn claim(
                 dedup_key,
                 attempt,
                 max_attempts,
+                automation_parent,
                 claim_token,
                 waited: Duration::from_secs_f64(waited),
             },

@@ -80,7 +80,9 @@ final class WatchShopping {
             args['checked'] != (!item.checked).toString()) {
           return {'status': 'conflict'};
         }
-        final edit = TasksApi(api.forMutation(args['key']! as String));
+        final edit = TasksApi(
+          api.forMutation(args['key']! as String, retryConflict: false),
+        );
         await edit.setShoppingChecked(
           id: item.id,
           body: SetShoppingChecked(

@@ -198,11 +198,11 @@ async fn shared_uid_is_free_in_a_private_calendar() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_household_and_a_guest_reach_no_private_event() {
     let f = enabled().await;
+    f.join_other().await;
     enable(&f, f.other).await;
     let anna = Person::new(&f, f.new_member().await).await;
     let [_, private] = anna.calendars(&f);
     let (id, tag) = anna.create(&f, &private, SECRET);
-    f.join_other().await;
     let scopes = "core:read calendar:read calendar:write";
     let away = f.token("user", scopes, "/api", f.other);
     let path = format!("{API}/events/{id}");
@@ -889,6 +889,7 @@ async fn moved_event_has_no_old_id() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn move_into_a_foreign_calendar_is_not_found() {
     let f = enabled().await;
+    f.join_other().await;
     enable(&f, f.other).await;
     let anna = Person::new(&f, f.new_member().await).await;
     let owner = Person::new(&f, f.account).await;
@@ -944,7 +945,6 @@ async fn move_into_a_foreign_calendar_is_not_found() {
     let denied = gone.move_by_rest(&f, &id, &tag, &shared, &fresh());
     assert!(matches!(denied.status, 401 | 403));
     assert!(!denied.text.contains(&private));
-    f.join_other().await;
     let scopes = "core:read calendar:read calendar:write";
     let away = Person {
         callers: (f.token("user", scopes, "/api", f.other), String::new()),

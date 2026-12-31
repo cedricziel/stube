@@ -3,6 +3,7 @@
   import { onMount } from "svelte";
   import { type Linked, linkedFrom } from "./api.ts";
   import { type Tree, titleOf } from "./tree.ts";
+  import { noteTexts } from "../texts/note.ts";
 
   /** The notes that link to a note. It takes no room while there are none. */
   let {
@@ -20,6 +21,7 @@
 
   /** A note saved just before this one was opened is read by the server within seconds. */
   const AGAIN_MS = 4000;
+  const t = noteTexts();
   const stop = new AbortController();
   const heading = $props.id();
   let linked = $state.raw<Linked>();
@@ -52,7 +54,7 @@
 
 {#if notes.length}
   <section aria-labelledby={heading}>
-    <h2 id={heading}>Linked from</h2>
+    <h2 id={heading}>{t.linked.title}</h2>
     <ul>
       {#each notes as note (note.id)}
         <li>
@@ -69,7 +71,7 @@
         </li>
       {/each}
     </ul>
-    {#if linked?.truncated}<p>And more notes.</p>{/if}
+    {#if linked?.truncated}<p>{t.linked.more}</p>{/if}
   </section>
 {/if}
 

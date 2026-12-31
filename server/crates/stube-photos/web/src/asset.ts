@@ -1,5 +1,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { clientOf, type Schemas } from "./client.ts";
+import { en } from "./texts/en.ts";
+import { said, type PhotosTexts } from "./texts/index.ts";
 import { localId, takenText } from "./timeline.ts";
 
 /** What the info panel shows of `GET /api/photos/v1/assets/{id}`; absent means not returned. */
@@ -9,11 +11,12 @@ export async function fetchAsset(
   api: ApiAccess,
   asset: { readonly id: string },
   signal: AbortSignal,
+  failure = en.details.failed,
 ): Promise<AssetDetails> {
   const { data } = await clientOf(api).GET("/api/photos/v1/assets/{id}", {
     params: { path: { id: localId(asset.id) } },
     signal,
-    failure: "The details could not be loaded",
+    failure: said(failure),
   });
   return data;
 }
@@ -26,20 +29,25 @@ export const fileDate = (details: AssetDetails): string | undefined =>
   details.sources.taken === "file-time" ? details.taken_at : undefined;
 
 /** The capture time in the viewer's locale, with the capture offset or that it is unknown. */
-export function takenLabel(details: AssetDetails, locale?: string): string {
+export function takenLabel(details: AssetDetails, locale?: string, texts: PhotosTexts = en): string {
   const file = fileDate(details);
   if (file !== undefined)
-    return `${takenText(file, "medium", locale)} (no capture date; this is when the file was added or last changed)`;
+    return `${takenText(file, "medium", locale)} ${texts.details.fileTime}`;
   const date = takenText(details.taken_local, "medium", locale);
   const minutes = details.tz_offset_min;
-  if (minutes == null) return `${date} (time zone unknown)`;
+  if (minutes == null) return `${date} ${texts.details.unknownZone}`;
   const hours = String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0");
   const rest = String(Math.abs(minutes) % 60).padStart(2, "0");
   return `${date} (UTC${minutes < 0 ? "−" : "+"}${hours}:${rest})`;
 }
 
 /** The rows of the panel, in order; a row appears only when the response had its data. */
-export function detailRows(details: AssetDetails, locale?: string): readonly (readonly [string, string])[] {
+export function detailRows(
+  details: AssetDetails,
+  locale?: string,
+  texts: PhotosTexts = en,
+): readonly (readonly [string, string])[] {
+  const terms = texts.details;
   const { camera, place, location } = details;
   const exposure = camera.exposure_s;
   const settings = [
@@ -54,16 +62,16 @@ export function detailRows(details: AssetDetails, locale?: string): readonly (re
       : null;
   const seconds = details.duration_ms == null ? null : `${String(Math.round(details.duration_ms / 1000))} s`;
   const rows: readonly (readonly [string, string | null | undefined])[] = [
-    ["Date", takenLabel(details, locale)],
-    ["Camera", join(" ", camera.make, camera.model)],
-    ["Lens", camera.lens],
-    ["Settings", join(", ", ...settings)],
-    ["Place", place && join(", ", place.city, place.region, place.country_name ?? place.country)],
-    ["Coordinates", location && `${String(location.latitude)}, ${String(location.longitude)}`],
-    ["Description", details.description],
-    ["Size", join(", ", size, details.kind === "video" ? seconds : null)],
-    ["File", details.file_name],
-    ["Path", details.file_path],
+    [terms.date, takenLabel(details, locale, texts)],
+    [terms.camera, join(" ", camera.make, camera.model)],
+    [terms.lens, camera.lens],
+    [terms.settings, join(", ", ...settings)],
+    [terms.place, place && join(", ", place.city, place.region, place.country_name ?? place.country)],
+    [terms.coordinates, location && `${String(location.latitude)}, ${String(location.longitude)}`],
+    [terms.description, details.description],
+    [terms.size, join(", ", size, details.kind === "video" ? seconds : null)],
+    [terms.file, details.file_name],
+    [terms.path, details.file_path],
   ];
   return rows.filter((row): row is readonly [string, string] => !!row[1]);
 }

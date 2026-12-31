@@ -97,7 +97,8 @@ The server image includes the web page. If you build the server yourself, run
 Choose how much to see:
 
 - **Day** shows one day by the hour.
-- **Work week** shows the week without the weekend.
+- **Work week** shows the week without the weekend. A narrow window or a phone has no room for it
+  and shows the whole week.
 - **Week** shows all seven days.
 - **Month** shows titles on the days, and the events of the chosen day as a list.
 
@@ -111,8 +112,10 @@ Events that overlap are beside each other, and events of a whole day or longer a
 the hours. **+3** means that three more events are at that time: choose it to list the whole
 day. The red line is the present time. Today opens an hour before it, and other days in the
 morning. **Today** also brings you back to the present time. Choose the date above a column to see that day alone.
-In a narrow window a week shows where events are, and below the hours the list of the chosen
-day. Choose an event in the hours to find it in the list, and choose it there to open it.
+In a narrow window or on a phone, **Week** shows its seven days in one row, with the number of
+events on each day, and below it the list of the chosen day. **Day** shows the hours and the same
+list below them: choose an event in the hours to find it in the list, and choose it there to
+open it.
 
 ### The month
 
@@ -152,10 +155,31 @@ week views. In a week, Enter opens the day.
 
 Times use the device's time zone. The first day of the week and the names follow your
 language. **Refresh** and **Import** are in **More actions**, the button with three
-dots, when the window is narrow. **Refresh** loads the events again with current access. A note above them
+dots. **Refresh** loads the events again with current access. A note above them
 says when events are missing because they need too much work. An event that repeats too
 often to work out appears once, marked **Repeats too often to show**. Personal calendars
 on your device stay separate.
+
+### Birthdays of your contacts
+
+**Birthdays**, under **From Contacts**, shows the birthdays of the people in your address books.
+You enter nothing again: a birthday is there as soon as its contact has one.
+
+![Calendar showing March 2027 with a cake beside Kim Example and Robin Example on March 17, the list of that day with Kim Example, Birthday, and Robin Example, Birthday, turns 40, and at the left Birthdays under From Contacts](birthdays.png)
+
+- You see the birthdays of the contacts that you can see, and nobody else learns of the ones in
+  your own address books. A shared book shows its birthdays to everyone it is shared with.
+- The age is there when the contact has a year of birth. Someone born on February 29 is shown on
+  February 28 in other years.
+- Choose a birthday to open the contact. That is the place to change or remove it. **Back** in
+  Hub leads to the calendar again.
+- Clear **Birthdays** to hide them, or choose **Change colour for you** in its menu. Both count
+  for you alone, on all your devices.
+- Birthdays are not in the calendars of a connected phone. A phone that has your Stube contacts
+  shows their birthdays itself.
+- An assistant or app needs access to your contacts as well as to your calendar to list them.
+
+Stube does not remind you of birthdays yet.
 
 <!-- contributors -->
 
@@ -165,7 +189,7 @@ The picture is the real page with synthetic events. To render it again, run `mak
 then this from the repository root, and copy `week-wide-light.png` to
 `docs/calendar/week.png`, `month-wide-light.png` to `docs/calendar/month.png`, `event-wide-light.png` to `docs/calendar/event.png` and
 `calendar-wide-light.png` to `docs/calendar/calendar.png`, `calendars-phone-light.png` to
-`docs/calendar/calendars.png`, `which-phone-light.png` to `docs/calendar/which.png` and
+`docs/calendar/calendars.png`, `birthdays-wide-light.png` to `docs/calendar/birthdays.png`, `which-phone-light.png` to `docs/calendar/which.png` and
 `following-phone-light.png` to `docs/calendar/following.png`:
 
 ```sh
@@ -279,7 +303,7 @@ deletes a calendar, also when you allowed it to change things unattended.
 
 ### Bring in another calendar
 
-Choose **Import** to add all events of another calendar from one file.
+Choose **More actions**, then **Import**, to add all events of another calendar from one file.
 [Move a calendar in](../calendar-import.md) shows how.
 
 ### Add an event
@@ -643,18 +667,18 @@ Your server needs HTTPS. Each person connects with their own account.
 No one has tried this on a real device yet. The words on your device can differ. If a
 step fails, connect by hand as described below.
 
-If you added Calendar or Contacts of this household to the device by hand before, remove
-those accounts from the device first. Otherwise you see everything twice.
+If you added Calendar, Contacts or Tasks of this household to the device by hand before,
+remove those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Calendar** in Hub or on the web in Safari. Choose
    **More actions**, then **Connect a phone** and **Set up this device**. Hub continues in your default
    browser, which must be Safari.
-2. Check the device name and the apps. Calendar and Contacts are both selected. The server may
+2. Check the device name and the apps. Every app that is on is selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
    connection as soon as the device uses the new one. A connection that also opens an app
    you did not choose stays. You can disconnect it in **Connected phones**.
 3. The next page names the server, the account and the device. Check that the account is
-   yours. With someone else's link, what you add to your calendar and contacts goes to
+   yours. With someone else's link, what you add to these apps on the device goes to
    them. Choose **Download setup file**. The link works once and for 10 minutes. It also
    ends when you sign out of Stube or change your password. If no file arrives, choose
    **No file arrived** on the same page.

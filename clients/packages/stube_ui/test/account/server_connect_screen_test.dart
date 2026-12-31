@@ -18,6 +18,7 @@ const _longPublic =
     'https://public-server-with-a-very-long-host-name.household-photos.example.net';
 const _entered = 'https://entered.example.org';
 const _public = 'https://public.example.org';
+final _useThePublic = 'Use ${shownAddress(Uri.parse(_public))}';
 // As the sign-in step shows them.
 const _shownHome = 'home.example.org';
 const _shownPublic = 'public.example.org';
@@ -336,7 +337,7 @@ void main() {
     ) async {
       storage = _FullStorage();
       const message =
-          "Couldn't save https://home.example.org on this phone. Try again.";
+          "Couldn't save home.example.org on this phone. Try again.";
       final semantics = tester.ensureSemantics();
       await pumpScreen(tester, _Network());
 
@@ -380,16 +381,16 @@ void main() {
     ) async {
       storage = _FullStorage();
       const message =
-          "Couldn't save https://public.example.org on this phone. Try again.";
+          "Couldn't save public.example.org on this phone. Try again.";
       final semantics = tester.ensureSemantics();
       await pumpScreen(tester, switching());
       await connect(
         tester,
         'https://entered.example.org/invite/abc?token=SECRET',
       );
-      expect(find.text('Use https://public.example.org'), findsOneWidget);
+      expect(find.text('Use public.example.org'), findsOneWidget);
 
-      await tester.tap(find.text('Use https://public.example.org'));
+      await tester.tap(find.text('Use public.example.org'));
       await tester.pumpAndSettle();
 
       expect(
@@ -421,9 +422,21 @@ void main() {
       await openPrompt(tester, switching());
 
       expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.text(_entered), findsOneWidget);
-      expect(find.text(_public), findsOneWidget);
-      expect(find.widgetWithText(FilledButton, 'Use $_public'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(shownAddress(Uri.parse(_entered))),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(shownAddress(Uri.parse(_public))),
+        ),
+        findsOneWidget,
+      );
+      expect(find.widgetWithText(FilledButton, _useThePublic), findsOneWidget);
       expect(find.widgetWithText(TextButton, 'Cancel'), findsOneWidget);
       expect(
         await storage.load(),
@@ -466,7 +479,7 @@ void main() {
       final network = switching();
       await openPrompt(tester, network);
 
-      await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+      await tester.tap(find.widgetWithText(FilledButton, _useThePublic));
       await tester.pumpAndSettle();
 
       expect(find.text(_shownPublic), findsOneWidget);
@@ -526,7 +539,7 @@ void main() {
           ..failOn = (url) => url.origin == _public ? entry.value.$1 : null;
         await openPrompt(tester, network);
 
-        await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+        await tester.tap(find.widgetWithText(FilledButton, _useThePublic));
         await tester.pumpAndSettle();
 
         final message = entry.value.$2;
@@ -548,7 +561,7 @@ void main() {
         network.failOn = null;
         await tester.tap(connectButton());
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+        await tester.tap(find.widgetWithText(FilledButton, _useThePublic));
         await tester.pumpAndSettle();
 
         expect(find.text(_shownPublic), findsOneWidget);
@@ -560,7 +573,7 @@ void main() {
       final network = switching();
       await openPrompt(tester, network);
       network.gate = Completer<void>();
-      await tester.tap(find.widgetWithText(FilledButton, 'Use $_public'));
+      await tester.tap(find.widgetWithText(FilledButton, _useThePublic));
       await tester.pump();
 
       await tester.pumpWidget(const SizedBox());
@@ -611,8 +624,8 @@ void main() {
       await connect(tester, _longEntered);
 
       expect(tester.takeException(), isNull);
-      await expectWrapped(tester, _longEntered);
-      await expectWrapped(tester, _longPublic);
+      await expectWrapped(tester, shownAddress(Uri.parse(_longEntered)));
+      await expectWrapped(tester, shownAddress(Uri.parse(_longPublic)));
     });
 
     testWidgets('the_connected_state_wraps_a_long_origin', (tester) async {

@@ -896,6 +896,121 @@ void main() {
       expect(launched, isEmpty);
     });
 
+    /// The page of an app, once it was opened.
+    HostController pageOf(String app) =>
+        platform.controllers.cast<HostController>().singleWhere(
+          (host) => host.pages.last.html.contains('/ui/modules/$app/'),
+        );
+    String? shown(WidgetTester tester) {
+      final hub = tester.widget<StubeScaffold>(find.byType(StubeScaffold));
+      return hub.destinations[hub.current].id;
+    }
+
+    /// Asks from the page of Calendar for a route of another app.
+    Future<void> ask(WidgetTester tester, String app, String? path) async {
+      pageOf('calendar').post(
+        bridgeChannelName,
+        jsonEncode({
+          'id': 9,
+          'method': 'openModule',
+          'args': {'moduleId': app, 'path': path},
+        }),
+      );
+      await turnPage(tester);
+    }
+
+    Future<void> openCalendar(WidgetTester tester) async {
+      enableCalendar();
+      await findHits(tester, [event]);
+      await tester.tap(find.text('Dentist'));
+      await turnPage(tester);
+      await ready(tester, pageOf('calendar'));
+      expect(shown(tester), 'calendar');
+    }
+
+    testWidgets('a_birthday_opens_the_contact_and_back_leads_to_the_calendar', (
+      tester,
+    ) async {
+      enableContacts();
+      await openCalendar(tester);
+      final pages = pageOf('calendar').pages.length;
+      for (var time = 0; time < 2; time++) {
+        await ask(tester, 'contacts', '/contact/$card');
+        expect(shown(tester), 'contacts');
+        if (time == 0) await ready(tester, pageOf('contacts'));
+        expect(pageOf('contacts').scripts.join(), contains('/contact/$card'));
+        await tester.binding.handlePopRoute();
+        await turnPage(tester);
+        expect(shown(tester), 'calendar');
+        // The same page as before, not a new one.
+        expect(pageOf('calendar').pages, hasLength(pages));
+      }
+      expect(launched, isEmpty);
+    });
+
+    testWidgets('a_page_opens_nothing_but_a_contact', (tester) async {
+      enableContacts();
+      await openCalendar(tester);
+      for (final (app, path) in [
+        ('contacts', null),
+        ('contacts', '/'),
+        ('contacts', '/new'),
+        ('contacts', '/contact/x'),
+        ('contacts', '/contact/stube:contacts:card:x'),
+        ('contacts', '/contact/${card.toUpperCase()}'),
+        ('contacts', '/contact/${card.replaceFirst('card', 'book')}'),
+        ('contacts', '/contact/${card.replaceFirst('contacts', 'calendar')}'),
+        ('contacts', '/contact/$card?book=1'),
+        ('contacts', '/contact/$card/edit'),
+        ('files', '/contact/$card'),
+        ('system:settings', '/contact/$card'),
+      ]) {
+        await ask(tester, app, path);
+        expect(shown(tester), 'calendar', reason: '$app $path');
+        expect(pageOf('calendar').scripts.last, contains('unavailable'));
+      }
+    });
+
+    // Whether there is such a contact, only Contacts asks, as this person.
+    testWidgets('a_page_is_not_told_whether_the_contact_exists', (
+      tester,
+    ) async {
+      enableContacts();
+      await openCalendar(tester);
+      final answers = <String>[];
+      for (final last in ['1', '2']) {
+        await ask(
+          tester,
+          'contacts',
+          '/contact/${card.replaceRange(55, 56, last)}',
+        );
+        expect(shown(tester), 'contacts');
+        answers.add(pageOf('calendar').scripts.last);
+        await tester.binding.handlePopRoute();
+        await turnPage(tester);
+        expect(shown(tester), 'calendar');
+      }
+      expect(answers.first, answers.last);
+      expect(answers.first, isNot(contains('error')));
+    });
+
+    testWidgets('a_page_that_is_not_shown_opens_nothing', (tester) async {
+      enableContacts();
+      await openCalendar(tester);
+      await tester.tap(inBar('Home'));
+      await turnPage(tester);
+      await ask(tester, 'contacts', '/contact/$card');
+      expect(shown(tester), isNot(anyOf('calendar', 'contacts')));
+      expect(pageOf('calendar').scripts.last, contains('unavailable'));
+    });
+
+    testWidgets('a_page_opens_no_contact_without_the_app', (tester) async {
+      await openCalendar(tester);
+      await ask(tester, 'contacts', '/contact/$card');
+      expect(shown(tester), 'calendar');
+      expect(pageOf('calendar').scripts.last, contains('unavailable'));
+    });
+
     testWidgets('search_event_denied_on_open', (tester) async {
       enableCalendar(authorized: false);
       await findHits(tester, [event]);
@@ -1409,7 +1524,6 @@ void main() {
     expect(server.searches.single.queryParameters, {
       'type': 'photos/asset',
       'query': 'garden',
-      'mode': 'lexical',
     });
     expect(
       server.requests.singleWhere((r) => r.path == '/api/v1/search').household,
@@ -1543,7 +1657,7 @@ void main() {
   testWidgets('hub_review_binds_account_household_and_album', (tester) async {
     await review(tester);
     for (final value in [
-      session.server.origin.origin,
+      'Server\n${shownAddress(session.server.origin)}',
       subject,
       homeId,
       'Holiday',
@@ -1851,6 +1965,12 @@ void main() {
     expect(server.removals, isEmpty);
   }
 
+  /// The requests so far, but the one that reads the links for their row, which a return from an
+  /// album sends as a photo in it may have been shared there.
+  int askedButLinks() => server.requests
+      .where((request) => request.path != '/api/v1/share-links')
+      .length;
+
   Future<void> keyboardBackToAlbums(WidgetTester tester) async {
     final back = Focus.of(tester.element(find.byIcon(Icons.arrow_back)));
     back.requestFocus();
@@ -1874,13 +1994,13 @@ void main() {
       Focus.of(tester.element(find.byIcon(Icons.arrow_back))).hasPrimaryFocus,
       isTrue,
     );
-    final requests = server.requests.length;
+    final requests = askedButLinks();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await idle(tester);
     expect(find.byTooltip('Back to Albums'), findsNothing);
     expect(find.text('Winter'), findsNothing);
     expect(focus('Hillside').hasPrimaryFocus, isTrue);
-    expect(server.requests, hasLength(requests));
+    expect(askedButLinks(), requests);
   });
 
   testWidgets('system_back_closes_the_album_before_the_albums_page', (
@@ -1910,10 +2030,10 @@ void main() {
     await idle(tester);
     await tester.tap(find.text('Hillside'));
     await idle(tester);
-    final requests = server.requests.length;
+    final requests = askedButLinks();
     await keyboardBackToAlbums(tester);
     expect(find.text('Winter'), findsNothing);
-    expect(server.requests, hasLength(requests));
+    expect(askedButLinks(), requests);
     expect(
       Focus.of(tester.element(find.text('Hillside'))).hasPrimaryFocus,
       isTrue,
@@ -2592,7 +2712,7 @@ void main() {
     await tester.pump();
     expect(
       tester
-          .widget<TextButton>(find.widgetWithText(TextButton, 'Create'))
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Create'))
           .onPressed,
       isNull,
     );
@@ -3269,8 +3389,8 @@ void main() {
       expect(find.text('First trip'), findsOneWidget);
       await tester.enterText(field, 'x' * 2001);
       await tester.pump();
-      final save = find.widgetWithText(TextButton, 'Save');
-      expect(tester.widget<TextButton>(save).onPressed, isNull);
+      final save = find.widgetWithText(FilledButton, 'Save');
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
       await tester.enterText(field, description);
       await tester.pump();
       if (denied) server.renameStatus = 403;
@@ -4103,8 +4223,8 @@ void main() {
   testWidgets('delete_album_confirmed_once', (tester) async {
     await askToDelete(tester);
     server.holdDelete = Completer<void>();
-    final delete = find.widgetWithText(TextButton, 'Delete');
-    final press = tester.widget<TextButton>(delete).onPressed!;
+    final delete = find.widgetWithText(FilledButton, 'Delete');
+    final press = tester.widget<FilledButton>(delete).onPressed!;
     press();
     press();
     await idle(tester);
@@ -4149,7 +4269,7 @@ void main() {
       await askToDelete(tester);
       server.deleteStatus = status;
       server.albumDeleted = status == 404;
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await idle(tester);
       if (status == 404) {
         expect(find.text('Winter'), findsOneWidget);
@@ -4165,7 +4285,7 @@ void main() {
         return;
       }
       server.deleteStatus = null;
-      await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await idle(tester);
       expect(server.deletes, 2);
       expect(find.text('Hillside'), findsNothing);
@@ -4175,7 +4295,7 @@ void main() {
   testWidgets('delete_album_retired', (tester) async {
     await askToDelete(tester);
     server.holdDelete = Completer<void>();
-    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await idle(tester);
     await turnOffPhotos(tester);
     final requests = server.requests.length;
@@ -4210,7 +4330,7 @@ void main() {
       await tester.pump();
       expect(
         tester
-            .widget<TextButton>(find.widgetWithText(TextButton, 'Save'))
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save'))
             .onPressed,
         isNull,
       );

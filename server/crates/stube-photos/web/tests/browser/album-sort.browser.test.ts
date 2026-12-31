@@ -283,10 +283,6 @@ describe.each([
   it("archiving_in_the_viewer_when_the_sort_changed_closes_the_viewer_and_the_title_has_the_focus", async () => {
     const { state } = await openAt(width, 2);
     await waitFor(() => {
-      expect(tiles()).toEqual([4, 3]);
-    });
-    await page.getByRole("button", { name: "Show more photos" }).click();
-    await waitFor(() => {
       expect(tiles()).toEqual([4, 3, 2, 1]);
     });
     // Another device sorts the album by when photos were added.
@@ -299,8 +295,9 @@ describe.each([
 
     await page.getByRole("dialog").getByRole("button", { name: "Archive" }).click();
 
+    // Two photos end within a screen, so the next two follow by themselves: only the whole list lasts.
     await waitFor(() => {
-      expect(tiles()).toEqual([3, 1]);
+      expect(tiles()).toEqual([3, 1, 4, 2]);
     });
     await settle();
     expect(document.querySelector("dialog[open]")).toBeNull();

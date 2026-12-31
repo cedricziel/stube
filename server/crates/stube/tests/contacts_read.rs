@@ -13,8 +13,10 @@ mod net;
 #[path = "parity/mod.rs"]
 mod parity;
 
-use household::{CARDS, PHONE_A, PHONE_B, Phone, callers, demote, enabled, same};
+use household::{CARDS, PHONE_A, PHONE_B, Phone, books, callers, demote, enabled, same};
 use serde_json::json;
+use stube_sdk::db::sqlx;
+use uuid::Uuid;
 
 const GROUP: &str = include_str!("../../../../docs/contacts/samples/group.vcf");
 
@@ -83,6 +85,90 @@ async fn foreign_household_card_is_not_found() {
         assert_eq!(refused.problem(), "urn:stube:problem:not-found");
     }
     f.stop().await;
+}
+
+/// Hub and the web open a contact by its ID. Whoever may not see it gets one answer, which does
+/// not say whether there is one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_id_that_opens_nothing_says_nothing() {
+    let f = enabled().await;
+    let anna = callers(&f);
+    let [shared, private] = books(&f, &anna);
+    let create = |book: &str, name: &str| {
+        let body = json!({"book": book, "first_name": name}).to_string();
+        let made = f.rest_with_headers(&anna.0, "POST", CARDS, &write(None), Some(&body));
+        assert_eq!(made.status, 201, "{}", made.text);
+        let text = |key: &str| made.body[key].as_str().unwrap().to_owned();
+        (text("href"), text("revision"))
+    };
+    create(&private, "Hidden");
+    create(&shared, "Shown");
+    let gone = create(&shared, "Gone");
+    let ids: Vec<(String, Uuid)> =
+        sqlx::query_as("SELECT summary->>'name',id FROM m_contacts.cards")
+            .fetch_all(&f.admin_pool().await)
+            .await
+            .unwrap();
+    let id = |name: &str| {
+        let found = ids.iter().find(|(of, _)| of == name).unwrap();
+        format!("stube:contacts:card:{}", found.1)
+    };
+    let path = format!("{CARDS}/{}?book={shared}", gone.0);
+    let deleted = f.rest_with_headers(&anna.0, "DELETE", &path, &write(Some(&gone.1)), None);
+    assert!(deleted.status < 300, "{}", deleted.text);
+
+    let account = f.new_member().await;
+    f.approve_account(account).await;
+    let scopes = "core:read contacts:read";
+    let bert = (
+        f.token_for(account, "user", scopes, "/api"),
+        f.token_for(account, "agent", scopes, "/mcp"),
+    );
+    f.join_other().await;
+    f.approve_client_in(f.account, parity::CLIENT, f.other)
+        .await;
+    let away = (
+        f.token("user", scopes, "/api", f.other),
+        f.token("agent", scopes, "/mcp", f.other),
+    );
+    assert_eq!(same(&f, &bert, &id("Shown")).status, 200);
+    let nobody = Uuid::now_v7();
+    let answer = |who: &(String, String), name: &str| {
+        let refused = same(&f, who, name);
+        let mut body = refused.body.clone();
+        for key in ["request_id", "instance"] {
+            body.as_object_mut().unwrap().remove(key);
+        }
+        (refused.status, body)
+    };
+    let unknown = answer(&bert, &format!("stube:contacts:card:{nobody}"));
+    assert_eq!(unknown.0, 404);
+    for (what, who, name) in [
+        ("another person's", &bert, id("Hidden")),
+        ("another household's", &away, id("Shown")),
+        ("deleted", &bert, id("Gone")),
+        ("deleted, for its owner", &anna, id("Gone")),
+        ("another type", &bert, id("Shown").replace("card", "book")),
+        (
+            "another module",
+            &bert,
+            id("Shown").replace("contacts", "calendar"),
+        ),
+        ("malformed", &bert, "stube:contacts:card:x".to_owned()),
+    ] {
+        assert_eq!(answer(who, &name), unknown, "{what}");
+    }
+    f.stop().await;
+}
+
+/// The headers of a change.
+fn write(revision: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut headers = vec![
+        ("Content-Type", "application/json".to_owned()),
+        ("Idempotency-Key", format!("\"{}\"", Uuid::now_v7())),
+    ];
+    headers.extend(revision.map(|tag| ("If-Match", format!("\"{tag}\""))));
+    headers
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

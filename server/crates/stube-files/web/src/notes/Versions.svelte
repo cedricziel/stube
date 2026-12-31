@@ -5,6 +5,7 @@
   import { Formats } from "../format.ts";
   import type { Entry } from "./api.ts";
   import { titleOf } from "./tree.ts";
+  import { versionsTexts } from "../texts/versions.ts";
 
   /** The versions of a note, as Files lists them. */
   let {
@@ -19,13 +20,14 @@
     onrestored: () => void;
   } = $props();
 
+  const t = versionsTexts();
   const formats = untrack(() => new Formats(ctx.session.locale, ctx.session.timeZone));
 </script>
 
-<Dialog bind:open title="Versions" description={titleOf(note.name)}>
+<Dialog bind:open title={t.title} description={titleOf(note.name)}>
   {#if open}
     {#await import("../SaveHistory.svelte")}
-      <Spinner label="Loading versions" />
+      <Spinner label={t.loading} />
     {:then { default: SaveHistory }}
       <SaveHistory
         {ctx}
@@ -36,7 +38,7 @@
         alone
       />
     {:catch}
-      <p role="status">Could not load earlier saves.</p>
+      <p role="status">{t.problems.unread}</p>
     {/await}
   {/if}
   {#snippet actions()}
@@ -46,7 +48,7 @@
         open = false;
       }}
     >
-      Close
+      {t.close}
     </Button>
   {/snippet}
 </Dialog>

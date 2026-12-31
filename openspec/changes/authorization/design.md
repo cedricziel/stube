@@ -467,6 +467,8 @@ Schema `core`:
 
 Tuples, links and audit entries are server metadata in Postgres. Nothing lands on disk outside the database, and user files stay readable without it. `stube-authz` contributes an `Exporter` (R56) that writes the household's shares and groups as JSON Lines `{object, relation, subject, expires_at}` with global IDs. Tokens and password hashes are never exported.
 
+**Link-only share roles** (module contract 1.49). A share role must accept every sharee, so an object that was meant for links alone could also be shared with a person. `AuthzTypeDef::link_share_role` declares a role whose relation accepts `core/link` only; startup checks that. The relation's subject types are what every tuple write is validated against, so no share, role change, tool or module write can get round it, and the share routes answer with the `/role` pointer before that. `ShareRole` is `non_exhaustive`, so the new `link_only` field and builder are additive. WIT: `link-only: bool` on the share role record.
+
 ## Risks / Trade-offs
 
 - [Per-household revision row serialises tuple writes] → household write rates are low; the perf test reports write latency.

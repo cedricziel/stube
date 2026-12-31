@@ -7,6 +7,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { readNote as parse } from "./note-read.ts";
 import { type Base, exact, type Report, readNote, save } from "./note-save.ts";
 import type { NotePart } from "./note-tree.ts";
+import type { NoteTexts } from "./texts/note.ts";
 
 /** Ticks made within this time of each other are one version of the note. */
 const TOGETHER_MS = 2000;
@@ -54,13 +55,21 @@ function linesOf(text: string, places: ReadonlySet<number>): Map<string, number 
   return lines;
 }
 
+export type FailureKind = "refused" | "unsure" | "later" | "changed";
+/** Why ticks went back, and whether the page should try again by itself. */
+export interface Failure {
+  readonly why: string;
+  readonly kind: FailureKind;
+}
+
 interface Page {
+  readonly texts: NoteTexts;
   /** The note's text is this version now. `parts` is set when other text has to be shown. */
   show: (base: Read, parts?: readonly NotePart[] | null) => void;
   /** Tells the person why a tick went back. */
-  say: (words: string) => void;
+  say: (words: string, failure?: Failure) => void;
   /** Ticks went back, so the text is `text` again. */
-  back?: ((text: string) => void) | undefined;
+  back?: ((text: string, failure?: Failure) => void) | undefined;
 }
 
 export class Ticks {
@@ -75,7 +84,7 @@ export class Ticks {
   /** Ticks the server has not confirmed. */
   readonly #open = new SvelteMap<number, boolean>();
   #timer: ReturnType<typeof setTimeout> | undefined;
-  #running = Promise.resolve();
+  #running = Promise.resolve<Failure | undefined>(undefined);
 
   constructor(api: ApiAccess, name: string, base: Read, parts: readonly NotePart[] | undefined, page: Page) {
     this.#api = api;
@@ -83,6 +92,10 @@ export class Ticks {
     this.#base = base;
     this.#places = parts && spots(parts);
     this.#page = page;
+  }
+
+  get #texts(): NoteTexts["ticks"] {
+    return this.#page.texts.ticks;
   }
 
   /** Whether a tick is not confirmed yet. */
@@ -112,43 +125,57 @@ export class Ticks {
     this.#timer = setTimeout(() => void this.flush(), TOGETHER_MS);
   }
 
-  /** Saves what is ticked now. Resolves once that is saved or went back. */
-  flush(): Promise<void> {
+  /** Saves what is ticked now. Resolves once that is saved, or with why it went back. */
+  flush(): Promise<Failure | undefined> {
     clearTimeout(this.#timer);
-    return (this.#running = this.#running.then(() => this.#save()));
+    const next = this.#running.then((last) => (this.waiting ? this.#save() : last));
+    this.#running = next;
+    return next;
   }
 
-  async #save(): Promise<void> {
+  async #save(): Promise<Failure | undefined> {
     for (let tries = 0; tries < TRIES; tries++) {
       const sent = new Map(this.#open);
       const text = signed(this.#base.text, sent);
       if (text === this.#base.text) {
         this.#settle(sent);
-        return;
+        return undefined;
       }
       const report = await this.#send(text);
       if (report.written?.base) {
         this.#base = { ...report.written.base, text };
         this.#settle(sent);
         this.#page.show(this.#base);
-        return;
+        return undefined;
       }
       // Someone else changed the note, or its new version is not known: go on from what it is now.
-      const why = report.written || report.alone ? await this.#renew() : report.why;
-      if (why !== undefined) {
-        this.#takeBack(sent, why);
-        return;
+      let failure: Failure | undefined;
+      if (report.written || report.alone) {
+        const why = await this.#renew();
+        if (why !== undefined) failure = { why, kind: "changed" };
+      } else if (report.why !== undefined) {
+        failure = {
+          why: report.why,
+          kind: report.unsure ? "unsure" : report.later ? "later" : "refused",
+        };
+      }
+      if (failure) {
+        this.#takeBack(sent, failure);
+        return failure;
       }
     }
-    this.#takeBack(this.#open, `${this.#name} keeps changing.`);
+    const failure: Failure = { why: this.#texts.keepsChanging(this.#name), kind: "changed" };
+    this.#takeBack(this.#open, failure);
+    return failure;
   }
 
   async #send(text: string): Promise<Report> {
     // Without a folder a conflict is only reported, and no file is put beside the note.
     const request = { base: this.#base, parent: null, name: this.#name, text };
-    const report = await save(this.#api, request);
+    const { texts } = this.#page;
+    const report = await save(this.#api, request, texts);
     // The answer may be lost and the change made. The second try has the same key.
-    return report.unsure ? save(this.#api, request) : report;
+    return report.unsure ? save(this.#api, request, texts) : report;
   }
 
   /** Shows the note as it is now with the ticks whose line is still there; or says why not. */
@@ -161,9 +188,9 @@ export class Ticks {
       text = found ? exact(found.bytes) : undefined;
       etag = found?.etag;
     } catch {
-      return `${this.#name} changed meanwhile and could not be read again.`;
+      return this.#texts.unread(this.#name);
     }
-    if (text === undefined || !etag) return `${this.#name} changed meanwhile and can't be shown as a note any more.`;
+    if (text === undefined || !etag) return this.#texts.notNote(this.#name);
     const parts = await parse(text, signal);
     const places = spots(parts ?? []);
     this.#places ??= spots((await parse(this.#base.text, signal)) ?? []);
@@ -184,7 +211,7 @@ export class Ticks {
       for (const [at, done] of kept) signs.set(at, done);
     }
     this.#page.show(this.#base, parts);
-    if (gone) this.#page.say(`${this.#name} was changed meanwhile, so ${not(gone)} This is the note as it is now.`);
+    if (gone) this.#page.say(this.#texts.gone(this.#name, gone));
     return undefined;
   }
 
@@ -193,17 +220,14 @@ export class Ticks {
     for (const [at, done] of sent) if (this.#open.get(at) === done) this.#open.delete(at);
   }
 
-  #takeBack(sent: Signs, why: string): void {
+  #takeBack(sent: Signs, failure: Failure): void {
     const count = sent.size;
     for (const [at, done] of [...sent])
       if (this.#open.get(at) === done) {
         this.#open.delete(at);
         this.#shown.set(at, isDone(this.#base.text, at));
       }
-    this.#page.back?.(this.text);
-    this.#page.say(`${why} ${count === 1 ? "Your tick was" : "Your ticks were"} not saved.`);
+    this.#page.back?.(this.text, failure);
+    this.#page.say(this.#texts.back(failure.why, count), failure);
   }
 }
-
-const not = (count: number): string =>
-  count === 1 ? "one tick was not saved." : `${String(count)} ticks were not saved.`;

@@ -907,3 +907,82 @@ async fn a_job_that_waits_for_its_enqueuer_can_be_cancelled() {
     assert!(starts.try_recv().is_err(), "the handler never ran");
     assert_eq!(fx.job(first).await.0, "cancelled");
 }
+
+async fn set_lineage(fx: &Fixture, id: JobId, key: &str, parent: Option<uuid::Uuid>) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    sqlx::query("UPDATE core.jobs SET dedup_key = $2, automation_parent = $3 WHERE id = $1")
+        .bind(id.uuid())
+        .bind(key)
+        .bind(parent)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn running_keyed(
+    fx: &Fixture,
+    household: stube_sdk::HouseholdId,
+    key: &str,
+    parent: Option<uuid::Uuid>,
+) -> stube_jobs::queue::Claimed {
+    let id = fx.pending("files", household, "files.thumbnail").await;
+    set_lineage(fx, id, key, parent).await;
+    let job = fx.claim("default", 1).await.remove(0);
+    assert_eq!(job.id, id);
+    job
+}
+
+async fn retry_state(fx: &Fixture, id: JobId) -> (String, Option<String>, bool) {
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let row: (String, Option<String>, bool) = sqlx::query_as(
+        "SELECT state::text, error_code, cancel_requested FROM core.jobs WHERE id = $1",
+    )
+    .bind(id.uuid())
+    .fetch_one(tx.conn())
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    row
+}
+
+#[tokio::test]
+async fn retry_supersedes_only_same_lineage() {
+    let (p, q) = (uuid::Uuid::now_v7(), uuid::Uuid::now_v7());
+    let retry = JobOutcome::Retry {
+        after: None,
+        code: stube_sdk::jobs::ErrorCode::new("lineage").unwrap(),
+    };
+
+    let fx = Fixture::from_registry(5, registry(vec![])).await;
+    let a = fx.household("A").await;
+    let plain = running_keyed(&fx, a, "photo:supersede", None).await;
+    let other = running_keyed(&fx, a, "photo:supersede", Some(q)).await;
+    let same = running_keyed(&fx, a, "photo:supersede", Some(p)).await;
+    let newer = running_keyed(&fx, a, "photo:supersede", Some(p)).await;
+    let mut tx = fx.db().instance_tx().await.unwrap();
+    let outcome = finish_to(tx.conn(), &newer, &retry).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(outcome.as_deref(), Some("scheduled"));
+    assert!(retry_state(&fx, same.id).await.2);
+    for id in [plain.id, other.id] {
+        let state = retry_state(&fx, id).await;
+        assert_eq!(state, ("running".to_owned(), None, false));
+    }
+    drop(fx);
+
+    // An older retry is not cancelled by newer ordinary or other-root work.
+    for (key, newer_parent) in [("photo:older", None), ("photo:other", Some(q))] {
+        let fx = Fixture::from_registry(5, registry(vec![])).await;
+        let a = fx.household("A").await;
+        let older = running_keyed(&fx, a, key, Some(p)).await;
+        let newer = fx.pending("files", a, "files.thumbnail").await;
+        set_lineage(&fx, newer, key, newer_parent).await;
+        let mut tx = fx.db().instance_tx().await.unwrap();
+        let outcome = finish_to(tx.conn(), &older, &retry).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(outcome.as_deref(), Some("scheduled"));
+        let expected = ("scheduled".to_owned(), Some("lineage".to_owned()), false);
+        assert_eq!(retry_state(&fx, older.id).await, expected);
+    }
+}

@@ -79,6 +79,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         val share = identifier == ShareWork.NAME
         val engine = FlutterEngine(applicationContext)
         ShareNotice.listen(applicationContext, engine.dartExecutor.binaryMessenger)
+        StuckNotice.listen(applicationContext, engine.dartExecutor.binaryMessenger)
         val finished = CompletableDeferred<Boolean>()
         val channel = MethodChannel(engine.dartExecutor.binaryMessenger, BackgroundBackup.CHANNEL)
         val task = Task(channel, identifier, ++launches, onYield)
@@ -86,7 +87,7 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
             launch {
                 // Most runs find nothing to do; only one that takes a while says so.
                 delay(NOTICE_AFTER_MILLIS)
-                showNotice(if (share) "Adding shared photos" else "Backing up your photos")
+                showNotice(share)
             }
         try {
             engine.plugins.add(MediaStoreBridgePlugin())
@@ -138,17 +139,22 @@ class BackupWorker(context: Context, parameters: WorkerParameters) :
         }
     }
 
-    private fun showNotice(title: String) {
+    private fun showNotice(share: Boolean) {
+        val says = NoticeWords(applicationContext)
         notifications()
             .createNotificationChannel(
-                NotificationChannel(NOTICE_CHANNEL, "Backup", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(
+                    NOTICE_CHANNEL,
+                    says.backupChannel,
+                    NotificationManager.IMPORTANCE_LOW,
+                ),
             )
         notifications()
             .notify(
                 NOTICE,
                 Notification.Builder(applicationContext, NOTICE_CHANNEL)
                     .setSmallIcon(android.R.drawable.stat_sys_upload)
-                    .setContentTitle(title)
+                    .setContentTitle(if (share) says.addingShared else says.backingUp)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     // Gone by itself should the process die before it is taken back.

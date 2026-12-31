@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import {
     Button,
@@ -10,9 +10,11 @@
     sharesWithMe,
     MenuButton,
     ProblemView,
+    provideUiTexts,
     RadioGroup,
     Spinner,
     type Point,
+    type UiTexts,
   } from "@stube/ui";
   import {
     asked,
@@ -43,6 +45,7 @@
     continues,
     ITEMS,
     keyOf,
+    keysOf,
     type CalendarSteps,
   } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
@@ -69,9 +72,23 @@
   import { save } from "./save.ts";
   import ShareCalendar from "./ShareCalendar.svelte";
   import TakeOver from "./TakeOver.svelte";
-  import { lastView, keepView, VIEWS, type View } from "./view.ts";
+  import { texts } from "./texts/index.ts";
+  import { lastView, keepView, views, type View } from "./view.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
+
+  const t = texts();
 
   const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
   const locale = $derived(ctx.session.locale);
@@ -88,26 +105,33 @@
   const narrow = $derived(width > 0 && width < 560);
   /** Room for the calendars at the side. Else they are behind a button. */
   const wide = $derived(width >= 860);
+  /**
+   * The view on screen. A narrow window has no room for a work week and shows the week; what
+   * they chose is kept for a wide one.
+   */
+  const shown = $derived<View>(narrow && view === "work" ? "week" : view);
+  /** A week on a phone is a strip of its days, with the chosen one as a list. */
+  const strip = $derived(narrow && shown === "week");
   /** The days that are shown. */
   const days = $derived(
-    view === "day"
+    shown === "day"
       ? [selected]
-      : view === "month"
+      : shown === "month"
         ? weeks(selected, firstDay).flat()
         : week(selected, firstDay).filter(
-            (day) => view === "week" || !weekend(locale).includes(weekday(day)),
+            (day) => shown === "week" || !weekend(locale).includes(weekday(day)),
           ),
   );
   const name = $derived(
-    view === "day"
+    shown === "day"
       ? dateFormat(locale, { dateStyle: "full" })(selected)
-      : view === "month"
+      : shown === "month"
         ? dateFormat(locale, { month: "long", year: "numeric" })(selected)
         : rangeFormat(locale)(days[0] ?? selected, days.at(-1) ?? selected),
   );
   /** The same for the one line that a narrow window has for it. */
   const shortName = $derived(
-    view === "month"
+    shown === "month"
       ? dateFormat(locale, { month: "short", year: "numeric" })(selected)
       : shortRange(locale, today)(days[0] ?? selected, days.at(-1) ?? selected),
   );
@@ -268,10 +292,10 @@
       const { event } = data;
       const start = event?.start.date ?? event?.start.date_time?.slice(0, 10);
       if (!day && start) return await locate({ id, day: start });
-      return { day, notice: "This event is not on that day any more." };
+      return { day, notice: t.notices.linkedDayGone };
     } catch (error) {
       if (!(error instanceof ProblemError && error.status === 404)) throw error;
-      return { day, notice: "This event is not in the calendar any more." };
+      return { day, notice: t.notices.linkedGone };
     }
   }
 
@@ -317,11 +341,9 @@
         `${day}[data-event], ${day}[data-held]`,
       ) ?? []),
     ]);
-    const keys = ({ dataset }: HTMLElement) =>
-      (dataset["event"] ?? dataset["held"] ?? "").split("\n");
     const row =
-      rows.find((row) => keys(row).includes(`${id} ${recurrence ?? ""}`)) ??
-      rows.find((row) => keys(row).some((key) => key.startsWith(id + " ")));
+      rows.find((row) => keysOf(row).includes(`${id} ${recurrence ?? ""}`)) ??
+      rows.find((row) => keysOf(row).some((key) => key.startsWith(id + " ")));
     if (row) intoView(row);
   }
 
@@ -364,6 +386,18 @@
     }
   }
 
+  /** The range that was last asked for. */
+  let askedRange = "";
+  // A kept work week covers other days as soon as the window is narrow, or wide again.
+  $effect(() => {
+    // Only the weeks have a work week to widen or narrow.
+    if (shown === "day" || shown === "month") return;
+    untrack(() => {
+      if (view === "work" && askedRange && askedRange !== range)
+        void refresh();
+    });
+  });
+
   /** Loads the days in view. What was loaded before stays until the answer. */
   async function refresh() {
     // What a person has typed is not thrown away by a refresh.
@@ -386,6 +420,7 @@
       // The link does not change what they hide.
       if (target?.row) hiding.showHere(target.row.calendar);
       const wanted = range;
+      askedRange = wanted;
       const known = hiding.known();
       const from = days[0] ?? selected;
       if (wanted !== loaded) found = undefined;
@@ -420,7 +455,7 @@
         error instanceof ProblemError
           ? error
           : new ProblemError(
-              { title: "Could not load calendar" },
+              { title: t.page.loadFailed },
               new Response(null, { status: 503 }),
             );
     }
@@ -432,10 +467,7 @@
       .catch((error: unknown) => {
         // The host already told the person about its window limit.
         if ((error as Error).name === "QuotaExceededError") return;
-        ctx.toast(
-          "Open Settings on the web and choose App passwords and tokens.",
-          { kind: "error" },
-        );
+        ctx.toast(t.page.connectElsewhere, { kind: "error" });
       });
   }
 
@@ -450,8 +482,8 @@
     if (!saved && !denied) return;
     await refresh();
     if (problem) return;
-    if (saved) ctx.toast(calendar ? "Calendar changed" : "Calendar added");
-    else if (calendar) notice = `“${calendar.name}” is not there any more.`;
+    if (saved) ctx.toast(calendar ? t.done.calendarChanged : t.done.calendarAdded);
+    else if (calendar) notice = t.notices.calendarGone(calendar.name);
   }
 
   async function deleted(result: Outcome, denied?: ProblemError) {
@@ -461,7 +493,7 @@
       refuse(denied);
     } else if (result === "done") {
       await refresh();
-      if (!problem) ctx.toast("Calendar deleted");
+      if (!problem) ctx.toast(t.done.calendarDeleted);
     }
   }
 
@@ -472,7 +504,7 @@
       refuse(denied);
     } else if (result === "done") {
       await refresh();
-      if (!problem) ctx.toast("You left the calendar");
+      if (!problem) ctx.toast(t.done.calendarLeft);
     }
   }
 
@@ -482,12 +514,12 @@
     // Also when it was not done: whoever was faster shows in the list.
     await refresh();
     if (problem) return;
-    if (result === "done") ctx.toast("The calendar is yours now");
+    if (result === "done") ctx.toast(t.done.calendarTaken);
     else if (denied)
       notice =
         denied.status === 404
-          ? `“${name}” is not there any more.`
-          : `You cannot take over “${name}” now.`;
+          ? t.notices.calendarGone(name)
+          : t.notices.cannotTakeOver(name);
   }
 
   async function restored(calendar?: Calendar, denied?: ProblemError) {
@@ -498,7 +530,7 @@
     } else if (calendar) {
       void hiding.reveal(calendar);
       await refresh();
-      if (!problem) ctx.toast("Calendar restored");
+      if (!problem) ctx.toast(t.done.calendarRestored);
     }
   }
 
@@ -519,9 +551,11 @@
       refuse(denied);
     } else if (denied?.status === 404) {
       await refresh();
-      if (!problem) notice = `“${place.name}” is not there any more.`;
+      if (!problem) notice = t.notices.calendarGone(place.name);
     } else
-      notice = `Could not ${away ? "hide" : "show"} “${place.name}”. Try again.`;
+      notice = away
+        ? t.notices.hideFailed(place.name)
+        : t.notices.showFailed(place.name);
   }
 
   let saving = $state(false);
@@ -582,11 +616,11 @@
     hours?.showNow();
   }
 
-  const unit = $derived(view === "work" ? "week" : view);
+  const unit = $derived(shown === "work" ? "week" : shown);
   const step = (by: 1 | -1) =>
-    view === "month"
+    shown === "month"
       ? addMonths(selected, by)
-      : addDays(selected, view === "day" ? by : 7 * by);
+      : addDays(selected, shown === "day" ? by : 7 * by);
 
   /** Shows a day of a week alone. Its button is gone then. */
   async function enter(day: string) {
@@ -597,22 +631,33 @@
     root?.querySelector<HTMLElement>('[role="region"]')?.focus();
   }
 
-  /** The columns of a week have no room for titles, so the chosen day is a list below them. */
-  const below = $derived(narrow && (view === "week" || view === "work"));
-  /** Chooses the day of what was pointed at in the hours, and marks it in the list. */
-  async function point(event: Occurrence | undefined, day: string) {
+  /** A day on a phone has its events as a list below the hours, as the week and month have. */
+  const below = $derived(narrow && shown === "day");
+  /** Leads from what the hours do not draw to the list below them. */
+  async function point() {
     unlink();
-    selected = day;
-    chosen = event && keyOf(event);
     await tick();
-    const row = root?.querySelector<HTMLElement>(
-      `[data-list] [data-event]${event ? '[aria-current="true"]' : ""}`,
-    );
+    const row = root?.querySelector<HTMLElement>("[data-list] [data-event]");
     row?.focus({ preventScroll: true });
     row?.closest("li")?.scrollIntoView({ block: "nearest" });
   }
 
+  /** The contact is where a birthday changes. The calendar stays as it is behind it. */
+  function openContact({ id, title }: Occurrence) {
+    notice = undefined;
+    ctx.openModule("contacts", `/contact/${id}`).catch((error: unknown) => {
+      // The host already told the person about its window limit.
+      if ((error as Error).name === "QuotaExceededError") return;
+      listing = undefined;
+      notice = t.notices.contactFailed(title);
+    });
+  }
+
   function pick(event: Occurrence) {
+    if (event.birthday) {
+      openContact(event);
+      return;
+    }
     listing = undefined;
     // Too many days to name one, or only one there is.
     if (event.repeats && !event.too_often && event.recurrence_id)
@@ -621,6 +666,10 @@
   }
 
   async function open(row: Occurrence, days: Days) {
+    if (row.birthday) {
+      openContact(row);
+      return;
+    }
     choosing = undefined;
     listing = undefined;
     const opened = await look(row, days);
@@ -649,7 +698,7 @@
       } else
         notice =
           (problem?.status === 400 ? problem.errors[0]?.detail : undefined) ??
-          `Could not open “${row.title}”. Refresh and try again.`;
+          t.notices.openFailed(row.title);
     } finally {
       opening = false;
     }
@@ -690,7 +739,7 @@
       if (one) {
         await refresh();
         if (!problem)
-          notice = `You cannot change events in ${one.name} any more, so nothing was done.`;
+          notice = t.notices.cannotChange(one.name);
         return;
       }
       clear();
@@ -704,8 +753,8 @@
     if (result === "gone" || result === "changed") listing = undefined;
     if (result === "gone") notice = gone(opened);
     else if (result === "changed")
-      notice = `“${opened.title}” was changed meanwhile. Look at it and try again.`;
-    else ctx.toast(`Event ${result}`);
+      notice = t.notices.changedMeanwhile(opened.title);
+    else ctx.toast(t.done[result]);
     await tick();
     const place = root?.getRootNode() as Document | ShadowRoot | undefined;
     if (!root?.contains(place?.activeElement ?? null)) focusOn(opened);
@@ -751,12 +800,12 @@
   const refuse = (denied: ProblemError) => (problem = denied);
   const gone = ({ title, recurrence }: Pick<Opened, "title" | "recurrence">) =>
     recurrence === null
-      ? `“${title}” is not in the calendar any more.`
-      : `“${title}” is not on that day any more.`;
+      ? t.notices.eventGone(title)
+      : t.notices.dayGone(title);
 
   /** Back to where the person came from: the event, New event, or the chosen day. */
   function focusOn(opened: Opened | undefined, importing = false) {
-    // The list below a week comes first, because an event was opened there.
+    // The list below a day or a week comes first, because an event was opened there.
     const rows = ["[data-list] [data-event]", "[data-event]"].flatMap((rows) => [
       ...(root?.querySelectorAll<HTMLElement>(rows) ?? []),
     ]);
@@ -772,7 +821,7 @@
         root?.querySelector<HTMLElement>('[role="region"]'))
       : root?.querySelector<HTMLElement>(
           importing
-            ? "[data-import] button, [data-more] button"
+            ? "[data-more] button"
             : "[data-new] button",
         );
     target?.focus();
@@ -809,8 +858,8 @@
     if (now && (result === "saved" || result === "moved"))
       reveal(now, opened?.recurrence);
     if (result === "gone" && opened) notice = gone(opened);
-    else if (result !== "closed" && result !== "imported")
-      ctx.toast(`Event ${result}`);
+    else if (result === "saved" || result === "moved" || result === "deleted")
+      ctx.toast(t.done[result]);
   }
 
   onMount(() => {
@@ -824,7 +873,7 @@
       problem = undefined;
     }
     ctx.signal.addEventListener("abort", end);
-    // The first time. In a narrow window a week has no room for titles.
+    // The first time. A narrow window starts with the day, which shows its hours.
     if (!lastView(ctx.session) && (root?.offsetWidth ?? 0) < 560) view = "day";
     // A form that was open before a reload is empty now.
     if (ctx.route.path === FORM) ctx.navigate("/", { replace: true });
@@ -884,7 +933,7 @@
         openForm({});
       }}
     >
-      New event
+      {t.page.newEvent}
     </Button>
   </span>
 {/snippet}
@@ -892,7 +941,7 @@
 {#snippet list()}
   {#if !beside && places && places.length > 1}
     <Button size="sm" onclick={openPanel}>
-      Calendars{hidden.length ? `, ${String(hidden.length)} hidden` : ""}
+      {t.page.chooseCalendars(hidden.length)}
     </Button>
   {/if}
 {/snippet}
@@ -900,36 +949,33 @@
 {#snippet more()}
   <span data-more>
     <MenuButton
-      label="More actions"
+      label={t.page.more}
       icon="more"
       items={[
-        ...(narrow
-          ? [
-              {
-                id: "import",
-                label: "Import",
-                disabled: !writable,
-                onselect: () => {
-                  openForm({ importing: true });
-                },
-              },
-              {
-                id: "refresh",
-                label: "Refresh",
-                onselect: () => void refresh(),
-              },
-            ]
-          : []),
+        {
+          id: "import",
+          label: t.page.import,
+          disabled: !writable,
+          onselect: () => {
+            openForm({ importing: true });
+          },
+        },
+        {
+          id: "refresh",
+          label: t.refresh,
+          onselect: () => void refresh(),
+        },
         {
           id: "connect",
-          label: "Connect a phone",
+          label: t.page.connect,
           onselect: connectPhone,
         },
         // Whoever has a list of calendars finds this there.
         ...(places?.length === 1 ? places : [])
+          .filter(({ birthdays }) => !birthdays)
           .map((place) => ({
             id: place.id,
-            label: `Save ${place.name} as a file`,
+            label: t.page.saveAsFile(place.name),
             disabled: saving,
             onselect: () => void saveFile(place),
           })),
@@ -937,7 +983,7 @@
           ? [
               {
                 id: "deleted",
-                label: "Deleted calendars",
+                label: t.page.deletedCalendars,
                 onselect: () => (restoring = true),
               },
             ]
@@ -947,7 +993,7 @@
   </span>
 {/snippet}
 
-<section bind:this={root} bind:offsetWidth={width} aria-label="Calendar" class:beside={beside && !form}>
+<section bind:this={root} bind:offsetWidth={width} aria-label={t.calendar} class:beside={beside && !form}>
   {#if form?.importing}
     <Import
       {ctx}
@@ -1002,7 +1048,7 @@
       <div class="actions">
         <IconButton
           icon="chevron-left"
-          label={`Previous ${unit}`}
+          label={t.steps.previous[unit]}
           onclick={() => {
             choose(step(-1));
           }}
@@ -1012,11 +1058,11 @@
             void toToday();
           }}
         >
-          Today
+          {t.steps.today}
         </Button>
         <IconButton
           icon="chevron-right"
-          label={`Next ${unit}`}
+          label={t.steps.next[unit]}
           onclick={() => {
             choose(step(1));
           }}
@@ -1024,30 +1070,16 @@
         {#if narrow && !problem}{@render add()}{/if}
       </div>
       <div class="actions">
-        {#if !problem}
+        {#if problem}
+          <Button variant="quiet" onclick={() => void refresh()}>{t.refresh}</Button>
+        {:else}
           <RadioGroup
-            legend="View"
+            legend={t.views.legend}
             variant="chips"
-            options={VIEWS}
-            value={view}
+            options={views().filter(({ value }) => !narrow || value !== "work")}
+            value={shown}
             onchange={show}
           />
-          {#if !narrow}
-            <span data-import>
-              <Button
-                variant="quiet"
-                disabled={!writable}
-                onclick={() => {
-                  openForm({ importing: true });
-                }}
-              >
-                Import
-              </Button>
-            </span>
-          {/if}
-        {/if}
-        {#if !narrow || problem}
-          <Button variant="quiet" onclick={() => void refresh()}>Refresh</Button>
         {/if}
         {#if !narrow && !problem}
           {@render more()}
@@ -1061,22 +1093,19 @@
       {#if !narrow || zone !== zoneAtFirst}
         <div class="about">
           {#if !narrow}{@render list()}{/if}
-          <p>Local time · {zone}</p>
+          <p>{t.page.localTime(zone)}</p>
         </div>
       {/if}
       {#if notice}<p role="alert">{notice}</p>{/if}
       {#if incomplete}
         <p role="status">
-          Some events are missing here. They need too much work or cannot be
-          read. {places && places.length > 1
-            ? "Hiding a calendar can help."
-            : ""} Nothing in the calendar was changed.
+          {t.page.incomplete((places?.length ?? 0) > 1)}
         </p>
       {/if}
       <div class="items" use:itemMenu={{ items: ITEMS, ask: askMenu }}>
-        {#if view !== "month"}
-          {#if opening}<Spinner label="Opening event" />{/if}
-          {#if !events}<Spinner label="Loading calendar" />{/if}
+        {#if shown !== "month" && !strip}
+          {#if opening}<Spinner label={t.page.opening} />{/if}
+          {#if !events}<Spinner label={t.page.loading} />{/if}
           <Hours
             bind:this={hours}
             {days}
@@ -1090,9 +1119,9 @@
             {chosen}
             {choose}
             enter={(day: string) => void enter(day)}
-            open={below ? point : pick}
+            open={pick}
             list={(day: string) => {
-              if (below) void point(undefined, day);
+              if (below) void point();
               else listing = day;
             }}
             add={writable ? addOn : undefined}
@@ -1106,6 +1135,7 @@
         {:else}
           <div class="view" aria-busy={!events}>
             <Month
+              {strip}
               {selected}
               {today}
               {firstDay}
@@ -1118,9 +1148,9 @@
             />
             <div class="day">
               <h3>{fullDay(selected)}</h3>
-              {#if opening}<Spinner label="Opening event" />{/if}
+              {#if opening}<Spinner label={t.page.opening} />{/if}
               {#if !events}
-                <Spinner label="Loading calendar" />
+                <Spinner label={t.page.loading} />
               {:else}
                 {@render rows(selected)}
               {/if}
@@ -1139,7 +1169,7 @@
             if (!open) void closePanel();
           }
         }
-        title="Calendars"
+        title={t.calendars}
       >
         {#if notice}<p role="alert">{notice}</p>{/if}
         <div use:itemMenu={{ items: ITEMS, ask: askInPanel }}>
@@ -1155,7 +1185,7 @@
         </div>
         <ItemMenus bind:this={inPanel} {...menuProps} calendar={panelSteps} />
         {#snippet actions()}
-          <Button onclick={() => void closePanel()}>Close</Button>
+          <Button onclick={() => void closePanel()}>{t.close}</Button>
         {/snippet}
       </Dialog>
     {/if}
@@ -1219,7 +1249,7 @@
       <!-- Under a dialog that is open, nothing else can be used: it has its own. -->
       <ItemMenus bind:this={inList} {...menuProps} />
       {#snippet actions()}
-        <Button onclick={() => (listing = undefined)}>Close</Button>
+        <Button onclick={() => (listing = undefined)}>{t.close}</Button>
       {/snippet}
     </Dialog>
   {/if}
@@ -1232,22 +1262,22 @@
           if (!open) choosing = undefined;
         }
       }
-      title={event.title || "Untitled"}
-      description="This event repeats. What do you want to open?"
+      title={event.title || t.untitled}
+      description={t.which.description}
     >
       <div class="which">
         <Button variant="primary" onclick={() => void open(event, "one")}>
-          Only this day
+          {t.which.one}
         </Button>
         {#if continues(event, places ?? [])}
           <Button onclick={() => void open(event, "following")}>
-            This and all following days
+            {t.which.following}
           </Button>
         {/if}
-        <Button onclick={() => void open(event, "all")}>All days</Button>
+        <Button onclick={() => void open(event, "all")}>{t.which.all}</Button>
       </div>
       {#snippet actions()}
-        <Button onclick={() => (choosing = undefined)}>Cancel</Button>
+        <Button onclick={() => (choosing = undefined)}>{t.cancel}</Button>
       {/snippet}
     </Dialog>
   {/if}
@@ -1346,7 +1376,9 @@
     gap: var(--space-4);
   }
   @container calendar (inline-size >= 860px) {
+    /* The month takes the height the window has left, and scrolls where its rows do not fit. */
     .view {
+      flex: 1 0 auto;
       grid-template-columns: minmax(0, 1fr) 18rem;
       align-items: start;
     }

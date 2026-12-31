@@ -15,6 +15,7 @@
     "@codemirror/view": "6.44.5",
     "@lezer/common": "1.5.7",
     "@lezer/markdown": "1.8.3",
+    "@stube/kept": "workspace:*",
     "@stube/sdk": "workspace:*",
     "@stube/ui": "workspace:*",
     "@stube/upload": "workspace:*",

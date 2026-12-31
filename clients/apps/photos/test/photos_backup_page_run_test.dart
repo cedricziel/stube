@@ -15,7 +15,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_enrollment.dart';
-import 'package:photos/backup/backup_policy.dart' show CellularUse, NetworkLink;
+import 'package:photos/backup/backup_policy.dart'
+    show BackupPolicy, CellularUse, NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
 import 'package:photos/backup/current_household.dart';
@@ -112,7 +113,11 @@ void main() {
   // The world's files are real, so it is made and closed outside the test's fake clock.
   setUp(() => w = BackupWorld());
 
-  Widget pageFor(PhotosBackup backup, {ScreenAwake? screen}) => MaterialApp(
+  Widget pageFor(
+    PhotosBackup backup, {
+    ScreenAwake? screen,
+    Widget? stuckNotice,
+  }) => MaterialApp(
     theme: StubeTheme.light(),
     home: PhotosBackupPage(
       key: ValueKey(w.scope.account),
@@ -126,14 +131,19 @@ void main() {
       ),
       backup: backup,
       screen: screen ?? _Screen(),
+      stuckNotice: stuckNotice,
     ),
   );
 
-  Future<void> show(WidgetTester tester, PhotosBackup backup) async {
+  Future<void> show(
+    WidgetTester tester,
+    PhotosBackup backup, {
+    Widget? stuckNotice,
+  }) async {
     tester.view.physicalSize = const Size(800, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(pageFor(backup));
+    await tester.pumpWidget(pageFor(backup, stuckNotice: stuckNotice));
   }
 
   Future<void> until(WidgetTester tester, bool Function() done, String what) =>
@@ -240,7 +250,7 @@ void main() {
 
       await tester.tap(button);
 
-      await untilShown(tester, find.text('Waiting for Wi-Fi'), 'the run');
+      await untilShown(tester, find.text('Waiting for Wi-\u2060Fi'), 'the run');
       expect(button, findsNothing);
       expect(find.textContaining('Sign in'), findsNothing);
       unawaited(refused.close());
@@ -604,6 +614,36 @@ void main() {
     });
   });
 
+  group('the stuck notice switch', () {
+    pageTest('is offered only while automatic backup is on', (tester) async {
+      final backup = w.makeBackup(offerAutomatic: true);
+      await tester.runAsync(() => w.register(backup, automatic: null));
+      await show(
+        tester,
+        backup,
+        stuckNotice: const Text('stuck', key: ValueKey('stuck')),
+      );
+      await untilShown(tester, _backUpNow, 'the status');
+      final offered = find.byKey(const ValueKey('stuck'), skipOffstage: false);
+      final automatic = find.descendant(
+        of: find.byType(AutomaticBackupSwitchTile),
+        matching: find.byType(SwitchListTile),
+      );
+      bool ready() =>
+          automatic.evaluate().isNotEmpty &&
+          tester.widget<SwitchListTile>(automatic).onChanged != null;
+      await until(tester, ready, 'the switch');
+      expect(offered, findsNothing);
+
+      await tester.tap(automatic);
+      await untilShown(tester, offered, 'the notice switch');
+
+      await until(tester, ready, 'the choice to be saved');
+      await tester.tap(automatic);
+      await until(tester, () => offered.evaluate().isEmpty, 'it to go');
+    });
+  });
+
   group('backup turned off', () {
     pageTest('offers no run and no automatic switch', (tester) async {
       final backup = w.makeBackup(offerAutomatic: true);
@@ -653,6 +693,133 @@ void main() {
 
       expect(find.text('All photos and videos backed up'), findsNothing);
       expect(w.filed(), isEmpty);
+    });
+  });
+
+  group('mobile data', () {
+    final use = find.byKey(const ValueKey('photos-backup-use-mobile-data'));
+
+    Future<BackupPolicy?> saved(WidgetTester tester) async {
+      BackupPolicy? policy;
+      await tester.runAsync(() async {
+        policy = await savedBackupPolicy(
+          w.directories.durableFor(backupWorldOrigin, backupWorldAccount),
+          w.scope,
+        );
+      });
+      return policy;
+    }
+
+    /// A run the person started on Wi-Fi, which goes away while a new photo and a new video
+    /// are being read, so it waits with them still to send.
+    Future<void> waiting(WidgetTester tester) async {
+      w.source.items = [
+        ...w.source.items,
+        backupWorldPhoto('c'),
+        LibraryAsset(
+          localId: 'v',
+          kind: LibraryKind.video,
+          originalName: 'v.mp4',
+          modifiedAt: DateTime(2027, 1, 1),
+          takenAt: DateTime(2027, 1, 1),
+        ),
+      ];
+      // The server has their content, so an item that may go is filed at once.
+      w.files.claimed
+        ..add(backupWorldHash('c'))
+        ..add(backupWorldHash('v'));
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      w.source
+        ..hold = Completer<void>()
+        ..reached = Completer<void>();
+      // The run sits out the missing Wi-Fi until the test lets its wait pass.
+      w.sleepGate = Completer<void>();
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await until(tester, () => w.source.reached!.isCompleted, 'a read');
+      w.link = NetworkLink.cellular;
+      w.source.hold!.complete();
+      w.source.hold = null;
+      await untilShown(tester, use, 'the offer of mobile data');
+      await tester.ensureVisible(use);
+      await tester.pump();
+    }
+
+    pageTest('a_press_on_mobile_data_offers_it_and_confirming_sends', (
+      tester,
+    ) async {
+      w.source.items = [...w.source.items, backupWorldPhoto('c')];
+      w.files.claimed.add(backupWorldHash('c'));
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      // No Wi-Fi from the start and no automatic backup: the run ends at once.
+      w.link = NetworkLink.cellular;
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, use, 'the offer of mobile data');
+      await tester.ensureVisible(use);
+      await tester.pump();
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      await tester.tap(find.widgetWithText(FilledButton, 'Use mobile data'));
+      await until(
+        tester,
+        () => w.filed().contains('c.jpg'),
+        'the new photo to be sent',
+      );
+
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+    });
+
+    pageTest('use_mobile_data_changes_nothing_on_cancel', (tester) async {
+      await waiting(tester);
+      final before = w.filed();
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      expect(
+        find.textContaining(RegExp('photos? (is|are) waiting')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Videos keep waiting'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+
+      expect((await saved(tester))?.cellular, CellularUse.never);
+      expect(w.filed(), before);
+      expect(use, findsOneWidget);
+      w.sleepGate!.complete();
+    });
+
+    pageTest('videos_stay_waiting_after_mobile_data_is_confirmed', (
+      tester,
+    ) async {
+      await waiting(tester);
+
+      await tester.tap(use);
+      await untilShown(tester, find.byType(AlertDialog), 'the question');
+      await tester.tap(find.widgetWithText(FilledButton, 'Use mobile data'));
+      // The wait passes only once the rule is saved, as it would in real time.
+      for (var turn = 0; turn < 200; turn++) {
+        if ((await saved(tester))?.cellular == CellularUse.photos) break;
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+      w.sleepGate!.complete();
+      await until(
+        tester,
+        () => w.filed().contains('c.jpg'),
+        'the new photo to be sent',
+      );
+
+      expect((await saved(tester))?.cellular, CellularUse.photos);
+      expect(w.filed(), isNot(contains('v.mp4')));
+      expect(w.source.opened, isNot(contains('v')));
+      expect(use, findsNothing);
     });
   });
 
@@ -776,6 +943,34 @@ void main() {
         'the count of new items',
       );
       expect(find.text('All photos and videos backed up'), findsNothing);
+    });
+
+    pageTest('a waiting item deleted from the phone leaves the list', (
+      tester,
+    ) async {
+      final backup = w.makeBackup();
+      await tester.runAsync(() => w.register(backup));
+      final own = w.source.items;
+      w.source
+        ..items = [...own, newPhoto('broken')]
+        ..unreadable.add('broken');
+      await show(tester, backup);
+      await untilShown(tester, _backUpNow, 'the status');
+      await tester.tap(_backUpNow);
+      await untilShown(tester, find.text('Waiting · 1'), 'the waiting item');
+      await until(tester, () => !backup.busy, 'the run to end');
+      await tester.pumpWidget(const SizedBox());
+
+      w.source.items = own;
+      await show(tester, backup);
+
+      await untilShown(
+        tester,
+        find.text('All photos and videos backed up'),
+        'the status without the deleted item',
+      );
+      expect(find.text('Waiting · 1'), findsNothing);
+      expect(backup.busy, isFalse, reason: 'no backup was needed for it');
     });
 
     pageTest('access widened from a selection is counted', (tester) async {
@@ -1062,7 +1257,9 @@ void main() {
         await untilShown(tester, _backUpNow, 'the status');
         await until(
           tester,
-          () => tester.widget<SwitchListTile>(automatic).onChanged != null,
+          () =>
+              automatic.evaluate().isNotEmpty &&
+              tester.widget<SwitchListTile>(automatic).onChanged != null,
           'the switch',
         );
         return backup;
@@ -1103,6 +1300,31 @@ void main() {
         await show(tester, backup);
 
         await untilShown(tester, byItself, 'the words for on');
+      });
+
+      pageTest('a phone that refuses the schedule says so at a later opening', (
+        tester,
+      ) async {
+        platform(TargetPlatform.iOS);
+        await tester.runAsync(() async {
+          final first = w.makeBackup(offerAutomatic: true);
+          await w.register(first);
+          await first.automatic!.switchFile.write(on: true);
+          await first.close();
+        });
+        // Another start of the app, which knows nothing of what was refused before.
+        final backup = w.makeBackup(offerAutomatic: true);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          const MethodChannel('test/background_tasks'),
+          (_) async => throw PlatformException(code: 'schedule_refused'),
+        );
+        await show(tester, backup);
+
+        await untilShown(
+          tester,
+          find.textContaining('couldn’t schedule automatic backup'),
+          'the refusal',
+        );
       });
 
       pageTest('a run that was left goes on by itself on an iPhone', (

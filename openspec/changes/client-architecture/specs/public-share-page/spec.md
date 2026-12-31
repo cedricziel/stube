@@ -55,6 +55,20 @@ Lets a person without an account open a share link: a chrome-less page at `/s/` 
 - **WHEN** a visitor opens a file or folder inside the shared folder
 - **THEN** the page's header keeps the name of the shared folder
 
+### Requirement: The share page speaks the language of what it shows
+
+The page's own words and its `lang` SHALL follow the language of the content it shows: German or English for a shared photo, English around English-only content. Before the content is known (opening, password, ended or unknown link) they SHALL follow the browser's language, with English for any language but German. The page SHALL NOT say that a photo can be downloaded, since the link may turn out to be over.
+
+#### Scenario: German visitor of a shared photo
+
+- **WHEN** a browser set to German opens a photo link
+- **THEN** the whole page is in German and its `lang` is `de`
+
+#### Scenario: German visitor of English content
+
+- **WHEN** a browser set to German opens a link to a Files folder
+- **THEN** the page asks for the password or says that the link does not work in German, and shows the open folder with English words and `lang` `en`
+
 ### Requirement: Link credentials stay in memory
 
 The link token, the access token and any password SHALL be held in page memory only, never in cookies, Web Storage, IndexedDB or the URL; the page SHALL redeem again before the access token expires and SHALL unmount the module when that fails.
@@ -203,7 +217,7 @@ In browsers that support it, the share page SHALL play audio and video through a
 
 ### Requirement: A guest's download is saved by the browser
 
-The server SHALL offer a link's file and folder downloads as form posts that take the link's access token from the body, and the browser SHALL save the answer without the page holding it. A token in a body SHALL be accepted by these routes only and only for a share link. Every refusal SHALL be an empty `204`, and the token SHALL reach no log, error, trace or metric.
+The server SHALL offer a link's file and folder downloads as form posts that take the link's access token from the body, and the browser SHALL save the answer without the page holding it. A token in a body SHALL be accepted by these routes only and only for a share link. A refusal SHALL be a page that says why and names nothing the link does not open. The token SHALL reach no log, error, trace or metric.
 
 #### Scenario: Save a large file
 
@@ -227,11 +241,21 @@ The server SHALL offer a link's file and folder downloads as form posts that tak
 
 #### Scenario: Refused download
 
-- **WHEN** the link has ended, the file is outside the shared folder, the token has expired or the download is over a rate limit
-- **THEN** the answer is `204` with no body, and the guest's page stays
+- **WHEN** the link has ended, the file is gone, the storage is away or the download is over a rate limit
+- **THEN** a page in the browser's language, German or English, says which of these it is and how to go on, and nothing is saved
+
+#### Scenario: Refused download of a file outside the link
+
+- **WHEN** the file exists but is outside the shared folder
+- **THEN** the page is the same as for a file that never existed
 
 #### Scenario: Another principal or place for the token
 
-- **WHEN** the body holds an account's or app's token, the request has an `Authorization` header, or `Sec-Fetch-Site` names another site
+- **WHEN** the body holds an account's or app's token, or the request has an `Authorization` header
+- **THEN** the page says that the link does not work and nothing is downloaded
+
+#### Scenario: Form from another site
+
+- **WHEN** `Sec-Fetch-Site` names another site
 - **THEN** the answer is `204` with no body and nothing is downloaded
 

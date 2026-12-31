@@ -1,6 +1,7 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient, type ApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
+import { inPageLanguage } from "@stube/ui";
 
 export type Schemas = components["schemas"];
 export type Table = Schemas["HouseholdTable"];
@@ -31,14 +32,27 @@ export const local = (id: string) => id.slice(-36);
 
 export const ifMatch = (revision: number) => JSON.stringify(String(revision));
 
+/** Why the server refused, in the language of the window. */
+export const refusal = async (response: Response): Promise<ProblemError> =>
+  inPageLanguage(
+    (await ProblemError.fromResponse(response)) ??
+      new ProblemError({}, response),
+  );
+
 export const clientOf = (ctx: ModuleContext): ApiClient<paths> =>
-  createApiClient<paths>(ctx.api);
+  createApiClient<paths>({
+    fetch: async (path, init) => {
+      const response = await ctx.api.fetch(path, init);
+      if (!response.ok) throw await refusal(response);
+      return response;
+    },
+  });
 
 export function problemFrom(error: unknown, fallback: string): ProblemError {
   if (error instanceof ProblemError) return error;
-  const detail = error instanceof Error ? error.message : undefined;
+  // What the browser says about a lost connection helps nobody, and is in its own language.
   return new ProblemError(
-    { title: fallback, ...(detail === undefined ? {} : { detail }) },
+    { title: fallback },
     new Response(null, { status: 500 }),
   );
 }

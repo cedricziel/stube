@@ -2,23 +2,26 @@
   import type { ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { onDestroy, tick, untrack } from "svelte";
-  import { toProblem } from "./api.ts";
   import {
     type Draft,
     type FilePaperwork,
+    Overtaken,
     type Paperwork,
     draftOf,
     fillPaperwork,
     isEmpty,
     readPaperwork,
+    refusal,
     removePaperwork,
+    replacePaperwork,
     sameValues,
-    savePaperwork,
     showAmount,
     showDay,
     valuesOf,
   } from "./paperwork.ts";
   import PaperworkFields from "./PaperworkFields.svelte";
+  import { frameTexts } from "./texts/frame.ts";
+  import { paperworkTexts } from "./texts/paperwork.ts";
 
   /** Who sent a file, when and how much it is for, in Details. */
   let {
@@ -34,6 +37,8 @@
     onchange: () => void;
   } = $props();
 
+  const t = paperworkTexts();
+  const { unread } = frameTexts();
   const gone = new AbortController();
   onDestroy(() => {
     gone.abort();
@@ -44,6 +49,8 @@
   let file = $state.raw<FilePaperwork | null>(null);
   let failed = $state(false);
   let draft = $state<Draft>();
+  /** What the server guessed from the words in the file, as it stands in the fields. */
+  let suggested = $state.raw<Draft>();
   let busy = $state(false);
   let notice = $state("");
   let said = $state("");
@@ -71,24 +78,15 @@
   const known = $derived(file?.paperwork ?? null);
   const filled = $derived(known !== null && !isEmpty(known));
   const shown = $derived(filled || file?.can_edit === true);
-  const sentence = (values: Paperwork | null | undefined): string => {
-    const parts = [
-      values?.supplier,
-      values?.document_date ? showDay(values.document_date, locale) : null,
-      values?.amount_minor != null && values.currency
-        ? showAmount(values.amount_minor, values.currency, locale)
-        : null,
-    ].filter(Boolean);
-    return parts.length > 0 ? parts.join(", ") : "nothing";
-  };
-
   async function focus(selector: string): Promise<void> {
     await tick();
     section?.querySelector<HTMLElement>(selector)?.focus();
   }
 
   function edit(): void {
-    draft = draftOf(known, locale);
+    const guess = filled ? null : file?.suggested;
+    suggested = guess ? draftOf(guess, locale) : undefined;
+    draft = suggested ? { ...suggested } : draftOf(known, locale);
     said = "";
     removed = undefined;
     void focus("input");
@@ -107,27 +105,14 @@
     if (!file || !values || busy) return;
     busy = true;
     notice = "";
-    const before = file.paperwork;
     try {
-      file = await savePaperwork(ctx.api, id, file.etag, values).catch(async (error: unknown) => {
-        if (toProblem(error).status !== 412) throw error;
-        const now = await readPaperwork(ctx.api, id, signal);
-        if (!now) throw error;
-        // An earlier try of ours arrived and only its answer was lost.
-        if (sameValues(now.paperwork, values)) return now;
-        file = now;
-        // Something else about the file changed, such as its name.
-        if (sameValues(now.paperwork, before)) return savePaperwork(ctx.api, id, now.etag, values);
-        throw new Overtaken();
-      });
-      close("Saved.");
+      file = await replacePaperwork(ctx.api, id, file, values, signal);
+      close(t.details.saved);
       onchange();
     } catch (error) {
       if (signal.aborted) return;
-      notice =
-        error instanceof Overtaken
-          ? `Someone else changed this meanwhile. It now says: ${sentence(file.paperwork)}. Save again to replace it with yours.`
-          : refusal(error);
+      if (error instanceof Overtaken) file = error.now;
+      notice = refusal(error, locale, t.refused);
     } finally {
       busy = false;
     }
@@ -143,12 +128,12 @@
       const last = (await readPaperwork(ctx.api, id, ctx.signal))?.paperwork ?? known;
       await removePaperwork(ctx.api, id);
       if (file) file = { ...file, paperwork: null };
-      close("Removed. The file is still here.");
+      close(t.details.removed);
       await load();
       removed = last ?? undefined;
       onchange();
     } catch (error) {
-      if (!signal.aborted) notice = refusal(error);
+      if (!signal.aborted) notice = refusal(error, locale, t.refused);
     } finally {
       busy = false;
     }
@@ -164,32 +149,23 @@
       removed = undefined;
       close(
         !now
-          ? "This file is no longer available."
+          ? t.details.gone
           : back
-            ? "Undone."
-            : "Someone else added values meanwhile. They were kept.",
+            ? t.details.undone
+            : t.details.kept,
       );
       onchange();
     } catch (error) {
-      if (!signal.aborted) said = refusal(error);
+      if (!signal.aborted) said = refusal(error, locale, t.refused);
     } finally {
       busy = false;
     }
   }
-
-  class Overtaken extends Error {}
-
-  function refusal(error: unknown): string {
-    const { status, title } = toProblem(error);
-    if (status === 403) return "You can no longer change this file. Nothing was saved.";
-    if (status === 404) return "This file is no longer available. Nothing was saved.";
-    return status === 503 ? "Could not confirm that it was saved. Try again." : title;
-  }
 </script>
 
 {#if shown}
-  <section aria-label="Paperwork" bind:this={section}>
-    {#if filled || draft}<h3>Paperwork</h3>{/if}
+  <section aria-label={t.title} bind:this={section}>
+    {#if filled || draft}<h3>{t.title}</h3>{/if}
     {#if draft}
       <form
         onsubmit={(event) => {
@@ -197,11 +173,11 @@
           void save();
         }}
       >
-        <PaperworkFields bind:draft {locale} disabled={busy} />
+        <PaperworkFields bind:draft {suggested} {locale} disabled={busy} />
         {#if notice}<p class="failure" role="alert">{notice}</p>{/if}
         <div class="actions">
           <Button type="submit" variant="primary" loading={busy} disabled={!values || (!known && isEmpty(values))}>
-            Save
+            {t.details.save}
           </Button>
           <Button
             variant="quiet"
@@ -210,11 +186,11 @@
               close();
             }}
           >
-            Cancel
+            {t.cancel}
           </Button>
           {#if known}
             <Button variant="quiet" disabled={busy} onclick={() => void remove()}>
-              Remove from paperwork
+              {t.details.remove}
             </Button>
           {/if}
         </div>
@@ -223,32 +199,32 @@
       {#if known && filled}
         <dl>
           {#if known.supplier}
-            <dt>Sender</dt>
+            <dt>{t.fields.sender}</dt>
             <dd>{known.supplier}</dd>
           {/if}
           {#if known.document_date}
-            <dt>Date on it</dt>
+            <dt>{t.fields.date}</dt>
             <dd>{showDay(known.document_date, locale)}</dd>
           {/if}
           {#if known.amount_minor != null && known.currency}
-            <dt>Amount</dt>
+            <dt>{t.fields.amount}</dt>
             <dd>{showAmount(known.amount_minor, known.currency, locale)}</dd>
           {/if}
         </dl>
       {/if}
       {#if file?.can_edit}
         <Button variant="quiet" onclick={edit}>
-          {filled ? "Edit" : "Add sender, date and amount"}
+          {filled ? t.details.edit : t.details.add}
         </Button>
       {/if}
     {/if}
     <p class="said" role="status">{said}</p>
     {#if removed && !known && !draft}
-      <Button variant="quiet" loading={busy} onclick={() => void undo()}>Undo</Button>
+      <Button variant="quiet" loading={busy} onclick={() => void undo()}>{t.details.undo}</Button>
     {/if}
   </section>
 {:else if failed}
-  <p role="status">Could not load sender, date and amount.</p>
+  <p role="status">{unread.paperwork}</p>
 {/if}
 
 <style>

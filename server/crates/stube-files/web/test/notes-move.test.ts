@@ -11,12 +11,21 @@ const GARDEN = fileId(11);
 const BACKPACK = fileId(12);
 const TRIPS = folderId(2);
 const UNDO = { name: "Undo" };
-beforeAll(parseInPage);
 const cleanup: (() => unknown)[] = [];
-afterEach(async () => {
+// The first page and the first look of axe cost a multiple of the next ones, so they come before the tests.
+beforeAll(async () => {
+  await parseInPage();
+  const { el, ask, choose } = open(linked());
+  await ask();
+  await choose("Trips");
+  await axeViolations(el);
+  await clear();
+}, 60_000);
+afterEach(clear);
+async function clear(): Promise<void> {
   for (const off of cleanup.splice(0)) await off();
   document.body.replaceChildren();
-});
+}
 
 function open(server: NotesServer, note = GARDEN) {
   const app = openNotes(server, notePath(note));

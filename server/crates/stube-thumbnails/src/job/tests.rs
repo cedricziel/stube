@@ -4,11 +4,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use stube_blobs::api::BlobsApiHandle;
+use stube_blobs::layout::object_key;
 use stube_blobs::store::StoreSettings;
 use stube_blobs::{Backend, BlobsConfig};
 use stube_db::households::Households;
 use stube_db::migrate::migrate;
 use stube_db::testing::TestDb;
+use stube_jobs::KindRegistry;
+use stube_jobs::queue::{claim, promote_due};
 use stube_sandbox::Failure;
 use stube_sdk::authz::{
     Access, Authz, AuthzError, ListedObjects, ObjectRef, SubjectRef, TupleKey, TupleWrite,
@@ -24,16 +27,24 @@ use stube_testkit::fakes::TempScratch;
 use stube_sdk::{BlobError, ContentGrant};
 
 use super::*;
-use crate::ModuleThumbnails;
+use crate::decode::tests::says_where;
+use crate::{DecoderSettings, ModuleThumbnails};
 
 /// A 4 by 3 picture, as far as its header says.
 const PICTURE: &str = "GIF89a\x04\x00\x03\x00 a picture";
+/// A small HEIC photo with a place in its metadata.
+const PHOTO: &[u8] = include_bytes!("../../testdata/gps.heic");
 /// What the fake decoder writes: a 2 by 1 WebP that announces and carries EXIF.
 const WRITTEN: &[u8] = b"RIFF\x32\0\0\0WEBPVP8X\x0a\0\0\0\x08\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!EXIF\x06\0\0\0where!";
 /// What is stored of it.
 const PREVIEW: &[u8] = b"RIFF\x24\0\0\0WEBPVP8X\x0a\0\0\0\0\0\0\0\x01\0\0\0\0\0\
 VP8 \x06\0\0\0small!";
+
+/// Another photo for every `number`.
+fn photo(number: usize) -> Vec<u8> {
+    [PHOTO, number.to_string().as_bytes()].concat()
+}
 
 /// `image` one pixel wider, as the fake decoder writes a large preview.
 fn wider(image: &[u8]) -> Vec<u8> {
@@ -44,7 +55,13 @@ fn wider(image: &[u8]) -> Vec<u8> {
 }
 
 #[derive(Default)]
-struct Writes(AtomicUsize, AtomicBool, std::sync::Mutex<Vec<u8>>);
+struct Writes(
+    AtomicUsize,
+    AtomicBool,
+    std::sync::Mutex<Vec<u8>>,
+    /// The starts of the program for PDFs and the one for videos.
+    AtomicUsize,
+);
 
 /// What the fake draws of a PDF: a blank page as large as one may be, and one pixel wider.
 const DRAWN: &[u8] = include_bytes!("../../testdata/page.png");
@@ -63,7 +80,7 @@ impl Decode for Writes {
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             assert!(
-                !source.starts_with(b"%PDF-") && video_container(&source).is_none(),
+                look(&source).1.is_none(),
                 "a PDF or a video reached the picture decoder"
             );
             if timed_out {
@@ -91,6 +108,7 @@ impl Decode for Writes {
         output_dir: &'a Path,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
+        self.3.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             if source.ends_with(b"broken") {
@@ -121,6 +139,7 @@ impl Decode for Writes {
         output_dir: &'a Path,
         _: BoxFuture<'static, ()>,
     ) -> BoxFuture<'a, Result<(), Failure>> {
+        self.3.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             let source = tokio::fs::read(input).await.unwrap_or_default();
             if source.ends_with(b"only sound") {
@@ -232,11 +251,38 @@ struct Fixture {
     free: Arc<AtomicU64>,
     decoder: Arc<Writes>,
     renderer: Renderer,
-    _staging: tempfile::TempDir,
+    staging: tempfile::TempDir,
 }
 
 impl Fixture {
     async fn new() -> Self {
+        let staging = tempfile::tempdir().unwrap();
+        Self::over(Backend::in_memory(staging.path().to_owned()), staging).await
+    }
+
+    /// With the files in a directory, which can go away like a disk.
+    async fn on_disk() -> Self {
+        let data = tempfile::tempdir().unwrap();
+        let backend = Backend::open(&BlobsConfig::default(), data.path())
+            .await
+            .unwrap();
+        Self::over(backend, data).await
+    }
+
+    /// Takes the disk away. What it was mounted on stays, and is empty.
+    fn unmount(&self) {
+        let blobs = self.staging.path().join("blobs");
+        std::fs::rename(&blobs, self.staging.path().join("disk")).unwrap();
+        std::fs::create_dir(blobs).unwrap();
+    }
+
+    fn mount(&self) {
+        let blobs = self.staging.path().join("blobs");
+        std::fs::remove_dir_all(&blobs).unwrap();
+        std::fs::rename(self.staging.path().join("disk"), blobs).unwrap();
+    }
+
+    async fn over(backend: Backend, staging: tempfile::TempDir) -> Self {
         let db = TestDb::new().await.unwrap();
         migrate(
             db.db(),
@@ -249,11 +295,10 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let staging = tempfile::tempdir().unwrap();
         let free = Arc::new(AtomicU64::new(1 << 40));
         let store = BlobStore::new(
             db.db().clone(),
-            Backend::in_memory(staging.path().to_owned()).with_free_space(free.clone()),
+            backend.with_free_space(free.clone()),
             StoreSettings::from(&BlobsConfig::default()),
         );
         let home = Households::new(db.db().clone())
@@ -277,7 +322,7 @@ impl Fixture {
             free,
             decoder,
             renderer,
-            _staging: staging,
+            staging,
         }
     }
 
@@ -286,15 +331,15 @@ impl Fixture {
     }
 
     /// A file referencing `bytes`.
-    async fn file(&self, bytes: &str) -> (GlobalId, BlobHash) {
+    async fn file(&self, bytes: impl AsRef<[u8]>) -> (GlobalId, BlobHash) {
         let file = GlobalId::from_parts("files", "file", Uuid::now_v7()).unwrap();
         let hash = self.write(&file, bytes).await;
         (file, hash)
     }
 
     /// Makes `file` reference `bytes`.
-    async fn write(&self, file: &GlobalId, bytes: &str) -> BlobHash {
-        let body = futures_util::stream::iter([Ok(bytes.to_owned().into())]);
+    async fn write(&self, file: &GlobalId, bytes: impl AsRef<[u8]>) -> BlobHash {
+        let body = futures_util::stream::iter([Ok(bytes.as_ref().to_vec().into())]);
         let (meta, receipt) = self
             .files
             .put(&self.scope(), Box::pin(body), None, None)
@@ -326,6 +371,54 @@ impl Fixture {
             .request(&scope, file, hash, "image/gif")
             .await
             .unwrap()
+    }
+
+    /// The large picture for the member with `account`.
+    async fn ask_large_as(
+        &self,
+        account: AccountId,
+        (file, hash): &(GlobalId, BlobHash),
+    ) -> Thumbnail {
+        let member = Principal::mint(PrincipalKind::User, Jti::new("test"), Scopes::default())
+            .with_household_id(self.home)
+            .with_account_id(account);
+        let scope = TxScope::from_principal(&member).unwrap();
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
+            .await
+            .unwrap()
+    }
+
+    /// The answer to a visitor of a share link, who asks for the large picture.
+    async fn ask_as_guest(&self, file: &(GlobalId, BlobHash)) -> Thumbnail {
+        self.answer_guest(file).await.unwrap()
+    }
+
+    async fn answer_guest(
+        &self,
+        (file, hash): &(GlobalId, BlobHash),
+    ) -> Result<Thumbnail, BlobError> {
+        let link = GlobalId::from_parts("core", "share-link", Uuid::now_v7()).unwrap();
+        let guest = Principal::mint_link(link, self.home, Jti::new("test"), Scopes::default());
+        let scope = TxScope::from_principal(&guest).unwrap();
+        ModuleThumbnails::new(self.store.clone(), "files", Arc::new(NoAuthz))
+            .request_sized(&scope, file, hash, "image/heic", ThumbnailSize::Large)
+            .await
+    }
+
+    /// The kind and the preview of the job the worker takes next.
+    async fn next_job(&self) -> (String, Uuid) {
+        let mut registry = KindRegistry::default();
+        for kind in kinds(&ThumbnailsHandle::default()) {
+            registry.register(CORE_ID, kind);
+        }
+        let mut tx = self.store.instance_tx().await.unwrap();
+        promote_due(&mut tx).await.unwrap();
+        let mut claimed = claim(&mut tx, QUEUE, &registry, 1).await.unwrap();
+        tx.commit().await.unwrap();
+        let job = claimed.remove(0);
+        let payload: Payload = serde_json::from_str(&job.payload).unwrap();
+        (job.kind, payload.thumbnail)
     }
 
     /// `account` asks for `pictures` new pictures.
@@ -365,7 +458,13 @@ impl Fixture {
     async fn render(&self) {
         let id = self.row().await;
         self.renderer
-            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
+            .render(
+                &self.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await
             .unwrap();
     }
@@ -472,7 +571,13 @@ async fn a_broken_pdf_keeps_its_icon() {
 
         let made = f
             .renderer
-            .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+            .render(
+                &f.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                true,
+            )
             .await;
 
         assert_eq!(made, Err("decode-failed"), "{bytes}");
@@ -524,7 +629,13 @@ async fn a_file_without_a_picture_track_keeps_its_icon() {
 
     let made = f
         .renderer
-        .render(&f.scope(), id, Box::pin(std::future::pending()), true)
+        .render(
+            &f.scope(),
+            id,
+            false,
+            Box::pin(std::future::pending()),
+            true,
+        )
         .await;
 
     assert_eq!(made, Err("decode-failed"));
@@ -590,7 +701,13 @@ async fn a_file_that_dropped_the_content_gets_no_preview() {
     tx.commit().await.unwrap();
 
     f.renderer
-        .render(&f.scope(), id, Box::pin(std::future::pending()), false)
+        .render(
+            &f.scope(),
+            id,
+            false,
+            Box::pin(std::future::pending()),
+            false,
+        )
         .await
         .unwrap();
 
@@ -636,6 +753,183 @@ async fn one_accounts_pending_previews_do_not_cap_another() {
 }
 
 #[tokio::test]
+async fn waiting_guests_do_not_hold_up_a_member() {
+    let f = Fixture::new().await;
+    for picture in 0..51 {
+        let file = f.file(photo(picture)).await;
+        // The one over the limit hears the same as the others.
+        assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    }
+    assert_eq!(f.count(JOBS).await, 50);
+    assert_eq!(f.next_job().await.0, RENDER_GUEST_JOB);
+
+    f.scroll(AccountId::new(), 1).await;
+
+    assert_eq!(f.count(JOBS).await, 51);
+    assert_eq!(f.next_job().await.0, RENDER_JOB);
+    assert_eq!(f.next_job().await.0, RENDER_GUEST_JOB);
+}
+
+#[tokio::test]
+async fn a_member_takes_over_a_picture_that_waits_for_a_guest() {
+    let f = Fixture::new().await;
+    let mut files = Vec::new();
+    for picture in 0..4 {
+        files.push(f.file(photo(picture)).await);
+        f.ask_as_guest(&files[picture]).await;
+    }
+    let (_, running) = f.next_job().await;
+    let member = AccountId::new();
+
+    // The last in the line, twice, and the one that is being made.
+    for file in [&files[3], &files[3], &files[0]] {
+        assert_eq!(f.ask_large_as(member, file).await, Thumbnail::Pending);
+    }
+
+    assert_eq!(f.count(JOBS).await, 4);
+    let (kind, next) = f.next_job().await;
+    assert_eq!(kind, RENDER_JOB);
+    let of_member: Uuid = f
+        .value("SELECT id FROM core.thumbnails WHERE requested_by IS NOT NULL")
+        .await;
+    assert_eq!(next, of_member);
+    assert_ne!(next, running);
+    for _ in 0..2 {
+        assert_eq!(f.next_job().await.0, RENDER_GUEST_JOB);
+    }
+}
+
+/// [`PHOTO`] with other brands in its `ftyp`.
+fn renamed(brands: &[u8]) -> Vec<u8> {
+    let mut file = PHOTO.to_vec();
+    file[8..8 + brands.len()].copy_from_slice(brands);
+    file
+}
+
+/// Files that are stored as HEIC and are something else: a PDF, videos, files that name a
+/// brand of a photo and one of a video, and one that is a photo and a PDF.
+fn not_photos() -> Vec<Vec<u8>> {
+    let mut pdf_too = PHOTO.to_vec();
+    pdf_too.extend_from_slice(b"%PDF-1.7");
+    vec![
+        b"%PDF-1.7 a page".to_vec(),
+        b"\0\0\0\x14ftypisom a film".to_vec(),
+        b"\x1a\x45\xdf\xa3 another film".to_vec(),
+        renamed(b"heic\0\0\0\0mif1isom"),
+        renamed(b"isom\0\0\0\0mif1heic"),
+        renamed(b"avif\0\0\0\0mif1miaf"),
+        pdf_too,
+        PICTURE.into(),
+        // It names the brand of a photo and holds none.
+        b"\0\0\0\x14ftypheic\0\0\0\0heic".to_vec(),
+        Vec::new(),
+    ]
+}
+
+#[tokio::test]
+async fn a_guest_gets_no_picture_of_a_file_that_is_only_called_a_photo() {
+    let f = Fixture::new().await;
+    for bytes in not_photos() {
+        let file = f.file(&bytes).await;
+        let answer = f.answer_guest(&file).await;
+        assert!(matches!(answer, Err(BlobError::NotFound)), "{bytes:?}");
+    }
+
+    assert_eq!(f.count("SELECT count(*) FROM core.thumbnails").await, 0);
+    assert_eq!(f.count("SELECT count(*) FROM core.jobs").await, 0);
+}
+
+#[tokio::test]
+async fn a_guest_gets_no_picture_that_a_member_had_made_of_such_a_file() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    // Not the last two, of which nobody gets a picture.
+    let made = not_photos().len() - 2;
+    for bytes in &not_photos()[..made] {
+        let file = f.file(bytes).await;
+        f.ask_large_as(member, &file).await;
+        f.render_waiting().await;
+        let answer = f.ask_large_as(member, &file).await;
+        assert!(matches!(answer, Thumbnail::Ready { .. }), "{bytes:?}");
+
+        let answer = f.answer_guest(&file).await;
+
+        assert!(matches!(answer, Err(BlobError::NotFound)), "{bytes:?}");
+        let answer = f.ask_large_as(member, &file).await;
+        assert!(matches!(answer, Thumbnail::Ready { .. }), "{bytes:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_job_for_a_guest_starts_no_program_for_such_a_file() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    for bytes in not_photos() {
+        let file = f.file(&bytes).await;
+        f.ask_large_as(member, &file).await;
+        let id = f.row().await;
+
+        let never = Box::pin(std::future::pending());
+        let ended = f.renderer.render(&f.scope(), id, true, never, true).await;
+
+        assert_eq!(ended, Ok(()), "{bytes:?}");
+        // Nothing is remembered: the next look of a member starts over.
+        assert_eq!(f.count("SELECT count(*) FROM core.thumbnails").await, 0);
+    }
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.decoder.3.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_guest_gets_the_picture_of_a_photo() {
+    let mut f = Fixture::new().await;
+    f.renderer.max_pixels = 1000;
+    let file = f.file(PHOTO).await;
+    assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    let id = f.row().await;
+
+    let never = Box::pin(std::future::pending());
+    let made = f.renderer.render(&f.scope(), id, true, never, false).await;
+
+    assert_eq!(made, Ok(()));
+    assert_eq!(picture(f.ask_as_guest(&file).await).1, wider(PREVIEW));
+}
+
+#[test]
+fn photos_of_other_programs_are_for_guests() {
+    for photo in [
+        PHOTO,
+        include_bytes!("../../testdata/tiles.heic"),
+        include_bytes!("../../../stube-image-size/testdata/no-exif-size.heic"),
+    ] {
+        assert!(is_for_guests(photo));
+        // The answer to the visitor's request, from less of the file, is the same.
+        assert!(is_for_guests(&[photo, &vec![0; GUEST_HEADER]].concat()));
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Linux with Landlock, vips and the sandbox launcher; run with --ignored"]
+async fn real_guest_pictures_say_nothing_about_the_place() {
+    let mut f = Fixture::new().await;
+    f.renderer.decode = Arc::new(Vips(DecoderSettings::default()));
+    f.renderer.max_pixels = 1000;
+    let file = f.file(PHOTO).await;
+    assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+
+    f.render().await;
+
+    let (width, data) = picture(f.ask_as_guest(&file).await);
+    assert_eq!(width, 40);
+    assert!(says_where(PHOTO) && !says_where(&data));
+    for chunk in [&b"EXIF"[..], b"XMP "] {
+        assert!(!data.windows(4).any(|window| window == chunk), "{chunk:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_picture_over_the_limit_is_remembered_until_the_recipe_changes() {
     let mut f = Fixture::new().await;
     let file = f.file("GIF89a\x40\x01\x00\x01 too large").await;
@@ -660,7 +954,7 @@ async fn a_timeout_is_tried_again_after_a_day() {
     let scope = f.scope();
     let attempt = |last| {
         f.renderer
-            .render(&scope, id, Box::pin(std::future::pending()), last)
+            .render(&scope, id, false, Box::pin(std::future::pending()), last)
     };
 
     assert!(attempt(false).await.is_err());
@@ -677,6 +971,119 @@ async fn a_timeout_is_tried_again_after_a_day() {
     f.set("UPDATE core.thumbnails SET retry_at = now()").await;
     assert_eq!(f.ask(&file).await, Thumbnail::Pending);
     assert_eq!(f.count(JOBS).await, 2);
+}
+
+#[tokio::test]
+async fn storage_that_was_away_is_not_remembered_as_a_failed_preview() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+    let scope = f.scope();
+
+    f.unmount();
+    for last in [false, false, true] {
+        let made = f
+            .renderer
+            .render(&scope, id, false, Box::pin(std::future::pending()), last)
+            .await;
+        assert_eq!(made, Err("source-unavailable"));
+    }
+    // The runner gives the job up after its last attempt.
+    f.set("UPDATE core.jobs SET state = 'dead'").await;
+    f.mount();
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.render().await;
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+}
+
+#[tokio::test]
+async fn a_job_for_a_guest_leaves_nothing_behind_while_storage_is_away() {
+    let mut f = Fixture::on_disk().await;
+    f.renderer.max_pixels = 1000;
+    let member = AccountId::new();
+    // One picture a guest may have, and one that only a member may have asked for.
+    for (bytes, allowed) in [(PHOTO.to_vec(), true), (not_photos().remove(0), false)] {
+        let file = f.file(&bytes).await;
+        f.ask_large_as(member, &file).await;
+        let id = f.row().await;
+        let attempt = async |last| {
+            let never = Box::pin(std::future::pending());
+            f.renderer.render(&f.scope(), id, true, never, last).await
+        };
+
+        f.unmount();
+        assert_eq!(attempt(false).await, Err("source-unavailable"));
+        f.mount();
+        if !allowed {
+            // The next try reads the file, refuses it and starts no program.
+            assert_eq!(attempt(false).await, Ok(()));
+            assert_eq!(f.count(ROWS).await, 0);
+            continue;
+        }
+        f.unmount();
+        assert_eq!(attempt(true).await, Err("source-unavailable"));
+        f.mount();
+        assert_eq!(f.count(ROWS).await, 0);
+    }
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.decoder.3.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_lost_file_that_a_guest_asked_for_is_remembered() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PHOTO).await;
+    assert_eq!(f.ask_as_guest(&file).await, Thumbnail::Pending);
+    let id = f.row().await;
+    let content = object_key(f.home, &file.1);
+    std::fs::remove_file(f.staging.path().join("blobs").join(content.as_ref())).unwrap();
+
+    let never = Box::pin(std::future::pending());
+    let ended = f.renderer.render(&f.scope(), id, true, never, false).await;
+
+    assert_eq!(ended, Ok(()));
+    assert_eq!(
+        f.ask_large_as(AccountId::new(), &file).await,
+        Thumbnail::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn a_lost_file_has_no_preview_and_is_not_tried_again_when_looked_at() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    // The storage is there, and carries its marker, but this file's content is gone.
+    let content = object_key(f.home, &file.1);
+    std::fs::remove_file(f.staging.path().join("blobs").join(content.as_ref())).unwrap();
+
+    f.render().await;
+    f.set("UPDATE core.jobs SET state = 'succeeded'").await;
+
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+    assert_eq!(f.count(JOBS).await, 1);
+    let remembered: bool = f
+        .value("SELECT retry_at > now() + interval '23 hours' FROM core.thumbnails")
+        .await;
+    assert!(remembered);
+}
+
+#[tokio::test]
+async fn a_finished_preview_is_kept_while_storage_is_away() {
+    let f = Fixture::on_disk().await;
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    f.render().await;
+
+    f.unmount();
+    assert_eq!(f.ask(&file).await, Thumbnail::Pending);
+    f.mount();
+
+    assert!(matches!(f.ask(&file).await, Thumbnail::Ready { .. }));
+    assert_eq!(f.decoder.0.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
@@ -785,6 +1192,50 @@ impl Scratch for Small {
     }
 }
 
+/// A scratch directory nothing can be written to.
+struct Broken(TempScratch);
+
+impl Scratch for Broken {
+    fn dir(&self) -> &Path {
+        self.0.dir()
+    }
+
+    fn create<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<ScratchFile, ScratchError>> {
+        Box::pin(async { Err(std::io::Error::other("read-only").into()) })
+    }
+
+    fn remove<'a>(&'a self, rel: &'a str) -> BoxFuture<'a, Result<(), ScratchError>> {
+        self.0.remove(rel)
+    }
+
+    fn usage(&self) -> ScratchUsage {
+        self.0.usage()
+    }
+}
+
+#[tokio::test]
+async fn a_fault_of_the_scratch_space_is_remembered_for_a_day() {
+    let mut f = Fixture::new().await;
+    f.renderer.scratch = Arc::new(Broken(TempScratch::new()));
+    let file = f.file(PICTURE).await;
+    f.ask(&file).await;
+    let id = f.row().await;
+
+    let made = f
+        .renderer
+        .render(
+            &f.scope(),
+            id,
+            false,
+            Box::pin(std::future::pending()),
+            true,
+        )
+        .await;
+
+    assert_eq!(made, Err("scratch"));
+    assert_eq!(f.ask(&file).await, Thumbnail::Unavailable);
+}
+
 #[tokio::test]
 async fn a_source_over_the_scratch_quota_is_remembered_as_too_large() {
     let mut f = Fixture::new().await;
@@ -838,7 +1289,13 @@ impl Fixture {
             .await
             .unwrap();
         self.renderer
-            .render(&self.scope(), row, Box::pin(std::future::pending()), false)
+            .render(
+                &self.scope(),
+                row,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await
             .unwrap();
         file
@@ -1113,7 +1570,13 @@ impl Fixture {
             .value("SELECT id FROM core.thumbnails WHERE state = 'pending'")
             .await;
         self.renderer
-            .render(&self.scope(), id, Box::pin(std::future::pending()), false)
+            .render(
+                &self.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await
             .unwrap();
     }
@@ -1186,7 +1649,13 @@ async fn a_preview_larger_than_asked_is_not_kept() {
 
         let made = f
             .renderer
-            .render(&f.scope(), id, Box::pin(std::future::pending()), false)
+            .render(
+                &f.scope(),
+                id,
+                false,
+                Box::pin(std::future::pending()),
+                false,
+            )
             .await;
 
         assert_eq!(made, Err("decode-failed"), "{size:?}");

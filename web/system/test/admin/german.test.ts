@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { adminTexts, loadAdminTexts } from "../../src/texts/admin/index.ts";
 import { loadTexts } from "../../src/texts/index.ts";
 import { axeViolations } from "../axe.ts";
-import { sayingDu } from "../german.ts";
+import { sayingDu } from "../../../packages/ui/test/german.ts";
 import { members, openAdmin, problem, storage } from "./fixtures.ts";
 
 let handle: MountHandle | undefined;

@@ -73,6 +73,8 @@ pub struct RangedSource {
     handle: Handle,
     size: u64,
     etag: String,
+    /// Whether Files keeps the content itself, and not a mounted folder.
+    stored: bool,
     position: u64,
     blocks: BTreeMap<u64, Bytes>,
     /// Blocks in fetch order, for eviction.
@@ -101,6 +103,7 @@ impl RangedSource {
             handle: Handle::current(),
             size: 0,
             etag: String::new(),
+            stored: false,
             position: 0,
             blocks: BTreeMap::new(),
             order: Vec::new(),
@@ -114,6 +117,7 @@ impl RangedSource {
             Ok(read) => {
                 source.size = read.meta.size;
                 source.etag.clone_from(&read.meta.etag);
+                source.stored = read.meta.hash.is_some();
                 source.reads = 1;
                 source.store(0, body(read).await?);
             }
@@ -138,6 +142,12 @@ impl RangedSource {
     #[must_use]
     pub fn etag(&self) -> &str {
         &self.etag
+    }
+
+    /// Whether Files keeps the content itself: only then does it name a hash.
+    #[must_use]
+    pub const fn stored(&self) -> bool {
+        self.stored
     }
 
     /// How many range reads the source made so far.

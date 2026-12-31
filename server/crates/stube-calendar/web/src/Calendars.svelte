@@ -2,6 +2,7 @@
   import { Button, Checkbox, MenuButton } from "@stube/ui";
   import { ofOther, ownerless, type Calendar } from "./api.ts";
   import { calendarActions, type CalendarSteps } from "./item-actions.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     places,
@@ -19,33 +20,37 @@
     add: (() => void) | undefined;
   } = $props();
 
+  const t = texts();
   const id = $props.id();
   const groups = $derived(
     (
       [
-        ["you", "Only you"],
-        ["household", "Shared with the household"],
-        ["people", "Shared with chosen people"],
+        ["you", t.list.you],
+        ["household", t.list.household],
+        ["people", t.list.people],
+        ["contacts", t.list.contacts],
       ] as const
     )
       .map(([who, title]) => ({
         who,
         title,
-        places: places.filter(({ seen_by }) => seen_by === who),
+        places: places.filter(
+          ({ seen_by, birthdays }) => (birthdays ? "contacts" : seen_by) === who,
+        ),
       }))
       .filter(({ places }) => places.length),
   );
   const about = (place: Calendar) =>
     ofOther(place)
       ? place.whose
-        ? `from ${place.whose}`
-        : "shared with you"
+        ? t.list.from(place.whose)
+        : t.list.withYou
       : ownerless(place)
-        ? "its owner has left"
+        ? t.list.ownerLeft
         : undefined;
 </script>
 
-<div class="calendars" role="group" aria-label="Calendars to show">
+<div class="calendars" role="group" aria-label={t.list.label}>
   {#each groups as { who, title, places } (who)}
     <div class="group" role="group" aria-labelledby="{id}-{who}">
       <p id="{id}-{who}">{title}</p>
@@ -66,7 +71,7 @@
             />
           </span>
           <MenuButton
-            label={`More for ${place.name}`}
+            label={t.list.more(place.name)}
             icon="more"
             variant="quiet"
             items={calendarActions(place, steps)}
@@ -77,7 +82,7 @@
   {/each}
   {#if add}
     <span>
-      <Button size="sm" variant="quiet" onclick={add}>New calendar</Button>
+      <Button size="sm" variant="quiet" onclick={add}>{t.list.add}</Button>
     </span>
   {/if}
 </div>

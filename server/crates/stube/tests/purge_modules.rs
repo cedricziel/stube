@@ -52,6 +52,11 @@ INSERT INTO mounts (household_id, id, config_id, folder_id, state, created_by)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000004',
         'nas', '00000000-0000-7000-8000-000000000002', 'ready',
         '00000000-0000-7000-8000-000000000005');
+INSERT INTO missing_nodes (household_id, id, mount_id, kind, parent_id, ext_path, size, version,
+                           content_version, created_at)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00000000000a',
+        '00000000-0000-7000-8000-000000000004', 'file', '00000000-0000-7000-8000-000000000002',
+        'a.jpg', 1, 1, 1, now());
 INSERT INTO dav_props (household_id, node_id, namespace, name, value)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000003',
         'ns', 'colour', 'red');
@@ -136,6 +141,20 @@ VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-00
 INSERT INTO ml_asset_embeddings (household_id, asset_id, model_key, asset_revision, embedding)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011',
         'model@1', 1, '{1,2}');
+INSERT INTO ml_persons (household_id, id, name)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000016', 'Anna');
+INSERT INTO ml_faces (household_id, id, asset_id, asset_revision, model_key, box, landmarks, score,
+                      quality, embedding, person_id, assignment)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000017',
+        '00000000-0000-7000-8000-000000000011', 1, 'model@1', '{0,0,1,1}',
+        array_fill(0.5::real, ARRAY[10]), 1, 1, '{1,0}', '00000000-0000-7000-8000-000000000016',
+        'auto');
+INSERT INTO ml_face_rejections (household_id, face_id, person_id)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000017',
+        '00000000-0000-7000-8000-000000000016');
+INSERT INTO ml_face_suppressions (household_id, asset_id, id, box)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000011',
+        '00000000-0000-7000-8000-000000000018', '{0,0,1,1}');
 ";
 
 /// One row in every table of Music.
@@ -167,6 +186,9 @@ INSERT INTO folder_images (household_id, file_id, file_version, space_id, folder
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000023', 1,
         '00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000002', '/',
         'album', 0, 1);
+INSERT INTO album_covers (household_id, album_id, file_id, artwork_id)
+VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000024',
+        '00000000-0000-7000-8000-000000000023', '00000000-0000-7000-8000-000000000022');
 INSERT INTO playlists (household_id, id, owner_account_id, name)
 VALUES (current_setting('stube.household_id')::uuid, '00000000-0000-7000-8000-000000000027',
         '00000000-0000-7000-8000-000000000005', 'Mix');

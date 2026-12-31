@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { ModuleContext } from "@stube/sdk";
   import { Menu, type MenuItem, type Point } from "@stube/ui";
-  import { albumActions, albumLabels, type AlbumStep } from "./album-actions.ts";
+  import { albumActions, type AlbumStep } from "./album-actions.ts";
   import type { AlbumSummary } from "./albums.ts";
-  import { messages } from "./download-messages.ts";
+  import { photosTexts } from "./texts/index.ts";
   import { features } from "./features.ts";
   import { offersDownload } from "./save-original.ts";
 
@@ -11,6 +11,7 @@
    * The menu of an album in a list. A download starts right there; everything else needs the album
    * as it is now, so its page opens and does it.
    */
+  const texts = photosTexts();
   let {
     ctx,
     onopen,
@@ -32,13 +33,13 @@
   async function save(album: string): Promise<void> {
     try {
       const { download } = await import("./download.ts");
-      const outcome = await download(ctx.api, { album }, ctx.signal, ctx.session.locale);
+      const outcome = await download(ctx.api, { album }, ctx.signal, ctx.session.locale, texts);
       if (ctx.signal.aborted) return;
-      if (outcome.kind === "started") ctx.toast(messages.starting(outcome.coming));
-      else if (outcome.kind === "nothing") ctx.toast(messages.nothing);
-      else if (outcome.kind !== "file") ctx.toast(messages[outcome.kind], { kind: "error" });
+      if (outcome.kind === "started") ctx.toast(texts.download.starting(outcome.coming));
+      else if (outcome.kind === "nothing") ctx.toast(texts.download.nothing);
+      else if (outcome.kind !== "file") ctx.toast(texts.download[outcome.kind], { kind: "error" });
     } catch {
-      if (!ctx.signal.aborted) ctx.toast(messages.failed, { kind: "error" });
+      if (!ctx.signal.aborted) ctx.toast(texts.download.failed, { kind: "error" });
     }
   }
 
@@ -48,7 +49,7 @@
     return [
       {
         id: "open",
-        label: "Open",
+        label: texts.albumMenu.open,
         hint: "Enter",
         onselect: () => {
           onopen(album.id);
@@ -59,7 +60,7 @@
         download: album.count > 0 && offersDownload(ctx),
       }).map((action) => ({
         id: action,
-        label: albumLabels[action],
+        label: texts.albumActions[action],
         danger: action === "leave",
         onselect: () => {
           if (action === "download") void save(album.id);
@@ -72,7 +73,7 @@
 
 <Menu
   id="{id}-album"
-  label="Actions for {asked?.album.title ?? ''}"
+  label={texts.albumMenu.actionsFor(asked?.album.title ?? "")}
   {items}
   at={asked?.at ?? null}
   ontoggle={(opened: boolean) => {

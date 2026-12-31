@@ -38,6 +38,18 @@ async fn person(db: &TestDb, ctx: &ModuleCtx, scope: &TxScope, name: &str) -> Pr
     store.add_item_to(name, list).await.unwrap();
     let day = "2026-12-29";
     store.add_chore_to(ctx, name, day, id, list).await.unwrap();
+    // As if a phone had written both.
+    sqlx::query(
+        "INSERT INTO phone_tasks (household_id,list_id,href,uid,ical,item_id,chore_id,has_more,repeats)
+         SELECT household_id,list_id,id || '.ics',id::text,'Note on ' || label,id,NULL,true,false
+         FROM shopping_items WHERE list_id=$1
+         UNION ALL SELECT household_id,list_id,id || '.ics',id::text,'Note on ' || title,NULL,id,true,false
+         FROM chores WHERE list_id=$1",
+    )
+    .bind(list)
+    .execute(store.tx.conn())
+    .await
+    .unwrap();
     store.into_transaction().commit().await.unwrap();
     who
 }
@@ -89,6 +101,9 @@ async fn account_export_holds_my_private_list() {
         assert_eq!(weekly[0]["assignee"], json!(account.uuid()));
         assert_eq!(items.as_array().unwrap().len(), 1);
         assert_eq!(items[0]["label"], own);
+        for task in [&weekly[0], &items[0]] {
+            assert_eq!(task["ical"], format!("Note on {own}"));
+        }
         assert_eq!(lists.as_array().unwrap().len(), 1);
         assert_eq!(lists[0]["id"], items[0]["list_id"]);
         assert_eq!(lists[0]["name"], "Private");
@@ -125,7 +140,7 @@ async fn private_list_is_deleted_after_30_days() {
     let mut store = Store::open(&ctx, &anna).await.unwrap();
     let list = store.private;
     let cake = store.add_item_to("Cake", list).await.unwrap().id;
-    crate::deletions::delete(&mut store, Kind::Item, cake, 0)
+    crate::deletions::delete(&ctx, &mut store, (Kind::Item, cake), 0)
         .await
         .unwrap();
     store.into_transaction().commit().await.unwrap();
@@ -155,12 +170,14 @@ async fn private_list_is_deleted_after_30_days() {
     assert_eq!(ago(31).await, 0);
     let mut tx = ctx.begin(&a).await.unwrap();
     let left: Vec<String> = sqlx::query_scalar(
-        "SELECT label FROM shopping_items UNION ALL SELECT title FROM chores ORDER BY 1",
+        "SELECT label FROM shopping_items UNION ALL SELECT title FROM chores
+         UNION ALL SELECT ical FROM phone_tasks ORDER BY 1",
     )
     .fetch_all(tx.conn())
     .await
     .unwrap();
-    assert_eq!(left, ["Milk", "Practice", "Practice"]);
+    let note = "Note on Practice";
+    assert_eq!(left, ["Milk", note, note, "Practice", "Practice"]);
     let lists: i64 = sqlx::query_scalar("SELECT count(*) FROM lists WHERE account_id=$1")
         .bind(anna.account_id().unwrap())
         .fetch_one(tx.conn())
@@ -211,6 +228,40 @@ async fn exports_hold_added_lists_only_for_their_owner() {
         assert_eq!(rows.len(), 2);
         assert!(text.contains(&garden.to_string()) && !text.contains("Old"));
     }
+}
+
+/// That each member has a share by name does not count: who joins later would not see the list.
+#[tokio::test]
+async fn household_export_holds_only_what_everyone_sees() {
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let anna = person(&db, &ctx, &a, "Present").await;
+    let bert = person(&db, &ctx, &a, "Practice").await;
+    let before = exported(&ctx, &a, ExportTarget::Household).await;
+    let garden = added(&ctx, &anna, "Garden").await;
+    let club = added(&ctx, &anna, "Club").await;
+    let share = async |list: Uuid, subject: SubjectRef| {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let key = TupleKey::new(ADDED.object(list), "viewer", subject);
+        let authz = ctx.authz().unwrap();
+        let writes = [TupleWrite::permanent(key)];
+        authz.write_scoped(&mut tx, &a, &writes, &[]).await.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let ben = bert.account_id().unwrap().uuid();
+    share(club, SubjectRef::new("core/account", ben)).await;
+    assert_eq!(exported(&ctx, &a, ExportTarget::Household).await, before);
+    let everyone = SubjectRef::new("core/household", a.household().uuid());
+    share(garden, everyone.with_relation("edit")).await;
+    let files = exported(&ctx, &a, ExportTarget::Household).await;
+    let holds: Vec<_> = files
+        .iter()
+        .map(|(_, text)| text.contains("Garden"))
+        .collect();
+    // The weekly task, the list and the item, and the note as before.
+    assert_eq!(holds, [true, true, false, true]);
+    assert_eq!(files[2], before[2]);
+    assert!(files.iter().all(|(_, text)| !text.contains("Club")));
 }
 
 #[tokio::test]

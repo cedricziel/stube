@@ -208,7 +208,8 @@ export class Fake {
     );
   }
 
-  open(locale = "en-GB", route = "/") {
+  /** The host of a page, for `open` or the module's own `mount`. */
+  host(locale: string, route = "/") {
     const base = createTestContext({
       session: { locale, timeZone: zone, accountId: this.accountId },
       route,
@@ -246,6 +247,10 @@ export class Fake {
     const key = `stube.calendar.view.${householdId}.${this.accountId}`;
     if (this.last && !localStorage.getItem(key))
       localStorage.setItem(key, this.last);
-    return render(Root, { ctx: this.ctx });
+    return this.ctx;
+  }
+
+  open(locale = "en-GB", route = "/") {
+    return render(Root, { ctx: this.host(locale, route) });
   }
 }

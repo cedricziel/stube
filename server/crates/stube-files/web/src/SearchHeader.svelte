@@ -1,5 +1,6 @@
 <script lang="ts">
   import { IconButton, Switch, TextField } from "@stube/ui";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     value = $bindable(""),
@@ -30,6 +31,8 @@
     input?: HTMLInputElement | undefined;
   } = $props();
 
+  const { search: t } = filesTexts();
+
   let host: HTMLElement | undefined = $state();
 
   $effect(() => {
@@ -39,12 +42,12 @@
 
 <div class="search">
   <div class="row">
-    <IconButton label="Close search" icon="chevron-left" onclick={onclose} />
+    <IconButton label={t.close} icon="chevron-left" onclick={onclose} />
     <div class="field" bind:this={host}>
       <TextField
-        label="Search files"
+        label={t.label}
         type="search"
-        placeholder="Part of a name, or words in a file"
+        placeholder={t.placeholder}
         autocomplete="off"
         spellcheck={false}
         enterkeyhint="search"
@@ -70,7 +73,7 @@
   {#if scope !== null}
     <div class="scope">
       <Switch
-        label={`Only in ${scope}`}
+        label={t.onlyIn(scope)}
         checked={scoped}
         onchange={(checked: boolean) => {
           onscope(checked);

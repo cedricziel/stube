@@ -23,6 +23,7 @@ import 'device_word.dart';
 import 'phone_reports.dart';
 import 'photos_backup_automatic_tile.dart';
 import 'photos_backup_composition.dart';
+import 'photos_backup_mobile_data.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_rules.dart';
 import 'photos_backup_settings_page.dart';
@@ -57,6 +58,7 @@ class PhotosBackupPage extends StatefulWidget {
     this.backup,
     this.readReports,
     this.now = DateTime.now,
+    this.stuckNotice,
     this.overdueNotice,
     this.onSignIn,
     super.key,
@@ -86,6 +88,9 @@ class PhotosBackupPage extends StatefulWidget {
 
   /// What says that automatic backup is overdue, shown above "Back up now"; null for nothing.
   final Widget? overdueNotice;
+
+  /// The switch of the notice for a stuck backup, under the automatic switch while that is on.
+  final Widget? stuckNotice;
 
   @override
   State<PhotosBackupPage> createState() => _PhotosBackupPageState();
@@ -138,6 +143,9 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
 
   // How often the settings were left: what they changed is read again here.
   var _settingsVisits = 0;
+
+  /// The mobile data backup may use, as saved; null while that is not known.
+  CellularUse? _cellular;
   Route<void>? _setupRoute;
   NavigatorState? _setupNavigator;
 
@@ -199,6 +207,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       automatic.on.addListener(_leavingChanged);
       automatic.scheduleFailure.addListener(_leavingChanged);
       unawaited(automatic.read());
+      // A refusal from before this page was open is said on it too.
+      unawaited(automatic.reschedule());
     }
     _noteEnd(backup?.launcher.state);
   }
@@ -318,25 +328,45 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
     if (mounted) setState(() => _conditions = read);
   }
 
-  /// "to Home · on Wi-Fi, charging"; only what is known.
-  String? get _destination {
-    final backup = widget.backup;
-    if (backup == null) return null;
-    final conditions = _conditions;
-    final says = _words.page;
-    final over = [
-      switch (conditions?.network.link) {
-        NetworkLink.wifi => says.onWifi,
-        NetworkLink.cellular => says.onMobileData,
-        _ => null,
-      },
-      if (conditions?.charging ?? false) says.charging,
-    ].nonNulls.join(', ');
-    final words = [
-      if (backup.serverName.isNotEmpty) says.to(backup.serverName),
-      if (over.isNotEmpty) over,
-    ].join(' · ');
-    return words.isEmpty ? null : words;
+  /// "On Wi-Fi" or "On mobile data"; null while that is not known.
+  String? get _destination => switch (_conditions?.network.link) {
+    NetworkLink.wifi => _words.page.onWifi,
+    NetworkLink.cellular => _words.page.onMobileData,
+    _ => null,
+  };
+
+  /// Asks before photos go over mobile data, and saves that one rule. A run that is waiting
+  /// reads it and goes on; with none going one is started.
+  Future<void> _useMobileData(int items, int? photos) async {
+    final settings = _settings;
+    if (settings == null) return;
+    final words = _words;
+    final allowed = await askForMobileData(
+      context,
+      words: words,
+      items: items,
+      photos: photos,
+    );
+    if (!allowed || !mounted || settings != _settings) return;
+    try {
+      final saved = await settings.read();
+      await settings.saveRules(
+        cellular: CellularUse.photos,
+        onlyWhileCharging: saved.onlyWhileCharging,
+        includeVideos: saved.includeVideos,
+      );
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(words.rules.notSaved)));
+      }
+      return;
+    }
+    if (!mounted || settings != _settings) return;
+    // The rules below read what is saved now.
+    setState(() => _settingsVisits++);
+    await _readSetup();
+    if (mounted && !(widget.backup?.busy ?? true)) await _backUpNow();
   }
 
   void _startWaitChanged() {
@@ -369,9 +399,21 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       // Turning it off stopped the run; the screen already says it is off.
       if (off) _notice = null;
     });
+    unawaited(_readCellular());
     // A run that ended may have checked.
     await _readRestore();
     unawaited(_count());
+  }
+
+  Future<void> _readCellular() async {
+    final settings = _settings;
+    CellularUse? cellular;
+    try {
+      cellular = (await settings?.read())?.cellular;
+    } on Object {
+      // Nothing is offered over what cannot be read.
+    }
+    if (mounted && settings == _settings) setState(() => _cellular = cellular);
   }
 
   /// Reads where the check after a restore of the server stands.
@@ -485,6 +527,11 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       cancelled: over,
     );
     if (over()) return;
+    // It may also have settled what was deleted from the phone.
+    await (count == null
+        ? _controller?.refresh()
+        : _controller?.libraryCounted());
+    if (over()) return;
     setState(() {
       _notRecorded = count;
       _counting = false;
@@ -565,6 +612,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       // Turning it off stopped the run; the screen already says it is off.
       if (off) _notice = null;
     });
+    unawaited(_readCellular());
     unawaited(_count());
     _restoreCheck = _checkRestore();
     await _close(old);
@@ -821,6 +869,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
         status: controller.status,
         onRetryFailed: backup == null ? controller.retryFailed : _retryFailed,
         onReload: controller.refresh,
+        onUseMobileData:
+            _cellular == CellularUse.never && _pending == null && !_off
+            ? (items, photos) => unawaited(_useMobileData(items, photos))
+            : null,
         onLeaveOut: controller.leaveOut,
         onTakeBack: (id) => unawaited(controller.leaveOut(id, back: true)),
         onUseOriginal: (id) => unawaited(_useOriginal(id)),
@@ -893,6 +945,10 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                         control: backup.automatic!,
                         phone: deviceWord(),
                       ),
+                // Without automatic backup the notice never comes.
+                stuckNotice: backup.automatic?.on.value == true
+                    ? widget.stuckNotice
+                    : null,
               ),
         now: widget.now,
       );
@@ -993,6 +1049,7 @@ class _BackupNotes extends StatelessWidget {
     required this.endsWhenLeft,
     required this.automaticOn,
     this.automatic,
+    this.stuckNotice,
   });
 
   final bool endsWhenLeft;
@@ -1000,6 +1057,7 @@ class _BackupNotes extends StatelessWidget {
 
   /// The switch, when it is offered.
   final Widget? automatic;
+  final Widget? stuckNotice;
 
   @override
   Widget build(BuildContext context) {
@@ -1010,6 +1068,10 @@ class _BackupNotes extends StatelessWidget {
       children: <Widget>[
         if (automatic case final automatic?) ...<Widget>[
           automatic,
+          SizedBox(height: tokens.space3),
+        ],
+        if (stuckNotice case final stuckNotice?) ...<Widget>[
+          stuckNotice,
           SizedBox(height: tokens.space3),
         ],
         Text(

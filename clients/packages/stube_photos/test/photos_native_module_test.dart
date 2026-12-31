@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:stube_core/stube_core.dart';
 import 'package:stube_module/stube_module.dart';
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
@@ -41,12 +42,12 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: StubeTheme.light(),
+        // Above the navigator, as in Hub, so that the pages it opens have it too.
+        builder: (_, child) =>
+            StubeLanguageScope(language: language, child: child!),
         home: Scaffold(
-          body: StubeLanguageScope(
-            language: language,
-            child: StubeUntranslated(
-              child: Builder(builder: (context) => module.build(context, ctx)),
-            ),
+          body: StubeUntranslated(
+            child: Builder(builder: (context) => module.build(context, ctx)),
           ),
         ),
       ),
@@ -114,6 +115,31 @@ void main() {
 
     expect(find.widgetWithText(TextButton, 'Alben'), findsOneWidget);
     expect(find.text('1 Objekt'), findsOneWidget);
+
+    await tester.tap(find.text('Alben'));
+    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(find.text('Meine Alben'), findsOneWidget);
+    expect(find.byTooltip('Zurück'), findsOneWidget);
+  });
+
+  testWidgets('the_search_is_in_german_inside_hub', (tester) async {
+    final session = await sessionFor(tester, locks);
+    final photos = PhotosNativeModule(
+      session: session,
+      httpClient: server.client,
+      discovery: DiscoveryAvailability(
+        registry: ServerRegistry.release(httpClient: server.client),
+        storedLookup: (_) => session.server,
+      ),
+    );
+    await show(tester, photos, FakeContext(), language: StubeLanguage.german);
+    await settle(tester);
+
+    await tester.tap(find.byTooltip('Suche'));
+    await tester.pumpAndSettle();
+    expect(find.text('Durchsuche deine Fotos'), findsOneWidget);
+    expect(find.byTooltip('Zurück'), findsOneWidget);
   });
 
   testWidgets('a_context_of_another_household_loads_nothing', (tester) async {

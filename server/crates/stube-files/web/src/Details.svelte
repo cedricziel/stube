@@ -1,9 +1,11 @@
 <script lang="ts">
-  import { Icon, IconButton } from "@stube/ui";
+  import { formAboveKeyboard, Icon, IconButton } from "@stube/ui";
   import type { Snippet } from "svelte";
   import type { Activity, FileNode } from "./api.ts";
   import { type Formats, iconOf, kindOf, scanStatus } from "./format.ts";
   import RecentActivity from "./RecentActivity.svelte";
+  import { filesTexts } from "./texts/files.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     node,
@@ -36,37 +38,39 @@
     onclose: () => void;
   } = $props();
 
-  const scan = $derived(scanStatus(node));
+  const { kinds, scan: scans, columns } = filesTexts();
+  const { tools, details: t } = frameTexts();
+  const scan = $derived(scanStatus(node, scans));
 </script>
 
-<aside class="details" aria-label="Details">
+<aside class="details" aria-label={tools.details} {@attach formAboveKeyboard}>
   <div class="close">
-    <IconButton label="Close details" icon="close" onclick={onclose} />
+    <IconButton label={t.close} icon="close" onclick={onclose} />
   </div>
   <div class="head">
     <span class="glyph"><Icon name={iconOf(node)} size="lg" /></span>
     <h2>{label}</h2>
   </div>
   <dl>
-    <dt>Kind</dt>
-    <dd>{kindOf(node)}</dd>
+    <dt>{t.kind}</dt>
+    <dd>{kindOf(node, kinds)}</dd>
     {#if node.size !== null}
-      <dt>Size</dt>
+      <dt>{columns.size}</dt>
       <dd>{formats.size(node.size)}</dd>
     {/if}
-    <dt>Modified</dt>
+    <dt>{columns.modified}</dt>
     <dd>{formats.date(node.modified_at)}</dd>
     {#if node.media_type}
-      <dt>Type</dt>
+      <dt>{t.type}</dt>
       <dd>{node.media_type}</dd>
     {/if}
     {#if scan}
-      <dt>Scan</dt>
+      <dt>{t.scan}</dt>
       <dd>{scan}</dd>
     {/if}
     {#if !node.available}
-      <dt>Status</dt>
-      <dd>Unavailable</dd>
+      <dt>{t.status}</dt>
+      <dd>{t.unavailable}</dd>
     {/if}
   </dl>
   {@render paperwork?.(node)}

@@ -34,7 +34,7 @@ another, then both in German, then Settings, then Admin. German starts only when
 desktop has it. A person finds their way around the desktop in German.
 
 - [x] 3.1 Start with a failing case for `no-literal-text` in `web/tools/lint`. Add the rule and turn it on for each package as its texts move into a catalogue. The desktop is the first.
-- [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows with Files (group 6), and the list and grid with the first app that shows them.
+- [x] 3.1a Start with "speaks the language its window provides". Give the texts of `@stube/ui` a catalogue in English and German, used by a window that provides it. The sharing panel follows in 8.1f, and the list and grid with the first app that shows them.
 - [x] 3.2 Start with "opens the launcher in German". Translate the shell, provide the texts of `@stube/ui` in it, and load German on demand. "Shows the translated name of a module" belongs here: the desktop picks a German name once its own texts are German.
 - [x] 3.3 Start with `translated_name_is_published`. Add the names to `NavEntry` and its TypeScript type, and German names to each module. The Dart type follows in 4.1, where the apps can use it. Update the `stube-module` skill.
 - [x] 3.3a Start with `admin_sees_disabled_without_surface`. Publish the names of an app that is switched off too, so that Admin can list it in German.
@@ -62,7 +62,7 @@ German.
 - [x] 4.3a Start with `info_plist_reasons_are_all_in_german_too`. Give the reasons that Hub and Photos bring for the permissions on iPhone in German. Android words its questions itself.
 - [x] 4.3b Start with `phone_reports_are_in_german`. Translate "Phone backups", and word the notice of an overdue backup in the language of the page it is on: German on the Backup screen, English on the library until 5.1.
 - [x] 4.3c Start with `the_first_setup_opens_in_german` and `the_form_is_in_german`. Translate the first setup of the backup, from the question for access to the start, with a saved setup and an earlier backup that is continued.
-- [ ] 4.3d Translate Android's notifications and the running backup that iPhone shows.
+- [x] 4.3d Start with `the_card_follows_the_language` and `NoticeWordsTest`. Translate Android's notifications, with the names of their channels, and the running backup that iPhone shows on the lock screen. The app tells the phone the language chosen for the account, and Android keeps it for the runs without the app. In Hub, confirm a change of household in German with `the_switch_is_confirmed_in_german`.
 
 ## 5. The rest of the apps in German
 
@@ -74,8 +74,10 @@ screen in German.
 - [x] 5.1c Start with `the_viewer_is_in_german`. Translate the photo viewer with its details, the video page, and the panel that saves or sends a copy. Beside the library's grid the viewer keeps the language of the grid, and "Add to album" stays in English until 5.1d.
 - [x] 5.1d Start with `the_library_is_in_german`, `an_empty_library_is_in_german` and `the_library_is_in_german_inside_hub`. Translate the Library in Photos and Hub: its list, filters, months, selection and why it shows no photos. The album picker and saving a ZIP stay in English until 5.1e and 5.1f.
 - [x] 5.1e Start with `the_bar_around_the_library_is_in_german` and `saving_a_zip_is_in_german`. Translate the bar around the Library in Photos, the state of the backup in it, the notices about the account, and saving photos as a ZIP. Saving a file is "speichern"; "sichern" stays for the backup of the phone. The albums inside the bar stay in English until 5.1f.
-- [ ] 5.1f Translate the albums in Photos and Hub, with adding photos to one and sharing one.
-- [ ] 5.1g Translate the search in Photos and Hub.
+- [x] 5.1f Start with `the_albums_are_in_german` and `adding_to_an_album_is_in_german`. Translate the list of albums in Photos and Hub: its order and search, making, changing and deleting an album, the albums of people who left, and adding photos to an album from the Library, the viewer or an album.
+- [x] 5.1h Start with `an_album_is_in_german`, `leaving_an_album_is_in_german` and `the_suggestion_of_an_album_is_in_german`. Translate the page of one album in Photos and Hub, with choosing and removing photos, its cover, leaving it, and the suggestion of the assistant. The photo grid, the bars of a selection and the "More" menu of a bar follow the language of the screen. Sharing the album stays in English until 5.1i, and an album opened from the search until 5.1g.
+- [x] 5.1i Start with `sharing_an_album_is_in_german` and `a_change_that_did_not_go_through_is_in_german`. Translate sharing an album: who sees it and what they may do, giving, changing and ending access, and what the backup adds to it.
+- [x] 5.1g Start with `the_search_is_in_german`, `an_album_opened_from_the_search_is_in_german` and `the_search_is_in_german_inside_hub`. Translate the search for photos in Photos and Hub, with the albums among its results, an album opened from them, and why there is nothing to show.
 - [x] 5.2a Start with `the_list_of_apps_is_in_german` and `a_page_that_cannot_open_says_so_in_german`. Translate the list of apps in Hub and the pages that show an app loading, failing or opening in the browser.
 - [x] 5.2b Start with `the_list_is_in_german` and `the_search_is_in_german`. Translate Hub's notifications, search and the page when the apps cannot be read, and the shared view of a problem. What a notification says comes from the server and stays in English.
 - [x] 5.2c Start with `the_page_for_a_link_is_in_german`. Translate opening a link in Hub, also when it comes from a notification or another app.
@@ -87,18 +89,68 @@ screen in German.
 
 ## 6. Files in German
 
-- [ ] 6.1 Start with "opens a folder in German". Translate Files on the web after the open changes there have merged.
+- [x] 6.1a "a note and its versions speak the language of their window", "a refused save is told in the language of the window": each window of Files and Notes hands its texts to what is inside it. The page of a note and its versions have German texts; no window uses them yet.
+- [x] 6.1b "the editor speaks the language of its window", "an upload fails in the language of the window that added it": writing in a note, the pictures on their way into it, uploads, and the dialogs for a name and for a folder have German texts.
+- [x] 6.1c "opens notes in german", "notes speak with sie", "files stays in english beside german notes": the window of Notes has German texts and speaks the language of the person. Files, the other window of the bundle, stays in English until its own texts are translated.
+- [x] 6.1d "lists files in german", "names the places in german", "says in german that nothing was found": the lists, the places, the search and the actions on a file have German texts.
+- [x] 6.1e "opens a folder of the files window in german", "says in german where items went": the toolbar, the menus, the dialogs and the messages of the window of Files have German texts.
+- [x] 6.1f "moves items in german", "shows the details of an item in german", "says in german who else sees an item": moving, the details with their link and activity, downloading a folder, and who else sees an item have German texts.
+- [x] 6.1g "restores from the trash in german", "tells in german what was not restored", "saves shared files in german", "opens a shared link in german": restoring from the trash, saving what another app shared, and the window of a shared link have German texts.
+- [x] 6.1h "opens a file in german", "shows a document and a table in german", "speaks german in a german window", "a table keeps its name and its buttons on a small phone in german": the page of a file, a PDF, an office document and a table have German texts.
+- [x] 6.1i "writes a new note in german", "locks and unlocks a copy on this device in german": the dialog that edits one note in Files, and the locked copy it keeps on the device, have German texts.
+- [x] 6.1j "adds a letter in german", "notes sender, date and amount in german": adding a letter from photos or as a PDF, and its sender, date and amount in the details, have German texts.
+- [x] 6.1k "lists paperwork in german", "adds details one letter after the other in german", "turns reading scans off in german": the list of paperwork, its download, adding details one letter after the other, and the switch for reading scans have German texts.
+- [x] 6.1l "asks for files in german", "finds and imports a private bill in german": links with which other people send files, and private bills with their key and the import of a scan, have German texts.
+- [x] 6.1m "manages the folders of the server in german", "says in german what to do about a folder": folders on the server's disks, attaching and detaching them, and the banner above their files have German texts.
+- [x] 6.1n "tells_in_german_which_macs_sync_a_folder", "exports_a_folder_in_german": the sync of a folder with a computer, and copying a folder to a chosen place, have German texts.
+- [x] 6.1o "previews_and_copies_a_folder_in_german", "keeps the words of saved progress": the preview of a folder of another service, and its copy, have German texts.
+- [x] 6.1 Start with `opens_files_in_german`, `a_file_without_an_answer_is_told_in_german` and `a_note_without_an_answer_is_told_in_german`. Files on the web shows German. What Files and Notes say without an answer from the server is in the language of the window. Hub calls a person's own files "Eigene Dateien", as Files does. Settings no longer says that the apps are in English.
 
 ## 7. Photos and Music on the web in German
 
-- [ ] 7.1 Start with "opens the timeline in German" and "plays an album in German". Translate both modules.
+Photos comes in parts, and no window shows German until 7.1g, so that none mixes two languages.
 
-## 8. Calendar, Contacts and Tasks in German
+- [x] 7.1a Start with `names_the_places_in_the_sidebar_as_the_phone_does`. The catalogue of Photos, its sidebar, tabs and empty views.
+- [x] 7.1b Start with `opens_the_timeline_in_german`. The timeline, selection and downloads.
+- [x] 7.1c Start with `opens_a_photo_in_german`. The viewer and the details of a photo.
+- [x] 7.1d Start with `names_the_lists_and_what_each_album_holds`. The list of albums, its new album dialog and albums left behind.
+- [x] 7.1d2 Start with `says_what_the_album_holds`. The page of one album and its edit, share and leave dialogs.
+- [x] 7.1d3 Start with `names_the_grid_and_how_to_select`. The photos of an album: selecting, menus, removing and the cover. Adding to an album is 7.1d4.
+- [x] 7.1d4 Start with `names_the_dialog_for_adding_photos`. Adding to an album, who will see the photos, and the album an assistant suggests.
+- [x] 7.1e Start with `lists_the_shared_links_and_ends_one`. The link window and Shared links.
+- [x] 7.1f Start with `says_how_the_phones_are_and_what_each_one_reported`. Phone backups: the line and its list.
+- [x] 7.1f2 Start with `asks_for_the_export_and_says_what_it_will_do`. The dialog that imports an exported library.
+- [x] 7.1f2b Start with `says_every_note_in_german`. What the import finds about single files, its stops and its receipt.
+- [x] 7.1f2c Start with `says_every_upload_note_in_german`. Adding photos by upload.
+- [x] 7.1f3 Start with `says_how_far_the_mounted_folders_are_read`. Mounted folders.
+- [x] 7.1g Start with "opens the timeline in German". Switch German on in Photos.
+- [x] 7.1h Start with `the_albums_title_line_is_one_row_at_390px`. Narrow windows with the longer German words: tidy header rows, the viewer's album actions behind More, the import dialog's buttons.
+- [x] 7.2a Keep every text of Music in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 7.2, because a window never mixes two languages.
+- [x] 7.2 Start with "plays an album in German". Translate Music.
+- [x] 7.3 Start with `opens_in_english_after_ten_seconds_and_stays_english`. A translated window on the web whose German fails or takes more than ten seconds opens in English.
 
-- [ ] 8.1 Start with "opens the month in German" and "opens a person in German". Translate the web screens after the open changes there have merged.
-- [ ] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
+## 8. Calendar, Contacts, Tasks and Tables in German
+
+- [x] 8.1a Keep the texts of the Calendar page, its day, week and month views, its list of calendars and its menus in one catalogue. The existing tests show that no word changed. German comes with 8.1c, because a window never mixes two languages.
+- [x] 8.1b The same for the questions and dialogs about an event or a calendar: deleting, moving, sharing, naming, leaving, taking over and restoring.
+- [x] 8.1e The same for the event form, the details of an event and importing a file, with `no-literal-text` turned on for Calendar. It comes before 8.1c.
+- [x] 8.1f Start with `share-panel-german.test.ts`. Show the sharing panel in German in a window that provides German, with view links, albums, lists and files. It comes before Calendar, which opens it. An app whose window is English keeps it in English.
+- [x] 8.1c Start with "opens the month in German". Show Calendar in German, on the web and in Hub, with the names of the household's and the own calendar. The helpers of a German window move from Settings to `@stube/ui`. A refusal that only Calendar gives is quoted in the server's English.
+
+- [x] 8.1g Keep every text of Contacts in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.1d, because a window never mixes two languages.
+- [x] 8.1d Start with "opens a person in German". Show Contacts in German, on the web and in Hub, with the names of the household's and the own address book. A refusal that only Contacts gives is quoted in the server's English.
+
+- [x] 8.2 Start with "names birthdays in German": the entry is called "Geburtstage", and a birthday says "Geburtstag" and the age in German, on web and in Hub. The calendar page keeps these phrases in one file and chooses them by the field `birthdays` (`calendar-birthdays`, design decision 8).
+
+- [x] 8.3a Keep every text of Tables in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.3, because a window never mixes two languages.
+- [x] 8.3 Start with "opens a table in German". Show Tables in German on the web.
+- [x] 8.3b Start with "shows numbers and dates the German way and keeps every digit". Tables in German shows and reads numbers with a decimal comma and shows dates as "02.11.2026". A number with a point for thousands is refused at the field. What is stored and exported stays the same.
+- [x] 8.3c Start with `hub_tables_speak_with_sie` and `every_sentence_with_du_has_one_with_sie`. Tables in Hub, which has pages of its own, speaks with "Sie" too and uses the words of Tables on the web.
+
+- [x] 8.4a Keep every text of Tasks in one catalogue, with `no-literal-text` turned on. The existing tests show that no word changed. It comes before 8.4, because a window never mixes two languages.
+- [x] 8.4 Start with "opens a task list in German". Show Tasks in German on the web.
 
 ## 9. Guides in German
 
-- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German. Remove the sentence about apps that are still in English.
+- [ ] 9.1 Publish German versions of the guides for joining, permissions and the first backup, with pictures from the same tests in German.
 - [ ] 9.2 Run the proof from the proposal with `verify` and record it here.

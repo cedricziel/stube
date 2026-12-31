@@ -13,6 +13,7 @@ const list = (id: string, name: string, kind = "shared") => ({
   legacy: id === "shopping" ? id : null,
   revision: 1,
   kind,
+  seen_by: kind === "private" ? "you" : "household",
 });
 const lists = [
   list("shopping", "Shopping"),
@@ -20,11 +21,22 @@ const lists = [
   list("mine", "Private", "private"),
 ];
 
-function open(route: string, assignee: string | null = "sam") {
+function open(
+  route: string,
+  assignee: string | null = "sam",
+  phone: Record<string, boolean> = {},
+) {
   const ctx = createTestContext({ session: { accountId: alex }, route });
-  const items = [{ id: "a", label: "Present", checked: false, revision: 3 }];
+  const items = [{ id: "a", label: "Present", checked: false, revision: 3, ...phone }];
   const chores = [
-    { id: "b", title: "Bins", due_on: "2027-01-05", assignee, revision: 4 },
+    {
+      id: "b",
+      title: "Bins",
+      due_on: "2027-01-05",
+      assignee,
+      revision: 4,
+      has_phone_notes: phone["has_phone_notes"],
+    },
   ];
   const sent: { path: string; body: unknown; key: string | null }[] = [];
   /** How many moves get no answer. */
@@ -100,6 +112,57 @@ test("asks when others gain or lose sight", async () => {
       body: { list_id: "trip", revision: 3 },
     },
   ]);
+});
+
+test("says that notes from the phone go along when others get to see them", async () => {
+  const notes = "What you added on your phone, such as notes, goes with it.";
+  const phone = { has_phone_notes: true };
+  for (const [route, task, to, said] of [
+    ["/lists/mine", "Present", "Trip", true],
+    ["/lists/mine", "Bins", "Trip", true],
+    ["/shopping", "Present", "Private", false],
+  ] as const) {
+    const { view, moveTo } = open(route, alex, phone);
+    await moveTo(task, to);
+    const dialog = await view.findByRole("dialog");
+    expect(dialog.textContent.includes(notes)).toBe(said);
+    cleanup();
+  }
+  // Nobody new sees them in another list of the household.
+  const { view, moveTo } = open("/shopping", alex, phone);
+  await moveTo("Present", "Trip");
+  await view.findByText("Moved “Present” to Trip.");
+});
+
+test.each([
+  [false, "Complete", "Tick it off on your phone."],
+  [true, "Undo", "Reopen it on your phone."],
+])("says why another repeat cannot change here, done: %s", async (checked, word, told) => {
+  const { view, container, sent } = open("/shopping", alex, {
+    repeats_on_phone: true,
+    checked,
+  });
+  const complete = await view.findByRole<HTMLButtonElement>("button", {
+    name: `${word} Present`,
+  });
+  await waitFor(() => {
+    expect(
+      view.getByRole<HTMLButtonElement>("button", { name: "Edit Present" }).disabled,
+    ).toBe(false);
+  });
+  expect(complete.disabled).toBe(true);
+  const why = complete.getAttribute("aria-describedby") ?? "";
+  expect(document.getElementById(why)?.textContent.trim()).toBe(told);
+  const row = container.querySelector("[data-item=a]");
+  if (!row) throw new Error("no row");
+  await fireEvent.contextMenu(row);
+  const item = await view.findByRole<HTMLButtonElement>("menuitem", {
+    name: told,
+  });
+  expect(item.disabled).toBe(true);
+  expect(view.queryByRole("menuitem", { name: word })).toBeNull();
+  expect(sent).toEqual([]);
+  expect((await axe.run(document.body)).violations.map((v) => v.id)).toEqual([]);
 });
 
 test("asks nothing between household lists", async () => {

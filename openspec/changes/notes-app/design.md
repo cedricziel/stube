@@ -44,7 +44,17 @@ Rollback: restore the backup made before the update with the previous image. Not
 - Names that start with a dot are left out, with everything below them. Those are the settings folders of other programs. They are never read, listed or changed.
 - The answer has an `ETag` for the whole list, whichever page is asked for. The window asks at most every 30 seconds, not while it is hidden and at once when it shows again, with `If-None-Match`, and reads the list again only when it changed. The `/changes` of the space cannot serve here: a person with one shared folder may not read the changes of the Home around it.
 
-Searching in the words of notes uses the search that exists, limited to the notebook's folder.
+## D3a. Searching in the text
+
+**Open note** also searches the text of the notebook, with the search that exists: `GET /search` with the notebook as `folder` and `media=text`. There is one box. The names answer at once from the list of D3. Once typing rests for 250 ms, the notes with the words in their text follow below, under **In the text**, with an excerpt.
+
+- A note that its name found already is not repeated. A match that is not in the list of D3 is left out: a text file that is no note, or something below a name with a dot.
+- An answer to earlier words is dropped. When the search fails, the names stay and the box offers to try again.
+- The core shows the 200 best matches of a query over everything the person may view, and gives no cursor after them. Files keeps those in the folder and sets `truncated` when it saw 200. There is nothing further to ask for, so the box says that there may be more and to add a word, also when none of the 200 is in this notebook. `media=text` keeps pictures and PDFs out of the 200.
+- The 200 are counted after access is checked. So `truncated` says nothing about notes the person may not view.
+- A match opens the note at the top: the answer has an excerpt but no place in the text.
+- The box is loaded once the notebook shows, not with the start of Files.
+- **Known gap.** An assistant can search only the whole household, not one notebook. The search of the core over MCP takes no folder.
 
 ## D4. Links and tags
 
@@ -64,6 +74,8 @@ The forms, everywhere outside code:
 - A link looks only inside its notebook, or, for a note in no notebook, in its folder. It looks only at what the reader may view. A link that finds nothing shows its words and the offer to make the note; it is the same for a missing and for a hidden note.
 - In Files, a link works within the folders the reader can see. That holds for a member with one shared folder and for a guest with a share link; for them the visible part of the path is all there is.
 - A link to a missing note in a missing folder, such as `[[Trips/New]]`, makes the folder together with the note when it is first saved, so the link works afterwards. A link to a name that begins with a dot makes no note, because the list would hide it.
+- An ordinary link, `[the recipe](../Recipes/Bread.md#Oven)`, leads to what its address names from the folder of the note, read as a rename and a move read it (D6). So it needs the ending, and `[x](Bread)` opens nothing: a rename would not keep such a link. A note opens in Notes, and another file the reader may view opens in Files. An address that leads out of the notebook, or begins with `/`, opens nothing and says so. The same words stand for a missing and a hidden file. It starts no new note, and it does not look different, because only the server knows the files that are no notes.
+- A link to a heading may name it as it reads or as other programs write it: `#My boats`, `#My%20boats` or `#my-boats`.
 - A name that no link can hold, with `#`, `|`, `[` or `]` in it, is not suggested.
 - Pictures by name show in Notes only. The list of notes names them on request (`show=pictures`), so a window without such a picture never asks. Files shows `![[map.png]]` as its words.
 - A picture that somebody adds goes into the folder of the note. There is no setting for another folder. Its place while it uploads is only drawn over the text, so no save can hold a link to a file that is not there. `notes/adding.svelte.ts` keeps it for the window, so it outlives the pane: a note left meanwhile is read again, joined and saved with the link.

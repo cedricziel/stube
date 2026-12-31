@@ -25,6 +25,7 @@ const mine = {
   revision: 0,
   deletable: false,
   kind: "private",
+  seen_by: "you",
 };
 
 function open(lists: object[], route = "/shopping") {

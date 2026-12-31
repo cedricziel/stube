@@ -64,7 +64,7 @@ assistant can add "Club", and its contacts are on the phone.
 
 - [x] 7.1 Start with `default_books_ignore_added_ones` and `existing_contacts_keep_book_and_etag`. Add the migration and the view, and take `Books` from two places to any number.
 - [x] 7.2 Start with `create_book_parity`, `retried_creation_makes_one_book`, `added_book_is_unknown_to_others` over REST, MCP, CardDAV, import, export and `resolve`, `phone_finds_added_books_with_names`, `moved_contact_stays_on_the_phone`, `foreign_deleted_and_unknown_books_answer_alike` and `phone_cannot_rename_or_add_a_book`. Add creating, renaming, deleting and restoring, their tools and the addresses in one pull request.
-- [x] 7.3 Start with `account_export_holds_my_added_books` and `household_export_leaves_added_books_out`.
+- [x] 7.3 Start with `account_export_holds_my_added_books` and `household_export_holds_only_what_everyone_sees`.
 
 ## 8. Address books on web and in Hub
 
@@ -75,25 +75,40 @@ About 450 lines. A person keeps the club's numbers apart from the family's.
 
 ## 9. Tasks in the phone's reminders
 
-Two pull requests, about 450 and 450 lines: reading `VTODO`, then the address. A person ticks off
+Four pull requests, about 450 lines each: reading `VTODO`, the address to read from, writing
+to it, and the questions and dates that go with phone text. A person ticks off
 milk in the shop with the phone's own app.
 
 - [x] 9.1 Start with `changing_a_task_keeps_every_other_line`, `reads_tasks_of_common_phones` and `refuses_what_is_not_one_task` in `stube-ical`.
-- [ ] 9.2 Start with `phone_finds_every_list_with_its_name`, `foreign_deleted_and_unknown_lists_answer_alike`, `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `removed_member_gets_nothing` and `phone_cannot_rename_or_add_a_list`. Add `/dav/tasks/`.
+- [x] 9.2 Start with `phone_finds_every_list_with_its_name`, `a_task_reads_as_on_the_web`, `foreign_deleted_and_unknown_lists_answer_alike`, `a_task_that_moved_cannot_be_followed`, `removed_member_gets_nothing`, `phone_cannot_rename_or_add_a_list` and `a_phone_asks_within_limits`. Add `/dav/tasks/`, to read only.
+- [x] 9.3 Start with `task_from_the_phone_is_on_the_web`, `web_change_keeps_notes_and_alarms`, `phone_completes_a_weekly_task`, `other_repeats_are_kept`, `a_phone_and_the_web_at_once`, `an_undo_never_meets_a_new_task`, `a_moved_task_takes_its_notes_and_no_link`, `a_phone_writes_only_where_it_may` and `notes_reach_no_record`. Keep what a phone writes, also in exports and after leaving.
+- [x] 9.4 Start with `alarms_at_a_fixed_time_move_with_the_date`, `phone_notes_are_in_the_question`, "says that notes from the phone go along" and "says why another repeat cannot be ticked off here", the last two on web and in Hub. Ask before phone text gets a larger audience, always when an assistant moves a task with a reminder. Refuse to tick off other repeats. Move alarms with a fixed time.
+
+## 9a. Bring back what was deleted
+
+About 550 lines, in two pull requests. The phone deletes for 30 days, but no screen offers the way back. A person sees
+in each list what was deleted lately and brings it back.
+
+- [x] 9a.1 Start with `deleted_on_the_phone_comes_back_with_its_notes`, `cleared_tasks_are_one_row`, `deleted_tasks_of_a_private_list_stay_unknown`, `a_task_that_a_phone_moves_is_not_deleted` and `a_deletion_ends_after_30_days`. Read the deletions of a list on REST and MCP.
+- [x] 9a.2 Start with "restores what a phone deleted" and "says when it is too late" on the web. Add **Recently deleted** to each list, with `RestoreDialog`.
+- [x] 9a.3 Start with the same two tests in Hub. Add **Recently deleted** to each list, with the choice sheet.
 
 ## 10. Connect the reminders
 
 About 250 lines. A person has their lists on the phone without typing an address.
 
-- [ ] 10.1 Start with `setup_adds_the_tasks_account` and the tests of **Connect a phone** for Tasks, on web and in Hub. Add Tasks to the setup by QR code and by hand, and the button to both screens.
+- [x] 10.1 Start with `setup_adds_the_tasks_account` and the tests of **Connect a phone** for Tasks, on web and in Hub. Add Tasks to the setup by QR code and by hand, and the button to both screens.
 
 ## 11. Share a list or a book through an assistant or the API
 
-About 400 lines. A chosen member can see or change "Move house" or "Club".
+Two pull requests, Contacts and Tasks, about 300 lines each. A chosen member can see or change
+"Move house" or "Club". Group 12 goes out with them: until then the screens call every added one
+"Only you".
 
 Requires: several-calendars group 8 ("Share a calendar over the API and through an assistant")
 
-- [ ] 11.1 Start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`, for lists and for books. Give `Added` the share roles, `seen_by` and the people.
+- [x] 11.1 For books, start with `chosen_member_sees_and_others_do_not`, `whole_household_without_guests`, `private_and_household_cannot_be_shared`, `viewer_changes_nothing`, `ended_share_answers_like_an_unknown_one`, `share_parity`, `share_question_says_how_much_becomes_visible` and `guest_export_leaves_out_what_is_shared`. Give `Added` the share roles, `seen_by` and the people.
+- [x] 11.2 The same for lists.
 
 ## 12. Share on web and in Hub
 
@@ -101,7 +116,7 @@ Two pull requests, Contacts and Tasks on web, then Hub's native Tasks, about 350
 
 Requires: several-calendars group 9 ("Share a calendar on web and in Hub")
 
-- [ ] 12.1 Start with "names who gains sight and how many", "clears the list after its share ends" and "opens without Save when I can only see it", in each. Use `SharePanel`.
+- [x] 12.1 Start with "names who gains sight and how many", "clears the list after its share ends" and "opens without Save when I can only see it", in each. Use `SharePanel`.
 
 ## 13. Shared lists and books on the phone and without their owner
 
@@ -109,12 +124,12 @@ About 400 lines. Others keep what was shared when its owner leaves.
 
 Requires: several-calendars group 10 ("Shared calendars on the phone"); several-calendars group 11 ("Shared calendars without their owner")
 
-- [ ] 13.1 Start with `can_see_is_read_only_on_the_phone` and `ended_share_leaves_the_phones_list`, for both.
-- [ ] 13.2 Start with `shared_one_outlives_its_owner`, `take_over_parity`, `second_take_over_conflicts` and `household_export_holds_only_what_everyone_sees`, for both, and "offers to take over" on the screens.
+- [x] 13.1 Start with `can_see_is_read_only_on_the_phone` and `ended_share_leaves_the_phones_list`, for both.
+- [x] 13.2 Start with `shared_one_outlives_its_owner`, `take_over_parity`, `second_take_over_conflicts` and `household_export_holds_only_what_everyone_sees`, for both, and "offers to take over" on the screens.
 
 ## 14. Show that it holds
 
 About 100 lines of guide and results.
 
-- [ ] 14.1 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone complete a weekly task, and try to rename a list. Record versions and results in #1828 and #1830.
+- [ ] 14.1 With synthetic data on two phones, web and Hub: go through the proof in the proposal. On each phone complete a weekly task, and try to rename a list. On an iPhone that was set up before with Calendar and Contacts, install a new file with Tasks: each account is there once. On Android use both buttons for DAVx5. Record versions and results in #1828 and #1830.
 - [ ] 14.2 Run `make check`, the `verify` skill and applicable CI.

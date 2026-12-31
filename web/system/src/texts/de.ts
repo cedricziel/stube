@@ -8,45 +8,12 @@ export const de: Texts = {
     create: "Erstellen",
     done: "Fertig",
     save: "Speichern",
-    tryAgain: "Erneut versuchen",
+    tryAgain: "Noch einmal versuchen",
   },
   problems: {
     answered: (status) => `Der Server hat mit ${String(status)} geantwortet`,
     unreachable: "Stube ist nicht erreichbar",
     unknown: "Etwas ist schiefgegangen",
-    server: {
-      known: {
-        unauthenticated: {
-          title: "Du bist nicht mehr angemeldet",
-          detail: "Melde dich an und versuche es noch einmal.",
-        },
-        "step-up-required": {
-          title: "Bestätige zuerst, dass du es bist",
-          detail: "Melde dich noch einmal an und versuche es dann erneut.",
-        },
-        "precondition-failed": {
-          title: "Das wurde inzwischen geändert",
-          detail:
-            "Jemand hat das inzwischen geändert. Sieh es dir an und versuche es noch einmal.",
-        },
-        "rate-limited": {
-          title: "Zu oft versucht",
-          detail: "Warte einen Moment und versuche es dann noch einmal.",
-        },
-        "not-ready": {
-          title: "Stube startet noch",
-          detail: "Versuche es in einer Minute noch einmal.",
-        },
-        internal: {
-          title: "Auf dem Server ist etwas schiefgegangen",
-          detail:
-            "Auf dem Server ist etwas schiefgegangen. Versuche es später noch einmal.",
-        },
-        validation: { title: "Etwas stimmt hier noch nicht" },
-      },
-      failed: (words) => `Das ging nicht: „${words}“`,
-      says: (words) => `Der Server meldet: „${words}“`,
-    },
   },
   settings: {
     label: "Einstellungen",
@@ -91,6 +58,9 @@ export const de: Texts = {
     revokeToo: "Auch App-Passwörter und Zugriffstoken widerrufen",
     revokeTooAdvice: "Sonst funktionieren sie weiter.",
     othersSignedOut: "Deine anderen Geräte wurden abgemeldet.",
+    unsaved: (count) =>
+      `Text in ${count === 1 ? "1 Notiz" : `${String(count)} Notizen`} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht. Um ihn zu behalten, brich ab und öffne zuerst Notizen.`,
+    signOutAndDelete: "Abmelden und löschen",
   },
   security: {
     intro: "Damit zeigst du beim Anmelden, dass du es bist.",
@@ -260,6 +230,25 @@ export const de: Texts = {
       "Füge in dieser App ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
       `Wähle „Private“ und „Household“ aus und lass die App synchronisieren. Beide erscheinen dann in der App „${app}“ auf deinem Handy.`,
     ],
+    reminders: {
+      iphone: [
+        "Öffne auf dem iPhone „Einstellungen“, dann „Apps“, „Erinnerungen“ und „Erinnerungen-Accounts“.",
+        "Tippe auf „Account hinzufügen“, dann auf „Andere“ und auf „CalDAV-Account“.",
+        "Gib Serveradresse, Benutzername und App-Passwort ein. Schalte „Erinnerungen“ ein und sichere den Account.",
+        "Deine Listen erscheinen in „Erinnerungen“ mit den Namen, die sie in Stube haben. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.",
+      ],
+      mac: [
+        "Öffne auf dem Mac die Systemeinstellungen und dort „Internetaccounts“.",
+        "Klicke auf „Account hinzufügen“, dann auf „Anderen Account hinzufügen“ und auf „CalDAV-Account“.",
+        "Gib Benutzername, App-Passwort und Serveradresse ein. Wenn der Mac nach dem Accounttyp fragt, wähle „Manuell“.",
+        "Schalte „Erinnerungen“ ein. Dort erscheinen deine Listen mit den Namen, die sie in Stube haben. Lehne ab, wenn der Mac etwas zusammenführen oder hochladen will.",
+      ],
+      android: [
+        "Installiere die Apps DAVx5 und Tasks.org. DAVx5 synchronisiert deine Listen, und Tasks.org zeigt sie an.",
+        "Füge in DAVx5 ein Konto mit Serveradresse, Benutzername und App-Passwort hinzu.",
+        "Wähle deine Listen aus und lass DAVx5 synchronisieren. Sie erscheinen dann in Tasks.org.",
+      ],
+    },
     use: (app, account) =>
       `Verwende in „${app}“ den Eintrag „Private“ für deine eigenen ${account === "CardDAV" ? "Kontakte" : "Termine"} und „Household“ für gemeinsame. Lehne ab, wenn das Gerät etwas zusammenführen oder hochladen will.`,
     check:
@@ -269,7 +258,7 @@ export const de: Texts = {
   },
   deviceSetup: {
     intro:
-      "Bringt deine Kalender und Kontakte in die Apps, die schon auf einem Gerät sind. Du tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
+      "Verbindet die Apps, die schon auf einem Gerät sind, zum Beispiel den Kalender. Du wählst aus, was sie zeigen, und tippst weder Adresse noch Passwort ein. Für Fotos und Dateien gibt es eigene Apps von Stube.",
     fromHere:
       "Ein Handy oder Tablet richtest du von hier aus mit einem Code ein. Auf einem Mac öffnest du diese Seite dort und wählst",
     here: "Dieses Gerät einrichten",
@@ -291,10 +280,14 @@ export const de: Texts = {
     beforeFile:
       "Verwende Safari. Andere Browser bieten vielleicht nicht an, die Datei zu installieren.",
     removeOld:
-      "Hast du Kalender oder Kontakte früher schon von Hand auf dem Gerät eingerichtet? Dann entferne diese Accounts dort zuerst. Sonst siehst du alles doppelt.",
+      "Hast du eine der Apps unten früher schon von Hand auf dem Gerät eingerichtet? Dann entferne diesen Account dort zuerst. Sonst siehst du alles doppelt.",
     nameAdvice: "Du findest ihn in der Liste der verbundenen Handys.",
     replaces: (name) =>
       `${name} ist schon verbunden. Die neue Verbindung ersetzt die alte, sobald das Gerät sie verwendet. Für ein anderes Gerät gib einen anderen Namen ein.`,
+    leftOut:
+      "Eine App, die du weglässt, wird von diesem Gerät entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
+    leftOutOther:
+      "Auf iPhone, iPad und Mac wird eine App, die du weglässt, entfernt, wenn eine frühere Einrichtung sie dort hinzugefügt hat.",
     keeps: (name) =>
       `Eine Verbindung namens ${name} öffnet eine App, die du hier nicht ausgewählt hast, und bleibt deshalb bestehen. Du kannst sie in der Liste der verbundenen Handys trennen.`,
     newCode: "Neuen Code erstellen",
@@ -335,7 +328,7 @@ export const de: Texts = {
     leaveLast:
       "Du verlierst sofort den Zugriff auf die Inhalte. Das ist dein einziger Haushalt, deshalb wirst du abgemeldet.",
     leavePrivate:
-      "Wenn du nicht wieder beitrittst, werden dein privater Kalender, Kalender, die nur du siehst, deine privaten Kontakte und deine private Aufgabenliste nach 30 Tagen gelöscht. Bis dahin kann niemand sie lesen. Kalender, die du teilst, bleiben für alle, die sie sehen können.",
+      "Wenn du nicht wieder beitrittst, werden dein privater Kalender, deine privaten Kontakte, deine private Aufgabenliste und alle weiteren, die nur du siehst, nach 30 Tagen gelöscht. Bis dahin kann niemand sie lesen. Was du davon teilst, bleibt für alle, die es sehen können.",
     leaveAction: "Haushalt verlassen",
     leftSwitch: (household) =>
       `Du hast ${household ?? "den Haushalt"} verlassen. Wechsle zu einem anderen Haushalt, um Stube weiter zu verwenden.`,
@@ -391,8 +384,6 @@ export const de: Texts = {
     english: "English",
     german: "Deutsch (du)",
     formalGerman: "Deutsch (Sie)",
-    progress:
-      "Der Schreibtisch, die Einstellungen und die Verwaltung sind auch auf Deutsch. Die Apps sind noch auf Englisch und folgen mit späteren Updates.",
     later:
       "Gespeichert. Stube verwendet die Sprache, wenn du die Seite das nächste Mal lädst.",
   },
@@ -409,7 +400,7 @@ export const de: Texts = {
     deleteFinal:
       "Das lässt sich nicht rückgängig machen. Exportiere deine Daten vorher, wenn du sie behalten willst.",
     deletePrivate:
-      "Dein privater Kalender, Kalender, die nur du siehst, deine privaten Kontakte und deine private Aufgabenliste werden sofort gelöscht, in jedem Haushalt. Kalender, die du teilst, bleiben für alle, die sie sehen können.",
+      "Dein privater Kalender, deine privaten Kontakte, deine private Aufgabenliste und alle weiteren, die nur du siehst, werden sofort gelöscht, in jedem Haushalt. Was du davon teilst, bleibt für alle, die es sehen können.",
     typeToConfirm: (username) => `Gib zur Bestätigung ${username} ein`,
     deleted: "Dein Konto wurde gelöscht.",
     signedOut: "Du bist überall abgemeldet.",

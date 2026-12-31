@@ -11,7 +11,18 @@ describe("the texts of the shared components", () => {
     expect(screen.getByRole("button", { name: "Neu laden" })).toBeTruthy();
     expect(screen.getByText("Upload fehlgeschlagen")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "brief.pdf erneut versuchen" }),
+      screen.getByRole("button", { name: "brief.pdf noch einmal versuchen" }),
+    ).toBeTruthy();
+  });
+
+  it("writes_the_uploads_percentage_as_the_language_does", async () => {
+    render(TextsHarness, {
+      texts: await loadUiTexts("de"),
+      sending: true,
+    });
+
+    expect(
+      screen.getByText("44 %", { normalizer: (text) => text.trim() }),
     ).toBeTruthy();
   });
 

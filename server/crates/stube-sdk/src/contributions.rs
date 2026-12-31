@@ -5,10 +5,12 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
+use crate::actions::{ActionHandler, ActionHandlerValidator};
 use crate::background_activity::{
     self, BackgroundActivityProvider, BackgroundActivityValidator, RefusedProvider,
 };
 use crate::content::{ContentSource, ContentSourceValidator};
+use crate::dates::{DateSource, DateSourceValidator};
 use crate::events::{EventSubscriber, EventSubscriberValidator, EventType, EventTypeValidator};
 use crate::exports::{Exporter, ExporterValidator, Importer};
 use crate::jobs::{JobKind, JobKindValidator, RecurringJob, RecurringJobValidator};
@@ -61,6 +63,7 @@ struct Slot {
 /// One module's contributions, by kind.
 pub struct Contributions {
     module: &'static str,
+    capabilities: &'static [Capability],
     slots: HashMap<TypeId, Slot>,
 }
 
@@ -68,8 +71,14 @@ impl Contributions {
     pub(crate) fn new(module: &'static str) -> Self {
         Self {
             module,
+            capabilities: &[],
             slots: HashMap::new(),
         }
+    }
+
+    pub(crate) const fn with_capabilities(mut self, capabilities: &'static [Capability]) -> Self {
+        self.capabilities = capabilities;
+        self
     }
 
     /// The contributing module's id.
@@ -124,6 +133,7 @@ impl fmt::Debug for Contributions {
         kinds.sort_unstable();
         f.debug_struct("Contributions")
             .field("module", &self.module)
+            .field("capabilities", &self.capabilities)
             .field("kinds", &kinds)
             .finish()
     }
@@ -146,6 +156,16 @@ impl AllContributions {
         self.modules
             .iter()
             .flat_map(|c| c.get::<T>().map(move |item| (c.module, item)))
+    }
+
+    pub(crate) fn declares(&self, module: &'static str, capability: Capability) -> bool {
+        self.modules.iter().any(|contributions| {
+            contributions.module == module
+                && contributions
+                    .capabilities
+                    .iter()
+                    .any(|declared| declared.name() == capability.name())
+        })
     }
 }
 
@@ -176,9 +196,9 @@ pub struct Validators {
 
 impl Validators {
     /// The validators for the kinds the SDK itself defines: [`WellKnownClaim`],
-    /// snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
-    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, object
-    /// resolvers, [`PurgeHook`]s, [`SearchSource`], [`SettingsSchema`],
+    /// [`ActionHandler`], snapshot sources, [`BackfillDecl`], [`ClientSurface`], [`JobKind`],
+    /// [`RecurringJob`], [`EventType`], [`EventSubscriber`], content sources, date sources,
+    /// object resolvers, [`PurgeHook`]s, [`SearchSource`], [`SettingsSchema`],
     /// [`InstanceSettingsSchema`] and [`BackgroundActivityProvider`].
     #[must_use]
     pub fn new() -> Self {
@@ -186,6 +206,7 @@ impl Validators {
             by_type: HashMap::new(),
         };
         validators.insert::<WellKnownClaim>(Box::new(WellKnownClaimValidator));
+        validators.insert::<Box<dyn ActionHandler>>(Box::new(ActionHandlerValidator));
         validators.insert::<Box<dyn SnapshotSource>>(Box::new(SnapshotSourceValidator));
         validators.insert::<BackfillDecl>(Box::new(BackfillValidator));
         validators.insert::<ClientSurface>(Box::new(ClientSurfaceValidator));
@@ -194,6 +215,7 @@ impl Validators {
         validators.insert::<EventType>(Box::new(EventTypeValidator));
         validators.insert::<EventSubscriber>(Box::new(EventSubscriberValidator));
         validators.insert::<Box<dyn ContentSource>>(Box::new(ContentSourceValidator));
+        validators.insert::<Box<dyn DateSource>>(Box::new(DateSourceValidator));
         validators.insert::<Box<dyn ObjectResolver>>(Box::new(ObjectResolverValidator));
         validators.insert::<Box<dyn Exporter>>(Box::new(ExporterValidator));
         validators.insert::<Box<dyn Importer>>(Box::new(ExporterValidator));
@@ -307,7 +329,8 @@ pub fn collect(
     let mut warnings = Vec::new();
     let mut modules = Vec::new();
     for (manifest, module) in order.iter() {
-        let mut contributions = Contributions::new(manifest.id);
+        let mut contributions =
+            Contributions::new(manifest.id).with_capabilities(manifest.capabilities);
         if let Err(error) = module.contribute(&mut contributions) {
             // A half-built set would only add misleading errors.
             errors.push(ContributionError {

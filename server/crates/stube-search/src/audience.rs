@@ -345,6 +345,13 @@ mod tests {
         let mut statements = 0;
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
+            // A module's folder may hold its tests only, or a statement there would escape.
+            if path.is_dir() {
+                for inner in std::fs::read_dir(&path).unwrap() {
+                    assert_eq!(inner.unwrap().file_name(), "tests", "{}", path.display());
+                }
+                continue;
+            }
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
             let code = code(&std::fs::read_to_string(&path).unwrap());
             let reads = code.matches("FROM core.search_documents").count()
@@ -377,6 +384,6 @@ mod tests {
         // The service builds no statement on documents for a query itself: what it reads there
         // is the revision that the queue compares.
         let service = code(&std::fs::read_to_string(format!("{dir}/index.rs")).unwrap());
-        assert_eq!(service.matches("FROM core.search_documents").count(), 3);
+        assert_eq!(service.matches("FROM core.search_documents").count(), 5);
     }
 }

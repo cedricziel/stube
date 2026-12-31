@@ -492,6 +492,8 @@ final class _Session {
   // or second worker can count it twice.
   RunObserver? _observer;
   var _runId = 0;
+  DateTime? _startedAt;
+  final _saved = <String>[];
   RunProgress? _last;
   var _discovered = false;
   // Only kept while there is an observer, and kept as counters, so a report costs the same
@@ -535,7 +537,9 @@ final class _Session {
   }
 
   Future<ForegroundRunResult> start() async {
-    final id = await run.ledger.startRun(trigger: origin.name, at: run.clock());
+    final startedAt = run.clock();
+    final id = await run.ledger.startRun(trigger: origin.name, at: startedAt);
+    _startedAt = startedAt;
     _runId = id;
     _observer = run.observer;
     _emit();
@@ -993,11 +997,12 @@ final class _Session {
         freeBytes: run.freeBytes,
         cancel: _halt.future,
         continued: _continued,
-        covers: (row) =>
-            !sharedUnlisted &&
-            (_withVideos ||
-                (row.resource != 'video' && row.resource != 'paired_video')) &&
-            isOnOrAfter(run.since, row.takenAt ?? row.modifiedAt),
+        covers: (row) => listingWouldHave(
+          row,
+          includeVideos: _withVideos,
+          since: run.since,
+          sharedUnlisted: sharedUnlisted,
+        ),
         sharedStillThere: shared == null
             ? null
             : () => assetsStillShared(run.source, shared),
@@ -1464,7 +1469,13 @@ final class _Session {
 
   void _close(AssetKey key, PartEnd end) {
     _open.remove(key);
+    final before = _tally.ended(PartEnd.uploaded);
     _tally.close(key.localId, key.resource, end);
+    if (_tally.ended(PartEnd.uploaded) == before) return;
+    _saved
+      ..remove(key.localId)
+      ..insert(0, key.localId);
+    if (_saved.length > 3) _saved.removeLast();
   }
 
   // Whether nothing moves until the server's wait for one of the parked items ends: the
@@ -1511,6 +1522,15 @@ final class _Session {
     final observer = _observer;
     if (observer == null) return;
     final found = _plannedItems.length;
+    final sending = last ? null : _underWay.entries.firstOrNull;
+    final busy = {for (final item in _underWay.keys) item.key.localId};
+    final waiting = [
+      for (final item in _queue)
+        if (!last &&
+            !busy.contains(item.key.localId) &&
+            !identical(_parked[item.key], item))
+          item,
+    ]..sort((a, b) => b.order.compareTo(a.order));
     final progress = RunProgress(
       runId: _runId,
       phase: last
@@ -1528,6 +1548,16 @@ final class _Session {
       itemsLeft: _listed || _producerDone ? _tally.left : null,
       itemsOver: _tally.over,
       activeShare: last ? 0 : _underWayShare,
+      startedAt: _startedAt,
+      current: sending == null
+          ? null
+          : (
+              localId: sending.key.key.localId,
+              sent: sending.value,
+              bytes: sending.key.row.size,
+            ),
+      next: {for (final item in waiting) item.key.localId}.take(4).toList(),
+      saved: List.of(_saved),
       alreadyBackedUp: _listed ? _tally.ended(PartEnd.already) : null,
       holding: last ? null : _holding ?? (_allParked ? 'server-busy' : null),
       bytesDone: _bytes,

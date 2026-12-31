@@ -5,6 +5,7 @@ import 'album_page.dart';
 import 'album_removal_question.dart';
 import 'owner_album_contents_view.dart' show AlbumInnerBack;
 import 'photos_selection_action.dart';
+import 'texts/album_words.dart';
 import 'texts/library_words.dart';
 
 /// The bar under an album's photos while some are being chosen: what can be done with them,
@@ -128,14 +129,18 @@ class AlbumSelectionBar extends StatelessWidget {
 class AlbumPickerPage extends StatelessWidget {
   /// Creates the page around the album picker [child].
   const AlbumPickerPage({
-    required this.title,
+    required this.count,
+    required this.video,
     required this.back,
     required this.child,
     super.key,
   });
 
   /// How many photos are being added.
-  final String title;
+  final int count;
+
+  /// Whether a video is among them.
+  final bool video;
 
   /// Closes the picker's name editor before the page.
   final AlbumInnerBack back;
@@ -150,7 +155,9 @@ class AlbumPickerPage extends StatelessWidget {
       if (!didPop && !back.close()) Navigator.of(context).pop();
     },
     child: Scaffold(
-      appBar: AppBar(title: Text('Add $title')),
+      appBar: AppBar(
+        title: Text(AlbumWords.of(context).addCount(count, video: video)),
+      ),
       body: SafeArea(child: SingleChildScrollView(child: child)),
     ),
   );

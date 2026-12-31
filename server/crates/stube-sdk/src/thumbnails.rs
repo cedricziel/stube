@@ -66,7 +66,8 @@ pub trait Thumbnails: Send + Sync {
     /// # Errors
     ///
     /// [`BlobError::ForeignOwner`] when `owner` belongs to another module;
-    /// [`BlobError::NotFound`] when `owner` does not reference `hash`;
+    /// [`BlobError::NotFound`] when `owner` does not reference `hash`, and for a visitor
+    /// without an account when the content is no HEIC or HEIF photo;
     /// [`BlobError::InsufficientStorage`] when a preview would have to be made and the
     /// disk is full.
     fn request<'a>(

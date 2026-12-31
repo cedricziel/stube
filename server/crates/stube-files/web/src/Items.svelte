@@ -1,12 +1,20 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { EmptyState, GridView, Icon, ListView, type Point } from "@stube/ui";
+  import { EmptyState, GridView, Icon, LineHeights, ListView, type Point } from "@stube/ui";
   import type { FileNode } from "./api.ts";
   import type { More } from "./listing.ts";
   import type { Previews } from "./previews.ts";
   import SharedCell from "./SharedCell.svelte";
   import type { RowSharing } from "./shared-column.ts";
-  import { type SortKey, type Formats, holds, iconOf, kindOf } from "./format.ts";
+  import {
+    type SortKey,
+    type Formats,
+    holds,
+    iconOf,
+    kindOf,
+    SORTS,
+  } from "./format.ts";
+  import { filesTexts } from "./texts/files.ts";
 
   let {
     items,
@@ -26,7 +34,7 @@
     formats,
     showHidden = false,
     attach,
-    emptyHint = "Files you add here appear in this list.",
+    emptyHint,
     sharing,
     onvisible,
     previews,
@@ -91,6 +99,8 @@
     onselectall?: (() => void) | undefined;
   } = $props();
 
+  const t = filesTexts();
+
   let host: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -104,17 +114,25 @@
     });
   });
 
-  const ROW = 48;
+  let height = $state(0);
+  let width = $state(0);
+  /** What a line of text needs now; more when the text is large. */
+  let body = $state(0);
+  let meta = $state(0);
+  /** The name and the line under it. */
+  const rowHeight = $derived(Math.max(48, body + meta + 8));
   /** A grid row; a note takes up to three more lines, and every row is as tall. */
-  const TILE = 120;
-  const NOTED_TILE = 192;
   const tall = $derived(items.some((item) => note?.(item) !== undefined));
+  /** Its picture and up to two lines of its name. */
+  const tileHeight = $derived(
+    tall ? Math.max(192, 2 * body + 3 * meta + 80) : Math.max(120, 2 * body + 72),
+  );
+  /** Wider for large text, but two still fit beside each other. */
+  const cellWidth = $derived(Math.max(128, Math.min(5.8 * body, width / 2)));
   /** Rows asked about beyond those in view, so a short scroll finds them known. */
   const AHEAD = 10;
   /** The list's own width under which it has one column, as the container query below. */
   const NARROW = 560;
-  let height = $state(0);
-  let width = $state(0);
   $effect(() => {
     if (!onvisible) return;
     const order = items.map((item) => item.id);
@@ -123,20 +141,14 @@
       onvisible([], order);
       return;
     }
-    const first = Math.max(0, Math.floor(scrollTop / ROW) - AHEAD);
-    const last = Math.ceil((scrollTop + height) / ROW) + AHEAD;
+    const first = Math.max(0, Math.floor(scrollTop / rowHeight) - AHEAD);
+    const last = Math.ceil((scrollTop + height) / rowHeight) + AHEAD;
     onvisible(order.slice(first, last), order);
   });
 
-  const COLUMNS: readonly [SortKey, string][] = [
-    ["name", "Name"],
-    ["modified", "Modified"],
-    ["size", "Size"],
-  ];
-
   /** A file's size, or what a folder holds. */
   const amount = (item: FileNode): string =>
-    item.kind === "folder" ? holds(item, showHidden) : formats.size(item.size);
+    item.kind === "folder" ? holds(item, showHidden, t.folder) : formats.size(item.size);
 
   function ontap(event: MouseEvent): void {
     // A held press offers the actions; its click must not open as well.
@@ -243,8 +255,8 @@
 {#snippet empty()}
   <EmptyState
     icon="folder"
-    title="This folder is empty"
-    description={emptyHint}
+    title={t.folder.empty}
+    description={emptyHint ?? t.folder.hint}
   />
 {/snippet}
 
@@ -261,23 +273,24 @@
   onpointercancel={lift}
   onpointermove={wander}
 >
+  <LineHeights bind:body bind:meta />
   {#if view === "list"}
     {#if items.length > 0}
       <div class="header" role="presentation">
-        {#each COLUMNS as [key, name] (key)}
+        {#each SORTS as key (key)}
           {#if key === "modified" && sharing}
-            <span class="column shared">Shared</span>
+            <span class="column shared">{t.columns.shared}</span>
           {/if}
           <button
             type="button"
             class="column {key}"
-            aria-label="Sort by {name.toLowerCase()}"
+            aria-label={t.sortBy[key]}
             aria-pressed={sort === key}
             onclick={() => {
               onsort(key);
             }}
           >
-            {name}
+            {t.columns[key]}
             {#if sort === key}
               <Icon
                 name={descending ? "chevron-down" : "chevron-up"}
@@ -293,7 +306,7 @@
         {...common}
         bind:selected
         bind:scrollTop
-        rowHeight={ROW}
+        {rowHeight}
         {empty}
       >
         {#snippet row(item: FileNode)}
@@ -325,7 +338,7 @@
               {formats.date(item.modified_at)}
             </span>
             <span class="meta size">{amount(item)}</span>
-            <span class="spoken">{kindOf(item)}</span>
+            <span class="spoken">{kindOf(item, t.kinds)}</span>
           </div>
         {/snippet}
       </ListView>
@@ -336,8 +349,8 @@
         {...common}
         bind:selected
         bind:scrollTop
-        cellWidth={128}
-        rowHeight={tall ? NOTED_TILE : TILE}
+        {cellWidth}
+        rowHeight={tileHeight}
         {empty}
       >
         {#snippet row(item: FileNode)}
@@ -348,7 +361,7 @@
             </span>
             <span class="name">{item.name}</span>
             {#if said}<span class="said">{said}</span>{/if}
-            <span class="spoken">{kindOf(item)}</span>
+            <span class="spoken">{kindOf(item, t.kinds)}</span>
           </div>
         {/snippet}
       </GridView>

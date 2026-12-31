@@ -7,7 +7,7 @@ export const de: Texts = {
     cancel: "Abbrechen",
     close: "Schließen",
     closeWindow: "Fenster schließen",
-    tryAgain: "Erneut versuchen",
+    tryAgain: "Noch einmal versuchen",
     launcher: "Startmenü",
     home: "Start",
     search: "Suchen",
@@ -90,8 +90,9 @@ export const de: Texts = {
       "Sie ist in diesem Haushalt nicht mehr eingeschaltet. Das Fenster schließt sich, sobald du es benutzt.",
     stopped: "Diese App funktioniert gerade nicht",
     unfit: "Diese App passt nicht zu dieser Version von Stube",
+    openAnyway: "Trotzdem öffnen",
     finishFirst:
-      "Schließe deine Eingabe in diesem Fenster ab und öffne den Link dann erneut.",
+      "Schließe deine Eingabe in diesem Fenster ab und versuche es dann erneut.",
     notHere: "Diese App gibt es in diesem Haushalt nicht.",
     notInBrowser: (app) => `${app} lässt sich nicht im Browser öffnen.`,
     noItem: "Das wurde nicht gefunden.",
@@ -121,6 +122,14 @@ export const de: Texts = {
     question: (action) => `${action}?`,
     otherTabs:
       "Andere Tabs mit Stube in diesem Browser starten neu. Sichere dort vorher, was noch nicht gespeichert ist.",
+    unsaved: (count) =>
+      `Text in ${count === 1 ? "1 Notiz" : `${String(count)} Notizen`} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht.`,
+    unsavedElsewhere: (count) =>
+      `${count === 1 ? "1 Notiz ist" : `${String(count)} Notizen sind`} in einem anderen Haushalt. Wechsle zuerst dorthin, um den Text zu speichern.`,
+    saveFirst: "Erst speichern",
+    signOutAndDelete: "Abmelden und löschen",
+    notDeleted:
+      "Du bist abgemeldet, aber der ungespeicherte Text ließ sich nicht löschen. Lösche in diesem Browser die Daten für diese Adresse.",
   },
   launcher: {
     field: "Apps und Inhalte des Haushalts durchsuchen",
@@ -143,6 +152,8 @@ export const de: Texts = {
     unavailable: "Die Suche ist gerade nicht verfügbar.",
     noMatch: (words) => `Keine Apps oder Ergebnisse für „${words}“.`,
     end: "Das sind alle Ergebnisse.",
+    photosReading:
+      "Deine Fotos werden noch gelesen. Einige können hier fehlen.",
     toMove: "bewegen",
     toOpen: "öffnen",
     toClose: "schließen",

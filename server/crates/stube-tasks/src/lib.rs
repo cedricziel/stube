@@ -1,6 +1,9 @@
 //! Shared household tasks.
 
-use std::sync::{Arc, OnceLock};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, OnceLock},
+};
 
 use futures_util::TryStreamExt as _;
 use serde_json::json;
@@ -20,22 +23,26 @@ mod api;
 mod batch;
 pub mod chores;
 mod corrections;
+mod dav;
 mod deletions;
 mod lists;
 mod moves;
+pub mod phone;
+mod recent;
 mod search;
 pub mod shopping;
+mod shopping_action;
 mod store;
 
 pub use store::Store;
-use store::{ADDED, HOUSEHOLD, PRIVATE};
+use store::{ADDED, HOUSEHOLD, PRIVATE, added_editors};
 
 #[cfg(test)]
 mod tests;
 
 /// The same in every household, so that it does not tell whether anyone has a private task.
-const NOTE: &str = "Task lists that only their owner sees are not part of a household export. \
-Each member can export their own under their account.\n";
+const NOTE: &str = "Task lists that not everyone in the household can see are not part of a \
+household export. Each member can export their own under their account.\n";
 
 /// The household Tasks module.
 #[derive(Debug, Default)]
@@ -51,10 +58,12 @@ fn item_type() -> AuthzTypeDef {
 impl Module for Tasks {
     fn manifest(&self) -> Manifest {
         Manifest::new("tasks", env!("CARGO_PKG_VERSION"))
-            .contract("^1.44")
+            .contract("^1.53")
+            .protocols(&["caldav"])
             .capabilities(&[
                 Capability::Db,
                 Capability::Authz,
+                Capability::Actions,
                 Capability::Jobs,
                 Capability::Events,
                 Capability::Mcp,
@@ -98,8 +107,13 @@ impl Module for Tasks {
     ) -> BoxFuture<'a, Option<String>> {
         Box::pin(async move {
             let (ctx, p) = (self.0.get()?, call.principal());
-            if action == "delete_list" {
-                return Some(lists::question(ctx, p, args).await);
+            match action {
+                "delete_list" => return Some(lists::question(ctx, p, args).await),
+                "take_over_list" => return Some(lists::take_over_question(ctx, p, args).await),
+                "core_share" | "core_update_share" => {
+                    return Some(lists::gained(ctx, p, args).await);
+                }
+                _ => {}
             }
             moves::question(ctx, p, action, args).await
         })
@@ -147,20 +161,46 @@ impl Module for Tasks {
                 name: "private_list",
                 sql: include_str!("../migrations/0008_private_list.sql"),
             },
+            Migration {
+                version: 9,
+                name: "phone_tasks",
+                sql: include_str!("../migrations/0009_phone_tasks.sql"),
+            },
+            Migration {
+                version: 10,
+                name: "action_receipts",
+                sql: include_str!("../migrations/0010_action_receipts.sql"),
+            },
+            Migration {
+                version: 11,
+                name: "deletion_seen_by",
+                sql: include_str!("../migrations/0011_deletion_seen_by.sql"),
+            },
+            Migration {
+                version: 12,
+                name: "taken_over_at",
+                sql: include_str!("../migrations/0012_taken_over_at.sql"),
+            },
         ]
     }
 
     fn contribute(&self, contributions: &mut Contributions) -> Result<(), ModuleError> {
         api::contribute(contributions)?;
+        for route in dav::routes() {
+            contributions.add(route);
+        }
         deletions::contribute(contributions, self.0.clone());
         search::contribute(contributions, &self.0);
+        shopping_action::contribute(contributions);
         contributions.add(item_type());
         contributions.add(lists::list_type());
         contributions.add(PRIVATE.authz_type());
         PRIVATE.contribute(contributions, self.0.clone());
-        contributions.add(store::added_type());
+        contributions.add(ADDED.authz_type());
         ADDED.contribute(contributions, self.0.clone());
-        contributions.add::<Box<dyn ObjectResolver>>(Box::new(lists::Resolver));
+        for resolver in lists::Resolver::ALL {
+            contributions.add::<Box<dyn ObjectResolver>>(Box::new(resolver));
+        }
         contributions.add(chores::chore_type());
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(chores::Resolver));
         contributions.add::<Box<dyn ObjectResolver>>(Box::new(Self::default()));
@@ -231,6 +271,15 @@ impl ObjectResolver for Tasks {
 
 const FORMATS: &[ExportFormat] = &[ExportFormat::new("json", "RFC 8259", "json")];
 
+/// The lists with these IDs in a query, or none.
+fn named(ids: &[Uuid]) -> String {
+    let ids: Vec<_> = ids.iter().map(|id| format!("'{id}'::uuid")).collect();
+    if ids.is_empty() {
+        return "NULL::uuid".to_owned();
+    }
+    ids.join(",")
+}
+
 impl Exporter for Tasks {
     fn formats(&self) -> &'static [ExportFormat] {
         FORMATS
@@ -249,26 +298,36 @@ impl Exporter for Tasks {
                 ExportTarget::Household => {
                     let mut note = out.file("tasks/private.txt").await?;
                     note.write_all(NOTE.as_bytes())?;
+                    let mut seen = Vec::new();
+                    for row in ADDED.all(&mut tx).await? {
+                        if ADDED.seen_by_household(ctx, &mut tx, row.id).await? {
+                            seen.push(row.id);
+                        }
+                    }
+                    let seen = named(&seen);
                     (
                         None,
-                        HOUSEHOLD.to_owned(),
-                        "id IN (SELECT id FROM household_lists)".to_owned(),
+                        format!("({HOUSEHOLD} OR list_id IN ({seen}))"),
+                        format!("(id IN (SELECT id FROM household_lists) OR id IN ({seen}))"),
                     )
                 }
                 ExportTarget::Account(account) => {
                     let private = PRIVATE.private_of(ctx, &mut tx, account).await?;
-                    let mut own = Vec::from_iter(private.map(|id| format!("'{id}'")));
+                    let mut own = Vec::from_iter(private);
+                    // Who else does a weekly task there is part of it.
+                    let mut people = BTreeSet::from([account.uuid()]);
                     for row in ADDED.owned_by(ctx, &mut tx, account).await? {
                         if ADDED.may_export(ctx, &mut tx, account, row.id).await? {
-                            own.push(format!("'{}'", row.id));
+                            own.push(row.id);
+                            people.extend(added_editors(ctx, &mut tx, row.id).await?);
                         }
                     }
                     if own.is_empty() {
                         return Ok(());
                     }
-                    let own = own.join(",");
+                    let own = named(&own);
                     (
-                        Some(account),
+                        Some(people),
                         format!("list_id IN ({own})"),
                         format!("id IN ({own})"),
                     )
@@ -284,7 +343,8 @@ impl Exporter for Tasks {
                     "tasks/shopping.json",
                     format!(
                         "SELECT json_build_object('id', id, 'label', label,
-                         'checked', checked, 'revision', revision, 'list_id', list_id)::text
+                         'checked', checked, 'revision', revision, 'list_id', list_id,
+                         'ical', (SELECT ical FROM phone_tasks WHERE item_id=shopping_items.id))::text
                  FROM shopping_items WHERE deleted_at IS NULL AND {tasks} ORDER BY id"
                     ),
                 ),

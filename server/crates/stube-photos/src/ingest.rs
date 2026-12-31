@@ -1024,6 +1024,7 @@ async fn update_file(
          ) \
          UPDATE m_photos.assets SET \
            content_version = CASE WHEN $3 THEN $4 ELSE content_version END, \
+           waiting_tries = CASE WHEN $3 THEN 0 ELSE waiting_tries END, \
            content_blake3 = CASE WHEN $3 THEN $5 ELSE content_blake3 END, \
            size = CASE WHEN $3 THEN $9 ELSE size END, \
            file_etag = CASE WHEN $3 THEN NULL ELSE file_etag END, \
@@ -2341,9 +2342,10 @@ pub(crate) mod tests {
         sqlx::query(
             "INSERT INTO m_photos.assets \
              (household_id, id, file_id, content_version, file_etag, origin, kind, media_type, \
-              size, file_name, folder_path, state, taken_local, taken_at, taken_source) \
+              size, file_name, folder_path, state, taken_local, taken_at, taken_source, \
+              waiting_tries) \
              VALUES ($1, $2, $3, 1, 'old-etag', 'managed', 'photo', 'image/jpeg', 123, \
-                     'IMG_0001.jpg', 'Camera', 'ready', now(), now(), 'file-time')",
+                     'IMG_0001.jpg', 'Camera', 'ready', now(), now(), 'file-time', 3)",
         )
         .bind(home)
         .bind(asset)
@@ -2363,8 +2365,8 @@ pub(crate) mod tests {
         deliver(db, handler.as_ref(), &event).await;
 
         let mut tx = begin(db, home).await;
-        let row: (String, i64, Option<String>, i64) = sqlx::query_as(
-            "SELECT state, content_version, file_etag, size FROM m_photos.assets \
+        let row: (String, i64, Option<String>, i64, i16) = sqlx::query_as(
+            "SELECT state, content_version, file_etag, size, waiting_tries FROM m_photos.assets \
              WHERE household_id = $1 AND id = $2",
         )
         .bind(home)
@@ -2373,7 +2375,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        assert_eq!(row, ("pending".to_owned(), 2, None, 456));
+        assert_eq!(row, ("pending".to_owned(), 2, None, 456, 0));
         let requests = jobs.0.lock().unwrap();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].kind, "photos.extract");
@@ -5810,6 +5812,48 @@ pub(crate) mod tests {
                 "delete_still={delete_still}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn deleting_a_photos_file_revokes_its_share_link() {
+        let test_db = migrated().await;
+        let db = test_db.db();
+        let home = household(db, "Photos").await;
+        let pair = seed_live_pair(db, home).await;
+        let link = Uuid::now_v7();
+        let mut tx = db.instance_tx().await.unwrap();
+        sqlx::query(
+            "INSERT INTO core.share_links (id, household_id, object_type, object_id, relation, \
+             token_hash, expires_at, created_by) VALUES ($1, $2, 'photos/asset', $3, 'viewer', \
+             $4, now() + interval '1 day', $1)",
+        )
+        .bind(link)
+        .bind(home)
+        .bind(pair.still)
+        .bind(vec![7_u8; 32])
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let handler = gated_handler(false, Arc::new(JobsRecorder::default()));
+
+        let event = file_event(
+            home,
+            &pair.still_file,
+            "image/heic",
+            "managed",
+            FILE_DELETED,
+        );
+        deliver(db, handler.as_ref(), &event).await;
+
+        let mut tx = db.instance_tx().await.unwrap();
+        let revoked: bool =
+            sqlx::query_scalar("SELECT revoked_at IS NOT NULL FROM core.share_links WHERE id = $1")
+                .bind(link)
+                .fetch_one(tx.conn())
+                .await
+                .unwrap();
+        assert!(revoked);
     }
 
     #[tokio::test]

@@ -5,9 +5,9 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'backup/account_scope.dart';
 import 'backup/automatic_backup.dart';
 import 'backup/backup_enrollment.dart';
+import 'backup/backup_ledger.dart';
 import 'backup/backup_registration.dart';
 import 'backup/backup_status_reader.dart';
 import 'backup/overdue_backup.dart';
@@ -46,7 +46,7 @@ enum BackupPillKind {
   /// Items are not backed up yet.
   waiting,
 
-  /// Everything known was backed up.
+  /// The phone was looked through and nothing on it is left to send.
   backedUp,
 }
 
@@ -76,11 +76,22 @@ final class BackupSummary {
   int get hashCode => Object.hash(kind, count, at);
 }
 
+/// How many items the phone holds that [ledger] does not, or null when that cannot be told.
+/// [record] differs once the ledger changed in a way that can change the answer.
+typedef CountUnrecorded = Future<int?> Function(
+  BackupLedger ledger,
+  String deviceId, {
+  required Object record,
+});
+
 /// The one thing to say of [status]. It says "backed up" only when nothing else is known to be
-/// open: no run, no stop that waits for the person, no item failed or waiting, and neither an
-/// [overdue] automatic backup nor a restored server still to be checked.
+/// open: no run, no stop that waits for the person, no item failed or waiting, neither an
+/// [overdue] automatic backup nor a restored server still to be checked, and no item on the
+/// phone that no run has seen. [unrecorded] counts those; null when the phone was not looked
+/// through.
 BackupSummary summarizeBackup(
   PhotosBackupStatus status, {
+  int? unrecorded,
   bool running = false,
   String? stopReason,
   bool automatic = false,
@@ -105,24 +116,28 @@ BackupSummary summarizeBackup(
   if (restorePending) return const BackupSummary(BackupPillKind.check);
   if (overdue) return const BackupSummary(BackupPillKind.overdue);
   // What the person left out is no work that waits.
-  final waiting = status.waitingCount - status.leftOutCount;
+  final waiting = status.waitingCount - status.leftOutCount + (unrecorded ?? 0);
   if (waiting > 0) {
     return BackupSummary(BackupPillKind.waiting, count: waiting);
   }
   final at = status.lastRun;
-  return at == null || status.phase == PhotosBackupPhase.unknown
+  return at == null ||
+          unrecorded == null ||
+          status.phase == PhotosBackupPhase.unknown
       ? const BackupSummary(BackupPillKind.unknown)
       : BackupSummary(BackupPillKind.backedUp, at: at);
 }
 
 /// Reads the account's backup from its files in [durable]. It registers nothing and creates
-/// nothing.
+/// nothing. [countUnrecorded] looks through the phone, and only where the answer can change
+/// what is said; without it nothing is ever called backed up.
 Future<BackupSummary> readBackupSummary({
   required Directory durable,
   required AccountScope scope,
   required OpenBackupLedger openLedger,
   required DateTime now,
   required bool running,
+  CountUnrecorded? countUnrecorded,
 }) async {
   const unknown = BackupSummary(BackupPillKind.unknown);
   try {
@@ -162,14 +177,34 @@ Future<BackupSummary> readBackupSummary({
       final outcome = await enrollment.ledger.lastOutcome(
         since: DateTime.fromMillisecondsSinceEpoch(0),
       );
-      return summarizeBackup(
+      BackupSummary summarize(int? unrecorded) => summarizeBackup(
         status,
+        unrecorded: unrecorded,
         running: running,
         stopReason: outcome.stopReason,
         automatic: automatic,
         // Only a wait for the phone itself is not worth saying.
         overdue: overdue != null && !overdue.waitsForPhone,
         restorePending: restore != null,
+      );
+      final known = summarize(null);
+      // Everything else says more than any count would.
+      if (countUnrecorded == null ||
+          known.kind != BackupPillKind.unknown &&
+              known.kind != BackupPillKind.waiting) {
+        return known;
+      }
+      return summarize(
+        await countUnrecorded(
+          enrollment.ledger,
+          enrollment.deviceId,
+          record: (
+            status.savedCount,
+            status.waitingCount,
+            status.failedCount,
+            status.lastRun,
+          ),
+        ),
       );
     } finally {
       controller.dispose();
@@ -296,6 +331,18 @@ class _BackupWatchState extends State<BackupWatch> with WidgetsBindingObserver {
   Widget build(BuildContext context) => widget.builder(context, _summary);
 }
 
+/// A line of its own for a [BackupPill], which says all its words there.
+class BackupPillLine extends InheritedWidget {
+  /// Creates the line.
+  const BackupPillLine({required super.child, super.key});
+
+  static bool _holds(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<BackupPillLine>() != null;
+
+  @override
+  bool updateShouldNotify(BackupPillLine oldWidget) => false;
+}
+
 /// The small pill of the Library's header.
 class BackupPill extends StatelessWidget {
   /// Creates the pill; a null answer of [read] shows nothing.
@@ -322,6 +369,11 @@ class BackupPill extends StatelessWidget {
 
   /// The clock "ago" is measured against.
   final DateTime Function() now;
+
+  /// Whether a header has no room for the words, so its host gives the pill a
+  /// [BackupPillLine] of its own.
+  static bool takesALine(BuildContext context) =>
+      stubeLargeText(context) && MediaQuery.sizeOf(context).width < 400;
 
   @override
   Widget build(BuildContext context) => BackupWatch(
@@ -359,10 +411,12 @@ class BackupPill extends StatelessWidget {
       ),
     };
     final style = theme.textTheme.bodySmall!.copyWith(color: ink);
-    final words = [
-      label,
-      ?_shortWords(summary, says),
-    ].where((text) => _fits(context, says.library, text, style)).firstOrNull;
+    final line = BackupPillLine._holds(context);
+    final words = line
+        ? label
+        : [label, ?_shortWords(summary, says)]
+              .where((text) => _fits(context, says.library, text, style))
+              .firstOrNull;
     // One height for words and icon alike, at any text size.
     final height = math.max(
       tokens.space8,
@@ -370,7 +424,10 @@ class BackupPill extends StatelessWidget {
               (style.height ?? 1) +
           2 * tokens.space1,
     );
-    return Semantics(
+    final text = words == null
+        ? null
+        : ExcludeSemantics(child: Text(words, style: style));
+    final pill = Semantics(
       button: true,
       label: label,
       child: Tooltip(
@@ -392,15 +449,20 @@ class BackupPill extends StatelessWidget {
                   shape: const StadiumBorder(),
                 ),
                 child: Container(
-                  height: height,
-                  padding: EdgeInsets.symmetric(horizontal: tokens.space3),
+                  height: line ? null : height,
+                  constraints: line ? BoxConstraints(minHeight: height) : null,
+                  padding:
+                      EdgeInsets.symmetric(horizontal: tokens.space3) +
+                      (line
+                          ? EdgeInsets.symmetric(vertical: tokens.space1)
+                          : EdgeInsets.zero),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       StubeIcon(icon, size: tokens.space5, color: ink),
-                      if (words != null) ...<Widget>[
+                      if (text != null) ...<Widget>[
                         SizedBox(width: tokens.space2),
-                        ExcludeSemantics(child: Text(words, style: style)),
+                        if (line) Flexible(child: text) else text,
                       ],
                     ],
                   ),
@@ -411,6 +473,15 @@ class BackupPill extends StatelessWidget {
         ),
       ),
     );
+    return line
+        ? Padding(
+            padding: EdgeInsets.symmetric(horizontal: tokens.space5),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: pill,
+            ),
+          )
+        : pill;
   }
 
   /// What is said where the full words do not fit, or null for only the icon. An old backup

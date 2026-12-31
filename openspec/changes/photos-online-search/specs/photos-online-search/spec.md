@@ -179,12 +179,12 @@ Photos SHALL submit or remove an asset's document in the transaction that change
 
 ### Requirement: Search runs only through the active account and core search
 
-The Photos app SHALL search through the active signed-in account's `AccountSession` and core `GET /api/v1/search`, restricted to `type=photos/asset` with `mode=lexical` and a non-empty trimmed query, one request in flight. It SHALL send no request for a guest or share-link session, SHALL NOT send an empty query, and SHALL NOT use semantic or hybrid mode, filters or facets.
+The Photos app SHALL search through the active signed-in account's `AccountSession` and core `GET /api/v1/search`, restricted to `type=photos/asset` with a non-empty trimmed query, one request in flight. It SHALL send no `mode`, so that the server decides whether photos are also found by what they show (change `photo-intelligence`). It SHALL send no request for a guest or share-link session, SHALL NOT send an empty query, and SHALL NOT use filters or facets.
 
 #### Scenario: Submit a query
 
 - **WHEN** a signed-in person submits a non-empty query in the search screen
-- **THEN** one request is made through the active account with `type=photos/asset` and `mode=lexical`, and the results show only matching photos they can access
+- **THEN** one request is made through the active account with `type=photos/asset` and without a `mode`, and the results show only matching photos they can access
 
 #### Scenario: Empty input
 

@@ -22,6 +22,7 @@ class _ProgressTray extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: store,
     builder: (context, _) => StubeProgressTray(
+      label: 'Tasks in progress',
       rows: [
         for (final entry in store.entries)
           StubeProgressRow(

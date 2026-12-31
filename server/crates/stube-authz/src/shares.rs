@@ -506,7 +506,7 @@ impl ToolType {
     fn of(object: &ObjectRef) -> Option<Self> {
         match object.type_name.as_str() {
             "files/file" | "files/folder" => Some(Self::Accounts),
-            "calendar/added" => Some(Self::AccountsAndMembers),
+            "calendar/added" | "contacts/added" | "tasks/added" => Some(Self::AccountsAndMembers),
             _ => None,
         }
     }
@@ -1035,7 +1035,7 @@ fn member_role<'a>(
     name: &str,
 ) -> Result<&'a stube_sdk::authz::ShareRole, Problem> {
     let role = share_role(engine, object, name)?;
-    if role.implies == "submit" {
+    if role.implies == "submit" || role.link_only {
         return Err(Problem::validation([FieldError::new(
             "/role",
             "this role is for links only",
@@ -1634,7 +1634,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn tools_share_files_with_accounts_and_calendars_with_members_too() {
+    fn tools_share_files_with_accounts_and_added_collections_with_members_too() {
         let account = ShareSubject::Account(stube_sdk::AccountId::new());
         let household = |audience| ShareSubject::Household { audience };
         let members = household(Audience::Members);
@@ -1647,6 +1647,10 @@ pub(crate) mod tests {
             ("files/folder", true, false),
             ("calendar/added", true, true),
             ("calendar/calendar", false, false),
+            ("contacts/added", true, true),
+            ("contacts/book", false, false),
+            ("tasks/added", true, true),
+            ("tasks/list", false, false),
             ("photos/album", false, false),
         ] {
             let known = ToolType::of(&ObjectRef::new(object, Uuid::now_v7()));

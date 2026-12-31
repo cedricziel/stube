@@ -28,8 +28,8 @@ use stube_sdk::search::{
 use stube_sdk::time::OffsetDateTime;
 use stube_sdk::time::format_description::well_known::Rfc3339;
 use stube_sdk::{
-    BoxFuture, CoreProblem, FieldError, GlobalId, ModuleCtx, ObjectResolver, Principal, Problem,
-    RouteSpec,
+    BlobError, BlobHash, BoxFuture, ByteRange, CoreProblem, FieldError, GlobalId, ModuleCtx,
+    ObjectResolver, Principal, Problem, RouteSpec,
 };
 use uuid::Uuid;
 
@@ -43,11 +43,12 @@ pub const INDEX_JOB: &str = "files.index";
 /// The most content bytes indexed from one file.
 const MAX_INDEX_BYTES: i64 = 1 << 20;
 /// The text stored in the core search document.
-const INDEX_TEXT_BYTES: u64 = 256 * 1024;
-/// The version of a Files document. 1: every file and folder; 2: no Mac helper file. Raise it
-/// when what the documents hold changes: the core then rebuilds the household's Files
-/// documents once, by itself.
-const DOCUMENT_VERSION: u32 = 2;
+const INDEX_TEXT_BYTES: usize = 256 * 1024;
+/// The versions of the documents. 1: every file and folder; 2: no Mac helper file; 3, files
+/// only: `paperwork_details`. Raise one when what those documents hold changes: the core then
+/// rebuilds the household's documents of that type once, by itself.
+const FILE_VERSION: u32 = 3;
+const FOLDER_VERSION: u32 = 2;
 /// The number of nodes one source page returns.
 const PAGE_SIZE: u16 = 100;
 /// How many document revisions one node version spans: the words of a PDF arrive after the
@@ -117,7 +118,7 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
                 slot: Arc::clone(slot),
             }),
         )
-        .version(DOCUMENT_VERSION),
+        .version(FILE_VERSION),
     );
     contributions.add(
         SearchSource::new(
@@ -127,7 +128,7 @@ pub(crate) fn contribute(contributions: &mut stube_sdk::Contributions, slot: &Sl
                 slot: Arc::clone(slot),
             }),
         )
-        .version(DOCUMENT_VERSION),
+        .version(FOLDER_VERSION),
     );
     let job_slot = Arc::clone(slot);
     contributions.add(
@@ -593,44 +594,73 @@ impl DocumentSource for FilesDocuments {
                 .slot
                 .get()
                 .ok_or_else(|| Problem::core(CoreProblem::NotReady))?;
-            let after = cursor
-                .as_deref()
-                .map(Uuid::parse_str)
-                .transpose()
-                .map_err(|error| {
-                    Problem::validation([FieldError::new("/cursor", error.to_string())])
-                })?
-                .unwrap_or(Uuid::nil());
+            let mut place = match cursor {
+                None => Place::default(),
+                Some(cursor) => Place::parse(&cursor).ok_or_else(|| {
+                    Problem::validation([FieldError::new("/cursor", "is not from this source")])
+                })?,
+            };
             let mut tx = ctx.begin(scope).await?;
-            let rows = page_rows(&mut tx, after, self.kind).await?;
+            let rows = page_rows(&mut tx, place.after, self.kind).await?;
             let page_len = usize::from(PAGE_SIZE);
             let has_more = rows.len() > page_len;
             let rows: Vec<_> = rows.into_iter().take(page_len).collect();
-            let next_cursor = has_more
-                .then(|| rows.last().map(|row| row.id.to_string()))
-                .flatten();
-            let mut live = Vec::with_capacity(rows.len());
-            for row in rows {
-                if is_mac_helper(&row.name) {
-                    continue;
-                }
-                if Chain::load(&mut tx, row.id)
-                    .await?
-                    .is_some_and(|chain| chain.is_live())
-                {
-                    live.push(row);
-                }
+            if let Some(last) = rows.last() {
+                place.after = last.id;
             }
-            let ids: Vec<Uuid> = live.iter().map(|row| row.id).collect();
+            let ids: Vec<Uuid> = rows.iter().map(|row| row.id).collect();
+            let chains = Chain::load_many(&mut tx, &ids).await?;
+            let live: Vec<_> = rows
+                .into_iter()
+                .filter(|row| {
+                    !is_mac_helper(&row.name) && chains.get(&row.id).is_some_and(Chain::is_live)
+                })
+                .collect();
             let mut values = crate::paperwork::load(&mut tx, &ids).await?;
             tx.commit().await?;
             let mut documents = Vec::with_capacity(live.len());
             for row in live {
                 let paperwork = values.remove(&row.id);
-                documents.push(document(ctx, scope, row, paperwork).await?);
+                let indexed = document(ctx, scope, row, paperwork).await?;
+                place.lost += u64::from(indexed.lost);
+                documents.push(indexed.document);
             }
-            Ok(DocumentPage::new(documents, next_cursor))
+            if !has_more {
+                report_lost(place.lost);
+            }
+            Ok(DocumentPage::new(
+                documents,
+                has_more.then(|| place.cursor()),
+            ))
         })
+    }
+}
+
+/// A document, and whether the text is missing because the content of the file is lost.
+struct Indexed {
+    document: IndexDocument,
+    lost: bool,
+}
+
+/// Where a run goes on, and how many files with lost content it has met.
+#[derive(Debug, Default, PartialEq)]
+struct Place {
+    after: Uuid,
+    lost: u64,
+}
+
+impl Place {
+    /// A run that began before an update has a cursor without a count.
+    fn parse(cursor: &str) -> Option<Self> {
+        let (after, lost) = cursor.split_once(' ').unwrap_or((cursor, "0"));
+        Some(Self {
+            after: after.parse().ok()?,
+            lost: lost.parse().ok()?,
+        })
+    }
+
+    fn cursor(&self) -> String {
+        format!("{} {}", self.after, self.lost)
     }
 }
 
@@ -673,7 +703,7 @@ async fn document(
     scope: &TxScope,
     row: SearchRow,
     paperwork: Option<Paperwork>,
-) -> Result<IndexDocument, Problem> {
+) -> Result<Indexed, Problem> {
     let kind = Kind::parse(&row.kind)?;
     let max_index_bytes = ctx
         .config::<FilesConfig>()
@@ -685,6 +715,7 @@ async fn document(
     let mut body = String::new();
     let mut words = 0;
     let mut step = 0;
+    let mut lost = false;
     if kind == Kind::File
         && row.origin == "managed"
         && (row.media_type.as_deref() == Some("application/pdf")
@@ -717,30 +748,11 @@ async fn document(
         let hash: [u8; 32] = hash
             .try_into()
             .map_err(|_| Problem::internal(&InvalidBlobHash))?;
-        let hash = stube_sdk::BlobHash::from_bytes(hash);
-        let read = ctx
-            .blobs()
-            .map_err(|error| Problem::internal(&error))?
-            .read(
-                scope,
-                &id,
-                &hash,
-                stube_sdk::ByteRange::Bounded {
-                    first: 0,
-                    last: INDEX_TEXT_BYTES - 1,
-                },
-            )
-            .await?;
-        let mut bytes = Vec::with_capacity(usize::try_from(INDEX_TEXT_BYTES).unwrap_or(0));
-        let mut stream = read.body;
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| Problem::internal(&error))?;
-            let remaining = usize::try_from(INDEX_TEXT_BYTES)
-                .unwrap_or(usize::MAX)
-                .saturating_sub(bytes.len());
-            bytes.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+        let hash = BlobHash::from_bytes(hash);
+        match stored_text(ctx, scope, &id, &hash).await? {
+            Some(text) => body = text,
+            None => lost = true,
         }
-        body = drop_invalid_utf8(&bytes);
     }
     if let Some(values) = &paperwork {
         body = with_values(&values.words(), body);
@@ -764,8 +776,55 @@ async fn document(
         if let Some(year) = values.year() {
             document = document.facet(Facet::new("paperwork_year", [year.to_string()]));
         }
+        if values == Paperwork::default() {
+            document = document.facet(Facet::new("paperwork_details", ["none"]));
+        }
     }
-    Ok(document)
+    Ok(Indexed { document, lost })
+}
+
+/// The start of a text file's stored content; `None` when the content is lost for good. A
+/// storage that cannot be read now is an error, so that the caller tries again and nothing
+/// loses its text.
+async fn stored_text(
+    ctx: &ModuleCtx,
+    scope: &TxScope,
+    id: &GlobalId,
+    hash: &BlobHash,
+) -> Result<Option<String>, Problem> {
+    let blobs = ctx.blobs().map_err(|error| Problem::internal(&error))?;
+    let read = async || {
+        // The whole content, because only then the store checks it.
+        let mut stream = blobs.read(scope, id, hash, ByteRange::Full).await?.body;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|error| BlobError::Backend(error.to_string()))?;
+            let room = INDEX_TEXT_BYTES.saturating_sub(bytes.len());
+            bytes.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        }
+        Ok::<_, BlobError>(drop_invalid_utf8(&bytes))
+    };
+    let mut result = read().await;
+    // Content that fails its check ends like a broken read. The store remembers it, and the
+    // next read says so.
+    if matches!(result, Err(BlobError::Backend(_))) {
+        result = read().await;
+    }
+    match result {
+        Ok(text) => Ok(Some(text)),
+        Err(BlobError::NotFound | BlobError::Corrupted) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Reports files whose content is lost, without their names.
+fn report_lost(files: u64) {
+    if files > 0 {
+        tracing::warn!(
+            files,
+            "the content of files is lost; they are found by name, without their text"
+        );
+    }
 }
 
 /// `values` in front of `body`, whose end makes room: a longer document is refused.
@@ -877,7 +936,8 @@ async fn index_node(
         let paperwork = crate::paperwork::load(&mut tx, &[row.id])
             .await?
             .remove(&row.id);
-        let document = document(ctx, scope, row, paperwork).await?;
+        let Indexed { document, lost } = document(ctx, scope, row, paperwork).await?;
+        report_lost(u64::from(lost));
         ctx.search()
             .map_err(|error| Problem::internal(&error))?
             .index(&mut tx, document)
@@ -976,10 +1036,10 @@ mod tests {
     }
 
     #[test]
-    fn the_document_version_stays() {
-        // No file had values before the update, and saving them raises the document of that
-        // file alone, so no household builds all its documents again for it.
-        assert_eq!(DOCUMENT_VERSION, 2);
+    fn the_document_versions_are_raised_only_where_needed() {
+        // Letters from before `paperwork_details` lack it; folders have nothing new, and a
+        // household should not build their documents again for it.
+        assert_eq!((FILE_VERSION, FOLDER_VERSION), (3, 2));
     }
 
     #[test]
@@ -1009,6 +1069,22 @@ mod tests {
         ] {
             assert!(!is_mac_helper(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_run_counts_lost_files_from_page_to_page() {
+        let place = Place {
+            after: v7_id(3),
+            lost: 7,
+        };
+
+        assert_eq!(Place::parse(&place.cursor()), Some(place));
+        let old = Place {
+            after: Uuid::from_u128(7),
+            lost: 0,
+        };
+        assert_eq!(Place::parse(&Uuid::from_u128(7).to_string()), Some(old));
+        assert_eq!(Place::parse("nonsense"), None);
     }
 
     #[test]

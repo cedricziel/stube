@@ -5,6 +5,7 @@ import '../files_link.dart';
 import 'de.dart';
 import 'devices_texts.dart';
 import 'en.dart';
+import 'list_share_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
 import 'transfers_texts.dart';
@@ -56,6 +57,9 @@ abstract class HubTexts {
   /// The words of the tasks.
   TasksTexts get tasksTexts;
 
+  /// The words for sharing a task list.
+  ListShareTexts get listShare;
+
   /// What the app is for, on the first page.
   String get welcome;
 
@@ -97,6 +101,21 @@ abstract class HubTexts {
 
   /// What signing out does.
   String get signOutMeaning;
+
+  /// Before signing out: [count] notes have text that is nowhere else, which signing out deletes.
+  String unsavedNotes(int count);
+
+  /// [count] of those notes are in another household, where only a switch lets the person save.
+  String unsavedElsewhere(int count);
+
+  /// Opens Notes in place of signing out.
+  String get saveFirst;
+
+  /// Signs out and deletes that text.
+  String get signOutAndDelete;
+
+  /// Signed out, but that text is still on the device.
+  String get unsavedTextLeft;
 
   /// The account's heading when it has no name.
   String get signedInUnnamed;
@@ -313,6 +332,12 @@ abstract class HubTexts {
 
   /// While Hub opens another household.
   String switchingTo(String household);
+
+  /// Hub now shows [household].
+  String switchedTo(String household);
+
+  /// Hub now shows [household], but web data of the one before is still there.
+  String switchedWithDataLeft(String household);
 
   /// The bell, with how many notices are unread.
   String notifications(int unread);

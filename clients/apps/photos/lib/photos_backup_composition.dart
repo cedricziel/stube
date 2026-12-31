@@ -51,6 +51,7 @@ import 'backup/run_keeper.dart';
 import 'backup/run_progress.dart';
 import 'backup/staged_copies.dart';
 import 'backup/staging_space.dart';
+import 'backup/stuck_notice.dart';
 import 'device_word.dart';
 import 'photos_backup_onboarding.dart';
 import 'photos_backup_onboarding_host.dart';
@@ -59,6 +60,7 @@ import 'photos_backup_settings_page.dart';
 import 'photos_backup_setup_form.dart'
     show BackupSetupChoice, BackupSetupCountRequest;
 import 'photos_backup_status.dart';
+import 'texts/backup_words.dart';
 
 /// The phone's side of a backup, which a build supplies and a test replaces. Every part defaults
 /// to the real one (the phone's library through `photo_manager`, its settings and prompts, its
@@ -166,6 +168,7 @@ base class PhotosBackup {
     Future<void> Function(Duration)? sleep,
     this._tasks,
     this._offerAutomatic = false,
+    this._words,
   }) : scope = backupScopeFor(session.record.server, session.record.accountId),
        _httpClient = httpClient,
        _onAuthenticationFailure = onAuthenticationFailure,
@@ -269,7 +272,13 @@ base class PhotosBackup {
   Stream<void> get runEnds => _runEnded.stream;
   var _holding = false;
   var _kept = false;
-  late final _card = RunCard(_keeper);
+  late final _card = RunCard(
+    _keeper,
+    words: _words ?? () => const EnglishBackupWords(),
+  );
+
+  /// The words of the language now, for the phone's card of a run; English unless given.
+  final BackupWords Function()? _words;
 
   /// Whether the run that goes is held by the phone, so leaving the app need not end it.
   bool get keptAlive => _kept;
@@ -541,7 +550,17 @@ base class PhotosBackup {
     if (going != null) observer?.call(going);
   }
 
+  /// Told when a run first saved something, and again when that leaves nothing waiting.
+  void Function(bool waiting)? onSaved;
+  bool? _told;
+
   void _relay(RunProgress progress) {
+    if (progress.itemsDone > 0) {
+      final waiting = stillWaits(progress);
+      if (waiting != _told) onSaved?.call(waiting);
+      _told = waiting;
+    }
+    if (progress.isFinal) _told = null;
     _going = progress.isFinal ? null : progress;
     _startWait.value = null;
     if (_kept) _card.show(progress);
@@ -932,13 +951,32 @@ base class PhotosBackup {
     }
   }
 
+  /// What the notice for a stuck backup goes by now; null while a run goes.
+  Future<StuckReading?> stuckReading() async {
+    if (_closed || busy) return null;
+    return readStuck(
+      durable: directories.durableFor(
+        session.record.server,
+        session.record.accountId,
+      ),
+      scope: scope,
+      openLedger: _openLedger,
+      source: _source,
+      cancelled: () => _closed || busy,
+    );
+  }
+
   /// How many items in this backup's range [ledger] does not hold as they are now, or null
   /// when that cannot be counted: no setup, no access, or a run that is reading the library
   /// itself. A run that starts, or [cancelled] answering true, ends the count. It never prompts.
+  ///
+  /// The count reads the whole library, so with full access it also settles what waits and was
+  /// deleted from the phone, as a run does.
   Future<int?> notRecorded(
     BackupLedger ledger,
     String deviceId, {
     bool Function()? cancelled,
+    void Function()? onSharedUnlisted,
   }) async {
     if (_closed || busy) return null;
     try {
@@ -951,18 +989,52 @@ base class PhotosBackup {
       if (access != LibraryAccess.full && access != LibraryAccess.limited) {
         return null;
       }
-      return await countNotRecorded(
+      final listed = <(String, String)>{};
+      bool over() => _closed || busy || (cancelled?.call() ?? false);
+      var sharedUnlisted = false;
+      final count = await countNotRecorded(
         coveredLibrary(
           _source,
           since: setup.since,
           albums: setup.albums,
           sharedAlbums: setup.coveredShared,
+          onSharedUnlisted: () {
+            sharedUnlisted = true;
+            onSharedUnlisted?.call();
+          },
         ),
         ledger,
         deviceId,
         includeVideos: setup.policy.includeVideos,
-        cancelled: () => _closed || busy || (cancelled?.call() ?? false),
+        cancelled: over,
+        onListed: (asset) {
+          for (final resource in asset.resources) {
+            listed.add((asset.localId, resource));
+          }
+        },
       );
+      if (count != null &&
+          access == LibraryAccess.full &&
+          // Access taken away meanwhile lists nothing.
+          await _source.access() == LibraryAccess.full &&
+          // An unfinished Continue ends only when every item is settled by its run.
+          (setup.continueFolder == null ||
+              setup.state == BackupSetupState.complete) &&
+          !over()) {
+        await ledger.dropUnlisted(
+          deviceId,
+          gone: (row) =>
+              listingWouldHave(
+                row,
+                includeVideos: setup.policy.includeVideos,
+                since: setup.since,
+                sharedUnlisted: sharedUnlisted,
+              ) &&
+              !listed.contains((row.localId, row.resource)),
+        );
+      }
+      // Without its shared albums the library was not counted whole.
+      return sharedUnlisted ? null : count;
     } on Object {
       return null;
     }
@@ -1058,6 +1130,58 @@ base class PhotosBackup {
     return [
       for (final id in ids) albums.where((a) => a.id == id).firstOrNull?.name,
     ];
+  }
+
+  ({Object key, DateTime at, int count})? _counted;
+
+  /// [notRecorded] for a place that asks every few seconds: the library is read again only
+  /// once it, the choice of what to back up or [record] changed, and after
+  /// [OpenCheck.trustedFor]. Null also when a shared album could not be listed and nothing
+  /// else waits, as that album may hold something.
+  Future<int?> unrecorded(
+    BackupLedger ledger,
+    String deviceId, {
+    required Object record,
+  }) async {
+    Object? key;
+    try {
+      final setup = await readBackupSetup(
+        directories.durableFor(session.record.server, session.record.accountId),
+        scope,
+      );
+      if (setup == null) return null;
+      final stamp = await _libraryStamp(setup);
+      if (stamp != null) key = (stamp, record);
+    } on Object {
+      return null;
+    }
+    final now = _clock();
+    final counted = _counted;
+    if (counted != null &&
+        counted.key == key &&
+        now.difference(counted.at) < OpenCheck.trustedFor) {
+      return counted.count;
+    }
+    var partial = false;
+    final count = await notRecorded(
+      ledger,
+      deviceId,
+      onSharedUnlisted: () => partial = true,
+    );
+    if (count == null || (partial && count == 0)) return null;
+    _counted = key == null ? null : (key: key, at: now, count: count);
+    return count;
+  }
+
+  // The library as [setup] backs it up, or null where the phone cannot say cheaply.
+  Future<String?> _libraryStamp(BackupSetup setup) async {
+    final source = _source;
+    if (source is! ChangeStampSource) return null;
+    final library = await source.changeStamp({
+      ...?setup.albums,
+      ...?setup.coveredShared,
+    });
+    return library == null ? null : OpenCheck.stampOf(setup, library);
   }
 
   /// Where this phone's backup starts; unknown when its setup cannot be read.
@@ -1300,11 +1424,7 @@ base class PhotosBackup {
     final setup = await readBackupSetup(_durable, scope);
     if (setup == null) return;
     final started = _openedAt = _clock();
-    final source = _source;
-    final library = source is ChangeStampSource
-        ? await source.changeStamp({...?setup.albums, ...?setup.coveredShared})
-        : null;
-    final stamp = library == null ? null : OpenCheck.stampOf(setup, library);
+    final stamp = await _libraryStamp(setup);
     final check = OpenCheck(_durable);
     if (stamp != null &&
         await check.covers(stamp, started) &&

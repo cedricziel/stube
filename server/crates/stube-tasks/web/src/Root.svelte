@@ -14,14 +14,39 @@
     formAboveKeyboard,
     RadioGroup,
     RestoreDialog,
+    ShareDialog,
     itemMenu,
+    listMembers,
+    sharesWithMe,
+    provideUiTexts,
+    type UiTexts,
   } from "@stube/ui";
-  import { completeWord, type Menus } from "./item-actions.ts";
+  import {
+    changes,
+    completeWord,
+    listName,
+    onPhone,
+    type Menus,
+  } from "./item-actions.ts";
   import ItemMenus from "./ItemMenus.svelte";
+  import Recent from "./Recent.svelte";
   import TaskEditor from "./TaskEditor.svelte";
   import { pastedItems, refusal } from "./pasted.ts";
+  import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
+  const uid = $props.id();
+  const t = texts();
   type Schemas = components["schemas"];
   type Item = Schemas["ShoppingItem"];
   type Chore = Schemas["WeeklyChore"];
@@ -38,6 +63,8 @@
     item?: Row | undefined;
     /** What to say when the thing to change is gone. */
     gone?: string | undefined;
+    /** What to say when somebody else was faster to get it. */
+    taken?: string | undefined;
     /** An edit: a conflict keeps its form and what was typed. */
     keep?: boolean | undefined;
     /** It changes a list, not a task. */
@@ -57,7 +84,7 @@
   }
   type List = Schemas["TaskList"];
   const client = untrack(() => createApiClient<paths>(ctx.api));
-  const gone = "That task was already removed.";
+  const gone = t.problems.taskGone;
   let route = $state(untrack(() => ctx.route.path));
   let lists = $state<List[]>([]);
   function resolveList(path: string) {
@@ -74,22 +101,77 @@
     );
   }
   /** Whether only the person themselves sees a list. */
-  const isMine = (list?: List) =>
-    list?.kind === "private" || list?.kind === "added";
+  const isMine = (list?: List) => list?.seen_by === "you";
+  const isChosen = (list?: List) => list?.seen_by === "people";
+  /** Whether the person added it, and shares, renames and deletes it. */
+  const owns = (list?: List) =>
+    list?.kind === "added" && list.owner === ctx.session.accountId;
+  /** Somebody else added it and lets this person see it. */
+  const ofOther = (list?: List) => list?.kind === "added" && !owns(list);
+  /** Its owner has left, and the others go on using it. */
+  const ownerless = (list?: List) => list?.kind === "added" && !list.owner;
   const own = $derived(lists.filter(isMine));
-  const shared = $derived(lists.filter((list) => !isMine(list)));
+  const chosen = $derived(lists.filter(isChosen));
+  const shared = $derived(
+    lists.filter((list) => !isMine(list) && !isChosen(list)),
+  );
+  const ordered = $derived([...own, ...chosen, ...shared]);
   const groups = $derived(
-    own.length
+    own.length || chosen.length
       ? [
-          { title: "Only you", lists: own },
-          { title: "Shared with the household", lists: shared },
+          { title: t.groups.you, lists: own },
+          { title: t.groups.people, lists: chosen },
+          { title: t.groups.household, lists: shared },
         ].filter((group) => group.lists.length)
-      : [{ title: "Lists", lists: shared }],
+      : [{ title: t.groups.all, lists: shared }],
   );
   const selected = $derived(resolveList(route));
   const mine = $derived(isMine(selected));
-  /** Private keeps its name and stays. */
-  const fixed = $derived(selected?.kind === "private");
+  /** Somebody else only lets the person see it. */
+  const looks = $derived(!changes(selected));
+  /** Private keeps its name and stays, and one of somebody else is theirs to name. */
+  const fixed = $derived(selected?.kind === "private" || ofOther(selected));
+  /** The people of the household, once a list is about more than this person. */
+  let names = $state.raw<ReadonlyMap<string, string>>(new Map());
+  /** The shares that name this person, by list. */
+  let shares = $state.raw<ReadonlyMap<string, string>>(new Map());
+  let sharing = $state.raw<List>();
+  let leaving = $state.raw<List>();
+  let taking = $state.raw<List>();
+  const idOf = (list: List) => "stube:tasks:added:" + list.id;
+  const ownerOf = ({ owner }: List) => (owner ? names.get(owner) : undefined);
+  const peopleOf = ({ people }: List) =>
+    t.audience.people(
+      people?.length,
+      (people ?? []).flatMap((id) => names.get(id) ?? []),
+    );
+  /** Without an answer the page counts the others, and does not offer to leave a list. */
+  async function learn(all: List[]) {
+    const { api, signal } = ctx;
+    const ids = all.flatMap((list) => [
+      ...(ofOther(list) && list.owner ? [list.owner] : []),
+      ...(list.people ?? []),
+    ]);
+    const known = () => !denied && !signal.aborted;
+    if (!ids.every((id) => names.has(id)))
+      listMembers(api, signal).then(
+        (all) => {
+          if (known())
+            names = new Map(all.map((one) => [one.id, one.display_name]));
+        },
+        () => undefined,
+      );
+    if (!all.some(ofOther)) return;
+    try {
+      const mine = (await sharesWithMe(api, signal)).filter(
+        ({ subject }) => subject === ctx.session.accountId,
+      );
+      if (known())
+        shares = new Map(mine.map(({ id, object }) => [object.id, id]));
+    } catch {
+      // The next refresh asks again.
+    }
+  }
   let editing = $state<List | "new">();
   /** Who will see the new list. */
   let kind = $state<"added" | "shared">("added");
@@ -98,6 +180,8 @@
   /** What the person can restore, and whether they are choosing from it. */
   let deleted = $state.raw<List[]>([]);
   let restoring = $state(false);
+  /** Whether the person looks at what was deleted from the open list. */
+  let recent = $state(false);
   let edited = $state.raw<Row>();
   /** The group the open task was in: it stays there, so its form isn't rebuilt. */
   let editedDone = false;
@@ -127,13 +211,16 @@
     })),
   );
   function name(id: string | null) {
-    return options.find((o) => o.value === id)?.label ?? "Unassigned";
+    return options.find((o) => o.value === id)?.label ?? t.task.unassigned;
   }
   function reset() {
     rows = undefined;
     editing = undefined;
     deleting = undefined;
     restoring = false;
+    recent = false;
+    sharing = undefined;
+    leaving = undefined;
     edited = undefined;
     moving = undefined;
     changed = "";
@@ -184,7 +271,7 @@
           signal,
         }),
       {
-        gone: "That list was removed.",
+        gone: t.problems.listGone,
         focus: "[data-new] input",
         done: () => {
           many = undefined;
@@ -214,18 +301,20 @@
   const isDone = (row: Row) => "checked" in row && row.checked;
   const described = (row: Row) =>
     "title" in row
-      ? "“" +
-        row.title +
-        "”, " +
-        (mine ? "" : name(row.assignee) + ", ") +
-        row.due_on
-      : "“" + row.label + "”" + (row.checked ? ", completed" : "");
+      ? t.now.weekly(
+          row.title,
+          mine ? undefined : name(row.assignee),
+          t.day(row.due_on),
+        )
+      : t.now.once(row.label, row.checked);
 
   function clear() {
     generation++;
     denied = true;
     lists = [];
     deleted = [];
+    names = new Map();
+    shares = new Map();
     notice = undefined;
     reset();
     retry = undefined;
@@ -245,7 +334,13 @@
       if (superseded()) throw new Error("Superseded read", { cause: error });
       const status = error instanceof ProblemError ? error.status : 0;
       // A missing task or list is not lost access; only the lists themselves are.
-      if ([401, 403].includes(status) || (status === 404 && ofLists)) clear();
+      // A refused change can be about a list of somebody else. The next read tells.
+      const partly = status === 403 && read === undefined && lists.some(ofOther);
+      if (
+        ([401, 403].includes(status) && !partly) ||
+        (status === 404 && ofLists)
+      )
+        clear();
       throw error;
     }
   }
@@ -295,6 +390,7 @@
       if (current !== generation) return;
       lists = loaded;
       deleted = removed;
+      void learn(loaded);
       if (!selected) {
         rows = undefined;
         stale = false;
@@ -391,7 +487,7 @@
     const person = mine ? ctx.session.accountId : assignee;
     if (!text) return;
     const write = {
-      gone: "That list was removed.",
+      gone: t.problems.listGone,
       focus: "[data-new] input",
       done: () => {
         weekly = false;
@@ -512,8 +608,8 @@
       gone,
       focus: "[data-undo]",
       done: removed(
-        "Deleted “" + taskName(row) + "”.",
-        "Undo delete",
+        t.did.deleted(taskName(row)),
+        t.did.undoDelete,
         selected.id,
         (other) => other.id === row.id,
       ),
@@ -524,7 +620,8 @@
   function movesTo(row: Row, id: string) {
     const to = lists.find((list) => list.id === id);
     if (!to) return;
-    if (isMine(to) !== mine || becomesMine(row, to))
+    const others = [to, selected].some((list) => isMine(list) || isChosen(list));
+    if ((others && !(mine && isMine(to))) || becomesMine(row, to))
       moving = { row, to };
     else moveTask(row, to);
   }
@@ -532,8 +629,20 @@
   const becomesMine = (row: Row, to: List) =>
     "title" in row &&
     !mine &&
+    row.assignee !== ctx.session.accountId &&
     (row.assignee === null ||
-      (isMine(to) && row.assignee !== ctx.session.accountId));
+      isMine(to) ||
+      (isChosen(to) &&
+        ![to.owner, ...(to.people ?? [])].includes(row.assignee)));
+  /** Who gains and who loses sight of a task that moves there. */
+  const seenIn = (to: List) =>
+    isMine(to)
+      ? t.move.seen({ by: "you" })
+      : isChosen(to)
+        ? t.move.seen({ by: "people", who: peopleOf(to), others: !mine })
+        : mine || isChosen(selected)
+          ? t.move.seen({ by: "household", change: to.kind !== "added" })
+          : "";
   function moveTask(row: Row, to: List) {
     moving = undefined;
     const { signal } = ctx;
@@ -541,13 +650,13 @@
     const body = { list_id: to.id, revision: row.revision ?? 0 };
     const write = {
       item: row,
-      gone: "That task or list was removed.",
+      gone: t.problems.taskOrListGone,
       focus: "[data-new] input",
       done: () => {
         edited = undefined;
         rows = rows?.filter((other) => other.id !== row.id);
         notice = {
-          text: "Moved “" + taskName(row) + "” to " + to.name + ".",
+          text: t.move.done(taskName(row), listName(to)),
           list: selected?.id,
         };
         return false;
@@ -596,22 +705,18 @@
           signal: ctx.signal,
         }),
       {
-        gone: "That list was removed.",
+        gone: t.problems.listGone,
         focus: "[data-undo]",
         done: (reply) => {
           // Others may have changed the list since this screen read it.
           const { count } = reply;
           if (!count) {
-            notice = { text: "There was nothing left to clear.", list };
+            notice = { text: t.completed.none, list };
             return false;
           }
-          const text =
-            "Cleared " +
-            String(count) +
-            (count === 1 ? " completed task." : " completed tasks.");
           return removed(
-            text,
-            "Undo clear",
+            t.completed.cleared(count),
+            t.completed.undo,
             list,
             (row) => "checked" in row && row.checked,
           )(reply);
@@ -626,13 +731,13 @@
         signal: ctx.signal,
       });
     send(restore, {
-      gone: "Undo is no longer possible.",
+      gone: t.problems.undoGone,
       done: () => false,
     });
   }
   /** An added list goes with its tasks, so the person agrees first. */
   function removeList(list: List) {
-    if (isMine(list)) deleting = list;
+    if (list.kind === "added") deleting = list;
     else {
       editing = list;
       deleteList(list);
@@ -647,15 +752,32 @@
           signal: ctx.signal,
         }),
       {
-        gone: "“" + list.name + "” cannot be restored any more.",
+        gone: t.problems.tooLate(list.name),
         done: (back) => {
-          notice = { text: "Restored the list “" + back.name + "”." };
+          notice = { text: t.did.listRestored(back.name) };
           if (selected?.id === back.id) return false;
           openList(back.id);
           return true;
         },
       },
     );
+  }
+  function closeRecent(restored?: string) {
+    recent = false;
+    if (restored === undefined) return;
+    notice = { text: t.did.restored(restored), list: selected?.id };
+    focusNext = "[data-recent]";
+    void refresh();
+  }
+  function lostRecent({ status }: ProblemError) {
+    if (status !== 404) {
+      clear();
+      return;
+    }
+    recent = false;
+    notice = undefined;
+    message = t.problems.listGone;
+    void refresh();
   }
   function deleteList(list: List) {
     const { id, revision } = list;
@@ -666,21 +788,56 @@
       });
     send(remove, {
       list: true,
-      gone: "That list was already removed.",
+      gone: t.problems.listAlreadyGone,
       done: () => {
         editing = undefined;
         lists = lists.filter((other) => other.id !== list.id);
         notice = {
           text:
-            "Deleted the list “" +
-            list.name +
-            "”." +
-            (isMine(list) ? " You can restore it under Deleted lists." : ""),
+            t.did.listDeleted(list.name, list.kind === "added"),
         };
         ctx.navigate("/shopping");
         return true;
       },
     });
+  }
+  /** The share that names this person ends, and only its owner can give the list back. */
+  function leaveList(list: List) {
+    leaving = undefined;
+    const id = shares.get(idOf(list));
+    if (!id) return;
+    const end = (header: Once) =>
+      client.DELETE("/api/v1/shares/{id}", {
+        params: { path: { id }, header },
+        signal: ctx.signal,
+      });
+    send(end, {
+      gone: t.problems.notShared,
+      done: () => {
+        notice = { text: t.did.left(list.name) };
+        if (selected?.id !== list.id || !isChosen(list)) return false;
+        ctx.navigate("/shopping");
+        return true;
+      },
+    });
+  }
+  function takeOver({ id, name }: List) {
+    taking = undefined;
+    send(
+      (header) =>
+        client.POST("/api/tasks/v1/lists/{id}/take-over", {
+          params: { path: { id }, header },
+          signal: ctx.signal,
+        }),
+      {
+        gone: t.problems.listGone,
+        taken: t.takeOver.taken,
+        done: () => {
+          notice = { text: t.takeOver.done(name) };
+          return false;
+        },
+      },
+    );
   }
   function saveName() {
     if (!editing || nameBlocked) return;
@@ -712,7 +869,7 @@
           }),
         {
           list: true,
-          gone: "That list was already removed.",
+          gone: t.problems.listAlreadyGone,
           keep: true,
           done: () => {
             editing = undefined;
@@ -767,14 +924,26 @@
       }
       if (failure?.type === "urn:stube:problem:tasks:list-not-empty") {
         message =
-          "This list still has tasks. Delete or clear them, then try again.";
+          t.problems.notEmpty;
         editing = undefined;
+        await refresh();
+        return;
+      }
+      if (status === 403) {
+        message = t.problems.denied;
+        editing = undefined;
+        edited = undefined;
+        await refresh();
+        return;
+      }
+      if (status === 409 && write.taken) {
+        message = write.taken;
         await refresh();
         return;
       }
       if (status === 507) {
         message =
-          "You have 20 lists of your own, which is the most that one person can have. A deleted one counts for 30 days.";
+          t.problems.tooMany;
         await refresh();
         return;
       }
@@ -785,7 +954,10 @@
         ![408, 409, 425, 429].includes(status)
       ) {
         const why = editing && failure?.errors[0]?.detail;
-        if (why) message = why;
+        if (why) message = t.problems.refused(why);
+        else if (failure?.errors[0]?.pointer === "/assignee")
+          message =
+            t.problems.assignee;
         else invalid = true;
         await refresh();
         return;
@@ -807,9 +979,7 @@
         if (write.keep) {
           editing = selected;
           changed =
-            "Someone else changed this list. It is now “" +
-            selected.name +
-            "”.";
+            t.problems.listChanged(selected.name);
           focusNext = "[data-editor] input";
         } else {
           editing = undefined;
@@ -830,7 +1000,7 @@
         edited = latest;
         retry = undefined;
         changed =
-          "Someone else changed this task. It is now " + described(latest) + ".";
+          t.problems.taskChanged(described(latest));
         focusNext = "[data-editor] input";
         return;
       }
@@ -856,6 +1026,17 @@
     if (apply()) return;
     await refresh();
   }
+  /** Settings owns app passwords, so this window never handles one. */
+  function connectPhone() {
+    ctx
+      .openModule("system:settings", "/app-passwords?connect=tasks")
+      .catch((error: unknown) => {
+        // The host already told the person about its window limit.
+        if ((error as Error).name === "QuotaExceededError") return;
+        ctx.toast(t.lists.connectElsewhere, { kind: "error" });
+      });
+  }
+
   onMount(() => {
     const stop = ctx.onRouteChange((nextRoute) => {
       const next = nextRoute.path;
@@ -894,12 +1075,12 @@
   }}
 />
 <section
-  aria-label="Household tasks"
+  aria-label={t.page}
   bind:this={root}
   {@attach formAboveKeyboard}
 >
   {#if denied}
-    <p role="alert">You no longer have access to this list.</p>
+    <p role="alert">{t.lists.denied}</p>
   {:else}
     <div
       class="workspace"
@@ -908,14 +1089,14 @@
         ask: (item, at) => menus?.ask(item, at) ?? false,
       }}
     >
-      <nav aria-label="Household lists">
+      <nav aria-label={t.nav}>
         <div class="wide">
           {#each groups as group (group.title)}
             <h3>{group.title}</h3>
             {#each group.lists as list (list.id)}
               <Button
                 variant="quiet"
-                data-item={fixed && list.id === selected?.id
+                data-item={list.kind === "private" && list.id === selected?.id
                   ? undefined
                   : list.id}
                 aria-current={list.id === selected?.id ? "page" : undefined}
@@ -924,9 +1105,14 @@
                   openList(list.id);
                 }}
               >
-                <Icon name={isMine(list) ? "lock" : "list"} /><span
-                >
-                  {list.name}
+                <Icon
+                  name={isMine(list)
+                    ? "lock"
+                    : isChosen(list)
+                      ? "people"
+                      : "list"}
+                /><span>
+                  {listName(list)}
                 </span>
               </Button>
             {/each}
@@ -935,11 +1121,21 @@
         <div class="compact">
           {#key route}
             <Select
-              label="Lists"
+              label={t.groups.all}
               hideLabel
-              options={[...own, ...shared].map((l) => ({
+              options={ordered.map((l) => ({
                 value: l.id,
-                label: isMine(l) ? l.name + " · Only you" : l.name,
+                label:
+                  listName(l) +
+                  (isMine(l)
+                    ? t.mark.you
+                    : ownerless(l)
+                      ? t.mark.ownerless
+                    : ofOther(l)
+                      ? t.mark.from(ownerOf(l))
+                      : isChosen(l)
+                        ? t.mark.shared
+                        : ""),
               }))}
               value={selected?.id}
               disabled={locked}
@@ -958,7 +1154,7 @@
               changed = "";
             }}
           >
-            New list
+            {t.lists.new}
           </Button>
         {/if}
         {#if deleted.length}
@@ -967,14 +1163,14 @@
             disabled={locked || reading || stale || !!editing || !!edited}
             onclick={() => (restoring = true)}
           >
-            Deleted lists
+            {t.lists.deleted}
           </Button>
         {/if}
       </nav>
       <article>
         <header>
-          <h2 data-item={fixed ? undefined : selected?.id}>
-            {selected?.name ?? "Tasks"}
+          <h2 data-item={selected?.kind === "private" ? undefined : selected?.id}>
+            {selected ? listName(selected) : t.title}
           </h2>
           {#if selected && !fixed}<Button
               variant="quiet"
@@ -984,7 +1180,31 @@
                 editList(selected);
               }}
             >
-              Edit list
+              {t.lists.edit}
+            </Button>{/if}
+          {#if owns(selected)}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (sharing = selected)}
+            >
+              {t.lists.share}
+            </Button>{/if}
+          {#if selected?.can_take_over}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (taking = selected)}
+            >
+              {t.lists.takeOver}
+            </Button>{/if}
+          {#if selected && shares.has(idOf(selected))}<Button
+              variant="quiet"
+              size="sm"
+              disabled={blocked || !!editing || !!edited}
+              onclick={() => (leaving = selected)}
+            >
+              {t.lists.leave}
             </Button>{/if}
           <Button
             variant="quiet"
@@ -992,18 +1212,32 @@
             disabled={saving}
             onclick={() => void refresh()}
           >
-            Refresh
+            {t.refresh}
           </Button>
         </header>
         <p>
           {#if editing === "new"}
             <!-- The form asks who sees it. -->
           {:else if mine}
-            <Icon name="lock" size="sm" /> Only you can see and edit the tasks in this
-            list.
+            <Icon name="lock" size="sm" /> {t.audience.you(!looks)}
+          {:else if selected?.kind === "added"}
+            <Icon name={isChosen(selected) ? "people" : "household"} size="sm" />
+            {isChosen(selected)
+              ? t.audience.chosen(peopleOf(selected))
+              : t.audience.everyone}
+            {#if ownerless(selected)}
+              <!-- Said below. -->
+            {:else if looks}
+              {t.audience.onlyLook(ownerOf(selected))}
+            {:else if ofOther(selected)}
+              {t.audience.more(ownerOf(selected))}
+            {/if}
           {:else if selected}
-            <Icon name="household" size="sm" /> Everyone in this household except guests
-            can see and edit {own.length ? "this list" : "these lists"}.
+            <Icon name="household" size="sm" />
+            {t.audience.edit(!!(own.length || chosen.length))}
+          {/if}
+          {#if editing !== "new" && ownerless(selected)}
+            {t.audience.ownerless(looks && !mine, !!selected?.can_take_over)}
           {/if}
         </p>
         {#if editing}
@@ -1017,8 +1251,8 @@
           >
             <div class="grow">
               <TextField
-                label="List name"
-                error={nameTooLong ? "Use 80 characters or fewer." : undefined}
+                label={t.form.name}
+                error={nameTooLong ? t.form.tooLong : undefined}
                 disabled={locked}
                 bind:value={title}
               />
@@ -1026,18 +1260,17 @@
             {#if editing === "new"}
               <div class="details">
                 <RadioGroup
-                  legend="Who sees it"
+                  legend={t.form.who}
                   options={[
                     {
                       value: "added",
-                      label: "Only you",
+                      label: t.form.you,
                       disabled: locked,
                     },
                     {
                       value: "shared",
-                      label: "Everyone in your household",
-                      description:
-                        "Except guests. They can also change the tasks and the list.",
+                      label: t.form.household,
+                      description: t.form.householdAbout,
                       disabled: locked,
                     },
                   ]}
@@ -1052,17 +1285,17 @@
                   if (editing && editing !== "new") removeList(editing);
                 }}
               >
-                Delete list
+                {t.lists.delete}
               </Button>
             {/if}
             <Button disabled={locked} onclick={() => (editing = undefined)}>
-              Cancel
+              {t.cancel}
             </Button>
             <Button type="submit" variant="primary" disabled={nameBlocked}>
-              {editing === "new" ? "Create" : "Save"}
+              {editing === "new" ? t.form.create : t.save}
             </Button>
           </form>
-        {:else if selected}
+        {:else if selected && !looks}
           <form
             data-new
             onpaste={(e) => void paste(e)}
@@ -1075,7 +1308,7 @@
             {#if many !== undefined}
               <div class="many">
                 <TextField
-                  label="Tasks, one on each line"
+                  label={t.task.many}
                   rows={8}
                   error={tooMuch}
                   disabled={blocked}
@@ -1083,21 +1316,20 @@
                 />
               </div>
               <Button disabled={blocked} onclick={() => void keepOne()}>
-                Cancel
-              </Button>
+              {t.cancel}
+            </Button>
               <Button
                 type="submit"
                 variant="primary"
                 disabled={blocked || !items.length || !!tooMuch}
               >
-                Add {items.length}
-                {items.length === 1 ? "task" : "tasks"}
+                {t.task.addMany(items.length)}
               </Button>
             {:else}
             <div class="grow">
               <TextField
-                label="Task"
-                placeholder="What needs doing?"
+                label={t.task.label}
+                placeholder={t.task.placeholder}
                 maxlength={200}
                 disabled={blocked}
                 bind:value={label}
@@ -1110,18 +1342,18 @@
                 !label.trim() ||
                 (weekly && (!due || (!mine && !assignee)))}
             >
-              Add
+              {t.task.add}
             </Button>
             <div class="details">
               <Checkbox
-                label="Repeat weekly"
+                label={t.task.weekly}
                 disabled={blocked}
                 bind:checked={weekly}
               />
               {#if weekly}
                 <TextField
                   type="date"
-                  label="Due date"
+                  label={t.task.due}
                   min="0001-01-01"
                   max="9999-12-31"
                   required
@@ -1130,7 +1362,7 @@
                 />
                 {#if !mine}
                   <Select
-                    label="Assigned to"
+                    label={t.task.assigned}
                     {options}
                     disabled={blocked}
                     bind:value={assignee}
@@ -1140,8 +1372,8 @@
             </div>
             {/if}
           </form>
-        {:else if !reading && !stale}
-          <p>Choose a list to see its tasks.</p>
+        {:else if !selected && !reading && !stale}
+          <p>{t.lists.choose}</p>
         {/if}
         <div role="status">
           {#if notice && (!notice.list || notice.list === selected?.id)}
@@ -1163,22 +1395,21 @@
               {/if}
             </p>
           {/if}
-          {#if retry && !saving}Couldn’t confirm the change. <Button
+          {#if retry && !saving}{t.state.unconfirmed} <Button
               onclick={() => {
                 if (retry) void save(retry);
               }}
             >
-              Retry
+              {t.state.retry}
             </Button>
-          {:else if saving}Saving…{:else if reading}Refreshing…
-          {:else if invalid}Check the details and try again.
+          {:else if saving}{t.state.saving}{:else if reading}{t.state.refreshing}
+          {:else if invalid}{t.state.invalid}
           {:else if message}{message}
-          {:else if conflict}This list changed. Check the latest version before
-            trying again.
-          {:else if rows?.length === 0 && !editing}Your list is empty.{/if}
+          {:else if conflict}{t.state.conflict}
+          {:else if rows?.length === 0 && !editing}{t.lists.empty}{/if}
         </div>
         {#if stale}<p role="alert">
-            Couldn’t refresh. The list may be out of date.
+            {t.state.stale}
           </p>{/if}
         {#each [false, true] as done (done)}
           {@const group =
@@ -1189,15 +1420,15 @@
           {#if group.length}
             {#if done}
               <div class="completed">
-                <h3>Completed ({group.length})</h3>
-                {#if group.some((row) => "checked" in row)}
+                <h3>{t.completed.title(group.length)}</h3>
+                {#if !looks && group.some((row) => "checked" in row)}
                   <Button
                     variant="quiet"
                     size="sm"
                     disabled={blocked || !!editing || !!edited}
                     onclick={clearCompleted}
                   >
-                    Clear completed
+                    {t.completed.clear}
                   </Button>
                 {/if}
               </div>
@@ -1206,7 +1437,11 @@
               {#each group as item (("title" in item ? "weekly" : "once") + item.id)}
                 {@const title = "title" in item ? item.title : item.label}
                 {@const action = completeWord(item)}
-                <li data-item={edited?.id === item.id ? undefined : item.id}>
+                <li
+                  data-item={looks || edited?.id === item.id
+                    ? undefined
+                    : item.id}
+                >
                   {#if edited?.id === item.id}
                     <TaskEditor
                       initial={{
@@ -1219,9 +1454,11 @@
                       }}
                       weekly={"title" in edited}
                       options={mine ? undefined : options}
-                      lists={[...own, ...shared].filter(
-                        (list) => list.id !== selected?.id,
-                      )}
+                      lists={ordered
+                        .filter(
+                          (list) => list.id !== selected?.id && changes(list),
+                        )
+                        .map((list) => ({ id: list.id, name: listName(list) }))}
                       note={changed}
                       disabled={locked}
                       saveDisabled={blocked}
@@ -1240,34 +1477,67 @@
                     <span class:done>
                       {title}
                       {#if "title" in item}<small>
-                          Weekly · {mine ? "" : name(item.assignee) + " · "}{item.due_on}
+                          {t.task.due_on(
+                            mine ? undefined : name(item.assignee),
+                            t.day(item.due_on),
+                          )}
+                        </small>{:else if item.repeats_on_phone && !looks}<small
+                          id="{uid}-phone-{item.id}"
+                        >
+                          {onPhone(item)}
                         </small>{/if}
                     </span>
+                    {#if !looks}
+                    <div class="actions">
                     <Button
                       variant="quiet"
-                      disabled={blocked || !!editing || !!edited}
-                      aria-label={action + " " + title}
+                      disabled={blocked ||
+                        !!editing ||
+                        !!edited ||
+                        ("checked" in item && !!item.repeats_on_phone)}
+                      aria-label={t.complete.named(action, title)}
+                      aria-describedby={"checked" in item && item.repeats_on_phone
+                        ? `${uid}-phone-${item.id}`
+                        : undefined}
                       onclick={() => {
                         submit(item);
                       }}
                     >
-                      <Icon name={done ? "restore" : "check"} size="sm" />{action}
+                      <Icon name={done ? "undo" : "check"} size="sm" />{action}
                     </Button>
                     <IconButton
                       icon="more"
-                      label={"Edit " + title}
+                      label={t.editNamed(title)}
                       data-edit={item.id}
                       disabled={blocked || !!editing || !!edited}
                       onclick={() => {
                         editTask(item);
                       }}
                     />
+                    </div>
+                    {/if}
                   {/if}
                 </li>
               {/each}
             </ul>
           {/if}
         {/each}
+        {#if selected && rows && !editing && !edited}
+          {#if !looks}
+            <Button
+              variant="quiet"
+              size="sm"
+              data-recent
+              disabled={blocked}
+              onclick={() => (recent = true)}
+            >
+              {t.recent.title}
+            </Button>
+          {/if}
+          <Button variant="quiet" size="sm" onclick={connectPhone}>
+            {t.lists.connect}
+          </Button>
+        {/if}
       </article>
     </div>
     {#if moving}
@@ -1279,22 +1549,24 @@
             if (!open) moving = undefined;
           }
         }
-        title="Move “{taskName(row)}” to {to.name}?"
-        description={(isMine(to)
-          ? "Only you will see it. It disappears for the others."
-          : mine
-            ? "Everyone in your household except guests will see and can change it."
-            : "") + (becomesMine(row, to) ? " It becomes your task." : "")}
+        title={t.move.title(taskName(row), listName(to))}
+        description={seenIn(to) +
+          ((mine || isChosen(selected) || isChosen(to)) &&
+          !isMine(to) &&
+          row.has_phone_notes
+            ? t.move.notes
+            : "") +
+          (becomesMine(row, to) ? t.move.yours : "")}
       >
         {#snippet actions()}
-          <Button onclick={() => (moving = undefined)}>Cancel</Button>
+          <Button onclick={() => (moving = undefined)}>{t.cancel}</Button>
           <Button
             variant="primary"
             onclick={() => {
               moveTask(row, to);
             }}
           >
-            Move to {to.name}
+            {t.move.action(listName(to))}
           </Button>
         {/snippet}
       </Dialog>
@@ -1308,16 +1580,11 @@
             if (!open) deleting = undefined;
           }
         }
-        title="Delete “{list.name}”?"
-        description={(list.tasks
-          ? "This deletes the list with its " +
-            (list.tasks === 1 ? "1 task" : String(list.tasks) + " tasks") +
-            "."
-          : "This deletes the list. It has no tasks.") +
-          " You can restore it for 30 days under Deleted lists."}
+        title={t.deleteList.title(list.name)}
+        description={t.deleteList.about(list.tasks ?? 0, !isMine(list))}
       >
         {#snippet actions()}
-          <Button onclick={() => (deleting = undefined)}>Cancel</Button>
+          <Button onclick={() => (deleting = undefined)}>{t.cancel}</Button>
           <Button
             variant="danger"
             onclick={() => {
@@ -1328,28 +1595,113 @@
               deleteList(agreed);
             }}
           >
-            Delete list
+            {t.lists.delete}
           </Button>
         {/snippet}
       </Dialog>
     {/if}
+    {#if leaving}
+      {@const list = leaving}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) leaving = undefined;
+          }
+        }
+        title={t.leave.title(list.name)}
+        description={isChosen(list)
+          ? t.leave.people(list.name, ownerOf(list), ownerless(list))
+          : t.leave.household(list.name, !looks)}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (leaving = undefined)}>{t.cancel}</Button>
+          <Button
+            variant="danger"
+            onclick={() => {
+              leaveList(list);
+            }}
+          >
+            {t.lists.leave}
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
+    {#if taking}
+      {@const list = taking}
+      <Dialog
+        bind:open={
+          () => true,
+          (open) => {
+            if (!open) taking = undefined;
+          }
+        }
+        title={t.takeOver.title(list.name)}
+        description={t.takeOver.about(changes(list))}
+      >
+        {#snippet actions()}
+          <Button onclick={() => (taking = undefined)}>{t.cancel}</Button>
+          <Button
+            variant="primary"
+            onclick={() => {
+              takeOver(list);
+            }}
+          >
+            {t.lists.takeOver}
+          </Button>
+        {/snippet}
+      </Dialog>
+    {/if}
+    {#if sharing}
+      {@const { id, name } = sharing}
+      <ShareDialog
+        {ctx}
+        object={idOf(sharing)}
+        collection={{ name, ...t.share }}
+        {...t.shareAbout && { description: t.shareAbout }}
+        count={async () => {
+          const { data } = await client.GET("/api/tasks/v1/lists", {
+            signal: ctx.signal,
+          });
+          return data.items.find((list) => list.id === id)?.tasks;
+        }}
+        done={() => (sharing = undefined)}
+        onchange={() => void refresh()}
+      />
+    {/if}
     {#if restoring}
       <RestoreDialog
-        title="Deleted lists"
-        description="You can restore a list for 30 days, with all its tasks. Only you see it."
+        title={t.deletedLists.title}
+        description={t.deletedLists.about}
         items={deleted}
         about={({ tasks = 0, restorable_until: day }: List) =>
-          (tasks === 1 ? "1 task" : String(tasks) + " tasks") +
-          (day
-            ? ", until " +
-              new Intl.DateTimeFormat(ctx.session.locale, {
-                dateStyle: "long",
-              }).format(new Date(day))
-            : "")}
-        none="You have no deleted lists."
+          t.deletedLists.row(
+            tasks,
+            day
+              ? new Intl.DateTimeFormat(ctx.session.locale, {
+                  dateStyle: "long",
+                }).format(new Date(day))
+              : undefined,
+          )}
+        none={t.deletedLists.none}
         disabled={locked}
         onrestore={restoreList}
         onclose={() => (restoring = false)}
+      />
+    {/if}
+    {#if recent && selected}
+      <Recent
+        {ctx}
+        list={selected.id}
+        seen={mine
+          ? "you"
+          : owns(selected)
+            ? "owner"
+            : ofOther(selected)
+              ? "guest"
+              : "all"}
+        done={closeRecent}
+        lost={lostRecent}
       />
     {/if}
     <ItemMenus
@@ -1366,6 +1718,11 @@
       open={openList}
       {editList}
       {removeList}
+      {owns}
+      share={(list: List) => (sharing = list)}
+      takeOver={(list: List) => (taking = list)}
+      leave={(list: List) =>
+        shares.has(idOf(list)) ? () => (leaving = list) : undefined}
     />
   {/if}
 </section>
@@ -1435,7 +1792,9 @@
   }
   h2 {
     font: var(--type-title);
-    flex: 1;
+    /* As wide as its words: the buttons go to the next line before a word breaks. */
+    flex: 1 1 auto;
+    min-width: 0;
   }
   h3 {
     font: var(--type-label);
@@ -1476,6 +1835,15 @@
   span {
     flex: 1;
     min-width: 0;
+  }
+  li > span {
+    flex-basis: 7rem;
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin-inline-start: auto;
   }
   small {
     display: block;

@@ -20,10 +20,13 @@ import 'package:photos/backup/background_tasks.dart';
 import 'package:photos/backup/backup_enrollment.dart';
 import 'package:photos/backup/backup_ledger.dart' show LedgerWriteFailed;
 import 'package:photos/backup/backup_policy.dart';
+import 'package:photos/backup/ledger_file.dart';
+import 'package:photos/backup/stuck_notice.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'support/app_fixture.dart';
 import 'support/backup_world.dart';
+import 'support/fake_stuck_notice.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -182,6 +185,91 @@ void main() {
     holder.execute('COMMIT');
     expect(await attempt(), isTrue);
     expect(w.filed().length, 2);
+  });
+
+  test('a_headless_run_schedules_the_notice', () async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final w = await BackupWorld.create();
+    addTearDown(w.close);
+    await w.register(w.makeBackup());
+    final durable = w.directories.durableFor(
+      backupWorldOrigin,
+      backupWorldAccount,
+    );
+    await AutomaticBackupSwitch(durable, w.scope).write(on: true);
+    final fake = FakeStuckNotice();
+    await StuckNotice(durable, w.scope, fake).turnOn();
+
+    // The server is away, so the run records nothing: the library still says what waits.
+    await runScheduledBackupFor(
+      w.session,
+      Directory('${w.dir.path}/app'),
+      w.network,
+      Completer<void>().future,
+      HeadlessBackupParts(
+        source: w.source,
+        stagingSpace: w.space,
+        stuckNotice: fake,
+        currentHousehold: () => throw http.ClientException('no route'),
+      ),
+    );
+
+    expect(fake.pending, const Duration(hours: 24));
+  });
+
+  test('a_headless_run_that_saves_everything_leaves_no_notice', () async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final w = await BackupWorld.create();
+    addTearDown(w.close);
+    await w.register(w.makeBackup());
+    final durable = w.directories.durableFor(
+      backupWorldOrigin,
+      backupWorldAccount,
+    );
+    await AutomaticBackupSwitch(durable, w.scope).write(on: true);
+    final fake = FakeStuckNotice();
+    await StuckNotice(durable, w.scope, fake).turnOn();
+
+    await runScheduledBackupFor(
+      w.session,
+      Directory('${w.dir.path}/app'),
+      w.network,
+      Completer<void>().future,
+      HeadlessBackupParts(
+        source: w.source,
+        stagingSpace: w.space,
+        stuckNotice: fake,
+        currentHousehold: () async => w.household,
+        conditions: () async => const DeviceConditions(
+          network: NetworkState(link: NetworkLink.wifi),
+          charging: true,
+        ),
+        // Ended by the system once everything is saved: the run cannot look any more.
+        openLedger: (file, scope) => w.filed().length == 2
+            ? throw StateError('ended')
+            : openExistingBackupLedger(file, scope),
+      ),
+    );
+
+    expect(w.filed().length, 2);
+    expect(fake.pending, isNull);
+  });
+
+  test('the_app_is_told_when_nothing_is_left_waiting', () async {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+    final w = await BackupWorld.create();
+    addTearDown(w.close);
+    final backup = w.makeBackup();
+    await w.register(backup);
+    final told = <bool>[];
+    backup.onSaved = told.add;
+
+    final ended = backup.runEnds.first;
+    await backup.backUpNow();
+    await ended;
+
+    expect(told, isNotEmpty);
+    expect(told.last, isFalse);
   });
 
   group('a task the system took back', () {

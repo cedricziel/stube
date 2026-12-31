@@ -4,20 +4,26 @@
     Button,
     EmptyState,
     Icon,
+    LineHeights,
     ListView,
     Menu,
     Toolbar,
+    type MenuItem,
     type Point,
   } from "@stube/ui";
   import { onDestroy, tick } from "svelte";
   import { SvelteSet } from "svelte/reactivity";
   import { allowed } from "./api.ts";
+  import { eachInParallel } from "./moves.ts";
   import type { Entry, PlaceView } from "./places.ts";
+  import { filesTexts } from "./texts/files.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import { trashTexts } from "./texts/trash.ts";
   import {
     RestoreKeys,
-    failedMessage,
-    goneMessage,
-    restoreEntry,
+    deniedRestoreText,
+    restoreEntries,
+    restoreErrorMessage,
     restoredMessage,
   } from "./trash-restore.ts";
 
@@ -31,16 +37,26 @@
     onopen: (entry: Entry) => void;
   } = $props();
 
+  const { open: openWord } = filesTexts().actions;
+  const w = frameTexts();
+  const t = trashTexts();
   const id = $props.id();
   const isTrash = $derived(place.key === "trash");
   const keys = new RestoreKeys();
   const lifetime = new AbortController();
   const aborted = (): boolean => lifetime.signal.aborted;
   let host: HTMLElement | undefined = $state();
-  let asked = $state.raw<{ entry: Entry; at: Point } | null>(null);
+  /** What a line of text needs now; more when the text is large. */
+  let body = $state(0);
+  let meta = $state(0);
   let selected = $state.raw<readonly string[]>([]);
   let removed = $state.raw<ReadonlySet<string>>(new Set());
   let busy = $state(false);
+  let asked = $state.raw<{
+    target: string;
+    ids: readonly string[];
+    at: Point;
+  } | null>(null);
   let may = $state.raw<Record<string, "yes" | "no" | "failed">>({});
   const pending = new SvelteSet<string>();
 
@@ -51,15 +67,38 @@
   const entries = $derived(
     place.entries.filter((entry) => !removed.has(entry.id)),
   );
+  const canRestore = (entry: Entry): boolean => may[entry.id] === "yes";
   const selectedEntries = $derived(
     entries.filter((entry) => selected.includes(entry.id)),
   );
-  const one = $derived(
-    selectedEntries.length === 1 ? selectedEntries[0] : undefined,
+  const chosen = $derived(selectedEntries.filter(canRestore));
+  const allAllowed = $derived(
+    selectedEntries.length > 0 && chosen.length === selectedEntries.length,
   );
-  const ready = $derived(one !== undefined && may[one.id] === "yes");
-  const checkFailed = $derived(one !== undefined && may[one.id] === "failed");
-  const denied = $derived(one !== undefined && may[one.id] === "no");
+  const failed = $derived(
+    selectedEntries.filter((entry) => may[entry.id] === "failed"),
+  );
+  const denied = $derived(
+    selectedEntries.filter((entry) => may[entry.id] === "no"),
+  );
+  const askedEntries = $derived(
+    entries.filter((entry) => asked?.ids.includes(entry.id) ?? false),
+  );
+  const askedTarget = $derived(
+    entries.find((entry) => entry.id === asked?.target),
+  );
+  const showSelection = $derived(
+    isTrash &&
+      selectedEntries.length > 0 &&
+      (allAllowed || failed.length > 0 || denied.length > 0),
+  );
+  const selectionText = $derived.by(() => {
+    if (allAllowed) return w.summary.selected(chosen.length);
+    const deniedText = deniedRestoreText(selectedEntries.length, denied.length, t);
+    if (deniedText) return deniedText;
+    return t.unchecked(selectedEntries.length === 1);
+  });
+
   $effect(() => {
     const ids = new Set(entries.map((entry) => entry.id));
     if (selected.some((key) => !ids.has(key)))
@@ -67,32 +106,124 @@
   });
   $effect(() => {
     if (!isTrash) return;
-    for (const entry of selectedEntries) {
-      if (may[entry.id] !== undefined || pending.has(entry.id)) continue;
-      pending.add(entry.id);
-      const signal = AbortSignal.any([ctx.signal, lifetime.signal]);
-      void allowed(ctx.api, "delete", entry.id, signal).then(
-        (yes) => {
-          pending.delete(entry.id);
-          if (!signal.aborted) may = { ...may, [entry.id]: yes ? "yes" : "no" };
-        },
-        () => {
-          pending.delete(entry.id);
-          if (!signal.aborted) may = { ...may, [entry.id]: "failed" };
-        },
-      );
-    }
+    check(selectedEntries);
   });
 
-  function retryPermission(): void {
-    if (!one) return;
-    const { id } = one;
+  function check(items: readonly Entry[]): void {
+    if (!isTrash) return;
+    const todo = items.filter(
+      (entry) => may[entry.id] === undefined && !pending.has(entry.id),
+    );
+    if (todo.length === 0) return;
+    for (const entry of todo) pending.add(entry.id);
+    const signal = AbortSignal.any([ctx.signal, lifetime.signal]);
+    void eachInParallel(
+      todo,
+      async (entry) => {
+        const yes = await allowed(ctx.api, "delete", entry.id, signal);
+        pending.delete(entry.id);
+        if (!signal.aborted) may = { ...may, [entry.id]: yes ? "yes" : "no" };
+      },
+      signal,
+      (entry) => {
+        pending.delete(entry.id);
+        if (!signal.aborted) may = { ...may, [entry.id]: "failed" };
+      },
+    );
+  }
+
+  function retryPermission(items: readonly Entry[]): void {
+    const skip = new Set(items.map((entry) => entry.id));
     const next: Record<string, "yes" | "no" | "failed"> = {};
-    for (const [key, value] of Object.entries(may))
-      if (key !== id) next[key] = value;
-    pending.delete(id);
+    for (const [id, value] of Object.entries(may))
+      if (!skip.has(id)) next[id] = value;
+    for (const id of skip) pending.delete(id);
     may = next;
   }
+
+  const trashMenuItems = $derived.by((): MenuItem[] => {
+    const targets = askedEntries;
+    if (targets.length === 0) return [];
+    const failedTargets = targets.filter(
+      (entry) => may[entry.id] === "failed",
+    );
+    if (targets.every(canRestore))
+      return [
+        {
+          id: "restore",
+          label: t.restore,
+          icon: "undo",
+          disabled: busy,
+          onselect: () => {
+            void restore(targets);
+          },
+        },
+      ];
+    if (failedTargets.length > 0)
+      return [
+        {
+          id: "retry",
+          label: w.tryAgain,
+          disabled: busy,
+          onselect: () => {
+            retryPermission(failedTargets);
+            check(failedTargets);
+          },
+        },
+      ];
+    if (
+      targets.some(
+        (entry) => may[entry.id] === undefined || pending.has(entry.id),
+      )
+    )
+      return [
+        {
+          id: "checking",
+          label: t.checking,
+          disabled: true,
+          onselect: () => undefined,
+        },
+      ];
+    const deniedCount = targets.filter(
+      (entry) => may[entry.id] === "no",
+    ).length;
+    const label =
+      deniedRestoreText(targets.length, deniedCount, t) ?? t.denied(2, 2);
+    return [
+      {
+        id: "denied",
+        label,
+        disabled: true,
+        onselect: () => undefined,
+      },
+    ];
+  });
+  const menuItems = $derived(
+    isTrash
+      ? trashMenuItems
+      : askedEntries.flatMap((entry) =>
+          entry.opens
+            ? [
+                {
+                  id: "open",
+                  label: openWord,
+                  hint: "Enter",
+                  onselect: () => {
+                    onopen(entry);
+                  },
+                },
+              ]
+            : [],
+        ),
+  );
+  const menuLabel = $derived(
+    isTrash
+      ? w.actionsFor(
+          askedEntries.length === 1 ? askedTarget?.name : undefined,
+          askedEntries.length,
+        )
+      : w.actionsFor(askedEntries[0]?.name ?? "", 1),
+  );
 
   function activeNow(): Element | null {
     const root = host?.getRootNode();
@@ -101,34 +232,38 @@
       : document.activeElement;
   }
 
-  async function restore(entry: Entry): Promise<void> {
-    if (busy || may[entry.id] !== "yes" || removed.has(entry.id)) return;
+  async function restore(items: readonly Entry[]): Promise<void> {
+    if (busy) return;
+    const targets = items.filter(
+      (entry) => !removed.has(entry.id) && canRestore(entry),
+    );
+    if (targets.length === 0) return;
     busy = true;
     try {
-      const result = await restoreEntry(
+      const result = await restoreEntries(
         ctx.api,
-        entry,
+        targets,
         keys,
         AbortSignal.any([ctx.signal, lifetime.signal]),
       );
-      if (result.kind === "cancelled" || aborted() || ctx.signal.aborted)
-        return;
-      if (result.kind === "restored") {
-        removed = new Set([...removed, entry.id]);
-        selected = selected.filter((key) => key !== entry.id);
-        ctx.toast(restoredMessage(result.item));
-      } else {
-        if (result.kind === "gone") {
-          removed = new Set([...removed, entry.id]);
-          selected = selected.filter((key) => key !== entry.id);
-        }
-        ctx.toast(
-          result.kind === "gone"
-            ? goneMessage(entry)
-            : failedMessage(entry, result.error),
-          { kind: "error" },
-        );
+      if (aborted() || ctx.signal.aborted) return;
+      const goneIds = new Set([
+        ...result.restored.map(({ entry }) => entry.id),
+        ...result.gone.map(({ entry }) => entry.id),
+      ]);
+      if (goneIds.size > 0) {
+        removed = new Set([...removed, ...goneIds]);
+        selected = selected.filter((key) => !goneIds.has(key));
       }
+      const ok = restoredMessage(result.restored, t);
+      if (ok) ctx.toast(ok);
+      const errors = restoreErrorMessage(
+        result.gone,
+        result.failed,
+        result.skipped,
+        t,
+      );
+      if (errors) ctx.toast(errors, { kind: "error" });
       await tick();
       if (aborted()) return;
       const active = activeNow();
@@ -139,6 +274,31 @@
       }
     } finally {
       if (!aborted()) busy = false;
+    }
+  }
+
+  function askMenu(entry: Entry, at: Point): boolean {
+    if (!isTrash) {
+      if (!entry.opens) return false;
+      asked = { target: entry.id, ids: [entry.id], at };
+      return true;
+    }
+    const found = selected.includes(entry.id) ? selectedEntries : [entry];
+    if (found.length === 0) return false;
+    if (found.some((candidate) => may[candidate.id] === "no")) return false;
+    asked = {
+      target: entry.id,
+      ids: found.map((candidate) => candidate.id),
+      at,
+    };
+    check(found);
+    return true;
+  }
+
+  function onkey(event: KeyboardEvent): void {
+    if (event.key === "Escape" && selected.length > 0) {
+      event.preventDefault();
+      selected = [];
     }
   }
 </script>
@@ -153,20 +313,18 @@
 
 <div class="place" role="presentation" tabindex="-1" bind:this={host}>
   <div class="list">
+    <LineHeights bind:body bind:meta />
     <ListView
       label={place.title}
       items={entries}
       key={(entry: Entry) => entry.id}
       textOf={(entry: Entry) => entry.name}
-      selection="single"
+      selection={isTrash ? "multiple" : "single"}
       bind:selected
       onactivate={onopen}
-      onmenu={(entry: Entry, at: Point) => {
-        if (!entry.opens) return false;
-        asked = { entry, at };
-        return true;
-      }}
-      rowHeight={56}
+      onkey={isTrash ? onkey : undefined}
+      onmenu={(entry: Entry, at: Point) => askMenu(entry, at)}
+      rowHeight={Math.max(56, body + meta + 16)}
       more={place.more}
       onmore={place.onmore}
       {empty}
@@ -183,55 +341,42 @@
       {/snippet}
     </ListView>
   </div>
-  {#if isTrash && ready && one}
+  {#if showSelection}
     <div class="selection">
-      <Toolbar label="Trash selection">
-        <span class="count">1 selected</span>
-        <Button
-          size="sm"
-          variant="primary"
-          loading={busy}
-          onclick={() => {
-            void restore(one);
-          }}
-        >
-          Restore
-        </Button>
-      </Toolbar>
-    </div>
-  {:else if isTrash && checkFailed}
-    <div class="selection">
-      <Toolbar label="Trash selection">
-        <span class="count">
-          Couldn't check whether you can restore this item.
-        </span>
-        <Button size="sm" variant="secondary" onclick={retryPermission}>
-          Try again
-        </Button>
-      </Toolbar>
-    </div>
-  {:else if isTrash && denied}
-    <div class="selection">
-      <Toolbar label="Trash selection">
-        <span class="count">You can’t restore this item.</span>
+      <Toolbar label={t.selection}>
+        <span class="count">{selectionText}</span>
+        {#if allAllowed}
+          <Button
+            size="sm"
+            variant="primary"
+            loading={busy}
+            onclick={() => {
+              void restore(chosen);
+            }}
+          >
+            {t.restore}
+          </Button>
+        {/if}
+        {#if failed.length > 0}
+          <Button
+            size="sm"
+            variant="secondary"
+            onclick={() => {
+              retryPermission(failed);
+            }}
+          >
+            {w.tryAgain}
+          </Button>
+        {/if}
       </Toolbar>
     </div>
   {/if}
 </div>
 <Menu
   id="{id}-entry"
-  label="Actions for {asked?.entry.name ?? ''}"
-  items={[
-    {
-      id: "open",
-      label: "Open",
-      hint: "Enter",
-      onselect: () => {
-        if (asked) onopen(asked.entry);
-      },
-    },
-  ]}
-  at={asked?.at ?? null}
+  label={menuLabel}
+  items={menuItems}
+  at={menuItems.length > 0 ? (asked?.at ?? null) : null}
   ontoggle={(opened: boolean) => {
     if (!opened) asked = null;
   }}

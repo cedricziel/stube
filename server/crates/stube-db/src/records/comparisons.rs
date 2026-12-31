@@ -1,0 +1,417 @@
+//! Host-only comparison bindings, crossings and checks under the collection lock.
+use super::RecordStore;
+use std::collections::BTreeMap;
+use stube_sdk::events::EventId;
+use stube_sdk::records::{Collection, ComparisonSource, FieldKind, Value};
+use stube_sdk::{AccountId, CoreProblem, HouseholdTx, Principal, Problem};
+use uuid::Uuid;
+
+const MAX_BINDINGS_PER_ROW: i64 = 16;
+
+fn hidden() -> Problem {
+    Problem::core(CoreProblem::NotFound)
+}
+
+fn invalid() -> Problem {
+    Problem::core(CoreProblem::Validation)
+}
+
+fn decimal(cells: &BTreeMap<Uuid, Value>, field: Uuid) -> Option<&str> {
+    let value = cells.get(&field)?;
+    if !FieldKind::Decimal.accepts(value) {
+        return None;
+    }
+    match value {
+        Value::Decimal(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn bound_decimal(table: &Collection, field: Uuid) -> bool {
+    table
+        .fields
+        .iter()
+        .any(|candidate| candidate.id == field && candidate.kind == FieldKind::Decimal)
+}
+
+impl RecordStore {
+    /// Validate a comparison source under the collection lock and live grants.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, missing, managed or foreign reference,
+    /// and validation for non-distinct or non-decimal operands.
+    pub async fn check_comparison(
+        &self,
+        actor: &Principal,
+        source: &ComparisonSource,
+    ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
+        let (mut tx, account) = self.begin(actor).await?;
+        let table = self
+            .authorized(&mut tx, account, source.collection.uuid(), true)
+            .await?;
+        self.verify_comparison(&mut tx, &table, source).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Check a source inside the caller's transaction while it holds the lock.
+    pub(crate) async fn verify_comparison(
+        &self,
+        tx: &mut HouseholdTx,
+        table: &Collection,
+        source: &ComparisonSource,
+    ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
+        if source.collection.module() != self.module
+            || source.collection.type_name() != "collection"
+            || source.collection.uuid() != table.id
+        {
+            return Err(hidden());
+        }
+        if source.row.module() != self.module || source.row.type_name() != "record" {
+            return Err(hidden());
+        }
+        for field in [&source.stock, &source.minimum] {
+            if field.module() != self.module || field.type_name() != "field" {
+                return Err(hidden());
+            }
+        }
+        let (stock, minimum) = (source.stock.uuid(), source.minimum.uuid());
+        let managed: Option<bool> = sqlx::query_scalar(
+            "SELECT managed FROM core.record_collections WHERE module = $1 AND id = $2",
+        )
+        .bind(self.module)
+        .bind(table.id)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if managed != Some(false) {
+            return Err(hidden());
+        }
+        let live: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+               SELECT 1 FROM core.record_rows
+               WHERE module = $1 AND collection_id = $2 AND id = $3
+             )",
+        )
+        .bind(self.module)
+        .bind(table.id)
+        .bind(source.row.uuid())
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if !live {
+            return Err(hidden());
+        }
+        let kinds = [stock, minimum].map(|id| {
+            table
+                .fields
+                .iter()
+                .find(|field| field.id == id)
+                .map(|field| field.kind)
+        });
+        let [Some(stock_kind), Some(minimum_kind)] = kinds else {
+            return Err(hidden());
+        };
+        if stock == minimum
+            || stock_kind != FieldKind::Decimal
+            || minimum_kind != FieldKind::Decimal
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    /// Bind one host-owned comparison to a row under the collection lock.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, hidden, foreign or another creator's binding,
+    /// and validation for a non-positive generation, a stale or changed same-generation
+    /// binding or a full row.
+    pub async fn bind_comparison(
+        &self,
+        actor: &Principal,
+        source: &ComparisonSource,
+        binding: Uuid,
+        generation: i64,
+    ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
+        if generation <= 0 {
+            return Err(invalid());
+        }
+        let (mut tx, account) = self.begin(actor).await?;
+        let table = self
+            .authorized(&mut tx, account, source.collection.uuid(), true)
+            .await?;
+        self.verify_comparison(&mut tx, &table, source).await?;
+        let peers: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM core.record_comparisons
+             WHERE module = $1 AND row_id = $2
+               AND NOT (binding_id = $3 AND creator_id = $4)",
+        )
+        .bind(self.module)
+        .bind(source.row.uuid())
+        .bind(binding)
+        .bind(account)
+        .fetch_one(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if peers >= MAX_BINDINGS_PER_ROW {
+            return Err(invalid());
+        }
+        let (stock, minimum) = (source.stock.uuid(), source.minimum.uuid());
+        let saved = sqlx::query(
+            "INSERT INTO core.record_comparisons
+               (household_id, binding_id, generation, module, collection_id, row_id,
+                stock_field_id, minimum_field_id, creator_id)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             ON CONFLICT (household_id, binding_id) DO UPDATE SET
+               generation = EXCLUDED.generation,
+               collection_id = EXCLUDED.collection_id,
+               row_id = EXCLUDED.row_id,
+               stock_field_id = EXCLUDED.stock_field_id,
+               minimum_field_id = EXCLUDED.minimum_field_id
+             WHERE record_comparisons.creator_id = EXCLUDED.creator_id
+               AND record_comparisons.module = EXCLUDED.module
+               AND (
+                 EXCLUDED.generation > record_comparisons.generation
+                 OR (
+                   EXCLUDED.generation = record_comparisons.generation
+                   AND record_comparisons.collection_id = EXCLUDED.collection_id
+                   AND record_comparisons.row_id = EXCLUDED.row_id
+                   AND record_comparisons.stock_field_id = EXCLUDED.stock_field_id
+                   AND record_comparisons.minimum_field_id = EXCLUDED.minimum_field_id
+                 )
+               )",
+        )
+        .bind(tx.household())
+        .bind(binding)
+        .bind(generation)
+        .bind(self.module)
+        .bind(table.id)
+        .bind(source.row.uuid())
+        .bind(stock)
+        .bind(minimum)
+        .bind(account)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if saved.rows_affected() == 0 {
+            let owner: Option<(AccountId, String)> = sqlx::query_as(
+                "SELECT creator_id, module FROM core.record_comparisons
+                 WHERE binding_id = $1",
+            )
+            .bind(binding)
+            .fetch_optional(tx.conn())
+            .await
+            .map_err(|e| Problem::internal(&e))?;
+            return match owner {
+                Some((creator, module)) if creator == account && module == self.module => {
+                    Err(invalid())
+                }
+                _ => Err(hidden()),
+            };
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn owner_binding(
+        &self,
+        tx: &mut HouseholdTx,
+        binding: Uuid,
+        account: AccountId,
+    ) -> Result<Option<(Option<Uuid>, i64)>, Problem> {
+        sqlx::query_as(
+            "SELECT collection_id, generation FROM core.record_comparisons
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3",
+        )
+        .bind(self.module)
+        .bind(binding)
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))
+    }
+
+    /// Disable the creator's binding generation under the collection lock, even after
+    /// the creator lost source grants.
+    ///
+    /// # Errors
+    /// Returns not-found for an opt-out, hidden, foreign or other creator's binding,
+    /// and conflict when the owner's generation is stale.
+    pub async fn disable_comparison(
+        &self,
+        actor: &Principal,
+        binding: Uuid,
+        generation: i64,
+    ) -> Result<(), Problem> {
+        if !self.comparisons {
+            return Err(hidden());
+        }
+        if generation <= 0 {
+            return Err(invalid());
+        }
+        let (mut tx, account) = self.begin(actor).await?;
+        if !Self::member(&mut tx, account).await? {
+            return Err(hidden());
+        }
+        let Some((collection, current)) = self.owner_binding(&mut tx, binding, account).await?
+        else {
+            return Err(hidden());
+        };
+        let Some(collection) = collection else {
+            if current == generation {
+                tx.commit().await?;
+                return Ok(());
+            }
+            return Err(Problem::core(CoreProblem::PreconditionFailed));
+        };
+        let locked: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM core.record_collections
+             WHERE module = $1 AND id = $2 FOR UPDATE",
+        )
+        .bind(self.module)
+        .bind(collection)
+        .fetch_optional(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if locked.is_none() {
+            return Err(hidden());
+        }
+        let cleared = sqlx::query(
+            "UPDATE core.record_comparisons
+             SET collection_id = NULL, row_id = NULL,
+                 stock_field_id = NULL, minimum_field_id = NULL
+             WHERE module = $1 AND binding_id = $2 AND creator_id = $3
+               AND generation = $4 AND collection_id = $5",
+        )
+        .bind(self.module)
+        .bind(binding)
+        .bind(account)
+        .bind(generation)
+        .bind(collection)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        if cleared.rows_affected() == 0 {
+            return match self.owner_binding(&mut tx, binding, account).await? {
+                Some((None, current)) if current == generation => {
+                    tx.commit().await?;
+                    Ok(())
+                }
+                Some(_) => Err(Problem::core(CoreProblem::PreconditionFailed)),
+                None => Err(hidden()),
+            };
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn crossing_bindings(
+        &self,
+        tx: &mut HouseholdTx,
+        table: &Collection,
+        row_id: Uuid,
+        previous: &BTreeMap<Uuid, Value>,
+        next: &BTreeMap<Uuid, Value>,
+    ) -> Result<Vec<(Uuid, i64)>, Problem> {
+        let bindings: Vec<(Uuid, i64, Uuid, Uuid)> = sqlx::query_as(
+            "SELECT binding_id, generation, stock_field_id, minimum_field_id
+             FROM core.record_comparisons
+             WHERE module = $1 AND collection_id = $2 AND row_id = $3
+             ORDER BY binding_id LIMIT $4 FOR SHARE",
+        )
+        .bind(self.module)
+        .bind(table.id)
+        .bind(row_id)
+        .bind(MAX_BINDINGS_PER_ROW)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let mut candidates = Vec::new();
+        let mut generations = Vec::new();
+        let mut old_stock = Vec::new();
+        let mut old_minimum = Vec::new();
+        let mut new_stock = Vec::new();
+        let mut new_minimum = Vec::new();
+        for (binding, generation, stock, minimum) in bindings {
+            if !bound_decimal(table, stock) || !bound_decimal(table, minimum) {
+                continue;
+            }
+            let (Some(os), Some(om), Some(ns), Some(nm)) = (
+                decimal(previous, stock),
+                decimal(previous, minimum),
+                decimal(next, stock),
+                decimal(next, minimum),
+            ) else {
+                continue;
+            };
+            candidates.push(binding);
+            generations.push(generation);
+            old_stock.push(os.to_owned());
+            old_minimum.push(om.to_owned());
+            new_stock.push(ns.to_owned());
+            new_minimum.push(nm.to_owned());
+        }
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matched: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT item.binding_id, item.generation
+             FROM unnest($1::uuid[], $2::bigint[], $3::text[], $4::text[], $5::text[], $6::text[])
+               AS item(binding_id, generation, old_stock, old_minimum, new_stock, new_minimum)
+             WHERE (item.old_stock)::numeric >= (item.old_minimum)::numeric
+               AND (item.new_stock)::numeric < (item.new_minimum)::numeric",
+        )
+        .bind(candidates)
+        .bind(generations)
+        .bind(old_stock)
+        .bind(old_minimum)
+        .bind(new_stock)
+        .bind(new_minimum)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(matched)
+    }
+
+    pub(super) async fn record_crossings(
+        &self,
+        tx: &mut HouseholdTx,
+        row_id: Uuid,
+        revision: i64,
+        event: EventId,
+        crossings: &[(Uuid, i64)],
+    ) -> Result<(), Problem> {
+        if crossings.is_empty() {
+            return Ok(());
+        }
+        let (bindings, generations): (Vec<_>, Vec<_>) = crossings.iter().copied().unzip();
+        sqlx::query(
+            "INSERT INTO core.record_crossings
+               (household_id, binding_id, generation, event_id, module, row_id, revision)
+             SELECT $1::uuid, item.binding_id, item.generation, $2::uuid, $3::text,
+                    $4::uuid, $5::bigint
+             FROM unnest($6::uuid[], $7::bigint[]) AS item(binding_id, generation)",
+        )
+        .bind(tx.household())
+        .bind(event.uuid())
+        .bind(self.module)
+        .bind(row_id)
+        .bind(revision)
+        .bind(bindings)
+        .bind(generations)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(())
+    }
+}

@@ -115,6 +115,7 @@ stube-vcard = { path = "server/crates/stube-vcard" }
 stube-web = { path = "server/crates/stube-web" }
 stube-web-embed = { path = "server/crates/stube-web-embed" }
 stube-web-embed-macros = { path = "server/crates/stube-web-embed-macros" }
+stube-workflows = { path = "server/crates/stube-workflows" }
 stube-xmp = { path = "server/crates/stube-xmp" }
 stube-zip-stream = { path = "server/crates/stube-zip-stream" }
 subtle = "2.6.1"

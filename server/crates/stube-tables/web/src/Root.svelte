@@ -7,10 +7,12 @@
     EmptyState,
     Icon,
     ProblemView,
+    provideUiTexts,
     Spinner,
     TextField,
     tooOldToRepeat,
     unanswered,
+    type UiTexts,
   } from "@stube/ui";
   import {
     clientOf,
@@ -30,9 +32,21 @@
     type Target,
   } from "./model.ts";
   import TableView from "./TableView.svelte";
+  import { texts } from "./texts/index.ts";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of the shared components, unless they are in English. */
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  untrack(() => {
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
 
   let tables = $state.raw<Table[]>();
   let selected = $state.raw<Table>();
@@ -68,7 +82,7 @@
 
   function notFound(): ProblemError {
     return new ProblemError(
-      { type: "urn:stube:problem:not-found", title: "Not found" },
+      { type: "urn:stube:problem:not-found", title: t.list.notFound },
       new Response(null, { status: 404 }),
     );
   }
@@ -133,7 +147,7 @@
       if (target.kind === "list") problem = undefined;
     } catch (error) {
       if (stopped(current)) return;
-      const next = problemFrom(error, "Could not load tables");
+      const next = problemFrom(error, t.list.loadFailed);
       if (isDenied(next)) resetTo(next);
       else if (quiet && tables !== undefined)
         ctx.toast(next.title, { kind: "error" });
@@ -249,9 +263,7 @@
       if (stopped(current)) return;
       const failure = problemFrom(
         error,
-        next.kind === "app"
-          ? "Could not open the app"
-          : "Could not load the table",
+        next.kind === "app" ? t.list.openAppFailed : t.list.loadOneFailed,
       );
       if (isDenied(failure)) resetTo(failure);
       else if (quiet && selected !== undefined)
@@ -346,13 +358,12 @@
     if (busy) return;
     const title = name.trim();
     if (!title) {
-      failed = "Enter a table name.";
+      failed = t.enterTableName;
       return;
     }
     if (pendingCreate && tooOldToRepeat(pendingCreate.started)) {
       pendingCreate = undefined;
-      failed =
-        "This create is too old to repeat, and may have worked. Check the tables before creating it again.";
+      failed = t.create.tooOld;
       return;
     }
     busy = true;
@@ -371,7 +382,7 @@
       ctx.navigate(`/table/${data.id}`);
     } catch (error) {
       if (!alive || ctx.signal.aborted) return;
-      const next = problemFrom(error, "Could not create the table");
+      const next = problemFrom(error, t.create.failed);
       if (isDenied(next)) {
         pendingCreate = undefined;
         creating = false;
@@ -385,8 +396,7 @@
           failed = next.errors[0]?.detail ?? next.detail ?? next.title;
         } else failed = next.title;
       } else {
-        failed =
-          "Could not confirm the table was created. Try again: it is made only once.";
+        failed = t.create.notConfirmed;
       }
     } finally {
       busy = false;
@@ -459,7 +469,7 @@
   });
 </script>
 
-<section class="tables" aria-label="Tables">
+<section class="tables" aria-label={t.list.title}>
   {#if selected}
     {#key selected.id}
       <TableView
@@ -481,35 +491,31 @@
       />
     {/key}
   {:else if loading || loadingDetail}
-    <div class="center"><Spinner label="Loading tables" /></div>
+    <div class="center"><Spinner label={t.list.loading} /></div>
   {:else if problem}
     <ProblemView {problem} onretry={retry} />
   {:else if target.kind !== "list"}
-    <div class="center"><Spinner label="Loading table" /></div>
+    <div class="center"><Spinner label={t.list.loadingOne} /></div>
   {:else}
     <header class="head">
-      <h1>Tables</h1>
+      <h1>{t.list.title}</h1>
       <div class="actions">
         <Button
           loading={refreshing}
           disabled={creating || busy}
           onclick={() => void resync()}
         >
-          Refresh
+          {t.buttons.refresh}
         </Button>
-        <Button variant="primary" onclick={openCreate}>New table</Button>
+        <Button variant="primary" onclick={openCreate}>{t.list.create}</Button>
       </div>
     </header>
     {#if tables === undefined}
-      <div class="center"><Spinner label="Loading tables" /></div>
+      <div class="center"><Spinner label={t.list.loading} /></div>
     {:else if tables.length === 0}
-      <EmptyState
-        icon="grid"
-        title="No tables yet"
-        description="Create a private table for your household inventory."
-      />
+      <EmptyState icon="grid" title={t.list.empty} description={t.list.start} />
     {:else}
-      <ul class="list" aria-label="Your tables">
+      <ul class="list" aria-label={t.list.yours}>
         {#each tables as table (table.id)}
           <li>
             <Button
@@ -531,8 +537,8 @@
     <Dialog
       bind:open={creating}
       locked={busy}
-      title="New table"
-      description="Only you see a table until you share it."
+      title={t.create.title}
+      description={t.create.about}
     >
       <form
         onsubmit={(event) => {
@@ -542,7 +548,7 @@
       >
         <fieldset disabled={busy || pendingCreate !== undefined}>
           <TextField
-            label="Table name"
+            label={t.tableName}
             bind:value={name}
             maxlength={256}
             autocomplete="off"
@@ -554,10 +560,10 @@
       </form>
       {#snippet actions()}
         <Button disabled={busy} onclick={() => (creating = false)}>
-          Cancel
+          {t.buttons.cancel}
         </Button>
         <Button variant="primary" loading={busy} onclick={() => void create()}>
-          {pendingCreate && !busy ? "Try again" : "Create table"}
+          {pendingCreate && !busy ? t.buttons.tryAgain : t.create.action}
         </Button>
       {/snippet}
     </Dialog>

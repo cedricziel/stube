@@ -14,6 +14,7 @@ import 'background_main.dart' show runBackgroundBackup;
 import 'backup/background_tasks.dart' show BackgroundTasks;
 import 'backup/backup_enrollment.dart' show OpenBackupLedger;
 import 'backup/native_uploads.dart' show NativeUploads;
+import 'backup/stuck_notice.dart' show StuckNoticePlatform;
 import 'import/import_composition.dart' show ImportSessionStamp;
 import 'import/import_queue_file.dart' show OpenImportQueue;
 import 'import/share_import_setup.dart' show ShareImportSetup, shareImportFor;
@@ -49,6 +50,7 @@ void startPhotos(TargetPlatform platform, void Function(Widget app) run) {
     StubeApp(
       shareImport: shareImportFor(platform),
       shareSnapshot: shareSnapshotFor(platform),
+      offerBackupAfterSignIn: true,
     ),
   );
 }
@@ -85,8 +87,10 @@ class StubeApp extends StatefulWidget {
     this.shareImport,
     this.shareSnapshot,
     this.backupOnboarding,
+    this.offerBackupAfterSignIn = false,
     this.nativeUploads,
     this.backgroundTasks,
+    this.stuckNotice,
     this.themeMode = ThemeMode.system,
     this.navigatorObservers = const <NavigatorObserver>[],
     super.key,
@@ -97,6 +101,9 @@ class StubeApp extends StatefulWidget {
 
   /// See [AppRoot.backgroundTasks].
   final BackgroundTasks? backgroundTasks;
+
+  /// See [AppRoot.stuckNotice].
+  final StuckNoticePlatform? stuckNotice;
 
   /// The client every server request goes through; the app makes its own when null.
   final http.Client? httpClient;
@@ -198,9 +205,11 @@ class StubeApp extends StatefulWidget {
   /// means the app writes none.
   final ShareSnapshotSetup? shareSnapshot;
 
-  /// What the backup onboarding flow calls; none means the flow is not offered (production until
-  /// device registration and the first run exist).
+  /// What the backup setup after a sign-in calls; none means the ports of the Backup screen.
   final PhotosBackupOnboardingPorts? backupOnboarding;
+
+  /// See [AppRoot.offerBackupAfterSignIn]; [startPhotos] sets it.
+  final bool offerBackupAfterSignIn;
 
   /// Which theme to show; a test pins one.
   final ThemeMode themeMode;
@@ -267,8 +276,10 @@ class _StubeAppState extends State<StubeApp> {
         shareImport: widget.shareImport,
         shareSnapshot: widget.shareSnapshot,
         backupOnboarding: widget.backupOnboarding,
+        offerBackupAfterSignIn: widget.offerBackupAfterSignIn,
         nativeUploads: widget.nativeUploads,
         backgroundTasks: widget.backgroundTasks,
+        stuckNotice: widget.stuckNotice,
       ),
     );
   }

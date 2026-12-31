@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show LogicalKeyboardKey, SystemChrome;
 
@@ -57,6 +58,7 @@ void main() {
     bool shared = false,
     bool Function()? audienceFails,
     Brightness brightness = Brightness.light,
+    Future<void>? previewHeld,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = size;
@@ -74,6 +76,7 @@ void main() {
       final path = request.url.path;
       if (path.contains('/thumbnail/')) {
         variants.add(path.split('/').last);
+        if (path.endsWith('/preview')) await previewHeld;
         if (coverRefused) {
           return http.Response(
             jsonEncode({
@@ -85,7 +88,8 @@ void main() {
             headers: {'content-type': 'application/problem+json'},
           );
         }
-        return http.Response.bytes(jpegBaseline420, 200);
+        // Its own bytes, as from a server: one list would make the preview the thumbnail.
+        return http.Response.bytes(Uint8List.fromList(jpegBaseline420), 200);
       }
       if (path.endsWith('/assets')) {
         return json({
@@ -186,29 +190,45 @@ void main() {
 
   final header = find.byKey(const ValueKey('album-cover-header'));
   final picture = find.descendant(of: header, matching: find.byType(Image));
-  Color? colourOf(WidgetTester tester, String words) => tester
-      .widget<Text>(find.descendant(of: header, matching: find.text(words)))
-      .style
-      ?.color;
-  final white = Color(
-    StubeTheme.light().extension<StubeTokens>()!.colors.onMedia,
-  );
+  Finder inHeader(String words) =>
+      find.descendant(of: header, matching: find.text(words));
+  const buttons = [
+    'Back to Albums',
+    'Share album Summer by the lake',
+    'More actions',
+  ];
+  final july28 = [for (var i = 1; i <= 28; i++) '2026-07-${10 + i % 9}'];
 
-  testWidgets('the_cover_fills_the_top_of_a_phone', (tester) async {
+  /// How far the header shrinks before it is only a bar.
+  double shrink(WidgetTester tester) =>
+      tester.getSize(header).height - (24 + kToolbarHeight);
+
+  testWidgets('the_cover_is_an_arch_in_the_middle_of_a_phone', (tester) async {
     final variants = await open(tester);
 
     expect(tester.getTopLeft(header), Offset.zero);
-    expect(tester.getSize(header), const Size(390, 250));
-    expect(tester.getSize(picture), const Size(390, 250));
+    final arch = tester.getRect(picture);
+    expect(arch.size, const Size(192, 240));
+    expect(arch.center.dx, 195);
+    // Below the bar, whose buttons lie on no picture.
+    expect(arch.top, greaterThanOrEqualTo(24 + kToolbarHeight));
+    final corners =
+        tester
+                .widget<ClipRRect>(
+                  find.ancestor(of: picture, matching: find.byType(ClipRRect)),
+                )
+                .borderRadius
+            as BorderRadius;
+    expect(corners.topLeft, const Radius.circular(96));
+    expect(corners.bottomLeft.x, lessThan(24));
     expect(variants, contains('preview'));
-    expect(colourOf(tester, 'Summer by the lake'), white);
-    expect(colourOf(tester, '12–19 July 2026 · 2 items'), white);
+    for (final words in ['Summer by the lake', '12–19 July 2026 · 2 items']) {
+      final at = tester.getRect(inHeader(words));
+      expect(at.center.dx, closeTo(195, 0.5), reason: words);
+      expect(at.top, greaterThan(arch.bottom), reason: words);
+    }
     expect(find.byType(StubePageBar), findsNothing);
-    for (final tooltip in [
-      'Back to Albums',
-      'Share album Summer by the lake',
-      'More actions',
-    ]) {
+    for (final tooltip in buttons) {
       final button = find.byTooltip(tooltip);
       expect(button, findsOneWidget);
       final target = find.ancestor(
@@ -216,96 +236,82 @@ void main() {
         matching: find.byType(IconButton),
       );
       expect(tester.getSize(target).shortestSide, greaterThanOrEqualTo(48));
-      expect(tester.getTopLeft(button).dy, greaterThanOrEqualTo(24));
+      expect(tester.getRect(button).top, greaterThanOrEqualTo(24));
+      expect(tester.getRect(button).bottom, lessThanOrEqualTo(arch.top));
     }
   });
 
-  /// The dark disc painted behind the button [tooltip], if any.
-  Color? backing(WidgetTester tester, String tooltip) {
-    final button = find.ancestor(
-      of: find.byTooltip(tooltip),
-      matching: find.byType(IconButton),
+  testWidgets('a_small_phone_still_shows_pictures_under_the_arch', (
+    tester,
+  ) async {
+    await open(tester, size: const Size(320, 640), days: july28);
+
+    expect(tester.getSize(picture).height, closeTo(640 * 0.32, 0.5));
+    final tile = tester.getRect(find.byType(StubeMediaTile).first);
+    expect(tile.top, lessThan(640 - tile.height / 2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('large_text_on_a_small_phone_keeps_pictures_on_the_screen', (
+    tester,
+  ) async {
+    await open(tester, size: const Size(320, 640), textScale: 2, days: july28);
+
+    expect(picture, findsNothing);
+    expect(find.byType(StubeMediaTile), findsWidgets);
+    expect(
+      tester.getRect(find.byType(StubeMediaTile).first).top,
+      lessThan(640 - 80),
     );
-    return tester
-        .widget<IconButton>(button)
-        .style
-        ?.backgroundColor
-        ?.resolve({});
-  }
-
-  double contrast(Color a, Color b) {
-    final high = math.max(a.computeLuminance(), b.computeLuminance());
-    final low = math.min(a.computeLuminance(), b.computeLuminance());
-    return (high + 0.05) / (low + 0.05);
-  }
-
-  const buttons = [
-    'Back to Albums',
-    'Share album Summer by the lake',
-    'More actions',
-  ];
-
-  testWidgets('each_button_has_its_own_dark_disc', (tester) async {
-    await open(tester);
-    for (final tooltip in buttons) {
-      final disc = backing(tester, tooltip)!;
-      // The icon over the disc over a white picture.
-      final behind = Color.alphaBlend(
-        disc,
-        StubeTheme.light().colorScheme.surfaceBright,
-      );
-      expect(contrast(white, behind), greaterThanOrEqualTo(3));
-      final ink = find.descendant(
-        of: find.ancestor(
-          of: find.byTooltip(tooltip),
-          matching: find.byType(IconButton),
-        ),
-        matching: find.byType(Material),
-      );
-      expect(tester.getSize(ink.first), const Size(40, 40));
-    }
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('only_the_status_bar_has_a_band_at_the_top', (tester) async {
-    await open(tester);
-    final band = find.byKey(const ValueKey('album-cover-top-shade'));
-    expect(tester.getTopLeft(band), Offset.zero);
-    expect(tester.getSize(band).height, lessThanOrEqualTo(24 + 8));
-  });
+  testWidgets('the_cover_stays_while_its_larger_picture_is_decoded', (
+    tester,
+  ) async {
+    final preview = Completer<void>();
+    await open(tester, days: july28, previewHeld: preview.future);
+    ImageProvider asked() => tester.widget<Image>(picture).image;
+    bool drawn() => tester
+        .widgetList<RawImage>(
+          find.descendant(of: picture, matching: find.byType(RawImage)),
+        )
+        .any((raw) => raw.image != null);
+    await settleOrFail(tester, done: drawn, what: 'the thumbnail in the arch');
+    final thumbnail = asked();
 
-  testWidgets('without_a_picture_the_buttons_have_no_disc', (tester) async {
-    await open(tester, cover: false, days: const []);
-    for (final tooltip in buttons) {
-      expect(backing(tester, tooltip)?.a ?? 0, 0);
-    }
+    preview.complete();
+    // Stop at the first frame that asks for the preview, before it is decoded.
+    await settleOrFail(
+      tester,
+      done: () => asked() != thumbnail,
+      what: 'the preview in the arch',
+    );
+
+    expect(asked(), isNot(thumbnail), reason: 'the preview took its place');
+    expect(drawn(), isTrue, reason: 'the arch does not blank meanwhile');
   });
 
   testWidgets('the_bar_title_fades_in_as_the_cover_shrinks', (tester) async {
-    await open(
-      tester,
-      days: [for (var i = 1; i <= 28; i++) '2026-07-${10 + i % 9}'],
-    );
+    await open(tester, days: july28);
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);
-    // The bar is 24 + 56 high, so the cover shrinks over 170.
-    double barTitle(double gone) {
+    final way = shrink(tester);
+    double barTitle() {
       final opacity = find.byKey(const ValueKey('album-cover-bar-title'));
       return opacity.evaluate().isEmpty
           ? 0
           : tester.widget<Opacity>(opacity).opacity;
     }
 
-    scroll.position.jumpTo(170 * 0.4);
+    scroll.position.jumpTo(way * 0.4);
     await tester.pump();
-    expect(barTitle(0.4), 0);
-    scroll.position.jumpTo(170 * 0.75);
+    expect(barTitle(), 0);
+    scroll.position.jumpTo(way * 0.75);
     await tester.pump();
-    expect(barTitle(0.75), closeTo(0.5, 0.01));
-    scroll.position.jumpTo(170);
+    expect(barTitle(), closeTo(0.5, 0.01));
+    scroll.position.jumpTo(way);
     await tester.pump();
-    expect(barTitle(1), 1);
-    for (final tooltip in buttons) {
-      expect(backing(tester, tooltip)?.a ?? 0, 0);
-    }
+    expect(barTitle(), 1);
   });
 
   testWidgets('a_refused_cover_ends_an_empty_album_in_sign_in', (tester) async {
@@ -341,80 +347,40 @@ void main() {
   });
 
   testWidgets('scrolling_shrinks_the_cover_to_a_bar', (tester) async {
-    await open(
-      tester,
-      days: [for (var i = 1; i <= 28; i++) '2026-07-${10 + i % 9}'],
-    );
+    await open(tester, days: july28);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
     await settle(tester);
 
     expect(tester.getSize(header), const Size(390, 24 + kToolbarHeight));
     expect(picture, findsNothing);
-    expect(
-      find.descendant(of: header, matching: find.text('Summer by the lake')),
-      findsOneWidget,
-    );
+    expect(inHeader('Summer by the lake'), findsOneWidget);
     expect(find.byTooltip('Back to Albums').hitTestable(), findsOneWidget);
     expect(find.byTooltip('More actions').hitTestable(), findsOneWidget);
   });
 
   for (final brightness in Brightness.values) {
-    final onSurface = brightness == Brightness.light
-        ? Brightness.dark
-        : Brightness.light;
     testWidgets('the_status_bar_stays_readable_in_the_${brightness.name}', (
       tester,
     ) async {
-      await open(
-        tester,
-        brightness: brightness,
-        days: [for (var i = 1; i <= 28; i++) '2026-07-${10 + i % 9}'],
-      );
+      await open(tester, brightness: brightness);
       // Android reads the icon brightness, iOS the brightness behind them.
-      void expectIcons(Brightness icons) {
-        final style = SystemChrome.latestStyle!;
-        expect(style.statusBarIconBrightness, icons);
-        expect(
-          style.statusBarBrightness,
-          icons == Brightness.light ? Brightness.dark : Brightness.light,
-        );
-      }
-
-      expectIcons(Brightness.light);
-
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
-      await settle(tester);
-      expectIcons(onSurface);
-
-      await tester.drag(find.byType(CustomScrollView), const Offset(0, 800));
-      await settle(tester);
-      expectIcons(Brightness.light);
+      final style = SystemChrome.latestStyle!;
+      expect(style.statusBarBrightness, brightness);
+      expect(style.statusBarIconBrightness, isNot(brightness));
     });
   }
-
-  testWidgets('a_band_without_a_picture_has_readable_status_icons', (
-    tester,
-  ) async {
-    await open(tester, cover: false, days: const []);
-
-    expect(SystemChrome.latestStyle!.statusBarIconBrightness, Brightness.dark);
-  });
 
   testWidgets('an_album_without_a_cover_shows_its_first_photo', (tester) async {
     await open(tester, cover: false);
 
     expect(picture, findsOneWidget);
-    expect(tester.getSize(header).height, 250);
+    expect(tester.getSize(picture), const Size(192, 240));
   });
 
   testWidgets('an_empty_album_has_a_low_header', (tester) async {
     await open(tester, cover: false, days: const []);
 
     expect(picture, findsNothing);
-    expect(
-      colourOf(tester, 'Summer by the lake'),
-      StubeTheme.light().colorScheme.onSurface,
-    );
     expect(tester.getSize(header).height, lessThan(180));
   });
 
@@ -434,7 +400,7 @@ void main() {
   });
 
   for (final (name, accounts, everyone, words, initials) in [
-    ('nobody', <String>[], false, 'Not shared with anyone at home', <String>[]),
+    ('nobody', <String>[], false, 'Only you can see this album', <String>[]),
     (
       'two_people',
       ['jonas', 'ilse'],
@@ -465,9 +431,16 @@ void main() {
         expect(inRow(find.text(initial)), findsOneWidget);
       }
       // Under the cover, above the pictures.
-      expect(tester.getTopLeft(row).dy, 250);
+      expect(tester.getTopLeft(row).dy, tester.getSize(header).height);
     });
   }
+
+  testWidgets('an_unknown_audience_promises_nothing', (tester) async {
+    // An older server does not say who sees the album.
+    await open(tester, accounts: null);
+
+    expect(find.textContaining('Only you'), findsNothing);
+  });
 
   testWidgets('add_opens_the_picker_from_the_row', (tester) async {
     await open(tester);
@@ -498,7 +471,7 @@ void main() {
   testWidgets('the_row_follows_a_change_in_sharing', (tester) async {
     final accounts = <String>[];
     await open(tester, accounts: accounts);
-    expect(inRow(find.text('Not shared with anyone at home')), findsOneWidget);
+    expect(inRow(find.text('Only you can see this album')), findsOneWidget);
     await tester.tap(find.byTooltip('Share album Summer by the lake'));
     await settle(tester);
     accounts.add('kim');
@@ -510,7 +483,7 @@ void main() {
   });
 
   // Words that say nobody else sees the album may only come from the server.
-  final notShared = find.textContaining('Not shared');
+  final onlyYou = find.textContaining('Only you');
 
   testWidgets('a_failed_read_after_sharing_claims_nothing', (tester) async {
     var fails = false;
@@ -522,7 +495,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.byIcon(Icons.arrow_back).last);
     await settle(tester);
-    expect(notShared, findsNothing);
+    expect(onlyYou, findsNothing);
     // What the person may do is still offered.
     expect(add, findsOneWidget);
   });
@@ -535,7 +508,7 @@ void main() {
       tester,
     ) async {
       await open(tester, shared: shared, audienceFails: () => true);
-      expect(notShared, findsNothing);
+      expect(onlyYou, findsNothing);
       expect(
         find.textContaining('· Shared'),
         shared ? findsOneWidget : findsNothing,

@@ -6,9 +6,48 @@ Builds each household's photo and video library from the files Files holds, extr
 
 ## ADDED Requirements
 
+### Requirement: Photos in mounted folders are read behind uploads
+
+One job per household SHALL read the photos on external mounts, then the films, one at a time, newest first, in a queue of its own and in bounded runs. It SHALL find photos scanned before this existed. A disk that is away, hangs or is switched off SHALL use up no attempt. A photo that cannot be read SHALL be `failed` after 5 attempts, until it changes. The job SHALL stop when previews would take room kept for uploads, or cannot be stored. It SHALL never write to the mount.
+
+#### Scenario: Folder attached long ago
+
+- **WHEN** a mounted folder was scanned before Photos could read it, and its switch is on
+- **THEN** its photos become `ready` with date, place, camera and previews, and appear in the timeline without any user action
+
+#### Scenario: Upload while a mounted folder is read
+
+- **WHEN** a member uploads a photo while 10 000 photos of a mounted folder wait
+- **THEN** the upload gets its previews without waiting for them
+
+#### Scenario: Disk away
+
+- **WHEN** the disk of one mounted folder gives no answer for days
+- **THEN** none of its photos is `failed`, photos of other mounted folders are read, and its own are read when it is back
+
+#### Scenario: Server disk nearly full
+
+- **WHEN** less is free than the reserve and the room kept for uploads, 10 GiB or a tenth of the disk or quota, whichever is less
+- **THEN** no further mounted photo is read, none is `failed`, uploads go on, and the reading goes on by itself when there is room
+
+#### Scenario: Server storage refuses previews
+
+- **WHEN** Stube's own storage is away or refuses writes while mounted photos wait
+- **THEN** the run ends after one photo, which loses no attempt, no further run is queued, and the schedule tries again
+
+#### Scenario: Film larger than the free scratch space
+
+- **WHEN** the copy of a mounted film does not fit into the free scratch space
+- **THEN** the film waits without a lost attempt, photos are read, and it is read when there is space; a film larger than the whole scratch space is `failed`, as an uploaded one is
+
+#### Scenario: Access ended or folder detached
+
+- **WHEN** a member loses access to a mounted folder, or an admin detaches it
+- **THEN** the member no longer sees its photos, and after detaching no asset and no preview of it is left
+
 ### Requirement: Assets are created from Files events with backfill
 
-The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A file on an external mount SHALL get an asset too, but no job reads its content yet (`files` design D14, #2824), so the asset does not become `ready`. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
+The `photos` module SHALL maintain exactly one `photos/asset` per image or video file of a household, created from `dev.stube.files.file.*` events and their `.snapshot` records through a subscriber declared with `backfill: true`. A photo or film on an external mount SHALL get an asset too, which one job per household reads. Files of other media types SHALL be ignored. Photos SHALL never store a copy of an original.
 
 #### Scenario: New upload becomes an asset
 
@@ -24,11 +63,6 @@ The `photos` module SHALL maintain exactly one `photos/asset` per image or video
 
 - **WHEN** the same `file.created` event, or a snapshot record of a file whose version is unchanged, is delivered twice
 - **THEN** the household still has one asset for that file and no second `asset.created` event is published
-
-#### Scenario: External mount file is not indexed yet
-
-- **WHEN** Files publishes `file.created` for a file with `storage` `external` on a read-only mount
-- **THEN** an asset is created, no job reads the file, the asset is not `ready` and is missing from the timeline, and no write is attempted on the mount
 
 #### Scenario: Non-media file ignored
 
@@ -128,6 +162,35 @@ After Photos was off for a household, it SHALL take over the deletions and the t
 
 - **WHEN** Files fails, does not know, or the file is on a mount that is offline
 - **THEN** the asset keeps its albums, caption and favourites, and Photos asks again later unless Files said that the file exists
+
+### Requirement: A photo is not left waiting
+
+A photo that stays `pending` after its jobs gave up SHALL be queued again once its file can be read, within about two hours after the photo jobs that already wait have run, and at most three times for one content version. A photo whose job still waits or runs SHALL NOT be queued again. A check while storage is away SHALL use up no try. A photo whose file was read and cannot be decoded SHALL NOT be queued again.
+
+#### Scenario: Storage was away for hours
+
+- **WHEN** photos arrive or wait while storage cannot be read for longer than their jobs try, and storage is back
+- **THEN** their details and pictures appear without anybody doing anything, also for photos given up before the update
+
+#### Scenario: Only the pictures are missing
+
+- **WHEN** the details of a photo were read and the job for its pictures gave up without storage
+- **THEN** the pictures appear after storage is back
+
+#### Scenario: A large import
+
+- **WHEN** the jobs of many new photos wait in line for hours
+- **THEN** each photo is read once and uses up no try, and a photo that was given up before gets its turn after them
+
+#### Scenario: One lost file
+
+- **WHEN** the file of one photo is lost and the others can be read
+- **THEN** the others are queued again and the lost one uses up no try
+
+#### Scenario: A photo that never ends
+
+- **WHEN** the jobs of a photo never end with an answer although its file can be read
+- **THEN** it is queued again three times and then left alone until its content changes
 
 ### Requirement: Live Photo videos pair with their still
 
@@ -785,12 +848,12 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 ### Requirement: Single assets are shared by link
 
-`photos/asset` SHALL accept share links with role `viewer`, created through authorization's share-link endpoint by principals with asset `share` (derived from `share` on the source file). A single-asset link principal SHALL see that asset, its derivatives, its original and, when the link carries it, its motion video, and never location, place names or faces.
+`photos/asset` SHALL accept share links with role `viewer`, a role that only links may hold, created through authorization's share-link endpoint for a photo that is not trashed by principals with asset `share` (derived from `share` on the source file).
 
-#### Scenario: Share one photo
+#### Scenario: A photo cannot be given to a person
 
-- **WHEN** a member with `share` on the file creates a viewer link for the asset and an outsider redeems it
-- **THEN** the outsider can fetch the preview and the original, and `GET /api/photos/v1/assets/{id}` has no `location` or `place`
+- **WHEN** a member shares the asset with another account through `/api/v1/shares`
+- **THEN** the response is 400 with problem type `urn:stube:problem:validation` at `/role`
 
 #### Scenario: Album-only viewer cannot share
 
@@ -806,6 +869,20 @@ Photos SHALL publish `dev.stube.photos.asset.created`, `.updated` and `.deleted`
 
 - **WHEN** the link creation is retried with the same `Idempotency-Key`
 - **THEN** one link exists
+
+### Requirement: A single-photo link gives the preview and nothing about the photo
+
+A single-asset link principal SHALL get that photo's server-made derivatives, named `photo.<ext>` in `Content-Disposition`, and from the asset read only `id`, `kind`, `state`, `width` and `height`. It SHALL NOT get the original, motion, the file name, the capture date, the location, place names, people, albums or account ids.
+
+#### Scenario: Share one photo
+
+- **WHEN** a member with `share` on the file creates a viewer link for the photo and an outsider redeems it
+- **THEN** the outsider can fetch the preview, `GET /api/photos/v1/assets/{id}` has exactly `id`, `kind`, `state`, `width` and `height`, and `/original` is 403
+
+#### Scenario: Nothing of the photo's metadata leaves
+
+- **WHEN** a photo carrying a position, camera, author and caption is derived
+- **THEN** no derivative holds any of them
 
 ### Requirement: A shared album passes a Live Photo's clip to its viewers with the still
 

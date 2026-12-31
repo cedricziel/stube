@@ -1,10 +1,12 @@
 <script lang="ts">
   import { SvelteSet } from "svelte/reactivity";
   import { Checkbox, Icon } from "@stube/ui";
+  import { type PathLink, lastOf } from "./address.ts";
   import type { NoteLink } from "./note-marks.ts";
   import { itemWords } from "./note-parts.ts";
   import type { Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
+  import { noteTexts } from "./texts/note.ts";
 
   /**
    * A note, one fixed element for each part. Nothing from the note becomes an attribute besides
@@ -19,10 +21,11 @@
     picture,
     ticks,
     titled = false,
+    named = false,
   }: {
     tree: readonly NotePart[];
-    /** Opens what a link between notes names; without it, such a link is only its words. */
-    onfollow?: ((link: NoteLink) => void) | undefined;
+    /** Opens what a link inside the notebook names; without it, such a link is only its words. */
+    onfollow?: ((link: NoteLink | PathLink) => void) | undefined;
     /** Whether a link leads to a note the reader may open. */
     known?: ((link: NoteLink) => boolean) | undefined;
     /** Lists the notes with a tag; without it, a tag is only its words. */
@@ -33,8 +36,11 @@
     ticks?: Pick<Ticks, "of" | "set"> | undefined;
     /** The first heading or paragraph is the title of the page. */
     titled?: boolean;
+    /** Says the name of the file where a picture is not drawn, so that nobody misses it. */
+    named?: boolean;
   } = $props();
 
+  const t = noteTexts().view;
   const title = $derived(titled ? tree.find(({ is }) => /^(?:h\d|p)$/.test(is)) : undefined);
 
   const broken = new SvelteSet<string>();
@@ -67,7 +73,7 @@
 </script>
 
 <!-- A hidden, a missing and a broken picture all are only their words. -->
-{#snippet image(src: string | undefined, words: string, width?: string)}
+{#snippet image(src: string | undefined, words: string, file: string, width?: string)}
   {#if src !== undefined && !broken.has(src)}
     <img
       {src}
@@ -78,7 +84,7 @@
         broken.add(src);
       }}
     />
-  {:else}{words}{/if}
+  {:else if named}<span class="named"><Icon name="photos" size="sm" /> {lastOf(file)}</span>{:else}{words}{/if}
 {/snippet}
 
 {#snippet show(parts: readonly NotePart[])}
@@ -94,9 +100,10 @@
         rel="noopener noreferrer"
         >{@render show(part.parts)}{#if part.target}<span class="target">{` (${part.target})`}</span
           >{/if}</a
-      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
+      >{:else if part.is === "picture"}{@render image(picture?.({ path: part.path }), part.words, part.path)}{:else if part.is === "note" && part.link.embed}{@const width = /^\d{1,4}$/.exec(part.link.text ?? "")?.[0]}{@render image(
         picture?.({ name: part.link.name }),
         width ? part.link.name : words(part.link),
+        part.link.name,
         width,
       )}{:else if part.is === "note"}{#if onfollow}{@const missing =
           known !== undefined && !known(part.link)}<button
@@ -104,11 +111,18 @@
           role="link"
           class="note"
           class:missing
-          title={missing ? "No note with this name yet" : undefined}
+          title={missing ? t.missing : undefined}
           onclick={() => {
             onfollow(part.link);
           }}>{words(part.link)}</button
-        >{:else}{words(part.link)}{/if}{:else if part.is === "tag"}{#if ontag}<button
+        >{:else}{words(part.link)}{/if}{:else if part.is === "path"}{#if onfollow}<button
+          type="button"
+          role="link"
+          class="note"
+          onclick={() => {
+            onfollow(part.to);
+          }}>{@render show(part.parts)}</button
+        >{:else}{@render show(part.parts)}{/if}{:else if part.is === "tag"}{#if ontag}<button
           type="button"
           class="tag"
           onclick={() => {
@@ -132,7 +146,7 @@
           </span>
           <div class="ticked">{@render show(part.parts)}</div>
         {:else if part.done !== null}
-          <span class="box" class:done={part.done} role="img" aria-label={part.done ? "Done" : "Not done"}>
+          <span class="box" class:done={part.done} role="img" aria-label={part.done ? t.done : t.notDone}>
             {#if part.done}<Icon name="check" size="sm" />{/if}
           </span>
           <div>{@render show(part.parts)}</div>
@@ -276,6 +290,9 @@
     border-radius: var(--radius-xs);
     outline: none;
     box-shadow: var(--focus-ring);
+  }
+  .named {
+    color: var(--ink-muted);
   }
   .target {
     color: var(--ink-muted);

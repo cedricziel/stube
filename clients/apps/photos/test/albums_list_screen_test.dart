@@ -139,6 +139,88 @@ void main() {
 
   Future<void> loadAlbums(WidgetTester tester) => settle(tester);
 
+  testWidgets('the_new_album_page_has_boxed_fields_and_full_width_buttons', (
+    tester,
+  ) async {
+    final client = MockClient((_) async => page([album('a1', 'Family')]));
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await tapAndSettle(tester, find.text('New album'));
+
+    for (final label in ['Album name', 'Description']) {
+      expect(
+        tester
+            .widget<InputDecorator>(
+              find.descendant(
+                of: find.widgetWithText(TextField, label),
+                matching: find.byType(InputDecorator),
+              ),
+            )
+            .decoration
+            .border,
+        isA<OutlineInputBorder>(),
+        reason: label,
+      );
+    }
+    final create = tester.getRect(find.widgetWithText(FilledButton, 'Create'));
+    final cancel = tester.getRect(find.widgetWithText(TextButton, 'Cancel'));
+    final name = tester.getRect(find.widgetWithText(TextField, 'Album name'));
+    for (final button in [create, cancel]) {
+      expect(button.left, name.left);
+      expect(button.right, name.right);
+    }
+    expect(create.bottom, lessThanOrEqualTo(cancel.top));
+  });
+
+  testWidgets('delete_album_stands_apart_in_the_danger_colour', (tester) async {
+    const uuid = '018f0f3e-8b2a-7c11-9a4d-6d10a2b3c4d6';
+    final client = MockClient((request) async {
+      final item = album('stube:photos:album:$uuid', 'Family');
+      if (request.url.path.endsWith('/albums')) return page([item]);
+      if (request.url.path.endsWith('/assets')) return page([]);
+      return http.Response(
+        jsonEncode({
+          ...item,
+          'created_at': '2026-01-01T00:00:00Z',
+          'sort': 'taken_desc',
+          'revision': 2,
+        }),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+    });
+    addTearDown(client.close);
+    await pump(tester, await session(tester), client);
+    await loadAlbums(tester);
+    await openAlbumEditor(tester, 'Family', () => settle(tester));
+    final theme = Theme.of(tester.element(find.text('Delete album')));
+    final tokens = theme.extension<StubeTokens>()!;
+    final error = theme.colorScheme.error;
+
+    final delete = find.widgetWithText(TextButton, 'Delete album');
+    expect(
+      tester.widget<TextButton>(delete).style!.foregroundColor!.resolve({}),
+      error,
+    );
+    final cancel = find.widgetWithText(TextButton, 'Cancel');
+    expect(
+      tester.getRect(delete).top - tester.getRect(cancel).bottom,
+      greaterThanOrEqualTo(tokens.space6),
+    );
+
+    await tapAndSettle(tester, delete);
+    final yes = find.widgetWithText(FilledButton, 'Delete');
+    expect(
+      tester.widget<FilledButton>(yes).style!.backgroundColor!.resolve({}),
+      error,
+    );
+    expect(
+      tester.getRect(yes).width,
+      tester.getRect(find.widgetWithText(TextButton, 'Cancel')).width,
+    );
+  });
+
   testWidgets('rename_refuses_a_mismatched_album_before_editing', (
     tester,
   ) async {
@@ -1699,6 +1781,45 @@ void main() {
     );
     await loadAlbums(tester);
     expect(cover('Garden').top, cover('Family').top);
+  });
+
+  testWidgets('albums_are_one_column_on_a_phone_with_large_text', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 2000);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final client = MockClient(
+      (_) async => page([album('a1', 'Family'), album('a2', 'Trips')]),
+    );
+    addTearDown(client.close);
+    final active = await session(tester);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: StubeTheme.light(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: OwnerAlbumsSection(
+              session: active,
+              httpClient: NoHouseholdOwner(client),
+              isSessionActive: (_) => true,
+              onAuthenticationFailure: (_) async {},
+              retryDeadline: (_) => null,
+              onRetryAfter: (_, _) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await loadAlbums(tester);
+
+    Rect card(String title) =>
+        tester.getRect(find.widgetWithText(PhotosAlbumCard, title));
+    expect(card('Trips').top, greaterThan(card('Family').bottom));
+    expect(card('Trips').left, card('Family').left);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('each_card_shows_its_own_albums_cover', (tester) async {

@@ -22,6 +22,8 @@ import {
   searchKey,
   searchHit as hit,
 } from "./fixtures.ts";
+import { files } from "../src/texts/files-en.ts";
+import { frame } from "../src/texts/frame-en.ts";
 
 const HOME_SPACE: Space = {
   id: "sp_home",
@@ -61,6 +63,8 @@ function harness(api: Record<string, unknown>, delay?: number) {
     api: ctx.api,
     signal: stop.signal,
     spaces: () => SPACE_LIST,
+    names: files.places,
+    unread: frame.unread,
     onChange: (state) => states.push(state),
     ...(delay === undefined ? {} : { delay }),
   });
@@ -438,23 +442,23 @@ describe("Files search locations", () => {
 
 describe("locationOf", () => {
   it("names_the_space_and_the_folders_below_it", () => {
-    expect(locationOf([ROOT, DOCS], SPACE_LIST)).toBe("Home / Docs");
-    expect(locationOf([ROOT], SPACE_LIST)).toBe("Home");
-    expect(locationOf([node(FAMILY, ""), DOCS], SPACE_LIST)).toBe(
+    expect(locationOf([ROOT, DOCS], SPACE_LIST, files.places)).toBe("Home / Docs");
+    expect(locationOf([ROOT], SPACE_LIST, files.places)).toBe("Home");
+    expect(locationOf([node(FAMILY, ""), DOCS], SPACE_LIST, files.places)).toBe(
       "Family / Docs",
     );
   });
 
   it("starts_at_shared_with_me_when_the_upper_folders_are_not_visible", () => {
     // The path starts at the highest folder the caller may view, not at a space root.
-    expect(locationOf([DOCS, node(folderId(4), "2026")], SPACE_LIST)).toBe(
+    expect(locationOf([DOCS, node(folderId(4), "2026")], SPACE_LIST, files.places)).toBe(
       "Shared with me / … / Docs / 2026",
     );
-    expect(locationOf([], SPACE_LIST)).toBe("Shared with me");
+    expect(locationOf([], SPACE_LIST, files.places)).toBe("Shared with me");
   });
 
   it("uses_only_the_names_it_is_given", () => {
-    const names = locationOf([DOCS], SPACE_LIST);
+    const names = locationOf([DOCS], SPACE_LIST, files.places);
     expect(names).not.toContain("Home");
     expect(names).not.toContain("Family");
   });

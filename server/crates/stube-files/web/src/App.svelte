@@ -57,6 +57,9 @@
     sortItems,
     sortNodes,
   } from "./format.ts";
+  import { filesTexts } from "./texts/files.ts";
+  import { windowTexts } from "./texts/context.ts";
+  import { frameTexts } from "./texts/frame.ts";
   import Items from "./Items.svelte";
   import {
     NOTHING_SHARED,
@@ -86,12 +89,10 @@
     refOf,
     transfer,
   } from "./moves.ts";
-  import { fileActions, opensWith } from "./file-actions.ts";
-  import MoveDialog from "./MoveDialog.svelte";
+  import { fileActions, isFor, opensWith } from "./file-actions.ts";
   import ReadScans from "./ReadScans.svelte";
   import NameDialog from "./NameDialog.svelte";
   import type { PaperworkFile } from "./paperwork-list.ts";
-  import PlaceList from "./PlaceList.svelte";
   import {
     type Entry,
     type Place,
@@ -114,6 +115,9 @@
   const menuId = $props.id();
 
   // A window's context never changes while it is mounted.
+  const t = filesTexts();
+  const w = frameTexts();
+  const uploadTexts = windowTexts()?.note.upload;
   const formats = untrack(
     () => new Formats(ctx.session.locale, ctx.session.timeZone),
   );
@@ -149,6 +153,7 @@
   untrack(() => {
     uploads.attach({
       api: ctx.api,
+      ...(uploadTexts ? { texts: uploadTexts } : {}),
       progress: (taskId, state) => {
         ctx.progress(taskId, state);
       },
@@ -164,7 +169,7 @@
       if (ctx.signal.aborted) return false;
       refreshFolder(parent);
       if (renamedTo) {
-        ctx.toast(`Saved a separate copy as ${renamedTo}.`, { kind: "success" });
+        ctx.toast(w.added.copy(renamedTo), { kind: "success" });
       }
       return true;
     }),
@@ -237,6 +242,13 @@
     | FolderView
     | PlaceView;
   let view = $state.raw<View>({ kind: "loading" });
+  /** The last place shown. Its list still updates while the view already loads something else. */
+  let lastPlace: PlaceView | undefined;
+  const place = $derived.by(() => {
+    if (view.kind === "place") lastPlace = view;
+    return lastPlace;
+  });
+  let PlaceList = $state.raw<(typeof import("./PlaceList.svelte"))["default"]>();
   let selected = $state.raw<readonly string[]>([]);
   let details = $state(false);
   /**
@@ -277,10 +289,7 @@
     const id =
       folder ?? (await readSpaces()).find((s) => s.kind === "home")?.root;
     if (id === undefined)
-      throw clientProblem(
-        "No home folder",
-        "This account has no home folder in this household.",
-      );
+      throw clientProblem(w.noHome.title, w.noHome.detail);
     const pages = new Listing(
       ctx.api,
       id,
@@ -348,15 +357,16 @@
         if (isAborted(error) || listing !== pages) return;
         console.error(error);
         ({ sort, descending } = pages.order);
-        ctx.toast("The folder could not be sorted.", { kind: "error" });
+        ctx.toast(w.unsorted, { kind: "error" });
       },
     );
   });
 
   /** A space's root folder has no name of its own; it takes the space's. */
   function labelOf(node: FileNode): string {
-    if (node.name) return node.name;
-    return spaces.find((s) => s.root === node.id)?.name ?? "Home";
+    // The server calls the root of a person's own space "Home"; the space itself has no name.
+    const space = spaces.find((s) => s.root === node.id);
+    return space ? (space.name ?? t.places.home) : node.name || t.places.home;
   }
 
   /** Bumped to load the same route again. */
@@ -387,14 +397,34 @@
     previewing = null;
     moving = [];
     moveOpen = false;
-    (at.kind === "folder"
-      ? load(at.id, signal)
-      : loadPlace(ctx, at.place, formats, signal, (next) => {
-          view = next;
-        })
-    ).then(
-      (next) => {
+    let ready = false;
+    const loadPlaceList =
+      at.kind === "place" &&
+      at.place.key !== "mounts" &&
+      at.place.key !== "paperwork";
+    const run = async (): Promise<void> => {
+      try {
+        let next: View;
+        if (at.kind === "folder") {
+          next = await load(at.id, signal);
+        } else {
+          const place = loadPlace(ctx, at.place, formats, t, signal, (later) => {
+            if (!signal.aborted && ready) view = later;
+          });
+          if (loadPlaceList) {
+            const [nextPlace, module] = await Promise.all([
+              place,
+              import("./PlaceList.svelte"),
+            ]);
+            if (signal.aborted) return;
+            PlaceList = module.default;
+            next = nextPlace;
+          } else {
+            next = await place;
+          }
+        }
         if (signal.aborted) return;
+        ready = true;
         view = next;
         ctx.window.setTitle(
           next.kind === "folder" ? labelOf(next.folder) : next.title,
@@ -410,12 +440,12 @@
           }, logged);
         }
         if (hadFocus) void tick().then(movedFocus);
-      },
-      (error: unknown) => {
+      } catch (error) {
         if (!signal.aborted)
-          view = { kind: "failed", problem: toProblem(error) };
-      },
-    );
+          view = { kind: "failed", problem: toProblem(error, w.unread) };
+      }
+    };
+    void run();
     return () => {
       untrack(keepRows);
       ctx.signal.removeEventListener("abort", stop);
@@ -434,7 +464,7 @@
   function openObject(id: string, name: string, mime: string | null): void {
     ctx.objects.open(id, mime ? { mime } : {}).catch((error: unknown) => {
       console.error(error);
-      ctx.toast(`${name} could not be opened.`, { kind: "error" });
+      ctx.toast(w.unopened(name), { kind: "error" });
     });
   }
 
@@ -470,6 +500,8 @@
         api: ctx.api,
         signal: ctx.signal,
         spaces: () => spaces,
+        names: t.places,
+        unread: w.unread,
         onChange: (state) => {
           found = state;
         },
@@ -623,7 +655,7 @@
   });
   const sharedColumn = untrack(
     () =>
-      new SharedColumn(ctx, (state) => {
+      new SharedColumn(ctx, w.sharing, (state) => {
         shared = state;
       }),
   );
@@ -660,15 +692,15 @@
   const places: Place[] = $derived([
     ...spaces.map((space) => ({
       key: space.id,
-      label: space.name ?? "Home",
+      label: space.name ?? t.places.home,
       icon: space.kind === "home" ? ("household" as const) : ("folder" as const),
       path: fillRoute(FOLDER, { id: space.root }),
       folder: space.root,
     })),
-    placeLink({ key: "shared" }),
-    placeLink({ key: "paperwork" }),
-    ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace })] : []),
-    ...(admin ? [placeLink({ key: "mounts" })] : []),
+    placeLink({ key: "shared" }, t.places),
+    placeLink({ key: "paperwork" }, t.places),
+    ...(trashSpace ? [placeLink({ key: "trash", space: trashSpace }, t.places)] : []),
+    ...(admin ? [placeLink({ key: "mounts" }, t.places)] : []),
   ]);
   const currentPlace = $derived(
     target.at.kind === "place" ? target.at.place.key : currentSpace,
@@ -727,7 +759,7 @@
         // The host already told the person about its window limit.
         if ((error as Error).name === "QuotaExceededError") return;
         console.error(error);
-        ctx.toast(`${file.name} could not be opened.`, { kind: "error" });
+        ctx.toast(w.unopened(file.name), { kind: "error" });
       });
   }
 
@@ -782,7 +814,7 @@
           next = await reread(id, signal);
         } catch (error) {
           // Keep the follower mounted for transient failures so it can retry.
-          const problem = toProblem(error);
+          const problem = toProblem(error, w.unread);
           if (!signal.aborted && problem.status < 500 && problem.status !== 429 && problem.status !== 408)
             view = { kind: "failed", problem };
           throw error;
@@ -831,16 +863,20 @@
   const viewOnly = $derived(
     view.kind === "folder" && editable[view.folder.id] === false,
   );
+  /** Nothing can be added: the person may only view the folder, or it is on a disk of the server. */
+  const closed = $derived(
+    viewOnly || (view.kind === "folder" && view.folder.origin === "external"),
+  );
 
   const uploadTarget: UploadTarget = $derived(
     view.kind !== "folder"
-      ? { folder: null, refusal: "Open a folder to upload into it." }
+      ? { folder: null, refusal: w.refused.noFolder }
       : viewOnly
-        ? { folder: null, refusal: `You can only view ${labelOf(view.folder)}.` }
+        ? { folder: null, refusal: w.refused.viewOnly(labelOf(view.folder)) }
         : view.folder.origin === "external"
         ? {
             folder: null,
-            refusal: `${labelOf(view.folder)} is on an external disk, which is read-only here.`,
+            refusal: w.refused.external(labelOf(view.folder)),
           }
         : { folder: view.folder.id, refusal: null },
   );
@@ -859,17 +895,17 @@
       uploads.add(requests, uploadSource);
       void uploads.createFolders(target.folder, folders).then((failed) => {
         if (failed.length > 0)
-          ctx.toast(`${formats.list(failed)} could not be created.`, {
+          ctx.toast(w.added.notCreated(formats.list(failed)), {
             kind: "error",
           });
       });
       if (unreadable.length > 0)
-        ctx.toast(`${formats.list(unreadable)} could not be read.`, {
+        ctx.toast(w.added.notRead(formats.list(unreadable)), {
           kind: "error",
         });
     } catch (error) {
       console.error(error);
-      ctx.toast("The files could not be read.", { kind: "error" });
+      ctx.toast(w.added.noneRead, { kind: "error" });
     }
   }
 
@@ -916,10 +952,11 @@
               payload,
               effect,
               ctx.signal,
+              w,
               new Set([...above, ...here]),
             ),
           )
-          .catch((error: unknown) => toProblem(error).title)
+          .catch((error: unknown) => toProblem(error, w.unread).title)
           .then((failure) => {
             if (ctx.signal.aborted) return;
             fileSearch.forgetPlaces();
@@ -1002,6 +1039,12 @@
   const alone = $derived(
     compact || (details && focus !== null && filesWidth > 0 && filesWidth < 720),
   );
+  /** The path of the folder. A page has none, so it says its name where no sidebar does. */
+  const heading: BreadcrumbItem[] = $derived(
+    alone && view.kind === "place"
+      ? places.filter(({ key }) => key === currentPlace).map(({ label }) => ({ label }))
+      : crumbs,
+  );
   /** No room for named buttons beside the path: "+" and More. */
   const menus = $derived(compact || (paneWidth > 0 && paneWidth < 600));
   /** Room for the folder's own buttons, not for the selection's too: those sit in the footer. */
@@ -1027,11 +1070,13 @@
 
   const summary = $derived.by(() => {
     if (gathering && view.kind === "folder")
-      return `Loading all items, ${String(view.items.length)} so far`;
-    if (leaving.size > 1) return `Moving ${String(leaving.size)} items to the trash`;
-    const plus = view.kind === "folder" && view.more ? "+" : "";
-    const count = `${String(shown.length)}${plus} ${shown.length === 1 && !plus ? "item" : "items"}`;
-    return selected.length > 0 ? `${count} · ${String(selected.length)} selected` : count;
+      return w.summary.gathering(view.items.length);
+    if (leaving.size > 1) return w.summary.trashing(leaving.size);
+    const more = view.kind === "folder" && view.more !== undefined;
+    const count = w.summary.items(shown.length, more);
+    return selected.length > 0
+      ? `${count} · ${w.summary.selected(selected.length)}`
+      : count;
   });
 
   function show(choice: "list" | "grid"): void {
@@ -1076,7 +1121,7 @@
       return;
     }
     editing = true;
-    ctx.toast("Discard this draft before starting another note.");
+    ctx.toast(w.note.discardFirst);
   }
 
   function nameNote(name: string): Promise<void> {
@@ -1084,7 +1129,7 @@
     if (parent === null) return Promise.resolve();
     if (/[/\\]/.test(name))
       return Promise.reject(
-        clientProblem("Invalid name", "A name can't contain / or \\."),
+        clientProblem(w.note.badName, w.note.badNameAbout),
       );
     note = {
       parent,
@@ -1100,7 +1145,7 @@
       return (await read).default;
     } catch (error) {
       console.error(error);
-      ctx.toast(`${label} could not be opened. Check the connection and try again.`, { kind: "error" });
+      ctx.toast(w.pages.unopened(label), { kind: "error" });
       return undefined;
     }
   }
@@ -1118,7 +1163,7 @@
     const label = dropLabel;
     return {
       id: "edit-note",
-      label: note ? "Resume note" : "Edit note",
+      label: note ? w.tools.resumeNote : w.tools.editNote,
       icon: "file-text",
       onselect: () => {
         note ??= { parent, label, source: item };
@@ -1134,7 +1179,7 @@
     if (parent === null) return;
     const id = await createFolder(ctx.api, parent, name, ctx.signal);
     if (name.startsWith(".") && !settings.show_hidden)
-      ctx.toast(`${name} was created. Hidden items are not shown here.`);
+      ctx.toast(w.created.hidden(name));
     const pages = listing;
     if (pages?.folder !== parent) return;
     try {
@@ -1143,12 +1188,12 @@
       if (listing !== pages) return;
       // The folder exists; the live follow lists it once the connection is back.
       console.error(error);
-      ctx.toast(`${name} was created, but the list could not be refreshed.`);
+      ctx.toast(w.created.notListed(name));
       return;
     }
     if (listing !== pages) return;
     if (pages.has(id)) selected = [id];
-    else ctx.toast(`${name} was created. It is further down the list.`);
+    else ctx.toast(w.created.further(name));
   }
 
   /** The item the Rename dialog is for, kept while it closes. */
@@ -1162,7 +1207,7 @@
     await renameNode(ctx.api, item.id, name, ctx.signal);
     fileSearch.forgetPlaces();
     if (name.startsWith(".") && !settings.show_hidden)
-      ctx.toast(`${name} is hidden now. Hidden items are not shown here.`);
+      ctx.toast(w.renamed.hidden(name));
     listing?.edit((items) =>
       items.map((node) => (node.id === item.id ? { ...node, name } : node)),
     );
@@ -1171,7 +1216,7 @@
     if (!pages?.has(item.id) || pages.listed.whole) return;
     await pages.update([item.id], []).catch(logged);
     if (listing === pages && !pages.has(item.id) && !name.startsWith("."))
-      ctx.toast(`${name} is further down the list now.`);
+      ctx.toast(w.renamed.further(name));
   }
 
   /** On their way to the trash; a long selection takes a while and is sent only once. */
@@ -1200,15 +1245,10 @@
     selected = selected.filter((id) => !gone.has(id));
     if (gone.size > 0)
       ctx.toast(
-        gone.size === 1
-          ? `${managed.find((item) => gone.has(item.id))?.name ?? "1 item"} moved to the trash.`
-          : `${String(gone.size)} items moved to the trash.`,
+        w.trashed(managed.find((item) => gone.has(item.id))?.name, gone.size),
       );
     if (failed > 0)
-      ctx.toast(
-        `${String(failed)} ${failed === 1 ? "item" : "items"} could not be moved to the trash.`,
-        { kind: "error" },
-      );
+      ctx.toast(w.notTrashed(failed), { kind: "error" });
   }
 
   /** The ids "Move to…" is moving, fixed when it opens; the dialog is open while `moveOpen`. */
@@ -1228,10 +1268,13 @@
   /** The moving items that are still in the shown folder. */
   const moveSources = $derived(among(moving));
 
-  function startMove(items: readonly FileNode[]): void {
+  let MoveDialog = $state.raw<(typeof import("./MoveDialog.svelte"))["default"]>();
+  async function startMove(items: readonly FileNode[]): Promise<void> {
     if (items.length === 0) return;
     moving = items.map((item) => item.id);
-    moveOpen = true;
+    MoveDialog ??= await lazily(w.pages.move, import("./MoveDialog.svelte"));
+    // Another folder may have been opened meanwhile, which empties `moving`.
+    moveOpen = MoveDialog !== undefined && moving.length > 0;
   }
 
   // Items trashed or moved away elsewhere leave the dialog; with none left there is nothing to move.
@@ -1239,7 +1282,7 @@
     if (!moveOpen || moving.length === 0 || moveSources.length > 0) return;
     moveOpen = false;
     moving = [];
-    ctx.toast("The selected items are no longer in this folder.", {
+    ctx.toast(w.refused.noLonger, {
       kind: "error",
     });
   });
@@ -1251,11 +1294,7 @@
     listing?.edit((items) => items.filter((node) => !gone.has(node.id)));
     selected = selected.filter((id) => !gone.has(id));
     moving = moving.filter((id) => !gone.has(id));
-    ctx.toast(
-      gone.size === 1
-        ? `${first?.name ?? "1 item"} moved to ${labelOf(destination)}.`
-        : `${String(gone.size)} items moved to ${labelOf(destination)}.`,
-    );
+    ctx.toast(w.moved(first?.name, gone.size, labelOf(destination)));
   }
 
   /** Whether focus is on something in this window. */
@@ -1279,12 +1318,6 @@
     const list = filesEl?.querySelector<HTMLElement>("[role=listbox]");
     (list ?? filesEl)?.focus({ preventScroll: true });
   }
-
-  /** What `refs` are, as a sentence's subject: the one item by name, or how many. */
-  const subject = (refs: readonly ObjectRef[]): string =>
-    refs.length === 1
-      ? (refs[0]?.title ?? "1 item")
-      : `${String(refs.length)} items`;
 
   /** A preview covers the folder. Fields and dialogs also keep their own clipboard commands. */
   function leaveClipboardToBrowser(event: Event): boolean {
@@ -1337,7 +1370,9 @@
       mode === "cut" ? items.filter((item) => item.origin === "managed") : items;
     if (takes.length === 0) {
       ctx.toast(
-        `${items.length === 1 ? (items[0]?.name ?? "This item") : "These items"} ${items.length === 1 ? "is" : "are"} on an external disk, which is read-only here.`,
+        items.length === 1 && items[0]
+          ? w.refused.external(items[0].name)
+          : w.refused.externalItems(items.length === 1),
         { kind: "error" },
       );
       return;
@@ -1348,11 +1383,7 @@
     event.preventDefault();
     data.setData(MARKER, token);
     data.setData("text/plain", nameList(refs));
-    ctx.toast(
-      mode === "cut"
-        ? `${subject(refs)} cut. Open a folder and paste to move ${refs.length === 1 ? "it" : "them"}.`
-        : `${subject(refs)} copied. Open a folder and paste to add a copy.`,
-    );
+    ctx.toast(w[mode](refs[0]?.title, refs.length));
   }
 
   /** Only one paste runs at a time; a second press while it runs would send the same items twice. */
@@ -1369,13 +1400,13 @@
     const effect = clip.mode === "cut" ? "move" : "copy";
     const above = new Set(ancestorsOf(folder));
     // The window can move on while the requests run; the message names where they went.
-    const where = view.kind === "folder" ? labelOf(view.folder) : "this folder";
+    const where = view.kind === "folder" ? labelOf(view.folder) : undefined;
     pasting = true;
     let here: ReadonlySet<string>;
     try {
       here = await (effect === "move" ? alreadyIn(folder, clip.items) : none);
     } catch (error) {
-      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error, w.unread).title, { kind: "error" });
       return;
     } finally {
       pasting = false;
@@ -1389,8 +1420,8 @@
     if (items.length === 0) {
       ctx.toast(
         effect === "move" && clip.items.every((item) => here.has(item.id))
-          ? "These items are already in this folder."
-          : `A folder cannot be ${effect === "move" ? "moved" : "copied"} into itself.`,
+          ? w.refused.already
+          : w.refused.intoItself(effect === "move"),
         { kind: "error" },
       );
       return;
@@ -1412,11 +1443,15 @@
           failures.filter(({ error }) => !isGone(error)).map(({ item }) => item),
         );
       refreshFolder(folder);
-      const failure = failureSentence(failures, effect === "move" ? "moved" : "copied");
+      const failure = failureSentence(failures, effect === "move" ? "moved" : "copied", w);
       if (failure) ctx.toast(failure, { kind: "error" });
       if (done.length > 0)
         ctx.toast(
-          `${subject(done)} ${effect === "move" ? "moved" : "copied"} to ${where}.`,
+          w[effect === "move" ? "moved" : "copied"](
+            done[0]?.title,
+            done.length,
+            where,
+          ),
         );
     } finally {
       pasting = false;
@@ -1442,12 +1477,12 @@
 
   /** The window's regions in F6 order; a closed or hidden one is skipped. */
   const REGIONS = [
-    "nav[aria-label=Places]",
-    "nav[aria-label=Breadcrumb]",
+    "nav.sidebar",
+    ".trail nav",
     ".search-bar",
     ".search-results",
     ".content",
-    "aside[aria-label=Details]",
+    "aside.details",
   ];
   const FOCUSABLE =
     'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
@@ -1622,7 +1657,7 @@
       open,
       openIn,
       details: showDetails,
-      move: startMove,
+      move: (items) => void startMove(items),
       rename: (item) => {
         renaming = item;
         renameOpen = true;
@@ -1630,7 +1665,7 @@
       trash: (items) => {
         void trash(items);
       },
-    });
+    }, t.actions);
   const sheetActions = $derived(acting ? actionsOn([acting]) : []);
 
   /** What the bar offers for the selected items. */
@@ -1638,6 +1673,9 @@
   const moveAction = $derived(offered.find((action) => action.id === "move"));
   const editAction = $derived(offered.find((action) => action.id === "edit-note"));
   const openWith = $derived(offered.filter(opensWith));
+  /** The app an "Open with" action is for; its own label says the whole sentence. */
+  const appOf = (action: MenuItem): string =>
+    openers.find((opener) => isFor(action, opener))?.name ?? action.label;
 
   /** The items a menu was asked for, and where. */
   let asked = $state.raw<{ ids: readonly string[]; at: Point } | null>(null);
@@ -1654,14 +1692,14 @@
 
   const newFolderItem = $derived<MenuItem>({
     id: "new-folder",
-    label: "New folder",
+    label: w.tools.newFolder,
     icon: "folder",
     disabled: !canCreate,
     onselect: startNaming,
   });
   const newNoteItem = $derived<MenuItem>({
     id: "new-note",
-    label: "New note",
+    label: w.tools.newNote,
     icon: "file-text",
     disabled: !canCreate,
     onselect: startNote,
@@ -1669,7 +1707,7 @@
   const uploadItems = $derived<MenuItem[]>([
     {
       id: "files",
-      label: "Upload files",
+      label: w.tools.uploadFiles,
       icon: "file",
       disabled: !canCreate,
       onselect: () => {
@@ -1678,7 +1716,7 @@
     },
     {
       id: "folder",
-      label: "Upload folder",
+      label: w.tools.uploadFolder,
       icon: "folder",
       disabled: !canCreate,
       onselect: () => {
@@ -1688,10 +1726,10 @@
     {
       // It has a folder of its own, so it does not depend on the one shown.
       id: "paperwork",
-      label: "Add paperwork",
+      label: w.tools.paperwork,
       icon: "file-text",
       onselect: async () => {
-        AddPaperwork = await lazily("Add paperwork", import("./AddPaperwork.svelte"));
+        AddPaperwork = await lazily(w.pages.paperwork, import("./AddPaperwork.svelte"));
       },
     },
   ]);
@@ -1699,36 +1737,41 @@
   const toolItems = $derived<MenuItem[]>([
     {
       id: "nextcloud",
-      label: "Preview Nextcloud folder",
+      label: w.tools.preview,
       icon: "folder",
       onselect: async () => {
-        NextcloudPreview = await lazily("The folder preview", import("./NextcloudPreview.svelte"));
+        NextcloudPreview = await lazily(w.pages.preview, import("./NextcloudPreview.svelte"));
       },
     },
-    {
-      id: "note",
-      label: note ? "Resume note" : "Edit offline note",
-      icon: "file-text",
-      disabled: !note && !canCreate,
-      onselect: () => {
-        if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
-        editing = true;
-      },
-    },
+    // Where nothing can be added, only a note that is already open can go on.
+    ...(closed && !note
+      ? []
+      : [
+          {
+            id: "note",
+            label: note ? w.tools.resumeNote : w.tools.offlineNote,
+            icon: "file-text" as const,
+            disabled: !note && !canCreate,
+            onselect: () => {
+              if (!note && uploadTarget.folder) note = { parent: uploadTarget.folder, label: dropLabel };
+              editing = true;
+            },
+          },
+        ]),
     {
       id: "bills",
-      label: "Private bills",
+      label: w.tools.bills,
       icon: "search",
       onselect: async () => {
-        Bills = await lazily("Private bills", import("./Bills.svelte"));
+        Bills = await lazily(w.pages.bills, import("./Bills.svelte"));
       },
     },
     {
       id: "requests",
-      label: "File requests",
+      label: w.tools.requests,
       icon: "upload",
       onselect: async () => {
-        Requests = await lazily("File requests", import("./Requests.svelte"));
+        Requests = await lazily(w.pages.requests, import("./Requests.svelte"));
       },
     },
     // A household setting: the server refuses anyone else.
@@ -1736,7 +1779,7 @@
       ? [
           {
             id: "read-scans",
-            label: "Read scans",
+            label: w.tools.scans,
             icon: "search" as const,
             onselect: () => {
               scans = true;
@@ -1756,13 +1799,13 @@
         ctx.navigate(place.path);
       },
     })),
-    { id: "search", label: "Search files", icon: "search", onselect: openSearch },
+    { id: "search", label: w.tools.search, icon: "search", onselect: openSearch },
     ...(onPage
       ? []
       : [
           {
             id: "view",
-            label: mode === "list" ? "Show as grid" : "Show as list",
+            label: mode === "list" ? w.tools.grid : w.tools.list,
             icon: mode === "list" ? ("grid" as const) : ("list" as const),
             onselect: () => {
               show(mode === "list" ? "grid" : "list");
@@ -1770,21 +1813,21 @@
           },
         ]),
     ...(view.kind === "folder"
-      ? sortItems(sort, descending, onsort)
+      ? sortItems(sort, descending, onsort, t.sorts)
       : []),
     ...(view.kind === "place"
       ? []
       : [
           {
             id: "details",
-            label: "Details",
+            label: w.tools.details,
             icon: "info" as const,
             onselect: () => {
               details = !details;
             },
           },
         ]),
-    // The folder's own tools below hold "Resume note" already.
+    // The folder's own tools below resume the note already.
     ...(editAction && !toolItems.some((item) => item.label === editAction.label && view.kind === "folder")
       ? [{ id: "edit", label: editAction.label, icon: "file-text" as const, onselect: editAction.onselect }]
       : []),
@@ -1828,7 +1871,7 @@
     event.preventDefault();
     if (inspecting || editing) return;
     if (searching) {
-      ctx.toast("Close the search to add files to a folder.", { kind: "error" });
+      ctx.toast(w.refused.searching, { kind: "error" });
       return;
     }
     void upload(uploadTarget, (parent) => fromDrop(data, parent));
@@ -1845,12 +1888,9 @@
   {/if}
   {#if openWith.length > 0}
     <MenuButton
-      label="Open with"
+      label={w.tools.openWith}
       {size}
-      items={openWith.map((action) => ({
-        ...action,
-        label: action.label.replace("Open with ", ""),
-      }))}
+      items={openWith.map((action) => ({ ...action, label: appOf(action) }))}
     />
   {/if}
 {/snippet}
@@ -1878,16 +1918,16 @@
           {@const up = !details && typeof ctx.objects.save === "function"}
           <span class="back">
             <IconButton
-              label={up ? "Up a folder" : "Back"}
+              label={up ? w.upFolder : w.back}
               icon={up ? "chevron-up" : "chevron-left"}
               onclick={back}
             />
           </span>
         {/if}
         <div class="trail">
-          {#if crumbs.length > 0}
+          {#if heading.length > 0}
             <Breadcrumbs
-              items={crumbs}
+              items={heading}
               attach={(el: HTMLElement, item: BreadcrumbItem) => {
                 const node = trail[crumbs.indexOf(item)];
                 return node && canReceive(node)
@@ -1903,30 +1943,30 @@
         </div>
       </div>
       {#if menus}
-        {#if view.kind === "folder" && !viewOnly}
+        {#if view.kind === "folder" && !closed}
           <MenuButton
-            label="Add"
+            label={w.tools.add}
             icon="plus"
             items={[newFolderItem, newNoteItem, ...uploadItems]}
           />
         {/if}
-        <MenuButton label="More" icon="more" items={moreItems} />
+        <MenuButton label={w.tools.more} icon="more" items={moreItems} />
       {:else}
-        {#if viewOnly}
-          <MenuButton label="More" items={toolItems} />
+        {#if closed}
+          <MenuButton label={w.tools.more} items={toolItems} />
         {:else if view.kind === "folder"}
           <Button disabled={!canCreate} onclick={startNaming}>
             <Icon name="folder" size="sm" />
-            New folder
+            {w.tools.newFolder}
           </Button>
           {#if !crowded}
             <Button disabled={!canCreate} onclick={startNote}>
               <Icon name="file-text" size="sm" />
-              New note
+              {w.tools.newNote}
             </Button>
           {/if}
           <MenuButton
-            label="Upload"
+            label={w.tools.upload}
             variant="primary"
             items={[...(crowded ? [newNoteItem] : []), ...uploadItems, ...toolItems]}
           />
@@ -1940,15 +1980,15 @@
               editing = true;
             }}
           >
-            Resume note
+            {w.tools.resumeNote}
           </Button>
         {/if}
-        <Toolbar label="View">
+        <Toolbar label={w.tools.view}>
           {#if !onPage}
             <span class="switch">
               {#each ["list", "grid"] as const as choice (choice)}
                 <IconButton
-                  label="Show as {choice}"
+                  label={w.tools[choice]}
                   icon={choice}
                   aria-pressed={mode === choice}
                   onclick={() => {
@@ -1958,10 +1998,10 @@
               {/each}
             </span>
           {/if}
-          <IconButton label="Search files" icon="search" onclick={openSearch} />
+          <IconButton label={w.tools.search} icon="search" onclick={openSearch} />
           {#if view.kind !== "place"}
             <IconButton
-              label="Details"
+              label={w.tools.details}
               icon="info"
               aria-pressed={details}
               onclick={() => {
@@ -1992,7 +2032,7 @@
           onclose={closeSearch}
           ondown={focusFirstHit}
           onenter={openFirstHit}
-          scope={origin === null ? null : (originName ?? "this folder")}
+          scope={origin === null ? null : (originName ?? t.search.here)}
           scoped={searching.folder !== null}
           onscope={limitSearch}
         />
@@ -2001,7 +2041,7 @@
         <SearchPane
           search={found}
           {formats}
-          scope={searching.folder === null ? null : (originName ?? "this folder")}
+          scope={searching.folder === null ? null : (originName ?? t.search.here)}
           onopen={openHit}
           onfolder={showHit}
           onup={() => {
@@ -2024,17 +2064,17 @@
       {@attach (el: HTMLElement) => folderTarget(el, dropFolder, dropLabel)}
     >
       {#if view.kind === "loading"}
-        <div class="center"><Spinner label="Loading" /></div>
+        <div class="center"><Spinner label={w.loading} /></div>
       {:else if view.kind === "failed"}
         <ProblemView problem={view.problem} onretry={retry} />
         {#if view.problem.type === "about:blank"}
           <!-- A problem the client raised has no type that offers a retry. -->
-          <div class="center"><Button onclick={retry}>Try again</Button></div>
+          <div class="center"><Button onclick={retry}>{w.tryAgain}</Button></div>
         {/if}
       {:else if view.kind === "place"}
         {#if view.key === "mounts"}
           {#await import("./Mounts.svelte")}
-            <div class="center"><Spinner label="Loading" /></div>
+            <div class="center"><Spinner label={w.loading} /></div>
           {:then { default: Mounts }}
             <Mounts
               {ctx}
@@ -2045,11 +2085,11 @@
               onopen={go}
             />
           {:catch error}
-            <ProblemView problem={toProblem(error)} onretry={retry} />
+            <ProblemView problem={toProblem(error, w.unread)} onretry={retry} />
           {/await}
         {:else if view.key === "paperwork"}
           {#await import("./PaperworkList.svelte")}
-            <div class="center"><Spinner label="Loading" /></div>
+            <div class="center"><Spinner label={w.loading} /></div>
           {:then { default: PaperworkList }}
             <PaperworkList
               {ctx}
@@ -2064,17 +2104,19 @@
               }}
             />
           {:catch error}
-            <ProblemView problem={toProblem(error)} onretry={retry} />
+            <ProblemView problem={toProblem(error, w.unread)} onretry={retry} />
           {/await}
         {:else}
           {#key route.path}
-            <PlaceList {ctx} place={view} onopen={openEntry} />
+            {#if PlaceList && place}
+              <PlaceList {ctx} {place} onopen={openEntry} />
+            {/if}
           {/key}
         {/if}
       {:else}
         {@const folder = view.folder.id}
         <Items
-          {...viewOnly ? { emptyHint: "" } : {}}
+          {...closed ? { emptyHint: "" } : {}}
           {previews}
           sharing={shared.column ? shared.rows : undefined}
           onvisible={(visible: readonly string[], order: readonly string[]) => {
@@ -2118,7 +2160,7 @@
         <p data-summary>{summary}</p>
         {#if gathering}
           <Button variant="quiet" size="sm" onclick={() => gathering?.abort()}>
-            Cancel
+            {w.cancel}
           </Button>
         {/if}
         {#if menus && moveAction}
@@ -2133,16 +2175,16 @@
     </div>
     <NameDialog
       bind:open={naming}
-      title="New folder"
-      action="Create"
-      initial="New folder"
+      title={w.tools.newFolder}
+      action={w.dialogs.create}
+      initial={w.tools.newFolder}
       submit={newFolder}
     />
     <NameDialog
       bind:open={namingNote}
-      title="New note"
-      action="Write note"
-      initial="New note"
+      title={w.tools.newNote}
+      action={w.dialogs.write}
+      initial={w.tools.newNote}
       submit={nameNote}
       onclose={() => {
         // Opening after the name dialog is gone lets the editor return focus to its opener.
@@ -2151,12 +2193,12 @@
     />
     <NameDialog
       bind:open={renameOpen}
-      title="Rename"
-      action="Rename"
+      title={w.dialogs.rename}
+      action={w.dialogs.rename}
       initial={renaming?.name ?? ""}
       submit={rename}
     />
-    {#if view.kind === "folder"}
+    {#if view.kind === "folder" && MoveDialog}
       <MoveDialog
         bind:open={moveOpen}
         api={ctx.api}
@@ -2173,9 +2215,12 @@
     {/if}
     <Menu
       id="{menuId}-items"
-      label={askedItems.length === 1 && askedItems[0]
-        ? `Actions for ${labelOf(askedItems[0])}`
-        : `Actions for ${String(askedItems.length)} items`}
+      label={w.actionsFor(
+        askedItems.length === 1 && askedItems[0]
+          ? labelOf(askedItems[0])
+          : undefined,
+        askedItems.length,
+      )}
       items={actionsOn(askedItems)}
       at={askedItems.length > 0 ? (asked?.at ?? null) : null}
       ontoggle={(opened: boolean) => {
@@ -2223,7 +2268,7 @@
                 }}
               />
             {:catch}
-              <p role="status">Could not load earlier saves.</p>
+              <p role="status">{w.unread.saves}</p>
             {/await}
           {/key}
         {/if}
@@ -2246,26 +2291,26 @@
                 }}
               />
             {:catch}
-              <p role="status">Could not load sender, date and amount.</p>
+              <p role="status">{w.unread.paperwork}</p>
             {/await}
           {/key}
         {/if}
       {/snippet}
       {#snippet archive(item: FileNode)}
-        {#if item.kind === "folder" && item.available && item.origin === "managed"}
+        {#if item.kind === "folder" && item.available}
           {#key item.id}
             <div class="take-out">
-              {#if !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
+              {#if item.origin === "managed" && !ctx.objects.save && typeof Reflect.get(window, "showDirectoryPicker") === "function"}
                 <Button
                   variant="secondary"
                   onclick={() => {
                     exporting = { folder: item.id, label: labelOf(item), space: currentSpace };
                   }}
                 >
-                  Export folder…
+                  {w.tools.exportFolder}
                 </Button>
               {/if}
-              <FolderDownload {ctx} folder={item} label={labelOf(item)} action="Download ZIP" />
+              <FolderDownload {ctx} folder={item} label={labelOf(item)} action={w.tools.download} />
             </div>
           {/key}
         {/if}
@@ -2318,7 +2363,7 @@
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <section
     class="preview"
-    aria-label={`Preview of ${previewing.name}`}
+    aria-label={w.previewOf(previewing.name)}
     tabindex="-1"
     onkeydown={onpreviewkey}
     {@attach (el: HTMLElement) => {

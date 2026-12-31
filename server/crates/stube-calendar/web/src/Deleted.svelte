@@ -10,7 +10,9 @@
     type Calendar,
   } from "./api.ts";
   import { clientOf, local, newKey } from "./client.ts";
+  import { texts } from "./texts/index.ts";
 
+  const t = texts();
   let {
     ctx,
     done,
@@ -29,14 +31,16 @@
   const locale = $derived(ctx.session.locale);
   const until = ({ restorable_until: day }: Calendar) =>
     day
-      ? `, until ${new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(new Date(day))}`
+      ? t.deleted.until(
+          new Intl.DateTimeFormat(locale, { dateStyle: "long" }).format(new Date(day)),
+        )
       : "";
 
   /** What a person can do about a failure that did not end their access. */
   function refused(error: unknown, words: string) {
     if (ctx.signal.aborted) return;
     if (signedOut(error))
-      failed = "You are signed out. Reload the page and sign in again.";
+      failed = t.deleted.signedOut;
     else if (error instanceof ProblemError && error.status === 403)
       done(undefined, error);
     else failed = words;
@@ -46,7 +50,7 @@
     try {
       places = await calendars(ctx, true);
     } catch (error) {
-      refused(error, "Could not load the deleted calendars.");
+      refused(error, t.deleted.loadFailed);
     }
   }
 
@@ -62,11 +66,11 @@
     } catch (error) {
       if (error instanceof ProblemError && error.status === 404) {
         await load();
-        failed ??= `“${place.name}” cannot be restored any more.`;
+        failed ??= t.deleted.tooLate(place.name);
       } else
         refused(
           error,
-          "The server did not answer, so it is not known whether it was restored. Try again: it is restored only once.",
+          t.unanswered.restored,
         );
     } finally {
       busy = undefined;
@@ -86,8 +90,8 @@
       if (!open) done();
     }
   }
-  title="Deleted calendars"
-  description="You can restore a calendar for 30 days, with all its events. Only you see it then."
+  title={t.deleted.title}
+  description={t.deleted.description}
 >
   <div bind:this={list} tabindex="-1">
     {#if failed}<p role="alert">{failed}</p>{/if}
@@ -102,20 +106,20 @@
             </span>
             <Button
               size="sm"
-              aria-label={`Restore ${place.name}`}
+              aria-label={t.deleted.restoreOne(place.name)}
               disabled={busy !== undefined}
               loading={busy === place.id}
               onclick={() => void restore(place)}
             >
-              Restore
+              {t.deleted.restore}
             </Button>
           </li>
         {/each}
       </ul>
     {:else if places}
-      <p class="none">You have no deleted calendars.</p>
+      <p class="none">{t.deleted.none}</p>
     {:else if !failed}
-      <Spinner label="Loading deleted calendars" />
+      <Spinner label={t.deleted.loading} />
     {/if}
   </div>
   {#snippet actions()}
@@ -126,7 +130,7 @@
           void load();
         }}
       >
-        Try again
+        {t.tryAgain}
       </Button>
     {/if}
     <Button
@@ -135,7 +139,7 @@
         done();
       }}
     >
-      Close
+      {t.close}
     </Button>
   {/snippet}
 </Dialog>

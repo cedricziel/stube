@@ -171,4 +171,25 @@ abstract class BackupRulesWords {
 
   /// A shared album holds up the check, naming the restore when nothing else did.
   String albumHoldsUp({required bool saidRestore});
+
+  /// The switch of the notice for a stuck backup.
+  String get stuckSwitch;
+
+  /// Under that switch: what the notice can and cannot tell.
+  String get stuckSwitchNote;
+
+  /// The phone shows no notifications of this app.
+  String get stuckNotAllowed;
+
+  /// The button to the phone's notification settings.
+  String get openNotificationSettings;
+
+  /// The name of the notification's channel in Android's settings.
+  String get stuckChannel;
+
+  /// The notice's first line, shown on a locked phone.
+  String get stuckTitle;
+
+  /// Its second line.
+  String get stuckBody;
 }

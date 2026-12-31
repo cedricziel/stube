@@ -200,12 +200,19 @@ pub fn principal_with(account: &Principal, scopes: &[&str]) -> Principal {
 /// The authorization engine over the core built-ins and the Files types.
 #[must_use]
 pub fn engine() -> Engine {
+    engine_with("files", &[])
+}
+
+/// [`engine`] with the types of one more `module`.
+#[must_use]
+pub fn engine_with(module: &'static str, types: &[stube_sdk::authz::AuthzTypeDef]) -> Engine {
     let core = stube_authz::builtins::builtins();
     let files = stube_files::authz::types();
     let schema = stube_authz::schema::compile(
         core.iter()
             .map(|d| (stube_sdk::CORE_ID, d))
-            .chain(files.iter().map(|d| ("files", d))),
+            .chain(files.iter().map(|d| ("files", d)))
+            .chain(types.iter().map(|d| (module, d))),
     )
     .unwrap();
     Engine::new(Arc::new(schema))
@@ -1773,6 +1780,7 @@ pub async fn send_raw(
 pub struct FakeThumbnails {
     answer: std::sync::Mutex<Option<Thumbnail>>,
     full: std::sync::atomic::AtomicBool,
+    refused: std::sync::atomic::AtomicBool,
     asked: std::sync::Mutex<Vec<(GlobalId, BlobHash, String, ThumbnailSize)>>,
 }
 
@@ -1785,6 +1793,12 @@ impl FakeThumbnails {
     /// Makes every later request find the disk full.
     pub fn fill_the_disk(&self) {
         self.full.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Makes every later request find that the content is not for the one who asks.
+    pub fn refuse(&self) {
+        self.refused
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// The requests so far.
@@ -1821,6 +1835,9 @@ impl Thumbnails for FakeThumbnails {
                 return Err(BlobError::InsufficientStorage {
                     scope: stube_sdk::QuotaScope::Instance,
                 });
+            }
+            if self.refused.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(BlobError::NotFound);
             }
             Ok(self
                 .answer

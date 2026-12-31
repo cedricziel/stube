@@ -82,6 +82,7 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
     this.headingFocus,
     this.headingMonth,
     this.controller,
+    this.header,
     super.key,
   });
 
@@ -156,6 +157,9 @@ class PhotosLibraryTimelineGrid extends StatefulWidget {
   /// The list's scroll position, when the caller wants to move it.
   final ScrollController? controller;
 
+  /// What leads the list and scrolls away with it.
+  final Widget? header;
+
   @override
   State<PhotosLibraryTimelineGrid> createState() =>
       _PhotosLibraryTimelineGridState();
@@ -171,6 +175,18 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   _PhotosLibraryCut? _cutRows;
   Object? _rowsInput;
   String? _anchorId;
+
+  final _headerKey = GlobalKey();
+
+  /// The header's height as last laid out: the rows start that far down.
+  double _lead = 0;
+
+  /// The list position of [rowOffset]; the newest end keeps the header in view.
+  double _at(double rowOffset) => rowOffset <= 0 ? 0 : rowOffset + _lead;
+
+  /// How far [position] is into the rows.
+  double _inRows(ScrollPosition position) =>
+      math.max(0, position.pixels - _lead);
 
   /// The top photo while its month is being read again, until someone scrolls.
   PhotosTimelineAnchor? _held;
@@ -249,10 +265,11 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     final position = _controller.position;
     final height = rows!.metrics.tileExtent;
     var target = position.pixels;
-    if (row.offset < target) {
-      target = row.offset;
-    } else if (row.offset + height > target + position.viewportDimension) {
-      target = row.offset + height - position.viewportDimension;
+    final top = row.offset + _lead;
+    if (top < target) {
+      target = _at(row.offset);
+    } else if (top + height > target + position.viewportDimension) {
+      target = top + height - position.viewportDimension;
     }
     target = target.clamp(position.minScrollExtent, position.maxScrollExtent);
     if ((target - position.pixels).abs() < 0.01) return true;
@@ -278,7 +295,9 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     final rows = _cutRows?.rows;
     final offset = rows == null ? null : target(rows);
     if (offset == null || !_controller.hasClients) return;
-    _controller.jumpTo(math.min(offset, _controller.position.maxScrollExtent));
+    _controller.jumpTo(
+      math.min(_at(offset), _controller.position.maxScrollExtent),
+    );
     // After the jump, whose scroll start lets go of an earlier one.
     _pin = target;
   }
@@ -353,15 +372,20 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       metrics.columns,
       metrics.tileExtent,
       metrics.monthHeadingExtent,
-      metrics.dayHeadingExtent,
     );
     final old = _cutRows;
     if (old != null && input == _rowsInput) return old;
     _rowsInput = input;
     // Grouped once here: rows are built one at a time while scrolling.
-    final groups = [
+    final shown = [
       for (final month in widget.months)
-        month.items == null ? null : _groupByLocalDay(month.items!),
+        month.items == null
+            ? null
+            : [
+                for (final group in _groupByLocalDay(month.items!))
+                  for (final (i, item) in group.items.indexed)
+                    (item: item, day: group.day, first: i == 0),
+              ],
     ];
     final rows = PhotosTimelineRows(
       months: [
@@ -369,38 +393,37 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           PhotosTimelineMonthRows(
             widget.months[m].key,
             count: widget.months[m].count,
-            days: groups[m] == null
+            ids: shown[m] == null
                 ? null
                 : [
-                    for (final group in groups[m]!)
-                      [
-                        for (final item in group.items)
-                          PhotosLibraryTileReturn.keyOf(item),
-                      ],
+                    for (final (:item, day: _, first: _) in shown[m]!)
+                      PhotosLibraryTileReturn.keyOf(item),
                   ],
           ),
       ],
       metrics: metrics,
     );
-    final cut = _cutRows = _PhotosLibraryCut(rows, groups);
+    final cut = _cutRows = _PhotosLibraryCut(rows, shown);
     _scheduleRefresh();
     // At the very top, new photos are what the person wants to see.
     if (old != null && _controller.hasClients) {
       final position = _controller.position;
       final pinned = _pin?.call(rows);
       if (pinned != null) {
-        final end = rows.extent + trailing - position.viewportDimension;
+        final end = _lead + rows.extent + trailing - position.viewportDimension;
         position.correctBy(
-          math.max(0.0, math.min(pinned, end)) - position.pixels,
+          math.max(0.0, math.min(_at(pinned), end)) - position.pixels,
         );
-      } else if (position.pixels > 0) {
+      } else if (position.pixels > _lead) {
         final anchor =
-            _held ?? old.rows.anchorAt(position.pixels, keep: _anchorId);
+            _held ?? old.rows.anchorAt(_inRows(position), keep: _anchorId);
         final offset = anchor == null ? null : rows.offsetFor(anchor);
         _anchorId = anchor?.id;
         _held = anchor != null && rows.awaits(anchor) ? anchor : null;
         // Moved before this frame lays out, so nothing is seen to jump.
-        if (offset != null) position.correctBy(offset - position.pixels);
+        if (offset != null) {
+          position.correctBy(_at(offset) - position.pixels);
+        }
       }
     }
     return cut;
@@ -412,6 +435,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refreshScheduled = false;
       if (!mounted) return;
+      final header = _headerKey.currentContext?.findRenderObject();
+      _lead = header is RenderBox && header.hasSize ? header.size.height : 0;
       _visibilityChanges.value++;
       _report();
     });
@@ -425,8 +450,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     if (rows == null || !_controller.hasClients) return;
     final position = _controller.position;
     final seen = rows.monthsBetween(
-      position.pixels,
-      position.pixels + position.viewportDimension,
+      _inRows(position),
+      math.max(0, position.pixels - _lead + position.viewportDimension),
     );
     if (!_moving && seen != null && seen != _inView) {
       _inView = seen;
@@ -435,12 +460,12 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     final title = _title;
     if (title == null) return;
     String? shown;
-    final top = rows.rowAt(position.pixels);
+    final top = rows.rowAt(_inRows(position));
     if (top >= 0) {
       final row = rows.rows[top];
       final headingGone =
           row.kind != PhotosTimelineRowKind.month ||
-          position.pixels >= row.offset + row.extent;
+          _inRows(position) >= row.offset + row.extent;
       if (headingGone) shown = _monthName(rows.months[row.month].key);
     }
     if (shown == _published && (shown == null || title.value == shown)) return;
@@ -507,7 +532,6 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
           initialColumns: StubeMediaGridDensity.columnsFor(width),
           builder: (columns) {
             final inner = width - tokens.space5 * 2;
-            final padding = tokens.space4 + tokens.space2;
             final actions = widget.months.any(
               (m) =>
                   (m.selectable && widget.onSelect != null) ||
@@ -583,9 +607,6 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                     (width - tokens.space1 / 2 * (columns - 1)) / columns,
                 rowSpacing: tokens.space1 / 2,
                 monthHeadingExtent: tokens.space2 * 2 + block,
-                dayHeadingExtent:
-                    padding +
-                    _textSize('0', theme.textTheme.titleSmall, inner).height,
               ),
               tokens.space5,
             );
@@ -599,7 +620,7 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
   /// The month of the row at [offset], from the bucket list.
   String? _monthAt(double offset) {
     final rows = _cutRows?.rows;
-    final at = rows?.rowAt(offset) ?? -1;
+    final at = rows?.rowAt(math.max(0, offset - _lead)) ?? -1;
     return at < 0 ? null : _monthName(rows!.months[rows.rows[at].month].key);
   }
 
@@ -674,6 +695,10 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
       controller: _controller,
       physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
+        if (widget.header case final header?)
+          SliverToBoxAdapter(
+            child: KeyedSubtree(key: _headerKey, child: header),
+          ),
         _PhotosLibraryRowList(
           rows: rows,
           delegate: _PhotosLibraryRowDelegate(
@@ -704,18 +729,18 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     final theme = Theme.of(context);
     final headingPadding = EdgeInsets.fromLTRB(
       tokens.space5,
-      tokens.space4,
+      tokens.space2,
       tokens.space5,
       tokens.space2,
     );
     final items = month.items;
-    final groups = cut.groups[row.month];
+    final pictures = cut.shown[row.month];
     switch (row.kind) {
       case PhotosTimelineRowKind.month:
         final shown = items?.length ?? month.count;
         final select = month.selectable ? widget.onSelect : null;
         return Padding(
-          padding: headingPadding.copyWith(top: tokens.space2),
+          padding: headingPadding,
           child: _PhotosLibraryMonthBlock(
             stacked: stacked,
             monthLabel: _monthName(month.key),
@@ -737,26 +762,8 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                     : () => select(month.key)),
           ),
         );
-      case PhotosTimelineRowKind.day:
-        if (groups == null) return const SizedBox.expand();
-        final day = groups[row.day!].day;
-        return Padding(
-          padding: headingPadding,
-          child: Semantics(
-            header: true,
-            label: localizations.formatFullDate(day),
-            excludeSemantics: true,
-            child: Text(
-              localizations.formatMediumDate(day),
-              style: theme.textTheme.titleSmall,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        );
       case PhotosTimelineRowKind.tiles:
         final size = cut.rows.metrics.tileExtent;
-        final group = groups?[row.day!];
         return Align(
           alignment: AlignmentDirectional.topStart,
           child: SizedBox(
@@ -769,15 +776,14 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
                   if (i > 0) SizedBox(width: tokens.space1 / 2),
                   SizedBox(
                     width: size,
-                    child: group == null
+                    child: pictures == null
                         ? ExcludeSemantics(
                             child: ColoredBox(
                               color: theme.colorScheme.surfaceContainerHighest,
                             ),
                           )
-                        : _tile(
-                            group.items[row.first + i],
-                            group.day,
+                        : _cell(
+                            pictures[row.first + i],
                             selectable: month.selectable,
                           ),
                   ),
@@ -789,11 +795,61 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
     }
   }
 
+  /// The date of a day's chip. A day of an older year than the newest month
+  /// names it, since its month heading may have scrolled away.
+  String _chipDate(DateTime day, MaterialLocalizations localizations) {
+    // Months come newest first.
+    final newest = _monthFromKey(widget.months.first.key).year;
+    return day.year == newest
+        ? localizations.formatShortMonthDay(day)
+        : localizations.formatShortDate(day);
+  }
+
+  /// A tile, and on the first of a day the day's heading for a screen reader,
+  /// read before it.
+  Widget _cell(_PhotosLibraryPicture picture, {required bool selectable}) {
+    final (:item, :day, :first) = picture;
+    final localizations = MaterialLocalizations.of(context);
+    final tokens = Theme.of(context).extension<StubeTokens>()!;
+    return Semantics(
+      container: first,
+      explicitChildNodes: first,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Semantics(
+            sortKey: first ? const OrdinalSortKey(1) : null,
+            child: _tile(
+              item,
+              day,
+              selectable: selectable,
+              dateChip: first ? _chipDate(day, localizations) : null,
+            ),
+          ),
+          if (first)
+            PositionedDirectional(
+              top: 0,
+              start: 0,
+              child: Semantics(
+                container: true,
+                header: true,
+                sortKey: const OrdinalSortKey(0),
+                label: localizations.formatFullDate(day),
+                child: SizedBox.square(dimension: tokens.targetMin),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _tile(
     PhotosTimelineBucketItem item,
     DateTime day, {
     required bool selectable,
+    String? dateChip,
   }) => _PhotosLibraryTile(
+    dateChip: dateChip,
     onLongPress: selectable ? widget.onLongPress : null,
     menu: widget.menuOf?.call(item, selectable: selectable),
     key: ValueKey(PhotosLibraryTileReturn.keyOf(item)),
@@ -814,17 +870,17 @@ class _PhotosLibraryTimelineGridState extends State<PhotosLibraryTimelineGrid> {
 /// The rows of one layout with what building them needs, made once per change:
 /// the list rebuilds whenever a thumbnail arrives.
 class _PhotosLibraryCut {
-  _PhotosLibraryCut(this.rows, this.groups) {
+  _PhotosLibraryCut(this.rows, this.shown) {
     for (var i = 0; i < rows.rows.length; i++) {
       final row = rows.rows[i];
       final month = rows.months[row.month];
-      final days = month.days;
+      final ids = month.ids;
       // A row keeps its element, and its tiles their thumbnails, while rows
       // arrive above it: it is named by what it shows, not where it is.
       final key = ValueKey(
-        days != null && row.kind == PhotosTimelineRowKind.tiles
-            ? '${month.key}/${days[row.day!][row.first]}'
-            : '${month.key}/${row.kind.name}/${row.day}/${row.first}',
+        ids != null && row.kind == PhotosTimelineRowKind.tiles
+            ? '${month.key}/${ids[row.first]}'
+            : '${month.key}/${row.kind.name}/${row.first}',
       );
       keys.add(key);
       indexes[key] = i;
@@ -833,8 +889,8 @@ class _PhotosLibraryCut {
 
   final PhotosTimelineRows rows;
 
-  /// Each month's days, or null while it is not loaded.
-  final List<List<_PhotosLibraryDayGroup>?> groups;
+  /// Each month's pictures in the order shown, or null while it is not loaded.
+  final List<List<_PhotosLibraryPicture>?> shown;
 
   final List<Key> keys = [];
   final Map<Key, int> indexes = {};

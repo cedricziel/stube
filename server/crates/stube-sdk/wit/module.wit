@@ -1,4 +1,4 @@
-package stube:core@1.48.0;
+package stube:core@1.55.0;
 
 interface module-types {
   resource module-context;

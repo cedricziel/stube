@@ -14,7 +14,8 @@
 //!
 //! The named exceptions: API documents (JSON, problem, event stream) get no disposition, and
 //! the answers to `WebDAV` methods such as `PROPFIND`, which no browser loads by itself, keep
-//! their type.
+//! their type. The page that says why a guest's download failed ([`OwnPage`]) is Stube's own,
+//! with fixed words and a policy of its own, and stays as it is.
 
 use axum::Router;
 use axum::extract::Request;
@@ -24,6 +25,8 @@ use http::header::{
     CONTENT_DISPOSITION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
 };
 use http::{HeaderMap, HeaderValue, Method, StatusCode};
+
+use crate::link_form::OwnPage;
 
 const OPAQUE: &str = "application/octet-stream";
 
@@ -43,6 +46,9 @@ async fn decide(request: Request, next: Next) -> Response {
     // A browser loads a page, script or picture with these methods only.
     let loaded = matches!(*request.method(), Method::GET | Method::HEAD | Method::POST);
     let mut response = next.run(request).await;
+    if response.extensions().get::<OwnPage>().is_some() {
+        return response;
+    }
     let body = matches!(
         response.status(),
         StatusCode::OK | StatusCode::PARTIAL_CONTENT

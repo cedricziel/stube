@@ -8,6 +8,15 @@ import 'backup_status_reader.dart';
 /// How long automatic backup may go without a success before the person is told.
 const overdueBackupAfter = Duration(hours: 24);
 
+/// The stop reasons that only wait for the phone itself.
+const waitsForPhoneReasons = {
+  'waiting-for-wifi',
+  'waiting-for-charger',
+  'battery-saver',
+  'offline',
+  'roaming',
+};
+
 /// Automatic backup is on and has not succeeded for [overdueBackupAfter].
 final class OverdueBackup {
   /// Nothing succeeded since [since]; the newest try since then stopped for [stopReason].
@@ -21,13 +30,7 @@ final class OverdueBackup {
 
   /// Whether the newest try only waits for the phone: for a network or power as the person chose,
   /// or for any connection at all. Nobody has to act, and the home server is not the reason.
-  bool get waitsForPhone => const {
-    'waiting-for-wifi',
-    'waiting-for-charger',
-    'battery-saver',
-    'offline',
-    'roaming',
-  }.contains(stopReason);
+  bool get waitsForPhone => waitsForPhoneReasons.contains(stopReason);
 }
 
 /// Whether the account's automatic backup is overdue, from its files in [durable]. Null when it is

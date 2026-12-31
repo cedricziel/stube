@@ -266,4 +266,31 @@ class GermanBackupRulesWords extends BackupRulesWords {
       'Ein geteiltes Album hält die Prüfung '
       '${_say('deiner', 'Ihrer')} Fotos auf'
       '${saidRestore ? '' : ', nachdem Stube wiederhergestellt wurde'}.';
+
+  @override
+  String get stuckSwitch => 'Melden, wenn die Sicherung hängt';
+
+  @override
+  String get stuckSwitchNote =>
+      'Eine Mitteilung, wenn Fotos einen Tag lang warten und nichts gesichert '
+      'wurde. Fotos, die seit dem letzten Start von Stube Photos dazukamen, '
+      'zählen noch nicht mit.';
+
+  @override
+  String get stuckNotAllowed =>
+      'Mitteilungen sind für Stube Photos ausgeschaltet.';
+
+  @override
+  String get openNotificationSettings => 'Einstellungen öffnen';
+
+  @override
+  String get stuckChannel => 'Sicherung hängt';
+
+  @override
+  String get stuckTitle => 'Die Sicherung hängt';
+
+  @override
+  String get stuckBody =>
+      'Seit einem Tag wurde nichts gesichert. ${_say('Öffne', 'Öffnen Sie')} '
+      'Stube Photos, um nachzusehen.';
 }

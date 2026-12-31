@@ -31,6 +31,8 @@ pub struct Backend {
     local_root: Option<PathBuf>,
     /// How much room there is to write.
     space: Space,
+    /// Whether the storage has to carry this server's marker.
+    marked: bool,
 }
 
 /// Leaves out the store: the S3 store's `Debug` prints the access key id, a secret.
@@ -112,11 +114,12 @@ impl Backend {
             staging_dir,
             local_root,
             space: Space::Volumes(volumes),
+            marked: true,
         })
     }
 
     /// A backend over `store` with staging in `staging_dir`, without the startup probe;
-    /// for tests that wrap a store.
+    /// and without a marker, for tests that wrap a store.
     #[cfg(feature = "testing")]
     #[must_use]
     pub fn from_parts(store: Arc<dyn ObjectStore>, staging_dir: PathBuf) -> Self {
@@ -126,6 +129,7 @@ impl Backend {
             local_root: None,
             // A wrapped store in a test has no real volume behind it.
             space: Space::Fixed(Arc::new(AtomicU64::new(u64::MAX))),
+            marked: false,
         }
     }
 
@@ -154,12 +158,24 @@ impl Backend {
         self
     }
 
+    /// The same backend, whose storage has to carry this server's marker.
+    #[cfg(test)]
+    pub(crate) fn with_marker(mut self) -> Self {
+        self.marked = true;
+        self
+    }
+
     /// The same backend, treating its store as a local one, which keeps a second copy
     /// of what it publishes.
     #[cfg(test)]
     pub(crate) fn with_local_copies(mut self) -> Self {
         self.local_root = Some(self.staging_dir.clone());
         self
+    }
+
+    /// Whether the storage has to carry this server's marker.
+    pub(crate) const fn is_marked(&self) -> bool {
+        self.marked
     }
 
     /// Whether publishing writes a second copy to a local disk.
@@ -177,6 +193,11 @@ impl Backend {
     #[must_use]
     pub fn staging_available(&self) -> u64 {
         self.space.available()
+    }
+
+    /// The bytes work in the background may still write now; it leaves room to uploads.
+    pub(crate) fn background_available(&self) -> u64 {
+        self.space.available_in_background()
     }
 
     /// A backend keeping objects in memory, for tests of code that uses the store.
@@ -436,6 +457,7 @@ mod tests {
             staging_dir: PathBuf::from("/s"),
             local_root: None,
             space: Space::Fixed(Arc::default()),
+            marked: false,
         };
 
         assert_eq!(

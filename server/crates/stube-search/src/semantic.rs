@@ -83,7 +83,10 @@ pub(crate) async fn semantic(
     }
     // Spaces validates dimensions as 1..=2000; this is the only interpolated SQL value.
     let statement = SEMANTIC_SQL.replace("DIMENSION", &space.dimension.to_string());
+    // Not persistent, as in `lexical_candidates`: the generic plan that a named statement gets
+    // after five runs costs ten times as much with 100,000 vectors.
     let result = sqlx::query_as::<_, Row>(sqlx::AssertSqlSafe(statement))
+        .persistent(false)
         .bind(tx.household())
         .bind(&space.name)
         .bind(vector)
@@ -93,7 +96,7 @@ pub(crate) async fn semantic(
         .bind(filters.updated_after)
         .bind(filters.updated_before)
         .bind(space.max_distance)
-        .bind(crate::query::scan_limit(limit))
+        .bind(i64::try_from(limit.max(1)).unwrap_or(i64::MAX))
         .bind(&filters.audiences.sources)
         .bind(&filters.audiences.visible)
         .fetch_all(tx.conn())
@@ -322,6 +325,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             [id]
         );
+    }
+
+    #[tokio::test]
+    async fn every_search_is_planned_for_its_own_values() {
+        let fixture = Fixture::new().await;
+        fixture
+            .document(fixture.household, Uuid::now_v7(), "[1,0]")
+            .await;
+        let mut tx = fixture.begin(fixture.household).await;
+
+        for _ in 0..6 {
+            let space = EmbeddingSpace::new("clip-vit-b32", 2, 0.3);
+            let everyone = Filters::default();
+            let found = semantic(&mut tx, &space, &[1.0, 0.0], &everyone, None, 0, 200).await;
+            assert_eq!(found.unwrap().len(), 1);
+        }
+
+        // PostgreSQL plans a statement anew at every run unless it is kept under a name.
+        let kept: Vec<String> = sqlx::query_scalar(
+            "SELECT statement FROM pg_prepared_statements WHERE position($1 IN statement) > 0",
+        )
+        .bind("<=>")
+        .fetch_all(tx.conn())
+        .await
+        .unwrap();
+        assert_eq!(kept, Vec::<String>::new());
     }
 
     #[tokio::test]

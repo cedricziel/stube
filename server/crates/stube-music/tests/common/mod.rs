@@ -187,6 +187,8 @@ pub enum Stored {
     Versioned(Vec<u8>, String),
     /// An offline external mount.
     Offline,
+    /// A file on a mount that answers no read after the first part.
+    FirstPart(Vec<u8>),
 }
 
 /// Files' content source: the fake files, keyed by household and file uuid as RLS would
@@ -245,10 +247,24 @@ impl Files {
             );
     }
 
+    /// Takes the content of a file away, as a mount that goes offline.
+    pub fn lose(&self, household: HouseholdId, file_id: uuid::Uuid) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert((household, file_id), Stored::Offline);
+    }
+
     /// Adds a file whose mount is offline.
     #[must_use]
     pub fn offline(&self, household: HouseholdId) -> GlobalId {
         self.add(household, Stored::Offline)
+    }
+
+    /// Adds a file on a mount that refuses every part but the first.
+    #[must_use]
+    pub fn first_part(&self, household: HouseholdId, bytes: &[u8]) -> GlobalId {
+        self.add(household, Stored::FirstPart(bytes.to_vec()))
     }
 
     /// The bytes the source has served, over every read.
@@ -327,10 +343,16 @@ impl ContentSource for Source {
             .get(&(scope.household(), id.uuid()))
             .cloned();
         Box::pin(async move {
+            let managed = matches!(stored, Some(Stored::Bytes(_)));
             let (bytes, etag) = match stored.ok_or_else(|| Problem::core(CoreProblem::NotFound))? {
                 Stored::Bytes(bytes) | Stored::External(bytes) => (bytes, "v1".to_owned()),
                 Stored::Versioned(bytes, etag) => (bytes, etag),
-                Stored::Offline => {
+                Stored::FirstPart(bytes)
+                    if matches!(range, ByteRange::Bounded { first: 0, .. }) =>
+                {
+                    (bytes, "v1".to_owned())
+                }
+                Stored::Offline | Stored::FirstPart(_) => {
                     return Err(Problem::module(
                         "files",
                         "mount-unavailable",
@@ -349,13 +371,18 @@ impl ContentSource for Source {
             self.0
                 .1
                 .fetch_add(body.len() as u64, std::sync::atomic::Ordering::SeqCst);
+            let mut meta = ContentMeta::new(
+                size,
+                Some("audio/flac".to_owned()),
+                etag,
+                OffsetDateTime::UNIX_EPOCH,
+            );
+            // Files names a hash only for what it stores itself.
+            if managed {
+                meta = meta.with_hash(stube_sdk::BlobHash::from_bytes([0; 32]));
+            }
             Ok(ContentRead::new(
-                ContentMeta::new(
-                    size,
-                    Some("audio/flac".to_owned()),
-                    etag,
-                    OffsetDateTime::UNIX_EPOCH,
-                ),
+                meta,
                 selected,
                 Box::pin(futures_util::stream::iter([Ok(body)])),
             ))
@@ -391,12 +418,20 @@ pub struct World {
     pub events: Arc<RecordedEvents>,
     /// Search submissions and removals recorded by the Music context.
     pub search: Arc<RecordedSearch>,
+    /// The blobs the Music context stored.
+    pub blobs: Arc<MemoryBlobs>,
 }
 
 /// Builds the content service over `files` and Music's manifest.
 #[must_use]
 pub fn world(db: &Db, files: &Files) -> World {
-    world_with_file_module(db, Box::new(files.clone()), Arc::new(NoBlobs), false, None)
+    world_with_file_module(
+        db,
+        Box::new(files.clone()),
+        Arc::new(MemoryBlobs::default()),
+        false,
+        None,
+    )
 }
 
 /// Builds the test context with the production Jobs implementation.
@@ -405,7 +440,7 @@ pub fn world_with_jobs(db: &Db, files: &Files, jobs: Arc<dyn Jobs>) -> World {
     world_with_file_module(
         db,
         Box::new(files.clone()),
-        Arc::new(NoBlobs),
+        Arc::new(MemoryBlobs::default()),
         false,
         Some(jobs),
     )
@@ -508,6 +543,7 @@ fn world_with_file_module(
     let jobs = Arc::new(RecordedJobs::default());
     let events = Arc::new(RecordedEvents::default());
     let search = Arc::new(RecordedSearch::default());
+    let blobs = Arc::new(MemoryBlobs::default());
     let manifest = Manifest::new(stube_music::MODULE_ID, "0.0.0")
         .contract("^1")
         .capabilities(&[
@@ -542,7 +578,7 @@ fn world_with_file_module(
         jobs_service.unwrap_or_else(|| jobs.clone()),
     )
     .service::<dyn Events>(Capability::Events, events.clone())
-    .service::<dyn stube_sdk::Blobs>(Capability::Blobs, Arc::new(NoBlobs))
+    .service::<dyn stube_sdk::Blobs>(Capability::Blobs, blobs.clone())
     .search(search.clone())
     .content(content.bind(stube_music::MODULE_ID))
     .build()
@@ -552,6 +588,7 @@ fn world_with_file_module(
         jobs,
         events,
         search,
+        blobs,
     }
 }
 
@@ -888,6 +925,7 @@ pub fn production_music_jobs() -> Arc<dyn Jobs> {
     for kind in [
         stube_music::index::INDEX_JOB,
         stube_music::library::RESCAN_JOB,
+        "music.mounted",
     ] {
         registry.register(
             stube_music::MODULE_ID,
@@ -910,15 +948,26 @@ pub async fn body(read: ContentRead) -> Vec<u8> {
         .collect()
 }
 
-/// A blob store that takes every write and keeps none, so a read of one fails.
-#[derive(Debug)]
-pub struct NoBlobs;
-
-fn not_kept() -> stube_sdk::BlobError {
-    stube_sdk::BlobError::Backend("the tests keep no blobs".into())
+/// A blob store in memory. An owner reads what it refers to, as in the server.
+#[derive(Debug, Default)]
+pub struct MemoryBlobs {
+    content: std::sync::Mutex<std::collections::HashMap<stube_sdk::BlobHash, Bytes>>,
+    references: std::sync::Mutex<std::collections::HashSet<(GlobalId, stube_sdk::BlobHash)>>,
+    reads: std::sync::atomic::AtomicUsize,
 }
 
-impl stube_sdk::Blobs for NoBlobs {
+impl MemoryBlobs {
+    /// How often a content was read.
+    pub fn reads(&self) -> usize {
+        self.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+fn unsupported() -> stube_sdk::BlobError {
+    stube_sdk::BlobError::Backend("the test store takes no such write".into())
+}
+
+impl stube_sdk::Blobs for MemoryBlobs {
     fn put<'a>(
         &'a self,
         scope: &'a TxScope,
@@ -947,6 +996,7 @@ impl stube_sdk::Blobs for NoBlobs {
                 media_type,
                 OffsetDateTime::UNIX_EPOCH,
             );
+            self.content.lock().unwrap().insert(hash, bytes.into());
             let module = stube_music::MODULE_ID;
             Ok((
                 meta,
@@ -959,22 +1009,42 @@ impl stube_sdk::Blobs for NoBlobs {
         &'a self,
         _: &'a mut HouseholdTx,
         _: &'a TxScope,
-        _: &'a stube_sdk::BlobHash,
-        _: &'a GlobalId,
+        hash: &'a stube_sdk::BlobHash,
+        owner: &'a GlobalId,
         _: &'a stube_sdk::PutReceipt,
         _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
+        self.references
+            .lock()
+            .unwrap()
+            .insert((owner.clone(), *hash));
         Box::pin(async { Ok(()) })
     }
 
     fn read<'a>(
         &'a self,
         _: &'a TxScope,
-        _: &'a GlobalId,
-        _: &'a stube_sdk::BlobHash,
-        _: ByteRange,
+        owner: &'a GlobalId,
+        hash: &'a stube_sdk::BlobHash,
+        range: ByteRange,
     ) -> BoxFuture<'a, Result<stube_sdk::BlobRead, stube_sdk::BlobError>> {
-        Box::pin(async { Err(not_kept()) })
+        Box::pin(async move {
+            let referred = self
+                .references
+                .lock()
+                .unwrap()
+                .contains(&(owner.clone(), *hash));
+            let bytes = self.content.lock().unwrap().get(hash).cloned();
+            let bytes = bytes
+                .filter(|_| referred && range == ByteRange::Full)
+                .ok_or(stube_sdk::BlobError::NotFound)?;
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let size = bytes.len() as u64;
+            let meta =
+                stube_sdk::BlobMeta::new(*hash, size, [0; 32], None, OffsetDateTime::UNIX_EPOCH);
+            let body = Box::pin(futures_util::stream::iter([Ok(bytes)]));
+            Ok(stube_sdk::BlobRead::new(meta, 0..size, body))
+        })
     }
 
     fn reference<'a>(
@@ -986,15 +1056,19 @@ impl stube_sdk::Blobs for NoBlobs {
         _: stube_sdk::Grant<'a>,
         _: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), stube_sdk::BlobError>> {
-        Box::pin(async { Err(not_kept()) })
+        Box::pin(async { Err(unsupported()) })
     }
 
     fn release<'a>(
         &'a self,
         _: &'a mut HouseholdTx,
-        _: &'a GlobalId,
-        _: Option<&'a stube_sdk::BlobHash>,
+        owner: &'a GlobalId,
+        hash: Option<&'a stube_sdk::BlobHash>,
     ) -> BoxFuture<'a, Result<u64, stube_sdk::BlobError>> {
+        self.references
+            .lock()
+            .unwrap()
+            .retain(|(of, kept)| of != owner || hash.is_some_and(|hash| hash != kept));
         Box::pin(async { Ok(0) })
     }
 }

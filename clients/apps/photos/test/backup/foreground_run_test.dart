@@ -523,6 +523,43 @@ void main() {
       expect((row.trigger, row.endedAt != null), ('explicit', true));
     });
 
+    test('a_run_says_what_it_sends_now_next_and_has_just_saved', () async {
+      policy = const BackupPolicy(cellular: CellularUse.photos);
+      // One transfer at a time, so the order is certain.
+      now = _cellular;
+      library.assetList = [for (var n = 6; n >= 1; n--) photo(n)];
+      final seen = <RunProgress>[];
+
+      await runOnce(with_: runner(progressStep: 4, observer: seen.add));
+
+      expect({for (final p in seen) p.startedAt}, {DateTime.utc(2026, 4, 1)});
+      final sending = [for (final p in seen) ?p.current];
+      expect(sending.map((c) => c.localId).toSet(), {
+        for (var n = 1; n <= 6; n++) 'p$n',
+      });
+      expect(sending.map((c) => c.bytes).toSet(), {10});
+      expect(sending.where((c) => c.sent > 0 && c.sent < 10), isNotEmpty);
+      for (final p in seen) {
+        expect(p.next.length, lessThanOrEqualTo(4));
+        expect(p.next, isNot(contains(p.current?.localId)));
+      }
+      // Newest first, as they are sent.
+      expect(
+        seen.map((p) => p.next).where((next) => next.length > 1),
+        everyElement(
+          predicate<List<String>>((next) {
+            final sorted = [...next]..sort((a, b) => b.compareTo(a));
+            return next.join() == sorted.join();
+          }),
+        ),
+      );
+      expect(seen.last.saved, ['p1', 'p2', 'p3']);
+      expect(seen.last.current, isNull);
+      expect(seen.last.next, isEmpty);
+      // What is printed still names nothing of the library.
+      expect(seen.map((p) => '$p').join(), isNot(contains('p1')));
+    });
+
     test('items_go_newest_first', () async {
       policy = const BackupPolicy(cellular: CellularUse.photos);
       now = _cellular;

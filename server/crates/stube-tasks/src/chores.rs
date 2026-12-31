@@ -1,10 +1,12 @@
 //! Household weekly assignments.
 use crate::deletions::{self, Deletion, Kind, Restored};
+use crate::phone::{OnPhone, on_one_line};
 use crate::store::{HOUSEHOLD, Store, failed};
 use futures_util::TryStreamExt as _;
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeSet;
+use stube_ical::TaskChange;
 use stube_sdk::{
     BoxFuture, CoreProblem, FieldError, GlobalId, HouseholdTx, ModuleCtx, ObjectResolver,
     ObjectSummary, Page, PageRequest, Principal, Problem, TxScope,
@@ -36,6 +38,9 @@ pub struct Chore {
     pub assignee: Option<stube_sdk::AccountId>,
     /// Expected revision for a correction.
     pub revision: i64,
+    /// What its phone text needs people to know.
+    #[serde(flatten)]
+    pub phone: OnPhone,
 }
 
 pub(crate) async fn editors(
@@ -64,6 +69,15 @@ fn date(value: &str) -> Result<Date, Problem> {
         .ok()
         .filter(|d| d.year() > 0 && value.len() == 10 && d.to_string() == value)
         .ok_or_else(|| invalid("/due_on"))
+}
+
+/// The change of the date in the phone's text.
+fn on(due: Date) -> Result<TaskChange, Problem> {
+    let due = stube_ical::day(&due.to_string()).ok_or_else(|| invalid("/due_on"))?;
+    Ok(TaskChange {
+        due: Some(due),
+        ..TaskChange::default()
+    })
 }
 
 fn valid_title(title: &str) -> Result<&str, Problem> {
@@ -98,10 +112,11 @@ impl Store {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
+        self.changeable(list_id)?;
         if !self.people(ctx, list_id).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
         }
-        let list_id = self.list(list_id, Kind::Chore).await?;
+        let list_id = self.list_to_change(list_id, Kind::Chore).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO chores(household_id,id,title,due_on,assignee,list_id) VALUES($1,$2,$3,$4,$5,$6)",
@@ -122,6 +137,7 @@ impl Store {
                 stube_sdk::AccountId::from_uuid(assignee).map_err(|e| Problem::internal(&e))?,
             ),
             revision: 0,
+            phone: OnPhone::default(),
         })
     }
     /// Advance the occurrence shown to the caller by exactly one week.
@@ -160,6 +176,7 @@ impl Store {
             .checked_add(stube_sdk::time::Duration::days(7))
             .filter(|d| d.year() <= 9999)
             .ok_or_else(|| invalid("/due_on"))?;
+        let phone = self.follow(id, &on(next)?).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET due_on=$2,assignee=$3,revision=core.next_version(revision),
              updated_at=now() WHERE id=$1 RETURNING revision",
@@ -176,6 +193,7 @@ impl Store {
             due_on: next.to_string(),
             assignee: Some(assignee),
             revision,
+            phone,
         })
     }
     /// Replaces the name, date and assignee for the revision the member saw.
@@ -202,6 +220,14 @@ impl Store {
         if found?.revision != revision {
             return Err(Problem::core(CoreProblem::Conflict));
         }
+        let before: String = sqlx::query_scalar("SELECT title FROM chores WHERE id=$1")
+            .bind(id)
+            .fetch_one(self.tx.conn())
+            .await
+            .map_err(failed)?;
+        let mut change = on(due)?;
+        change.title = (before != title).then(|| on_one_line(title));
+        let phone = self.follow(id, &change).await?;
         let revision = sqlx::query_scalar(
             "UPDATE chores SET title=$2,due_on=$3,assignee=$4,
              revision=core.next_version(revision),updated_at=now() WHERE id=$1 RETURNING revision",
@@ -219,6 +245,7 @@ impl Store {
             due_on: due_on.to_owned(),
             assignee: Some(assignee),
             revision,
+            phone,
         })
     }
     /// Deletes a chore for the revision the member saw.
@@ -228,7 +255,7 @@ impl Store {
         id: Uuid,
         revision: i64,
     ) -> Result<Deletion, Problem> {
-        let deleted = deletions::delete(self, Kind::Chore, id, revision).await;
+        let deleted = deletions::delete(ctx, self, (Kind::Chore, id), revision).await;
         self.people(ctx, None).await?;
         deleted
     }
@@ -279,12 +306,15 @@ pub(super) async fn selected(
             .map_err(|e| Problem::internal(&e))?,
     };
     let limit = request.limit();
-    let mut rows: Vec<(Uuid, String, Date, Uuid, i64)> = sqlx::query_as(
-        "SELECT id,title,due_on,assignee,revision FROM chores WHERE id>$1 AND list_id IS NOT DISTINCT FROM $3
+    let mut rows: Vec<(Uuid, String, Date, Uuid, i64, bool)> = sqlx::query_as(
+        "SELECT id,title,due_on,assignee,revision,coalesce(p.has_more,false)
+         FROM chores AS t LEFT JOIN phone_tasks AS p ON p.chore_id=t.id
+         WHERE id>$1 AND t.list_id IS NOT DISTINCT FROM $3
          AND deleted_at IS NULL ORDER BY id LIMIT $2",
     )
     .bind(after)
-    .bind(i64::from(limit) + 1).bind(list_id)
+    .bind(i64::from(limit) + 1)
+    .bind(list_id)
     .fetch_all(store.tx.conn())
     .await
     .map_err(|e| Problem::internal(&e))?;
@@ -300,7 +330,7 @@ pub(super) async fn selected(
     };
     let items = rows
         .into_iter()
-        .map(|(id, title, due, account, revision)| Chore {
+        .map(|(id, title, due, account, revision, more)| Chore {
             id,
             title,
             due_on: due.to_string(),
@@ -308,6 +338,7 @@ pub(super) async fn selected(
                 .get(&account)
                 .and_then(|id| stube_sdk::AccountId::from_uuid(*id).ok()),
             revision,
+            phone: OnPhone::new(more, false),
         })
         .collect();
     Ok(Page { items, next_cursor })
@@ -362,23 +393,26 @@ impl ObjectResolver for Resolver {
     }
 }
 
-/// Writes the chores that `filter` names. `own` is whose private list it is, if it is one.
+/// Writes the chores that `filter` names. `people` can do them, or else who can change what is
+/// the household's.
 pub(super) async fn export(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    own: Option<stube_sdk::AccountId>,
+    people: Option<BTreeSet<Uuid>>,
     filter: &str,
     out: &mut dyn ExportSink,
 ) -> Result<(), Problem> {
-    let allowed: Vec<_> = match own {
-        Some(account) => vec![account.uuid()],
-        None => editors(ctx, tx).await?.into_iter().collect(),
+    let people = match people {
+        Some(people) => people,
+        None => editors(ctx, tx).await?,
     };
+    let allowed = Vec::from_iter(people);
     let mut file = out.file("tasks/chores.json").await?;
     file.write_all(b"[")?;
     let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(
         "SELECT json_build_object('id',id,'list_id',list_id,'title',title,'due_on',due_on,'frequency','weekly',
- 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END)::text
+ 'assignee',CASE WHEN assignee = ANY($1) THEN assignee END,
+ 'ical',(SELECT ical FROM phone_tasks WHERE chore_id=chores.id))::text
  FROM chores WHERE deleted_at IS NULL AND {filter} ORDER BY id"
     )))
     .bind(allowed)

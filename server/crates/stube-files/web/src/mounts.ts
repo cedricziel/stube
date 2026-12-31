@@ -1,6 +1,7 @@
 /** What the Mounts page and the banner in a mounted folder say about a mount. */
 import { ProblemError } from "@stube/sdk";
 import type { AvailableMount, Mount, MountScan, ScanRequest } from "./api.ts";
+import type { MountsTexts } from "./texts/mounts-en.ts";
 
 export interface Advice {
   /** What is wrong and what a person can do about it. */
@@ -9,93 +10,78 @@ export interface Advice {
   readonly action?: { readonly label: string; readonly body: ScanRequest };
 }
 
-const CHECK = { label: "Check again", body: {} } as const;
-
-const items = (n: number, locale: string): string =>
-  `${n.toLocaleString(locale)} ${n === 1 ? "item" : "items"}`;
-
 /** What is wrong with `mount`, or null. */
-export function adviceOf(mount: Mount, locale: string): Advice | null {
+export function adviceOf(mount: Mount, locale: string, t: MountsTexts["advice"]): Advice | null {
+  const check = { label: t.check, body: {} };
   if (mount.state === "removal_held" && mount.held_removals !== null) {
-    const count = items(mount.held_removals, locale);
+    const count = mount.held_removals;
+    const shown = count.toLocaleString(locale);
     return {
-      text: `A scan found ${count} missing from the disk. They stay listed until you confirm.`,
-      action: {
-        label: `Remove ${count}`,
-        body: { confirm_removals: mount.held_removals },
-      },
+      text: t.held(count, shown),
+      action: { label: t.remove(count, shown), body: { confirm_removals: count } },
     };
   }
-  if (mount.state === "ready" && mount.problem === "scan_failed")
-    return {
-      text: "The last scan did not finish. New and changed files may be missing.",
-    };
+  if (mount.state === "ready" && mount.problem === "scan_failed") return { text: t.unfinished };
   if (mount.state !== "unavailable") return null;
   switch (mount.problem) {
     case "not_allowed":
-      return {
-        text: "The server admin no longer offers this folder to your household. Ask them, or detach it.",
-      };
+      return { text: t.notOffered };
     case "server_folder":
-      return {
-        text: "The server admin has to choose another folder for this. Files will not open it until then. Ask them, or detach it.",
-      };
+      return { text: t.serverFolder };
     case "replaced":
-      return {
-        text: "The disk came back as a different disk. Files leaves it alone until you accept it.",
-        action: { label: "Use the new disk", body: { accept_new_root: true } },
-      };
+      return { text: t.replaced, action: { label: t.useNew, body: { accept_new_root: true } } };
     case "empty":
-      return {
-        text: `The folder is empty now, but it held ${items(mount.entries, locale)}. Its disk is probably not connected. Connect it, then check again.`,
-        action: CHECK,
-      };
+      return { text: t.empty(mount.entries, mount.entries.toLocaleString(locale)), action: check };
     case "unreadable":
-      return {
-        text: "The server cannot read the folder. Its disk may not answer, or the server may not be allowed to read it.",
-        action: CHECK,
-      };
+      return { text: t.unreadable, action: check };
     case "missing":
-      return {
-        text: "The folder is not there. Its disk may be off or not connected. Connect it, then check again.",
-        action: CHECK,
-      };
+      return { text: t.missing, action: check };
     default:
-      return { text: "The folder is back. Check again to use it now.", action: CHECK };
+      return { text: t.back, action: check };
   }
 }
 
 /** One line on how `mount` is doing, with `date` as the last scan reads. */
-export function stateOf(mount: Mount, locale: string, date: string | null): string {
-  const found = items(mount.entries, locale);
+export function stateOf(
+  mount: Mount,
+  locale: string,
+  date: string | null,
+  t: MountsTexts["state"],
+): string {
+  const shown = mount.entries.toLocaleString(locale);
   switch (mount.state) {
     case "scanning":
-      return mount.entries > 0 ? `Scanning · ${found} so far` : "Scanning";
+      return t.scanning(mount.entries, shown);
     case "detaching":
-      return mount.entries > 0 ? `Detaching · ${found} left` : "Detaching";
+      return t.detaching(mount.entries, shown);
     case "unavailable":
-      return "Not available";
+      return t.unavailable;
     case "removal_held":
-      return "Waiting for you";
+      return t.held;
     case "ready":
-      return date === null ? found : `${found} · Scanned ${date}`;
+      return t.ready(mount.entries, shown, date);
   }
 }
 
 /** What the last scan left out, in words, or null. */
-export function leftOut(scan: MountScan | null, formats: { list(items: readonly string[]): string; }, locale: string): string | null {
+export function leftOut(
+  scan: MountScan | null,
+  formats: { list(items: readonly string[]): string },
+  locale: string,
+  { kinds, leftOut: said }: MountsTexts,
+): string | null {
   if (!scan) return null;
-  const kinds: readonly [number, string, string][] = [
-    [scan.skipped_symlinks, "link", "links"],
-    [scan.skipped_other_filesystems, "folder on another disk", "folders on another disk"],
-    [scan.skipped_invalid_names, "unreadable name", "unreadable names"],
-    [scan.skipped_too_deep, "item nested too deep", "items nested too deep"],
-    [scan.skipped_special, "special file", "special files"],
+  const counts: readonly [number, readonly string[]][] = [
+    [scan.skipped_symlinks, kinds.link],
+    [scan.skipped_other_filesystems, kinds.otherDisk],
+    [scan.skipped_invalid_names, kinds.name],
+    [scan.skipped_too_deep, kinds.deep],
+    [scan.skipped_special, kinds.special],
   ];
-  const parts = kinds
+  const parts = counts
     .filter(([count]) => count > 0)
-    .map(([count, one, many]) => `${count.toLocaleString(locale)} ${count === 1 ? one : many}`);
-  return parts.length === 0 ? null : `Left out: ${formats.list(parts)}.`;
+    .map(([count, [one, many]]) => `${count.toLocaleString(locale)} ${(count === 1 ? one : many) ?? ""}`);
+  return parts.length === 0 ? null : said(formats.list(parts));
 }
 
 /** The server's name for a folder as a person would write it: `media-disk` is "Media disk". */
@@ -109,8 +95,9 @@ export const offerName = ({ config_id, label }: AvailableMount): string =>
   label === config_id ? nameOf(config_id) : label;
 
 /** What to say when a scan of `name` was refused. */
-export function refusalOf(error: unknown, name: string): string {
-  if (error instanceof ProblemError && error.type === "urn:stube:problem:files:mount-not-ready")
-    return `${name} is still not available.`;
-  return error instanceof Error ? error.message : `${name} could not be scanned.`;
+export function refusalOf(error: unknown, name: string, t: MountsTexts): string {
+  if (!(error instanceof ProblemError)) return t.notScanned(name);
+  return error.type === "urn:stube:problem:files:mount-not-ready"
+    ? t.notReady(name)
+    : t.refused(error.message);
 }

@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:stube_ui/stube_ui.dart';
 
-import 'album_page.dart';
 import 'photos_album_cover.dart';
+import 'texts/album_words.dart';
 
 /// One album as a row: cover, title on one line, and below it how many items it holds and, for an
 /// album another person shared, who did.
@@ -39,10 +39,11 @@ class PhotosAlbumRow extends StatelessWidget {
     final tokens = Theme.of(context).extension<StubeTokens>()!;
     final text = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    final says = AlbumWords.of(context);
     final sharer = sharedBy;
     final details = [
-      AlbumPage.count(count),
-      if (sharer != null) 'Shared by $sharer',
+      says.count(count),
+      if (sharer != null) says.sharedBy(sharer),
     ];
     return Semantics(
       container: true,
@@ -50,8 +51,8 @@ class PhotosAlbumRow extends StatelessWidget {
       excludeSemantics: true,
       label: [
         title,
-        AlbumPage.count(count),
-        if (sharer != null) 'shared by $sharer',
+        says.count(count),
+        if (sharer != null) says.sharedBySpoken(sharer),
       ].join(', '),
       onTap: onOpen,
       child: InkWell(

@@ -2,12 +2,13 @@
   import { ProblemError, type ModuleContext } from "@stube/sdk";
   import { Button } from "@stube/ui";
   import { type FileNode, folderArchive, folderArchiveUrl } from "./api.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     ctx,
     folder,
     label,
-    action = "Download folder",
+    action,
     onpress,
   }: {
     ctx: ModuleContext;
@@ -19,19 +20,19 @@
   } = $props();
   let downloading = $state(false);
 
-  const GONE = "It was removed, or you no longer have access to it.";
+  const { download: t } = frameTexts();
   const REASONS: Readonly<Record<string, string>> = {
     "urn:stube:problem:unauthenticated":
-      "You are signed out. Sign in again to download it.",
-    "urn:stube:problem:not-found": GONE,
-    "urn:stube:problem:forbidden": GONE,
-    "urn:stube:problem:rate-limited": "Too many requests. Try again in a moment.",
+      t.signedOut,
+    "urn:stube:problem:not-found": t.gone,
+    "urn:stube:problem:forbidden": t.gone,
+    "urn:stube:problem:rate-limited": t.busy,
   };
 
   function failure(name: string, error: unknown): string {
-    const said = `${name} could not be downloaded.`;
+    const said = t.failed(name);
     if (!(error instanceof ProblemError)) return said;
-    const reason = REASONS[error.type] ?? error.title;
+    const reason = REASONS[error.type] ?? t.other(error.title);
     return `${said} ${reason}`;
   }
 
@@ -61,8 +62,8 @@
           ctx.toast(
             // A link's host only starts the download.
             ctx.session.kind === "link"
-              ? "Your browser is downloading this file."
-              : "ZIP saved.",
+              ? t.started
+              : t.saved,
             { kind: "success" },
           );
         return;
@@ -79,6 +80,6 @@
 
 {#if !ctx.objects.save || (["user", "link"].includes(ctx.session.kind) && ctx.objects.folderArchives)}
   <Button loading={downloading} onclick={() => void download()}>
-    {action}
+    {action ?? t.folder}
   </Button>
 {/if}

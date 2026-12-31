@@ -8,11 +8,12 @@ slug: tasks
 Open **Tasks** on the web. The sidebar groups your lists by who sees them:
 
 - **Only you**: your list **Private**. Nobody else in the household can find it, not even a household owner. Use it for a present or a doctor’s appointment. Lists that you add for yourself appear here too. Whoever runs the server can reach the stored data.
-- **Shared with the household**: everyone except guests can read and edit these lists.
+- **Shared with some people**: lists that you or somebody else shared with chosen people. The line under the name says with whom, and whether you can only look at the tasks.
+- **Shared with the household**: everyone except guests can read these lists. Everyone can also edit them, unless somebody shared their own list with **Can see**.
 
 The line under the name of a list says who sees it. Shopping and Chores keep their existing tasks. You can rename either one.
 
-1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You cannot change this later, but you can move tasks to another list.
+1. Choose **New list** and type a name such as **Summer trip**. Under **Who sees it**, keep **Only you** or choose **Everyone in your household**, then select **Create**. You can [share a list of your own](#share-a-list-with-chosen-people) later. A list for everyone stays that way, but you can move its tasks to another list.
 2. Enter **Pack sunscreen** in **Task** and press Enter or select **Add**.
 3. In the same list, enter **Water the plants**, select **Repeat weekly**, choose the first due date and a household member, then select **Add**. A weekly task in a list that only you see is always yours, so it asks for no member.
 4. Switch lists in the sidebar or use the list picker at the top of a narrow window. Select **Edit list** to change the current list’s name.
@@ -32,6 +33,18 @@ You can have 20 lists of your own besides **Private**. The names Private and Hou
 After you press Enter, the field is ready for the next task. To add many at once, copy a list from a note or a message and paste it into **Task**. Each line becomes a task, and marks such as **-** or **[ ]** at the start are left out, so a line that was already ticked becomes an open task. Correct the lines if you need to, then select **Add 12 tasks**. You can add up to 100 at once. If one line is too long, nothing is added and the page names the line.
 
 ![Five pasted lines, and the button Add 5 tasks](images/tasks/paste.png)
+
+## Share a list with chosen people
+
+A new list for **Only you** can be shared later, for example for a trip with a friend. **Private** always stays only yours.
+
+1. On the web, open the list and select **Share** beside its name. In Hub, [the steps are nearly the same](#use-tasks-in-stube-hub).
+2. Under **Share with**, choose a person or **Everyone in the household**. That is everyone except guests, also people who join later.
+3. Choose **Can see** to let them look at the tasks, or **Can change** to also let them add, change, complete and delete tasks. Then select **Share**. Stube asks first and says how many tasks they will see.
+
+The same window changes what somebody can do, or stops the sharing. It works at once in Stube, and connected phones follow at their next refresh. Somebody who can only see the list cannot change it on a phone either: Stube refuses the change. People see in **Recently deleted** only what was deleted while they could see the list.
+
+Only you can share, rename or delete the list. Someone you shared it with by name can select **Leave list**. To get it back, they ask you.
 
 ## Finish a task
 
@@ -54,7 +67,11 @@ These steps are for the web. For Stube Hub, see [Use Tasks in Stube Hub](#use-ta
 - To remove every completed one-time task in a list, select **Clear completed**. **Undo clear** puts them back.
 - To remove a list, select **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks, and the page asks first. For 30 days, **Deleted lists** brings it back with all its tasks. Shopping, Chores and **Private** stay.
 
-Undo is offered until your next change. The server keeps deleted tasks for 30 days, and the Tasks API and MCP tools can restore them by their deletion ID. Undoing a task from a list you have since deleted brings the list back too.
+Undo is offered until your next change. After that, open the list and select **Recently deleted** below its tasks. It shows what was deleted from this list in the last 30 days, also on a phone, and until when it can come back. Select **Restore** beside a task to put it back with its notes and reminders. Tasks that were cleared together are one row and come back together. Everyone who can use the list sees this, and what you delete from a list that only you see stays with you. An assistant can do the same.
+
+![Recently deleted in Summer trip: one task and four completed tasks, each with its last day and Restore](images/tasks/recently-deleted.png)
+
+A task that you move is not deleted, so it is only in its new list. A list that was deleted is under **Deleted lists**. Undoing a task from a list you have since deleted brings the list back too.
 
 ## Use the menu of a task or a list
 
@@ -64,9 +81,40 @@ On the web, right-click a task or a list to open its actions. On a touch screen,
 
 Household search finds list names, item names and chore names. Select a result to open its list, on the web or in Stube Hub. In Hub, search from **Settings** with **Search household**. Only members who can use Tasks get results. Deleted tasks and those in lists that only you see do not appear.
 
+## Use your lists in the app for reminders
+
+Your lists can also be in **Reminders** on an iPhone, iPad or Mac, or in the app Tasks.org on Android. Tick off, add and change tasks there or in Stube. Every list that you can use in Stube is there with the same name. Your server needs HTTPS.
+
+No one has tried this on a real device yet. The words on your device can differ.
+
+1. On the device itself, open **Tasks** in Hub or on the web, in Safari on an Apple device. Select **Connect a phone** below the tasks, then **Set up this device**. To set up a phone or tablet from a computer, choose **Set up another device** there and scan the code.
+2. Check the device name and the apps. Every app that is on in your household is selected. On Apple devices, each one gets its own account. On Android, Calendar and Contacts share one account, and Tasks has another.
+3. Follow the next page. [Set up an iPhone, iPad or Mac](household-contacts.md#set-up-an-iphone-ipad-or-mac) explains the steps on Apple devices.
+
+On Android, install **DAVx5** and **Tasks.org**. DAVx5 syncs your lists, and Tasks.org shows them. If they do not appear there, open the settings of DAVx5 and choose Tasks.org under **Tasks app**. The page then has one button for Calendar and Contacts and one for Tasks, because DAVx5 finds one calendar address in each account. Use one after the other, and give the second account another name. In the account for Tasks, select your lists under CalDAV and nothing under CardDAV. Otherwise you see your contacts twice.
+
+If Stube already set up the device without Tasks:
+
+- **iPhone, iPad or Mac:** use the same device name and leave all apps selected. The new file replaces the old one, so a file with Tasks alone would take Calendar and Contacts off the device.
+- **Android:** select only Tasks. The account that is there stays.
+
+To connect by hand:
+
+1. Select **Connect a phone**. The page shows the server address, which ends in `/dav/tasks/`, and your username.
+2. Choose **Create app password** and name the phone. The password opens Tasks only and is shown once.
+3. Add the account on the device.
+   - **iPhone:** open **Settings → Apps → Reminders → Reminders Accounts → Add Account → Other → Add CalDAV Account**. Turn on **Reminders** for it.
+   - **Mac:** open **System Settings → Internet Accounts → Add Account → Add Other Account → CalDAV account**. If the Mac asks for an account type, choose **Manual**. Turn on **Reminders** for it.
+   - **Android:** install **DAVx5** and **Tasks.org**, then add the account in DAVx5 and select your lists.
+4. Stop if the device asks to merge or upload its own reminders.
+
+You cannot add, rename or delete a list on the device. Do that in Stube. **Connected phones** on the same page lists the devices, and **Disconnect** ends the connection of one.
+
 ## What happens when someone leaves
 
-Tasks in a shared list stay in the household. Nobody can read the lists that only the person who left could see, and they are kept for 30 days. Whoever joins the same household again in that time finds them as before. After that they are deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household leaves private lists out and says so.
+Tasks in a shared list stay in the household. A list that someone added and shared stays for the people who have it. Nobody can read the lists that only the person who left could see, and they are kept for 30 days. Whoever joins the same household again in that time finds them as before. After that they are deleted. To take your tasks with you, use **Settings → My data → Export my data** on the web before you leave. The export of a whole household has only the lists that everyone in it can see, and says so.
+
+**Take over a list whose owner has left.** After 30 days, or when they deleted their account, a list that they shared has no owner any more. Open it, select **Take over list** and confirm, on the web or in Hub. You become its owner, so you can share, rename and delete it. Nobody else gets or loses access. You can do this if you can change the list. If nobody can change it, everyone who sees it can. The first person who confirms gets it, and an owner who joins again later does not get it back. What was deleted before stays hidden from you, unless you could see the list then.
 
 A guest keeps the list **Private** that they had as a member, and sees no other list.
 
@@ -86,7 +134,7 @@ Sign in on a server with Tasks enabled. If you signed in before Hub supported Ta
 
 Named lists require a server build with [the Tasks list API (#1921)](https://github.com/cedricziel/stube/pull/1921). On older servers, Hub shows the original shopping items and weekly tasks together. You can still add and complete tasks.
 
-On a server with named lists, choose a list at the top. The picker groups your lists into **Only you** and **Shared with the household**, and the line below it says who sees the open list. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
+On a server with named lists, choose a list at the top. The picker groups your lists into **Only you**, **Shared with some people** and **Shared with the household**, and the line below it says who sees the open list. Existing shopping items and chores stay in their original lists. Each list can hold both simple and weekly tasks.
 
 ![The list picker in Hub with Private under Only you and Shopping under Shared with the household](images/tasks/hub-lists.png)
 
@@ -104,10 +152,13 @@ On a server with named lists, choose a list at the top. The picker groups your l
 
 - To remove a task, tap **…** and then **Delete**. **Undo delete** puts it back where it was.
 - **Clear completed** removes a list’s completed one-time tasks, and **Undo clear** puts them back.
+- To bring back a task later, tap **Recently deleted** below the tasks of its list and then **Restore**. This works for 30 days, also for a task that was deleted on a phone.
+- To share a list that you added, open it and tap **Share**. Tap a person or **Everyone in the household**, then **Can see** or **Can change**. Hub asks first and says how many tasks they will see. Tap somebody who has the list to change that, or to choose **Stop sharing**. To leave a list that somebody shared with you by name, tap **Leave list**.
 - To remove a list, tap **Edit list**, then **Delete list**. A shared list must hold no open or completed tasks first. A list that only you see goes with its tasks after a question, and **Deleted lists** brings it back for 30 days. The original two lists and **Private** stay.
 
   ![Deleted lists in Hub with Move house, its 5 tasks, the last day and Restore](images/tasks/hub-deleted.png)
 
+- To see your lists in the app for reminders, tap **Connect a phone** below the tasks. [Use your lists in the app for reminders](#use-your-lists-in-the-app-for-reminders) has the steps. An older server cannot do this, and Hub says so.
 - To act on a task or on the open list at once, press and hold it, or right-click it on a Mac. With a keyboard, move to it and press Shift+F10. The menu offers what the buttons do, **Move to …** included. The list **Private** has no menu, as its name stays.
 - A server without these corrections shows no **…** buttons, and the button for a list is **Rename**.
 - Use **Retry** after an uncertain change and **Refresh** to see someone else’s work.

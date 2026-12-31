@@ -70,6 +70,74 @@ SHALL rename, delete and restore it.
 - **WHEN** another member deletes or restores the list
 - **THEN** the answer is 404 `urn:stube:problem:not-found` and nothing changes
 
+### Requirement: Recently deleted tasks
+
+`GET /api/tasks/v1/lists/{id}/deletions` and `tasks_list_deletions` SHALL show what was deleted
+from a list in the last 30 days, the newest first, to whoever can use that list. One deletion
+SHALL be one row with the names of up to three of its tasks, their number and the end of its
+30 days. Web and Hub SHALL offer to restore each row.
+
+#### Scenario: Deleted on the phone
+
+- **WHEN** a phone deletes "Present" and the owner restores it under "Recently deleted"
+- **THEN** it is in the same list again, and the phone gets it back with its notes and reminders
+
+#### Scenario: Cleared together
+
+- **WHEN** a member clears four completed tasks
+- **THEN** they are one row that names three and says four, and restoring it brings all four back
+
+#### Scenario: Someone else's list
+
+- **WHEN** a member asks for the deletions of a private or added list of someone else, or of a deleted list
+- **THEN** the answer is 404 `urn:stube:problem:not-found`, as for an unknown list
+
+#### Scenario: A moved task
+
+- **WHEN** a task moves to another list
+- **THEN** it is in neither list's deletions, and a deletion made in the old list never appears in the new one
+
+#### Scenario: A phone moves by deleting and adding
+
+- **WHEN** a phone deletes a task and adds it with the same UID to another list
+- **THEN** the deletion is not shown to anyone who can use the list where it is now
+- **AND** anyone else sees it as deleted, because it is gone for them
+
+#### Scenario: Too late
+
+- **WHEN** the 30 days of a row end while it is shown, and the person restores it
+- **THEN** the screen says that it cannot be restored any more, and the row is gone
+
+### Requirement: Who sees an older deletion
+
+Only the owner of an added list and those who could see it when a task was deleted, and since,
+SHALL see that deletion. To others it SHALL be unknown, also when the list is shared with the
+whole household and they join it later. A deletion without stored viewers SHALL be its owner's
+alone.
+
+#### Scenario: Deleted before the list was shared
+
+- **WHEN** the owner deletes "Gift" and then lets Ben change the list
+- **THEN** Ben does not see it under "Recently deleted", and restoring it answers 404 `urn:stube:problem:not-found`
+- **AND** what is deleted from then on, both see and can restore
+
+#### Scenario: Joined the household later
+
+- **WHEN** a list is shared with the household, a member deletes "Rope", and then Dora joins the household
+- **THEN** Dora sees and can change the list, and "Rope" is unknown to Dora under "Recently deleted"
+- **AND** Dora sees what is deleted from then on
+
+#### Scenario: Access that ended and was given back
+
+- **WHEN** Ben's share ends and the owner shares the list with Ben again
+- **THEN** Ben does not see what was deleted before
+
+#### Scenario: Left the household and came back
+
+- **WHEN** Ben leaves the household and joins it again
+- **THEN** Ben does not see what was deleted before in the lists of others
+- **AND** what Ben deleted in Ben's own lists is there again
+
 ### Requirement: Move a task
 
 A person SHALL move a task to another list that they can change. It SHALL get a new ID, and the
@@ -138,7 +206,14 @@ a share SHALL take effect with the next request.
 
 - **WHEN** the share ends
 - **THEN** B's next request answers 404 on REST, MCP and CalDAV
-- **AND** when the owner leaves instead, B keeps the list, and someone who can change it can take it over once after 30 days
+- **AND** when the owner leaves instead, B keeps the list, and someone who can change it can take it over once after 30 days, or anyone who sees it when nobody can change it
+- **AND** what was deleted before then stays unknown to the new owner, unless they could see the list at that time
+
+#### Scenario: The access changes while a task is being saved
+
+- **WHEN** a request that saves a task waits while the owner ends or lowers the share
+- **THEN** the access that applies when the task is saved decides
+- **AND** nothing is saved after the share has ended
 
 ### Requirement: Task lists on the phone
 
@@ -165,6 +240,49 @@ tasks as `VTODO`. A change in Stube SHALL keep every line that Stube does not sh
 
 - **WHEN** a phone changes `displayname` or sends `MKCALENDAR`
 - **THEN** the answer is 403 and nothing changes
+
+### Requirement: Connect the reminders
+
+Web and Hub SHALL offer **Connect a phone** in Tasks, by code, on the device itself and by hand.
+The setup SHALL add Tasks as an account of its own beside Calendar and Contacts.
+
+#### Scenario: Calendar, Contacts and Tasks on an Apple device
+
+- **WHEN** a member sets up a device with all three apps
+- **THEN** the setup file holds three accounts with the same app password, and the one for Tasks opens the member's lists
+
+#### Scenario: Tasks added to a device that was set up before
+
+- **WHEN** a member sets up the same Apple device again, now with Tasks
+- **THEN** the new file has the identifiers of the old one and one more account, so the device replaces the old one
+- **AND** what is installed keeps syncing until the new file is used, and gets 401 after that
+
+#### Scenario: An app left out on an Apple device
+
+- **WHEN** a person sets up an Apple device, also one that was set up before
+- **THEN** every app that is on is selected
+- **AND** when the person deselects one, a line says that it is removed from the device if a setup added it before
+
+#### Scenario: Tasks is off in the household
+
+- **WHEN** a member sets up a device
+- **THEN** Tasks is not offered, and a link that was made before Tasks was turned off does not work
+
+#### Scenario: Tasks on Android
+
+- **WHEN** Tasks is among the chosen apps
+- **THEN** the page has a button of its own for Tasks, whose link starts at `/dav/tasks/`
+
+#### Scenario: Tasks not chosen, or a member who left
+
+- **WHEN** a device was set up without Tasks
+- **THEN** its app password gets 403 at `/dav/tasks/`
+- **AND** a device of a person who left the household gets 401
+
+#### Scenario: A server without lists for phones
+
+- **WHEN** a person opens **Connect a phone** in Hub on an older server
+- **THEN** Hub says that the server needs an update
 
 ### Requirement: Take lists out
 

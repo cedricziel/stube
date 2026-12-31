@@ -284,8 +284,16 @@ async fn open_services(
     let key_file = core.server.key_file();
     let ring = master_key::open_key_ring(&db, &key_file).await?;
     let backend = stube_blobs::Backend::open(blobs, data_dir).await?;
+    let blobs = stube_blobs::store::BlobStore::new(db.clone(), backend, blobs.into());
+    if let Err(error) = blobs.check_storage().await {
+        tracing::error!(
+            %error,
+            "uploads wait until storage is back: check that the right disk is mounted, \
+             see docs/operations/storage.md"
+        );
+    }
     Ok(Started {
-        blobs: stube_blobs::store::BlobStore::new(db.clone(), backend, blobs.into()),
+        blobs,
         db,
         sealer: stube_db::sealer::PgSealer::new(ring),
     })

@@ -107,6 +107,7 @@ impl BlobStore {
         if items.is_empty() {
             return Ok(Vec::new());
         }
+        self.check_storage().await?;
         let scope = TxScope::for_job(household, "core.blobs.commit");
         let publish = self
             .decide_all(&scope, household, account, &items, media_type)
@@ -176,6 +177,8 @@ impl BlobStore {
             .buffer_unordered(AT_ONCE)
             .try_collect()
             .await?;
+        // The disk may have gone since the batch began.
+        self.check_storage().await?;
         let publish: Vec<&Item> = items
             .iter()
             .filter(|item| !checked.contains(&(item.hash, true)))
@@ -210,7 +213,7 @@ impl BlobStore {
         match self.backend().store().head(&key).await {
             Ok(object) => Ok(object.size == item.bytes.len() as u64),
             Err(object_store::Error::NotFound { .. }) => Ok(false),
-            Err(e) => Err(BlobError::Backend(e.to_string())),
+            Err(e) => Err(crate::space::store_failed(&e)),
         }
     }
 
@@ -220,7 +223,9 @@ impl BlobStore {
             .store()
             .put(&key, PutPayload::from(item.bytes.clone()))
             .await
-            .map_err(|e| crate::space::failed("blob store", &e))?;
+            .map_err(|e| crate::space::store_failed(&e))?;
+        // Looked for after the marker, as for one content.
+        self.check_storage().await?;
         if self.has(household, item).await? {
             Ok(())
         } else {

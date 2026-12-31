@@ -1714,13 +1714,14 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, 'Sign out'));
     await idle(tester);
     await tester.tap(find.widgetWithText(FilledButton, 'Sign out'));
-    var waited = 0;
-    while (signedOut.isEmpty && waited < 200) {
+    // The test's clock stands still, so the page never reaches its own time limit: a sign-out that
+    // waits for the page never ends. The real time is only a stop.
+    final clock = Stopwatch()..start();
+    while (signedOut.isEmpty && clock.elapsed < const Duration(seconds: 20)) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-      await tester.pump(const Duration(milliseconds: 10));
-      waited++;
+      await tester.pump();
     }
 
     expect(signedOut, [null]);

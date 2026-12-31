@@ -9,7 +9,16 @@ pub(crate) async fn enabled() -> Fixture {
     f
 }
 
+/// Switches Calendar on and waits until the server knows it. The fixture's account asks for
+/// that, so it must belong to the household already.
 pub(crate) async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
+    let token = f.token("user", "core:read", "/api", household);
+    enable_as(f, household, &token).await;
+}
+
+/// [`enable`] for a server with a public address of its own, which takes only tokens that
+/// name it. `token` lets a member of the household read (`core:read`).
+pub(crate) async fn enable_as(f: &Fixture, household: stube_sdk::HouseholdId, token: &str) {
     use stube_sdk::{TxScope, TxSource};
     let mut tx = stube_db::ModuleTxSource::new(f.db().clone(), "calendar")
         .unwrap()
@@ -20,15 +29,12 @@ pub(crate) async fn enable(f: &Fixture, household: stube_sdk::HouseholdId) {
     tx.commit().await.unwrap();
     // The server keeps for 5 seconds what a job asked before this, and a real switch would
     // have told it. Search jobs ask every five minutes.
-    let token = f.token("user", "core:read", "/api", household);
     let mut tries = 0;
     loop {
-        let modules = f.rest(&token, "GET", "/api/v1/household/modules", None);
-        // Someone who does not belong there cannot ask. For a member who may not switch
-        // modules, one that is off is not in the list at all.
-        let Some(items) = modules.body["items"].as_array() else {
-            return;
-        };
+        let modules = f.rest(token, "GET", "/api/v1/household/modules", None);
+        assert_eq!(modules.status, 200, "{}", modules.text);
+        // For a member who may not switch modules, one that is off is not in the list at all.
+        let items = modules.body["items"].as_array().unwrap();
         let on = |item: &Value| item["id"] == "calendar" && item["enabled"] == true;
         if items.iter().any(on) {
             return;

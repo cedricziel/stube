@@ -1,6 +1,7 @@
 import { fireEvent, within, waitFor } from "@testing-library/dom";
 import { afterEach, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { inspect, manifest, type Directory } from "../src/nextcloud.ts";
+import { mount } from "./mount.ts";
 import { HOME, SPACES, filesContext, folder, node } from "./fixtures.ts";
 import { axeViolations } from "./axe.ts";
 
@@ -58,7 +59,8 @@ async function preview(
   fireEvent.click(await ui.findByText("Preview Nextcloud folder"));
   const choose = await ui.findByRole("button", { name: "Choose folder" });
   // The list asks on its own whether it may say who sees its items.
-  const asked = () => ctx.calls.api.filter((call) => !call.includes("/authz/check"));
+  const asked = () =>
+    ctx.calls.api.filter((call) => !call.includes("/authz/check"));
   const calls = asked();
   fireEvent.click(choose);
   return () => {
@@ -120,6 +122,23 @@ it("leaves the Nextcloud client's own files behind", async () => {
   await ui.findByText("2 files · 1 folder · 6 bytes");
   expect(ui.getAllByText(/Nextcloud client file/)).toHaveLength(client.length);
   for (const entry of client) expect(entry.getFile).not.toHaveBeenCalled();
+});
+
+it("keeps the words of saved progress", async () => {
+  const seen = await inspect(
+    directory(
+      "Holiday",
+      file("Photo"),
+      denied("Locked"),
+      file(" bad"),
+    ) as unknown as Directory,
+    new AbortController().signal,
+  );
+  // A changed word would end every copy that a person has not finished.
+  expect((JSON.parse(manifest(seen)) as unknown[])[2]).toEqual([
+    " bad — unsupported name or depth",
+    "Locked — unreadable folder",
+  ]);
 });
 
 it("refuses partial root listings", async () => {

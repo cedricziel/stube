@@ -2,6 +2,8 @@
 //! verified [`Principal`] or, for core code, from a job or event, so a module cannot
 //! open a transaction for a household id it read from a request (R21).
 
+use std::fmt;
+
 use sqlx::{PgConnection, Postgres, Transaction};
 
 use crate::BoxFuture;
@@ -47,10 +49,21 @@ impl EventRef {
 
 /// The household and actor of a database transaction. Modules get one from a principal;
 /// only host code (`core-mint`) can make one for a job or an event.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TxScope {
     household: HouseholdId,
     actor: Actor,
+    /// The host-stamped automation parent, if this scope carries one.
+    automation_parent: Option<uuid::Uuid>,
+}
+
+impl fmt::Debug for TxScope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TxScope")
+            .field("household", &self.household)
+            .field("actor", &self.actor)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TxScope {
@@ -64,6 +77,7 @@ impl TxScope {
         Ok(Self {
             household,
             actor: Actor::Principal(Box::new(principal.clone())),
+            automation_parent: None,
         })
     }
 
@@ -81,6 +95,7 @@ impl TxScope {
         Self {
             household,
             actor: Actor::Job(JobRef(job.into())),
+            automation_parent: None,
         }
     }
 
@@ -92,6 +107,7 @@ impl TxScope {
         Self {
             household,
             actor: Actor::Event(EventRef(event.into())),
+            automation_parent: None,
         }
     }
 
@@ -105,6 +121,18 @@ impl TxScope {
     #[must_use]
     pub const fn actor(&self) -> &Actor {
         &self.actor
+    }
+
+    /// The host-stamped automation parent of this scope, if any; host code only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn automation_parent(&self) -> Option<uuid::Uuid> {
+        self.automation_parent
+    }
+
+    pub(crate) fn set_automation_parent(&mut self, parent: Option<uuid::Uuid>) {
+        self.automation_parent = parent;
     }
 }
 
@@ -147,8 +175,12 @@ pub struct HouseholdTx {
 struct TxState(std::collections::HashMap<std::any::TypeId, Box<dyn std::any::Any + Send>>);
 
 #[cfg(any(test, feature = "core-mint"))]
-impl std::fmt::Debug for TxState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+#[derive(Default)]
+struct AutomationParent(Option<uuid::Uuid>);
+
+#[cfg(any(test, feature = "core-mint"))]
+impl fmt::Debug for TxState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TxState")
             .field("entries", &self.0.len())
             .finish()
@@ -212,6 +244,22 @@ impl HouseholdTx {
             .downcast_mut::<T>()
             .unwrap_or_else(|| unreachable!("entries are keyed by their own type"));
         (&mut self.tx, state)
+    }
+
+    /// Stamps the host automation parent on writes made through this transaction; host
+    /// code only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn set_automation_parent(&mut self, parent: Option<uuid::Uuid>) {
+        self.state::<AutomationParent>().0 = parent;
+    }
+
+    /// The host automation parent stamped on this transaction, if any; host code only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn automation_parent(&mut self) -> Option<uuid::Uuid> {
+        self.state::<AutomationParent>().0
     }
 
     /// The household this transaction is bound to.
@@ -316,8 +364,50 @@ pub trait TxSource: Send + Sync {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use crate::jobs::{JobControl, JobCtx, JobError, JobId};
     use crate::principal::{Jti, PrincipalKind, Scopes};
+
+    struct NoControl;
+
+    impl JobControl for NoControl {
+        fn cancelled(&self) -> BoxFuture<'static, ()> {
+            Box::pin(std::future::pending())
+        }
+
+        fn complete_in<'a>(
+            &'a self,
+            _tx: &'a mut HouseholdTx,
+        ) -> BoxFuture<'a, Result<(), JobError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[test]
+    fn debug_omits_automation_parent() {
+        let parent = uuid::Uuid::now_v7();
+        let household = HouseholdId::new();
+
+        let mut scope = TxScope::for_job(household, "files.thumbnail");
+        scope.set_automation_parent(Some(parent));
+        assert_eq!(scope.automation_parent(), Some(parent));
+        let scope_debug = format!("{scope:?}");
+        assert!(!scope_debug.contains(&parent.to_string()), "{scope_debug}");
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            "files.thumbnail",
+            Some(household),
+            1,
+            Arc::new(NoControl),
+        )
+        .with_automation_parent(Some(parent));
+        assert_eq!(ctx.scope().unwrap().automation_parent(), Some(parent));
+        let ctx_debug = format!("{ctx:?}");
+        assert!(!ctx_debug.contains(&parent.to_string()), "{ctx_debug}");
+    }
 
     #[test]
     fn principal_without_household_is_household_required() {

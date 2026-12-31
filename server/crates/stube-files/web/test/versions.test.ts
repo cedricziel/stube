@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/dom";
 import { afterEach, expect, it } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { pathId } from "../src/api.ts";
 import {
   FAMILY,
@@ -245,7 +245,7 @@ it("restores a chosen version", async () => {
   await screen.findByRole("list", { name: "Versions" });
   restoreRow(2);
   const dialog = await screen.findByRole("dialog");
-  expect(dialog.textContent).toContain("Anyone with access");
+  expect(dialog.textContent).toContain("anyone with access");
   fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
   await screen.findByText("Version restored.");
   expect(writes).toEqual([[`${path}/28/restore`, '"31"']]);
@@ -292,9 +292,9 @@ it("the_saves_of_one_sitting_are_one_line", async () => {
   await screen.findByRole("list", { name: "Versions" });
   await waitFor(() => {
     expect(rows().map((row) => row.textContent.replace(/\s+/g, " "))).toEqual([
-      expect.stringMatching(/8:40.+9:00.*, Ada · 5 saves Restore/),
+      expect.stringMatching(/8:40.+9:00.*, Ada · 5 saves Show/),
       expect.stringMatching(/Saved .*8:38.* by someone who left/),
-      expect.stringMatching(/7:37.+8:35.*, Ada · 3 saves Restore/),
+      expect.stringMatching(/7:37.+8:35.*, Ada · 3 saves Show/),
     ]);
   });
   const [first] = rows();
@@ -313,7 +313,7 @@ it("the_saves_of_one_sitting_are_one_line", async () => {
     await axeViolations(screen.getByRole("list", { name: "Versions" })),
   ).toEqual([]);
   fireEvent.click(
-    within(single[5] ?? document.body).getByRole("button", { name: /Restore/ }),
+    within(single[5] ?? document.body).getByRole("button", { name: /^Show/ }),
   );
   await click("Restore");
   await screen.findByText("Version restored.");
@@ -326,7 +326,7 @@ it("a_line_restores_the_last_text_of_its_sitting", async () => {
     ...sitting(4, 3, ADA, -10),
   ]);
   const button = await screen.findByRole("button", {
-    name: /^Restore: .*Ada/,
+    name: /^Show: .*Ada/,
   });
   fireEvent.click(button);
   await click("Restore");

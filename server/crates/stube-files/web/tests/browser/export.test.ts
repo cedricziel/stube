@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { blake3Hex } from "../../src/blake3.ts";
 import { exportFolder } from "../../src/export.ts";
+import { exporting } from "../../src/texts/export-en.ts";
 import { pathId } from "../../src/api.ts";
 import {
   HOME,
@@ -57,7 +58,15 @@ it("copies current documents and phone originals into separate runs", async () =
     },
   });
   const run = () =>
-    exportFolder(ctx.api, HOME, "home", parent, ctx.signal, () => undefined);
+    exportFolder(
+      ctx.api,
+      HOME,
+      "home",
+      parent,
+      ctx.signal,
+      () => undefined,
+      exporting.issues,
+    );
   const first = await run();
   const second = await run();
   expect(first.directory).not.toBe(second.directory);
@@ -104,6 +113,7 @@ it("reports denied and unverified paths", async () => {
     parent,
     ctx.signal,
     () => undefined,
+    exporting.issues,
   );
   expect(result.verified).toBe(0);
   expect(result.issues).toEqual([
@@ -143,6 +153,7 @@ it("keeps both files when destination names collide", async () => {
     parent,
     ctx.signal,
     () => undefined,
+    exporting.issues,
   );
   const dir = await parent.getDirectoryHandle(result.directory);
   expect(result.verified).toBe(2);

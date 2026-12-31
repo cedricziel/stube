@@ -12,6 +12,7 @@
     type AlbumSummary,
     type PickerOutcome,
   } from "./albums.ts";
+  import { photosTexts } from "./texts/index.ts";
 
   let {
     open = $bindable(false),
@@ -32,6 +33,7 @@
     ondone: (message: string, failed: readonly string[]) => void;
   } = $props();
 
+  const texts = photosTexts();
   const keys = createAddKeyHolder();
   let failed: readonly string[] = [];
 
@@ -42,7 +44,7 @@
 
   async function add(album: AlbumSummary): Promise<PickerOutcome> {
     // More than one add takes is refused here, before any request, whatever the caller allowed.
-    const block = addBlock(canonicalAssetIds(ids).length);
+    const block = addBlock(canonicalAssetIds(ids).length, texts);
     if (block !== null) return { ok: false, message: block };
     // This add's own key: a later add may hold another by the time this one answers.
     const key = keys.keyFor(album.id, ids);
@@ -52,11 +54,11 @@
       failed = result.skipped
         .filter((skipped) => skipped.reason !== "already-present")
         .map((skipped) => skipped.id);
-      return { ok: true, message: addSummary(result) };
+      return { ok: true, message: addSummary(result, texts) };
     } catch (error) {
       // Only an answer that may be lost keeps the key; any other one was stored under it.
       if (!retriesWithSameKey(error)) keys.release(key);
-      return addOutcome(error);
+      return addOutcome(error, texts);
     }
   }
 </script>

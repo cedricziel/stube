@@ -46,8 +46,12 @@ jobs:
         include:
           - shard: lint-and-latency
             targets: rust-lint rust-test-latency
-          - shard: server
-            targets: rust-test-server
+          - shard: server 1/3
+            targets: rust-test-server PART=1 PARTS=3
+          - shard: server 2/3
+            targets: rust-test-server PART=2 PARTS=3
+          - shard: server 3/3
+            targets: rust-test-server PART=3 PARTS=3
           - shard: media
             targets: rust-test-media
           - shard: rest

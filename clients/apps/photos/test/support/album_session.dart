@@ -57,25 +57,41 @@ Future<AccountSession> albumSession(
   );
 }
 
-/// [inner] on a server where the account is no household owner: the Albums tab's question for
-/// albums left behind is refused without reaching [inner], so a test counts its own requests.
+/// [inner] on a server where the account is no household owner and has made no link: the two
+/// reads that only decide a row at the foot of My albums are answered without reaching [inner],
+/// so a test counts its own requests.
 final class NoHouseholdOwner extends http.BaseClient {
   NoHouseholdOwner(this.inner);
 
   final http.Client inner;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
-      request.url.path == '/api/photos/v1/albums/left-behind'
-      ? http.StreamedResponse(
-          http.ByteStream.fromBytes(
-            '{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}'
-                .codeUnits,
-          ),
-          403,
-          headers: {'content-type': 'application/problem+json'},
-        )
-      : inner.send(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final url = request.url;
+    if (url.path == '/api/photos/v1/albums/left-behind') {
+      return _answer(
+        403,
+        '{"type":"urn:stube:problem:forbidden","title":"Forbidden","status":403}',
+        'application/problem+json',
+      );
+    }
+    if (url.path == '/api/v1/share-links' &&
+        !url.queryParameters.containsKey('object')) {
+      return _answer(
+        200,
+        '{"items":[],"next_cursor":null}',
+        'application/json',
+      );
+    }
+    return inner.send(request);
+  }
+
+  static http.StreamedResponse _answer(int status, String body, String type) =>
+      http.StreamedResponse(
+        http.ByteStream.fromBytes(body.codeUnits),
+        status,
+        headers: {'content-type': type},
+      );
 }
 
 /// Whether [request] is the read that counts albums with something new: the

@@ -4,6 +4,7 @@ import { albumPath } from "../src/albums.ts";
 import { held, settle } from "./album-remove-helpers.ts";
 import { album, asset, detailOf, json, open, pageOf, photo, problem } from "./albums-helpers.ts";
 import { polyfillDialog } from "./dialog-polyfill.ts";
+import "./near-end.ts";
 
 beforeAll(polyfillDialog);
 

@@ -22,6 +22,8 @@
     type RowDone,
     type Table,
   } from "./client.ts";
+  import { displayCell } from "./model.ts";
+  import { texts } from "./texts/index.ts";
 
   interface FieldDraft {
     field: Field;
@@ -46,6 +48,7 @@
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
   let base = $state.raw<Row | undefined>(untrack(() => row));
   let alive = true;
   let busy = $state(false);
@@ -56,10 +59,13 @@
   let failed = $state("");
   let refused = $state.raw<ProblemError>();
   let newer = $state.raw<Record<string, string>>({});
+  /** What is wrong with a typed value, by field, before anything is sent. */
+  let mistyped = $state.raw<Record<string, string>>({});
   const editable = $derived(table.role === "owner" || table.role === "editor");
 
+  /** What stands in the field; a date field takes a date only as it is stored. */
   const textOf = (cell: Cell | undefined): string =>
-    cell !== undefined && cell.kind !== "boolean" ? cell.value : "";
+    cell?.kind === "date" ? cell.value : displayCell(cell);
   const checkedOf = (cell: Cell | undefined): boolean =>
     cell?.kind === "boolean" ? cell.value : false;
 
@@ -76,6 +82,21 @@
     ),
   );
 
+  /** The text to store. One that `problemOf` refuses stays as it was typed. */
+  function storedText({ field, text }: FieldDraft): string {
+    if (field.kind === "text") return text;
+    const typed = text.trim();
+    if (field.kind !== "decimal") return typed;
+    const read = t.values.typedDecimal(typed);
+    return "value" in read ? read.value : typed;
+  }
+
+  function problemOf({ field, text }: FieldDraft): string | undefined {
+    if (field.kind !== "decimal") return undefined;
+    const read = t.values.typedDecimal(text.trim());
+    return "problem" in read ? read.problem : undefined;
+  }
+
   function cellOf(item: FieldDraft): Cell | null | undefined {
     const { field } = item;
     const current = base;
@@ -87,16 +108,14 @@
       if (previous === item.checked) return undefined;
       return { kind: "boolean", value: item.checked };
     }
-    const text =
-      field.kind === "decimal" || field.kind === "date"
-        ? item.text.trim()
-        : item.text;
+    const text = storedText(item);
     if (current === undefined) {
       if (text === "") return undefined;
       return { kind: field.kind, value: text };
     }
     const old = current.cells[field.id];
-    const previous = textOf(old);
+    const previous =
+      old === undefined || old.kind === "boolean" ? "" : old.value;
     if (text === previous) return undefined;
     if (text === "") return null;
     return { kind: field.kind, value: text };
@@ -175,11 +194,12 @@
   let pending = $state.raw<ReturnType<typeof prepare>>();
   let pendingDelete = $state.raw<ReturnType<typeof prepareDelete>>();
 
+  const without = (all: Record<string, string>, id: string) =>
+    Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
+
   function clearNewer(id: string) {
     if (newer[id] === undefined) return;
-    newer = Object.fromEntries(
-      Object.entries(newer).filter(([key]) => key !== id),
-    );
+    newer = without(newer, id);
   }
 
   async function save() {
@@ -192,9 +212,17 @@
     }
     if (base === undefined && pending && tooOldToRepeat(pending.started)) {
       pending = undefined;
-      failed =
-        "This save is too old to repeat, and may have worked. Look at the rows before saving again.";
+      failed = t.row.tooOld;
       return;
+    }
+    if (pending === undefined) {
+      mistyped = Object.fromEntries(
+        drafts.flatMap((item) => {
+          const problem = problemOf(item);
+          return problem === undefined ? [] : [[item.field.id, problem]];
+        }),
+      );
+      if (Object.keys(mistyped).length > 0) return;
     }
     const request = pending ?? (pending = prepare());
     busy = true;
@@ -207,7 +235,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed = "Could not save. Check your connection and try again.";
+        failed = t.noAnswer;
       } else if (isDenied(problem)) {
         pending = undefined;
         ondenied(problem);
@@ -215,16 +243,14 @@
         pending = undefined;
         conflict = true;
         newer = {};
-        failed =
-          "Someone else changed this row. Reload the newer version to review it; your changes are still here.";
+        failed = t.row.conflict;
       } else if (!unanswered(error)) {
         pending = undefined;
         refused = problem;
         const details = problem.errors.map(({ detail }) => detail).join(" ");
         failed = details !== "" ? details : (problem.detail ?? problem.title);
       } else {
-        failed =
-          "Could not confirm the save. Try again: this change is made only once.";
+        failed = t.notConfirmed;
       }
     } finally {
       if (alive) busy = false;
@@ -243,14 +269,13 @@
         const now = checkedOf(after);
         if (item.checked === was) item.checked = now;
         else if (now !== was && item.checked !== now)
-          hints[item.field.id] = `Now ${now ? "yes" : "no"} in the saved row.`;
+          hints[item.field.id] = t.row.nowChecked(now);
       } else {
         const was = textOf(before);
         const now = textOf(after);
         if (item.text === was) item.text = now;
         else if (now !== was && item.text !== now)
-          hints[item.field.id] =
-            `Now “${now === "" ? "empty" : now}” in the saved row.`;
+          hints[item.field.id] = t.row.nowValue(displayCell(after));
       }
     }
     drafts = [...drafts];
@@ -282,7 +307,7 @@
       rebase(data);
     } catch (error) {
       if (!alive || ctx.signal.aborted) return;
-      const problem = problemFrom(error, "Could not reload the row");
+      const problem = problemFrom(error, t.row.reloadFailed);
       if (isDenied(problem)) {
         ondenied(problem);
         return;
@@ -309,8 +334,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed =
-          "Could not delete the row. Check your connection and try again.";
+        failed = t.row.removeNoAnswer;
       } else if (isDenied(problem)) {
         pendingDelete = undefined;
         ondenied(problem);
@@ -319,11 +343,9 @@
         conflict = true;
         confirming = false;
         newer = {};
-        failed =
-          "Someone else changed this row. Reload the newer version before deleting it.";
+        failed = t.row.removeConflict;
       } else if (unanswered(error)) {
-        failed =
-          "Could not confirm the delete. Try again: the row is deleted only once.";
+        failed = t.row.removeNotConfirmed;
       } else {
         pendingDelete = undefined;
         failed = problem.detail ?? problem.title;
@@ -352,17 +374,19 @@
       if (!open) onclose();
     }
   }
-  title={base === undefined ? "New row" : "Row details"}
-  description={!editable
-    ? base === undefined
-      ? "You can no longer add rows to this table."
-      : "You can see this row, but not change it."
-    : base === undefined
-      ? "Fill in the values for the new row."
-      : "Edit the values, then save."}
+  title={base === undefined ? t.row.create : t.row.title}
+  description={confirming
+    ? undefined
+    : !editable
+      ? base === undefined
+        ? t.row.cannotAdd
+        : t.row.cannotChange
+      : base === undefined
+        ? t.row.fillIn
+        : t.row.edit}
 >
   {#if confirming}
-    <p role="alert">Delete this row? This cannot be undone.</p>
+    <p role="alert">{t.row.removeAsk}</p>
   {:else}
     <form
       onsubmit={(event) => {
@@ -400,8 +424,9 @@
                 autocomplete="off"
                 description={newer[item.field.id]}
                 bind:value={item.text}
-                error={fieldError(item.field.id)}
+                error={mistyped[item.field.id] ?? fieldError(item.field.id)}
                 oninput={() => {
+                  mistyped = without(mistyped, item.field.id);
                   clearNewer(item.field.id);
                 }}
               />
@@ -421,7 +446,7 @@
           failed = "";
         }}
       >
-        Keep row
+        {t.row.keep}
       </Button>
       <Button
         variant="danger"
@@ -429,7 +454,7 @@
         disabled={busy || reloading || conflict}
         onclick={() => void remove()}
       >
-        {pendingDelete && !removing ? "Try again" : "Delete"}
+        {pendingDelete && !removing ? t.buttons.tryAgain : t.row.removeAction}
       </Button>
     {:else}
       <Button
@@ -438,7 +463,7 @@
           onclose();
         }}
       >
-        {base !== undefined && editable ? "Cancel" : "Close"}
+        {base !== undefined && editable ? t.buttons.cancel : t.buttons.close}
       </Button>
       {#if conflict}
         <Button
@@ -447,7 +472,7 @@
           disabled={busy || removing}
           onclick={() => void reload()}
         >
-          Reload
+          {t.buttons.reload}
         </Button>
       {:else}
         {#if base !== undefined && editable}
@@ -458,7 +483,7 @@
               failed = "";
             }}
           >
-            Delete row
+            {t.row.remove}
           </Button>
         {/if}
         {#if editable}
@@ -469,10 +494,10 @@
             onclick={() => void save()}
           >
             {pending && !busy
-              ? "Try again"
+              ? t.buttons.tryAgain
               : base === undefined
-                ? "Add row"
-                : "Save"}
+                ? t.row.add
+                : t.buttons.save}
           </Button>
         {/if}
       {/if}

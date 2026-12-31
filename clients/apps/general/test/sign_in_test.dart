@@ -9,6 +9,12 @@ import 'support/cookie_store.dart';
 import 'support/fixture.dart';
 import 'support/home.dart';
 
+/// [home] as a screen spells it.
+const shownHome = 'home.example.org';
+
+/// [home] in the saved list; the address field's hint spells it the same.
+final savedHome = find.widgetWithText(ListTile, shownHome);
+
 void main() {
   late Phone phone;
   late FakeBrowser browser;
@@ -84,11 +90,11 @@ void main() {
     final requests = server.paths.length;
     await tester.enterText(filter, '  WoRK ');
     await tester.pumpAndSettle();
-    expect(find.text(home), findsNothing);
-    expect(find.byTooltip('Copy $home'), findsNothing);
+    expect(savedHome, findsNothing);
+    expect(find.byTooltip('Copy $shownHome'), findsNothing);
     const work = 'https://work.example.org';
-    expect(find.byTooltip('Copy $work'), findsOneWidget);
-    await tester.tap(find.text(work));
+    expect(find.byTooltip('Copy work.example.org'), findsOneWidget);
+    await tester.tap(find.text('work.example.org'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -102,15 +108,15 @@ void main() {
     await openSavedList(tester);
     await tester.enterText(filter, 'work');
     await tester.pumpAndSettle();
-    final copy = find.byTooltip('Copy https://work.example.org');
+    final copy = find.byTooltip('Copy work.example.org');
     final button = Focus.of(tester.element(copy));
     button.requestFocus();
     await tester.pumpAndSettle();
     expect(button.hasPrimaryFocus, isTrue);
-    expect(find.text(home), findsNothing);
+    expect(savedHome, findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text(home), findsOneWidget);
+    expect(savedHome, findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(filter, findsNothing);
@@ -124,12 +130,12 @@ void main() {
     expect(find.text('No matching servers'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    expect(find.text(home), findsOneWidget);
+    expect(savedHome, findsOneWidget);
     await tester.enterText(filter, 'lake');
     await tester.pump();
     await tester.tap(find.byTooltip('Clear server filter'));
     await tester.pumpAndSettle();
-    expect(find.text(home), findsOneWidget);
+    expect(savedHome, findsOneWidget);
     await tester.enterText(filter, 'lake');
     await tester.pump();
     await tester.binding.handlePopRoute();
@@ -140,7 +146,7 @@ void main() {
     );
     await tester.tap(find.text('Saved servers'));
     await tester.pumpAndSettle();
-    expect(find.text(home), findsOneWidget);
+    expect(savedHome, findsOneWidget);
   });
 
   testWidgets('saved_server_waits_for_connect', (tester) async {
@@ -158,8 +164,14 @@ void main() {
     final requests = server.paths.length;
     await tester.tap(find.text('Saved servers'));
     await tester.pumpAndSettle();
-    expect(find.text('https://work.example.org'), findsOneWidget);
-    await tester.tap(find.text(home));
+    expect(
+      find.descendant(
+        of: find.byType(ListTile),
+        matching: find.text('work.example.org'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(savedHome);
     await tester.pumpAndSettle();
     expect(
       tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -203,7 +215,7 @@ void main() {
         await tester.tap(find.text('Saved servers'));
         await tester.pumpAndSettle();
         expect(calls, isEmpty);
-        await tester.tap(find.byTooltip('Copy $home'));
+        await tester.tap(find.byTooltip('Copy $shownHome'));
         await tester.pumpAndSettle();
         expect(calls.single.method, 'Clipboard.setData');
         expect(calls.single.arguments, {'text': home});
@@ -215,7 +227,7 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.text(home), findsNothing);
+        expect(savedHome, findsNothing);
         expect(
           tester.widget<TextField>(find.byType(TextField)).controller!.text,
           draft,
@@ -234,7 +246,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('Saved servers'));
     await tester.pumpAndSettle();
-    expect(find.text(home), findsOneWidget);
+    expect(savedHome, findsOneWidget);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('http://unsafe.example.org'), findsOneWidget);

@@ -397,8 +397,13 @@ class StubeMediaTile extends StatelessWidget {
     this.longPressLabel,
     this.menu,
     this.focusable = false,
+    this.dateChip,
     super.key,
   });
+
+  /// The date on a chip at the top left, such as the first picture of a day. A selection's
+  /// check mark takes its place. Only drawn: the caller says the date to screen readers.
+  final String? dateChip;
 
   /// The picture.
   final StubeMediaItem item;
@@ -455,6 +460,7 @@ class StubeMediaTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = Theme.of(context).extension<StubeTokens>();
     final scheme = Theme.of(context).colorScheme;
+    final says = StubeTexts.ofScreen(context);
     final duration = item.video ? formatMediaDuration(item.duration) : null;
     final average = item.thumbhash == null
         ? null
@@ -514,7 +520,7 @@ class StubeMediaTile extends StatelessWidget {
                 child: Semantics(
                   container: true,
                   button: true,
-                  label: 'Retry thumbnail, ${item.label}',
+                  label: says.retryThumbnail(says.mediaLabel(item)),
                   onTap: onRetry,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -553,6 +559,23 @@ class StubeMediaTile extends StatelessWidget {
                 child: Padding(
                   padding: EdgeInsets.all(tokens?.space1 ?? 0),
                   child: const ExcludeSemantics(child: _NewPill()),
+                ),
+              ),
+            if (dateChip case final date? when !selected && !item.isNew)
+              Align(
+                alignment: Alignment.topLeft,
+                child: Padding(
+                  padding: EdgeInsets.all(tokens?.space1 ?? 0).copyWith(
+                    // Clear of the heart in the other corner.
+                    right: item.favourite
+                        ? (tokens?.iconSm ?? 0) + (tokens?.space2 ?? 0)
+                        : null,
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.topLeft,
+                    child: ExcludeSemantics(child: _DatePill(date: date)),
+                  ),
                 ),
               ),
             if (item.hasMotion && !item.video)
@@ -606,7 +629,7 @@ class StubeMediaTile extends StatelessWidget {
       ),
     );
     final tile = Semantics(
-      label: label,
+      label: says.mediaLabel(item),
       selected: selected,
       button: selectionMode || canOpen,
       customSemanticsActions: onLongPress == null || longPressLabel == null
@@ -698,7 +721,7 @@ class _NewPill extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: tokens?.space2 ?? 0),
             child: Text(
-              'New',
+              StubeTexts.ofScreen(context).newMark,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: theme.colorScheme.onPrimary,
               ),
@@ -717,48 +740,77 @@ class _VideoPill extends StatelessWidget {
   /// The length in words, or null when it is not known.
   final String? duration;
 
+  @override
+  Widget build(BuildContext context) {
+    final tokens = Theme.of(context).extension<StubeTokens>();
+    final on = _markColours(context).on;
+    return _DarkPill(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          StubeIcon('play', size: tokens?.iconSm, color: on, filled: true),
+          if (duration case final length?) ...<Widget>[
+            SizedBox(width: tokens?.space1 ?? 0),
+            MediaQuery.withClampedTextScaling(
+              maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+              child: Text(
+                length,
+                maxLines: 1,
+                softWrap: false,
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: on),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DatePill extends StatelessWidget {
+  const _DatePill({required this.date});
+
+  final String date;
+
+  @override
+  Widget build(BuildContext context) => _DarkPill(
+    child: MediaQuery.withClampedTextScaling(
+      maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
+      child: Text(
+        date,
+        maxLines: 1,
+        softWrap: false,
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: _markColours(context).on),
+      ),
+    ),
+  );
+}
+
+/// The see-through dark ground of words drawn on a picture.
+class _DarkPill extends StatelessWidget {
+  const _DarkPill({required this.child});
+
+  final Widget child;
+
   /// Dark enough for white text at 4.5:1 over a white picture.
   static const _depth = 0.65;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = Theme.of(context).extension<StubeTokens>();
-    final colours = _markColours(context);
-    final space = tokens?.space1 ?? 0;
+    final space = Theme.of(context).extension<StubeTokens>()?.space1 ?? 0;
     // Six and two logical pixels on the 4 px grid.
     final down = space / 2;
     final across = space + down;
     return DecoratedBox(
       decoration: ShapeDecoration(
-        color: colours.under.withValues(alpha: _depth),
+        color: _markColours(context).under.withValues(alpha: _depth),
         shape: const StadiumBorder(),
       ),
       child: Padding(
         padding: EdgeInsets.symmetric(horizontal: across, vertical: down),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            StubeIcon(
-              'play',
-              size: tokens?.iconSm,
-              color: colours.on,
-              filled: true,
-            ),
-            if (duration case final length?) ...<Widget>[
-              SizedBox(width: space),
-              MediaQuery.withClampedTextScaling(
-                maxScaleFactor: StubeMediaTile.badgeTextScaleMax,
-                child: Text(
-                  length,
-                  maxLines: 1,
-                  softWrap: false,
-                  style: Theme.of(context).textTheme.bodySmall
-                      ?.copyWith(color: colours.on),
-                ),
-              ),
-            ],
-          ],
-        ),
+        child: child,
       ),
     );
   }

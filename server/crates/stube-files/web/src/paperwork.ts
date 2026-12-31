@@ -3,6 +3,7 @@ import { type ApiAccess, ProblemError } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
 import { type FileNode, pathId } from "./api.ts";
+import type { PaperworkTexts } from "./texts/paperwork.ts";
 
 export type Paperwork = components["schemas"]["Paperwork"];
 export type FilePaperwork = components["schemas"]["FilePaperwork"];
@@ -201,6 +202,60 @@ export async function savePaperwork(
   if (values.currency) localStorage.setItem(LAST_CURRENCY, values.currency);
   tell(id, true);
   return data;
+}
+
+/** Someone else changed the values since they were read; `now` holds theirs. */
+export class Overtaken extends Error {
+  readonly now: FilePaperwork;
+  constructor(now: FilePaperwork) {
+    super("Someone else changed the values");
+    this.now = now;
+  }
+}
+
+/** Writes `values` over those of `file`, and throws {@link Overtaken} rather than replace unseen ones. */
+export async function replacePaperwork(
+  api: ApiAccess,
+  id: string,
+  file: FilePaperwork,
+  values: Paperwork,
+  signal: AbortSignal,
+): Promise<FilePaperwork> {
+  try {
+    return await savePaperwork(api, id, file.etag, values);
+  } catch (error) {
+    if (!(error instanceof ProblemError && error.status === 412)) throw error;
+    const now = await readPaperwork(api, id, signal);
+    if (!now) throw error;
+    // An earlier try of ours arrived and only its answer was lost.
+    if (sameValues(now.paperwork, values)) return now;
+    // Something else about the file changed, such as its name.
+    if (sameValues(now.paperwork, file.paperwork)) return savePaperwork(api, id, now.etag, values);
+    throw new Overtaken(now);
+  }
+}
+
+/** The values as one line; null without any. */
+export function sentence(values: Paperwork | null | undefined, locale: string): string | null {
+  const parts = [
+    values?.supplier,
+    values?.document_date ? showDay(values.document_date, locale) : null,
+    values?.amount_minor != null && values.currency
+      ? showAmount(values.amount_minor, values.currency, locale)
+      : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/** Why nothing was saved, for the person. */
+export function refusal(error: unknown, locale: string, texts: PaperworkTexts["refused"]): string {
+  if (error instanceof Overtaken) return texts.overtaken(sentence(error.now.paperwork, locale));
+  // No answer came, so nobody knows whether it was saved.
+  if (!(error instanceof ProblemError)) return texts.unsure;
+  const { status, title } = error;
+  if (status === 403) return texts.forbidden;
+  if (status === 404) return texts.gone;
+  return status === 503 ? texts.unsure : texts.other(title);
 }
 
 export async function removePaperwork(api: ApiAccess, id: string): Promise<void> {

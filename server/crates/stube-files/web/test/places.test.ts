@@ -1,7 +1,7 @@
 import type { ObjectRef } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import {
   HOME,
   SPACES,

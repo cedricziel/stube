@@ -562,6 +562,21 @@ void main() {
     expect(server.sessionDeletes, 1);
   });
 
+  testWidgets('the_switch_is_confirmed_in_german', (tester) async {
+    await open(tester, language: StubeLanguage.german);
+    await chooseSettings(tester);
+    await settle(
+      tester,
+      done: () => find.text('Haushalt').evaluate().isNotEmpty,
+    );
+    await tester.tap(find.text('Haushalt'));
+    await tester.pumpAndSettle();
+    await choose(tester, 'Cabin');
+    final said = find.textContaining('Jetzt bei „Cabin“');
+    await settle(tester, done: () => said.evaluate().isNotEmpty);
+    expect(said, findsOneWidget);
+  });
+
   testWidgets('switch_household_rebuilds_destinations_without_old_cache', (
     tester,
   ) async {
@@ -848,8 +863,8 @@ void main() {
       expect(barLabels(tester), ['Files', 'Settings']);
       expect(
         server.modulesRequests(),
-        1,
-        reason: 'Flat\'s modules are still right',
+        2,
+        reason: 'Flat is retained and its modules are read again once',
       );
       expect(session.tokens.household, homeId);
 

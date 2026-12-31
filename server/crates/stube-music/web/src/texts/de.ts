@@ -1,0 +1,56 @@
+import type { Texts } from "./index.ts";
+
+/** Music in German with "du". */
+export const de: Texts = {
+  library: "Musiksammlung",
+  views: {
+    label: "Sammlung",
+    albums: "Alben",
+    artists: "Künstler",
+    tracks: "Titel",
+  },
+  tracks: (count) => `${String(count)} Titel`,
+  play: "Abspielen",
+  playAlbum: "Album abspielen",
+  playOne: (title) => (title ? `„${title}“ abspielen` : "Titel abspielen"),
+  open: "Öffnen",
+  actions: (name) => `Aktionen für ${name}`,
+  albumGone: "Dieses Album ist für dich nicht mehr verfügbar.",
+  albumFailed:
+    "Das Album konnte nicht abgespielt werden. Versuche es noch einmal.",
+  title: "Name des Titels",
+  find: "Suchen",
+  loading: "Musik wird geladen",
+  loadFailed: "Die Musik konnte nicht geladen werden",
+  moreFailed: "Weitere Einträge konnten nicht geladen werden.",
+  more: "Mehr anzeigen",
+  noTrack: "Titel nicht verfügbar",
+  noPage: "Seite nicht verfügbar",
+  chooseView: "Wähle oben Alben, Künstler oder Titel, um weiterzumachen.",
+  appearsOn: "Auch zu hören auf",
+  disc: (number) => `CD ${String(number)}`,
+  empty: {
+    albums: "Noch keine Alben",
+    artists: "Noch keine Künstler",
+    tracks: "Noch keine Titel",
+    add: "Füge in Dateien Musikdateien hinzu, dann erscheinen sie hier.",
+    noMatch: "Keine passenden Titel",
+    tryOther: "Versuche es mit einem anderen Namen.",
+  },
+  mounted: (read, all) =>
+    `Bisher sind ${read} von ${all} Titeln aus eingebundenen Ordnern eingelesen.`,
+  player: {
+    label: "Player",
+    playback: "Wiedergabe",
+    previous: "Vorheriger Titel",
+    next: "Nächster Titel",
+    tryAgain: "Noch einmal versuchen",
+    trackGone: "Dieser Titel ist für dich nicht mehr verfügbar.",
+    gone: "Der Titel ist für dich nicht mehr verfügbar.",
+    away: "Sein Speicherort ist gerade nicht erreichbar.",
+    format: "Dieser Browser kann das Format nicht abspielen.",
+    notLoaded: "Der Titel konnte nicht geladen werden.",
+    skipped: (title, why) => `„${title}“ wurde übersprungen. ${why}`,
+    failed: (title, why) => `„${title}“ lässt sich nicht abspielen. ${why}`,
+  },
+};

@@ -169,8 +169,9 @@ pub struct EnqueueRequest {
     pub payload: String,
     /// Not before this time; `None` runs as soon as possible.
     pub run_at: Option<OffsetDateTime>,
-    /// While a job of the same kind and key is scheduled or pending, enqueue returns it
-    /// instead of adding another.
+    /// While a job in the same household with the same kind, key and host-stamped
+    /// automation root is scheduled or pending, enqueue returns it instead of adding
+    /// another. Ordinary jobs have no automation root, and modules cannot supply one.
     pub dedup_key: Option<String>,
     /// Overrides the kind's attempt limit.
     pub max_attempts: Option<u32>,
@@ -205,8 +206,10 @@ impl EnqueueRequest {
         self
     }
 
-    /// Deduplicates against scheduled and pending jobs with the same kind and `key`. The job
-    /// that already waits starts only after the enqueuing transaction ended.
+    /// Deduplicates against scheduled and pending jobs in the same household with the
+    /// same kind, `key` and host-stamped automation root. Ordinary jobs have no automation
+    /// root, and modules cannot supply one. The job that already waits starts only after
+    /// the enqueuing transaction ended.
     #[must_use]
     pub fn dedup_key(mut self, key: impl Into<String>) -> Self {
         self.dedup_key = Some(key.into());
@@ -321,6 +324,8 @@ pub struct JobCtx {
     household: Option<HouseholdId>,
     attempt: u32,
     control: Arc<dyn JobControl>,
+    /// The host-stamped automation parent of this attempt, if any.
+    automation_parent: Option<uuid::Uuid>,
 }
 
 impl JobCtx {
@@ -342,7 +347,18 @@ impl JobCtx {
             household,
             attempt,
             control,
+            automation_parent: None,
         }
+    }
+
+    /// Carries the host-stamped automation parent into scopes this job opens; host code
+    /// only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub const fn with_automation_parent(mut self, parent: Option<uuid::Uuid>) -> Self {
+        self.automation_parent = parent;
+        self
     }
 
     /// The job id.
@@ -379,8 +395,11 @@ impl JobCtx {
     /// instance jobs.
     #[must_use]
     pub fn scope(&self) -> Option<TxScope> {
-        self.household
-            .map(|household| TxScope::mint_for_job(household, &*self.kind))
+        self.household.map(|household| {
+            let mut scope = TxScope::mint_for_job(household, &*self.kind);
+            scope.set_automation_parent(self.automation_parent);
+            scope
+        })
     }
 
     /// Marks the job succeeded inside the handler's final transaction, so its writes and

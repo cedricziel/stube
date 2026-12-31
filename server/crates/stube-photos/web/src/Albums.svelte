@@ -12,16 +12,16 @@
     listEvery,
     LIST_PAGE,
     listShared,
-    MY_ALBUMS,
     newLabel,
-    ownCaption,
     readProblem,
-    SHARED_WITH_ME,
     stamp,
     type AlbumDetail,
     type AlbumRoute,
     type AlbumSummary,
   } from "./albums.ts";
+  import { ownCaption } from "./album-text.ts";
+  import { albumsTexts } from "./texts/albums-en.ts";
+  import { photosTexts, translated } from "./texts/index.ts";
   import type { AlbumStep, AskAlbum } from "./album-actions.ts";
   import NewCount from "./NewCount.svelte";
   import AlbumGrid from "./AlbumGrid.svelte";
@@ -73,11 +73,14 @@
     phonesFirst?: boolean;
   } = $props();
 
+  const windowTexts = photosTexts();
+  const texts = albumsTexts();
   let section: HTMLElement | undefined = $state();
+  let switcher: HTMLElement | undefined = $state();
   let creating = $state(false);
   let detailPart = $state.raw<typeof import("./AlbumDetail.svelte")>();
   /** Which list the list screen shows; it stays while an album is open, so Back returns to it. */
-  let listing: "mine" | "shared" | "left" = $state("mine");
+  let listing: "mine" | "shared" | "left" | "links" = $state("mine");
   /** The member picked a list; where they start is then no longer decided for them. */
   let chosen = false;
 
@@ -124,7 +127,7 @@
   let mine: { items: readonly AlbumSummary[]; sentAt: number } = $state.raw({ items: [], sentAt: 0 });
   /** An album of their own, against the read that listed it last. */
   const ownMarker = (album: AlbumSummary, readAt: number): string | null =>
-    (seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album);
+    (seenAt.get(album.id) ?? 0) > readAt ? null : newLabel(album, windowTexts);
   const newMineCount = $derived.by(() => {
     const marks = new SvelteMap(mine.items.map((album) => [album.id, ownMarker(album, mine.sentAt)]));
     for (const album of items) {
@@ -137,7 +140,7 @@
   async function readMine(): Promise<boolean> {
     const sentAt = stamp();
     try {
-      const found = await listEvery(api, controller.signal, "owned", LIST_PAGE);
+      const found = await listEvery(api, controller.signal, "owned", LIST_PAGE, texts.loadFailed);
       if (sentAt > mine.sentAt) mine = { items: found, sentAt };
       return true;
     } catch {
@@ -146,7 +149,7 @@
   }
 
   const sharedMarker = (album: AlbumSummary): string | null =>
-    (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album);
+    (seenAt.get(album.id) ?? 0) > shared.sentAt ? null : newLabel(album, windowTexts);
   const newSharedCount = $derived(
     shared.items?.filter((album) => sharedMarker(album) !== null).length ?? 0,
   );
@@ -177,7 +180,7 @@
     let pages = 0;
     try {
       do {
-        const page = await listAlbums(api, cursor, controller.signal);
+        const page = await listAlbums(api, cursor, controller.signal, "owned", undefined, texts.loadFailed);
         for (const item of page.items) found.set(item.id, item);
         cursor = page.nextCursor;
         pages += 1;
@@ -205,14 +208,14 @@
   async function readShared(): Promise<boolean> {
     const sentAt = stamp();
     try {
-      const items = await listShared(api, controller.signal);
+      const items = await listShared(api, controller.signal, texts.loadFailed);
       if (sentAt > shared.sentAt) shared = { items, sentAt };
       sharedProblem = null;
       return true;
     } catch (error) {
       if (controller.signal.aborted) return true;
       if (shared.items === null)
-        sharedProblem ??= readProblem(error, "The albums could not be loaded");
+        sharedProblem ??= readProblem(error, texts.loadFailed);
       return false;
     }
   }
@@ -257,6 +260,17 @@
     )?.focus();
   }
 
+  // The switch scrolls on a narrow window: the chosen list stays in view, also when a count widens it.
+  // The row is scrolled by hand, since scrollIntoView would also move where the next Tab starts.
+  $effect(() => {
+    // Reading the counts runs this again when a badge widens the row. The left-behind list has no switch.
+    if (newMineCount + newSharedCount < 0 || listing === "left") return;
+    const chosenList = switcher?.querySelector('[aria-pressed="true"]');
+    if (!switcher || !chosenList) return;
+    const box = chosenList.getBoundingClientRect();
+    const row = switcher.getBoundingClientRect();
+    switcher.scrollLeft += Math.max(0, box.right - row.right) + Math.min(0, box.left - row.left);
+  });
   $effect(() => {
     if (route.kind !== "list") {
       returnTo = route.kind === "detail" ? route.id : "";
@@ -315,7 +329,7 @@
     return new ProblemError(
       {
         type: "urn:stube:problem:internal",
-        title: failure?.title ?? "The albums could not be loaded",
+        title: failure?.title ?? texts.loadFailed,
         status: failure?.status ?? 500,
         detail: failure?.detail,
       },
@@ -328,7 +342,7 @@
     problem = null;
     try {
       const sentAt = stamp();
-      const page = await listAlbums(api, null, controller.signal);
+      const page = await listAlbums(api, null, controller.signal, "owned", undefined, texts.loadFailed);
       read(page.items);
       items = page.items;
       nextCursor = page.nextCursor;
@@ -350,7 +364,7 @@
     moreProblem = null;
     try {
       const sentAt = stamp();
-      const page = await listAlbums(api, nextCursor, controller.signal);
+      const page = await listAlbums(api, nextCursor, controller.signal, "owned", undefined, texts.loadFailed);
       const holdsFocus = moreArea?.contains(focusedElement()) ?? false;
       // A page can repeat an album that a write moved across the cursor; it is listed once.
       const shown = new Set(items.map((item) => item.id));
@@ -364,13 +378,13 @@
       if (holdsFocus && page.nextCursor === null) {
         await tick();
         heading?.focus();
-        onannounce("All albums shown");
+        onannounce(texts.allShown);
       }
     } catch (error) {
       if (controller.signal.aborted) return;
       moreProblem = asProblem(error);
       more = "error";
-      onannounce("Couldn't load more albums");
+      onannounce(texts.moreFailed);
     }
   }
 
@@ -517,7 +531,7 @@
     try {
       let cursor: string | null = null;
       for (let pages = 0; pages < pagesLoaded + 1 && missing.size > 0; pages += 1) {
-        const answer = await listAlbums(api, cursor, controller.signal);
+        const answer = await listAlbums(api, cursor, controller.signal, "owned", undefined, texts.loadFailed);
         if (controller.signal.aborted) return;
         for (const fresh of answer.items) {
           const settledAt = targets.get(fresh.id);
@@ -573,7 +587,7 @@
     }
     read([album]);
     items = [album, ...items.filter((item) => item.id !== album.id)];
-    onannounce("Album created");
+    onannounce(texts.created);
   }
 
   /**
@@ -585,7 +599,7 @@
     await load();
     if (recovering?.id === album.id) recovering = null;
     if (controller.signal.aborted) return;
-    onannounce("Album created");
+    onannounce(texts.created);
     await focusAlbum(album, true);
   }
 
@@ -604,13 +618,13 @@
 {#snippet newAlbum()}
   <Button
     variant="primary"
-    title="New album"
+    title={texts.newAlbum}
     onclick={() => {
       creating = true;
     }}
   >
     <span class="plus"><Icon name="plus" /></span>
-    <span class="word">New album</span>
+    <span class="word">{texts.newAlbum}</span>
   </Button>
 {/snippet}
 
@@ -664,7 +678,7 @@
 <section
   bind:this={section}
   class="albums"
-  aria-label="Albums"
+  aria-label={texts.title}
   aria-busy={status === "loading" || undefined}
 >
   {#if listing === "left"}
@@ -684,9 +698,9 @@
       {/snippet}
     </Lazy>
   {:else}
-  <div class="head" class:tabbed={tabs}>
+  <div class="head" class:tabbed={tabs} class:long={translated()}>
     {@render tabs?.()}
-    <h1 class="heading" class:unseen={tabs} tabindex="-1" data-albums-heading bind:this={heading}>Albums</h1>
+    <h1 class="heading" class:unseen={tabs} tabindex="-1" data-albums-heading bind:this={heading}>{texts.title}</h1>
     <div class="actions">
       {#if offersDownload(ctx)}
         <Lazy load={() => import("./AlbumReview.svelte")}>
@@ -698,7 +712,7 @@
       {#if listing === "mine" && ((status === "ready" && items.length > 0) || status === "error")}{@render newAlbum()}{/if}
     </div>
   </div>
-  <div class="switch" role="group" aria-label="Albums to show">
+  <div class="switch" role="group" aria-label={texts.switch} bind:this={switcher}>
     <Button
       variant={listing === "mine" ? "secondary" : "quiet"}
       aria-pressed={listing === "mine"}
@@ -708,7 +722,7 @@
         void readMine();
         void refreshOwn();
       }}
-      >{MY_ALBUMS}<NewCount count={newMineCount} /></Button
+      >{texts.mine}<NewCount count={newMineCount} /></Button
     >
     <Button
       variant={listing === "shared" ? "secondary" : "quiet"}
@@ -718,12 +732,26 @@
         listing = "shared";
         refreshShared();
       }}
-      >{SHARED_WITH_ME}<NewCount count={newSharedCount} /></Button
+      >{texts.sharedWithMe}<NewCount count={newSharedCount} /></Button
+    >
+    <Button
+      variant={listing === "links" ? "secondary" : "quiet"}
+      aria-pressed={listing === "links"}
+      onclick={() => {
+        chosen = true;
+        listing = "links";
+      }}>{texts.links}</Button
     >
   </div>
-  {#if phones && phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {#if phones && phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
 
-  {#if listing === "shared"}
+  {#if listing === "links"}
+    <Lazy load={() => import("./SharedLinks.svelte")}>
+      {#snippet children({ default: SharedLinks })}
+        <SharedLinks {ctx} signal={controller.signal} />
+      {/snippet}
+    </Lazy>
+  {:else if listing === "shared"}
     <SharedAlbums
       {api}
       signal={controller.signal}
@@ -740,15 +768,15 @@
       }}
     />
   {:else if status === "loading"}
-    <div class="state"><Spinner label="Loading albums" /></div>
+    <div class="state"><Spinner label={texts.loading} /></div>
   {:else if status === "error" && problem}
     <div class="state"><ProblemView {problem} onretry={retry} /></div>
   {:else if items.length === 0}
     <div class="state">
       <EmptyState
         icon="photos"
-        title="No albums yet"
-        description="Albums you create show up here."
+        title={texts.none}
+        description={texts.noneMeaning}
         actions={newAlbum}
       />
     </div>
@@ -762,10 +790,10 @@
       }}
       caption={(album: AlbumSummary) =>
         unavailable.has(album.id) && !pending.has(album.id)
-          ? "Count unavailable"
+          ? texts.countUnavailable
           : dirty.has(album.id) || pending.has(album.id)
-            ? "Updating count…"
-            : ownCaption(album)}
+            ? texts.countUpdating
+            : ownCaption(album, texts)}
       marker={(album: AlbumSummary) =>
         ownMarker(album, seen[album.id]?.readAt ?? 0)}
     />
@@ -774,7 +802,7 @@
     {/if}
     {#if nextCursor !== null}
       <div class="more" bind:this={moreArea}>
-        <Button loading={more === "loading"} onclick={showMore}>Show more albums</Button>
+        <Button loading={more === "loading"} onclick={showMore}>{texts.more}</Button>
       </div>
     {/if}
   {/if}
@@ -784,11 +812,11 @@
         variant="quiet"
         onclick={() => {
           listing = "left";
-        }}>Albums left behind ({leftBehind.length})</Button
+        }}>{texts.leftBehind.entry(leftBehind.length)}</Button
       >
     </div>
   {/if}
-  {#if phones && !phonesFirst}<div class="phones">{@render phones()}</div>{/if}
+  {#if phones && !phonesFirst && listing !== "links"}<div class="phones">{@render phones()}</div>{/if}
   {/if}
 </section>
 {/if}
@@ -851,17 +879,36 @@
       white-space: nowrap;
     }
   }
+  /* A translation's words are longer: they give way on any phone. */
+  @container head (max-width: 31rem) {
+    .long.tabbed .plus {
+      display: grid;
+    }
+    .long.tabbed .word {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  }
   /* Flush with the album titles. */
   .phones :global(.line) {
     padding-inline: 0;
   }
-  /* A label and its number stay on one line; on a phone the buttons give up padding to fit. */
+  /* One row, which scrolls sideways where a phone cannot hold it; the padding leaves room for the
+     focus ring. On a phone the buttons give up padding to fit. */
   .switch {
     display: flex;
-    flex-wrap: wrap;
+    flex: none;
     gap: var(--space-2);
+    overflow-x: auto;
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
   }
   .switch :global(button) {
+    flex: none;
     white-space: nowrap;
   }
   @media (max-width: 480px) {

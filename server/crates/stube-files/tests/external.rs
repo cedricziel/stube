@@ -150,6 +150,35 @@ impl World {
         Ok(text)
     }
 
+    /// Opens `file` as the core does for a job of another module.
+    async fn open_for_a_job(
+        &self,
+        file: &GlobalId,
+    ) -> Result<stube_sdk::content::ContentRead, Problem> {
+        use stube_sdk::content::ContentReader;
+
+        let source = common::contributions();
+        let (_, source) = source
+            .get::<Box<dyn stube_sdk::ContentSource>>()
+            .find(|(_, source)| source.object_type() == "files/file")
+            .unwrap();
+        let (scope, reader) = (self.scope(), ContentReader::Background);
+        source
+            .open_for(&self.ctx, &scope, file, ByteRange::Full, reader)
+            .await
+    }
+
+    async fn read_for_a_job(&self, file: &GlobalId) -> Result<String, Problem> {
+        use futures_util::TryStreamExt as _;
+
+        let mut body = self.open_for_a_job(file).await?.body;
+        let mut bytes = Vec::new();
+        while let Some(piece) = body.try_next().await.unwrap() {
+            bytes.extend_from_slice(&piece);
+        }
+        Ok(String::from_utf8(bytes).unwrap())
+    }
+
     /// `GET` or `HEAD` of `path` as the owner.
     async fn send(
         &self,
@@ -585,19 +614,32 @@ async fn a_share_link_does_not_read_a_mounted_file() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn no_module_reads_a_mounted_file() {
-    let world = World::new().await;
-    let song = file_id(world.node("album/song.txt").await);
+/// The core's service for the module `reader`, which may read files, with `engine` as its
+/// permissions.
+fn content_service(
+    world: &World,
+    engine: stube_authz::engine::Engine,
+) -> stube_blobs::ContentService {
     let service = stube_blobs::ContentService::new(
         Arc::new(common::contributions()),
         &[stube_sdk::Manifest::new("reader", "0.1.0").content_reads(&["files/file"])],
         Arc::new(common::AllModules),
-        Arc::new(common::engine()),
+        Arc::new(engine),
         world.db.db().clone(),
         &stube_sdk::ctx::SharedMetrics::default(),
     );
     service.register(&world.ctx);
+    service
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn other_modules_read_a_mounted_file_for_a_person_and_never_for_a_link() {
+    use futures_util::StreamExt as _;
+    use stube_sdk::content::ContentReader;
+
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    let service = content_service(&world, common::engine());
     let reader = service.bind("reader");
     // Whoever opens a changed file asks for a scan, so a refusal must ask for none.
     let before = world.jobs.of_kind(SCAN).len();
@@ -605,22 +647,152 @@ async fn no_module_reads_a_mounted_file() {
 
     let [member, other] = world.strangers().await;
     let link = world.link(song.uuid()).await;
-    for person in [&world.owner, &member, &other, &link] {
+    for person in [&member, &other, &link] {
         let scope = TxScope::from_principal(person).unwrap();
         let problem = reader.read(&scope, &song, ByteRange::Full).await;
         assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
     }
-    // What the core hands to Files for a job of a module that follows its files.
+    // What a host does that does not say who reads.
     let source = common::contributions();
     let (_, source) = source
         .get::<Box<dyn stube_sdk::ContentSource>>()
         .find(|(_, source)| source.object_type() == "files/file")
         .unwrap();
-    let problem = source
-        .open(&world.ctx, &world.scope(), &song, ByteRange::Full)
-        .await;
-    assert_eq!(problem.unwrap_err().type_uri(), NOT_FOUND);
+    let (ctx, scope) = (&world.ctx, world.scope());
+    for read in [
+        source.open(ctx, &scope, &song, ByteRange::Full),
+        source.open_for(ctx, &scope, &song, ByteRange::Full, ContentReader::Link),
+    ] {
+        assert_eq!(read.await.unwrap_err().type_uri(), NOT_FOUND);
+    }
     assert_eq!(world.scans(before), Vec::<String>::new());
+
+    let owner = TxScope::from_principal(&world.owner).unwrap();
+    let part = ByteRange::Bounded { first: 0, last: 5 };
+    let mut read = reader.read(&owner, &song, part).await.unwrap();
+    assert_eq!((read.meta.size, read.range.clone()), (11, 0..6));
+    assert!(read.grant.is_none(), "there is no blob to share");
+    assert_eq!(read.body.next().await.unwrap().unwrap(), "longer");
+    let changed = read.meta.etag;
+    world.scan().await;
+    let read = reader.read(&owner, &song, ByteRange::Full).await.unwrap();
+    let scanned = read.meta.etag;
+    assert_ne!(scanned, changed, "a listing has another validator now");
+    let read = reader.read(&owner, &song, ByteRange::Full).await.unwrap();
+    assert_eq!(read.meta.etag, scanned);
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    let away = reader.read(&owner, &song, ByteRange::Full).await;
+    assert_eq!(away.unwrap_err().status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn photos_style_job_reads_external_file_via_ctx_content() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    assert_eq!(world.read_for_a_job(&song).await.unwrap(), "song");
+
+    std::fs::rename(&world.path, world.path.with_file_name("gone")).unwrap();
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+}
+
+#[tokio::test]
+async fn a_mount_switched_off_opens_no_further_file() {
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    let id = format!("stube:files:mount:{}", world.mount);
+    let switch = async |background_reading| {
+        let change = stube_files::mounts::ChangeMount { background_reading };
+        stube_files::mounts::change(&world.ctx, &world.owner, &id, change).await
+    };
+
+    assert!(!switch(false).await.unwrap().background_reading);
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+    assert_eq!(world.read(song.uuid()).await.unwrap(), "song", "people do");
+    world.scan().await;
+    unavailable(&world.read_for_a_job(&song).await.unwrap_err());
+
+    assert!(switch(true).await.unwrap().background_reading);
+    assert_eq!(world.read_for_a_job(&song).await.unwrap(), "song");
+}
+
+/// Photos shares originals like this: whoever sees the photo in an album may open its file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shared_album_opens_a_mounted_original_until_it_is_taken_back() {
+    use stube_sdk::authz::{AuthzTypeDef, SubjectRef, SubjectType, TupleKey, TupleWrite};
+
+    let world = World::new().await;
+    let song = file_id(world.node("album/song.txt").await);
+    let reader_types = [
+        AuthzTypeDef::new("album")
+            .relation("viewer", SubjectType::SHAREES_AND_LINK)
+            .permission("view", ["viewer"])
+            .visibility("view"),
+        AuthzTypeDef::new("photo")
+            .relation("source", [SubjectType::type_("files/file")])
+            .relation("in_album", [SubjectType::type_("reader/album")])
+            .permission("view", ["in_album->view"])
+            .visibility("view"),
+    ];
+    let engine = || common::engine_with("reader", &reader_types);
+    let service = content_service(&world, engine());
+    let reader = service.bind("reader");
+    let photo = GlobalId::from_parts("reader", "photo", Uuid::now_v7()).unwrap();
+    let album = GlobalId::from_parts("reader", "album", Uuid::now_v7()).unwrap();
+    let bob = member(world.db.db(), world.household, "member").await;
+    let link = Uuid::now_v7();
+    link_to(world.db.db(), &world.owner, link, song.uuid()).await;
+    let visitor = share_link(&world, link);
+    let write = async |add: &[TupleKey], remove: &[TupleKey]| {
+        let add: Vec<_> = add.iter().cloned().map(TupleWrite::permanent).collect();
+        let mut tx = common::begin(world.db.db(), world.household).await;
+        let written = engine().write(&mut tx, &world.owner, &add, remove).await;
+        written.unwrap();
+        tx.commit().await.unwrap();
+    };
+    let open = async |person: &Principal| {
+        let scope = TxScope::from_principal(person).unwrap();
+        let read = reader.read_for(&scope, &song, &photo, ByteRange::Full);
+        read.await
+            .map(|read| read.meta.size)
+            .map_err(|problem| problem.type_uri().to_owned())
+    };
+    let shown_to = |who| TupleKey::new(ObjectRef::from(&album), "viewer", who);
+    let of_photo = |relation: &str, to: &GlobalId| {
+        TupleKey::new(ObjectRef::from(&photo), relation, SubjectRef::from(to))
+    };
+    write(
+        &[of_photo("source", &song), of_photo("in_album", &album)],
+        &[],
+    )
+    .await;
+    let refused = Err(NOT_FOUND.to_owned());
+    assert_eq!(open(&bob).await, refused, "before the album is shared");
+
+    let shared = [
+        shown_to(account_of(&bob)),
+        shown_to(SubjectRef::new("core/link", link)),
+    ];
+    write(&shared, &[]).await;
+
+    assert_eq!(open(&bob).await, Ok(4));
+    let (status, _, _) = world
+        .send_as(&bob, Method::GET, &content(song.uuid()), &[])
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "Files itself shows them nothing"
+    );
+    let mut tx = common::begin(world.db.db(), world.household).await;
+    let photo_ref = ObjectRef::from(&photo);
+    let sees = engine().check(&mut tx, &visitor, "view", &photo_ref).await;
+    assert!(sees.unwrap(), "the visitor sees the photo");
+    tx.rollback().await.unwrap();
+    assert_eq!(open(&visitor).await, refused, "and not its original");
+
+    write(&[], &shared).await;
+    assert_eq!(open(&bob).await, refused, "after the album is taken back");
 }
 
 /// A file that gets shorter while it is read must not look like a whole one.
@@ -943,6 +1115,24 @@ async fn copy_external_into_home_creates_blob() {
     std::fs::remove_file(world.path.join("album/song.txt")).unwrap();
     let expected = listed(&[("/song.txt", "longer song")]);
     assert_eq!(copied(&world, target).await, expected);
+}
+
+/// Music tells by the hash whether a song from before its migration 0007 lies on a mount.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_file_that_files_stores_names_a_hash() {
+    let world = World::new().await;
+    let song = world.node("album/song.txt").await;
+    let target = plain_folder(&world, "Mine").await;
+    let (status, copy) = copy(&world, &world.owner, song, target).await;
+    assert_eq!(status, StatusCode::CREATED, "{copy}");
+    let stored: GlobalId = copy["id"].as_str().unwrap().parse().unwrap();
+    let mounted = GlobalId::from_parts("files", "file", song).unwrap();
+
+    let stored = world.open_for_a_job(&stored).await.unwrap();
+    let mounted = world.open_for_a_job(&mounted).await.unwrap();
+
+    assert!(stored.meta.hash.is_some());
+    assert!(mounted.meta.hash.is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -1,6 +1,9 @@
 //! Downloads a share link's guest starts with a form post (client-architecture D27):
 //! the link's access token arrives in the body, the answer is an attachment the browser
-//! saves, and every refusal is an empty `204`, which leaves the guest's page in place.
+//! saves, and every refusal is a page that says why. A post from another site gets an empty
+//! `204` and learns nothing.
+
+mod page;
 
 use std::sync::Arc;
 
@@ -18,6 +21,8 @@ use crate::auth::{self, VERIFY_TIMEOUT, Verifiers, challenge};
 use crate::ratelimit::Unauthenticated;
 use crate::table::RouteEntry;
 use crate::web_session::fetch_site;
+
+pub(crate) use page::OwnPage;
 
 /// The one field of the form.
 const FIELD: &str = "access_token";
@@ -44,13 +49,14 @@ async fn answer(request: Request, next: Next) -> Response {
         return next.run(request).await;
     }
     if fetch_site(request.headers()).is_some_and(|site| site != "same-origin") {
-        return refusal();
+        return no_cors((StatusCode::NO_CONTENT, [(CACHE_CONTROL, "no-store")]).into_response());
     }
+    let asked = request.headers().clone();
     let route = auth::template(&request);
     let mut response = next.run(request).await;
     if response.status() != StatusCode::OK {
         tracing::debug!(?route, status = %response.status(), "form download refused");
-        return refusal();
+        return no_cors(page::page(response, &asked).await);
     }
     let headers = response.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -59,8 +65,7 @@ async fn answer(request: Request, next: Next) -> Response {
         CONTENT_DISPOSITION,
         disposition.unwrap_or_else(|| HeaderValue::from_static("attachment")),
     );
-    response.extensions_mut().insert(NoCors);
-    response
+    no_cors(response)
 }
 
 /// `disposition` as an attachment, its file name kept.
@@ -71,15 +76,13 @@ fn attachment(disposition: &HeaderValue) -> HeaderValue {
         .unwrap_or_else(|_| HeaderValue::from_static("attachment"))
 }
 
-/// The answer to every refused form: nothing a browser would show or save.
-fn refusal() -> Response {
-    let mut response = (StatusCode::NO_CONTENT, [(CACHE_CONTROL, "no-store")]).into_response();
+fn no_cors(mut response: Response) -> Response {
     response.extensions_mut().insert(NoCors);
     response
 }
 
 /// The link principal of the form in `body`, checked and counted as its token would be
-/// in an `Authorization` header. The outer layer empties whatever refuses it.
+/// in an `Authorization` header. The outer layer answers whatever refuses it with a page.
 pub(crate) async fn principal(
     verifiers: &Verifiers,
     parts: &Parts,
@@ -139,11 +142,15 @@ async fn token(parts: &Parts, body: Body) -> Option<HeaderValue> {
 
 #[cfg(test)]
 mod tests {
+    use axum::response::IntoResponse as _;
     use axum::routing::post;
     use http::{HeaderMap, Method, StatusCode};
     use std::sync::{Arc, Mutex};
+    use stube_sdk::blobs::BlobError;
     use stube_sdk::openapi::openapi::path::Operation;
-    use stube_sdk::{GlobalId, HouseholdId, Jti, Principal, RouteMeta, RouteSpec};
+    use stube_sdk::{
+        CoreProblem, GlobalId, HouseholdId, Jti, Principal, Problem, RouteMeta, RouteSpec,
+    };
 
     use crate::RouteTable;
     use crate::testing::{
@@ -152,6 +159,8 @@ mod tests {
 
     const LINK: &str = "link-token-s3cr3t";
     const FORM: &str = "application/x-www-form-urlencoded";
+    /// What a handler tells in its problem and no guest may read.
+    const REASON: &str = "node 42 of the house";
 
     fn link() -> Principal {
         let id: GlobalId = "stube:core:link:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b10"
@@ -175,16 +184,33 @@ mod tests {
                     post(
                         |axum::extract::Path(what): axum::extract::Path<String>,
                          principal: Principal| async move {
-                            let status = match what.as_str() {
-                                "gone" => StatusCode::NOT_FOUND,
-                                _ => StatusCode::OK,
-                            };
+                            let refused =
+                                |problem: Problem| problem.with_detail(REASON).into_response();
+                            match what.as_str() {
+                                "gone" => return refused(Problem::core(CoreProblem::NotFound)),
+                                "forbidden" => {
+                                    return refused(Problem::core(CoreProblem::Forbidden));
+                                }
+                                "away" => {
+                                    let away = "disk 7".to_owned();
+                                    return Problem::from(BlobError::Unavailable(away))
+                                        .into_response();
+                                }
+                                "busy" => {
+                                    return (StatusCode::SERVICE_UNAVAILABLE, REASON)
+                                        .into_response();
+                                }
+                                "broken" => {
+                                    return Problem::internal(&std::io::Error::other(REASON))
+                                        .into_response();
+                                }
+                                _ => {}
+                            }
                             let disposition = match what.as_str() {
                                 "inline" => "inline; filename=\"a.png\"",
                                 _ => "attachment; filename=\"a.bin\"",
                             };
                             (
-                                status,
                                 [
                                     ("content-type", "image/png"),
                                     ("content-disposition", disposition),
@@ -192,6 +218,7 @@ mod tests {
                                 ],
                                 format!("bytes of {}", principal.token_id().as_str()),
                             )
+                                .into_response()
                         },
                     ),
                     Operation::new(),
@@ -248,11 +275,36 @@ mod tests {
         format!("access_token={value}")
     }
 
-    fn assert_refused((status, headers, body): (StatusCode, HeaderMap, String), why: &str) {
-        assert_eq!(status, StatusCode::NO_CONTENT, "{why}: {body}");
-        assert_eq!(body, "", "{why}");
-        assert!(!headers.contains_key("www-authenticate"), "{why}");
+    /// The page a refused form is answered with says `title` and carries nothing else.
+    fn assert_page(
+        (status, headers, body): (StatusCode, HeaderMap, String),
+        expected: StatusCode,
+        title: &str,
+        why: &str,
+    ) {
+        assert_eq!(status, expected, "{why}: {body}");
+        assert!(body.contains(&format!("<h1>{title}</h1>")), "{why}: {body}");
+        assert_eq!(headers["content-type"], "text/html; charset=utf-8", "{why}");
         assert_eq!(headers["cache-control"], "no-store", "{why}");
+        assert_eq!(headers["vary"], "accept-language", "{why}");
+        assert_eq!(headers["referrer-policy"], "no-referrer", "{why}");
+        assert_eq!(headers["x-content-type-options"], "nosniff", "{why}");
+        // It must open, not be saved in place of the file.
+        assert!(!headers.contains_key("content-disposition"), "{why}");
+        assert!(!headers.contains_key("www-authenticate"), "{why}");
+        let policy = headers["content-security-policy"].to_str().unwrap();
+        assert!(policy.starts_with("default-src 'none'"), "{why}: {policy}");
+        assert!(!body.contains(LINK), "{why}");
+        assert!(!body.contains(REASON), "{why}: {body}");
+    }
+
+    fn assert_dead_link(answer: (StatusCode, HeaderMap, String), why: &str) {
+        assert_page(
+            answer,
+            StatusCode::FORBIDDEN,
+            "This link does not work",
+            why,
+        );
     }
 
     #[tokio::test]
@@ -286,7 +338,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn every_refusal_is_an_empty_204() {
+    async fn whatever_is_wrong_with_the_token_reads_the_same() {
         let form = [("content-type", FORM)];
         for (why, body) in [
             ("an account's token", token("account")),
@@ -296,13 +348,71 @@ mod tests {
             ("another field", format!("{}&extra=1", token(LINK))),
             ("two tokens", format!("{}&{}", token(LINK), token(LINK))),
             ("a token that is no header", token("a%0Ab")),
-            ("a body over the limit", token(&"x".repeat(9000))),
         ] {
-            assert_refused(submit("file", &form, body).await, why);
+            assert_dead_link(submit("file", &form, body).await, why);
         }
         let other = [("content-type", "text/plain")];
-        assert_refused(submit("file", &other, token(LINK)).await, "not a form");
-        assert_refused(submit("gone", &form, token(LINK)).await, "a missing file");
+        assert_dead_link(submit("file", &other, token(LINK)).await, "not a form");
+    }
+
+    #[tokio::test]
+    async fn a_form_over_the_limit_saves_nothing() {
+        let form = [("content-type", FORM)];
+        assert_page(
+            submit("file", &form, token(&"x".repeat(9000))).await,
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "This could not be saved",
+            "a body over the limit",
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_says_why() {
+        let gone = "This is not here any more";
+        for (what, status, title) in [
+            ("gone", StatusCode::NOT_FOUND, gone),
+            // A guest does not learn that there is something they may not have.
+            ("forbidden", StatusCode::NOT_FOUND, gone),
+            (
+                "away",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Storage is not available right now",
+            ),
+            // Unavailable for another reason than the storage.
+            (
+                "busy",
+                StatusCode::SERVICE_UNAVAILABLE,
+                "This could not be saved",
+            ),
+            (
+                "broken",
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "This could not be saved",
+            ),
+        ] {
+            let answer = submit(what, &[("content-type", FORM)], token(LINK)).await;
+            assert!(!answer.2.contains("disk 7"), "{}", answer.2);
+            assert_page(answer, status, title, what);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_page_speaks_the_language_of_the_browser() {
+        for (asked, lang, title) in [
+            ("de-AT,de;q=0.9,en;q=0.8", "de", "Das ist nicht mehr da"),
+            ("fr, DE;q=0.7", "de", "Das ist nicht mehr da"),
+            ("en-GB,de;q=0.5", "en", "This is not here any more"),
+            ("fr", "en", "This is not here any more"),
+        ] {
+            let headers = [("content-type", FORM), ("accept-language", asked)];
+            let answer = submit("gone", &headers, token(LINK)).await;
+            assert!(
+                answer.2.contains(&format!("<html lang=\"{lang}\">")),
+                "{asked}: {}",
+                answer.2
+            );
+            assert_page(answer, StatusCode::NOT_FOUND, title, asked);
+        }
     }
 
     #[tokio::test]
@@ -310,7 +420,7 @@ mod tests {
         let bearer = format!("Bearer {LINK}");
         for body in [String::new(), token(LINK)] {
             let headers = [("content-type", FORM), ("authorization", bearer.as_str())];
-            assert_refused(
+            assert_dead_link(
                 submit("file", &headers, body).await,
                 "an Authorization header",
             );
@@ -321,7 +431,13 @@ mod tests {
     async fn another_site_is_refused() {
         for site in ["cross-site", "same-site", "none"] {
             let headers = [("content-type", FORM), ("sec-fetch-site", site)];
-            assert_refused(submit("file", &headers, token(LINK)).await, site);
+            let (status, headers, body) = submit("file", &headers, token(LINK)).await;
+            assert_eq!(
+                (status, body.as_str()),
+                (StatusCode::NO_CONTENT, ""),
+                "{site}"
+            );
+            assert_eq!(headers["cache-control"], "no-store", "{site}");
         }
     }
 
@@ -349,7 +465,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_rate_limited_form_is_refused_like_any_other() {
+    async fn a_rate_limited_form_says_to_wait() {
         let one = std::num::NonZeroU32::MIN;
         let config = crate::RateLimitConfig {
             ip: crate::Quota::new(one, one),
@@ -361,8 +477,10 @@ mod tests {
         let form = [("content-type", FORM)];
         let (first, _, _) = send_body(app.clone(), "POST", path, &form, token(LINK)).await;
         assert_eq!(first, StatusCode::OK);
-        assert_refused(
+        assert_page(
             send_body(app, "POST", path, &form, token(LINK)).await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many requests just now",
             "over the limit",
         );
     }

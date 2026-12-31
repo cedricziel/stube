@@ -5,6 +5,7 @@ import { createTestContext } from "@stube/sdk/testing";
 import { mount } from "../../src/index.ts";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
+import { removeInViewer } from "./remove-in-viewer.ts";
 
 const ALBUM = "stube:photos:album:00000000-0000-7000-8000-000000000001";
 const UUID = "00000000-0000-7000-8000-000000000001";
@@ -223,7 +224,7 @@ describe.each([
       expect(viewer()).not.toBeNull();
     });
 
-    await userEvent.click(named("Remove from album"));
+    await removeInViewer();
 
     await waitFor(() => {
       expect(tiles()).toHaveLength(2);

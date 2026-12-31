@@ -49,8 +49,13 @@ The menu SHALL offer the actions the person may do with the item, from the same 
 
 #### Scenario: Nothing to offer
 
-- **WHEN** a person asks for the menu where they may do nothing
+- **WHEN** a person asks for the menu where they may do nothing and no permission check is waiting or failed
 - **THEN** no Stube menu opens and the system's own menu is not suppressed
+
+#### Scenario: Permission is waiting, denied or failed
+
+- **WHEN** a person asks for the menu of a trashed item while its delete check is waiting, failed or has answered false
+- **THEN** the application may open its menu with a disabled `Checking…` or denial item, or **Try again** after a failed check, while a refusal known before asking still leaves the system menu
 
 ### Requirement: Selections
 
@@ -68,12 +73,12 @@ The menu of an item inside a selection SHALL act on the whole selection and SHAL
 
 ### Requirement: Focus and screen readers
 
-The menu SHALL have the role `menu` and a name that says what it acts on, and its actions the role `menuitem`. The arrow keys SHALL walk the actions. After Escape or an action, focus SHALL return to the item, or to its list, unless the action moves it on purpose. Escape SHALL close the menu alone and SHALL NOT end a selection.
+The menu SHALL have the role `menu` and a name that says what it acts on, and its actions the role `menuitem`. The arrow keys SHALL walk the actions. After Escape or an action, focus SHALL return to the item, or to its list, or to the list's focusable container when the list is empty, unless the action moves it on purpose. Escape SHALL close the menu alone and SHALL NOT end a selection.
 
 #### Scenario: Escape
 
 - **WHEN** a member closes the menu with Escape while items are selected
-- **THEN** the item or its list has the focus and the selection is kept
+- **THEN** the item, its list, or the list's container when empty has the focus and the selection is kept
 
 ### Requirement: What the system keeps
 

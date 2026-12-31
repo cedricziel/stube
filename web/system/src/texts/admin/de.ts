@@ -79,7 +79,7 @@ export const de: AdminTexts = {
     removeOne: (person) => `${person} entfernen`,
     removeQuestion: (person) => `${person} entfernen?`,
     removeEffect:
-      "Diese Person hat sofort keinen Zugriff mehr auf den Haushalt. Tritt sie nicht wieder bei, werden nach 30 Tagen ihr privater Kalender, alle Kalender, die nur sie sehen kann, ihre privaten Kontakte und ihre private Aufgabenliste gelöscht. Kalender, die sie teilt, bleiben für alle erhalten, die sie sehen können.",
+      "Diese Person hat sofort keinen Zugriff mehr auf den Haushalt. Tritt sie nicht wieder bei, werden nach 30 Tagen ihr privater Kalender, ihre privaten Kontakte, ihre private Aufgabenliste und alle weiteren, die nur sie sehen kann, gelöscht. Was sie davon teilt, bleibt für alle, die es sehen können.",
     removed: (person) => `${person} wurde entfernt.`,
   },
   invitations: {
@@ -246,6 +246,20 @@ export const de: AdminTexts = {
     rebuildingFor: "Der Suchindex wird für die neue Sprache neu aufgebaut.",
     failed:
       "Der Suchindex konnte nicht neu aufgebaut werden. Versuche es später noch einmal.",
+    photos: {
+      label: "Fotos nach dem finden, was sie zeigen",
+      about:
+        "Dein Server liest, was auf den Fotos ist. So findet eine Suche nach „Hund“ Fotos von Hunden. Fotos und Suchtexte bleiben auf diesem Server.",
+      noWorker:
+        "Fotos lassen sich noch nicht nach dem finden, was sie zeigen, denn auf diesem Server ist der Foto-Dienst nicht eingerichtet.",
+      workerGone:
+        "Der Foto-Dienst antwortet seit einiger Zeit nicht. Solange lassen sich Fotos nicht nach dem finden, was sie zeigen.",
+      guide: "Foto-Dienst einrichten",
+      offQuestion: "Fotos nicht mehr nach dem finden, was sie zeigen?",
+      offDetail:
+        "Stube löscht, was es in den Fotos dieses Haushalts gelesen hat. Die Fotos bleiben, und Namen, Orte und Daten finden sie weiterhin. Wenn du es wieder einschaltest, liest Stube alle Fotos neu. Das kann Stunden dauern.",
+      off: "Ausschalten",
+    },
   },
   providers: {
     title: "Anbieter für die Anmeldung",

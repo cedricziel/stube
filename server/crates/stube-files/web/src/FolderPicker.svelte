@@ -10,6 +10,8 @@
     listFolders,
     toProblem,
   } from "./api.ts";
+  import { dialogTexts } from "./texts/dialogs.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let {
     api,
@@ -44,6 +46,8 @@
     canAdd?: boolean | undefined;
   } = $props();
 
+  const t = dialogTexts();
+  const { unread } = frameTexts();
   type Listing =
     | { readonly kind: "loading" }
     | { readonly kind: "failed"; readonly message: string }
@@ -62,7 +66,7 @@
   });
 
   const destination = $derived(path?.at(-1));
-  const where = $derived(path?.map(labelOf).join(" / ") ?? "Spaces");
+  const where = $derived(path?.map(labelOf).join(" / ") ?? t.spaces);
 
   $effect.pre(() => {
     listingFailed = listing.kind === "failed";
@@ -94,7 +98,7 @@
       },
       (error: unknown) => {
         if (!stop.aborted)
-          listing = { kind: "failed", message: toProblem(error).title };
+          listing = { kind: "failed", message: t.unread(toProblem(error, unread).title) };
       },
     );
     if (!(id in untrack(() => editable)))
@@ -130,24 +134,24 @@
       if (current()) goto([root]);
     } catch (error) {
       if (current())
-        listing = { kind: "failed", message: toProblem(error).title };
+        listing = { kind: "failed", message: t.unread(toProblem(error, unread).title) };
     }
   }
 </script>
 
 <div class="picker">
   <p class="where" role="status">
-    <span class="label">Destination</span>
+    <span class="label">{t.destination}</span>
     <strong>{where}</strong>
     {#if reason && path}<span class="reason">{reason}</span>{/if}
   </p>
   {#if path && (path.length > 1 || spaces.length > 1)}
-    <div class="up"><Button variant="quiet" disabled={busy} onclick={up}>Up</Button></div>
+    <div class="up"><Button variant="quiet" disabled={busy} onclick={up}>{t.up}</Button></div>
   {/if}
   <div class="folders" bind:this={list}>
     {#if path === null}
       {#if listing.kind === "loading"}
-        <p class="note" role="status">Opening space…</p>
+        <p class="note" role="status">{t.openingSpace}</p>
       {:else if listing.kind === "failed"}
         <p class="failure" role="alert">{listing.message}</p>
       {/if}
@@ -159,15 +163,15 @@
             void enterSpace(space);
           }}
         >
-          <Icon name="folder" size="sm" />{space.name ?? "Home"}
+          <Icon name="folder" size="sm" />{space.name ?? t.home}
         </button>
       {/each}
     {:else if listing.kind === "loading"}
-      <p class="note">Loading…</p>
+      <p class="note">{t.loading}</p>
     {:else if listing.kind === "failed"}
       <p class="note">{listing.message}</p>
     {:else if listing.folders.length === 0}
-      <p class="note">No folders here.</p>
+      <p class="note">{t.noFolders}</p>
     {:else}
       {#each listing.folders as folder (folder.id)}
         <button

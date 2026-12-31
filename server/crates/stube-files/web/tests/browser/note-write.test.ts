@@ -1,6 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { axeViolations } from "../../test/axe.ts";
+import { syntaxTreeAvailable } from "@codemirror/language";
 import { RangeValue } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { MarkdownParser } from "@lezer/markdown";
 import { page, userEvent } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
@@ -114,6 +116,11 @@ async function open(width = 980, height = 760, text = TEXT, canEdit = true, pict
   const note = page.getByRole("textbox", { name: "Text of Weekend" });
   await expect.element(note).toBeVisible();
   const el = note.element() as HTMLElement;
+  // The editor stops reading after 20 ms and goes on later. Until then the rest shows its signs.
+  await vi.waitFor(() => {
+    const view = EditorView.findFromDOM(el);
+    expect(view && syntaxTreeAvailable(view.state, view.viewport.to)).toBe(true);
+  });
   return {
     ...app,
     server,
@@ -333,6 +340,24 @@ describe("Writing in a note", () => {
       seen.dispatchEvent(new Event("resize"));
       await expect.poll(() => bar.getBoundingClientRect().bottom).toBeGreaterThan(800);
     });
+
+  it("the_bar_fits_a_small_phone", async () => {
+    phone(320, 568);
+    const { el, ui } = await open(320, 568);
+    tap(el, "Friday at");
+    const bar = await ui.findByRole("toolbar", { name: "Format" });
+    const buttons = await vi.waitFor(() => {
+      const all = [...bar.querySelectorAll("button")];
+      expect(all).toHaveLength(7);
+      return all.map((button) => button.getBoundingClientRect());
+    });
+    expect(Math.min(...buttons.map((box) => box.left))).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...buttons.map((box) => box.right))).toBeLessThanOrEqual(320);
+    for (const box of buttons) expect(box.width).toBeGreaterThanOrEqual(44);
+    const page = el.closest(".body");
+    expect(page?.scrollWidth).toBe(page?.clientWidth);
+    await shot("small-phone-bar");
+  });
 
   for (const where of ["Notes", "Files"] as const)
     it(`the_line_one_writes_in_shows_on_a_phone_held_sideways: ${where}`, async () => {

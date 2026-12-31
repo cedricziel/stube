@@ -13,6 +13,7 @@
   import { dropCursor, EditorView, keymap, placeholder as hint } from "@codemirror/view";
   import { Icon, IconButton } from "@stube/ui";
   import { onMount, untrack } from "svelte";
+  import type { PathLink } from "../address.ts";
   import type { NoteLink } from "../note-marks.ts";
   import { type Adding, type Coming, insertion } from "../notes/adding.svelte.ts";
   import type { Offer } from "../notes/tree.ts";
@@ -30,6 +31,7 @@
     pressing,
     type Target,
   } from "./live.ts";
+  import { noteTexts } from "../texts/note.ts";
   import { type Asked, askedAt, menuFor } from "./menu.ts";
 
   interface Choice {
@@ -83,7 +85,7 @@
     known?: (link: NoteLink) => boolean;
     /** What `known` and `picture` look into: another object when that changed. */
     notes?: object | undefined;
-    onfollow?: (link: NoteLink) => void;
+    onfollow?: (link: NoteLink | PathLink) => void;
     ontag?: (tag: string) => void;
     /** A checkbox was ticked, whose sign stands at `at` in the text. True when it is saved there. */
     ontick?: (at: number, done: boolean) => boolean;
@@ -94,6 +96,7 @@
     oninput?: () => void;
   } = $props();
 
+  const { write: t, view: read } = noteTexts();
   const id = $props.id();
   let frame: HTMLElement | undefined = $state();
   let view: EditorView | undefined;
@@ -140,9 +143,9 @@
     if (asked.what === "picture")
       return [
         ...(findPicture?.(asked.words) ?? []).map(named),
-        ...(onpictures ? [{ key: "choose", title: "Picture from this device…", take: chosen }] : []),
+        ...(onpictures ? [{ key: "choose", title: t.fromDevice, take: chosen }] : []),
       ];
-    return menuFor(asked.words, find !== undefined).map(({ title, says, command }) => ({
+    return menuFor(asked.words, find !== undefined, t).map(({ title, says, command }) => ({
       key: title,
       title,
       where: says,
@@ -165,6 +168,7 @@
     get titled() {
       return titled;
     },
+    missing: read.missing,
     known: (link: NoteLink) => known(link),
     picture: (what: Parameters<Page["picture"]>[0]) => picture(what),
     tick: (from: number, done: boolean) => {
@@ -476,7 +480,7 @@
 
   /** Whether there is a way to go there from here. */
   const leads = (to: Target | undefined): boolean =>
-    to?.is === "note"
+    to?.is === "note" || to?.is === "path"
       ? onfollow !== undefined
       : to?.is !== "tag" || ontag !== undefined;
 
@@ -600,6 +604,7 @@
 
   function follow(to: Target): void {
     if (to.is === "note") onfollow?.(to.link);
+    else if (to.is === "path") onfollow?.(to.to);
     else if (to.is === "tag") ontag?.(to.tag);
     else
       Object.assign(document.createElement("a"), {
@@ -626,11 +631,7 @@
         <div
           id="{id}-list"
           role="listbox"
-          aria-label={asked?.what === "note"
-            ? "Notes to link to"
-            : asked?.what === "picture"
-              ? "Pictures in this notebook"
-              : "What to insert"}
+          aria-label={t.offers[asked?.what ?? "command"]}
         >
           {#each choices as choice, index (choice.key)}
             <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
@@ -654,7 +655,7 @@
         </div>
       {:else if pictures}
         <p class="none">
-          No picture with this name in the notebook.
+          {t.noPicture}
         </p>
       {:else if target}
         {@const to = target}
@@ -671,8 +672,12 @@
           <Icon name={to.is === "tag" ? "search" : "link"} size="sm" />
           <span class="name">
             {to.is === "tag"
-              ? `Notes with #${to.tag}`
-              : `Open ${to.is === "note" ? to.link.name || (to.link.heading ?? "") : to.says}`}
+              ? t.tagged(to.tag)
+              : t.open(
+                  to.is === "note"
+                    ? to.link.name || (to.link.heading ?? "")
+                    : to.says,
+                )}
           </span>
         </button>
       {/if}
@@ -683,7 +688,7 @@
       class="bar"
       class:over={over !== undefined}
       role="toolbar"
-      aria-label="Format"
+      aria-label={t.format}
       tabindex="-1"
       style:left={over && `${String(over.x)}px`}
       style:top={over && `${String(over.y)}px`}
@@ -692,43 +697,43 @@
       }}
     >
       {#if !over}
-        <IconButton {size} label="Heading" icon="file-text" onclick={does(block("heading"))}>
-          {#snippet face()}<span class="letter">H</span>{/snippet}
+        <IconButton {size} label={t.heading} icon="file-text" onclick={does(block("heading"))}>
+          {#snippet face()}<span class="letter">{t.signs.heading}</span>{/snippet}
         </IconButton>
-        <IconButton {size} label="List" icon="list" onclick={does(block("list"))} />
+        <IconButton {size} label={t.list} icon="list" onclick={does(block("list"))} />
         <IconButton
           {size}
-          label="Checkbox"
+          label={t.checkbox}
           icon="check"
           onclick={does(block("checkbox"))}
         />
       {/if}
       <IconButton
         {size}
-        label="Bold"
+        label={t.bold}
         icon="file-text"
-        tip="Bold (Ctrl or Cmd + B)"
+        tip={t.tip(t.bold, "B")}
         onclick={does(toggle("StrongEmphasis"))}
       >
-        {#snippet face()}<span class="letter">B</span>{/snippet}
+        {#snippet face()}<span class="letter">{t.signs.bold}</span>{/snippet}
       </IconButton>
       <IconButton
         {size}
-        label="Italic" icon="file-text"
-        tip="Italic (Ctrl or Cmd + I)"
+        label={t.italic} icon="file-text"
+        tip={t.tip(t.italic, "I")}
         onclick={does(toggle("Emphasis"))}
       >
-        {#snippet face()}<span class="letter slant">I</span>{/snippet}
+        {#snippet face()}<span class="letter slant">{t.signs.italic}</span>{/snippet}
       </IconButton>
       <IconButton
         {size}
-        label="Link"
-        tip="Link (Ctrl or Cmd + K)"
+        label={t.link}
+        tip={t.tip(t.link, "K")}
         icon="link"
         onclick={does(link)}
       />
       {#if !over && onpictures}
-        <IconButton {size} label="Picture" icon="photos" onclick={choosePictures} />
+        <IconButton {size} label={t.picture} icon="photos" onclick={choosePictures} />
       {/if}
     </div>
   {/if}
@@ -740,7 +745,7 @@
     accept="image/*"
     multiple
     hidden
-    aria-label="Pictures to add"
+    aria-label={t.toAdd}
     onchange={(event) => {
       const files = [...(event.currentTarget.files ?? [])];
       event.currentTarget.value = "";
@@ -951,6 +956,8 @@
     z-index: 1;
     display: flex;
     justify-content: space-around;
+    /* From edge to edge: seven buttons do not fit beside the padding of a small phone. */
+    margin-inline: calc(-1 * var(--space-4));
     border-block-start: 1px solid var(--line);
     background: var(--surface);
   }
@@ -960,6 +967,7 @@
   .bar.over {
     position: absolute;
     inset-block-end: auto;
+    margin-inline: 0;
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
     background: var(--surface-raised);

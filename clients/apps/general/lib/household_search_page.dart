@@ -176,6 +176,7 @@ class _HouseholdSearchPageState extends State<HouseholdSearchPage>
               onSubmitted: (_) => unawaited(_search()),
               decoration: InputDecoration(
                 labelText: says.searchWords,
+                border: const UnderlineInputBorder(),
                 suffixIcon: IconButton(
                   tooltip: says.startSearch,
                   icon: const StubeIcon('search'),

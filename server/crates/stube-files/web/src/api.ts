@@ -3,7 +3,7 @@
  * come from the API document; a few are narrower here, where the document only says `string`.
  */
 import { type ApiAccess, ProblemError } from "@stube/sdk";
-import type { Share } from "@stube/ui";
+import { inPageLanguage, type Share } from "@stube/ui";
 import { send } from "@stube/upload";
 import { clientOf, type Schemas } from "./client.ts";
 import type { SortKey } from "./format.ts";
@@ -57,15 +57,30 @@ export function pathId(id: string): string {
   return id.slice(id.lastIndexOf(":") + 1);
 }
 
+/** The type of a problem that Files words itself, or of an answer that says nothing more. */
+const OWN = "about:blank";
+
 /** A problem raised in the client, without a server answer. */
 export const clientProblem = (title: string, detail: string): ProblemError =>
-  new ProblemError({ type: "about:blank", title, detail }, new Response(null, { status: 503 }));
+  new ProblemError({ type: OWN, title, detail }, new Response(null, { status: 503 }));
 
-/** The problem to show for a failed load; anything but a server problem is a lost connection. */
-export const toProblem = (error: unknown): ProblemError =>
-  error instanceof ProblemError
-    ? error
-    : clientProblem("Files could not be loaded", "Check your connection and try again.");
+/** Whether the server refused with this type of problem. */
+export const refusedWith = (error: unknown, type: string): boolean =>
+  error instanceof ProblemError && error.type === type;
+
+/**
+ * The problem to show for a failed load; anything but a server problem is a lost connection,
+ * which `offline` tells. Both are in the language of the window.
+ */
+export const toProblem = (
+  error: unknown,
+  offline: { readonly title: string; readonly detail: string },
+): ProblemError =>
+  !(error instanceof ProblemError)
+    ? clientProblem(offline.title, offline.detail)
+    : error.type === OWN
+      ? error
+      : inPageLanguage(error);
 
 export async function listSpaces(
   api: ApiAccess,
@@ -277,6 +292,18 @@ export async function scanMount(
   await clientOf(api).POST("/api/files/v1/mounts/{id}/scan", { params: { path: { id: mount } }, body, signal });
 }
 
+/** Lets apps such as Music read the files of a mount in the background, or stops them. */
+export async function setMountReading(
+  api: ApiAccess,
+  mount: string,
+  on: boolean,
+  signal: AbortSignal,
+): Promise<void> {
+  const params = { path: { id: mount } };
+  const body = { background_reading: on };
+  await clientOf(api).PATCH("/api/files/v1/mounts/{id}", { params, body, signal });
+}
+
 /** Takes a mount out of Files; the files on the disk stay. */
 export async function detachMount(
   api: ApiAccess,
@@ -387,7 +414,7 @@ export function listSharedWithMe(
 
 /** A trashed node of a space (spec `files-trash`). */
 export type TrashedNode = FileNode &
-  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at">>;
+  Readonly<Pick<Schemas["FilesTrashItem"], "original_path" | "trashed_at" | "trashed_by" | "purge_at" | "original_ancestor_ids">>;
 
 /** One page of a space's trash, what was trashed last first. */
 export async function trashPage(
@@ -647,6 +674,20 @@ export async function versions(
   const params = { path: { id: pathId(id) }, query: from(cursor ?? null) };
   const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions", { params, signal });
   return data;
+}
+
+/** What an earlier save says; null when it cannot be shown as text. */
+export async function versionText(
+  api: ApiAccess,
+  id: string,
+  version: number,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const { data } = await clientOf(api).GET("/api/files/v1/files/{id}/versions/{version}/text", {
+    params: { path: { id: pathId(id), version: String(version) } },
+    signal,
+  });
+  return data.text ?? null;
 }
 
 export async function restoreVersion(

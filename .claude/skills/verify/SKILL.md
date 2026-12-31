@@ -143,8 +143,8 @@ assert "webdav" in next(m for m in doc["modules"] if m["id"] == "files")["protoc
 assert any(m["id"] == "photos" for m in doc["modules"]), doc
 # Tasks documents its lists, items and chores for household search.
 assert {"tasks/chore", "tasks/item", "tasks/list"} <= set(doc["search"]["source_types"]), doc
-# Calendar and Contacts ship in the default build and the image.
-for module, protocol in (("calendar", "caldav"), ("contacts", "carddav")):
+# Calendar, Contacts and Tasks ship in the default build and the image, and phones can sync them.
+for module, protocol in (("calendar", "caldav"), ("contacts", "carddav"), ("tasks", "caldav")):
     found = next(m for m in doc["modules"] if m["id"] == module)
     assert protocol in found["protocols"], doc
 assert doc["notifications"] == {"href": "/api/v1/notifications"}, doc
@@ -333,12 +333,13 @@ grep -qi '^content-type: application/problem+json' "$work/h"
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST -H 'content-type: application/json' -d '{}' \
   "http://127.0.0.1:$port/api/v1/household/members/0190aa00-0000-7000-8000-000000000001/sign-out" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
-# Music artist, album and track reads require a signed-in household reader.
+# Music artist, album, track and cover reads require a signed-in household reader.
 for path in tracks tracks/0190aa00-0000-7000-8000-000000000001 \
   tracks/0190aa00-0000-7000-8000-000000000001/lyrics \
   tracks/0190aa00-0000-7000-8000-000000000001/stream \
   artists artists/0190aa00-0000-7000-8000-000000000002 \
-  albums albums/0190aa00-0000-7000-8000-000000000003; do
+  albums albums/0190aa00-0000-7000-8000-000000000003 \
+  artwork/0190aa00-0000-7000-8000-000000000004; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
     "http://127.0.0.1:$port/api/music/v1/$path" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
@@ -383,6 +384,10 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' \
 grep -qi '^content-type: application/problem+json' "$work/h"
 # An address may make 60 requests without a sign-in in 12 seconds. Start a new budget well before.
 sleep 12
+# So does a phone that looks into the lists of tasks, or writes there.
+for method in PROPFIND PUT DELETE; do
+  curl -s -o /dev/null -w '%{http_code}' -X "$method" "http://127.0.0.1:$port/dav/tasks/shopping/a.ics" | grep -q '^401$'
+done
 # Search and its household settings need a signed-in person.
 for path in search search/settings; do
   curl -s -D "$work/h" -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/v1/$path" | grep -q '^401$'
@@ -483,12 +488,13 @@ curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
   -H 'idempotency-key: "verify-stop"' \
   "http://127.0.0.1:$port/api/files/v1/folders/0190aa00-0000-7000-8000-000000000001/sync-pairings/0190aa00-0000-7000-8000-000000000002/stop" | grep -q '^401$'
 grep -qi '^content-type: application/problem+json' "$work/h"
-# A guest's form download refuses with an empty 204, never a page or a problem.
+# A guest's form download is refused with a page that opens, never a problem or a file.
 for kind in files folders; do
-  status=$(curl -s -o "$work/link-download" -w '%{http_code}' --data 'access_token=nope' \
+  status=$(curl -s -D "$work/h" -o "$work/link-download" -w '%{http_code}' --data 'access_token=nope' \
     "http://127.0.0.1:$port/api/files/v1/$kind/0190aa00-0000-7000-8000-000000000001/link-download")
-  test "$status" = 204
-  test ! -s "$work/link-download"
+  test "$status" = 403
+  grep -q '<h1>This link does not work</h1>' "$work/link-download"
+  if grep -qi '^content-disposition' "$work/h"; then exit 1; fi
 done
 # Copying a node requires an authenticated household principal.
 curl -s -D "$work/h" -o /dev/null -w '%{http_code}' -X POST \
@@ -528,8 +534,9 @@ for path in shopping chores; do
     "http://127.0.0.1:$port/api/tasks/v1/$path/0190aa00-0000-7000-8000-000000000001" | grep -q '^401$'
   grep -qi '^content-type: application/problem+json' "$work/h"
 done
-# Deleting, clearing, undoing, restoring, moving and adding many need one too.
+# Deleting, seeing what was deleted, clearing, undoing, restoring, moving and adding many need one too.
 for call in 'DELETE shopping/0190aa00-0000-7000-8000-000000000001?revision=1' \
+  'GET lists/0190aa00-0000-7000-8000-000000000001/deletions' \
   'DELETE chores/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'DELETE lists/0190aa00-0000-7000-8000-000000000001?revision=1' \
   'POST lists/0190aa00-0000-7000-8000-000000000001/restore' \
@@ -676,11 +683,28 @@ STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py ta
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-live.test.ts
 ```
 
+Unsaved text on the device is checked in the same way: pages that reload or close without a connection, a save whose answer was lost, two tabs, a change by somebody else, a second member in the same browser, a note that is deleted while its text waits, and new notes that were never confirmed.
+
+```bash
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-kept-live.test.ts
+```
+
 Moving notes in and out follows `docs/notes-in-and-out.md` in Chromium: upload a synthetic export, use it as a notebook, and take it out as a ZIP with the same files and dates. Run `make web` and `cargo build -p stube` first. `GUIDE_SHOTS=<folder>` draws the guide's pictures.
 
 ```sh
 STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/notes-in-and-out-live.test.ts
+```
+
+## Verify sharing from the page
+
+One person adds a task list and an address book and shares each with a second person from the page. The second person sees them, read-only, until the share ends. A third person never sees them. CI skips it, like the ones above.
+
+```bash
+make web && cargo build -p stube
+STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=3 python3 scripts/live-server.py target/debug/stube -- \
+  pnpm exec vitest run --project module-host-page-e2e clients/packages/stube_module/web/e2e/sharing-live.test.ts
 ```
 
 ## Keep this current
@@ -694,4 +718,18 @@ Chooses a language in web Settings on a live server and checks that the page loa
 ```bash
 STUBE_LIVE_HOST=localhost python3 scripts/live-server.py target/debug/stube -- \
   pnpm exec vitest run --project module-host-page-e2e language-live
+```
+
+## Verify published household apps across web and Hub
+
+This two-member workflow runs only against a disposable server. The owner publishes, removes and republishes a table app through the real web UI. The second member opens it in Hub's real launcher and saves the original row there. The owner then verifies the saved row on the web. REST and MCP reads confirm the row, and the live test verifies revocation. The web half uses headless Chromium. The Hub half runs on the Flutter host, not a physical device. Physical-device and real-input checks remain open in [#2993](https://github.com/cedricziel/stube/issues/2993).
+
+```bash
+make web-browsers
+cargo build -p stube
+server="$(cd "${CARGO_TARGET_DIR:-target}/debug" && pwd)/stube"
+(cd clients/apps/general && \
+  STUBE_LIVE_HOST=localhost STUBE_LIVE_MEMBERS=2 STUBE_LIVE_TABLES=1 \
+  python3 ../../../scripts/live-server.py "$server" -- \
+  flutter test test/household_apps_live_test.dart)
 ```

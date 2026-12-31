@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { ModuleContext } from "@stube/sdk";
+  import { type ModuleContext, ProblemError } from "@stube/sdk";
   import {
     Button,
     EmptyState,
@@ -21,11 +21,11 @@
   import { Formats, iconOf } from "./format.ts";
   import { type Leaving, type MayLeave, inTime } from "./leave.ts";
   import { isNote, readNote } from "./note-read.ts";
+  import type { PathLink } from "./address.ts";
   import type { NoteLink } from "./note-marks.ts";
   import type { Read, Ticks } from "./note-tick.ts";
   import type { NotePart } from "./note-tree.ts";
   import {
-    NOT_FROM_LINK,
     isCsv,
     type Preview,
     memberPreviewOf,
@@ -35,6 +35,10 @@
   import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
   import SourceText from "./SourceText.svelte";
+  import { windowTexts } from "./texts/context.ts";
+  import { frameTexts } from "./texts/frame.ts";
+  import type { NoteTexts } from "./texts/note-en.ts";
+  import { viewerTexts } from "./texts/viewer.ts";
 
   let {
     ctx,
@@ -49,6 +53,12 @@
     /** Set when the viewer is a preview over a window: its button closes it instead of going Back. */
     onclose?: (() => void) | undefined;
   } = $props();
+  const noteTexts = windowTexts()?.note;
+  const frame = frameTexts();
+  const t = viewerTexts();
+  /** Loaded with the first note, so that no folder waits for them. */
+  const loadNoteTexts = async (): Promise<NoteTexts> =>
+    noteTexts ?? (await import("./texts/note-en.ts")).note;
 
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -125,9 +135,10 @@
   });
   async function prepare(note: string, read: Read, ticks: Ticks | undefined): Promise<void> {
     try {
-      const [{ default: Pane }, { Desk }] = await Promise.all([
+      const [{ default: Pane }, { Desk }, texts] = await Promise.all([
         import("./notes/NotePane.svelte"),
         import("./notes/desk.ts"),
+        loadNoteTexts(),
         // Here before the note changes over, so that the person sees no gap.
         import("./write/Writer.svelte"),
       ]);
@@ -135,7 +146,7 @@
       while (ticks?.waiting) await ticks.flush();
       if (prepared !== note) return;
       const top = article?.scrollTop ?? 0;
-      writing = { Pane, desk: new Desk(ctx.api), read: ticks?.base ?? read };
+      writing = { Pane, desk: new Desk(ctx.api, texts), read: ticks?.base ?? read };
       await tick();
       // Somebody who read on already stays about there.
       if (top) article?.querySelector("[role=region]")?.scrollTo({ top });
@@ -166,8 +177,12 @@
   async function ticksOf(
     node: FileNode, read: Read, note: readonly NotePart[],
   ): Promise<Ticks> {
-    const { Ticks } = await import("./note-tick.ts");
+    const [{ Ticks }, texts] = await Promise.all([
+      import("./note-tick.ts"),
+      loadNoteTexts(),
+    ]);
     return new Ticks(ctx.api, node.name, read, note, {
+      texts,
       show: (base, other) => {
         if (shown.kind === "file" && shown.node.id === node.id)
           shown = { ...shown, body: base.text, ...(other !== undefined && { note: other }) };
@@ -216,7 +231,11 @@
       let offer: string | undefined;
       if (preview === "picture") {
         shown = { kind: "file", node, preview, body: null };
-        const picture = await pictureOf(ctx.api, node, signal);
+        const picture = await pictureOf(ctx.api, node, signal).catch((error: unknown) => {
+          // A guest gets this for a file that is only called a photo, and may still save it.
+          if (signed && error instanceof ProblemError && error.type === "urn:stube:problem:not-found") return null;
+          throw error;
+        });
         if (signal.aborted) return null;
         if (!picture) return { kind: "file", node, preview: null, body: null } as const;
         url = URL.createObjectURL(picture);
@@ -232,8 +251,7 @@
       }
       if (!streamed && (node.size ?? 0) > limit) {
         if (signed && played(preview))
-          offer =
-            preview === "video" ? "Download to watch" : "Download to listen";
+          offer = preview === "video" ? t.tooLarge.video : t.tooLarge.audio;
         preview = null;
       }
       // An unknown type is never read, so nothing of it reaches the page.
@@ -279,7 +297,7 @@
       },
       (error: unknown) => {
         if (signal.aborted) return;
-        shown = { kind: "failed", problem: toProblem(error) };
+        shown = { kind: "failed", problem: toProblem(error, frame.unread) };
       },
     );
     return () => {
@@ -319,21 +337,23 @@
    * file, reusing the bytes a preview already holds.
    */
   /** Opens the note that a link in this one names. */
-  async function follow(from: FileNode, link: NoteLink): Promise<void> {
+  async function follow(from: FileNode, link: NoteLink | PathLink): Promise<void> {
     try {
-      if (!link.name) {
+      if (!("path" in link) && !link.name) {
         const { goToHeading } = await import("./note-heading.ts");
         if (id === from.id) goToHeading(article, link.heading);
         return;
       }
-      const { target } = await import("./note-follow.ts");
-      const found = await target(ctx.api, from, link, ctx.signal);
+      const [{ target }, texts] = await Promise.all([
+        import("./note-follow.ts"),
+        loadNoteTexts(),
+      ]);
+      const found = await target(ctx.api, from, link, texts, ctx.signal);
       if (id !== from.id) return;
-      if (found) ctx.navigate(`/file/${found}`);
-      // The same words for a note that is missing and for one the person may not see.
-      else ctx.toast(`There is no note called ${link.name} here.`);
+      if ("id" in found) ctx.navigate(`/file/${found.id}`);
+      else ctx.toast(found.says);
     } catch (error) {
-      if (!ctx.signal.aborted) ctx.toast(toProblem(error).title, { kind: "error" });
+      if (!ctx.signal.aborted) ctx.toast(toProblem(error, frame.unread).title, { kind: "error" });
     }
   }
 
@@ -350,15 +370,15 @@
         // The save may have put the text into a file of its own.
         if (shown.kind === "file" && shown.preview === "text") node = shown.node;
         if (!kept)
-          ctx.toast(`What you typed last is not saved, so it is not in the download of ${node.name}.`);
+          ctx.toast(t.notInDownload(node.name));
       }
       if (ctx.objects.save) {
         const { saved } = await ctx.objects.save(node.id);
         if (saved)
           ctx.toast(
             signed
-              ? "Your browser is downloading this file."
-              : `Saved ${node.name}.`,
+              ? frame.download.started
+              : t.saved(node.name),
             { kind: "success" },
           );
       } else if (
@@ -374,7 +394,7 @@
       }
     } catch (error) {
       console.error(error);
-      ctx.toast(`${node.name} could not be downloaded.`, { kind: "error" });
+      ctx.toast(frame.download.failed(node.name), { kind: "error" });
     } finally {
       downloading = false;
     }
@@ -383,11 +403,11 @@
 
 {#snippet backButton()}
   {#if onclose}
-    <IconButton label="Close preview" icon="close" onclick={onclose} />
+    <IconButton label={t.close} icon="close" onclick={onclose} />
   {:else if back}
     {@const to = back}
     <IconButton
-      label="Back"
+      label={frame.back}
       icon="chevron-left"
       onclick={() => {
         ctx.navigate(to);
@@ -411,7 +431,7 @@
 />
 <div class="viewer">
   {#if shown.kind === "loading"}
-    <div class="center"><Spinner label="Loading" /></div>
+    <div class="center"><Spinner label={frame.loading} /></div>
   {:else if shown.kind === "failed"}
     {#if back !== undefined || onclose !== undefined}
       <header class="bar">{@render backButton()}</header>
@@ -421,7 +441,7 @@
     {@const { node, preview, body, offer, note, letter, paper } = shown}
     {@const saying = writing && pane?.saying()}
     {@const url = preview === "text" ? null : body}
-    <header class="bar" class:many={!signed && preview === "text" && isNote(node)}>
+    <header class="bar" class:many={!signed && preview === "text" && (letter ?? isNote(node))}>
       {@render backButton()}
       <Icon name={iconOf(node)} />
       <span class="name">{node.name}</span>
@@ -436,7 +456,7 @@
             source = !source;
           }}
         >
-          {source ? (letter ? "Table" : "Formatted") : "Source"}
+          {source ? (letter ? t.table : t.formatted) : t.source}
         </Button>
       {/if}
       {#if !signed && preview === "text" && isNote(node)}
@@ -455,7 +475,7 @@
           disabled={!node.available}
           onclick={() => void download(node, preview, url)}
         >
-          Download
+          {t.download}
         </Button>
       {/if}
     </header>
@@ -464,15 +484,15 @@
         <div class="center" role="alert">
           <div>
             {#if mediaFailed === "unplayable"}
-              <p>This browser can't play this file. Download it to open it.</p>
+              <p>{t.stopped.unplayable}</p>
             {:else}
-              <p>This preview could not be loaded. Try again or download the file.</p>
+              <p>{t.stopped.lost}</p>
               <Button
                 class="retry-preview"
                 onclick={() => {
                   mediaFailed = null;
                   mediaRetry += 1;
-                }}>Retry preview</Button
+                }}>{t.stopped.again}</Button
               >
             {/if}
           </div>
@@ -491,7 +511,7 @@
             folder={node.parent ?? null}
             canEdit
             spot={HERE}
-            onfollow={(link: NoteLink) => void follow(node, link)}
+            onfollow={(link: NoteLink | PathLink) => void follow(node, link)}
             onsaved={(other?: { id: string; name: string; parent: string }) => {
               // Somebody else changed the same place, and the person goes on in a file of their own.
               if (other && shown.kind === "file") {
@@ -507,7 +527,7 @@
         {:then { default: NoteView }}
           <NoteView
             tree={note}
-            onfollow={(link: NoteLink) => void follow(node, link)}
+            onfollow={(link: NoteLink | PathLink) => void follow(node, link)}
             ticks={mayEdit ? ticks : undefined}
           />
         {:catch}
@@ -519,19 +539,19 @@
         {:then { default: LetterView }}
           <LetterView {letter} />
         {:catch}
-          <p>This preview could not be loaded. Download the file to open it.</p>
+          <p>{t.unread}</p>
         {/await}
       {:else if preview === "text"}
         <div class="text">
           {#if note === null}
-            <p class="plain">This note is too long or too complex to format. This is its text as typed.</p>
+            <p class="plain">{t.unformatted}</p>
           {/if}
           <SourceText text={body ?? ""} />
         </div>
       {:else if (preview === "picture" && !url) || preview === "letter"}
         <div class="center waiting">
           <Spinner />
-          <p role="status">{preview === "letter" ? "Reading the text…" : "Preparing the picture…"}</p>
+          <p role="status">{preview === "letter" ? t.reading : t.preparing}</p>
         </div>
       {:else if url && (preview === "image" || preview === "picture")}
         <img src={url} alt={node.name} />
@@ -557,16 +577,16 @@
         {/key}
       {:else if paper}
         {#await import("./PdfView.svelte")}
-          <Spinner label="Loading" />
+          <Spinner label={frame.loading} />
         {:then { default: PdfView }}
           <PdfView bytes={paper} />
         {:catch}
-          <p class="center" role="alert">This PDF could not be shown. Download it to open it.</p>
+          <p class="center" role="alert">{t.pdfFailed}</p>
         {/await}
       {:else}
         <div class="center">
           {#if offer}
-            <EmptyState icon={iconOf(node)} title="Too large to play here">
+            <EmptyState icon={iconOf(node)} title={t.tooLarge.title}>
               {#snippet actions()}
                 <Button
                   variant="primary"
@@ -580,13 +600,13 @@
           {:else}
           <p>
             {#if withheld(node)}
-              {NOT_FROM_LINK}.
+              {frame.download.notFromLink}.
             {:else}
               {!node.available
-                ? "This file is on a disk that is not available right now."
+                ? t.unavailable
                 : !signed && previewOf(node.media_type) === "pdf"
-                  ? "This PDF is too large to show here. Download it to open it."
-                  : "This file can't be shown here. Download it to open it."}
+                  ? t.pdfTooLarge
+                  : t.notShown}
             {/if}
           </p>
           {/if}
@@ -627,6 +647,10 @@
     color: var(--ink-muted);
   }
   @container viewer (inline-size < 560px) {
+    /* The name needs the room, and Details has the size. What a save says stays. */
+    .size:not([role]) {
+      display: none;
+    }
     /* The name keeps its line, and the buttons get one of their own, whatever the save says. */
     .many {
       flex-wrap: wrap;

@@ -375,6 +375,7 @@ fn status(stream: &mut TcpStream) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn foreign_calendar_is_refused_before_reading() {
     let f = enabled().await;
+    f.join_other().await;
     enable(&f, f.other).await;
     let owner = Person::new(&f, f.account, callers(&f));
     let anna = Person::joined(&f).await;
@@ -441,7 +442,7 @@ async fn nothing_is_stored_when_access_ends_on_the_way() {
         std::thread::sleep(Duration::from_millis(300));
         demote(&f, anna.account).await;
         write!(sending, "{:x}\r\n{rest}\r\n0\r\n\r\n", rest.len()).unwrap();
-        assert_eq!(status(&mut sending), "HTTP/1.1 404", "{choices}");
+        assert_eq!(status(&mut sending), "HTTP/1.1 403", "{choices}");
     }
     assert_eq!(stored(&f).await, []);
     f.stop().await;

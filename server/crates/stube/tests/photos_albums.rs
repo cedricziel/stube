@@ -1030,9 +1030,9 @@ async fn album_link_creation_is_refused() {
     f.stop().await;
 }
 
-/// Sharing is switched on for albums only: a single photo still cannot be shared.
+/// A single photo takes links only: it cannot be given to a person.
 #[tokio::test(flavor = "multi_thread")]
-async fn asset_share_creation_stays_not_found() {
+async fn a_direct_share_of_a_photo_is_refused() {
     let f = fixture().await;
     let (asset, _) = seed_photo(&f).await;
     let share = json!({
@@ -1041,7 +1041,7 @@ async fn asset_share_creation_stays_not_found() {
         "role": "viewer",
     });
     let refused = f.rest(&token(&f, f.account), "POST", "/api/v1/shares", Some(share));
-    assert_eq!(refused.status, 404, "{}", refused.text);
+    assert_eq!(refused.status, 400, "{}", refused.text);
     f.stop().await;
 }
 
@@ -1235,13 +1235,18 @@ async fn a_shared_albums_viewer_is_told_of_new_photos() {
     let reader = f.token_for(named, "user", "core:read core:write photos:read", "/api");
     let inbox = || f.rest(&reader, "GET", "/api/v1/notifications", None).body;
 
-    let_the_album_notice_fall_due(&f).await;
+    let wait_for_unread = |count: u64| {
+        let start = std::time::Instant::now();
+        while inbox()["unread_count"] != count {
+            assert!(start.elapsed().as_secs() < 30, "{}", inbox());
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
+    // Each notice has a job of its own; this one goes first, so the order below is certain.
+    wait_for_unread(1);
 
-    let start = std::time::Instant::now();
-    while inbox()["unread_count"] != 2 {
-        assert!(start.elapsed().as_secs() < 30, "{}", inbox());
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
+    let_the_album_notice_fall_due(&f).await;
+    wait_for_unread(2);
     let told = &inbox()["items"][0];
     assert_eq!(told["title"], "1 new photo", "{told}");
     assert_eq!(told["subject"]["id"], global(&album), "{told}");

@@ -147,6 +147,12 @@ abstract class TasksTexts {
   /// Others gain sight of it.
   String get moveShows;
 
+  /// Others also get what the phone added to it.
+  String get moveNotes;
+
+  /// Why a task cannot be ticked off here, or reopened when it is done.
+  String onPhone({required bool done});
+
   /// The person has to do it then.
   String get becomesYours;
 
@@ -188,6 +194,34 @@ abstract class TasksTexts {
 
   /// It was restored.
   String restored(String name);
+
+  /// The way to what was deleted from the open list, and its title.
+  String get recentlyDeleted;
+
+  /// What to call [n] tasks that were cleared together.
+  String completedTasks(int n);
+
+  /// The first [names] of [count] tasks that were cleared together, and until
+  /// when they can be restored. A single task has no names here.
+  String recentUntil(List<String> names, int count, String until);
+
+  /// No task was deleted from the list lately.
+  String get nothingDeleted;
+
+  /// A task or cleared tasks came back.
+  String recentRestored(String name);
+
+  /// The deleted tasks could not be read.
+  String get recentNotLoaded;
+
+  /// Shows how a phone gets the lists.
+  String get connectPhone;
+
+  /// The server cannot do that.
+  String get connectUnknown;
+
+  /// The server cannot say what was deleted.
+  String get recentUnknown;
 
   /// A list was deleted.
   String listDeleted(String name, {required bool restorable});
@@ -367,6 +401,12 @@ class EnglishTasksTexts extends TasksTexts {
   String get moveShows =>
       'Everyone in this household except guests will see and can change it.';
   @override
+  String get moveNotes =>
+      'What you added on your phone, such as notes, goes with it.';
+  @override
+  String onPhone({required bool done}) =>
+      done ? 'Reopen it on your phone.' : 'Tick it off on your phone.';
+  @override
   String get becomesYours => 'It becomes your task.';
   @override
   String moved(String name, String list) => 'Moved “$name” to $list.';
@@ -395,6 +435,30 @@ class EnglishTasksTexts extends TasksTexts {
   String notRestorable(String name) => '“$name” cannot be restored any more.';
   @override
   String restored(String name) => 'Restored the list “$name”.';
+  @override
+  String get recentlyDeleted => 'Recently deleted';
+  @override
+  String completedTasks(int n) => '$n completed tasks';
+  @override
+  String recentUntil(List<String> names, int count, String until) =>
+      names.isEmpty
+      ? 'Can be restored until $until'
+      : '${names.join(', ')}${count > names.length ? ' and ${count - names.length} more' : ''}, until $until';
+  @override
+  String get nothingDeleted =>
+      'Nothing was deleted from this list in the last 30 days.';
+  @override
+  String recentRestored(String name) => 'Restored “$name”.';
+  @override
+  String get recentNotLoaded => 'Could not load the deleted tasks. Try again.';
+  @override
+  String get connectPhone => 'Connect a phone';
+  @override
+  String get connectUnknown =>
+      'This server needs an update to connect a phone to your tasks.';
+  @override
+  String get recentUnknown =>
+      'This server needs an update to show deleted tasks.';
   @override
   String listDeleted(String name, {required bool restorable}) =>
       'Deleted the list “$name”.${restorable ? ' You can restore it under Deleted lists.' : ''}';

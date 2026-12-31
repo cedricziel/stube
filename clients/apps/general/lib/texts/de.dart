@@ -2,6 +2,8 @@ import '../files_link.dart';
 import 'devices_texts.dart';
 import 'devices_texts_de.dart';
 import 'hub_texts.dart';
+import 'list_share_texts.dart';
+import 'list_share_texts_de.dart';
 import 'members_texts.dart';
 import 'members_texts_de.dart';
 import 'tasks_texts.dart';
@@ -28,6 +30,8 @@ class GermanHubTexts extends HubTexts {
   String valueNotCopied(String label) => '$label: Kopieren ging nicht.';
   @override
   TasksTexts get tasksTexts => const GermanTasksTexts();
+  @override
+  ListShareTexts get listShare => const GermanListShareTexts();
   @override
   String get welcome =>
       'Die Dateien und Apps deiner Familie, auf eurem eigenen Server zu Hause.';
@@ -66,6 +70,19 @@ class GermanHubTexts extends HubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub vergisst deine Anmeldung auf diesem Gerät. Deine Daten bleiben auf dem Server.';
+  @override
+  String unsavedNotes(int count) =>
+      'Text in ${count == 1 ? '1 Notiz' : '$count Notizen'} ist nur auf diesem Gerät. Beim Abmelden wird er gelöscht.';
+  @override
+  String unsavedElsewhere(int count) =>
+      '${count == 1 ? '1 Notiz ist' : '$count Notizen sind'} in einem anderen Haushalt. Wechsle zuerst dorthin, um den Text zu speichern.';
+  @override
+  String get saveFirst => 'Erst speichern';
+  @override
+  String get signOutAndDelete => 'Abmelden und löschen';
+  @override
+  String get unsavedTextLeft =>
+      'Du bist abgemeldet, aber der ungespeicherte Text deiner Notizen konnte nicht von diesem Gerät gelöscht werden. Melde dich noch einmal an und ab, um ihn zu löschen.';
   @override
   String get signedInUnnamed => 'Du bist angemeldet';
   @override
@@ -236,6 +253,12 @@ class GermanHubTexts extends HubTexts {
   String returnTo(String app) => 'Zurück zu $app';
   @override
   String turnedOff(String app) => 'Die App $app wurde ausgeschaltet';
+  @override
+  String switchedTo(String household) => 'Jetzt bei „$household“';
+  @override
+  String switchedWithDataLeft(String household) =>
+      'Jetzt bei „$household“. Anmeldedaten von Webseiten des vorherigen Haushalts '
+      'konnten noch nicht entfernt werden. Stube Hub versucht es wieder.';
   @override
   String switchingTo(String household) => 'Wechsel zu $household …';
   @override
@@ -580,6 +603,8 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   TasksTexts get tasksTexts => const FormalGermanTasksTexts();
   @override
+  ListShareTexts get listShare => const GermanListShareTexts(formal: true);
+  @override
   String get welcome =>
       'Die Dateien und Apps Ihrer Familie, auf Ihrem eigenen Server zu Hause.';
   @override
@@ -609,6 +634,12 @@ class FormalGermanHubTexts extends GermanHubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub vergisst Ihre Anmeldung auf diesem Gerät. Ihre Daten bleiben auf dem Server.';
+  @override
+  String unsavedElsewhere(int count) =>
+      '${count == 1 ? '1 Notiz ist' : '$count Notizen sind'} in einem anderen Haushalt. Wechseln Sie zuerst dorthin, um den Text zu speichern.';
+  @override
+  String get unsavedTextLeft =>
+      'Sie sind abgemeldet, aber der ungespeicherte Text Ihrer Notizen konnte nicht von diesem Gerät gelöscht werden. Melden Sie sich noch einmal an und ab, um ihn zu löschen.';
   @override
   String get signedInUnnamed => 'Sie sind angemeldet';
   @override

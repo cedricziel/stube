@@ -3,7 +3,7 @@ import { afterEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import "../../../../../../web/packages/tokens/dist/tokens.css";
 import "../../../../../../web/packages/tokens/dist/typography.css";
-import { mount } from "../../src/index.ts";
+import { mount } from "../../test/mount.ts";
 import {
   FAMILY,
   SPACES_PATH,

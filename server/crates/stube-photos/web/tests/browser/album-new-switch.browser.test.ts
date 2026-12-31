@@ -25,7 +25,7 @@ afterEach(async () => {
   await page.viewport(414, 896);
 });
 
-it("the_switches_stay_on_one_line_each_with_their_numbers_on_a_phone", async () => {
+it("the_switches_stay_in_one_row_with_their_numbers_on_a_phone", async () => {
   await page.viewport(390, 844);
   const element = document.createElement("div");
   element.style.height = "100vh";
@@ -44,12 +44,14 @@ it("the_switches_stay_on_one_line_each_with_their_numbers_on_a_phone", async () 
 
   const buttons = () => [...document.querySelectorAll<HTMLElement>('[aria-label="Albums to show"] button')];
   await waitFor(() => {
-    expect(buttons().map((button) => /12\s*new/.test(button.textContent))).toEqual([true, true]);
+    expect(buttons().map((button) => /12\s*new/.test(button.textContent))).toEqual([true, true, false]);
   });
 
-  const [mine, shared] = buttons().map((button) => button.getBoundingClientRect());
-  if (!mine || !shared) throw new Error("expected two switches");
-  expect(mine.top).toBe(shared.top);
-  expect(shared.right).toBeLessThanOrEqual(390);
+  const [mine, shared, links] = buttons().map((button) => button.getBoundingClientRect());
+  if (!mine || !shared || !links) throw new Error("expected three switches");
+  // One row, which scrolls sideways where the numbers make it too long for the phone.
+  expect(shared.top).toBe(mine.top);
+  expect(links.top).toBe(mine.top);
+  expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(390);
   for (const button of buttons()) expect(button.scrollHeight).toBeLessThanOrEqual(button.clientHeight);
 });

@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/background_tasks.dart';
+import 'package:photos/backup/run_keeper.dart' show noticeLanguageChannel;
+import 'package:photos/backup/stuck_notice.dart' show MethodChannelStuckNotice;
 import 'package:stube_photos/stube_photos.dart';
 import 'package:stube_ui/stube_ui.dart';
 
@@ -15,11 +17,11 @@ const _syntheticText = {
   'Select',
   '8 items',
   '1:23',
-  'Sun, Jul 5',
-  'Sat, Jul 4',
+  'Jul 5',
+  'Jul 4',
   'June 2026',
   '3 items',
-  'Fri, Jun 5',
+  'Jun 5',
   'Library',
   'All',
   'Photos',
@@ -40,6 +42,7 @@ const _syntheticText = {
 
 final _syntheticPath = RegExp(
   r'^/(oauth/token'
+  r'|api/v1/authz/check'
   r'|api/photos/v1/timeline/buckets(/2026-0[67])?'
   r'|api/photos/v1/assets/([0-9a-f-]{36})/thumbnail/(thumb|preview))$',
 );
@@ -47,6 +50,8 @@ final _syntheticPath = RegExp(
 void main() {
   late Phone phone;
   final channels = <String>[];
+  // What the channel of the stuck notice was asked: it can also prompt for notifications.
+  final stuckAsked = <String>[];
 
   setUp(() async => phone = await Phone.create());
   tearDown(() => phone.dispose());
@@ -62,9 +67,15 @@ void main() {
     addTearDown(tester.view.reset);
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     channels.clear();
+    stuckAsked.clear();
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.allMessagesHandler = (channel, handler, message) async {
       channels.add(channel);
+      if (channel == MethodChannelStuckNotice.channelName) {
+        stuckAsked.add(
+          const StandardMethodCodec().decodeMethodCall(message).method,
+        );
+      }
       return handler?.call(message);
     };
     addTearDown(() => messenger.allMessagesHandler = null);
@@ -111,18 +122,25 @@ void main() {
       final uuid = _syntheticPath.firstMatch(path)!.group(3);
       if (uuid != null) expect(syntheticLibraryAssets, contains(uuid));
     }
-    // The phone's schedule is kept as the saved choice says at sign-in: the one thing asked of it.
+    // Told at the start: the schedule, as the saved choice says, and the language of notices.
+    // Asked at the start: whether a tap on the stuck notice opened the app (mobile-apps A42),
+    // and nothing else of that channel.
+    final told = {
+      BackgroundTasks.channelName,
+      noticeLanguageChannel.name,
+      MethodChannelStuckNotice.channelName,
+    };
+    expect(stuckAsked, everyElement('takeTap'));
     expect(
       channels.where(
-        (name) =>
-            !name.startsWith('flutter/') && name != BackgroundTasks.channelName,
+        (name) => !name.startsWith('flutter/') && !told.contains(name),
       ),
       isEmpty,
     );
     expect(
       channels.where(
         (name) =>
-            name != BackgroundTasks.channelName &&
+            !told.contains(name) &&
             RegExp('permission|photo', caseSensitive: false).hasMatch(name),
       ),
       isEmpty,
@@ -178,15 +196,16 @@ void main() {
     expect(third.right, closeTo(390, 0.01));
     expect(fourth.left, first.left);
     expect(fourth.top - first.bottom, closeTo(2, 0.01));
-    expect(visibleTileIds(tester), hasLength(8));
+    expect(visibleTileIds(tester), hasLength(11));
     expect(find.text('July 2026'), findsOneWidget);
-    expect(find.text('Select').hitTestable(), findsOneWidget);
+    // Without day headings, June's heading fits below July's photos.
+    expect(find.text('Select').hitTestable(), findsNWidgets(2));
     expect(find.text('8 items'), findsOneWidget);
     expect(find.byKey(StubeMediaTile.favouriteBadgeKey), findsNWidgets(2));
     expect(find.byKey(StubeMediaTile.durationBadgeKey), findsOneWidget);
     expect(find.text('1:23'), findsOneWidget);
-    expect(find.text('Sun, Jul 5'), findsOneWidget);
-    expect(find.text('Sat, Jul 4'), findsOneWidget);
+    expect(find.text('Jul 5'), findsOneWidget);
+    expect(find.text('Jul 4'), findsOneWidget);
     expect(find.text('Sunday, July 5, 2026'), findsNothing);
     expect(
       find.descendant(of: find.byType(AppBar), matching: find.text('Library')),

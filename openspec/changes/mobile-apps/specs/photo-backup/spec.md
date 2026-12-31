@@ -253,6 +253,13 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** if saving a rule fails only at scheduling, settings name the refused operation (scheduling or cancellation) without suggesting an upload is still running
 - **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice, and a separate failure to stop uploads stays visible alongside the scheduling problem
 
+#### Scenario: A refused schedule is asked for again without a restart
+
+- **WHEN** the phone refused the schedule, as an iPhone does while "Background App Refresh" is off, and the person returns to the app
+- **THEN** the app asks the system again, and once it takes the request the warning is gone
+- **AND** a request the system took is not asked for again on every return
+- **AND** the Backup screen says of a refusal also after the app was started again
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`
@@ -320,6 +327,18 @@ With automatic backup on, the app on an iPhone SHALL start the run an automatic 
 ### Requirement: Progress and errors are visible
 
 The Photos app SHALL show the backup state (up to date, backing up with item and byte progress, waiting with the reason, paused with the reason, or failed items), the time of the last completed run, the number of items waiting, and a list of failed items with their problem titles and a retry action that names how many it retries. When backup has been paused for `auth`, `access`, quota or a deleted folder for 24 hours, the app SHALL post one local notification.
+
+#### Scenario: A new photo while the server is away
+
+- **WHEN** a photo is added after a completed backup and the server cannot be reached, so that no run records it
+- **THEN** the pill says "1 to back up" ("1 noch zu sichern"), never "Backed up"
+- **AND** with photo access taken away it says only "Backup"
+
+#### Scenario: Backed up only after the phone was looked through
+
+- **WHEN** the Library's backup pill or the Settings row would say "Backed up"
+- **THEN** it says so only if the phone itself was looked through and holds nothing left to send, offline as online, and an item no run has seen counts as waiting
+- **AND** while the phone cannot be looked through (no access to the library, or a shared album that cannot be listed with nothing else waiting) it claims nothing
 
 #### Scenario: Status while uploading
 
@@ -730,12 +749,22 @@ An item whose original the phone does not hand out SHALL be skipped, SHALL be na
 
 #### Scenario: An item gone before it was sent
 
-- **WHEN** a waiting item that was never sent is no longer in the library, the app has full access and the whole listing was read
-- **THEN** the next run removes it from what waits, and one that appears again is backed up as new
+- **WHEN** a waiting or failed item that was never sent is no longer in the library, the app has full access and the whole listing was read
+- **THEN** the next run removes it from the list, and one that appears again is backed up as new
+
+#### Scenario: A deleted item leaves the list without a backup
+
+- **WHEN** the person deletes a waiting item from the phone and opens the Backup screen
+- **THEN** it leaves the list once the library was read, no backup is needed for it, and if nothing else waits the screen no longer says that items could not be read
+
+#### Scenario: A changed item is deleted before its change was sent
+
+- **WHEN** an item was backed up, then changed, and is deleted before the change was sent
+- **THEN** it no longer waits, its earlier backup stays, and if it is taken back out of the phone's trash its change is backed up
 
 #### Scenario: The library was not read as a whole
 
-- **WHEN** access is limited, a shared album could not be listed, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
+- **WHEN** access is limited, a shared album could not be listed and the item is from a shared album, videos are left out and the item is a video, the item is from before the start day, or a continued backup is not finished yet
 - **THEN** the item keeps waiting
 
 ### Requirement: An item that cannot be read says why

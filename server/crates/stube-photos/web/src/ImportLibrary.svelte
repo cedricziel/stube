@@ -5,7 +5,9 @@
   import { sizeText } from "./download.ts";
   import { libraryImport as library } from "./library-imports.ts";
   import { receiptCsv, tally } from "./library-receipt.ts";
+  import { sayNote } from "./library-notes.ts";
   import { saveBlob } from "./save.ts";
+  import { importTexts } from "./texts/import-en.ts";
 
   let {
     ctx,
@@ -18,13 +20,15 @@
     onlanded: () => void;
   } = $props();
 
+  const words = importTexts();
+
   // It goes through the window that opened last, and goes on once that closes.
   untrack(() => {
     library.attach({
       api: ctx.api,
       household: ctx.session.householdId,
       progress: (taskId, state) => {
-        ctx.progress(taskId, state);
+        ctx.progress(taskId, state?.label ? { ...state, label: sayNote(state.label, words) } : state);
       },
     });
   });
@@ -62,9 +66,6 @@
 
   /** More rows than this belong in the saved receipt. */
   const SHOWN = 200;
-  const number = new Intl.NumberFormat();
-  const things = (count: number, one: string, many = `${one}s`): string =>
-    `${number.format(count)} ${count === 1 ? one : many}`;
 
   const busy = $derived(["reading", "checking", "running"].includes(view.phase));
   const summary = $derived(view.summary);
@@ -72,12 +73,12 @@
   const found = $derived(
     summary
       ? [
-          { label: "Photos", value: summary.photos },
-          { label: "Videos", value: summary.videos },
-          { label: "Albums", value: summary.albums.length },
-          { label: "New", value: summary.fresh },
-          { label: "Already in Stube", value: summary.known },
-          { label: "Identical copies", value: summary.copies },
+          { label: words.found.photos, value: summary.photos },
+          { label: words.found.videos, value: summary.videos },
+          { label: words.found.albums, value: summary.albums.length },
+          { label: words.found.fresh, value: summary.fresh },
+          { label: words.found.known, value: summary.known },
+          { label: words.found.copies, value: summary.copies },
         ]
       : [],
   );
@@ -92,29 +93,29 @@
       summary.undetailed === 0,
   );
   const names = (all: readonly string[]): string =>
-    all.length > 5 ? `${all.slice(0, 5).join(", ")} and ${number.format(all.length - 5)} more` : all.join(", ");
-  const results = $derived(view.phase === "finished" ? tally(library.receipt()) : []);
+    all.length > 5 ? words.andMore(all.slice(0, 5).join(", "), all.length - 5) : all.join(", ");
+  const results = $derived(view.phase === "finished" ? tally(library.receipt(), words) : []);
   const waiting = $derived(
     view.phase === "reading"
-      ? "Reading the export"
+      ? words.reading
       : view.phase === "checking"
-        ? "Checking what is already in Stube"
+        ? words.checking
         : view.total > 0
-          ? "Importing"
-          : "Waiting for Photos and filling albums",
+          ? words.importing
+          : words.filling,
   );
 </script>
 
 {#snippet albums()}
   {#if summary && summary.albums.length > 0}
     <details>
-      <summary>Albums ({number.format(summary.albums.length)})</summary>
+      <summary>{words.albumList(summary.albums.length)}</summary>
       <ul>
         {#each summary.albums as album (album.title)}
           <li>
-            <bdi>{album.title}</bdi> · {things(album.count, "item")}{album.existing
-              ? " · added to your album of this name"
-              : ""}{album.note ? ` · ${album.note}` : ""}
+            <bdi>{album.title}</bdi> · {words.albumHolds(album.count)}{album.existing
+              ? ` · ${words.addedToYours}`
+              : ""}{album.note ? ` · ${sayNote(album.note, words)}` : ""}
           </li>
         {/each}
       </ul>
@@ -126,44 +127,17 @@
   {#if summary && !whole}
     <div role="alert">
       {#if summary.unreadable.length > 0}
-        <p>
-          {names(summary.unreadable)} could not be read, so this import is not complete. Download {summary.unreadable
-            .length === 1
-            ? "it again as a ZIP file"
-            : "them again as ZIP files"}, then choose all parts together. Keep your old library until then.
-        </p>
+        <p>{words.unreadable(names(summary.unreadable), summary.unreadable.length)}</p>
       {/if}
       {#if summary.missing.length > 0}
-        <p>
-          {names(summary.missing)}
-          {summary.missing.length === 1 ? "is" : "are"} not in this selection. Keep your old library until all parts are imported.
-        </p>
+        <p>{words.absent(names(summary.missing), summary.missing.length)}</p>
       {/if}
       {#if summary.refused > 0}
-        <p>
-          {things(summary.refused, "file")}
-          {view.phase === "finished" ? (summary.refused === 1 ? "was not" : "were not") : "cannot be"} imported. The names
-          are under Needs attention.
-        </p>
+        <p>{words.refused(summary.refused, view.phase === "finished")}</p>
       {/if}
-      {#if summary.broken > 0}
-        <p>
-          {things(summary.broken, "description")} in this selection could not be read. Dates, places, captions or an album
-          title may be missing. Keep your old library, or look the files up under Needs attention.
-        </p>
-      {/if}
-      {#if summary.undetailed > 0}
-        <p>
-          {things(summary.undetailed, "item")} already in Stube {summary.undetailed === 1 ? "does" : "do"} not have
-          {summary.undetailed === 1 ? "its" : "their"} details from the export. The reasons are under Needs attention.
-        </p>
-      {/if}
-      {#if summary.orphans > 0}
-        <p>
-          {things(summary.orphans, "description")} in this selection certainly {summary.orphans === 1 ? "fits" : "fit"} no
-          picture. A part may be missing, or the export cut off a long name. The names are under Needs attention.
-        </p>
-      {/if}
+      {#if summary.broken > 0}<p>{words.broken(summary.broken)}</p>{/if}
+      {#if summary.undetailed > 0}<p>{words.undetailed(summary.undetailed)}</p>{/if}
+      {#if summary.orphans > 0}<p>{words.orphans(summary.orphans)}</p>{/if}
     </div>
   {/if}
 {/snippet}
@@ -171,64 +145,55 @@
 {#snippet attention()}
   {#if summary && summary.attention.length > 0}
     <details>
-      <summary>
-        Needs attention ({number.format(summary.attention.length)})
-      </summary>
+      <summary>{words.attention(summary.attention.length)}</summary>
       <ul>
         {#each summary.attention.slice(0, SHOWN) as item, index (index)}
-          <li><bdi>{item.path}</bdi> · {item.note}</li>
+          <li><bdi>{item.path}</bdi> · {sayNote(item.note, words)}</li>
         {/each}
       </ul>
       {#if summary.attention.length > SHOWN}
-        <p>
-          {things(summary.attention.length - SHOWN, "more item")} in the receipt.
-        </p>
+        <p>{words.more(summary.attention.length - SHOWN)}</p>
       {/if}
     </details>
   {/if}
 {/snippet}
 
-<Dialog bind:open title="Import an exported library">
+<Dialog bind:open title={words.title}>
   <div class="body">
-    <input bind:this={folder} type="file" webkitdirectory hidden aria-label="Export folder" onchange={choose} />
+    <input bind:this={folder} type="file" webkitdirectory hidden aria-label={words.folder} onchange={choose} />
     <input
       bind:this={zips}
       type="file"
       multiple
       accept=".zip,application/zip"
       hidden
-      aria-label="Export ZIP files"
+      aria-label={words.zips}
       onchange={choose}
     />
-    {#if view.reason}<p role="alert">{view.reason}</p>{/if}
+    {#if view.reason}<p role="alert">{sayNote(view.reason, words)}</p>{/if}
     {#if view.phase === "choose"}
-      <p>
-        Choose the photo library you downloaded: the unpacked folder, or all of its ZIP files together. Dates, places,
-        captions and albums come along.
-      </p>
-      <p>It is read on this computer. Nothing is stored in Stube until you confirm.</p>
+      <p>{words.intro}</p>
+      <p>{words.private}</p>
     {:else if busy}
       <ProgressBar label={waiting} value={view.fraction ?? undefined} />
       <!-- Only the phase is announced; the count would speak for every file. -->
       <p role="status">{waiting}</p>
-      {#if view.total > 0}<p>{number.format(view.done)} of {number.format(view.total)}</p>{/if}
+      {#if view.total > 0}<p>{words.progress(view.done, view.total)}</p>{/if}
       {#if view.phase === "running"}
-        <p>You can close this dialog. Keep this browser tab open until the import is done.</p>
+        <p>{words.keepOpen}</p>
       {/if}
     {:else if summary && view.phase === "finished"}
       <StatGrid stats={results} variant="compact" />
       {@render missing()}
       <p role="status">
         {view.unfinished
-          ? "Some items are not done yet."
+          ? words.unfinished
           : !whole
-            ? "The import ended, but it is not complete."
+            ? words.incomplete
             : summary.attention.length > 0
-              ? "Everything is done. Look at what needs attention."
-              : "Everything is done."}
-        {summary.unreadable.length > 0
-          ? "The receipt lists only what could be read."
-          : `The receipt accounts for all ${things(summary.entries, "file")} in this selection.`}
+              ? words.look
+              : words.done}
+        {summary.unreadable.length > 0 ? words.receiptPartly : words.receiptAll(summary.entries)}
       </p>
       {@render albums()}
       {@render attention()}
@@ -236,62 +201,26 @@
       {#if view.phase === "stopped"}
         {@render missing()}
         <p role="status">
-          The import stopped. What was imported stays.
+          {words.stopped}
           <!-- A reason says itself what to do. -->
-          {view.reason ? "" : "Continue now, or choose the same export again later."}
+          {view.reason ? "" : words.continueHint}
         </p>
       {:else}
         <StatGrid stats={found} variant="compact" />
         {@render missing()}
         {#if !view.unfinished && whole}
-          <p role="status">
-            {summary.trash + summary.leftOut > 0 ? "Everything that is not left out" : "Everything in this selection"} is
-            already in Stube.
-          </p>
+          <p role="status">{words.allThere(summary.trash + summary.leftOut > 0)}</p>
         {/if}
         <ul class="facts">
-          <li>Only you can see the imported photos and albums. Sharing is not carried over.</li>
-          {#if summary.trash > 0}<li>
-              {things(summary.trash, "item")} from the trash will be left out.
-            </li>{/if}
-          {#if summary.archived > 0}
-            <li>
-              {things(summary.archived, "archived item")} will be imported like the others.
-            </li>
-          {/if}
-          {#if summary.others > 0}
-            <li>
-              {things(summary.others, "item")} of a type Photos cannot show will be kept in Files.
-            </li>
-          {/if}
-          {#if summary.leftOut > 0}
-            <li>{things(summary.leftOut, "other file")} will be left out.</li>
-          {/if}
-          {#if summary.shared > 0}
-            <li>
-              {things(summary.shared, "item")} that you see in Stube {summary.shared === 1 ? "is" : "are"} not stored in your
-              own space, for example because others share {summary.shared === 1 ? "it" : "them"} with you or because {summary.shared ===
-              1
-                ? "it lies"
-                : "they lie"} on an external drive. You get your own copy.
-            </li>
-          {/if}
-          {#if existing > 0}
-            <li>
-              {things(existing, "album")} will be added to {existing === 1 ? "an album" : "albums"} you already have with
-              the same name.
-            </li>
-          {/if}
-          {#if summary.detailing > 0}
-            <li>
-              {things(summary.detailing, "item")} already in Stube will get a file with {summary.detailing === 1
-                ? "its"
-                : "their"} details from the export. Photos uses it only for what is missing.
-            </li>
-          {/if}
-          {#if summary.known > 0}
-            <li>Photos already in Stube are not sent again or replaced. They still join their albums.</li>
-          {/if}
+          <li>{words.onlyYou}</li>
+          {#if summary.trash > 0}<li>{words.trash(summary.trash)}</li>{/if}
+          {#if summary.archived > 0}<li>{words.archived(summary.archived)}</li>{/if}
+          {#if summary.others > 0}<li>{words.others(summary.others)}</li>{/if}
+          {#if summary.leftOut > 0}<li>{words.leftOut(summary.leftOut)}</li>{/if}
+          {#if summary.shared > 0}<li>{words.shared(summary.shared)}</li>{/if}
+          {#if existing > 0}<li>{words.joins(existing)}</li>{/if}
+          {#if summary.detailing > 0}<li>{words.detailing(summary.detailing)}</li>{/if}
+          {#if summary.known > 0}<li>{words.known}</li>{/if}
         </ul>
       {/if}
       {@render albums()}
@@ -305,17 +234,17 @@
           library.stop();
         }}
       >
-        Stop
+        {words.stop}
       </Button>
       {#if view.phase === "running"}
-        <Button variant="primary" onclick={() => (open = false)}>Close</Button>
+        <Button variant="primary" onclick={() => (open = false)}>{words.close}</Button>
       {/if}
     {:else if view.phase === "choose"}
-      <Button variant="quiet" onclick={() => (open = false)}>Close</Button>
-      <Button onclick={() => zips?.click()}>Choose ZIP files</Button>
-      <Button variant={view.again ? "secondary" : "primary"} onclick={() => folder?.click()}>Choose folder</Button>
+      <Button variant="quiet" class="slight" onclick={() => (open = false)}>{words.close}</Button>
+      <Button onclick={() => zips?.click()}>{words.chooseZips}</Button>
+      <Button variant={view.again ? "secondary" : "primary"} onclick={() => folder?.click()}>{words.chooseFolder}</Button>
       {#if view.again}
-        <Button variant="primary" onclick={() => void library.again()}>Try again</Button>
+        <Button variant="primary" onclick={() => void library.again()}>{words.tryAgain}</Button>
       {/if}
     {:else}
       <Button
@@ -324,31 +253,31 @@
           library.reset();
         }}
       >
-        Choose another export
+        {words.another}
       </Button>
       {#if view.phase !== "ready"}
         <Button
           onclick={() => {
-            saveBlob(new Blob([receiptCsv(library.receipt())], { type: "text/csv" }), "library-import-receipt.csv");
+            saveBlob(new Blob([receiptCsv(library.receipt(), words)], { type: "text/csv" }), "library-import-receipt.csv");
           }}
         >
-          Save receipt
+          {words.save}
         </Button>
       {/if}
       {#if view.unfinished}
         <Button variant="primary" onclick={() => void library.start()}>
           {view.phase === "stopped"
-            ? "Continue"
+            ? words.continue
             : view.phase === "finished"
-              ? "Try again"
+              ? words.tryAgain
               : summary && summary.fresh > 0
-                ? `Import ${things(summary.fresh, "item")} (${sizeText(summary.freshBytes)})`
+                ? words.start(summary.fresh, sizeText(summary.freshBytes, words.locale))
                 : summary && summary.detailing > 0
-                  ? `Add details to ${things(summary.detailing, "item")}`
-                  : "Fill albums"}
+                  ? words.addDetails(summary.detailing)
+                  : words.fill}
         </Button>
       {:else}
-        <Button variant="primary" onclick={() => (open = false)}>Done</Button>
+        <Button variant="primary" onclick={() => (open = false)}>{words.finish}</Button>
       {/if}
     {/if}
   {/snippet}
@@ -369,6 +298,10 @@
   details ul {
     max-block-size: calc(var(--space-16) * 3);
     overflow-y: auto;
+  }
+  /* Close has no border: with less padding the three German buttons keep to one row. */
+  :global(button.button.slight) {
+    padding-inline: var(--space-2);
   }
   [role="alert"] {
     color: var(--danger);

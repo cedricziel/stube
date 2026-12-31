@@ -7,7 +7,9 @@ slug: mounted-folders
 
 A mounted folder is a folder that already exists on the server, such as a media disk. Files shows it beside your own files and never changes anything on the disk. Household owners and admins manage mounted folders on the web and in Stube Hub.
 
-You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Photos and Music do not read these files yet, so they show no previews or songs from them.
+You can open, download and copy the files in a mounted folder, in Files and from a network drive. A copy is a file of its own: it uses space in Stube and stays when the disk is gone. A shared link shows mounted files but cannot open them. Photos and Music find the photos and songs in it, unless you [turn that off](#choose-whether-photos-and-music-read-a-folder).
+
+To download a whole mounted folder, open it with no file selected and choose **Details → Download ZIP**, on the web or in Stube Hub. The button is missing while the disk is not connected.
 
 When you copy a folder or download it as a ZIP, `_stube-skipped.txt` in it lists the files that Files could not include. If Stube has no space left even for this list, the copy has none.
 
@@ -49,9 +51,33 @@ The page says what is wrong and what you can do. Nothing you see in Files is del
 
 Files notices most changes by itself. To look at once, select **Scan again**.
 
+## When a file is deleted on the disk
+
+A file that is no longer on the disk disappears from Files and the apps at the next scan. It does not go to the trash, and you cannot restore it in Stube.
+
+If the file is back in the same place within 30 days, everything you did with it is back too, such as favourites and its places in albums. In another place, or later, it counts as a new file.
+
+During these 30 days Stube keeps the previews and tags of the deleted file on the server, although nobody can see them. To remove them at once, [detach the folder](#detach-a-folder).
+
+## Choose whether Photos and Music read a folder
+
+Photos and Music read a mounted folder in the background, one file at a time. Photos finds out when and where a photo or video was taken and makes small previews of it, and Music finds the titles, artists and albums of songs. They never change your files.
+
+To stop this, turn off **Read for Photos and Music** next to the folder. Photos and songs that were already read stay, and you can still open them.
+
+- **How far it is.** While photos or videos wait, people who manage the household see a line in Photos, such as "Photos has read 120 of 1,204 photos and videos from mounted folders." Music shows the same for songs. A large folder can take days. Photos that you upload are read first, and videos come after the photos.
+- **Room on the server.** The previews of photos are kept on the server's own disk. When it is almost full, Photos stops making them and goes on when there is more room. Uploads keep their room.
+- **Videos.** To make the preview of a video, Photos copies the video to the server for a moment. While there is no room for the copy, the video waits. A video over 2 GB gets no preview.
+- **Not yet.** Photos does not look for faces in mounted photos.
+- **Photos you also uploaded.** Photos shows the uploaded one.
+
+![Photos says that it has read 120 of 1,204 photos and videos from mounted folders](images/files/mount-photos-progress.png)
+
 ## Detach a folder
 
-Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. The files on the disk stay as they are, and you can attach the folder again.
+Select **Detach…** and confirm. The folder disappears from Files for everyone, and shares and links to its files stop working. The files on the disk stay as they are. Favourites and places in albums are lost for these files, also if you attach the folder again.
+
+![The question before Media is detached, on a phone](images/files/mount-detach-phone.png)
 
 ## Offer a folder to a household
 

@@ -1,14 +1,34 @@
 <script lang="ts">
   import { type ModuleContext, fillRoute, matchRoute } from "@stube/sdk";
-  import { ProblemView, Spinner } from "@stube/ui";
+  import {
+    ProblemView,
+    provideUiTexts,
+    Spinner,
+    type UiTexts,
+  } from "@stube/ui";
   import { untrack } from "svelte";
   import { toProblem } from "./api.ts";
   import App from "./App.svelte";
   import { type Leaving, followRoutes } from "./leave.ts";
-  import LinkView from "./LinkView.svelte";
+  import { provideTexts, type WindowTexts } from "./texts/context.ts";
+  import { frame } from "./texts/frame-en.ts";
   import Viewer from "./Viewer.svelte";
 
-  let { ctx }: { ctx: ModuleContext } = $props();
+  let {
+    ctx,
+    texts = null,
+    uiTexts,
+  }: {
+    ctx: ModuleContext;
+    /** The texts of this window and of the shared components in it, unless in English. */
+    texts?: WindowTexts | null;
+    uiTexts?: UiTexts | undefined;
+  } = $props();
+  const { unread } = untrack(() => texts?.frame ?? frame);
+  untrack(() => {
+    if (texts) provideTexts(texts);
+    if (uiTexts) provideUiTexts(uiTexts);
+  });
 
   /** `/file/{id}` is Files' own viewer, where the shell opens a file no other module takes. */
   let route = $state(untrack(() => ctx.route));
@@ -51,7 +71,7 @@
   {:then { default: Notes }}
     <Notes {ctx} />
   {:catch error}
-    <ProblemView problem={toProblem(error)} />
+    <ProblemView problem={toProblem(error, unread)} />
   {/await}
 {:else if link?.startsWith("stube:files:file:") && !file}
   <Viewer {ctx} id={link} />
@@ -63,14 +83,21 @@
     back={link && from ? fillRoute("/folder/{id}", { id: from }) : undefined}
   />
 {:else if link}
-  <LinkView {ctx} root={link} id={folder ?? link} {came} />
+  <!-- Only a visitor with a link needs it, so it stays out of the start of Files. -->
+  {#await import("./LinkView.svelte")}
+    <Spinner />
+  {:then { default: LinkView }}
+    <LinkView {ctx} root={link} id={folder ?? link} {came} />
+  {:catch error}
+    <ProblemView problem={toProblem(error, unread)} />
+  {/await}
 {:else if saving}
   {#await import("./SaveToFiles.svelte")}
     <Spinner />
   {:then { default: SaveToFiles }}
     <SaveToFiles {ctx} />
   {:catch error}
-    <ProblemView problem={toProblem(error)} />
+    <ProblemView problem={toProblem(error, unread)} />
   {/await}
 {:else}
   <App bind:this={page} {ctx} />

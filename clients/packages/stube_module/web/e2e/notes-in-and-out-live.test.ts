@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, ut
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, onTestFailed } from "vitest";
 
 /**
  * Follows `docs/notes-in-and-out.md` on the desktop of a real server with a made-up export: into
@@ -59,6 +59,23 @@ const save = async (page: Page, name: string): Promise<void> => {
   await page.screenshot({ path: join(shots, "notes", name), animations: "disabled" });
 };
 
+/** Prints what `page` asked, got and logged, and what it shows, when the test fails. */
+const traced = (page: Page): void => {
+  const start = Date.now();
+  const lines: string[] = [];
+  const note = (line: string): void => void lines.push(`${String(Date.now() - start).padStart(6)} ms ${line}`);
+  page.on("request", (request) => { note(`> ${request.method()} ${request.url()}`); });
+  page.on("response", (response) => { note(`< ${String(response.status())} ${response.url()}`); });
+  page.on("requestfailed", (request) => { note(`! ${request.failure()?.errorText ?? ""} ${request.url()}`); });
+  page.on("console", (message) => { note(`${message.type()}: ${message.text()}`); });
+  page.on("pageerror", (error) => { note(`uncaught: ${String(error)}`); });
+  onTestFailed(async () => {
+    note(`the test failed at ${page.url()}`);
+    const shown = await page.locator("body").ariaSnapshot({ timeout: 5000 }).catch(String);
+    console.error(`${lines.join("\n")}\n\n${shown}`);
+  });
+};
+
 it.skipIf(!file)("notes-in-and-out.md: into Files, into Notes and out as a ZIP", async () => {
   const { origin, cookies } = JSON.parse(readFileSync(file ?? "", "utf8")) as Live;
   const exported = join(work, "My notes");
@@ -73,6 +90,7 @@ it.skipIf(!file)("notes-in-and-out.md: into Files, into Notes and out as a ZIP",
   const url = origin.replace("http:", "https:");
   await context.addCookies(Object.entries(cookies).map(([name, value]) => ({ name, value, url, secure: true })));
   const page = await context.newPage();
+  traced(page);
 
   // Bring your notes in.
   await page.goto(`${origin}/app/files`);
@@ -102,6 +120,10 @@ it.skipIf(!file)("notes-in-and-out.md: into Files, into Notes and out as a ZIP",
 
   // Its links and pictures work.
   const text = page.getByRole("textbox", { name: "Text of Start here" });
+  await text.getByText("sweet rolls").click();
+  await page.getByRole("button", { name: "Open Süße Brötchen" }).click();
+  await page.getByRole("textbox", { name: "Text of Süße Brötchen" }).waitFor();
+  await page.getByRole("treeitem", { name: "Start here" }).click();
   await text.getByText("Lake").click();
   await page.getByRole("button", { name: "Open Lake" }).click();
   await page.getByRole("img", { name: "The map" }).waitFor();

@@ -44,12 +44,18 @@ pub const INDEX_FOLD: i16 = 3;
 
 /// The job kind that drains the queue.
 pub const SEARCH_INDEX_JOB: &str = "core.search-index";
+/// Its queue. Nothing else runs there, so that a long queue of documents keeps no place
+/// from other jobs.
+pub(crate) const QUEUE: &str = "search";
 
 /// The recurring job kind that expires tombstones.
 pub const SEARCH_PURGE_JOB: &str = "core.search-purge";
 
 /// The most rows one drain transaction claims.
 const BATCH: i64 = 200;
+/// How many batches a drain applies before it gives its place in the queue back: some
+/// seconds of work.
+const BATCHES_PER_TURN: usize = 5;
 
 /// How long a search waits for its text to become a vector.
 const EMBEDDING_BUDGET: Duration = Duration::from_secs(2);
@@ -585,22 +591,23 @@ impl SearchService {
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
-        self.authorize_candidates_since(std::time::Instant::now(), tx, principal, lists)
+        let floor = self.config.post_filter_floor_ms;
+        self.authorize_candidates_since(std::time::Instant::now(), floor, tx, principal, lists)
             .await
     }
 
-    /// `authorize_candidates` for a request that began at `started`: the response floor
-    /// counts from there, so checks made earlier in the request do not lengthen it.
+    /// `authorize_candidates` for a request that began at `started`: the response floor of
+    /// `floor_ms` counts from there, so checks made earlier in the request do not lengthen it.
     async fn authorize_candidates_since(
         &self,
         started: std::time::Instant,
+        floor_ms: u32,
         tx: &mut stube_sdk::HouseholdTx,
         principal: &Principal,
         lists: &[Vec<Candidate>],
     ) -> Result<Vec<Vec<Candidate>>, Problem> {
         let permissions = self.authorized_source_permissions(principal).await?;
-        let floor = Duration::from_millis(u64::from(self.config.post_filter_floor_ms))
-            .saturating_sub(started.elapsed());
+        let floor = Duration::from_millis(u64::from(floor_ms)).saturating_sub(started.elapsed());
         crate::authz::authorize_candidates(
             tx,
             self.authz.as_ref(),
@@ -859,8 +866,20 @@ impl SearchService {
         } else if already_authorized {
             lists
         } else {
-            self.authorize_candidates_since(started, tx, principal, &lists)
-                .await?
+            // The answer says whether vectors were compared, so this choice tells nothing.
+            let floor = if context.meaning.is_some() {
+                self.config.semantic_floor_ms
+            } else {
+                self.config.post_filter_floor_ms
+            };
+            let mut lists = self
+                .authorize_candidates_since(started, floor, tx, principal, &lists)
+                .await?;
+            // A fixed number the caller may view, so that nobody can tell how far it looked.
+            if let [_, semantic, _] = lists.as_mut_slice() {
+                semantic.truncate(usize::try_from(self.config.scan_window).unwrap_or(usize::MAX));
+            }
+            lists
         };
         let facet_depth = if ranked && visible.is_some() {
             RANKED_SHOWN_CAP
@@ -1044,16 +1063,15 @@ impl SearchService {
             Vec::new()
         };
         let semantic = if let Some(Meaning { space, vector }) = context.meaning {
-            self.semantic_candidates(
-                tx,
-                space,
-                vector,
-                filters,
-                visible_ids.as_deref(),
-                candidate_limit,
-            )
-            .await
-            .map_err(|error| Problem::internal(&error))?
+            // What the caller may not view must not hide a match of theirs behind it.
+            let nearest = if visible_ids.is_some() {
+                candidate_limit
+            } else {
+                usize::try_from(self.config.semantic_scan_max).unwrap_or(usize::MAX)
+            };
+            self.semantic_candidates(tx, space, vector, filters, visible_ids.as_deref(), nearest)
+                .await
+                .map_err(|error| Problem::internal(&error))?
         } else {
             Vec::new()
         };
@@ -1859,8 +1877,11 @@ impl SearchService {
 
     /// The merge of D3.1: a delete wins at equal or higher revision, a queued delete
     /// only yields to a higher upsert, a refresh replaces an equal upsert, and any other
-    /// upsert must be higher. For a source with an audience, a removed document and one with
-    /// another audience end with the caller's transaction.
+    /// upsert must be higher. A refresh takes over the turn of a waiting change, and becomes a
+    /// refresh only when its revision is indexed already: otherwise the row is written anyway,
+    /// and [`claim`] would put it behind a whole rebuild. For the same reason a change replaces
+    /// an equal refresh whose revision is not indexed. For a source with an audience, a removed
+    /// document and one with another audience end with the caller's transaction.
     async fn queue(
         &self,
         tx: &mut stube_sdk::HouseholdTx,
@@ -1888,6 +1909,14 @@ impl SearchService {
         .execute(tx.conn())
         .await
         .map_err(storage)?;
+        // The drain skips rows of modules the household disabled, so they stay queued. The
+        // enqueue comes before the row: it takes a lock until the transaction ends, and a
+        // rebuild submits a whole page with it. In the other order, a change that holds its
+        // row and waits for the lock deadlocks with a page that reaches the same object.
+        self.jobs
+            .enqueue(tx, drain_request())
+            .await
+            .map_err(|error| SearchError::Storage(error.to_string()))?;
         sqlx::query(
             "INSERT INTO core.search_pending AS p \
                (household_id, object_id, kind, revision, op, refresh, doc, \
@@ -1895,13 +1924,22 @@ impl SearchService {
              VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9) \
              ON CONFLICT (household_id, object_id) DO UPDATE SET \
                kind = excluded.kind, revision = excluded.revision, op = excluded.op, \
-               refresh = excluded.refresh, doc = excluded.doc, queued_at = now(), \
+               refresh = excluded.refresh AND (p.refresh OR EXISTS ( \
+                 SELECT FROM core.search_documents d \
+                 WHERE d.household_id = p.household_id AND d.object_id = p.object_id \
+                   AND d.revision >= excluded.revision)), \
+               doc = excluded.doc, \
+               queued_at = CASE WHEN excluded.refresh THEN p.queued_at ELSE now() END, \
                audience_kind = excluded.audience_kind, audience_id = excluded.audience_id \
              WHERE CASE \
                WHEN excluded.op = 'delete' THEN excluded.revision >= p.revision \
                WHEN p.op = 'delete'          THEN excluded.revision >  p.revision \
                WHEN excluded.refresh         THEN excluded.revision >= p.revision \
                ELSE                               excluded.revision >  p.revision \
+                 OR (excluded.revision = p.revision AND p.refresh AND NOT EXISTS ( \
+                   SELECT FROM core.search_documents d \
+                   WHERE d.household_id = p.household_id AND d.object_id = p.object_id \
+                     AND d.revision >= excluded.revision)) \
              END",
         )
         .bind(household)
@@ -1936,24 +1974,17 @@ impl SearchService {
             .await
             .map_err(storage)?;
         }
-        // The drain skips rows of modules the household disabled, so they stay queued.
-        self.jobs
-            .enqueue(
-                tx,
-                EnqueueRequest::new(SEARCH_INDEX_JOB, "{}").dedup_key("drain"),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| SearchError::Storage(error.to_string()))
+        Ok(())
     }
 
-    /// Applies the household's queue until it is empty.
+    /// Applies the household's queue until it is empty, or for one turn: the rest is left
+    /// to a new job, so that households with less to index get the place in between.
     ///
     /// # Errors
     ///
     /// Never; a failure becomes a retry of the job.
     pub async fn drain(&self, ctx: JobCtx) -> JobOutcome {
-        loop {
+        for _ in 0..BATCHES_PER_TURN {
             match self.drain_batch(&ctx, true).await {
                 Ok(Progress::More) => {}
                 Ok(Progress::Done) => return JobOutcome::Done,
@@ -1972,6 +2003,33 @@ impl SearchService {
                 }
             }
         }
+        match self.leave_the_rest(&ctx).await {
+            Ok(()) => JobOutcome::Done,
+            Err(error) => {
+                tracing::warn!(%error, "leaving the search queue to the next job failed");
+                JobOutcome::Retry {
+                    after: None,
+                    code: error_code("database-error"),
+                }
+            }
+        }
+    }
+
+    /// Ends the job and enqueues the next one in the same transaction, so that a server
+    /// that stops here leaves one of the two.
+    async fn leave_the_rest(&self, ctx: &JobCtx) -> Result<(), String> {
+        let scope = ctx
+            .scope()
+            .ok_or("the search drain is not a household job")?;
+        let mut tx = self.tx_source.begin(&scope).await.map_err(db_problem)?;
+        self.jobs
+            .enqueue(&mut tx, drain_request())
+            .await
+            .map_err(|error| error.to_string())?;
+        ctx.complete_in(&mut tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        tx.commit().await.map_err(db_problem)
     }
 
     /// One batch transaction: read the generation, claim rows, apply each in a savepoint,
@@ -2124,6 +2182,11 @@ impl SearchService {
     }
 }
 
+/// The household's next drain; one that waits already takes its place.
+fn drain_request() -> EnqueueRequest {
+    EnqueueRequest::new(SEARCH_INDEX_JOB, "{}").dedup_key("drain")
+}
+
 /// What a drain batch did.
 pub(crate) enum Progress {
     /// Rows were applied, or others remain.
@@ -2158,7 +2221,8 @@ pub(crate) struct PendingRow {
     pub(crate) audience_id: Option<Uuid>,
 }
 
-/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds.
+/// Claims up to [`BATCH`] rows of enabled modules, skipping rows another drain holds. What
+/// people changed goes before the documents of a reindex, which can be thousands.
 pub(crate) async fn claim(
     tx: &mut stube_sdk::HouseholdTx,
     household: HouseholdId,
@@ -2168,7 +2232,7 @@ pub(crate) async fn claim(
         "SELECT object_id, kind, revision, op, refresh, doc, audience_kind, audience_id \
          FROM core.search_pending \
          WHERE household_id = $1 AND split_part(kind, '/', 1) <> ALL($2) \
-         ORDER BY queued_at, object_id \
+         ORDER BY refresh, queued_at, object_id \
          FOR UPDATE SKIP LOCKED LIMIT $3",
     )
     .bind(household)
@@ -2403,6 +2467,14 @@ impl Search for SearchService {
         Box::pin(self.submit(tx, doc, false))
     }
 
+    fn refresh<'a>(
+        &'a self,
+        tx: &'a mut stube_sdk::HouseholdTx,
+        doc: IndexDocument,
+    ) -> BoxFuture<'a, Result<(), SearchError>> {
+        Box::pin(self.submit(tx, doc, true))
+    }
+
     fn remove<'a>(
         &'a self,
         tx: &'a mut stube_sdk::HouseholdTx,
@@ -2464,6 +2536,12 @@ impl JobHandler for DrainJob {
     }
 }
 
+pub(crate) fn drain_kind(handle: &ApiHandle) -> JobKind {
+    JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
+        .queue(QUEUE)
+        .lease(Duration::from_secs(300))
+}
+
 /// Contributes the drain job kind.
 pub fn contribute(
     handle: &ApiHandle,
@@ -2471,10 +2549,7 @@ pub fn contribute(
 {
     let handle = handle.clone();
     move |contributions| {
-        contributions.add(
-            JobKind::new(SEARCH_INDEX_JOB, Arc::new(DrainJob(handle.clone())))
-                .lease(Duration::from_secs(300)),
-        );
+        contributions.add(drain_kind(&handle));
         crate::activity::contribute(contributions);
         crate::lifecycle::contribute(&handle, contributions);
         crate::delete::contribute(&handle, contributions);
@@ -2914,12 +2989,48 @@ mod tests {
             result
         }
 
+        /// What a module does through `ctx.search()`, and the indexing after it.
+        async fn refresh(&self, object: Uuid, revision: i64, title: &str) {
+            let search: &dyn Search = self.service.as_ref();
+            let mut tx = self.begin().await;
+            let doc = note(object, revision, title);
+            search.refresh(&mut tx, doc).await.unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(self.drain().await, JobOutcome::Done);
+        }
+
         async fn remove(&self, object: Uuid, revision: i64) -> Result<(), SearchError> {
             let id = GlobalId::from_parts(MODULE, "note", object).unwrap();
             let mut tx = self.begin().await;
             let result = self.service.submit_remove(&mut tx, &id, revision).await;
             tx.commit().await.unwrap();
             result
+        }
+
+        /// Waits until a transaction in this database waits for an advisory lock.
+        async fn waits_for_an_advisory_lock(&self) {
+            let waiting = async {
+                loop {
+                    let mut tx = self.db().instance_tx().await.unwrap();
+                    let waits: bool = sqlx::query_scalar(
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks l \
+                           JOIN pg_database d ON d.oid = l.database \
+                         WHERE d.datname = current_database() AND l.locktype = 'advisory' \
+                           AND NOT l.granted)",
+                    )
+                    .fetch_one(tx.conn())
+                    .await
+                    .unwrap();
+                    tx.commit().await.unwrap();
+                    if waits {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(20), waiting)
+                .await
+                .expect("nothing waited for the lock");
         }
 
         /// The queued rows as `(revision, op, refresh)`.
@@ -3054,8 +3165,12 @@ mod tests {
         fixture.submit(object, 4, "four", true).await.unwrap();
         assert_eq!(fixture.pending().await, [(5, "upsert".into(), false)]);
 
+        // An equal one takes the place of the waiting change, and its turn.
         fixture.submit(object, 5, "five again", true).await.unwrap();
-        assert_eq!(fixture.pending().await, [(5, "upsert".into(), true)]);
+        assert_eq!(fixture.pending().await, [(5, "upsert".into(), false)]);
+        fixture.drain().await;
+        let (_, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!(title, "five again");
     }
 
     #[tokio::test]
@@ -3091,6 +3206,154 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_rebuild_gives_way_to_what_people_change() {
+        let fixture = Fixture::new().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        let (added, removed) = (Uuid::now_v7(), Uuid::now_v7());
+        fixture.submit(added, 1, "just added", false).await.unwrap();
+        fixture.remove(removed, 1).await.unwrap();
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        assert!(fixture.document(added).await.is_some());
+        let waiting = fixture.pending().await;
+        assert_eq!(waiting, vec![(1, "upsert".to_owned(), true); 2]);
+        assert_eq!(fixture.drain().await, JobOutcome::Done);
+        assert!(fixture.document(object(200)).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_waiting_change_keeps_its_turn_when_a_rebuild_reaches_it() {
+        let fixture = Fixture::new().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() + 1 {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        let (same, newer) = (Uuid::now_v7(), Uuid::now_v7());
+        for (changed, revision) in [(same, 5), (newer, 6)] {
+            fixture.submit(changed, 5, "changed", false).await.unwrap();
+            fixture
+                .submit(changed, revision, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        for (changed, expected) in [(same, 5), (newer, 6)] {
+            let (revision, title, _) = fixture.document(changed).await.unwrap();
+            assert_eq!((revision, title.as_str()), (expected, "rebuilt"));
+        }
+        assert_eq!(
+            fixture.pending().await,
+            vec![(1, "upsert".to_owned(), true); 3]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_new_document_that_a_rebuild_read_first_does_not_wait_with_the_rebuild() {
+        let fixture = Fixture::new().await;
+        let (added, known) = (object(1000), object(1001));
+        fixture.submit(known, 1, "known", false).await.unwrap();
+        fixture.drain().await;
+        for value in 1..=u128::try_from(BATCH).unwrap() {
+            fixture
+                .submit(object(value), 1, "rebuilt", true)
+                .await
+                .unwrap();
+        }
+        for id in [added, known] {
+            fixture.submit(id, 1, "rebuilt", true).await.unwrap();
+            fixture.submit(id, 1, "added", false).await.unwrap();
+        }
+
+        let ctx = JobCtx::new(
+            JobId::new(),
+            SEARCH_INDEX_JOB,
+            Some(fixture.household),
+            1,
+            Arc::new(Control),
+        );
+        fixture.service.drain_batch(&ctx, false).await.unwrap();
+
+        assert_eq!(fixture.document(added).await.unwrap().1, "added");
+        // One that search has already keeps what the rebuild read, and its turn.
+        assert_eq!(fixture.document(known).await.unwrap().1, "known");
+        fixture.drain().await;
+        assert_eq!(fixture.document(known).await.unwrap().1, "rebuilt");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_change_and_a_page_of_a_rebuild_with_the_same_document_do_not_deadlock() {
+        let fixture = Fixture::new().await;
+        let both = Uuid::now_v7();
+        let mut page = fixture.begin().await;
+        let first = note(Uuid::now_v7(), 1, "rebuilt");
+        fixture
+            .service
+            .submit(&mut page, first, true)
+            .await
+            .unwrap();
+
+        let mut change = fixture.begin().await;
+        let service = Arc::clone(&fixture.service);
+        let changing = tokio::spawn(async move {
+            let document = note(both, 1, "changed");
+            service.submit(&mut change, document, false).await?;
+            change.commit().await.unwrap();
+            Ok::<_, SearchError>(())
+        });
+        fixture.waits_for_an_advisory_lock().await;
+        let second = note(both, 1, "rebuilt");
+        fixture
+            .service
+            .submit(&mut page, second, true)
+            .await
+            .unwrap();
+        page.commit().await.unwrap();
+
+        changing.await.unwrap().unwrap();
+        fixture.drain().await;
+        assert_eq!(fixture.document(both).await.unwrap().1, "changed");
+    }
+
+    #[tokio::test]
+    async fn a_rebuild_replaces_an_indexed_revision_that_waits_again() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 5, "old", false).await.unwrap();
+        fixture.drain().await;
+
+        fixture.submit(object, 5, "again", false).await.unwrap();
+        fixture.submit(object, 5, "rebuilt", true).await.unwrap();
+        fixture.drain().await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "rebuilt"));
+    }
+
+    #[tokio::test]
     async fn stale_revision_is_ignored() {
         let fixture = Fixture::new().await;
         let object = Uuid::now_v7();
@@ -3116,6 +3379,46 @@ mod tests {
 
         let (revision, title, _) = fixture.document(object).await.unwrap();
         assert_eq!((revision, title.as_str()), (5, "new"));
+    }
+
+    #[tokio::test]
+    async fn refresh_replaces_an_equal_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 5, "old", false).await.unwrap();
+        fixture.drain().await;
+
+        fixture.refresh(object, 5, "new").await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (5, "new"));
+    }
+
+    #[tokio::test]
+    async fn refresh_keeps_a_newer_revision() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 6, "newer", false).await.unwrap();
+        // Also while the newer one still waits to be indexed.
+        fixture.refresh(object, 5, "late").await;
+        fixture.refresh(object, 5, "later").await;
+
+        let (revision, title, _) = fixture.document(object).await.unwrap();
+        assert_eq!((revision, title.as_str()), (6, "newer"));
+    }
+
+    #[tokio::test]
+    async fn refresh_does_not_bring_back_a_removed_document() {
+        let fixture = Fixture::new().await;
+        let object = Uuid::now_v7();
+        fixture.submit(object, 5, "gone", false).await.unwrap();
+        fixture.drain().await;
+        fixture.remove(object, 5).await.unwrap();
+        // Also while the removal still waits.
+        fixture.refresh(object, 5, "back").await;
+        fixture.refresh(object, 5, "again").await;
+
+        assert_eq!(fixture.document(object).await, None);
     }
 
     #[tokio::test]
@@ -4605,6 +4908,7 @@ mod tests {
         );
         let mut config = SearchConfig {
             post_filter_floor_ms: 0,
+            semantic_floor_ms: 0,
             ..SearchConfig::default()
         };
         tune(&mut config);
@@ -4951,6 +5255,146 @@ mod tests {
 
         assert_eq!(pages, [(refill_ids(301..=305), None)]);
         assert_eq!(*seen.lock().unwrap(), refill_ids(301..=305));
+    }
+
+    // Looking further for the semantic list (photo-intelligence D20). Notes 1 to 600 are
+    // somebody else's and nearer to the search text than the caller's, which follow.
+
+    const PRIVATE: u128 = 600;
+
+    /// `own` notes of the caller behind the private ones.
+    async fn behind_private(own: u128, tune: impl FnOnce(&mut SearchConfig)) -> Fixture {
+        let (fixture, _) = refill_fixture(BTreeSet::new(), true, tune).await;
+        let count = i32::try_from(PRIVATE + own).unwrap();
+        refill_seed(&fixture, count, serde_json::json!({"year": ["2025"]})).await;
+        let mut tx = fixture.begin().await;
+        sqlx::query(
+            "INSERT INTO core.search_embeddings (household_id, object_id, space, embedding) \
+             SELECT $1, ('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, \
+                    'clip-vit-b32', format('[%s,%s,0,0]', cos(a), sin(a))::vector \
+             FROM (SELECT n, radians(0.04::float8 * n) AS a FROM generate_series(1, $2) AS n) angles",
+        )
+        .bind(fixture.household)
+        .bind(count)
+        .execute(tx.conn())
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        refill_grant(&fixture, 1..=PRIVATE, false);
+        refill_grant(&fixture, PRIVATE + 1..=PRIVATE + own, true);
+        fixture
+    }
+
+    async fn delete_private(fixture: &Fixture) {
+        let mut tx = fixture.begin().await;
+        sqlx::query("DELETE FROM core.search_documents WHERE object_id <= $1")
+            .bind(object(PRIVATE))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    fn by_meaning(limit: u32) -> SearchQuery {
+        let mut query = refill_query(limit, Some(SearchMode::Semantic));
+        query.facets = vec!["year".to_owned()];
+        query
+    }
+
+    /// The one answer to `query` for a caller above `prefilter_limit`, as it is sent.
+    async fn sent(fixture: &Fixture, query: SearchQuery) -> SearchPage {
+        fixture.authz.listing(ListedObjects::all());
+        fixture.search(query).await
+    }
+
+    #[tokio::test]
+    async fn own_match_behind_600_private_ones_below_the_limit() {
+        let fixture = behind_private(1, |_| {}).await;
+        let own = || ListedObjects::page(vec![object(PRIVATE + 1)], None);
+
+        let pages = refill_pages(&fixture, own, by_meaning(20)).await;
+
+        assert_eq!(pages, [(vec![object(PRIVATE + 1)], None)]);
+    }
+
+    #[tokio::test]
+    async fn own_match_behind_600_private_ones_above_the_limit() {
+        let fixture = behind_private(1, |_| {}).await;
+
+        let pages = refill_pages(&fixture, ListedObjects::all, by_meaning(20)).await;
+
+        assert_eq!(pages, [(vec![object(PRIVATE + 1)], None)]);
+    }
+
+    #[tokio::test]
+    async fn hidden_matches_change_neither_results_counts_nor_continuation() {
+        // The second window is smaller than the caller's 300 matches.
+        for window in [500, 100] {
+            let fixture = behind_private(300, |config| config.scan_window = window).await;
+            let mut answers = Vec::new();
+            for private in [true, false] {
+                if !private {
+                    delete_private(&fixture).await;
+                }
+                let mut pages: Vec<SearchPage> = Vec::new();
+                loop {
+                    let mut query = by_meaning(30);
+                    query.cursor = pages.last().and_then(|page| page.next_cursor.clone());
+                    if !pages.is_empty() && query.cursor.is_none() {
+                        break;
+                    }
+                    pages.push(sent(&fixture, query).await);
+                }
+                answers.push(pages);
+            }
+            let shown: usize = answers[1].iter().map(|page| page.items.len()).sum();
+            assert_eq!(shown, usize::try_from(window.min(200)).unwrap());
+            assert_eq!(
+                answers[1][0].facets[0].values[0].count,
+                u64::from(window.min(300))
+            );
+            assert_eq!(answers[0], answers[1], "scan_window {window}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_bound_is_not_revealed() {
+        let fixture = behind_private(1, |config| config.semantic_scan_max = 550).await;
+
+        // The caller's only match lies behind the bound; then there is none at all.
+        let mut answers = vec![sent(&fixture, by_meaning(20)).await];
+        let mut tx = fixture.begin().await;
+        sqlx::query("DELETE FROM core.search_documents WHERE object_id = $1")
+            .bind(object(PRIVATE + 1))
+            .execute(tx.conn())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        answers.push(sent(&fixture, by_meaning(20)).await);
+
+        assert_eq!(answers[0].items, []);
+        assert_eq!(answers[0], answers[1]);
+    }
+
+    #[tokio::test]
+    async fn the_floor_covers_the_longest_search() {
+        use TimingEvent::{Batch, Pad};
+        let fixture = behind_private(300, |config| config.semantic_floor_ms = 400).await;
+        for (private, checks) in [
+            (true, vec![Batch(900), Pad]),
+            (false, vec![Batch(300), Pad]),
+        ] {
+            if !private {
+                delete_private(&fixture).await;
+            }
+            crate::testing::take_timing();
+            let started = std::time::Instant::now();
+
+            sent(&fixture, by_meaning(20)).await;
+
+            assert!(started.elapsed() >= Duration::from_millis(400));
+            assert_eq!(crate::testing::take_timing(), checks);
+        }
     }
 
     /// Indexes the note `object(n)` with `title`, in the current index version.

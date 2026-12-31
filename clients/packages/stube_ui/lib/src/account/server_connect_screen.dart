@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import 'found_server_scope.dart';
 import 'invitation_link.dart';
 import 'server_switch_dialog.dart';
+import 'shown_address.dart';
 import 'welcome_page.dart';
 
 /// The first screen: the person types the address of their Stube server and the app checks it
@@ -219,7 +220,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
         _fail(
           _says.addServerProblem(
             problem,
-            origin == null ? null : '${canonicalOrigin(origin)}',
+            origin == null ? null : shownAddress(origin),
           ),
         );
       case ServerSwitchRequired():
@@ -287,13 +288,13 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           clearTooltip: _says.clearServerFilter,
           emptyMessage: _says.noMatchingServers,
           row: (context, origin) => ListTile(
-            title: Text(origin),
+            title: AddressText(shownAddress(Uri.parse(origin))),
             onTap: () =>
                 Navigator.of(context).pop((address: origin, copy: false)),
             trailing: widget.onCopySavedServer == null
                 ? null
                 : IconButton(
-                    tooltip: _says.copy(origin),
+                    tooltip: _says.copy(shownAddress(Uri.parse(origin))),
                     icon: const Icon(Icons.copy),
                     onPressed: () =>
                         Navigator.of(context)
@@ -412,6 +413,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
   Widget _formPage(BuildContext context, StubeTokens tokens) {
     final text = Theme.of(context).textTheme;
     return StubeActionPage(
+      follows: true,
       body: _form(context, tokens, text),
       actions: <Widget>[
         FilledButton(
@@ -435,6 +437,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
     final theme = Theme.of(context);
     final text = theme.textTheme;
     return StubeActionPage(
+      follows: true,
       body: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -516,7 +519,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
             // Visual only: the field itself carries the message as its hint and says it is
             // invalid, so a screen reader reads it once, where focus lands.
             : ExcludeSemantics(
-                child: StubeMessageBlock.error(message: _error!),
+                child: StubeMessageBlock.error(message: _error!, address: true),
               ),
       ),
     ),
@@ -533,7 +536,7 @@ class _ServerConnectScreenState extends State<ServerConnectScreen> {
           SizedBox(height: tokens.space4),
           Semantics(
             liveRegion: true,
-            child: StubeMessageBlock.info(message: notice),
+            child: StubeMessageBlock.info(message: notice, address: true),
           ),
         ],
         SizedBox(height: tokens.space6),

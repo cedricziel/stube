@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { Icon } from "@stube/ui";
+  import { Button, Icon } from "@stube/ui";
   import { onMount, tick } from "svelte";
-  import { colours, type Calendar } from "./api.ts";
-  import { keyOf } from "./item-actions.ts";
+  import { colours, isPrivate, type Calendar } from "./api.ts";
+  import { keyOf, keysOf } from "./item-actions.ts";
   import { bars, blocks, DAY } from "./layout.ts";
   import {
     addDays,
@@ -13,6 +13,7 @@
     weekday,
     type Occurrence,
   } from "./month.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     days,
@@ -62,6 +63,7 @@
   /** A little before seven, so that the hour itself can be read. */
   const OPENS_AT = 7 * 60 - 15;
 
+  const t = texts();
   let scroller: HTMLElement;
   let now = $state(clockMinutes(Date.now(), "UTC"));
   const long = $derived(dateFormat(locale, { dateStyle: "full" }));
@@ -93,16 +95,16 @@
   /** All that the picture says, in words. */
   function words(event: Occurrence, day: string, before: boolean, after: boolean) {
     return [
-      event.title || "Untitled",
+      event.title || t.untitled,
       when(event, day),
       place(event)?.name,
       event.place,
-      before ? "continues from the day before" : undefined,
-      after ? "continues on the next day" : undefined,
+      before ? t.hours.before : undefined,
+      after ? t.hours.after : undefined,
       event.changed
-        ? "changed"
-        : event.repeats && !event.too_often
-          ? "repeats"
+        ? t.hours.changed
+        : event.repeats && !event.too_often && !event.birthday
+          ? t.hours.repeats
           : undefined,
     ]
       .filter(Boolean)
@@ -178,16 +180,76 @@
     };
   });
 
+  /** The timed events that are wholly above or below what is seen, the nearest one first. */
+  interface Outside {
+    keys: string[];
+    top: number;
+  }
+  const NONE: Outside = { keys: [], top: 0 };
+  let earlier = $state.raw(NONE);
+  let later = $state.raw(NONE);
+  /** The room that the names of the days and the all-day events take above the hours. */
+  let cover = $state(0);
+
+  function measure() {
+    // Also called a tick after a change, when the grid may be gone.
+    const grid = scroller as HTMLElement | undefined;
+    const day = grid?.querySelector<HTMLElement>(".day");
+    if (!day?.clientHeight) return;
+    cover = day.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const minutes = (pixels: number) => (pixels / day.clientHeight) * DAY;
+    // Half a pixel is not a part of an event that anyone sees.
+    const from = minutes(scroller.scrollTop + 0.5);
+    const to = minutes(scroller.scrollTop + scroller.clientHeight - cover - 0.5);
+    const timed = columns.flatMap(({ hours }) => [
+      ...hours.blocks.map(({ top, height, event }) => ({ top, height, keys: [keyOf(event)] })),
+      ...hours.more.map(({ top, height, held }) => ({ top, height, keys: held.map(keyOf) })),
+    ]);
+    const outside = (found: typeof timed): Outside => ({
+      keys: [...new Set(found.flatMap(({ keys }) => keys))],
+      top: found[0]?.top ?? 0,
+    });
+    earlier = outside(
+      timed.filter(({ top, height }) => top + height <= from).sort((a, b) => b.top - a.top),
+    );
+    later = outside(timed.filter(({ top }) => top >= to).sort((a, b) => a.top - b.top));
+  }
+
+  /** Scrolls to the nearest of them and takes the focus there, as the button may be gone then. */
+  async function reach({ keys, top }: Outside) {
+    scrollTo(top - 60);
+    measure();
+    await tick();
+    const found = [...scroller.querySelectorAll<HTMLElement>(".block [data-event], [data-held]")];
+    found
+      .find((each) => keysOf(each).includes(keys[0] ?? ""))
+      ?.focus({ preventScroll: true });
+  }
+
+  onMount(() => {
+    const resized = new ResizeObserver(measure);
+    resized.observe(scroller);
+    return () => {
+      resized.disconnect();
+    };
+  });
+
+  $effect(() => {
+    if (columns.length) void tick().then(measure);
+  });
+
   /** The days that the grid was opened at. A person who has scrolled since is left alone. */
   let opened = "";
   $effect(() => {
     if (!events || days.join() === opened) return;
     opened = days.join();
-    const first = columns.flatMap(({ hours }) =>
-      hours.blocks.map(({ top }) => top),
+    // What goes on from the day before does not say when this day starts.
+    const starts = columns.flatMap(({ hours }) =>
+      hours.blocks.filter(({ before }) => !before).map(({ top }) => top),
     );
     if (days.includes(today)) showNow();
-    else scrollTo(Math.min(OPENS_AT, ...first));
+    else if (starts.length) scrollTo(Math.min(...starts) - 60);
+    else scrollTo(OPENS_AT);
   });
   function scrollTo(minute: number) {
     const height = scroller.querySelector(".day")?.clientHeight ?? 0;
@@ -205,8 +267,8 @@
   {@const where = place(event)}
   <span class="text" class:short={height < 50}>
     <span class="title">
-      {#if where?.kind === "private"}<Icon name="lock" size="sm" />{/if}
-      {event.title || "Untitled"}
+      {#if isPrivate(where)}<Icon name="lock" size="sm" />{/if}
+      {event.title || t.untitled}
     </span>
     <span>{when(event, day)}</span>
     {#if where && height >= (days.length === 1 ? 50 : 120)}<span>{where.name}</span>{/if}
@@ -216,6 +278,14 @@
 <!-- First of all listeners, so that a menu which this press closes is still open. -->
 <svelte:window onpointerdowncapture={onpointerdown} />
 
+<div class="frame">
+{#if earlier.keys.length}
+  <div class="edge" style:top="{cover}px">
+    <Button size="sm" onclick={() => void reach(earlier)}>
+      {t.hours.earlier(earlier.keys.length)}
+    </Button>
+  </div>
+{/if}
 <!-- The hours scroll with the arrow keys, also when no event is there to focus. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 <div
@@ -223,7 +293,8 @@
   class:single={days.length === 1}
   bind:this={scroller}
   role="region"
-  aria-label="Hours"
+  onscroll={measure}
+  aria-label={t.hours.label}
   tabindex="0"
   style:--lines={above.lines}
 >
@@ -278,11 +349,13 @@
                 }}
               >
                 {#if span}
-                  <span class="over" class:wide={span > 1} style:--span={span}>
-                    {#if place(event)?.kind === "private"}
+                  <span class="over" style:--span={span}>
+                    {#if event.birthday}
+                      <Icon name="birthday" size="sm" />
+                    {:else if isPrivate(place(event))}
                       <Icon name="lock" size="sm" />
                     {/if}
-                    {event.title || "Untitled"}
+                    {event.title || t.untitled}
                   </span>
                 {/if}
               </button>
@@ -293,7 +366,7 @@
               <button
                 type="button"
                 class="more"
-                aria-label={`${String(more)} more on ${long(day)}`}
+                aria-label={t.hours.more(more, long(day))}
                 onclick={() => {
                   list(day);
                 }}
@@ -354,7 +427,7 @@
                 type="button"
                 class="more"
                 data-held={held.map(keyOf).join("\n")}
-                aria-label={`${String(held.length)} more on ${long(day)}`}
+                aria-label={t.hours.more(held.length, long(day))}
                 onclick={() => {
                   list(day);
                 }}
@@ -368,8 +441,40 @@
     </div>
   {/each}
 </div>
+{#if later.keys.length}
+  <div class="edge bottom">
+    <Button size="sm" onclick={() => void reach(later)}>
+      {t.hours.later(later.keys.length)}
+    </Button>
+  </div>
+{/if}
+</div>
 
 <style>
+  .frame {
+    position: relative;
+    display: flex;
+    flex: 1 1 24rem;
+    flex-direction: column;
+    min-height: 24rem;
+  }
+  /* Over the hours, so that nothing moves when it comes or goes. */
+  .edge {
+    position: absolute;
+    z-index: 1;
+    inset-inline: 0;
+    display: flex;
+    justify-content: center;
+    margin-block: var(--space-1);
+    pointer-events: none;
+  }
+  .edge :global(button) {
+    box-shadow: var(--shadow-overlay);
+    pointer-events: auto;
+  }
+  .edge.bottom {
+    inset-block-end: 0;
+  }
   .hours {
     --hour: 3rem;
     --line-height: 1.75rem;
@@ -532,6 +637,7 @@
     min-width: 0;
     padding-block: 2px;
     overflow-wrap: anywhere;
+    hyphens: auto;
   }
   .text > span + span {
     overflow: hidden;
@@ -620,21 +726,6 @@
     border-radius: var(--radius-full);
     background: var(--danger);
     content: "";
-  }
-  /* A column is as wide as a finger here. The list below the hours says the titles. */
-  @container calendar (inline-size < 560px) {
-    .hours:not(.single) {
-      flex-basis: 20rem;
-      flex-shrink: 0;
-      min-height: 20rem;
-      .clock {
-        width: 2.75rem;
-      }
-      .text,
-      .over:not(.wide) {
-        display: none;
-      }
-    }
   }
   /* The least block is half an hour: 44 pixels for a finger. */
   @media (pointer: coarse) {

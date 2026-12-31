@@ -41,18 +41,14 @@ const SHARED: &[&str] = &[
 /// Routes that answer anyone, with or without a token, and so tell a link nothing.
 const PUBLIC: &[&str] = &["GET /.well-known/stube", "POST /api/v1/share-links/redeem"];
 
-/// Downloads a guest's form posts. A token in a header gets the same empty `204` as any
-/// other refusal of theirs.
-const FORM_DOWNLOADS: &[&str] = &[
-    "POST /api/files/v1/files/{id}/link-download",
-    "POST /api/files/v1/folders/{id}/link-download",
-];
-
-/// Routes that let the token through to a handler that then knows nothing for a link.
+/// Routes that let the token through to a handler that then knows nothing for a link. The
+/// preview route knows one thing, the large picture of an iPhone photo inside the shared
+/// folder; `stube-files` tests that in `tests/sharing/link_view.rs`.
 const REFUSED_BY_HANDLER: &[&str] = &[
     "GET /api/files/v1/files/{id}/text",
     "GET /api/files/v1/files/{id}/thumbnail",
     "GET /api/files/v1/files/{id}/versions",
+    "GET /api/files/v1/files/{id}/versions/{version}/text",
     "GET /api/files/v1/folders/{id}/sync-pairings",
     "GET /api/files/v1/folders/{id}/sync-pairings/{pairing}",
     "GET /api/files/v1/folders/{id}/sync-report",
@@ -65,8 +61,7 @@ fn create(f: &Fixture, token: &str, path: &str, body: Value, key: &str) -> Value
     reply.body
 }
 
-fn file(f: &Fixture, token: &str, parent: &Value, name: &str) -> Value {
-    let text = "Sunday";
+fn blob(f: &Fixture, token: &str, text: &str) -> Value {
     let upload = f.rest_with_headers(
         token,
         "POST",
@@ -79,7 +74,11 @@ fn file(f: &Fixture, token: &str, parent: &Value, name: &str) -> Value {
         Some(text),
     );
     assert_eq!(upload.status, 201, "{}", upload.text);
-    let body = json!({"parent": parent, "name": name, "blob": upload.body["blake3"]});
+    upload.body["blake3"].clone()
+}
+
+fn file(f: &Fixture, token: &str, parent: &Value, name: &str) -> Value {
+    let body = json!({"parent": parent, "name": name, "blob": blob(f, token, "Sunday")});
     create(f, token, "/api/files/v1/files", body, name)
 }
 
@@ -158,6 +157,7 @@ fn path(template: &str, id: &str) -> String {
         out.push_str(match name {
             "id" => id,
             "key" => "2026-07",
+            "version" => "1",
             _ => NOWHERE,
         });
         rest = after;
@@ -253,7 +253,7 @@ async fn a_view_link_reaches_only_the_classed_routes() {
         }
     }
 
-    let classed: BTreeSet<String> = [SHARED, PUBLIC, REFUSED_BY_HANDLER, FORM_DOWNLOADS]
+    let classed: BTreeSet<String> = [SHARED, PUBLIC, REFUSED_BY_HANDLER]
         .concat()
         .into_iter()
         .map(str::to_owned)
@@ -328,6 +328,67 @@ async fn a_view_link_reaches_only_the_classed_routes() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_link_reads_an_earlier_text_of_a_shared_note() {
+    let f = server().await;
+    let link = link(&f);
+    let owner = f.token_for(
+        f.account,
+        "user",
+        "core:read core:write files:read files:write",
+        "/api",
+    );
+    let shared = json!(format!("stube:files:folder:{}", link.folder));
+    let first = blob(&f, &owner, "SECRET-draft");
+    let body = json!({"parent": shared, "name": "Plan.md", "blob": first});
+    let note = create(&f, &owner, "/api/files/v1/files", body, "note")["id"].clone();
+    let at = format!("/api/files/v1/files/{}", uuid(&note));
+    let next = json!({"blob": blob(&f, &owner, "Sunday")});
+    let saved = f.rest(&owner, "PUT", &format!("{at}/content"), Some(next));
+    assert_eq!(saved.status, 200, "{}", saved.text);
+
+    let listed = f.rest(&owner, "GET", &format!("{at}/versions"), None);
+    let version = listed.body["items"][0]["version"].as_i64().unwrap();
+    let text = |version: i64| format!("{at}/versions/{version}/text");
+    let read = f.rest(&owner, "GET", &text(version), None);
+    assert_eq!(
+        (read.status, &read.body["text"]),
+        (200, &json!("SECRET-draft"))
+    );
+
+    // A link can let somebody view or add files, and never edit.
+    let ask = |role: &str| {
+        let body = json!({"object": shared, "role": role});
+        f.rest_with_idempotency(&owner, "POST", "/api/v1/share-links", Some(body), role)
+    };
+    assert_eq!(ask("editor").status, 400);
+    let made = ask("uploader");
+    assert_eq!(made.status, 201, "{}", made.text);
+    let secret = json!({"token": made.body["token"]});
+    let redeemed = f.rest_anonymous("POST", "/api/v1/share-links/redeem", Some(secret));
+    assert_eq!(redeemed.status, 200, "{}", redeemed.text);
+    let uploader = redeemed.body["access_token"].as_str().unwrap();
+
+    // The viewer's link does open the note, so only the earlier text is refused.
+    let now = call(&f, &link.token, "GET", &format!("{at}/content"));
+    assert_eq!((now.status, now.text.as_str()), (200, "Sunday"));
+    // An upload link may only submit files, so the gateway refuses it before the handler.
+    for (token, status) in [(link.token.as_str(), 404), (uploader, 403)] {
+        let [hidden, missing] = [version, version + 1000].map(|version| {
+            let reply = call(&f, token, "GET", &text(version));
+            tells_nothing(&link, "an earlier text", &reply);
+            let mut body = reply.body;
+            for field in ["instance", "trace_id"] {
+                body.as_object_mut().unwrap().remove(field);
+            }
+            (reply.status, body)
+        });
+        assert_eq!(hidden.0, status, "{}", hidden.1);
+        assert_eq!(hidden, missing);
+    }
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_link_downloads_with_a_form_and_nothing_else_does() {
     let f = server().await;
     let link = link(&f);
@@ -357,14 +418,26 @@ async fn a_link_downloads_with_a_form_and_nothing_else_does() {
     assert!(zip.bytes.windows(10).any(|w| w == b"inside.txt"));
     assert!(!zip.bytes.windows(6).any(|w| w == b"SECRET"));
 
-    let refused = |at: &str, body: &str| {
+    let refused = |at: &str, body: &str, status: u16, title: &str| {
         let reply = f.form(at, body, &[]);
-        assert_eq!((reply.status, reply.text.as_str()), (204, ""), "{at}");
+        assert_eq!(reply.status, status, "{at}: {}", reply.text);
+        assert_eq!(reply.headers["content-type"], "text/html; charset=utf-8");
+        assert!(!reply.headers.contains_key("content-disposition"), "{at}");
+        assert!(reply.text.contains(&format!("<h1>{title}</h1>")), "{at}");
+        tells_nothing(&link, title, &reply);
+        reply.text
     };
+    let dead = "This link does not work";
+    let gone = "This is not here any more";
     let outside = format!("/api/files/v1/files/{}/link-download", link.outside);
-    refused(&outside, &own);
-    refused(&file, &member);
-    refused(&folder, &member);
+    let missing = format!("/api/files/v1/files/{}/link-download", uuid::Uuid::now_v7());
+    // A file outside the folder reads as one that never was.
+    assert_eq!(
+        refused(&outside, &own, 404, gone),
+        refused(&missing, &own, 404, gone)
+    );
+    refused(&file, &member, 403, dead);
+    refused(&folder, &member, 403, dead);
     let ended = f.rest_with_idempotency(
         &f.token_for(f.account, "user", "core:read core:write", "/api"),
         "DELETE",
@@ -373,8 +446,8 @@ async fn a_link_downloads_with_a_form_and_nothing_else_does() {
         "end",
     );
     assert_eq!(ended.status, 204, "{}", ended.text);
-    refused(&file, &own);
-    refused(&folder, &own);
+    refused(&file, &own, 403, dead);
+    refused(&folder, &own, 403, dead);
     f.stop().await;
 }
 

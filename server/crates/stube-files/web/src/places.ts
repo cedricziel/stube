@@ -19,6 +19,7 @@ import {
 import { type Formats, iconOf } from "./format.ts";
 import type { More } from "./listing.ts";
 import { Pages, type Rows } from "./pages.ts";
+import type { FilesTexts } from "./texts/files.ts";
 
 /** Only household admins see mounts (spec `external-mounts`). */
 export const isAdmin = (session: SessionInfo): boolean =>
@@ -33,12 +34,12 @@ export type PlaceTarget =
 export type PlaceKey = PlaceTarget["key"];
 
 const PLACES: Readonly<
-  Record<PlaceKey, { route: string; label: string; icon: IconName }>
+  Record<PlaceKey, { route: string; icon: IconName }>
 > = {
-  shared: { route: "/shared", label: "Shared with me", icon: "share" },
-  paperwork: { route: "/paperwork", label: "Paperwork", icon: "file-text" },
-  trash: { route: "/trash/{space}", label: "Trash", icon: "trash" },
-  mounts: { route: "/mounts", label: "Mounts", icon: "admin" },
+  shared: { route: "/shared", icon: "share" },
+  paperwork: { route: "/paperwork", icon: "file-text" },
+  trash: { route: "/trash/{space}", icon: "trash" },
+  mounts: { route: "/mounts", icon: "admin" },
 };
 const KEYS = Object.keys(PLACES) as PlaceKey[];
 
@@ -57,11 +58,14 @@ export function placeOf(path: string): PlaceTarget | null {
 }
 
 /** The sidebar entry for a place. */
-export function placeLink(target: PlaceTarget): Place {
-  const { route, label, icon } = PLACES[target.key];
+export function placeLink(
+  target: PlaceTarget,
+  names: FilesTexts["places"],
+): Place {
+  const { route, icon } = PLACES[target.key];
   return {
     key: target.key,
-    label,
+    label: names[target.key],
     icon,
     path: target.key === "trash" ? fillRoute(route, { space: target.space }) : route,
   };
@@ -89,6 +93,10 @@ export interface Entry {
   readonly opens: ObjectRef | null;
   /** The parent before trashing, when the server names it (trash entries only). */
   readonly parent?: string | null | undefined;
+  /** Visible original ancestor IDs, root-first, when the server sends them (trash entries only). */
+  readonly originalAncestorIds?: readonly string[] | undefined;
+  /** Whether the entry is a folder, when known (trash entries only). */
+  readonly kind?: "file" | "folder" | undefined;
 }
 
 export interface PlaceView {
@@ -124,7 +132,11 @@ const ACCOUNT_PREFIX = "stube:core:account:";
 
 type Listing = Pick<PlaceView, "entries" | "more" | "onmore" | "empty">;
 
-async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing> {
+async function shared(
+  ctx: ModuleContext,
+  t: FilesTexts["shared"],
+  signal: AbortSignal,
+): Promise<Listing> {
   // One entry per object, with the strongest role; other modules' objects, such as albums, are
   // theirs to show.
   const byObject = new Map<string, Share>();
@@ -164,16 +176,16 @@ async function shared(ctx: ModuleContext, signal: AbortSignal): Promise<Listing>
       const sharer = sharers.get(sharerOf(share) ?? "")?.title;
       return {
         id: share.id,
-        name: ref.title ?? "Untitled",
+        name: ref.title ?? t.untitled,
         icon: ref.type === "files/folder" ? "folder" : "file",
-        detail: sharer ? `Shared by ${sharer}` : "Shared with you",
-        meta: share.role === "editor" ? "Can edit" : "Can view",
+        detail: sharer ? t.by(sharer) : t.withYou,
+        meta: share.role === "editor" ? t.edit : t.view,
         opens: ref,
       };
     }),
     empty: {
-      title: "Nothing is shared with you",
-      description: "Files and folders others share with you appear here.",
+      title: t.none,
+      description: t.noneAbout,
     },
   };
 }
@@ -182,6 +194,7 @@ async function trash(
   ctx: ModuleContext,
   space: string,
   formats: Formats,
+  t: FilesTexts["trash"],
   signal: AbortSignal,
   onChange: (listing: Listing) => void,
 ): Promise<Listing> {
@@ -198,15 +211,19 @@ async function trash(
       name: node.name,
       icon: iconOf(node),
       detail: node.original_path,
-      meta: `Trashed ${formats.date(node.trashed_at)}`,
+      meta: t.trashed(formats.date(node.trashed_at)),
       opens: null,
       parent: node.parent,
+      originalAncestorIds: Array.isArray(node.original_ancestor_ids)
+        ? node.original_ancestor_ids
+        : undefined,
+      kind: node.kind,
     })),
     more,
     onmore: () => void pages.more(),
     empty: {
-      title: "The trash is empty",
-      description: "Deleted files stay here until the household's retention ends.",
+      title: t.none,
+      description: t.noneAbout,
     },
   });
   return shown(await pages.first());
@@ -220,21 +237,22 @@ export async function loadPlace(
   ctx: ModuleContext,
   target: PlaceTarget,
   formats: Formats,
+  t: FilesTexts,
   signal: AbortSignal,
   onChange: (view: PlaceView) => void,
 ): Promise<PlaceView> {
   const view = (listing: Listing): PlaceView => ({
     kind: "place",
     key: target.key,
-    title: PLACES[target.key].label,
+    title: t.places[target.key],
     ...listing,
   });
   return view(
     target.key === "shared"
-      ? await shared(ctx, signal)
+      ? await shared(ctx, t.shared, signal)
       : target.key !== "trash"
         ? MANAGED
-        : await trash(ctx, target.space, formats, signal, (listing) => {
+        : await trash(ctx, target.space, formats, t.trash, signal, (listing) => {
             onChange(view(listing));
           }),
   );

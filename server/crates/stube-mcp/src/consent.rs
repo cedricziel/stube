@@ -165,7 +165,7 @@ fn changes(exposed: &[&ConsentTool], role: Role) -> Option<ConsentSection> {
         )
     }) {
         items.push(ConsentItem::note(
-            "Sharing a file, folder or calendar, and changing or ending a share, always asks for confirmation.",
+            "Sharing a file, folder, calendar, address book or task list, and changing or ending a share, always asks for confirmation.",
             false,
         ));
     }

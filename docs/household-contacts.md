@@ -90,7 +90,9 @@ least a name, a company, a number or an email address. Everything else is option
 - **Phone, Email and Address:** **Add number**, **Add email** and **Add address**
   add another entry. Give each one a label, or choose **Own words** and write your
   own. The bin removes an entry.
-- **Birthday:** the year can stay empty.
+- **Birthday:** the year can stay empty. The
+  [calendar](calendar/README.md#birthdays-of-your-contacts) shows it to everyone who can see
+  the contact.
 
 Choose **Save**. Only what you changed is written. Everything else that a phone or
 another app saved stays as it is. **Saved by another app** marks a value that you can
@@ -140,7 +142,7 @@ Keep the file until you have looked through your contacts in Stube.
 ## Keep contacts in an address book of your own
 
 Use another address book to keep contacts apart, for example those of a club. Only you see
-it, as with **Private**.
+it, as with **Private**, until you [share it](#share-an-address-book).
 
 1. Choose **More actions → New address book** and give it a name.
 2. Choose it under **Address book** for a new contact or an import. To move a contact that
@@ -154,6 +156,26 @@ To rename or delete it, choose the button with the number of address books above
 then the menu beside its name. Deleting it also deletes its contacts. **More actions →
 Deleted address books** restores it with its contacts for 30 days. **Private** and
 **Household** always stay.
+
+## Share an address book
+
+You can share an address book that you added. **Private** always stays only yours.
+
+1. On the web, choose the button with the number of address books above the list, then the
+   menu beside the name and **Share address book**.
+2. Under **Share with**, choose a person or **Everyone in the household**. That is everyone
+   except guests, also people who join later.
+3. Choose **Can see** to let them look at the contacts, or **Can change** to also let them
+   add, change and delete contacts. Then choose **Share**. Stube asks first and says how
+   many contacts they will see.
+
+The same window changes what somebody can do, or stops the sharing. It works at once in
+Stube. Connected phones follow at their next refresh. Somebody who can only see the address
+book cannot change it on a phone either: Stube refuses the change. Stube cannot take back
+what somebody copied before.
+
+Only you can share, rename or delete the address book. Someone you shared it with by name
+can leave it with **Leave address book** in the same menu. To get it back, they ask you.
 
 ## Save an address book as a file
 
@@ -236,18 +258,18 @@ in **Admin → Apps**. Each person connects with their own account.
 No one has tried this on a real device yet. The words on your device can differ. If a
 step fails, connect by hand as described below.
 
-If you added Calendar or Contacts of this household to the device by hand before, remove
-those accounts from the device first. Otherwise you see everything twice.
+If you added Calendar, Contacts or Tasks of this household to the device by hand before,
+remove those accounts from the device first. Otherwise you see everything twice.
 
 1. On the device itself, open **Contacts** in Hub or on the web in Safari. Choose
    **Connect a phone** and then **Set up this device**. Hub continues in your default
    browser, which must be Safari.
-2. Check the device name and the apps. Contacts and Calendar are both selected. The server may
+2. Check the device name and the apps. Every app that is on is selected. The server may
    ask for a new sign-in first. If the name is already connected, the setup replaces that
    connection as soon as the device uses the new one. A connection that also opens an app
    you did not choose stays. You can disconnect it in **Connected phones**.
 3. The next page names the server, the account and the device. Check that the account is
-   yours. With someone else's link, what you add to your calendar and contacts goes to
+   yours. With someone else's link, what you add to these apps on the device goes to
    them. Choose **Download setup file**. The link works once and for 10 minutes. It also
    ends when you sign out of Stube or change your password. If no file arrives, choose
    **No file arrived** on the same page.
@@ -344,8 +366,19 @@ What you add to the household's address book stays when you leave. Nobody can re
 private address book then, not even the owner of the household or you. It is kept for 30
 days: if you join the same household again in that time, it is yours as before. Connect your
 phone again, because old app passwords do not work any more. After 30 days it is deleted. To
-take your contacts with you, save **Private** as a file before you leave, as described
-above. **Settings → My data → Export my data** on the web has them too.
+take your contacts with you, save **Private** and the address books that you added as files
+before you leave, as described above. **Settings → My data → Export my data** on the web has them too.
+
+The same holds for address books that you added and only you see. One that you shared stays
+for the people who have it.
+
+**Take over an address book whose owner has left.** After 30 days, or when they deleted their
+account, an address book that they shared has no owner any more, and the list says "Its owner
+has left". Open the menu beside it, choose **Take over address book** and confirm. You become
+its owner, so you can share, rename and delete it. Nobody else gets or loses access. You can
+do this if you can change the address book. If nobody can change it, everyone who sees it
+can. The first person who confirms gets it, and an owner who joins again later does not get
+it back.
 
 A guest keeps the private address book that they had as a member, and does not see the
 household's contacts.

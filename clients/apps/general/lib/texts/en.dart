@@ -1,6 +1,7 @@
 import '../files_link.dart';
 import 'devices_texts.dart';
 import 'hub_texts.dart';
+import 'list_share_texts.dart';
 import 'members_texts.dart';
 import 'tasks_texts.dart';
 import 'transfers_texts.dart';
@@ -25,6 +26,8 @@ class EnglishHubTexts extends HubTexts {
       "Couldn't copy the ${label.toLowerCase()}.";
   @override
   TasksTexts get tasksTexts => const EnglishTasksTexts();
+  @override
+  ListShareTexts get listShare => const EnglishListShareTexts();
   @override
   String get welcome =>
       "Your family's files and apps, kept on your own server at home.";
@@ -63,6 +66,19 @@ class EnglishHubTexts extends HubTexts {
   @override
   String get signOutMeaning =>
       'Stube Hub forgets your sign-in on this phone. Your data stays on the server.';
+  @override
+  String unsavedNotes(int count) =>
+      'Text in ${count == 1 ? '1 note' : '$count notes'} is only on this device. Signing out deletes it.';
+  @override
+  String unsavedElsewhere(int count) =>
+      '${count == 1 ? '1 note is' : '$count notes are'} in another household. Switch there first to save the text.';
+  @override
+  String get saveFirst => 'Save first';
+  @override
+  String get signOutAndDelete => 'Sign out and delete';
+  @override
+  String get unsavedTextLeft =>
+      "You're signed out, but the unsaved text of your notes couldn't be deleted from this device. Sign in and out again to delete it.";
   @override
   String get signedInUnnamed => "You're signed in";
   @override
@@ -225,6 +241,12 @@ class EnglishHubTexts extends HubTexts {
   String returnTo(String app) => 'Return to $app';
   @override
   String turnedOff(String app) => '$app was turned off';
+  @override
+  String switchedTo(String household) => 'Switched to $household';
+  @override
+  String switchedWithDataLeft(String household) =>
+      'Switched to $household. Web sign-in data from the previous household '
+      "couldn't be removed yet; Stube Hub will try again.";
   @override
   String switchingTo(String household) => 'Switching to $household…';
   @override

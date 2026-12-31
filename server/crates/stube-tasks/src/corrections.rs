@@ -128,6 +128,17 @@ async fn restore_list(
     api::write(ctx, p, completion, saved, input).await
 }
 
+async fn take_over_list(
+    State(ctx): State<ModuleCtx>,
+    p: HouseholdPrincipal,
+    path: Id,
+    completion: Option<Extension<IdempotencyCompletion>>,
+    saved: Option<Extension<StoredResponse>>,
+) -> Result<Response, Problem> {
+    let input = Write::TakeOver(id(path)?);
+    api::write(ctx, p, completion, saved, input).await
+}
+
 async fn clear_completed(
     State(ctx): State<ModuleCtx>,
     p: HouseholdPrincipal,
@@ -272,7 +283,7 @@ fn move_routes(out: &mut Contributions) -> Result<(), ModuleError> {
                 operation_id,
                 action,
                 title,
-                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
+                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller, and in an added one those that its seen_by names. What a phone added, such as notes, goes with it. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
                 body: Some((
                     "MoveTask",
                     json!({"type":"object","additionalProperties":false,"required":["list_id","revision"],
@@ -359,7 +370,7 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "deleteTaskList",
             action: "delete_list",
             title: "Delete a task list",
-            description: "Delete a list using its current revision. An added one goes with its tasks, and tasks_restore_list brings both back within 30 days. One of the household has to be empty. The original lists and Private stay. The person is asked each time.",
+            description: "Delete a list using its current revision. An added one goes with its tasks for everyone who sees it, only by its owner, and tasks_restore_list brings both back for them alone within 30 days. One of the household has to be empty. The original lists and Private stay. The person is asked each time.",
             body: None,
             reply: (
                 "DeletedTaskList",
@@ -388,7 +399,28 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             always_confirm: false,
         },
     )?;
+    take_over_route(out)?;
     undo_route(out)
+}
+
+fn take_over_route(out: &mut Contributions) -> Result<(), ModuleError> {
+    declare(
+        out,
+        post(take_over_list),
+        Correction {
+            method: Method::POST,
+            path: "/lists/{id}/take-over",
+            operation_id: "takeOverTaskList",
+            action: "take_over_list",
+            title: "Take over a task list",
+            description: "Make the person the owner of a list whose owner is gone, where can_take_over is true, so that they can share, rename and delete it. Its tasks stay, and nobody gets or loses access. The person is asked each time.",
+            body: None,
+            reply: ("TaskList", api::list_schema()),
+            revision_query: false,
+            destructive: false,
+            always_confirm: true,
+        },
+    )
 }
 
 fn undo_route(out: &mut Contributions) -> Result<(), ModuleError> {
@@ -401,7 +433,7 @@ fn undo_route(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "undoTaskDeletion",
             action: "undo_delete",
             title: "Undo a task deletion",
-            description: "Bring back the tasks one delete or clear removed, by its deletion_id.",
+            description: "Bring back the tasks one delete or clear removed, by its deletion_id, which is the id of a row of tasks_list_deletions.",
             body: None,
             reply: (
                 "RestoredTasks",

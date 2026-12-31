@@ -237,6 +237,7 @@ export const mountItem = (fields: Partial<Mount> & Pick<Mount, "folder">): Mount
   problem: null,
   entries: 1204,
   last_scan: null,
+  background_reading: true,
   ...fields,
 });
 

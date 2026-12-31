@@ -780,7 +780,10 @@ pub(crate) fn registry_with_core(
     registry.provide(Capability::Authz);
     registry.provide(Capability::Blobs);
     registry.provide(Capability::Thumbnails);
+    registry.provide(Capability::Dates);
     registry.provide(Capability::Records);
+    registry.provide(Capability::RecordComparisons);
+    registry.provide(Capability::Actions);
     registry.provide(Capability::Events);
     registry.provide(Capability::Jobs);
     registry.provide(Capability::Mcp);
@@ -1892,7 +1895,13 @@ fn device_apps(
                 .find(|(module, _)| *module == manifest.id)
                 .and_then(|(_, surface)| surface.nav.as_ref())
                 .map_or(manifest.id, |nav| nav.name);
-            Some(DeviceApp::new(manifest.id, name, protocol))
+            let app = DeviceApp::new(manifest.id, name, protocol);
+            let found = contributions
+                .get::<stube_sdk::WellKnownClaim>()
+                .any(|(module, claim)| {
+                    module == manifest.id && manifest.protocols.contains(&claim.name())
+                });
+            Some(if found { app } else { app.at_its_own_address() })
         })
         .collect()
 }

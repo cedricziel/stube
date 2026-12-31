@@ -41,6 +41,7 @@ pub mod meta;
 pub mod migrations;
 pub mod ml;
 mod motion;
+mod mounted;
 mod pairing;
 mod pairing_apply;
 mod pairing_job;
@@ -48,17 +49,20 @@ mod pairing_plan;
 mod pairing_sweep;
 mod phone_backups;
 mod place;
+pub mod reading;
 mod resolver;
 mod search;
 pub mod settings;
 mod sidecar;
 mod state;
+pub mod status;
 mod summaries;
 pub mod surface;
 #[cfg(test)]
 mod test_support;
 mod thumbnails;
 pub mod timeline;
+mod waiting;
 
 use std::sync::{Arc, OnceLock};
 
@@ -100,6 +104,8 @@ impl Module for Photos {
         for route in http::routes() {
             contributions.add(route);
         }
+        contributions.add(status::route(&self.2));
+        contributions.add(status::tool().map_err(|error| ModuleError(error.to_string()))?);
         albums::contribute(contributions);
         for route in handoff::routes(&self.1) {
             contributions.add(route);
@@ -111,6 +117,7 @@ impl Module for Photos {
         thumbnails::contribute(contributions, self.0.clone());
         extract::contribute(contributions, self.0.clone());
         derive::contribute(contributions, self.0.clone(), &self.2);
+        mounted::contribute(contributions, self.0.clone(), &self.2);
         identify::contribute(contributions, self.0.clone());
         for tool in albums_mcp::tools().map_err(|error| ModuleError(error.to_string()))? {
             contributions.add(tool);
@@ -122,13 +129,16 @@ impl Module for Photos {
         pairing_job::contribute(contributions, self.0.clone());
         pairing_sweep::contribute(contributions, self.0.clone());
         geocode::contribute(contributions, self.0.clone());
+        waiting::contribute(contributions, self.0.clone());
         curation::contribute(contributions, self.0.clone());
         catch_up::contribute(contributions, self.0.clone(), &self.2);
         album_notices::contribute(contributions, self.0.clone());
         members::contribute(contributions, self.0.clone());
-        search::contribute(contributions, self.0.clone());
+        search::contribute(contributions, self.0.clone())?;
         album_search::contribute(contributions, self.0.clone());
         contributions.add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(resolver::AlbumResolver));
+        contributions
+            .add::<Box<dyn stube_sdk::ObjectResolver>>(Box::new(assets::link::AssetResolver));
         contributions.add(surface::surface());
         contributions.add(settings::schema());
         if let Some(intelligence) = &self.2 {
@@ -143,7 +153,12 @@ impl Module for Photos {
     }
 
     fn validate_config(&self, section: &serde_json::Value) -> Result<(), ModuleError> {
-        PhotosConfig::parse(section)?.validate()
+        let config = PhotosConfig::parse(section)?;
+        config.validate()?;
+        match &self.2 {
+            Some(intelligence) => intelligence.configure(&config),
+            None => Ok(()),
+        }
     }
 
     fn call_tool<'a>(
@@ -162,6 +177,7 @@ impl Module for Photos {
                     self.1.call(module, ctx, action, args).await
                 }
                 "list_phone_backups" => phone_backups::call_tool(module, ctx).await,
+                "status" => status::call_tool(module, ctx, &self.2).await,
                 "lookup" => lookup::call_tool(module, ctx, args).await,
                 "set_state" => state::call_tool(module, ctx, args).await,
                 "create_album" | "list_albums" | "get_album" | "list_album_assets"
@@ -231,6 +247,6 @@ mod tests {
         assert_eq!(searched, ["photos/album", "photos/asset"]);
         let resolvers = collected.contributions.get::<Box<dyn ObjectResolver>>();
         let types: Vec<_> = resolvers.map(|(_, r)| r.object_type()).collect();
-        assert_eq!(types, ["photos/album"]);
+        assert_eq!(types, ["photos/album", "photos/asset"]);
     }
 }

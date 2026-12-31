@@ -1,9 +1,11 @@
 <script lang="ts">
   import { Icon } from "@stube/ui";
   import type { RowSharing } from "./shared-column.ts";
+  import { frameTexts } from "./texts/frame.ts";
 
   let { sharing }: { sharing: RowSharing | undefined } = $props();
 
+  const { sharing: t } = frameTexts();
   const SHOWN = 3;
   /** The first letters of a name's first and last word. */
   const initials = (name: string): string => {
@@ -15,7 +17,7 @@
       .toLocaleUpperCase();
   };
   const listed = $derived(
-    new Intl.ListFormat("en").format(sharing?.people.map((w) => w.name) ?? []),
+    t.with(sharing?.people.map((who) => who.name) ?? []),
   );
   const more = $derived((sharing?.people.length ?? 0) - SHOWN);
 </script>
@@ -23,10 +25,10 @@
 <span class="shared">
   {#if !sharing}
     <span class="pending" aria-hidden="true">…</span>
-    <span class="spoken">Loading sharing</span>
+    <span class="spoken">{t.loading}</span>
   {:else}
     {#if sharing.people.length > 0}
-      <span class="circles" aria-hidden="true" title="Shared with {listed}">
+      <span class="circles" aria-hidden="true" title={listed}>
         {#each sharing.people.slice(0, SHOWN) as who (who.id)}
           <span class="circle">
             {#if who.household}
@@ -38,12 +40,12 @@
         {/each}
         {#if more > 0}<span class="circle">+{more}</span>{/if}
       </span>
-      <span class="spoken">Shared with {listed}</span>
+      <span class="spoken">{listed}</span>
     {/if}
     {#if sharing.link}
-      <span class="link" title="Anyone with the link">
+      <span class="link" title={t.link}>
         <Icon name="link" size="sm" />
-        <span class="spoken">Anyone with the link</span>
+        <span class="spoken">{t.link}</span>
       </span>
     {/if}
   {/if}

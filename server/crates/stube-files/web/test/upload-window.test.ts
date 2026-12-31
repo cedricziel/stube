@@ -1,7 +1,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor, within } from "@testing-library/dom";
 import { afterEach, describe, expect, it } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { axeViolations } from "./axe.ts";
 import { uploads } from "../src/upload.ts";
 import { pathId } from "../src/api.ts";
@@ -446,6 +446,7 @@ describe("New notes", () => {
   it("offers_no_new_note_on_an_external_disk", async () => {
     const win = open(DISK);
     await win.loaded();
-    expect(button(win.el, "New note").hasAttribute("disabled")).toBe(true);
+    expect(win.el.textContent).toContain("This folder is empty");
+    expect(() => button(win.el, "New note")).toThrow("no New note button");
   });
 });

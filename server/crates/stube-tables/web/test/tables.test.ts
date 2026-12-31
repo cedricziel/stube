@@ -161,6 +161,7 @@ test("web_inventory_schema_and_rows", async () => {
   await fireEvent.click(view.getByRole("button", { name: /^Open row Drill/ }));
   form = within(await view.findByRole("dialog"));
   await fireEvent.click(form.getByRole("button", { name: "Delete row" }));
+  expect(form.queryByText("Edit the values, then save.")).toBeNull();
   await fireEvent.click(form.getByRole("button", { name: "Delete" }));
   await waitFor(() => {
     expect(view.queryByText("15.50")).toBeNull();

@@ -3,7 +3,8 @@
   import type { ApiAccess } from "@stube/sdk";
   import { ProblemError } from "@stube/sdk";
   import { Button, Dialog, EmptyState } from "@stube/ui";
-  import { audienceOf, deleteLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
+  import { deleteLeftBehind, type LeftBehindAlbum } from "./left-behind.ts";
+  import { albumsTexts } from "./texts/albums-en.ts";
 
   /**
    * Shared albums whose owner left the household, for a household owner to end. They may not see
@@ -27,6 +28,7 @@
     onannounce: (message: string) => void;
   } = $props();
 
+  const texts = albumsTexts().leftBehind;
   let heading: HTMLElement | undefined = $state();
   let open = $state(false);
   let chosen: LeftBehindAlbum | null = $state(null);
@@ -51,11 +53,11 @@
     deleting = true;
     notice = null;
     try {
-      await deleteLeftBehind(api, album.id, key, signal);
+      await deleteLeftBehind(api, album.id, key, signal, texts.deleteFailed);
       if (left()) return;
       open = false;
       chosen = null;
-      done = `“${album.title}” is deleted.`;
+      done = texts.deleted(album.title);
       onannounce(done);
       ondeleted(album.id);
       // The button that opened the question is gone with its row.
@@ -64,7 +66,7 @@
     } catch (error) {
       if (left()) return;
       notice =
-        error instanceof ProblemError ? error.title : "Could not delete the album. Try again.";
+        error instanceof ProblemError ? error.title : texts.failed;
     } finally {
       deleting = false;
     }
@@ -76,29 +78,26 @@
 </script>
 
 <div class="head">
-  <Button variant="quiet" onclick={onback}>Back to Albums</Button>
+  <Button variant="quiet" onclick={onback}>{texts.back}</Button>
 </div>
-<h1 class="heading" tabindex="-1" bind:this={heading}>Albums left behind</h1>
+<h1 class="heading" tabindex="-1" bind:this={heading}>{texts.title}</h1>
 {#if done}<p class="note">{done}</p>{/if}
 {#if albums.length === 0}
-  <EmptyState icon="photos" title="No albums left behind" />
+  <EmptyState icon="photos" title={texts.none} />
 {:else}
-  <p class="note">
-    The people who shared these albums have left the household, so only a household owner can delete
-    them.
-  </p>
+  <p class="note">{texts.meaning}</p>
   <ul class="list">
     {#each albums as album (album.id)}
       <li class="row">
         <div class="words">
           <span class="title">{album.title}</span>
-          <span class="note">{names.get(album.left_by) ?? "Someone who left"} · {audienceOf(album)}</span>
+          <span class="note">{names.get(album.left_by) ?? texts.someone} · {texts.seenBy(album.people ?? 0, album.everyone_in_household)}</span>
         </div>
         <Button
-          aria-label={`Delete: ${album.title}`}
+          aria-label={texts.deleteOf(album.title)}
           onclick={() => {
             ask(album);
-          }}>Delete</Button
+          }}>{texts.delete}</Button
         >
       </li>
     {/each}
@@ -107,10 +106,8 @@
 
 <Dialog
   bind:open
-  title="Delete album"
-  description={chosen
-    ? `Delete “${chosen.title}”? The album is deleted for everyone who can see it. No photo is deleted: the photos stay with their owners.`
-    : undefined}
+  title={texts.dialog}
+  description={chosen ? texts.question(chosen.title) : undefined}
 >
   <div role="alert">{#if notice}<p class="problem">{notice}</p>{/if}</div>
   {#snippet actions()}
@@ -118,9 +115,9 @@
       disabled={deleting}
       onclick={() => {
         open = false;
-      }}>Cancel</Button
+      }}>{texts.cancel}</Button
     >
-    <Button variant="danger" loading={deleting} onclick={confirm}>Delete album</Button>
+    <Button variant="danger" loading={deleting} onclick={confirm}>{texts.confirm}</Button>
   {/snippet}
 </Dialog>
 

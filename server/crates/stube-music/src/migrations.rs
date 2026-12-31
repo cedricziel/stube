@@ -35,6 +35,16 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "file-catch-up",
         sql: include_str!("../migrations/0006_file_catch_up.sql"),
     },
+    Migration {
+        version: 7,
+        name: "mounted-songs",
+        sql: include_str!("../migrations/0007_mounted_songs.sql"),
+    },
+    Migration {
+        version: 8,
+        name: "album-covers",
+        sql: include_str!("../migrations/0008_album_covers.sql"),
+    },
 ];
 
 #[cfg(test)]

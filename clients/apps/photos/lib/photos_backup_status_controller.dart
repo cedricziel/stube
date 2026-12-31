@@ -87,6 +87,7 @@ class PhotosBackupStatusController {
 
   // Whether a run has ended and the read that follows it has not been applied yet.
   var _awaitingRead = false;
+  DateTime? _heldSince;
 
   /// The state to show; null until the first [refresh] ends.
   ValueListenable<PhotosBackupStatus?> get status => _status;
@@ -110,8 +111,20 @@ class PhotosBackupStatusController {
     _publish();
   }
 
+  // Whether the library was read whole since the last run.
+  bool _counted = false;
+
+  /// Takes note that the whole library was read since the last run. If nothing waits any more,
+  /// what that run said of items it could not read is over.
+  Future<void> libraryCounted() async {
+    if (_disposed) return;
+    _counted = true;
+    await refresh();
+  }
+
   void _onReport(RunProgress report) {
     if (_disposed) return;
+    _counted = false;
     final current = _run;
     if (current != null &&
         (report.runId < current.runId ||
@@ -279,7 +292,15 @@ class PhotosBackupStatusController {
   // sees; one that ended says why it stopped. The ledger keeps lists and counts either way.
   PhotosBackupStatus? _compose() {
     final run = _run;
-    final base = _ledgerStatus;
+    var base = _ledgerStatus;
+    final nothingOpen =
+        _counted &&
+        base != null &&
+        base.failedCount == 0 &&
+        base.waitingCount == 0;
+    if (nothingOpen && base.phase == PhotosBackupPhase.unknown) {
+      base = base.withRun(phase: PhotosBackupPhase.idle);
+    }
     final start = _startWait;
     PhotosBackupStatus? composed;
     if (start != null && base != null) {
@@ -295,13 +316,38 @@ class PhotosBackupStatusController {
       // Nothing that is true yet: what is shown stays until the read after the end says what is
       // left.
       return null;
+    } else if (nothingOpen &&
+        (run.stopReason == PhotosBackupHold.waitingForOriginal.code ||
+            run.stopReason == PhotosBackupHold.waitingForLocation.code)) {
+      composed = base;
     } else {
       composed = _ended(run, base);
     }
     if (composed == null) return null;
     final goesOn = start != null ? !start.ended : run != null && !run.isFinal;
     if (!goesOn) composed = _withoutPromises(composed);
-    return composed.withRetryState(retrying: _retrying, error: _retryError);
+    return _since(composed)
+        .withRetryState(retrying: _retrying, error: _retryError);
+  }
+
+  // Since when the run this controller watched has been held; a later hold of the same wait
+  // keeps the time, and a pause nobody watched begin has none.
+  PhotosBackupStatus _since(PhotosBackupStatus status) {
+    final held =
+        status.phase == PhotosBackupPhase.waiting ||
+        status.phase == PhotosBackupPhase.paused;
+    if (!held || _run == null) {
+      _heldSince = null;
+      return status;
+    }
+    return status.withRun(
+      phase: status.phase,
+      progress: status.progress,
+      hold: status.hold,
+      holdEnded: status.holdEnded,
+      lastRunError: status.lastRunError,
+      heldSince: _heldSince ??= _now(),
+    );
   }
 
   // With no run going nothing asks the server again by itself, so no row may say it does or
@@ -362,6 +408,12 @@ class PhotosBackupStatusController {
           ? run.itemsFailed + run.itemsSkipped
           : run.itemsOver - done,
       failedItems: run.itemsFailed,
+      startedAt: run.startedAt,
+      currentId: run.current?.localId,
+      nextIds: run.next,
+      savedIds: run.saved,
+      currentBytesSent: run.current?.sent,
+      currentBytesTotal: run.current?.bytes,
     );
     final held = run.holding;
     if (held != null) {
@@ -493,6 +545,8 @@ class PhotosBackupStatusController {
           ),
       ],
       waitingCount: snapshot.notBackedUp,
+      savedCount: snapshot.done,
+      waitingPhotoCount: snapshot.queuedPhotos,
       waiting: [
         for (final row in snapshot.openRows) _waitingItem(row, parts(row), now),
       ],

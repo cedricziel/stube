@@ -10,7 +10,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use common::{
-    FakeBlobs, app, begin, call, call_with, context_with_section, household, member, migrated,
+    FakeBlobs, RecordedEvents, app, begin, call, call_with, context_with_recorders, household,
+    member, migrated,
 };
 use http::{Method, StatusCode, header};
 use serde_json::{Value, json};
@@ -22,6 +23,9 @@ use uuid::Uuid;
 /// The bearer token the harness accepts.
 const TOKEN: &str = "test";
 
+const MOUNT_UPDATED: &str = "dev.stube.files.mount.updated";
+const NOTHING: [stube_sdk::NewEvent; 0] = [];
+
 fn folder_gid(id: Uuid) -> String {
     format!("stube:files:folder:{id}")
 }
@@ -32,6 +36,7 @@ struct World {
     owner: Principal,
     member: Principal,
     ctx: ModuleCtx,
+    events: Arc<RecordedEvents>,
     space: Uuid,
     root: Uuid,
     path: PathBuf,
@@ -56,7 +61,8 @@ impl World {
                 }
             }
         });
-        let ctx = context_with_section(db.db(), Arc::new(FakeBlobs::default()), section);
+        let (ctx, events, _) =
+            context_with_recorders(db.db(), Arc::new(FakeBlobs::default()), section);
         let (space, root) = common::home(&ctx, &owner).await;
         Self {
             db,
@@ -64,6 +70,7 @@ impl World {
             owner,
             member,
             ctx,
+            events,
             space,
             root,
             path,
@@ -266,6 +273,68 @@ async fn member_cannot_see_mounts() {
     }
 }
 
+/// `PATCH /mounts/{id}` as `app` lets through.
+async fn switch_off(app: axum::Router, id: &str) -> (StatusCode, Value) {
+    let (path, off) = (
+        format!("/api/files/v1/mounts/{id}"),
+        r#"{"background_reading": false}"#,
+    );
+    call(app, Method::PATCH, &path, TOKEN, None, Some(off)).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_who_manages_the_household_switches_reading_off() {
+    let world = World::new(&["*"]).await;
+    let attached = world.attach().await;
+    assert_eq!(attached["background_reading"], true, "on from the start");
+    let id = attached["id"].as_str().unwrap();
+
+    let (status, body) = switch_off(world.app(world.member.clone()), id).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    let shown = stube_files::mounts::show(&world.ctx, &world.owner, id).await;
+    assert!(shown.unwrap().background_reading);
+    assert_eq!(world.events.of_type(MOUNT_UPDATED), NOTHING);
+
+    let (status, body) = switch_off(world.app(world.owner.clone()), id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["background_reading"], false);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_switch_that_changes_is_announced_once() {
+    let world = World::new(&["*"]).await;
+    let attached = world.attach().await;
+    let id = attached["id"].as_str().unwrap();
+    let switch = async |background_reading| {
+        let change = stube_files::mounts::ChangeMount { background_reading };
+        stube_files::mounts::change(&world.ctx, &world.owner, id, change)
+            .await
+            .unwrap();
+    };
+
+    switch(true).await;
+    assert_eq!(world.events.of_type(MOUNT_UPDATED), NOTHING);
+    switch(false).await;
+    switch(false).await;
+    switch(true).await;
+
+    let told: Vec<Value> = world
+        .events
+        .of_type(MOUNT_UPDATED)
+        .iter()
+        .map(|event| serde_json::from_str(&event.data).unwrap())
+        .collect();
+    let said = |on: bool| {
+        json!({
+            "id": id,
+            "folder": attached["folder"],
+            "state": attached["state"],
+            "background_reading": on,
+        })
+    };
+    assert_eq!(told, [said(false), said(true)]);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_of_another_household_does_not_learn_that_a_mount_exists() {
     let db = migrated().await;
@@ -279,7 +348,7 @@ async fn an_admin_of_another_household_does_not_learn_that_a_mount_exists() {
         "read_only": true,
         "households": [home.uuid()],
     }}});
-    let ctx = context_with_section(db.db(), Arc::new(FakeBlobs::default()), section);
+    let (ctx, events, _) = context_with_recorders(db.db(), Arc::new(FakeBlobs::default()), section);
     let (_, root) = common::home(&ctx, &owner).await;
     let attached = stube_files::mounts::attach(
         &ctx,
@@ -307,7 +376,7 @@ async fn an_admin_of_another_household_does_not_learn_that_a_mount_exists() {
         assert_eq!(body["items"], json!([]), "{path}");
     }
     let (status, body) = call(
-        app(&db, ctx.clone(), neighbour, TOKEN),
+        app(&db, ctx.clone(), neighbour.clone(), TOKEN),
         Method::GET,
         &format!("/api/files/v1/mounts/{}", attached.id),
         TOKEN,
@@ -316,6 +385,11 @@ async fn an_admin_of_another_household_does_not_learn_that_a_mount_exists() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let switched = switch_off(app(&db, ctx.clone(), neighbour, TOKEN), &attached.id).await;
+    assert_eq!(switched, (StatusCode::NOT_FOUND, body));
+    let shown = stube_files::mounts::show(&ctx, &owner, &attached.id).await;
+    assert!(shown.unwrap().background_reading);
+    assert_eq!(events.of_type(MOUNT_UPDATED), NOTHING);
     stube_files::watch::disarm(home);
 }
 

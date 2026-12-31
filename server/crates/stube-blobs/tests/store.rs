@@ -394,7 +394,7 @@ async fn failed_publish_gives_back_reservation_and_pending_row() {
         .await
         .unwrap_err();
 
-    assert!(matches!(error, BlobError::Backend(_)), "{error}");
+    assert!(matches!(error, BlobError::Unavailable(_)), "{error}");
     assert_eq!(fx.rows(h).await, (vec![], 0));
     assert_eq!(fx.reserved(h).await, 0);
     assert!(fx.staging_is_empty());

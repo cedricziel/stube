@@ -1,7 +1,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fireEvent, waitFor as poll } from "@testing-library/dom";
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { mount } from "../src/index.ts";
+import { mount } from "./mount.ts";
 import { uploads } from "../src/upload.ts";
 import { axeViolations as violations } from "./axe.ts";
 import {
@@ -200,6 +200,18 @@ it("the_first_letter_makes_the_folder_in_home", async () => {
       opts: { kind: "success" },
     });
   });
+});
+
+it("a_lost_connection_is_not_told_as_an_answer_of_the_server", async () => {
+  const server = fakeServer();
+  const send = server.api.fetch.bind(server.api);
+  server.api.fetch = (path, init) =>
+    path === "/api/files/v1/folders" ? Promise.reject(new TypeError("Failed to fetch")) : send(path, init);
+  files({}, { server });
+  await openDialog();
+  await addPages(1);
+  await click("Add letter");
+  await says("The folder Paperwork could not be made. The connection was lost.");
 });
 
 it("pages_can_be_moved_and_removed", async () => {

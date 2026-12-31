@@ -1,6 +1,8 @@
 import { ProblemError, type ModuleContext } from "@stube/sdk";
 import { createApiClient } from "@stube/sdk/client";
 import type { components, paths } from "@stube/sdk/openapi";
+import { inPageLanguage } from "@stube/ui";
+import { texts } from "./texts/index.ts";
 
 export type Schemas = components["schemas"];
 
@@ -30,15 +32,52 @@ export const once = (card: Card, key: Key) => ({
   ...key,
 });
 
-/** An address book that this person can use. */
-export type Book = Schemas["ContactBook"];
-const names = { private: "Private", shared: "Household" };
+/** An address book that this person can use, and what this page adds to it. */
+export type Book = Schemas["ContactBook"] & {
+  /** This person added it, so they can share, rename and delete it. */
+  mine?: boolean;
+  /** The name of its owner, when that is someone else and the name is known. */
+  whose?: string;
+  /** The names of `people`, as far as they are known. */
+  named?: string[];
+  /** The share that names this person, which they can end. */
+  share?: string;
+};
 export const nameOf = ({ kind, name }: Pick<Book, "kind" | "name">) =>
-  kind === "added" ? name : names[kind];
+  kind === "added" ? name : texts().names[kind];
 /** Whether only this person sees what is in it. */
-export const isMine = ({ kind }: Pick<Book, "kind">) => kind !== "shared";
+export const isMine = ({ seen_by }: Pick<Book, "seen_by">) => seen_by === "you";
+/** Somebody else added it and lets this person see it. */
+export const ofOther = ({ kind, mine }: Book) => kind === "added" && !mine;
+/** Its owner has left, and the others go on using it. */
+export const ownerless = ({ kind, owner }: Pick<Book, "kind" | "owner">) =>
+  kind === "added" && owner === undefined;
+/** The people who see one that is shared with chosen people. */
+export function people({ people, named = [] }: Book) {
+  const t = texts().audience;
+  if (!people) return t.unknown;
+  const shown = named.slice(0, 3);
+  return t.people(shown, people.length - shown.length);
+}
+/** Adds the names of the people in it, by account ID, and the share with this person, by book. */
+export function withPeople(
+  book: Book,
+  names: ReadonlyMap<string, string>,
+  shares: ReadonlyMap<string, string>,
+): Book {
+  const whose = ofOther(book) && book.owner ? names.get(book.owner) : undefined;
+  const share = ofOther(book) ? shares.get(book.id) : undefined;
+  return {
+    ...book,
+    ...(whose === undefined ? {} : { whose }),
+    ...(share === undefined ? {} : { share }),
+    ...(book.people
+      ? { named: book.people.flatMap((id) => names.get(id) ?? []) }
+      : {}),
+  };
+}
 export const count = ({ contacts }: Book, locale: string) =>
-  `${contacts.toLocaleString(locale)} ${contacts === 1 ? "contact" : "contacts"}`;
+  texts().count(contacts, contacts.toLocaleString(locale));
 /** The last part of an ID, which names an address book in a path. */
 export const local = (id: string) => id.slice(id.lastIndexOf(":") + 1);
 
@@ -48,18 +87,25 @@ const ADDED = "stube:contacts:added:";
 export const partOf = (id: string) =>
   (id.startsWith(ADDED) ? "added-" : "") + local(id);
 export const bookOf = (part: string) =>
-  part.startsWith("added-")
-    ? ADDED + part.slice("added-".length)
-    : BOOK + part;
-const onlyYou =
-  "Only you see this contact in Stube. Whoever runs the server can reach the stored data.";
-/** Who sees a contact there. */
-export const audience = {
-  private: onlyYou,
-  added: onlyYou,
-  shared:
-    "Everyone in your household except guests can see and change this contact.",
-};
+  part.startsWith("added-") ? ADDED + part.slice("added-".length) : BOOK + part;
+/** Who sees `what` there, and what this person can do with it. */
+export function audience(
+  book: Book | undefined,
+  what: "contact" | "contacts" = "contact",
+) {
+  const t = texts().audience;
+  const left =
+    book && ownerless(book) ? t.left(book.can_take_over ?? false) : "";
+  if (book?.seen_by === "you") return t.you(what) + left;
+  const who =
+    book?.seen_by === "people"
+      ? t.chosen(people(book), what)
+      : t.household(what, !book || book.kind === "shared");
+  const only = book?.can_change === false ? t.onlyLook : "";
+  const more =
+    book && ofOther(book) && !left && book.can_change ? t.more(book.whose) : "";
+  return who + only + more + left;
+}
 
 /** A contact in the list, which is in the order of `sort_name`. */
 export type Row =
@@ -70,7 +116,21 @@ export type Fields = Schemas["ContactFields"];
 /** A whole contact in one revision. */
 export type Card = Schemas["ContactCard"];
 
-export const clientOf = (ctx: ModuleContext) => createApiClient<paths>(ctx.api);
+/** Why the server refused, in the language of the page. */
+const refusal = async (response: Response) =>
+  inPageLanguage(
+    (await ProblemError.fromResponse(response)) ??
+      new ProblemError({}, response),
+  );
+
+export const clientOf = (ctx: ModuleContext) =>
+  createApiClient<paths>({
+    fetch: async (path, init) => {
+      const response = await ctx.api.fetch(path, init);
+      if (!response.ok) throw await refusal(response);
+      return response;
+    },
+  });
 
 /** Every request ends, so that no view waits for ever. `wait` is in milliseconds. */
 export const within = (
@@ -96,11 +156,7 @@ export async function request(
     ...init,
     signal: within(ctx, init?.signal ?? undefined, wait),
   });
-  if (!response.ok)
-    throw (
-      (await ProblemError.fromResponse(response)) ??
-      new ProblemError({}, response)
-    );
+  if (!response.ok) throw await refusal(response);
   return response;
 }
 
@@ -111,7 +167,12 @@ export async function books(ctx: ModuleContext, deleted = false) {
     ...(deleted ? { params: { query: { deleted } } } : {}),
     signal: within(ctx),
   });
-  return data.items.sort(
+  const { accountId } = ctx.session;
+  const all: Book[] = data.items.map((book) => ({
+    ...book,
+    mine: book.owner !== undefined && book.owner === accountId,
+  }));
+  return all.sort(
     (a, b) =>
       ranks[a.kind] - ranks[b.kind] || nameOf(a).localeCompare(nameOf(b)),
   );
