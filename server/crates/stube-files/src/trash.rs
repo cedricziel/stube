@@ -966,7 +966,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 2], IncompleteTool> {
             "list_trash",
             "Trash",
             "Lists what is in a space's trash that the caller may view, newest first, with its original path, when and by whom it was trashed and when it may be purged. Give a space UUID from files_list, or omit space for your own Home, even when its only file is trashed. Pass next_cursor as cursor to continue.",
-        ).title_in("de", "Papierkorb")
+        ).title_in("de", "Papierkorb anzeigen")
         .input_schema(json!({
             "type": "object",
             "additionalProperties": false,

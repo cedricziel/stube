@@ -243,7 +243,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "sync_report",
         "Desktop sync report",
         "Last client observation for your Home folder. A completed check does not verify current sync or backup.",
-    ).title_in("de", "Bericht zum Abgleich am Computer")
+    ).title_in("de", "Bericht zum Abgleich am Computer anzeigen")
         .input_schema(json!({
             "type": "object",
             "properties": {"id": {"type": "string", "description": "Global Files folder ID"}},

@@ -3,6 +3,17 @@
 use stube::server;
 use stube_sdk::mcp::ToolSpec;
 
+/// Whether `text` speaks to the reader. One wording serves "du" and "Sie", so it must not.
+fn addresses_the_reader(text: &str) -> bool {
+    text.split(|c: char| !c.is_alphabetic()).any(|word| {
+        let lower = word.to_lowercase();
+        matches!(lower.as_str(), "du" | "dich" | "dir")
+            || lower.starts_with("dein")
+            || matches!(word, "Sie" | "Ihnen")
+            || word.starts_with("Ihr")
+    })
+}
+
 #[test]
 fn every_bundled_tool_has_german_words_for_the_consent_page() {
     let contributions = server::contributions_for(vec![
@@ -30,4 +41,16 @@ fn every_bundled_tool_has_german_words_for_the_consent_page() {
         .collect();
 
     assert_eq!(missing, Vec::<String>::new(), "{}", missing.len());
+
+    let addressing: Vec<&String> = contributions
+        .get::<ToolSpec>()
+        .flat_map(|(_, tool)| {
+            tool.title_in
+                .get("de")
+                .into_iter()
+                .chain(tool.may_always_confirm_in.get("de"))
+        })
+        .filter(|words| addresses_the_reader(words))
+        .collect();
+    assert_eq!(addressing, Vec::<&String>::new());
 }

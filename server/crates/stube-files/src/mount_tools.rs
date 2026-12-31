@@ -124,7 +124,7 @@ pub(crate) fn tools() -> Result<[ToolSpec; 5], IncompleteTool> {
             "mounts",
             "Mounted folders",
             "Lists the folders of the server's disks attached to this household, what is wrong with each, and the ones that can be attached. Household owners and admins only.",
-        ).title_in("de", "Eingebundene Ordner")
+        ).title_in("de", "Eingebundene Ordner auflisten")
         .input_schema(json!({"type": "object", "additionalProperties": false, "properties": {}}))
         .output_schema(json!({
             "type": "object",

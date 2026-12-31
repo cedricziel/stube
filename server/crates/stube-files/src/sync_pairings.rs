@@ -312,7 +312,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "sync_pairings",
         "Mac folder pairings",
         "List reports for your Home folder or check one pairing by global ID. Contact does not prove connectivity.",
-    ).title_in("de", "Gekoppelte Mac-Ordner")
+    ).title_in("de", "Gekoppelte Mac-Ordner anzeigen")
         .input_schema(json!({"type":"object","properties":{
             "id":{"type":"string","description":"Global Files folder ID"},
             "pairing":{"type":"string","description":"Global Files pairing ID"}

@@ -204,7 +204,7 @@ tell, also for an object that the caller may not see, so the answer gives nothin
 both answers, the unknown object, and an app that cannot ask.
 
 Give every tool its German consent-page title with `ToolSpecBuilder::title_in("de", …)`, and a
-`may_always_confirm` clause with `may_always_confirm_in("de", "wenn es …")` (contract 1.61).
+`may_always_confirm` clause with `may_always_confirm_in("de", "wenn es …")` (contract 1.62).
 Use words that fit "du" and "Sie". `tools/list` stays English. A bundled tool without them
 fails `consent_words.rs`.
 

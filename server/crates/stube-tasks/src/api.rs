@@ -513,7 +513,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
         ),
     );
-    out.add(ToolSpec::builder("list_shopping","Shopping list","List simple tasks in list_id or the default Shopping list. Pass next_cursor as cursor to continue.").title_in("de", "Einkaufsliste")
+    out.add(ToolSpec::builder("list_shopping","Shopping list","List simple tasks in list_id or the default Shopping list. Pass next_cursor as cursor to continue.").title_in("de", "Einkaufsliste anzeigen")
         .input_schema(query).output_schema(page).output_trust(OutputTrust::UserControlled)
         .annotations(ToolAnnotations::new(true,false,true,false)).rest_counterpart("GET",PATH)
         .build().map_err(|e|ModuleError(e.to_string()))?);
@@ -616,7 +616,7 @@ fn chore_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleErro
             RouteMeta::rest(&Method::POST).with_idempotency(IdempotencyMode::ReplayAuthorized),
         ),
     );
-    out.add(ToolSpec::builder("list_chores","Weekly chores","Read weekly tasks in list_id or the default Chores list. Pass next_cursor as cursor to continue.").title_in("de", "Wöchentliche Hausarbeit")
+    out.add(ToolSpec::builder("list_chores","Weekly chores","Read weekly tasks in list_id or the default Chores list. Pass next_cursor as cursor to continue.").title_in("de", "Wöchentliche Hausarbeit anzeigen")
  .input_schema(query.clone()).output_schema(page).output_trust(OutputTrust::UserControlled)
  .annotations(ToolAnnotations::new(true,false,true,false)).rest_counterpart("GET",CHORES)
  .build().map_err(|e|ModuleError(e.to_string()))?);
@@ -773,7 +773,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
             "list_lists",
             "Task lists",
             "List the task lists that the person can use. Everyone in the household except guests reads and changes the shared ones, and nobody else sees the private one. For an added one, seen_by says who sees it and can_change whether the person can change its tasks. Its owner shares it with core_share, as stube:tasks:added:ID. One that has no owner any more can be taken over when can_take_over is true. With deleted true it lists those that tasks_restore_list brings back. Pass next_cursor as cursor to continue.",
-        ).title_in("de", "Aufgabenlisten")
+        ).title_in("de", "Aufgabenlisten anzeigen")
         .input_schema(query)
         .output_schema(page)
         .output_trust(OutputTrust::UserControlled)
@@ -840,7 +840,7 @@ fn list_routes(out: &mut Contributions, query: &Value) -> Result<(), ModuleError
 /// The title on the German consent page; `consent_words` fails for a tool without one.
 fn german_title(action: &str) -> &'static str {
     match action {
-        "create_list" => "Aufgabenliste anlegen, nur für dich oder für den Haushalt",
+        "create_list" => "Private oder gemeinsame Aufgabenliste anlegen",
         "rename_list" => {
             "Aufgabenliste umbenennen. Eine zusätzliche Liste benennt nur um, wem sie gehört"
         }

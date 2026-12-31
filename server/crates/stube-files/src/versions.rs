@@ -529,7 +529,7 @@ pub(crate) fn tool() -> Result<ToolSpec, IncompleteTool> {
         "versions",
         "Earlier saves",
         "Lists earlier saves of a file, newest first, with the current content tag and who saved the present contents. Every save of a Markdown note is kept; other files in your Home keep one. Pass next_cursor as cursor to continue.",
-    ).title_in("de", "Frühere Versionen")
+    ).title_in("de", "Frühere Versionen anzeigen")
     .input_schema(json!({
         "type": "object",
         "properties": {

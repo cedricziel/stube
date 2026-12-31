@@ -128,7 +128,7 @@ pub fn tools() -> Result<Vec<ToolSpec>, stube_sdk::mcp::IncompleteTool> {
             "Who am I",
             "Reports the signed-in account, household, role, client, scopes and chosen language.",
         )
-        .title_in("de", "Wer bin ich")
+        .title_in("de", "Angemeldetes Konto anzeigen")
         .input_schema(no_arguments())
         .output_schema(serde_json::json!({
             "type": "object",
@@ -237,7 +237,7 @@ fn members_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp
         LIST_HOUSEHOLD_MEMBERS,
         "List household members (includes email addresses if you manage members)",
         "Lists members and roles in the current household. Only membership managers see email addresses.",
-    ).title_in("de", "Mitglieder des Haushalts auflisten (mit E-Mail-Adressen, wenn du Mitglieder verwaltest)")
+    ).title_in("de", "Mitglieder des Haushalts auflisten; wer Mitglieder verwaltet, sieht auch E-Mail-Adressen")
     .input_schema(no_arguments())
     .output_schema(serde_json::json!({
         "type": "object",
@@ -277,7 +277,7 @@ fn notifications_tool(
         "Notifications",
         "Lists your own notifications in this household, newest first, with the unread count.",
     )
-    .title_in("de", "Benachrichtigungen")
+    .title_in("de", "Mitteilungen anzeigen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -314,7 +314,7 @@ fn activity_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mc
         ACTIVITY,
         "Activity feed",
         "Reads recent visible household activity as an ActivityStreams collection page.",
-    ).title_in("de", "Letzte Aktivitäten")
+    ).title_in("de", "Letzte Aktivitäten anzeigen")
     .input_schema(serde_json::json!({
         "type": "object",
         "properties": {
@@ -355,7 +355,7 @@ fn search_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
         "Search",
         "Searches visible objects by text, type, facets and update time.",
     )
-    .title_in("de", "Suche")
+    .title_in("de", "Suchen")
     .input_schema(serde_json::json!({
             "type": "object",
             "properties": {
@@ -522,7 +522,7 @@ fn unshare_tool() -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
 }
 
 fn links_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp::IncompleteTool> {
-    ToolSpec::builder(LIST_MY_LINKS, "My active links", "Lists links you created without revealing link secrets.").title_in("de", "Meine aktiven Links")
+    ToolSpec::builder(LIST_MY_LINKS, "My active links", "Lists links you created without revealing link secrets.").title_in("de", "Aktive Links anzeigen")
         .input_schema(serde_json::json!({
             "type":"object", "properties":{"cursor":{"type":"string"}}, "additionalProperties": false
         }))
@@ -563,7 +563,7 @@ fn backup_tool(annotations: ToolAnnotations) -> Result<ToolSpec, stube_sdk::mcp:
         BACKUP_STATUS,
         "Backup status",
         "Reports the last backup attempt and success, and whether the last update that changed the schema had a copy made first, for instance admins in Stube clients. A recorded success cannot confirm a copy still exists.",
-    ).title_in("de", "Stand der Backups")
+    ).title_in("de", "Stand der Backups anzeigen")
     .input_schema(no_arguments())
     .output_schema(serde_json::json!({
         "type": "object",

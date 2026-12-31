@@ -179,7 +179,7 @@ pub(super) fn contribute(out: &mut Contributions) -> Result<(), ModuleError> {
             "list_cards",
             "Contacts",
             "List contacts by name, or find them with q by any name, number, email or company. With all as book, it reads every address book of the person; without book, only the household's shared one. Each contact names its book. Pass next_cursor as cursor to continue. contacts_get_card reads a whole contact.",
-        ).title_in("de", "Kontakte")
+        ).title_in("de", "Kontakte auflisten")
         .input_schema(query)
         .output_schema(page)
         .output_trust(OutputTrust::UserControlled)
