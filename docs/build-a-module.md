@@ -147,6 +147,8 @@ These limits are fixed. There is no setting for them.
 
 A call that crashes, runs out of time or asks for too much memory ends with an error. The next call starts fresh.
 
+Check everything before you change anything. If your action answers with a problem after it has changed Records, the caller gets a 500 instead of your problem. To the server, a refusal means that nothing happened: an assistant may then use the member's confirmation again.
+
 ## Repeat a call safely
 
 Send an `Idempotency-Key` header with a change. It is a quoted string of 1 to 255 characters. Over MCP, pass `idempotency_key`; destructive tools require it.
