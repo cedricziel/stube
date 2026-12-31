@@ -17,6 +17,22 @@ const items = (count: number): string => (count === 1 ? "Objekt" : "Objekte");
 
 export const de: PhotosTexts = {
   locale: "de",
+  failures: {
+    "The timeline could not be loaded": "Die Mediathek konnte nicht geladen werden",
+    "The albums could not be loaded": "Die Alben konnten nicht geladen werden",
+    "The album could not be loaded": "Das Album konnte nicht geladen werden",
+    "The album could not be created": "Das Album konnte nicht erstellt werden",
+    "The album could not be saved": "Das Album konnte nicht gespeichert werden",
+    "The album could not be deleted": "Das Album konnte nicht gelöscht werden",
+    "Could not leave the album.": "Das Album konnte nicht verlassen werden.",
+    "The photos could not be loaded": "Die Fotos konnten nicht geladen werden",
+    "The photos could not be added": "Die Fotos konnten nicht hinzugefügt werden",
+    "The photos could not be removed": "Die Fotos konnten nicht entfernt werden",
+    "The details could not be loaded": "Die Fotoinfos wurden nicht geladen",
+    "The download could not be made": "Das Herunterladen konnte nicht vorbereitet werden",
+    "The original could not be downloaded": "Das Original konnte nicht heruntergeladen werden",
+    "The motion clip could not be downloaded": "Der Bewegungsclip konnte nicht heruntergeladen werden",
+  },
   nav: { sections: "Bereiche in Fotos", timeline: "Mediathek", albums: "Alben" },
   sidebar: {
     favourites: "Favoriten",

@@ -2,6 +2,7 @@ import type { ApiAccess } from "@stube/sdk";
 import { ProblemError } from "@stube/sdk";
 import { clientOf } from "./client.ts";
 import { listAlbumAssets } from "./albums.ts";
+import { said } from "./texts/index.ts";
 import { sharesWithMe, unshare, type ReceivedShare } from "@stube/ui";
 
 const ACCOUNT = "stube:core:account:";
@@ -41,7 +42,7 @@ async function leaveShare(api: ApiAccess, id: string, signal: AbortSignal, failu
     await clientOf(api).POST("/api/v1/shares/{id}/leave", {
       params: { path: { id } },
       signal,
-      failure,
+      failure: said(failure),
     });
   } catch (error) {
     if (!(error instanceof ProblemError) || error.status !== 404) throw error;

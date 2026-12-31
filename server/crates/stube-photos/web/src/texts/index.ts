@@ -1,3 +1,4 @@
+import { catalogue } from "@stube/ui";
 import { getContext } from "svelte";
 import type { AddAlbumTexts } from "./add-en.ts";
 import type { AlbumPageTexts } from "./album-en.ts";
@@ -18,13 +19,25 @@ export type PhotosTexts = typeof en & { albums?: AlbumsTexts; albumPage?: AlbumP
   upload?: UploadTexts;
   mounted?: MountedTexts;
   links?: LinksTexts;
+  /** The titles of failures that the server does not explain, by their English. */
+  failures?: Readonly<Record<string, string>>;
 };
 
 /** Under which a window hands its texts to the components inside it. */
 export const PHOTOS_TEXTS = Symbol("photos-texts");
 
-/**
- * The texts of the window a component is in; English unless the window provides others. No
- * window does so yet: German is switched on once all of Photos is translated.
- */
+const page = catalogue<PhotosTexts>(
+  en,
+  () => import("./de.ts").then((m) => m.de),
+  () => import("./de-formal.ts").then((m) => m.deFormal),
+);
+/** Loads the language of the page; `translateWindow` calls it before the window is shown. */
+export const loadTexts = page.load;
+/** The texts of the page, for code that runs outside a component. */
+export const pageTexts = page.texts;
+
+/** A failure title written in English beside the request it belongs to, as the page says it. */
+export const said = (title: string): string => page.texts().failures?.[title] ?? title;
+
+/** The texts of the window a component is in; English unless the window provides others. */
 export const photosTexts = (): PhotosTexts => getContext<PhotosTexts | undefined>(PHOTOS_TEXTS) ?? en;
