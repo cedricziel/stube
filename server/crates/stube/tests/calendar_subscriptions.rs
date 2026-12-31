@@ -2548,3 +2548,190 @@ async fn moved_day_of_a_series_moves_again() {
     f.stop().await;
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn missing_event_leaves_every_surface() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let two = feed(&format!(
+        "{}{}",
+        school("keep@example", "Keep me", SPORTS, SPORTS_END, ""),
+        school("gone@example", "Gone club", SPORTS, SPORTS_END, ""),
+    ));
+    let (id, calendar) = subscribe_feeding(&f, &anna, &outbound, &two).await;
+    let before = shown(&f, &anna, &id);
+    assert_eq!(before.len(), 2, "{before:?}");
+    let gone = before
+        .iter()
+        .find(|item| item["title"] == "Gone club")
+        .unwrap();
+    let gone_id = event_uuid(gone);
+    assert_eq!(caldav_get(&anna, calendar, &gone_id).status, 200);
+    finds(&f, &anna, "gone", "Gone club").await;
+    assert!(
+        anna.rest(
+            &f,
+            "GET",
+            &format!("/calendars/{calendar}/export"),
+            "",
+            &Value::Null,
+        )
+        .text
+        .contains("Gone club")
+    );
+
+    outbound.ok(feed(&school(
+        "keep@example",
+        "Keep me",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = shown(&f, &anna, &id);
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(after[0]["title"], "Keep me");
+    assert_eq!(caldav_get(&anna, calendar, &gone_id).status, 404);
+    assert!(!search(&f, &anna, "gone").text.contains("Gone club"));
+    assert!(
+        !anna
+            .rest(
+                &f,
+                "GET",
+                &format!("/calendars/{calendar}/export"),
+                "",
+                &Value::Null,
+            )
+            .text
+            .contains("Gone club")
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_feed_changes_no_etag() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let before = shown(&f, &anna, &id);
+    assert_eq!(before.len(), 1);
+    let tag = before[0]["etag"].as_str().unwrap().to_owned();
+    let event = event_uuid(&before[0]);
+    let revision = {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let found: i64 = sqlx::query_scalar("SELECT revision FROM m_calendar.events WHERE id=$1")
+            .bind(Uuid::parse_str(&event).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        found
+    };
+
+    outbound.ok(sports_feed(SPORTS, SPORTS_END, ""));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    let after = shown(&f, &anna, &id);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["etag"], tag);
+    assert_eq!(caldav_get(&anna, calendar, &event).headers["etag"], tag);
+    let again: i64 = {
+        use stube_sdk::db::sqlx;
+        let pool = f.admin_pool().await;
+        let found: i64 = sqlx::query_scalar("SELECT revision FROM m_calendar.events WHERE id=$1")
+            .bind(Uuid::parse_str(&event).unwrap())
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+        found
+    };
+    assert_eq!(again, revision);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_uid_elsewhere_stays() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let private = anna
+        .listed(&f)
+        .into_iter()
+        .find(|item| item["kind"] == "private")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let private_uuid = Uuid::parse_str(last(&private)).unwrap();
+    let (other_id, other_tag) = {
+        use stube_sdk::db::sqlx;
+        let id = Uuid::now_v7();
+        let tag = Uuid::now_v7();
+        let ical = feed(&school("school-1@example", "Mine", SPORTS, SPORTS_END, ""));
+        let pool = f.admin_pool().await;
+        sqlx::query(
+            "INSERT INTO m_calendar.events
+             (household_id,id,href,uid,etag,payload,indexed,calendar_id)
+             VALUES ($1,$2,$3,'school-1@example',$4,$5,true,$6)",
+        )
+        .bind(f.home)
+        .bind(id)
+        .bind(format!("{id}.ics"))
+        .bind(tag)
+        .bind(&ical)
+        .bind(private_uuid)
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        (id, tag)
+    };
+
+    let (id, _) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    let mine = anna.text(&f, &other_id.to_string());
+    assert_eq!(mine.status, 200, "{}", mine.text);
+    assert_eq!(mine.body["event"]["title"], "Mine");
+    assert_eq!(mine.body["etag"], format!("\"{other_tag}\""));
+    let feed_days = shown(&f, &anna, &id);
+    assert_eq!(feed_days.len(), 1);
+    assert_eq!(feed_days[0]["title"], "Sports day");
+    f.stop().await;
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guest_owner_feed_rests_until_member_again() {
+    let outbound = Outbound::default();
+    let f = feeding(&outbound).await;
+    let anna = Person::new(&f, f.new_member().await).await;
+    let (id, calendar) =
+        subscribe_feeding(&f, &anna, &outbound, &sports_feed(SPORTS, SPORTS_END, "")).await;
+    assert_eq!(outbound.requests(), 1);
+
+    set_role(&f, anna.account, "guest").await;
+    outbound.ok(feed(&school(
+        "school-1@example",
+        "Moved",
+        SPORTS,
+        SPORTS_END,
+        "",
+    )));
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 2).await;
+    assert_eq!(outbound.requests(), 1, "a guest's feed was requested");
+
+    set_role(&f, anna.account, "member").await;
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Sports day");
+    read_again(&f, calendar).await;
+    wait_feed_jobs(&f, 3).await;
+    assert_eq!(outbound.requests(), 2);
+    assert_eq!(shown(&f, &anna, &id)[0]["title"], "Moved");
+    f.stop().await;
+}
+
