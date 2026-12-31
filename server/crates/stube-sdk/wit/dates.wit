@@ -2,7 +2,7 @@
 // objects fall, through the core. The calling module and the transaction scope are implicit
 // in the host call context, so a WASM module cannot ask on behalf of anyone else. The
 // module that offers the dates checks access.
-package stube:core@1.59.0;
+package stube:core@1.60.0;
 
 interface dates-types {
   // `object` is a global ID of the offering module, `etag` its current revision. Dates are

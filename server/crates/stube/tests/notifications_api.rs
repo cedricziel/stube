@@ -830,7 +830,7 @@ mod http {
 /// Two modules that send, and the preference requests.
 mod senders {
     use serde_json::Value;
-    use stube_sdk::notify::{Channels, NotificationKind};
+    use stube_sdk::notify::{Channels, NotificationKind, Sentence};
     use stube_sdk::{Capability, Contributions, HouseholdId, Manifest, Module, ModuleError};
 
     use super::parity::{Fixture, Reply};
@@ -852,9 +852,20 @@ mod senders {
             } else {
                 Channels::none()
             };
+            let german = if self.1 == "albums" {
+                "Alben"
+            } else {
+                "Übersichten"
+            };
             c.add(
                 NotificationKind::new(format!("{}.news", self.0), self.1, self.2)
-                    .default_channels(channels),
+                    .default_channels(channels)
+                    .category_in("de", german)
+                    .sentence(
+                        Sentence::new("Something happened")
+                            .in_language("de", "Etwas ist passiert")
+                            .in_language("de-x-formal", "Für Sie ist etwas passiert"),
+                    ),
             );
             Ok(())
         }
@@ -881,6 +892,46 @@ mod senders {
     pub(super) fn patch(f: &Fixture, household: HouseholdId, body: Value) -> Reply {
         let writer = token(f, household, "core:read core:write");
         f.rest(&writer, "PATCH", PREFS, Some(body))
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn notices_and_switches_are_read_in_the_readers_language() {
+        let f = fixture().await;
+        f.seed_notification(f.account, "alpha.news", None).await;
+        let reader = token(&f, f.home, "core:read alpha:read");
+        let title = |accept: &str| {
+            let reply = f.rest_in(&reader, "/api/v1/notifications", accept);
+            assert_eq!(reply.status, 200, "{}", reply.text);
+            reply.body["items"][0]["title"].clone()
+        };
+        let category = |accept: &str| {
+            let reply = f.rest_in(&reader, PREFS, accept);
+            assert_eq!(reply.status, 200, "{}", reply.text);
+            reply.body["categories"][0]["title"].clone()
+        };
+
+        assert_eq!(title("de-AT,de;q=0.9,en;q=0.8"), "Etwas ist passiert");
+        assert_eq!(category("de-AT"), "Alben");
+        assert_eq!(title("fr, en;q=0.5, de;q=0.7"), "Etwas ist passiert");
+        assert_eq!(title("fr"), "Something happened");
+        assert_eq!(read(&f, f.home)["categories"][0]["title"], "Albums");
+
+        // The account's choice comes before what the device asks for.
+        for (chosen, said) in [
+            ("de-x-formal", "Für Sie ist etwas passiert"),
+            ("en", "Something happened"),
+        ] {
+            let mut tx = f.db().instance_tx().await.unwrap();
+            stube_sdk::db::sqlx::query("UPDATE core.accounts SET language = $1 WHERE id = $2")
+                .bind(chosen)
+                .bind(f.account.uuid())
+                .execute(tx.conn())
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(title("de"), said, "{chosen}");
+        }
+        f.stop().await;
     }
 }
 

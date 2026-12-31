@@ -87,6 +87,21 @@ pub async fn member_names(
     Ok(names.into_iter().collect())
 }
 
+/// The language that `account` chose, as a BCP 47 tag; `None` follows each device.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn account_language(db: &Db, account: Uuid) -> Result<Option<String>, DbError> {
+    let mut tx = db.instance_tx().await?;
+    let chosen = sqlx::query_scalar("SELECT language FROM core.accounts WHERE id = $1")
+        .bind(account)
+        .fetch_optional(tx.conn())
+        .await?;
+    tx.commit().await?;
+    Ok(chosen.flatten())
+}
+
 /// `name` trimmed, when 1 to 200 characters without control characters remain.
 ///
 /// # Errors

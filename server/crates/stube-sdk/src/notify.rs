@@ -47,6 +47,112 @@ impl Channels {
     }
 }
 
+/// A title that a kind writes, in English, and the same words in other languages.
+///
+/// The English words are what is stored. The core reads a stored title back and says it in
+/// the reader's language. When the English words change, keep the old sentence on the kind
+/// after the new one: notifications written before still carry it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sentence {
+    english: Words,
+    translations: Vec<(&'static str, Words)>,
+}
+
+/// The words for one, and for any other count, where `{n}` stands for the count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Words {
+    one: &'static str,
+    other: &'static str,
+}
+
+const COUNT: &str = "{n}";
+
+impl Sentence {
+    /// A title that is always the same.
+    #[must_use]
+    pub const fn new(english: &'static str) -> Self {
+        Self::counted(english, english)
+    }
+
+    /// A title with a count, such as "1 new photo" and "{n} new photos".
+    #[must_use]
+    pub const fn counted(one: &'static str, other: &'static str) -> Self {
+        Self {
+            english: Words { one, other },
+            translations: Vec::new(),
+        }
+    }
+
+    /// The words of [`Sentence::new`] in the language `tag`, such as `de`.
+    #[must_use]
+    pub fn in_language(self, tag: &'static str, words: &'static str) -> Self {
+        self.counted_in(tag, words, words)
+    }
+
+    /// The words of [`Sentence::counted`] in the language `tag`.
+    #[must_use]
+    pub fn counted_in(mut self, tag: &'static str, one: &'static str, other: &'static str) -> Self {
+        self.translations.push((tag, Words { one, other }));
+        self
+    }
+
+    /// The English title for `count`, as a module stores it. A title that is always the
+    /// same takes any count.
+    #[must_use]
+    pub fn write(&self, count: u64) -> String {
+        match count {
+            1 => self.english.one.to_owned(),
+            _ => self.english.other.replace(COUNT, &count.to_string()),
+        }
+    }
+
+    /// `stored` in the language `tag`, or `None` when this sentence did not write it or
+    /// has no words in that language.
+    #[must_use]
+    pub fn say(&self, stored: &str, tag: &str) -> Option<String> {
+        let count = if stored == self.english.one {
+            1
+        } else if let Some((before, after)) = self.english.other.split_once(COUNT) {
+            let digits = stored.strip_prefix(before)?.strip_suffix(after)?;
+            digits.parse().ok().filter(|count| *count != 1)?
+        } else {
+            return None;
+        };
+        let words = in_language(&self.translations, tag)?;
+        Some(match count {
+            1 => words.one.to_owned(),
+            _ => words.other.replace(COUNT, &grouped(count, tag)),
+        })
+    }
+}
+
+/// The entry for `tag`, or else for its language: `de` serves `de-x-formal`.
+fn in_language<'a, T>(entries: &'a [(&'static str, T)], tag: &str) -> Option<&'a T> {
+    let language = tag.split('-').next().unwrap_or(tag);
+    [tag, language].into_iter().find_map(|wanted| {
+        entries
+            .iter()
+            .find(|(tag, _)| tag.eq_ignore_ascii_case(wanted))
+            .map(|(_, entry)| entry)
+    })
+}
+
+/// `count` with the thousands separator of the language `tag`: a point in German.
+fn grouped(count: u64, tag: &str) -> String {
+    let digits = count.to_string();
+    if !tag.starts_with("de") {
+        return digits;
+    }
+    let mut out = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push('.');
+        }
+        out.push(digit);
+    }
+    out
+}
+
 /// A kind of notification a module sends. Its key is the kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -59,6 +165,10 @@ pub struct NotificationKind {
     pub category_title: String,
     /// The channels without a person's choice; all kinds of one category must agree.
     pub default_channels: Channels,
+    /// `category_title` in other languages; all kinds of one category must agree.
+    pub category_names: Vec<(&'static str, &'static str)>,
+    /// The titles this kind writes, the current one first.
+    pub sentences: Vec<Sentence>,
 }
 
 impl NotificationKind {
@@ -74,7 +184,39 @@ impl NotificationKind {
             category: category.into(),
             category_title: category_title.into(),
             default_channels: Channels::in_app(),
+            category_names: Vec::new(),
+            sentences: Vec::new(),
         }
+    }
+
+    /// Adds the category's name in the language `tag`.
+    #[must_use]
+    pub fn category_in(mut self, tag: &'static str, name: &'static str) -> Self {
+        self.category_names.push((tag, name));
+        self
+    }
+
+    /// Adds a title that the kind writes, after those it has already.
+    #[must_use]
+    pub fn sentence(mut self, sentence: Sentence) -> Self {
+        self.sentences.push(sentence);
+        self
+    }
+
+    /// The category's name for a reader of the language `tag`.
+    #[must_use]
+    pub fn category_title_in(&self, tag: &str) -> &str {
+        in_language(&self.category_names, tag).map_or(&self.category_title, |name| name)
+    }
+
+    /// `stored` for a reader of the language `tag`: translated when one of the kind's
+    /// sentences wrote it, else as it is.
+    #[must_use]
+    pub fn title_in(&self, stored: String, tag: &str) -> String {
+        self.sentences
+            .iter()
+            .find_map(|sentence| sentence.say(&stored, tag))
+            .unwrap_or(stored)
     }
 
     /// Sets the channels used without a person's choice.
@@ -130,6 +272,7 @@ impl ContributionValidator for NotificationKindValidator {
                 .iter()
                 .find(|(_, other)| other.category == kind.category)
                 && (first.category_title != kind.category_title
+                    || first.category_names != kind.category_names
                     || first.default_channels != kind.default_channels)
             {
                 fail(format!(
@@ -387,6 +530,41 @@ mod tests {
 
     fn titled(title: &str) -> NewNotification {
         NewNotification::new(AccountId::new(), "photos.album-photos", title)
+    }
+
+    #[test]
+    fn a_stored_title_is_said_in_the_readers_language() {
+        let kind = NotificationKind::new("photos.album-photos", "albums", "Albums")
+            .category_in("de", "Alben")
+            .sentence(
+                Sentence::counted("1 new photo", "{n} new photos").counted_in(
+                    "de",
+                    "1 neues Foto",
+                    "{n} neue Fotos",
+                ),
+            )
+            .sentence(Sentence::new("Photos arrived").in_language("de", "Fotos sind da"));
+        for (stored, tag, said) in [
+            ("1 new photo", "de", "1 neues Foto"),
+            ("13 new photos", "de-x-formal", "13 neue Fotos"),
+            ("1234567 new photos", "de", "1.234.567 neue Fotos"),
+            ("13 new photos", "en", "13 new photos"),
+            // An older sentence of the kind.
+            ("Photos arrived", "de", "Fotos sind da"),
+            // Nothing that the kind writes stays as it is.
+            ("1 new photos", "de", "1 new photos"),
+            ("many new photos", "de", "many new photos"),
+            (" new photos", "de", " new photos"),
+            ("Something else", "de", "Something else"),
+        ] {
+            assert_eq!(
+                kind.title_in(stored.to_owned(), tag),
+                said,
+                "{stored} {tag}"
+            );
+        }
+        assert_eq!(kind.category_title_in("de-x-formal"), "Alben");
+        assert_eq!(kind.category_title_in("en"), "Albums");
     }
 
     #[test]

@@ -135,3 +135,25 @@ events and households.
 
 - **WHEN** a member who uses German opens an album that another member named "Files"
 - **THEN** the album is still called "Files"
+
+### Requirement: Notices are read in the reader's language
+
+The list of notifications and their switches SHALL say each title and category name in the
+reader's language where the sending module declares it, and SHALL show a title that matches
+no declared sentence as it was stored.
+
+#### Scenario: A German phone
+
+- **WHEN** a member without a chosen language lists their notifications, asking for `de-AT`,
+  after 13 photos arrived in an album that is shared with them
+- **THEN** the title is "13 neue Fotos" and the switch is "Neue Fotos in geteilten Alben"
+
+#### Scenario: The choice comes first
+
+- **WHEN** a member who chose "Deutsch (Sie)" lists them from a device that asks for English
+- **THEN** the titles are German with "Sie"
+
+#### Scenario: Another member's notices
+
+- **WHEN** a member lists notifications
+- **THEN** they see only their own, in any language

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use axum::Extension;
 use axum::extract::State;
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::routing::{get, patch};
 use serde::Serialize;
 use serde_json::Value;
@@ -21,7 +21,8 @@ use stube_sdk::{
 };
 
 use crate::Catalog;
-use crate::http::{ApiHandle, Caller};
+use crate::http::{ApiHandle, Caller, VARY_BY_LANGUAGE, VaryByLanguage};
+use crate::language;
 use crate::prefs::Overrides;
 
 const PATH: &str = "/notifications/preferences";
@@ -118,7 +119,7 @@ fn read_patch(patch: &Value, offered: &Offered<'_>) -> Result<Change, Problem> {
 /// The offered categories by id, each with one of its kinds.
 type Offered<'a> = BTreeMap<&'a str, &'a stube_sdk::notify::NotificationKind>;
 
-fn resolved(offered: &Offered<'_>, overrides: &Overrides) -> Preferences {
+fn resolved(offered: &Offered<'_>, overrides: &Overrides, language: &str) -> Preferences {
     let categories = offered
         .iter()
         .map(|(id, kind)| {
@@ -128,7 +129,7 @@ fn resolved(offered: &Offered<'_>, overrides: &Overrides) -> Preferences {
                 .is_some_and(|chosen| chosen.in_app.is_some());
             CategoryPreference {
                 id: (*id).to_owned(),
-                title: kind.category_title.clone(),
+                title: kind.category_title_in(language).to_owned(),
                 channels: PreferenceChannels {
                     in_app: overrides.effective(kind).in_app,
                 },
@@ -149,6 +150,7 @@ pub async fn read(
     ctx: &ModuleCtx,
     handle: &ApiHandle,
     principal: &Principal,
+    asked: &HeaderMap,
 ) -> Result<Preferences, Problem> {
     let api = handle.get()?;
     let caller = Caller::of(ctx, principal).await?;
@@ -164,7 +166,12 @@ pub async fn read(
     .map_err(|error| Problem::internal(&error))?;
     tx.commit().await?;
     let overrides = overrides.unwrap_or_default().0;
-    Ok(resolved(&offered(&api.catalog, &caller), &overrides))
+    let language = language::of(&api.db, principal, asked).await?;
+    Ok(resolved(
+        &offered(&api.catalog, &caller),
+        &overrides,
+        &language,
+    ))
 }
 
 fn offered<'a>(catalog: &'a Catalog, caller: &Caller) -> Offered<'a> {
@@ -184,11 +191,13 @@ pub async fn update(
     principal: &Principal,
     patch: &Value,
     completion: Option<&IdempotencyCompletion>,
+    asked: &HeaderMap,
 ) -> Result<Preferences, Problem> {
     let api = handle.get()?;
     let caller = Caller::of(ctx, principal).await?;
     let offered = offered(&api.catalog, &caller);
     let change = read_patch(patch, &offered)?;
+    let language = language::of(&api.db, principal, asked).await?;
     let internal = |error: sqlx::Error| Problem::internal(&error);
     let mut tx = ctx.begin(&TxScope::from_principal(principal)?).await?;
     // The row exists before it is locked, so two first patches do not overwrite each other.
@@ -233,7 +242,7 @@ pub async fn update(
     .execute(tx.conn())
     .await
     .map_err(internal)?;
-    let preferences = resolved(&offered, &overrides);
+    let preferences = resolved(&offered, &overrides, &language);
     if let Some(completion) = completion {
         let body = serde_json::to_vec(&preferences).map_err(|error| Problem::internal(&error))?;
         let answer = StoredResponse {
@@ -251,8 +260,10 @@ async fn read_route(
     State(ctx): State<ModuleCtx>,
     Extension(handle): Extension<ApiHandle>,
     principal: HouseholdPrincipal,
-) -> Result<axum::Json<Preferences>, Problem> {
-    Ok(axum::Json(read(&ctx, &handle, &principal).await?))
+    asked: HeaderMap,
+) -> Result<(VaryByLanguage, axum::Json<Preferences>), Problem> {
+    let preferences = read(&ctx, &handle, &principal, &asked).await?;
+    Ok((VARY_BY_LANGUAGE, axum::Json(preferences)))
 }
 
 async fn update_route(
@@ -260,12 +271,12 @@ async fn update_route(
     Extension(handle): Extension<ApiHandle>,
     principal: HouseholdPrincipal,
     completion: Option<Extension<IdempotencyCompletion>>,
+    asked: HeaderMap,
     Json(body): Json<Value>,
-) -> Result<axum::Json<Preferences>, Problem> {
+) -> Result<(VaryByLanguage, axum::Json<Preferences>), Problem> {
     let completion = completion.as_ref().map(|Extension(completion)| completion);
-    Ok(axum::Json(
-        update(&ctx, &handle, &principal, &body, completion).await?,
-    ))
+    let preferences = update(&ctx, &handle, &principal, &body, completion, &asked).await?;
+    Ok((VARY_BY_LANGUAGE, axum::Json(preferences)))
 }
 
 fn meta(method: &Method, scope: ScopeLevel, core: &'static str) -> RouteMeta {
