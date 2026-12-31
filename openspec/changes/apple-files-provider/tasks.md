@@ -26,10 +26,10 @@ The sign-in can be created, listed and ended.
 
 ## 4. The shared Swift package reads
 
-- [ ] 4.1 Generate the read operations the package needs into `StubeAPI`, including `POST /nodes/stat`. Prove with a failing test in `clients/tools/stube_api_gen/test/swift_test.dart`.
-- [ ] 4.2 Add `clients/swift/StubeFiles` with items, listings and changes. Prove with failing Swift tests: `spacesAreTheTopLevel`, `viewerItemsAreReadOnly`, `mountedFilesAreLeftOut`, `pagesUntilTheEnd`, `changesSpanSpaces`, `lostSpaceIsDeleted`, `expiredStateListsAgain`, `deniedNodeDisappears`, `aFileMovedToAnotherSpaceStays`, `aTokenStaysShortWithManySpaces` and `aDownloadNeverMixesVersions`.
+- [x] 4.1 Generate the read operations the package needs into `StubeAPI`, including `POST /nodes/stat`. Prove with a failing test in `clients/tools/stube_api_gen/test/swift_test.dart`.
+- [x] 4.2 Add `clients/swift/StubeFiles` with items, listings and changes. Prove with failing Swift tests: `spacesAreTheTopLevel`, `viewerItemsAreReadOnly`, `mountedFilesAreLeftOut`, `pagesUntilTheEnd`, `changesSpanSpaces`, `lostSpaceIsDeleted`, `expiredStateListsAgain`, `deniedNodeDisappears`, `aFileMovedToAnotherSpaceStays`, `aTokenStaysShortWithManySpaces` and `aDownloadNeverMixesVersions`.
 - [x] 4.3 Redeem, store and renew the sign-in. Prove with failing Swift tests: `redeemsOnce`, `oneRenewalAtATime`, `storesBeforeUse` and `endedSignInStopsAsking`.
-- [ ] 4.4 Run the package's tests in CI for changed paths, on Linux where the types allow it.
+- [x] 4.4 Run the package's tests in CI for changed paths, on Linux where the types allow it.
 
 This unblocks both extensions.
 
@@ -39,7 +39,7 @@ Requires groups 3 and 4.
 
 - [ ] 5.1 Add the extension target, its Keychain group and the principal class with listing and whole-file downloads. Prove with the failing test `opensThroughTheSystem`, which reads a file through the registered place on a simulator. Check on a real device that read-only items appear.
 - [x] 5.2 Add **Show in Files** to Hub's settings, in English and German, with its states: off, connecting, on, server needs an update, ended. Prove with failing widget tests in `clients/apps/general/test/files_place_test.dart`, including sign-out and household switch.
-- [ ] 5.3 End access without losing a draft. Prove with failing Swift tests `removesThePlaceWhenNothingWaits` and `keepsThePlaceWhileADraftWaits`.
+- [x] 5.3 End access without losing a draft. Prove with failing Swift tests `removesThePlaceWhenNothingWaits` and `keepsThePlaceWhileADraftWaits`.
 - [ ] 5.4 Add the extension to the signing lanes and their entitlement checks. Prove with failing tests for `signed_entitlements.rb`. The owner creates the identifiers and profiles.
 - [ ] 5.5 Attach a document from a shared space to a mail on a real iPhone, end the sign-in on the web, and record both in #3437. Write the guide.
 
@@ -62,7 +62,7 @@ Requires group 5.
 
 - [ ] 7.1 Generate `POST`, `PUT`, `PATCH` and `DELETE` for the Files operations into `StubeAPI`, sharing the work of group 2 of `hub-watch-direct-connection`. Prove with failing tests in `swift_test.dart`.
 - [ ] 7.2 Upload in resumable parts and create or replace the file. Prove with failing Swift tests: `resumesAfterADrop`, `lostReplyAddsOneVersion`, `takenNameCollides`, `equalBytesAreAdopted` and `helperFilesStayLocal`.
-- [ ] 7.3 Keep both drafts. Prove with failing Swift tests: `staleDraftIsSavedBeside`, `refusedDraftIsKept` and `conflictTwiceMakesTwoCopies`.
+- [ ] 7.3 Keep both drafts. First prove on a device that the system reports a waiting edit as pending, because the place is only kept while it does; in the simulator an overwritten read-only file was not reported. Prove with failing Swift tests: `staleDraftIsSavedBeside`, `refusedDraftIsKept` and `conflictTwiceMakesTwoCopies`.
 - [ ] 7.4 Rename, move, create folders and trash. Prove with failing Swift tests: `renameKeepsTheItem`, `lostRenameShowsTheServersName`, `trashNeverDeletes` and `spacesCannotBeChanged`.
 - [ ] 7.5 Run the proof from the proposal against a throwaway server with two members, then on a real Mac, and record both.
 

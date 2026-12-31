@@ -8,14 +8,19 @@
         public struct Failure: Error { public let status: OSStatus }
 
         private let group: String
+        private let place: String
 
-        /// `group` carries the team prefix, as the entitlements of both do.
-        public init(group: String) { self.group = group }
+        /// `group` carries the team prefix, as the entitlements of both do. `place` is the
+        /// identifier of the place that the sign-in belongs to.
+        public init(group: String, place: String) {
+            self.group = group
+            self.place = place
+        }
 
         private var query: [CFString: Any] {
             [
                 kSecClass: kSecClassGenericPassword, kSecAttrService: "dev.stube.files-provider",
-                kSecAttrAccount: "sign-in", kSecAttrAccessGroup: group, kSecUseDataProtectionKeychain: true,
+                kSecAttrAccount: place, kSecAttrAccessGroup: group, kSecUseDataProtectionKeychain: true,
             ]
         }
 
