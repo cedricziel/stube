@@ -31,7 +31,7 @@ void main() {
     Future<bool> Function(PhotosBackupChoices)? save,
     bool? phoneAlbums,
     ScheduleFailure? scheduleFailure,
-    Future<void> Function()? openSettings,
+    Future<void> Function()? showSettings,
     Future<List<SharedPhoneAlbum>> Function()? sharedWith,
     bool off = false,
     Future<List<SharedPhoneAlbum>> Function()? wouldShare,
@@ -67,7 +67,7 @@ void main() {
                     return true;
                   },
               scheduleFailure: () => scheduleFailure,
-              openSettings: openSettings,
+              showSettings: showSettings,
               sharedWith: sharedWith,
               sharedWithPhoneAlbums: wouldShare,
               saveRules: ({
@@ -206,7 +206,7 @@ void main() {
       tester,
       saved: {'camera'},
       scheduleFailure: ScheduleFailure.refreshDenied,
-      openSettings: () async => opened++,
+      showSettings: () async => opened++,
     );
     await tester.tap(phoneAlbumSwitch);
     await tester.pumpAndSettle();

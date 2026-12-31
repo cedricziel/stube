@@ -39,7 +39,7 @@ void main() {
     Future<PhotosBackupChoices> Function()? read,
     Future<bool> Function(PhotosBackupChoices)? save,
     ScheduleFailure? scheduleFailure,
-    Future<void> Function()? openSettings,
+    Future<void> Function()? showSettings,
   }) async {
     tester.view.physicalSize = const Size(400, 1000);
     tester.view.devicePixelRatio = 1;
@@ -58,7 +58,7 @@ void main() {
         shared: shared == null ? null : () async => shared,
       ),
       scheduleFailure: () => scheduleFailure,
-      openSettings: openSettings,
+      showSettings: showSettings,
       sharedWith: sharedWith,
       newlyShared: newlyShared,
       saveAlbums: (albums, sharedAlbums) => (save ?? keep)(
@@ -186,7 +186,7 @@ void main() {
     await show(
       tester,
       scheduleFailure: ScheduleFailure.refreshDenied,
-      openSettings: () async => opened++,
+      showSettings: () async => opened++,
     );
 
     await tester.tap(find.text('Only while charging'));
@@ -206,7 +206,7 @@ void main() {
     await show(
       tester,
       scheduleFailure: ScheduleFailure.refreshDenied,
-      openSettings: () async => throw StateError('no settings'),
+      showSettings: () async => throw StateError('no settings'),
     );
     await tester.tap(find.text('Only while charging'));
     await tester.pumpAndSettle();

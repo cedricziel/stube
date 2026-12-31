@@ -110,7 +110,7 @@ final class PhotosBackupSettings {
     required this.turnOff,
     required this.turnOn,
     this.scheduleFailure,
-    this.openSettings,
+    this.showSettings,
     this.sharedWith,
     this.newlyShared,
     this.sharedWithPhoneAlbums,
@@ -161,7 +161,7 @@ final class PhotosBackupSettings {
   final ScheduleFailure? Function()? scheduleFailure;
 
   /// Opens the app's page in the phone's settings.
-  final Future<void> Function()? openSettings;
+  final Future<void> Function()? showSettings;
 
   /// Turns backup on again.
   final Future<void> Function() turnOn;
@@ -352,7 +352,7 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
         _Outcome.saved when failure == null => const SizedBox.shrink(),
         _Outcome.saved || _Outcome.late => ScheduleNote(
           failure: failure,
-          openSettings: widget.settings.openSettings,
+          showSettings: widget.settings.showSettings,
           message: [
             says.saved,
             if (_outcome == _Outcome.late) _rules.mayStillFinish,

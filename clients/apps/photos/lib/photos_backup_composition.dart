@@ -721,7 +721,7 @@ base class PhotosBackup {
 
     return PhotosBackupSettings(
       scheduleFailure: () => _control.scheduleFailure.value,
-      openSettings: _library.showSettings,
+      showSettings: _library.showSettings,
       sharedWith: () => _sharedPhoneAlbums(durable),
       newlyShared: (chosen, shared) =>
           _newlySharedAlbums(durable, chosen, shared),

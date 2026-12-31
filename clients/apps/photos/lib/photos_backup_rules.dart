@@ -345,7 +345,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
                 : ScheduleNote(
                     message: _said!,
                     failure: _saidFailure,
-                    openSettings: widget.settings.openSettings,
+                    showSettings: widget.settings.showSettings,
                   ),
           ),
         ],

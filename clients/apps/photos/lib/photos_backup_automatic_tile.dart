@@ -10,11 +10,11 @@ import 'texts/photos_texts.dart';
 /// What is said when the phone did not take a change to its background schedule, with the way
 /// to the setting where the person can change that.
 class ScheduleNote extends StatelessWidget {
-  /// Shows [message]; for [failure] that the person can lift, [openSettings] is offered.
+  /// Shows [message]; for [failure] that the person can lift, [showSettings] is offered.
   const ScheduleNote({
     required this.message,
     required this.failure,
-    this.openSettings,
+    this.showSettings,
     super.key,
   });
 
@@ -25,12 +25,12 @@ class ScheduleNote extends StatelessWidget {
   final ScheduleFailure? failure;
 
   /// Opens the app's page in the phone's settings.
-  final Future<void> Function()? openSettings;
+  final Future<void> Function()? showSettings;
 
   @override
   Widget build(BuildContext context) {
     final block = StubeMessageBlock.info(message: message);
-    final open = openSettings;
+    final open = showSettings;
     if (failure != ScheduleFailure.refreshDenied || open == null) return block;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -60,7 +60,7 @@ class AutomaticBackupSwitchTile extends StatefulWidget {
   const AutomaticBackupSwitchTile({
     required this.control,
     this.phone = 'phone',
-    this.openSettings,
+    this.showSettings,
     super.key,
   });
 
@@ -71,7 +71,7 @@ class AutomaticBackupSwitchTile extends StatefulWidget {
   final String phone;
 
   /// Opens the app's page in the phone's settings.
-  final Future<void> Function()? openSettings;
+  final Future<void> Function()? showSettings;
 
   @override
   State<AutomaticBackupSwitchTile> createState() =>
@@ -185,7 +185,7 @@ class _AutomaticBackupSwitchTileState extends State<AutomaticBackupSwitchTile> {
                     key: const ValueKey('photos-backup-automatic-note'),
                     message: note,
                     failure: failure,
-                    openSettings: widget.openSettings,
+                    showSettings: widget.showSettings,
                   ),
           ),
       ],

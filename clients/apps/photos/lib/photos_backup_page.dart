@@ -944,7 +944,7 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
                     : AutomaticBackupSwitchTile(
                         control: backup.automatic!,
                         phone: deviceWord(),
-                        openSettings: _goToSettings,
+                        showSettings: _goToSettings,
                       ),
                 // Without automatic backup the notice never comes.
                 stuckNotice: backup.automatic?.on.value == true

@@ -210,7 +210,7 @@ void main() {
           body: AutomaticBackupSwitchTile(
             control: automatic,
             phone: 'iPhone',
-            openSettings: () async => settingsOpened++,
+            showSettings: () async => settingsOpened++,
           ),
         ),
       ),
