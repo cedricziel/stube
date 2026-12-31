@@ -207,6 +207,8 @@ class _PhotosBackupPageState extends State<PhotosBackupPage>
       automatic.on.addListener(_leavingChanged);
       automatic.scheduleFailure.addListener(_leavingChanged);
       unawaited(automatic.read());
+      // A refusal from before this page was open is said on it too.
+      unawaited(automatic.reschedule());
     }
     _noteEnd(backup?.launcher.state);
   }

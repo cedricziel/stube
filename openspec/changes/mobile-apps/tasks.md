@@ -728,3 +728,7 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 71. Photos app: never "Backed up" with something left (scope `app-photos`)
 
 - [x] 71.1 The pill and the Settings row look through the phone before they say "Backed up", and count what no run has seen as waiting; the library is read again only once it or the record changed. Failing test `keeps the pill from saying backed up, also offline` in `clients/apps/photos/test/backup_pill_test.dart`.
+
+## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
+
+- [x] 72.1 A schedule the phone refused is asked for again on the return to the app and when the Backup screen opens, which also says so after a restart. Failing tests `a_refused_schedule_is_asked_again_on_the_return` in `clients/apps/photos/test/app_root_backup_test.dart` and `a phone that refuses the schedule says so at a later opening` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.
