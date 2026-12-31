@@ -7,6 +7,7 @@ import { SvelteMap } from "svelte/reactivity";
 import type { Base, Report } from "../note-save.ts";
 import { holding, save, saveCopy } from "../note-save.ts";
 import type { Ticks } from "../note-tick.ts";
+import type { NoteTexts } from "../texts/note.ts";
 import { Adding } from "./adding.svelte.ts";
 
 export interface Draft {
@@ -65,12 +66,6 @@ const same = (a: Base | undefined, b: Base | undefined): boolean =>
     ? a === b
     : a.file === b.file && a.etag === b.etag;
 
-const unsure = (): Report => ({
-  message: "Stube didn't confirm the save. Your text is still here. Choose Save note to try again.",
-  why: "Stube didn't confirm it.",
-  unsure: true,
-});
-
 const slot = (
   pane: Base | undefined,
   base: Base | undefined,
@@ -90,6 +85,7 @@ const slot = (
 
 export class Desk {
   readonly #api: ApiAccess;
+  readonly #texts: NoteTexts;
   readonly #drafts = new SvelteMap<string, Draft>();
   readonly #running = new SvelteMap<string, Running>();
   readonly #states = new Map<string, State>();
@@ -100,8 +96,14 @@ export class Desk {
   /** The pictures on their way into the notes opened here. */
   readonly #adding = new SvelteMap<string, Adding>();
 
-  constructor(api: ApiAccess) {
+  constructor(api: ApiAccess, texts: NoteTexts) {
     this.#api = api;
+    this.#texts = texts;
+  }
+
+  #unsure(): Report {
+    const { unsure: message, unsureWhy: why } = this.#texts.save;
+    return { message, why, unsure: true };
   }
 
   /** The pictures on their way into note `id`; `say` tells what happens when nobody has it open. */
@@ -159,8 +161,8 @@ export class Desk {
           base: draft.base,
           join,
           ...(reconcile && { reconcile: true }),
-        })
-      : await saveCopy(this.#api, draft);
+        }, this.#texts)
+      : await saveCopy(this.#api, draft, this.#texts);
     if (!copy || !report.written || report.written.copy) return report;
     return {
       ...report,
@@ -280,10 +282,10 @@ export class Desk {
   }
 
   #saved(state: State): Report {
-    if (!state.base) return unsure();
+    if (!state.base) return this.#unsure();
     const copy = state.copy;
     return {
-      message: `Saved ${state.name}.`,
+      message: this.#texts.save.saved(state.name, false),
       written: {
         base: state.base,
         name: state.name,
@@ -339,7 +341,7 @@ export class Desk {
     if (!this.#current(id, epoch)) return settled;
     if (!nextBase) {
       const file = copy?.id ?? state.base?.file;
-      if (!file) return unsure();
+      if (!file) return this.#unsure();
       const target = {
         pane: state.pane,
         parent: nextParent,
@@ -392,7 +394,7 @@ export class Desk {
     const before = this.#running.get(id);
     const report = (async () => {
       const previous = await before?.report;
-      if (!this.#current(id, epoch)) return unsure();
+      if (!this.#current(id, epoch)) return this.#unsure();
       let state = this.#states.get(id);
       if (state && !same(state.pane, draft.base)) {
         this.#states.delete(id);

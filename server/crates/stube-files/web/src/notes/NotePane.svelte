@@ -39,6 +39,7 @@
   import Rename from "./Rename.svelte";
   import Versions from "./Versions.svelte";
   import { Tree, keyOf, titleOf } from "./tree.ts";
+  import { noteTexts } from "../texts/note.ts";
 
   type Writer = typeof import("../write/Writer.svelte").default;
 
@@ -123,6 +124,7 @@
     source?: boolean;
   } = $props();
 
+  const t = noteTexts();
   // A pane keeps its note after it is gone, while a save it started may still finish.
   const noteId = untrack(() => id);
 
@@ -190,17 +192,17 @@
   );
   const status = $derived(
     offline && changed
-      ? "Not saved: no connection"
+      ? t.status.offline
       : failure && changed
-        ? "Not saved"
+        ? t.status.failed
         : saving || (changed && !fresh)
-          ? "Saving…"
+          ? t.status.saving
           : changed
-            ? "Not saved yet"
+            ? t.status.notYet
             : said,
   );
   const title = $derived(
-    entry ? titleOf(entry.name) : named ? titleOf(named) : "New note",
+    entry ? titleOf(entry.name) : named ? titleOf(named) : t.new,
   );
 
   const first = $derived(firstLine(text));
@@ -349,7 +351,7 @@
     const pictures = files.filter(isPicture);
     const others = files.filter((file) => !isPicture(file)).map(({ name }) => name);
     if (others.length)
-      ctx.toast(`${others.join(", ")}: this kind of file can't be shown in a note. Add it in Files.`, { kind: "error" });
+      ctx.toast(t.pictures.others(others.join(", ")), { kind: "error" });
     if (!adding || !pictures.length) return;
     const note = asNote();
     adding.add(
@@ -398,7 +400,7 @@
     if (!given) void keep();
   });
 
-  const asking = new Asking();
+  const asking = new Asking(t);
   /** The person left without the text that could not be saved. */
   let given = false;
   /** Saves everything typed or ticked so far. False when something is still not saved. */
@@ -414,7 +416,7 @@
         name: title,
         unsaved: () => changed,
         save: flush,
-        why: () => (offline ? "There is no connection." : failure),
+        why: () => (offline ? t.noConnection : failure),
       })
       .then((yes) => (given = yes));
   }
@@ -439,7 +441,7 @@
       () => null,
     );
     if (Writer || gone) return;
-    failure = "The editor could not be loaded. Reload the page to write.";
+    failure = t.noEditor;
     if (phase === "ready") await format(text);
   }
 
@@ -576,15 +578,16 @@
           } else if (trouble.kind === "later") {
             offline = false;
             later = true;
-            failure = `${trouble.why} Nothing was saved. Your text is still here.`;
+            failure = t.save.refused(trouble.why);
             pace.again();
           } else {
             offline = false;
             later = false;
-            failure = `${trouble.why} Nothing was saved. Your text is still here.`;
+            failure = t.save.refused(trouble.why);
             pace.stop();
           }
         },
+        texts: t,
         say: (words, trouble: TickFailure | undefined) => {
           // With text of one's own, the save that carries it is what is said.
           if (trouble && own && (!gone || saving)) return;
@@ -664,14 +667,16 @@
     if (!written) {
       failure = alone
         ? from
-          ? `Someone else changed ${title} meanwhile, and you can't add notes to this folder. Your text is still here.`
-          : "You can't add notes to this notebook any more. Your text is still here."
+          ? t.save.changedNoPlace(title)
+          : t.save.noNotebook
         : report.message;
       if (gone)
         ctx.toast(
           from
             ? `${title}: ${failure}`
-            : `${failure}${away ? "" : " New note opens it again."}`,
+            : away
+              ? failure
+              : t.save.reopen(failure),
           {
             kind: "error",
           },
@@ -690,7 +695,7 @@
       : undefined;
     if (from && other) {
       ctx.toast(
-        `Someone else changed ${title} meanwhile. Their text is kept, and yours is in ${titleOf(written.name)}.`,
+        t.save.both(title, titleOf(written.name)),
       );
     }
     if (from && other && !written.base && text !== sent) {
@@ -713,7 +718,7 @@
     own = text !== sent;
     if (own && !gone) pace.typed();
     if (base && entry) follow(sent);
-    said = "Saved";
+    said = t.status.saved;
     if (other && !written.base) {
       // The file is there, but not its version. Reading it finds that, unless more was typed.
       forgetTicks();
@@ -757,25 +762,25 @@
     own = shown !== both;
     follow(both);
     if (own) pace.typed();
-    said = "Saved";
+    said = t.status.saved;
     // Two people who write at the same time add something to each other all the time.
-    if (!told) ctx.toast(`Changes somebody else made in ${title} were added.`);
+    if (!told) ctx.toast(t.save.joined(title));
     told = true;
   }
 
   async function keepCopy(): Promise<void> {
     saving = true;
-    const { written, message } = await saveCopy(ctx.api, {
-      parent: null,
-      name: entry?.name ?? named ?? nameOf(text),
-      text,
-    });
+    const { written, message } = await saveCopy(
+      ctx.api,
+      { parent: null, name: entry?.name ?? named ?? nameOf(text), text },
+      t,
+    );
     saving = false;
     if (!written) {
       failure = message;
       return;
     }
-    ctx.toast(`Your text is in ${titleOf(written.name)}, in your own Notes.`);
+    ctx.toast(t.save.ownNotes(titleOf(written.name)));
     discard();
   }
 
@@ -820,11 +825,9 @@
     renaming = true;
   }
   /** Whether a picture is still on its way, which `then` would lose. */
-  function pending(then: string): boolean {
+  function pending(then: "move" | "delete"): boolean {
     if (!adding?.items.length) return false;
-    ctx.toast(
-      `Some pictures are not in this note yet. Wait for them or remove them, then ${then} the note.`,
-    );
+    ctx.toast(t.pictures.waiting[then]);
     return true;
   }
   /** Asks for a folder, once the file has all that was typed: a move changes the links in it. */
@@ -855,7 +858,7 @@
       if ((await keep()) && same()) await ondelete({ ...note, parent: place });
     } catch {
       if (!ctx.signal.aborted)
-        ctx.toast(`${titleOf(note.name)} was not deleted. Try again.`, {
+        ctx.toast(t.notDeleted(titleOf(note.name)), {
           kind: "error",
         });
     } finally {
@@ -875,7 +878,7 @@
       : [
           {
             id: "picture",
-            label: "Add a picture",
+            label: t.menu.picture,
             onselect: () => area?.choosePictures(),
           },
         ]),
@@ -883,7 +886,7 @@
       ? [
           {
             id: "rename",
-            label: "Rename",
+            label: t.menu.rename,
             onselect: () => {
               void rename();
             },
@@ -892,7 +895,7 @@
             ? [
                 {
                   id: "name",
-                  label: `Name the file “${wanted}”`,
+                  label: t.menu.nameFile(wanted),
                   onselect: () => {
                     void rename(wanted);
                   },
@@ -903,7 +906,7 @@
             ? [
                 {
                   id: "move",
-                  label: "Move",
+                  label: t.menu.move,
                   onselect: () => {
                     void move();
                   },
@@ -912,7 +915,7 @@
             : []),
           {
             id: "versions",
-            label: "Versions",
+            label: t.menu.versions,
             onselect: () => {
               void look();
             },
@@ -921,7 +924,7 @@
       : []),
     {
       id: "source",
-      label: source ? "Show finished text" : "Show Markdown",
+      label: source ? t.menu.finished : t.menu.markdown,
       onselect: () => {
         source = !source;
       },
@@ -930,7 +933,7 @@
       ? [
           {
             id: "delete",
-            label: "Delete",
+            label: t.menu.delete,
             danger: true,
             onselect: () => {
               void remove();
@@ -947,7 +950,7 @@
     <header>
       {#if onback}
         <IconButton
-          label="Back to the notes"
+          label={t.back}
           icon="chevron-left"
           onclick={onback}
         />
@@ -964,15 +967,15 @@
         {status}
       </p>
       {#if phase === "ready" && writing}
-        <MenuButton label="More" icon="more" variant="quiet" {items} />
+        <MenuButton label={t.menu.more} icon="more" variant="quiet" {items} />
       {/if}
     </header>
   {/if}
   {#if lost && changed}
     <div class="alert" role="alert">
-      <p>You can no longer open this notebook. Your text is not saved.</p>
+      <p>{t.lost.unsaved}</p>
       <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
-        Save a copy in my Home
+        {t.action.copy}
       </Button>
     </div>
   {:else if failure}
@@ -981,15 +984,15 @@
       {#if changed}
         {#if alone}
           <Button size="sm" loading={saving} onclick={() => void keepCopy()}>
-            Save a copy in my Home
+            {t.action.copy}
           </Button>
         {:else}
           <Button size="sm" loading={saving} onclick={() => void keep()}>
-            Save note
+            {t.action.save}
           </Button>
         {/if}
         <Button size="sm" variant="quiet" onclick={discard}>
-          Discard my changes
+          {t.action.discard}
         </Button>
       {/if}
     </div>
@@ -1028,7 +1031,7 @@
     }}
     tabindex={writing ? undefined : 0}
     role="region"
-    aria-label={lost && !changed ? "Note" : title}
+    aria-label={lost && !changed ? t.note : title}
   >
     {#if phase === "ready" && above && !(lost && !changed)}
       <h1 class="name" class:gone={begins}>
@@ -1037,7 +1040,7 @@
         {:else if entry && canEdit}
           <button
             type="button"
-            title="Rename"
+            title={t.menu.rename}
             onclick={() => {
               void rename();
             }}>{title}</button
@@ -1048,27 +1051,27 @@
     {#if lost && !changed}
       <EmptyState
         icon="lock"
-        title="You can no longer open this notebook"
-        description="Someone may have stopped sharing it, or it was removed."
+        title={t.lost.title}
+        description={t.lost.about}
       />
     {:else if phase === "loading"}
-      <div class="center"><Spinner label="Opening note" /></div>
+      <div class="center"><Spinner label={t.opening} /></div>
     {:else if phase === "failed" && problem}
       <ProblemView {problem} onretry={() => void load()} />
     {:else if phase === "large" || phase === "binary"}
       <EmptyState
         icon="file-text"
         title={phase === "large"
-          ? "This note is too long to show here"
-          : "This note can't be shown as text"}
-        description="It is unchanged. You can open or download it in Files."
+          ? t.page.tooLong
+          : t.page.notText}
+        description={t.page.unchanged}
       >
         {#snippet actions()}
           <Button
             onclick={() =>
               void ctx.openModule("files", `/file/${entry?.id ?? ""}`)}
           >
-            Open in Files
+            {t.page.openInFiles}
           </Button>
         {/snippet}
       </EmptyState>
@@ -1078,10 +1081,10 @@
         bind:text
         {source}
         titled={begins || !(bare || above)}
-        label={entry ? `Text of ${title}` : "Text of the new note"}
+        label={entry ? t.page.textOf(title) : t.page.textOfNew}
         placeholder={fresh && !named
-          ? "The first line is the name"
-          : "Write, or type / for more"}
+          ? t.page.firstLine
+          : t.page.write}
         focused={fresh}
         {...bare ? {} : { find: (words: string) => tree?.offers(words, place) ?? [] }}
         known={({ name }: NoteLink) =>
@@ -1109,7 +1112,7 @@
         }}
       />
     {:else if canEdit && !lost && Writer === undefined}
-      <div class="center"><Spinner label="Opening note" /></div>
+      <div class="center"><Spinner label={t.opening} /></div>
     {:else if parts?.length}
       <NoteView
         tree={parts}
@@ -1126,7 +1129,7 @@
     {:else if text.trim()}
       <pre>{text}</pre>
     {:else}
-      <EmptyState icon="file-text" title="This note is empty" />
+      <EmptyState icon="file-text" title={t.empty} />
     {/if}
     {#if entry && !bare && !lost && phase === "ready"}
       <LinkedFrom api={ctx.api} id={entry.id} {tree} {onopen} />

@@ -36,6 +36,7 @@
   import { pictureOf } from "./previews.ts";
   import { saveBlob, saveUrl } from "./save.ts";
   import SourceText from "./SourceText.svelte";
+  import { noteTexts } from "./texts/note.ts";
 
   let {
     ctx,
@@ -50,6 +51,7 @@
     /** Set when the viewer is a preview over a window: its button closes it instead of going Back. */
     onclose?: (() => void) | undefined;
   } = $props();
+  const t = noteTexts();
 
   const formats = $derived(
     new Formats(ctx.session.locale, ctx.session.timeZone),
@@ -136,7 +138,7 @@
       while (ticks?.waiting) await ticks.flush();
       if (prepared !== note) return;
       const top = article?.scrollTop ?? 0;
-      writing = { Pane, desk: new Desk(ctx.api), read: ticks?.base ?? read };
+      writing = { Pane, desk: new Desk(ctx.api, t), read: ticks?.base ?? read };
       await tick();
       // Somebody who read on already stays about there.
       if (top) article?.querySelector("[role=region]")?.scrollTo({ top });
@@ -169,6 +171,7 @@
   ): Promise<Ticks> {
     const { Ticks } = await import("./note-tick.ts");
     return new Ticks(ctx.api, node.name, read, note, {
+      texts: t,
       show: (base, other) => {
         if (shown.kind === "file" && shown.node.id === node.id)
           shown = { ...shown, body: base.text, ...(other !== undefined && { note: other }) };

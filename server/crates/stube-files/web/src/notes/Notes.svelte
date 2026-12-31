@@ -34,6 +34,7 @@
   import type { MovedNote } from "./moved.ts";
   import MovedBack from "./MovedBack.svelte";
   import { Desk, type Draft } from "./desk.ts";
+  import { noteTexts } from "../texts/note.ts";
   import Folders from "./Folders.svelte";
   import NotePane from "./NotePane.svelte";
   import Tags from "./Tags.svelte";
@@ -44,7 +45,7 @@
 
   const ROUTES = ["/book/{book}/note/{note}", "/book/{book}"];
   const LOOK_MS = 30_000;
-  const desk = new Desk(untrack(() => ctx.api));
+  const desk = new Desk(untrack(() => ctx.api), noteTexts());
   // The queue goes on once the window closes, as for Files.
   untrack(() => {
     uploads.attach({

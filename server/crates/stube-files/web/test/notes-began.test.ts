@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { save } from "../src/note-save.ts";
 import { find } from "../src/notes/began.ts";
 import { hashOf } from "../src/notes/kept.ts";
+import { note as texts } from "../src/texts/note-en.ts";
 import { fileId, problem } from "./fixtures.ts";
 import { BOOK, notesServer } from "./notes-server.ts";
 
@@ -63,7 +64,7 @@ it.each(['"2"', '"1"', ""])("a_save_never_replaces_a_text_that_was_joined: %s", 
   if (found.kind !== "goes-on") throw new Error(found.kind);
   // Joining would need the text it began from.
   const join = () => Promise.reject(new Error("Nothing to join"));
-  await save(api, { base: found.base, parent: BOOK, name: "List.md", text: "Milk and eggs", join });
+  await save(api, { base: found.base, parent: BOOK, name: "List.md", text: "Milk and eggs", join }, texts);
   expect([...files.values()].map((one) => one.text).sort()).toEqual(["Bread, Milk", "Milk and eggs"]);
   expect(files.get(NOTE)?.text).toBe("Bread, Milk");
 });

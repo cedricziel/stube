@@ -1,3 +1,5 @@
+import type { NoteTexts } from "./texts/note.ts";
+
 interface Unsaved {
   readonly name: string;
   /** Whether some text is in no file yet. */
@@ -13,6 +15,11 @@ export class Asking {
   question = $state<string>();
   answer: (leave: boolean) => void = () => undefined;
   #leaving: Promise<boolean> | undefined;
+  readonly #texts: NoteTexts;
+
+  constructor(texts: NoteTexts) {
+    this.#texts = texts;
+  }
 
   leave(note: Unsaved): Promise<boolean> {
     return (this.#leaving ??= this.#ask(note).finally(() => {
@@ -26,7 +33,7 @@ export class Asking {
       this.answer = resolve;
     });
     const slow = setTimeout(() => {
-      this.question = `${name} is still being saved.`;
+      this.question = this.#texts.leave.saving(name);
     }, 1000);
     let over = false;
     const attempt = async (): Promise<void> => {
