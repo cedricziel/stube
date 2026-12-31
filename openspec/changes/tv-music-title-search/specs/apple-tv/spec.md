@@ -48,3 +48,8 @@ The Apple TV SHALL let a viewer search the authorized Music track list by title 
 
 - **WHEN** the viewer signs out or relaunches the app
 - **THEN** the Music shelf starts with no saved search text or history
+
+#### Scenario: Focus the next page
+
+- **WHEN** Load more returns new tracks
+- **THEN** focus moves to the first new result after excluding duplicates, without changing the submitted title
