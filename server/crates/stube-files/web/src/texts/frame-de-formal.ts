@@ -18,9 +18,9 @@ export const frame: FrameTexts = {
     noFolder: "Öffnen Sie einen Ordner, um etwas hochzuladen.",
     viewOnly: (folder) => `Sie können „${folder}“ nur ansehen.`,
     searching: "Schließen Sie die Suche, um einem Ordner Dateien hinzuzufügen.",
-    noAdding: (folder) => `Sie dürfen in „${folder}“ keine Dateien hinzufügen.`,
+    noAdding: (folder) => `Sie dürfen zu „${folder}“ keine Dateien hinzufügen.`,
     noAddingNow: (folder) =>
-      `Sie dürfen in „${folder}“ keine Dateien mehr hinzufügen.`,
+      `Sie dürfen zu „${folder}“ keine Dateien mehr hinzufügen.`,
     noAccess: (folder) => `Sie haben keinen Zugriff mehr auf „${folder}“.`,
     unchecked: (folder) =>
       `„${folder}“ konnte nicht geprüft werden. Versuchen Sie es noch einmal.`,
@@ -29,7 +29,7 @@ export const frame: FrameTexts = {
     ...de.move,
     choose: "Wählen Sie einen Ordner als Ziel.",
     notItem: (name) => `Sie dürfen „${name}“ nicht verschieben.`,
-    notInto: (folder) => `Sie dürfen in „${folder}“ nichts hinzufügen.`,
+    notInto: (folder) => `Sie dürfen zu „${folder}“ nichts hinzufügen.`,
   },
   link: {
     ...de.link,
