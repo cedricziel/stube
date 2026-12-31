@@ -22,6 +22,7 @@ final class HubNativeContext implements host.NativeModuleContext {
     required this.theme,
     this.onBadge,
     this.onConnectPhone,
+    this.onNavigate,
     String path = '/',
   }) : _route = host.ModuleRoute(path: path);
 
@@ -46,6 +47,9 @@ final class HubNativeContext implements host.NativeModuleContext {
   /// Shows how to connect a phone to the module and answers whether it did, or null when the app
   /// has no such page.
   final bool Function()? onConnectPhone;
+
+  /// Hears that the module moved to another page, which is now [route].
+  final void Function()? onNavigate;
 
   /// Where `progress` rows go, or null when the app shows none.
   final ModuleProgressSink? progressSink;
@@ -158,8 +162,12 @@ final class HubNativeContext implements host.NativeModuleContext {
   Stream<host.ModuleRoute> get routeChanges => _routes.stream;
 
   @override
-  void navigate(String path, {bool replace = false}) =>
-      throw UnsupportedError('Hub does not route inside Photos yet');
+  void navigate(String path, {bool replace = false}) {
+    if (ended || path == _route.path) return;
+    // The module already shows the page, so `routeChanges` stays quiet.
+    _route = host.ModuleRoute(path: path);
+    onNavigate?.call();
+  }
 
   @override
   host.ModuleIntent? get intent => null;

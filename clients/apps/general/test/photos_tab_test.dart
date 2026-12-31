@@ -44,6 +44,7 @@ void main() {
   late AccountSessions sessions;
   late WebSessionCleanup cleanup;
   late List<Uri> launched;
+  final offers = <Uri?>[];
   final signedOut = <String?>[];
   var signInAgain = 0;
 
@@ -52,7 +53,12 @@ void main() {
     households = HouseholdServer();
     households.modules[homeId] = [
       navModule('files', 'Files', icon: 'folder'),
-      navModule('photos', 'Photos', icon: 'photos'),
+      navModule(
+        'photos',
+        'Photos',
+        icon: 'photos',
+        routes: ['/photos/asset/{id}', '/photos/albums', '/photos/album/{id}'],
+      ),
     ];
     households.modules[cabinId] = [
       navModule('photos', 'Photos', icon: 'photos'),
@@ -106,6 +112,7 @@ void main() {
           sharedLinks: inbox,
           incomingLinks: links,
           loadHostPage: assets == null ? null : () async => assets!,
+          offerPage: (page) async => offers.add(page),
           openInBrowser: (url) async {
             launched.add(url);
             return true;
@@ -1922,16 +1929,25 @@ void main() {
           .household,
       homeId,
     );
+    const album = '/app/photos/album/stube:photos:album:$albumUuid';
+    expect(offers.last!.path, album);
     await tester.tap(find.byType(StubeMediaTile));
     await turnPage(tester);
     expect(find.byType(PhotosLibraryStillPreview), findsOneWidget);
+    expect(
+      offers.last!.path,
+      startsWith('/app/photos/asset/stube:photos:asset:'),
+    );
     await tester.tap(find.byTooltip('Back to album contents'));
     await turnPage(tester);
+    expect(offers.last!.path, album);
     await tester.tap(find.byTooltip('Back to Albums'));
     await idle(tester);
+    expect(offers.last!.path, '/app/photos/albums');
     expect(find.text('Hillside'), findsOneWidget);
     await tester.pageBack();
-    await idle(tester);
+    await turnPage(tester);
+    expect(offers.last!.path, '/app/photos');
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
     expect(
       server.requests.where((r) => r.path.endsWith('/albums')),
@@ -3694,9 +3710,23 @@ void main() {
     await idle(tester);
     await idle(tester);
     expect(inAlbum, findsNothing);
+    expect(offers.last!.path, '/app/photos/albums');
     await tester.pageBack();
     await idle(tester);
     expect(find.byType(PhotosLibraryScreen), findsOneWidget);
+    expect(launched, isEmpty);
+  });
+
+  testWidgets('albums_page_continues_from_another_device', (tester) async {
+    final links = IncomingLinks();
+    addTearDown(links.dispose);
+    await open(tester, links: links);
+    final albums = '${session.server.origin.origin}/app/photos/albums';
+    links.offer('dev.stube.general:/open?url=${Uri.encodeComponent(albums)}');
+    await idle(tester);
+    await idle(tester);
+    expect(find.widgetWithText(PhotosAlbumCard, 'Hillside'), findsOneWidget);
+    expect(offers.last!.path, '/app/photos/albums');
     expect(launched, isEmpty);
   });
 

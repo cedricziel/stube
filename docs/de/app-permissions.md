@@ -27,7 +27,7 @@ Das Bild zeigt die Android-Version dieser Seite.
 
 **Wenn du Nein sagst.** Die App kann deine Fotos und Videos nicht sichern. Du kannst **Nicht jetzt** wählen und die Sicherung später einrichten.
 
-![Die Seite, die sagt, dass der Zugriff auf Fotos und Videos aus ist, mit den Schaltflächen Einstellungen öffnen, Erneut prüfen und Nicht jetzt](../images/joining/de/photo-access-off.png)
+![Die Seite, die sagt, dass der Zugriff auf Fotos und Videos aus ist, mit den Schaltflächen Einstellungen öffnen, Noch einmal prüfen und Nicht jetzt](../images/joining/de/photo-access-off.png)
 
 **Später ändern.** Wähle auf der Seite oben **Einstellungen öffnen**. Erlaube den Zugriff, kehre zur App zurück und wähle **Noch einmal prüfen**. Du kannst auch die Einstellungen deines Handys öffnen und dort **Stube Photos** suchen.
 

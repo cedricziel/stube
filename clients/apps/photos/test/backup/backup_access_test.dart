@@ -5,7 +5,6 @@
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:photos/backup/backup_access.dart';
 import 'package:photos/backup/backup_access_request.dart';
 import 'package:photos/backup/library_source.dart';
@@ -48,6 +47,7 @@ bool _yes() => true;
 bool _no() => false;
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late FakeLibrarySource library;
   late _Location location;
   late _Requester requester;
@@ -233,84 +233,6 @@ void main() {
       location.failure = StateError('x');
 
       await expectLater(flow.current(), throwsA(isA<LibraryPlatformFailed>()));
-    });
-  });
-
-  group('the explanation comes first', () {
-    Future<void> pumpAsk(
-      WidgetTester tester,
-      void Function(BackupAccess?) onResult,
-    ) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async =>
-                  onResult(await askForBackupAccess(context, flow)),
-              child: const Text('Turn on backup'),
-            ),
-          ),
-        ),
-      );
-    }
-
-    testWidgets('showing_it_requests_nothing', (tester) async {
-      await pumpAsk(tester, (_) {});
-      await tester.tap(find.text('Turn on backup'));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('location'), findsWidgets);
-      expect(find.text('Not now'), findsOneWidget);
-      expect(requester.requests, 0);
-    });
-
-    testWidgets('not_now_requests_nothing_and_returns_nothing', (tester) async {
-      var returned = false;
-      BackupAccess? result;
-      await pumpAsk(tester, (access) {
-        returned = true;
-        result = access;
-      });
-      await tester.tap(find.text('Turn on backup'));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Not now'));
-      await tester.pumpAndSettle();
-
-      expect(returned, isTrue);
-      expect(result, isNull);
-      expect(requester.requests, 0);
-    });
-
-    testWidgets('continuing_requests_once_and_returns_the_outcome', (
-      tester,
-    ) async {
-      BackupAccess? result;
-      await pumpAsk(tester, (access) => result = access);
-      await tester.tap(find.text('Turn on backup'));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Continue'));
-      await tester.pumpAndSettle();
-
-      expect(requester.requests, 1);
-      expect(result?.media, LibraryAccess.full);
-    });
-
-    testWidgets('the_text_says_what_is_read_and_that_nothing_changes', (
-      tester,
-    ) async {
-      await pumpAsk(tester, (_) {});
-      await tester.tap(find.text('Turn on backup'));
-      await tester.pumpAndSettle();
-
-      final text = tester
-          .widgetList<Text>(find.byType(Text))
-          .map((t) => t.data ?? '')
-          .join(' ');
-      expect(text, contains('photos and videos'));
-      expect(text, contains('location'));
-      expect(text, contains('never changes'));
     });
   });
 

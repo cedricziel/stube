@@ -31,7 +31,12 @@ class StubeLicensesTile extends StatelessWidget {
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) {
-            final page = LicensePage(applicationName: appName);
+            // The page draws on the colour of cards, unlike every other page.
+            final theme = Theme.of(context);
+            final page = Theme(
+              data: theme.copyWith(cardColor: theme.scaffoldBackgroundColor),
+              child: LicensePage(applicationName: appName),
+            );
             return translated ? StubeTranslated(child: page) : page;
           },
         ),

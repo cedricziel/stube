@@ -69,8 +69,7 @@ void main() {
     });
 
     test('the_request_is_made_only_after_the_explanation', () {
-      // `requestAfterExplanation` is defined once and called by exactly two screens' own
-      // explanations: the dialog that returns early on "Not now", and the onboarding flow's
+      // `requestAfterExplanation` is defined once and called once: by the onboarding flow's
       // adapter, which the flow calls only after "Allow access" under its own explanation.
       final mentions = <String, int>{};
       for (final file in Directory('lib').listSync(recursive: true)) {
@@ -81,7 +80,7 @@ void main() {
         if (count > 0) mentions[file.path] = count;
       }
       expect(mentions, {
-        'lib/backup/backup_access_request.dart': 2,
+        'lib/backup/backup_access_request.dart': 1,
         'lib/photos_backup_onboarding_library.dart': 1,
       });
     });

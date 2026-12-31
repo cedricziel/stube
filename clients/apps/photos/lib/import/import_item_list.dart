@@ -147,7 +147,7 @@ class _ImportItemListState extends State<ImportItemList> {
   Future<void> _discard(ImportItemLine line) async {
     final shown = _shown;
     final says = ImportWords.of(context);
-    final sure = await showDialog<bool>(
+    final sure = await showStubeDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
         title: Text(says.discardTitle),

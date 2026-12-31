@@ -167,7 +167,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Der Wechsel zu Cabin hat nicht funktioniert. Du bist weiter in Flat.',
+        'Der Wechsel zu „Cabin“ hat nicht funktioniert. Du bist weiter in „Flat“.',
       ),
       findsOneWidget,
     );
@@ -464,7 +464,14 @@ void main() {
       expect(find.textContaining('Dieses Gerät'), findsOneWidget);
       check();
       await tap('Abmelden');
-      expect(find.textContaining('Stube web abmelden,'), findsOneWidget);
+      expect(
+        find.textContaining(
+          RegExp(
+            r'^Von Stube web abmelden\? Angemeldet seit \d+\. \S+ \d{4}, \d\d:\d\d\.$',
+          ),
+        ),
+        findsOneWidget,
+      );
       check();
       await tap('Jetzt abmelden');
       expect(server.sessionDeletes, 1);

@@ -256,25 +256,21 @@ class _AlbumShareViewState extends State<AlbumShareView> {
   Future<void> _remove(AlbumShare share, String? name) async {
     final says = AlbumShareWords.of(context);
     final cancel = AlbumWords.of(context).cancel;
-    final stop = await showDialog<bool>(
+    final stop = await showStubeDialog<bool>(
       context: context,
-      barrierLabel: StubeTranslated.materialOf(context)
-          .modalBarrierDismissLabel,
-      builder: (dialog) => StubeTranslated(
-        child: AlertDialog(
-          title: Text(says.stopQuestion(name)),
-          content: Text(_afterStopping(share, says)),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialog, false),
-              child: Text(cancel),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text(says.stop),
-            ),
-          ],
-        ),
+      builder: (dialog) => AlertDialog(
+        title: Text(says.stopQuestion(name)),
+        content: Text(_afterStopping(share, says)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(says.stop),
+          ),
+        ],
       ),
     );
     if (!_current || stop != true) return;

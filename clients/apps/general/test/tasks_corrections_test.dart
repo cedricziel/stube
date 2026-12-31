@@ -831,7 +831,7 @@ void main() {
       await say('Abbrechen');
 
       await say('Gelöschte Listen');
-      expect(find.textContaining('5 Aufgaben, bis 28.'), findsOneWidget);
+      expect(find.textContaining('5 Aufgaben · wird am 28.'), findsOneWidget);
       await say('Wiederherstellen');
       expect(
         find.text('Die Liste „Alt“ wurde wiederhergestellt.'),

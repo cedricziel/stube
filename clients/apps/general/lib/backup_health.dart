@@ -100,7 +100,8 @@ class _BackupHealthState extends State<BackupHealth> {
     if (_failed) {
       return StubeValueTile(
         icon: 'archive',
-        title: says.backupStatusAgain,
+        title: says.backupStatusFailed,
+        value: says.backupStatusAgain,
         onTap: _refresh,
       );
     }

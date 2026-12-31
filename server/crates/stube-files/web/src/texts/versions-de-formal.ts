@@ -8,7 +8,7 @@ export const versions: VersionsTexts = {
   problems: {
     ...du.problems,
     changed:
-      "Die Datei wurde geändert. Aktualisieren Sie die Versionen, bevor Sie eine wiederherstellen.",
+      "Die Datei wurde geändert. Laden Sie die Versionen neu, bevor Sie eine wiederherstellen.",
     unsure:
       "Das Wiederherstellen wurde nicht bestätigt. Versuchen Sie es noch einmal.",
   },

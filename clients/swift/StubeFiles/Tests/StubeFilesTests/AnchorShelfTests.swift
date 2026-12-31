@@ -26,8 +26,9 @@ private func anchor(_ states: [String]) async throws -> PlaceAnchor {
 
 @Test func anUnchangedAnchorKeepsItsToken() async throws {
     let shelf = shelf()
-    let first = try await shelf.token(for: anchor(["a"]))
-    #expect(try await shelf.token(for: anchor(["a"])) == first)
+    let same = try await anchor(["a"])
+    let first = try shelf.token(for: same)
+    #expect(try shelf.token(for: same) == first)
     #expect(try await shelf.token(for: anchor(["b"])) != first)
 }
 

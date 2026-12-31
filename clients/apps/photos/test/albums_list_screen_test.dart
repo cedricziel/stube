@@ -537,7 +537,7 @@ void main() {
     await chooseRefreshAlbums(tester);
     await settle(tester);
     expect(find.text('Family'), findsNothing);
-    expect(find.text('Sign in required'), findsOneWidget);
+    expect(find.text('Sign in again'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Sign out'),
       -100,

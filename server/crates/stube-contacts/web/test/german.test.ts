@@ -144,7 +144,7 @@ test("says in German that the server refused", async () => {
   const fake = await open();
   await screen.findByRole("option", { name: /Ada/ });
   fake.refuses = 403;
-  await menu("Aktualisieren");
+  await menu("Neu laden");
   expect(text(await screen.findByRole("alert"))).toBe(
     "Das ging nicht: „Refused“",
   );

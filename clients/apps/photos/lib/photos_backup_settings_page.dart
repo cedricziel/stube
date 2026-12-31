@@ -302,19 +302,15 @@ class _PhotosBackupSettingsPageState extends State<PhotosBackupSettingsPage> {
     required String words,
     required String confirm,
   }) async =>
-      await showDialog<bool>(
+      await showStubeDialog<bool>(
         context: context,
-        builder: (context) => StubeTranslated(
-          child: Builder(
-            builder: (context) => StubeConfirmDialog(
-              title: title,
-              body: Text(words),
-              cancelLabel: StubeTexts.of(context).cancel,
-              confirmLabel: confirm,
-              onCancel: () => Navigator.pop(context, false),
-              onConfirm: () => Navigator.pop(context, true),
-            ),
-          ),
+        builder: (context) => StubeConfirmDialog(
+          title: title,
+          body: Text(words),
+          cancelLabel: StubeTexts.of(context).cancel,
+          confirmLabel: confirm,
+          onCancel: () => Navigator.pop(context, false),
+          onConfirm: () => Navigator.pop(context, true),
         ),
       ) ??
       false;

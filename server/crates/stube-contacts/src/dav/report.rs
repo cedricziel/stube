@@ -2,7 +2,7 @@
 
 use super::{
     Books, Folder, IntoResponse, Response, Status,
-    discovery::{CARD, card_props, entry, xml},
+    discovery::{CARD, card_props},
     other_version,
 };
 use quick_xml::{
@@ -132,10 +132,10 @@ pub(super) async fn multiget(
                 remaining = left;
                 props.push(Property::text(data.clone(), source));
             }
-            result.push(entry(&path, props, &mode));
+            result.push(Entry::selected(&path, props, &mode));
         } else {
             result.push(Entry::status(path, Status::NOT_FOUND));
         }
     }
-    Ok(xml(&result))
+    Ok(result.answer().into_response())
 }

@@ -135,6 +135,9 @@ final class NativeModuleMount extends ChangeNotifier {
   /// The path a link asked for that the module hasn't taken, or empty.
   String get pendingPath => _pendingPath ?? '';
 
+  /// The path the module was last asked to show or said it shows.
+  String get route => _ctx?.route.path ?? '/';
+
   /// Whether the mount ended.
   bool get retired => _retired;
 
@@ -271,6 +274,9 @@ final class NativeModuleMount extends ChangeNotifier {
               if (live()) onBadge?.call(count);
             },
             onConnectPhone: () => live() && (onConnectPhone?.call() ?? false),
+            onNavigate: () {
+              if (live()) notifyListeners();
+            },
             theme: _theme,
             path: _pendingPath ?? '/',
           );

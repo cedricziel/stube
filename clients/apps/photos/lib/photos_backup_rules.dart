@@ -234,7 +234,7 @@ class _PhotosBackupRulesState extends State<PhotosBackupRules> {
               ),
             words.newAreShared,
           ].join('\n');
-    return await showDialog<bool>(
+    return await showStubeDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             scrollable: true,

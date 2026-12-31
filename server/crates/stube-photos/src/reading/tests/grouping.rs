@@ -18,13 +18,13 @@ fn stranger(number: usize) -> Vec<f32> {
 }
 
 impl World {
-    async fn with_faces_on() -> Self {
+    pub(super) async fn with_faces_on() -> Self {
         let world = Self::with(json!({"face_recognition": true}), true).await;
         world.kick().await;
         world
     }
 
-    async fn person(&self, name: Option<&str>, hidden: bool) -> Uuid {
+    pub(super) async fn person(&self, name: Option<&str>, hidden: bool) -> Uuid {
         let id = Uuid::now_v7();
         let mut tx = begin(self.test_db.db(), self.home).await;
         sqlx::query(
@@ -521,7 +521,7 @@ impl World {
     }
 
     /// The events about people since the last call: which, about whom, and what they say.
-    fn person_events(&self) -> Vec<(String, Uuid, String)> {
+    pub(super) fn person_events(&self) -> Vec<(String, Uuid, String)> {
         let events: Vec<_> = self.events.0.lock().unwrap().drain(..).collect();
         events
             .into_iter()

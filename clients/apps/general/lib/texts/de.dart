@@ -31,7 +31,7 @@ class GermanHubTexts extends HubTexts {
   @override
   String valueCopied(String label) => '$label kopiert';
   @override
-  String valueNotCopied(String label) => '$label: Kopieren ging nicht.';
+  String valueNotCopied(String label) => 'Das Kopieren hat nicht geklappt.';
   @override
   TasksTexts get tasksTexts => const GermanTasksTexts();
   @override
@@ -62,7 +62,7 @@ class GermanHubTexts extends HubTexts {
       'Melde dich noch einmal an, damit Stube Hub deine Apps lesen kann.';
   @override
   String leftHousehold(String household) =>
-      'Du hast $household verlassen. $signInAgain';
+      'Du hast „$household“ verlassen. $signInAgain';
   @override
   String get signedOutDataLeft =>
       'Du bist abgemeldet, aber einige gespeicherte Daten konnten nicht von diesem Gerät entfernt werden.';
@@ -149,15 +149,15 @@ class GermanHubTexts extends HubTexts {
   String get peopleAndRoles => 'Personen und Rollen';
   @override
   String noLongerMember(String household) =>
-      'Du bist kein Mitglied von $household mehr. Der Haushalt wurde aus deiner Liste entfernt.';
+      'Du bist kein Mitglied von „$household“ mehr. Der Haushalt wurde aus deiner Liste entfernt.';
   @override
   String householdNeedsSignIn(String household) =>
-      'Um $household zu öffnen, melde dich noch einmal an.';
+      'Um „$household“ zu öffnen, melde dich noch einmal an.';
   @override
   String householdNotSwitched(String household) =>
-      'Der Wechsel zu $household hat nicht funktioniert.';
+      'Der Wechsel zu „$household“ hat nicht funktioniert.';
   @override
-  String stillIn(String household) => 'Du bist weiter in $household.';
+  String stillIn(String household) => 'Du bist weiter in „$household“.';
   @override
   String get apps => 'Apps';
   @override
@@ -201,6 +201,9 @@ class GermanHubTexts extends HubTexts {
       : 'Adresse einer App';
   @override
   String get backups => 'Backups';
+  @override
+  String get backupStatusFailed =>
+      'Der Stand der Backups konnte nicht geladen werden.';
   @override
   String get backupStatusAgain => 'Serverstatus neu laden';
   @override
@@ -264,7 +267,7 @@ class GermanHubTexts extends HubTexts {
       'Jetzt bei „$household“. Anmeldedaten von Webseiten des vorherigen Haushalts '
       'konnten noch nicht entfernt werden. Stube Hub versucht es wieder.';
   @override
-  String switchingTo(String household) => 'Wechsel zu $household …';
+  String switchingTo(String household) => 'Wechsel zu „$household“ …';
   @override
   String notifications(int unread) =>
       unread < 1 ? 'Mitteilungen' : 'Mitteilungen, $unread ungelesen';
@@ -392,7 +395,7 @@ class GermanHubTexts extends HubTexts {
       'Deine Anmeldung für $app ist abgelaufen.';
   @override
   String appAddedLater(String app) =>
-      'Du hast dich angemeldet, bevor es die App $app gab. Melde dich erneut an, um sie zu verwenden.';
+      'Du hast dich angemeldet, bevor es die App $app gab. Melde dich noch einmal an, um sie zu verwenden.';
   @override
   String noAccess(String app) => 'Kein Zugriff auf $app';
   @override
@@ -590,7 +593,7 @@ class GermanHubTexts extends HubTexts {
       'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde etwas gelöscht, nicht mit dir geteilt oder gehört zu einem anderen Haushalt.',
     FilesLinkRefusal.unavailable => 'Der Link konnte nicht geprüft werden. Prüfe deine Verbindung und versuche es noch einmal.',
     FilesLinkRefusal.signInAgain =>
-      'Deine Anmeldung ist abgelaufen. Melde dich erneut an.',
+      'Deine Anmeldung ist abgelaufen. Melde dich noch einmal an.',
     FilesLinkRefusal.otherServer =>
       'Dieser Link gehört zu einem anderen Server. Hub öffnet nur Links zu $host.',
     FilesLinkRefusal.filesOff =>
@@ -639,7 +642,7 @@ class FormalGermanHubTexts extends GermanHubTexts {
       'Melden Sie sich noch einmal an, damit Stube Hub Ihre Apps lesen kann.';
   @override
   String leftHousehold(String household) =>
-      'Sie haben $household verlassen. $signInAgain';
+      'Sie haben „$household“ verlassen. $signInAgain';
   @override
   String get signedOutDataLeft =>
       'Sie sind abgemeldet, aber einige gespeicherte Daten konnten nicht von diesem Gerät entfernt werden.';
@@ -671,12 +674,12 @@ class FormalGermanHubTexts extends GermanHubTexts {
       'Ihre Haushalte konnten nicht geladen werden.';
   @override
   String noLongerMember(String household) =>
-      'Sie sind kein Mitglied von $household mehr. Der Haushalt wurde aus Ihrer Liste entfernt.';
+      'Sie sind kein Mitglied von „$household“ mehr. Der Haushalt wurde aus Ihrer Liste entfernt.';
   @override
   String householdNeedsSignIn(String household) =>
-      'Um $household zu öffnen, melden Sie sich noch einmal an.';
+      'Um „$household“ zu öffnen, melden Sie sich noch einmal an.';
   @override
-  String stillIn(String household) => 'Sie sind weiter in $household.';
+  String stillIn(String household) => 'Sie sind weiter in „$household“.';
   @override
   String get noBackupAdvice =>
       'Prüfen Sie, ob geplante Backups eingeschaltet sind und ein getrennter Speicher angeschlossen ist.';
@@ -725,7 +728,7 @@ class FormalGermanHubTexts extends GermanHubTexts {
       'Ihre Anmeldung für $app ist abgelaufen.';
   @override
   String appAddedLater(String app) =>
-      'Sie haben sich angemeldet, bevor es die App $app gab. Melden Sie sich erneut an, um sie zu verwenden.';
+      'Sie haben sich angemeldet, bevor es die App $app gab. Melden Sie sich noch einmal an, um sie zu verwenden.';
   @override
   String noAccessMeaning(String app) =>
       'Sie haben in diesem Haushalt keinen Zugriff auf $app. Bitten Sie einen Admin des Haushalts darum.';
@@ -793,7 +796,7 @@ class FormalGermanHubTexts extends GermanHubTexts {
       'Dieser Ordner oder diese Datei ist ${_inHousehold(household)} nicht verfügbar. Vielleicht wurde etwas gelöscht, nicht mit Ihnen geteilt oder gehört zu einem anderen Haushalt.',
     FilesLinkRefusal.unavailable => 'Der Link konnte nicht geprüft werden. Prüfen Sie Ihre Verbindung und versuchen Sie es noch einmal.',
     FilesLinkRefusal.signInAgain =>
-      'Ihre Anmeldung ist abgelaufen. Melden Sie sich erneut an.',
+      'Ihre Anmeldung ist abgelaufen. Melden Sie sich noch einmal an.',
     _ => super.linkRefused(
       refusal,
       host: host,
