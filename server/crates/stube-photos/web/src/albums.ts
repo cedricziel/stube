@@ -3,7 +3,7 @@ import { ALBUM_PATH, idUnder } from "./routes.ts";
 import { clientOf, idempotent, type Schemas } from "./client.ts";
 import { localId, type TimelineAsset } from "./timeline.ts";
 import { en } from "./texts/en.ts";
-import type { PhotosTexts } from "./texts/index.ts";
+import { said, type PhotosTexts } from "./texts/index.ts";
 
 /** One album as the list shows it, `GET /api/photos/v1/albums`. */
 export type AlbumSummary = Schemas["PhotosAlbumSummary"];
@@ -42,7 +42,7 @@ export async function listAlbums(
   const { data } = await clientOf(api).GET("/api/photos/v1/albums", {
     params: { query: { filter, ...(limit ? { limit } : {}), ...(cursor ? { cursor } : {}) } },
     signal,
-    failure,
+    failure: said(failure),
   });
   return { items: data.items, nextCursor: data.next_cursor ?? null };
 }
@@ -116,7 +116,7 @@ export async function createAlbum(
     params: { header: idempotent(key) },
     body: bodyFor(draft),
     ...(signal ? { signal } : {}),
-    failure,
+    failure: said(failure),
   });
   return {
     id: album.id,
@@ -237,7 +237,7 @@ export async function getAlbum(
   const { data } = await clientOf(api).GET("/api/photos/v1/albums/{id}", {
     params: { path: { id: localId(id) } },
     signal,
-    failure,
+    failure: said(failure),
   });
   return data;
 }
@@ -334,7 +334,7 @@ export async function updateAlbum(
     },
     body: edit,
     ...(signal ? { signal } : {}),
-    failure: "The album could not be saved",
+    failure: said("The album could not be saved"),
   });
   return data;
 }
@@ -415,13 +415,13 @@ export async function listAlbumAssets(
   const { data, response } = await clientOf(api).GET("/api/photos/v1/albums/{id}/assets", {
     params: { path: { id: localId(id) }, query: cursor ? { cursor, limit: NEXT_PAGE } : since },
     signal,
-    failure,
+    failure: said(failure),
   });
   const body = data as Partial<typeof data> | null;
   // A page that is no list of photos is a failure like any other, never something for the screen.
   if (!Array.isArray(body?.items)) {
     throw new ProblemError(
-      { type: "about:blank", title: failure, status: response.status },
+      { type: "about:blank", title: said(failure), status: response.status },
       response,
     );
   }
@@ -491,7 +491,7 @@ export async function addToAlbum(
     params: { path: { id: localId(id) }, header: idempotent(key) },
     body: { assets: canonicalAssetIds(assetIds) },
     ...(signal ? { signal } : {}),
-    failure: "The photos could not be added",
+    failure: said("The photos could not be added"),
   });
   return data;
 }
@@ -541,7 +541,7 @@ export async function removeFromAlbum(
     params: { path: { id: localId(id) }, header: idempotent(key) },
     body: { assets: canonicalAssetIds(assetIds) },
     ...(signal ? { signal } : {}),
-    failure: "The photos could not be removed",
+    failure: said("The photos could not be removed"),
   });
   return data;
 }
