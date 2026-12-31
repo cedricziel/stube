@@ -5,6 +5,7 @@
 import { MAX_TITLE } from "./albums.ts";
 import type { Selection, Source } from "./library-source.ts";
 import { accepted } from "./upload-destination.ts";
+import { NOTES } from "./library-notes.ts";
 
 export interface Place {
   readonly latitude: number;
@@ -72,14 +73,14 @@ const OTHER_PHOTO = /\.(?:bmp|jp2|jxl|psd|svg|ico|srw|pef|x3f|nrw|raw|jfif|jpe)$
 const MP4 = /\.(?:m4v|mp)$/i;
 /** What a Mac adds to a ZIP for its own use: these look like pictures and details, but are neither. */
 const MAC = /(?:^|\/)(?:__MACOSX\/|\._[^/]*$)/;
-const NO_DETAILS = "No details found in the export";
-const BROKEN = "Its details could not be read";
+const NO_DETAILS = NOTES.noDetails;
+const BROKEN = NOTES.broken;
 /** The line of a JSON file that nobody could read, whether or not a picture needs it. */
-export const UNREAD = "This file could not be read";
-export const UNSURE = "The export cut its name off, so the details may belong to another picture. They are not added";
+export const UNREAD = NOTES.unread;
+export const UNSURE = NOTES.unsure;
 export const NO_PICTURE =
-  "No picture certainly fits these details. Its part may be missing, or the export cut its name off.";
-const IN_TRASH = "In the trash of the export";
+  NOTES.noPicture;
+const IN_TRASH = NOTES.inTrash;
 /** What exports hold besides pictures. */
 const PLAIN = /(?:\.(?:html?|css|js|txt|csv)|(?:^|\/)(?:\.DS_Store|Thumbs\.db|desktop\.ini))$/i;
 
@@ -393,7 +394,7 @@ export async function readExport(
   for (const source of selection.sources) {
     const [folder, name] = split(source.path);
     if (MAC.test(source.path)) {
-      lines.push({ path: source.path, outcome: "other", note: "Made by a Mac for its own use", listed: false });
+      lines.push({ path: source.path, outcome: "other", note: NOTES.macFile, listed: false });
       continue;
     }
     const shows = accepted({ name, type: "" }) || MP4.test(name);
@@ -425,7 +426,7 @@ export async function readExport(
       lines.push({
         path: source.path,
         outcome: "other",
-        note: plain ? "Not a picture or video" : "Stube does not know this type",
+        note: plain ? NOTES.notMedia : NOTES.unknownType,
         listed: !plain,
       });
     }
@@ -479,14 +480,14 @@ export async function readExport(
         lender !== null
           ? `Left out because ${lender} is in the trash of the export`
           : unsure
-            ? "Left out as in the trash of the export. Its name is cut off, so another picture may be meant."
+            ? NOTES.trashedName
             : IN_TRASH;
       for (const { path } of m.sources) lines.push({ path, outcome: "trash", note, listed: lender !== null || unsure });
       continue;
     }
     const note =
       m.kind === "other"
-        ? "Photos cannot show this type. It is kept in Files."
+        ? NOTES.onlyFiles
         : !m.json
           ? m.unsure
             ? UNSURE
@@ -494,9 +495,9 @@ export async function readExport(
           : m.json.kind === "broken"
             ? BROKEN
             : m.json.details?.taken === null
-              ? "The export has no date for it"
+              ? NOTES.noDate
               : m.video && (m.json.details?.caption || m.json.details?.place)
-                ? "Photos does not show a video’s place or caption from the export yet. They are kept beside it."
+                ? NOTES.videoPlace
                 : null;
     for (const source of m.sources)
       items.push({
@@ -515,7 +516,7 @@ export async function readExport(
   const used = new Set(media.flatMap((m) => m.json?.sources ?? []));
   for (const json of jsons) {
     const path = pathOf(json);
-    if (json.kind === "none") lines.push({ path, outcome: "other", note: "Describes no picture", listed: false });
+    if (json.kind === "none") lines.push({ path, outcome: "other", note: NOTES.describesNothing, listed: false });
     else {
       const placed = json.kind === "folder" || json.sources.some((source) => used.has(source));
       const note = json.kind === "broken" ? UNREAD : placed ? null : NO_PICTURE;

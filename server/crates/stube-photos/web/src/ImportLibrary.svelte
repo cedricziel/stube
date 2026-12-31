@@ -5,6 +5,7 @@
   import { sizeText } from "./download.ts";
   import { libraryImport as library } from "./library-imports.ts";
   import { receiptCsv, tally } from "./library-receipt.ts";
+  import { sayNote } from "./library-notes.ts";
   import { saveBlob } from "./save.ts";
   import { importTexts } from "./texts/import-en.ts";
 
@@ -19,13 +20,15 @@
     onlanded: () => void;
   } = $props();
 
+  const words = importTexts();
+
   // It goes through the window that opened last, and goes on once that closes.
   untrack(() => {
     library.attach({
       api: ctx.api,
       household: ctx.session.householdId,
       progress: (taskId, state) => {
-        ctx.progress(taskId, state);
+        ctx.progress(taskId, state?.label ? { ...state, label: sayNote(state.label, words) } : state);
       },
     });
   });
@@ -63,7 +66,6 @@
 
   /** More rows than this belong in the saved receipt. */
   const SHOWN = 200;
-  const words = importTexts();
 
   const busy = $derived(["reading", "checking", "running"].includes(view.phase));
   const summary = $derived(view.summary);
@@ -92,7 +94,7 @@
   );
   const names = (all: readonly string[]): string =>
     all.length > 5 ? words.andMore(all.slice(0, 5).join(", "), all.length - 5) : all.join(", ");
-  const results = $derived(view.phase === "finished" ? tally(library.receipt()) : []);
+  const results = $derived(view.phase === "finished" ? tally(library.receipt(), words) : []);
   const waiting = $derived(
     view.phase === "reading"
       ? words.reading
@@ -113,7 +115,7 @@
           <li>
             <bdi>{album.title}</bdi> · {words.albumHolds(album.count)}{album.existing
               ? ` · ${words.addedToYours}`
-              : ""}{album.note ? ` · ${album.note}` : ""}
+              : ""}{album.note ? ` · ${sayNote(album.note, words)}` : ""}
           </li>
         {/each}
       </ul>
@@ -146,7 +148,7 @@
       <summary>{words.attention(summary.attention.length)}</summary>
       <ul>
         {#each summary.attention.slice(0, SHOWN) as item, index (index)}
-          <li><bdi>{item.path}</bdi> · {item.note}</li>
+          <li><bdi>{item.path}</bdi> · {sayNote(item.note, words)}</li>
         {/each}
       </ul>
       {#if summary.attention.length > SHOWN}
@@ -168,7 +170,7 @@
       aria-label={words.zips}
       onchange={choose}
     />
-    {#if view.reason}<p role="alert">{view.reason}</p>{/if}
+    {#if view.reason}<p role="alert">{sayNote(view.reason, words)}</p>{/if}
     {#if view.phase === "choose"}
       <p>{words.intro}</p>
       <p>{words.private}</p>
@@ -256,7 +258,7 @@
       {#if view.phase !== "ready"}
         <Button
           onclick={() => {
-            saveBlob(new Blob([receiptCsv(library.receipt())], { type: "text/csv" }), "library-import-receipt.csv");
+            saveBlob(new Blob([receiptCsv(library.receipt(), words)], { type: "text/csv" }), "library-import-receipt.csv");
           }}
         >
           {words.save}

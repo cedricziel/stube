@@ -2,12 +2,20 @@
  * The texts of the dialog that imports an exported library, fetched with it. What the import itself
  * finds about single files is worded where it is found.
  */
+import type { NoteKey } from "../library-notes.ts";
 import { photosTexts } from "./index.ts";
 
 const number = new Intl.NumberFormat("en");
 const things = (count: number, one: string, many = `${one}s`): string =>
   `${number.format(count)} ${count === 1 ? one : many}`;
 const is = (count: number): string => (count === 1 ? "is" : "are");
+
+export interface NoteTexts {
+  readonly fixed: Readonly<Record<NoteKey, string>>;
+  readonly trashedWith: (name: string) => string;
+  readonly notAdded: (count: number) => string;
+  readonly notThere: (count: number) => string;
+}
 
 export const importEn = {
   locale: "en",
@@ -83,6 +91,9 @@ export const importEn = {
   addDetails: (count: number): string => `Add details to ${things(count, "item")}`,
   fill: "Fill albums",
   finish: "Done",
+  csv: { file: "File", result: "Result", note: "Note" },
+  /** How the sentences of `library-notes.ts` are said; English says them as they are. */
+  notes: undefined as NoteTexts | undefined,
 };
 
 export type ImportTexts = typeof importEn;
