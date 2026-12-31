@@ -1,6 +1,7 @@
 import { albumPhotosDeFormal } from "./album-photos-de.ts";
 import { addAlbumDeFormal } from "./add-de.ts";
 import { phonesDeFormal } from "./phones-de.ts";
+import { uploadDeFormal } from "./upload-de.ts";
 import { importDeFormal } from "./import-de.ts";
 import { albumPageDeFormal } from "./album-de.ts";
 import { albumsDeFormal } from "./albums-de.ts";
@@ -14,6 +15,7 @@ export const deFormal: PhotosTexts = {
   albumPhotos: albumPhotosDeFormal,
   phones: phonesDeFormal,
   imports: importDeFormal,
+  upload: uploadDeFormal,
   addAlbum: addAlbumDeFormal,
   albumPage: albumPageDeFormal,
   add: { ...de.add, notAllowed: "Zu diesem Album können Sie nichts hinzufügen." },
