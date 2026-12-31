@@ -513,6 +513,16 @@ async fn a_deleted_person_stays_away_after_a_turn() {
         world.change(photo, &[turned]).await;
 
         assert_eq!(world.people(photo, ["Anna"]).await, [None]);
+        let mut tx = begin(world.test_db.db(), world.home).await;
+        let is_of_this_picture: bool = sqlx::query_scalar(
+            "SELECT s.asset_revision = a.revision FROM m_photos.ml_face_suppressions s \
+             JOIN m_photos.assets a ON a.id = s.asset_id WHERE a.id = $1",
+        )
+        .bind(photo)
+        .fetch_one(tx.conn())
+        .await
+        .unwrap();
+        assert!(is_of_this_picture);
     }
 }
 

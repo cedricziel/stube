@@ -30,7 +30,7 @@ async fn remove(
 ) -> Result<(), Problem> {
     let ctx = store.ctx()?;
     let who = [person];
-    let (mut tx, _) = begin_with_faces(ctx, scope, principal, "delete", (&who, &who)).await?;
+    let (mut tx, _) = begin_with_faces(ctx, scope, principal, "delete", (&who, &who), true).await?;
     // Read last: what the caller sees may have changed while this waited.
     let photos = store.seen(&mut tx, principal).await?.1.seen().0;
     people::all_seen(&mut tx, &photos, &who).await?;

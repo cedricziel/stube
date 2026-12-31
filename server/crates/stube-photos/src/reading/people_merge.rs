@@ -79,7 +79,7 @@ async fn merge(
     let everybody: BTreeSet<Uuid> = sources.iter().copied().chain([target]).collect();
     let everybody = Vec::from_iter(everybody);
     let (mut tx, names) =
-        begin_with_faces(ctx, scope, principal, "edit", (sources, &everybody)).await?;
+        begin_with_faces(ctx, scope, principal, "edit", (sources, &everybody), false).await?;
     // Read last: what the caller sees may have changed while this waited.
     let (_, seen) = store.seen(&mut tx, principal).await?;
     people::all_seen(&mut tx, &seen.seen().0, &everybody).await?;
@@ -111,13 +111,15 @@ async fn merge(
 type Names = Vec<(Uuid, Option<String>)>;
 
 /// Begins a change of all faces of `sources` by a caller with `permission`: these faces and
-/// `everybody` are locked. Whether the caller sees them is not known yet.
+/// `everybody` are locked. `with_photos` locks the photos of the faces of `sources` before them,
+/// for a change that refers to these photos. Whether the caller sees them is not known yet.
 pub(super) async fn begin_with_faces(
     ctx: &ModuleCtx,
     scope: &TxScope,
     principal: &Principal,
     permission: &str,
     (sources, everybody): (&[Uuid], &[Uuid]),
+    with_photos: bool,
 ) -> Result<(HouseholdTx, Names), Problem> {
     let is_on = faces_are_on(ctx, scope).await?;
     for _ in 0..ATTEMPTS {
@@ -126,13 +128,55 @@ pub(super) async fn begin_with_faces(
         if !is_on {
             return Err(faces_disabled());
         }
+        let failed = |error| Problem::internal(&error);
+        let photos = if with_photos {
+            Some(lock_photos(&mut tx, sources).await.map_err(failed)?)
+        } else {
+            None
+        };
         let locked = lock(&mut tx, sources, everybody).await;
-        let (names, are_all) = locked.map_err(|error| Problem::internal(&error))?;
-        if are_all {
+        let (names, are_all) = locked.map_err(failed)?;
+        let is_in_these = match &photos {
+            Some(photos) => is_only_in(&mut tx, sources, photos).await.map_err(failed)?,
+            None => true,
+        };
+        if are_all && is_in_these {
             return Ok((tx, names));
         }
     }
     Err(Problem::core(CoreProblem::Conflict).not_replayable())
+}
+
+/// Locks the photos with a face of `people`. Not `FOR KEY SHARE`, which whoever deletes a photo
+/// does not wait for until they already hold its faces.
+async fn lock_photos(tx: &mut HouseholdTx, people: &[Uuid]) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM m_photos.assets WHERE household_id = $1 AND id IN ( \
+           SELECT asset_id FROM m_photos.ml_faces \
+           WHERE household_id = $1 AND person_id = ANY($2)) \
+         ORDER BY id FOR SHARE",
+    )
+    .bind(tx.household())
+    .bind(people)
+    .fetch_all(tx.conn())
+    .await
+}
+
+/// Whether `people`, who are locked, have no face outside of `photos`.
+async fn is_only_in(
+    tx: &mut HouseholdTx,
+    people: &[Uuid],
+    photos: &[Uuid],
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT FROM m_photos.ml_faces \
+           WHERE household_id = $1 AND person_id = ANY($2) AND asset_id <> ALL($3))",
+    )
+    .bind(tx.household())
+    .bind(people)
+    .bind(photos)
+    .fetch_one(tx.conn())
+    .await
 }
 
 /// Locks the faces that a merge changes or that were said not to be one of `sources`, and then

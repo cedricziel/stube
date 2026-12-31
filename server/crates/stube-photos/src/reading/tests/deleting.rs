@@ -138,7 +138,7 @@ async fn a_deletion_waits_for_a_photo_that_is_being_deleted() {
         .unwrap();
 
     let finish = async {
-        wait_for_lock_waiter(world.test_db.db(), "ml_faces").await;
+        wait_for_lock_waiter(world.test_db.db(), "m_photos.assets").await;
         let left = world.reading.people_left(&mut deletion, &people);
         left.await.unwrap();
         deletion.commit().await.unwrap();
@@ -147,4 +147,56 @@ async fn a_deletion_waits_for_a_photo_that_is_being_deleted() {
     assert_eq!(status, 204);
     let photos: Vec<Uuid> = world.removed().await.into_iter().map(|r| r.0).collect();
     assert_eq!(photos, [stays]);
+}
+
+/// The deletion needs the photo for the place that it keeps, so it takes no face before it.
+#[tokio::test]
+async fn a_deletion_that_waits_for_a_photo_holds_no_face() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let ex = world.person(Some("Ex"), false).await;
+    let changed = world.shows(ex, &alice).await;
+    let other = world.shows(ex, &alice).await;
+    let other = world.face_in(other).await;
+    let mut change = begin(world.test_db.db(), world.home).await;
+    sqlx::query("SELECT FROM m_photos.assets WHERE id = $1 FOR UPDATE")
+        .bind(changed)
+        .execute(change.conn())
+        .await
+        .unwrap();
+
+    let finish = async {
+        wait_for_lock_waiter(world.test_db.db(), "m_photos.assets").await;
+        let free = "SELECT FROM m_photos.ml_faces WHERE id = $1 FOR UPDATE NOWAIT";
+        let free = sqlx::query(free).bind(other).execute(change.conn()).await;
+        free.unwrap();
+        change.commit().await.unwrap();
+    };
+    let (status, ()) = tokio::join!(world.delete_person(&alice, ex), finish);
+    assert_eq!(status, 204);
+    assert_eq!(world.removed().await.len(), 2);
+}
+
+#[tokio::test]
+async fn whoever_loses_sight_of_a_person_during_the_deletion_does_not_delete_them() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let ex = world.person(Some("Ex"), false).await;
+    let photo = world.shows(ex, &alice).await;
+    let face = world.face_in(photo).await;
+    let mut held = begin(world.test_db.db(), world.home).await;
+    sqlx::query("SELECT FROM m_photos.ml_faces WHERE id = $1 FOR UPDATE")
+        .bind(face)
+        .execute(held.conn())
+        .await
+        .unwrap();
+
+    let hide = async {
+        wait_for_lock_waiter(world.test_db.db(), "ml_faces").await;
+        world.hide(photo, &alice).await;
+        held.commit().await.unwrap();
+    };
+    let (status, ()) = tokio::join!(world.delete_person(&alice, ex), hide);
+    assert_eq!(status, 404);
+    assert_eq!(world.persons().await, 1);
 }
