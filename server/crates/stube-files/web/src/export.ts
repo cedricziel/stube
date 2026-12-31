@@ -1,6 +1,7 @@
 import type { ApiAccess } from "@stube/sdk";
 import { fileContent, getChanges, listChildren } from "./api.ts";
 import { hashInWorker } from "./hash.ts";
+import type { ExportTexts } from "./texts/export-en.ts";
 
 export interface ExportResult {
   directory: string;
@@ -30,6 +31,7 @@ export async function exportFolder(
   parent: FileSystemDirectoryHandle,
   signal: AbortSignal,
   progress: (path: string) => void,
+  t: ExportTexts["issues"],
 ): Promise<ExportResult> {
   const directory = `Stube-${crypto.randomUUID()}`;
   const result: ExportResult = { directory, verified: 0, issues: [] };
@@ -47,9 +49,7 @@ export async function exportFolder(
       since ??= listing.state;
     } catch {
       signal.throwIfAborted();
-      issues.push(
-        `${prefix.slice(0, -1) || "Selected folder"}: could not list folder`,
-      );
+      issues.push(t.unlisted(prefix.slice(0, -1)));
       continue;
     }
     for (const item of listing.items) {
@@ -57,7 +57,7 @@ export async function exportFolder(
       const path = prefix + item.name;
       progress(path);
       if (item.origin !== "managed") {
-        issues.push(`${path}: external item`);
+        issues.push(t.external(path));
         continue;
       }
       try {
@@ -66,7 +66,7 @@ export async function exportFolder(
           const extension = /\.[a-z0-9]{1,16}$/i.exec(name)?.[0] ?? "";
           name = `${crypto.randomUUID()}${extension}`;
           if (await occupied(dir, name)) throw new Error("Destination exists");
-          issues.push(`${path}: name conflict, using ${name}`);
+          issues.push(t.renamed(path, name));
         }
         if (item.kind === "folder") {
           const child = await dir.getDirectoryHandle(name, { create: true });
@@ -74,7 +74,7 @@ export async function exportFolder(
           continue;
         }
         if (!item.blake3) {
-          issues.push(`${path}: no checksum`);
+          issues.push(t.noChecksum(path));
           continue;
         }
         const { body } = await fileContent(api, item.id, false, signal);
@@ -92,13 +92,10 @@ export async function exportFolder(
         signal.throwIfAborted();
         const hash = await hashInWorker(saved, signal);
         if (hash === item.blake3) result.verified++;
-        else
-          issues.push(
-            `${path}: ${hash ? "checksum mismatch" : "could not verify"}`,
-          );
+        else issues.push(hash ? t.mismatch(path) : t.unverified(path));
       } catch {
         signal.throwIfAborted();
-        issues.push(`${path}: could not copy`);
+        issues.push(t.notCopied(path));
       }
     }
   }
@@ -107,16 +104,14 @@ export async function exportFolder(
       ? await getChanges(api, space, since, signal).catch(() => null)
       : null;
     signal.throwIfAborted();
-    if (!changes) issues.push("Could not check for changes during export.");
+    if (!changes) issues.push(t.changesUnknown);
     else if (
       changes.has_more ||
       changes.created.length ||
       changes.updated.length ||
       changes.destroyed.length
     )
-      issues.push(
-        "Space changed during export. Check for edits and export again.",
-      );
+      issues.push(t.changed);
   }
   return result;
 }

@@ -58,6 +58,15 @@ export const frame: FrameTexts = {
         "Öffne einen Ordner und füge",
         "Öffnen Sie einen Ordner und fügen Sie",
       ),
+  scans: {
+    ...de.scans,
+    notSaved: (why) =>
+      why === null
+        ? "Nicht gespeichert. Prüfen Sie die Verbindung und versuchen Sie es noch einmal."
+        : de.scans.notSaved(why),
+    about:
+      "Die Suche findet dann auch gescannte PDF-Dateien, und zwar über die deutschen oder englischen Wörter darauf. Wenn Sie das ausschalten, werden die schon gelesenen Wörter gelöscht. Ihre Dateien bleiben, wie sie sind. Das gilt für alle im Haushalt.",
+  },
   note: {
     ...de.note,
     discardFirst:

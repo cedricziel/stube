@@ -94,6 +94,9 @@ final _textScale = double.parse(
   const String.fromEnvironment('PHOTOS_SCREEN_TEXT', defaultValue: '1'),
 );
 const _pixelRatio = 3.0;
+
+/// How wide [_thumbnail] draws a grid picture; a preview is larger.
+const _thumbnailWidth = 64;
 const _syntheticThumbnailColors = {
   '00000000-0000-7000-8000-000000000001': 0xffb5122f,
   '00000000-0000-7000-8000-000000000002': 0xff99c62c,
@@ -696,6 +699,27 @@ void main() {
           hasLength(greaterThanOrEqualTo(3)),
           reason: 'synthetic thumbnails are decoded, one also on the cover',
         );
+        // The grid's thumbnails alone make three, so the cover is waited for by itself,
+        // and until its preview has taken the place of the thumbnail.
+        // Large text on a small phone leaves the header without a cover.
+        final arch = find.descendant(
+          of: find.byType(AlbumCoverHeader),
+          matching: find.byType(PhotosAlbumCover),
+        );
+        if (arch.evaluate().isNotEmpty) {
+          bool covered() => tester
+              .widgetList<RawImage>(
+                find.descendant(of: arch, matching: find.byType(RawImage)),
+              )
+              .map((picture) => picture.image?.width ?? 0)
+              .any(
+                (width) => _forcePreviewUnavailable
+                    ? width > 0
+                    : width > _thumbnailWidth,
+              );
+          await settle(tester, done: covered);
+          expect(covered(), isTrue, reason: 'the cover is decoded');
+        }
         if (screen == 'album-share') {
           tester
               .widget<IconButton>(
@@ -1178,7 +1202,7 @@ Future<Uint8List> _thumbnail(String seed) async {
   final picture = recorder.endRecording();
   final image = await (large
       ? picture.toImage(1280, 960)
-      : picture.toImage(64, 64));
+      : picture.toImage(_thumbnailWidth, _thumbnailWidth));
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   final result = bytes!.buffer.asUint8List();
   image.dispose();

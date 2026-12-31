@@ -1506,7 +1506,7 @@ void main() {
   );
 
   testWidgets(
-    'photos_library_still_back_across_a_day_heading_reveals_the_next_groups_tile_to_its_nearest_edge',
+    'photos_library_still_back_across_a_day_reveals_the_next_days_tile_to_its_nearest_edge',
     (tester) async {
       final rig = await _Rig.open(tester, secondDayFrom: 30);
       while (rig.tile(29).evaluate().isEmpty) {
@@ -1547,8 +1547,8 @@ void main() {
       final across = next.top - tester.getRect(rig.tile(29)).bottom;
       expect(
         across,
-        greaterThan(within + 8),
-        reason: 'a day heading sits between',
+        closeTo(within, 0.01),
+        reason: 'no room is kept between two days',
       );
       expect(rig.focusedIn(rig.tile(30)), isTrue);
     },

@@ -16,16 +16,24 @@ import { cannotAdd, failureSentence, refOf } from "../src/moves.ts";
 import NameDialog from "../src/NameDialog.svelte";
 import NoteEditor from "../src/NoteEditor.svelte";
 import { Coming } from "../src/notes/adding.svelte.ts";
+import { bills as duBills } from "../src/texts/bills-de.ts";
+import { bills as formalBills } from "../src/texts/bills-de-formal.ts";
 import { dialogs as duDialogs } from "../src/texts/dialogs-de.ts";
 import { dialogs as formalDialogs } from "../src/texts/dialogs-de-formal.ts";
 import { editor as duEditor } from "../src/texts/editor-de.ts";
 import { editor as formalEditor } from "../src/texts/editor-de-formal.ts";
+import { exporting as duExporting } from "../src/texts/export-de.ts";
+import { exporting as formalExporting } from "../src/texts/export-de-formal.ts";
 import { files as duFiles } from "../src/texts/files-de.ts";
 import { files as formalFiles } from "../src/texts/files-de-formal.ts";
 import { frame as duFrame } from "../src/texts/frame-de.ts";
 import { frame as formalFrame } from "../src/texts/frame-de-formal.ts";
 import { handed as duHanded } from "../src/texts/handed-de.ts";
 import { handed as formalHanded } from "../src/texts/handed-de-formal.ts";
+import { letters as duLetters } from "../src/texts/letters-de.ts";
+import { letters as formalLetters } from "../src/texts/letters-de-formal.ts";
+import { mounts as duMounts } from "../src/texts/mounts-de.ts";
+import { mounts as formalMounts } from "../src/texts/mounts-de-formal.ts";
 import { note as du } from "../src/texts/note-de.ts";
 import { note as formal } from "../src/texts/note-de-formal.ts";
 import { window as duWindow } from "../src/texts/notes-de.ts";
@@ -35,6 +43,10 @@ import { paper as duPaper } from "../src/texts/paper-de.ts";
 import { paper as formalPaper } from "../src/texts/paper-de-formal.ts";
 import { paperwork as duPaperwork } from "../src/texts/paperwork-de.ts";
 import { paperwork as formalPaperwork } from "../src/texts/paperwork-de-formal.ts";
+import { requests as duRequests } from "../src/texts/requests-de.ts";
+import { requests as formalRequests } from "../src/texts/requests-de-formal.ts";
+import { sync as duSync } from "../src/texts/sync-de.ts";
+import { sync as formalSync } from "../src/texts/sync-de-formal.ts";
 import { trash as duTrash } from "../src/texts/trash-de.ts";
 import { trash as formalTrash } from "../src/texts/trash-de-formal.ts";
 import { versions as duVersions } from "../src/texts/versions-de.ts";
@@ -45,10 +57,12 @@ import { UploadQueue } from "../src/upload.ts";
 import AddPaperwork from "../src/AddPaperwork.svelte";
 import Paperwork from "../src/Paperwork.svelte";
 import { Overtaken, refusal } from "../src/paperwork.ts";
+import Requests from "../src/Requests.svelte";
 import SearchPane from "../src/SearchPane.svelte";
 import SaveToFiles from "../src/SaveToFiles.svelte";
 import SharedCell from "../src/SharedCell.svelte";
 import Sidebar from "../src/Sidebar.svelte";
+import SyncReport from "../src/SyncReport.svelte";
 import { placeLink } from "../src/places.ts";
 import { restoreErrorMessage, restoredMessage } from "../src/trash-restore.ts";
 import Viewer from "../src/Viewer.svelte";
@@ -96,13 +110,19 @@ const FORMAL = {
   note: formal,
   notes: formalWindow,
   versions: formalVersions,
+  bills: formalBills,
   dialogs: formalDialogs,
   editor: formalEditor,
+  exporting: formalExporting,
   files: formalFiles,
   frame: formalFrame,
   handed: formalHanded,
+  letters: formalLetters,
+  mounts: formalMounts,
   paper: formalPaper,
   paperwork: formalPaperwork,
+  requests: formalRequests,
+  sync: formalSync,
   trash: formalTrash,
   viewer: formalViewer,
 };
@@ -750,6 +770,129 @@ it("notes_sender_date_and_amount_in_german", async () => {
   );
 });
 
+it("tells_in_german_which_macs_sync_a_folder", async () => {
+  const id = folderId(42);
+  const path = `/api/files/v1/folders/${pathId(id)}`;
+  const mac = "0190aa00-0000-7000-8000-000000abc123";
+  const headers = { Date: "Fri, 01 Jan 2021 10:05:00 GMT" };
+  const received_at = "2021-01-01T10:00:00Z";
+  const { container } = show(SyncReport, {
+    ctx: filesContext({
+      session: { locale: "de-x-formal" },
+      api: {
+        [`GET ${path}/sync-report`]: () =>
+          Response.json(
+            { state: "pending", received_at, stale: true },
+            { headers },
+          ),
+        [`GET ${path}/sync-pairings`]: () =>
+          Response.json(
+            {
+              items: [
+                {
+                  pairing_id: mac,
+                  label: "home",
+                  received_at,
+                  state: "reported",
+                  stale: true,
+                },
+              ],
+            },
+            { headers },
+          ),
+        [`POST ${path}/sync-pairings/${mac}/stop`]: () =>
+          problem(403, "urn:stube:problem:forbidden"),
+      },
+    }),
+    id,
+    label: "Reise",
+    formats: FORMATS,
+  });
+  fireEvent.click(
+    screen.getByRole("button", { name: "Synchronisierung prüfen" }),
+  );
+  await screen.findByText(
+    /^Veraltet\. Der Computer meldet ausstehende Änderungen\. Empfangen: 01\.01\.2021/,
+  );
+  const list = within(
+    await screen.findByRole("list", { name: "Macs für diesen Ordner" }),
+  );
+  list.getByText("Mac zu Hause · ABC123");
+  list.getByText("Zurzeit kein Kontakt. Letzter Kontakt vor 5 Minuten.");
+  expect(await axeViolations(container)).toEqual([]);
+  fireEvent.click(
+    list.getByRole("button", {
+      name: "Synchronisierung beenden: „Mac zu Hause · ABC123“",
+    }),
+  );
+  const asked = within(
+    await screen.findByRole("dialog", {
+      name: "Synchronisierung auf „Mac zu Hause · ABC123“ beenden?",
+    }),
+  );
+  asked.getByText(/^Nur dieser Mac wird gebeten, „Reise“ nicht mehr/);
+  fireEvent.click(
+    asked.getByRole("button", { name: "Synchronisierung beenden" }),
+  );
+  await screen.findByText(
+    "Der Server hat die Anfrage an „Mac zu Hause · ABC123“ abgelehnt. Prüfen Sie den Stand, bevor Sie es noch einmal versuchen.",
+  );
+  expect(duSync.contact([1, "day"], false)).toBe("Letzter Kontakt vor 1 Tag.");
+  expect(duSync.contact([3, "day"], false)).toBe(
+    "Letzter Kontakt vor 3 Tagen.",
+  );
+});
+
+it("asks_for_files_in_german", async () => {
+  const link = {
+    id: "lnk_0198c000-0000-7000-8000-000000000061",
+    role: "uploader",
+    object: { id: folderId(3), type: "files/folder", title: "Belege" },
+    expires_at: "2027-01-03T12:00:00Z",
+  };
+  const { container } = show(Requests, {
+    ctx: filesContext({
+      session: { locale: "de-x-formal" },
+      api: {
+        "GET /api/v1/share-links?mine=true&limit=200": {
+          items: [link],
+          next_cursor: null,
+        },
+        "POST /api/v1/share-links": {
+          ...link,
+          id: link.id.slice(0, -1) + "2",
+          url: "https://stube.test/s/#secret",
+        },
+        [`DELETE /api/v1/share-links/${link.id}`]: () =>
+          new Response(null, { status: 204 }),
+      },
+    }),
+    folder: folderId(3),
+    label: "Belege",
+    formats: FORMATS,
+    onclose: () => undefined,
+  });
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Dateianfragen" }),
+  );
+  await dialog.findByText(/^Gültig bis 03\.01\.2027/);
+  expect(container.textContent).toContain(
+    "Wer diesen Link hat, kann Dateien in den Ordner „Belege“ hochladen, dort aber nichts sehen",
+  );
+  expect(dialog.getByLabelText("Gültig für").textContent).toContain("7 Tage");
+  expect(await axeViolations(container)).toEqual([]);
+  fireEvent.click(dialog.getByRole("button", { name: "Link erstellen" }));
+  await dialog.findByLabelText("Link zum Hochladen");
+  dialog.getByText(/^Kopieren Sie diesen Link/);
+  fireEvent.click(
+    dialog.getByRole("button", {
+      name: "Anfrage 00000061 für „Belege“ beenden",
+    }),
+  );
+  await dialog.findByText(/^Die Anfrage wurde beendet\./);
+  dialog.getByRole("button", { name: "Fertig" });
+});
+
 it("names_the_places_in_german", () => {
   show(Sidebar, {
     places: [
@@ -860,6 +1003,14 @@ it("the_formal_texts_never_say_du", () => {
     books.readOnly(),
     books.removeAbout(true),
   ];
+  const disks = ({ advice, detach, readingKept }: typeof duMounts) => [
+    advice.held(1, "1"),
+    advice.held(2, "2"),
+    detach.failed("x", null),
+    readingKept("x", null),
+  ];
+  /** Its sentence about the last contact needs a number and a unit. */
+  const syncing = (texts: typeof duSync) => ({ ...texts, contact: undefined });
   const lists = ({ search }: typeof duFiles) => [
     search.about(null),
     search.count(0, false),
@@ -882,19 +1033,29 @@ it("the_formal_texts_never_say_du", () => {
       rest(du),
       long(du),
       duVersions,
+      duBills,
       duDialogs,
+      duExporting,
       duFiles,
       lists(duFiles),
       duFrame,
       around(duFrame),
       duHanded,
+      duMounts,
+      disks(duMounts),
       duHanded.save.again(2, "expired"),
       duEditor,
       dialog(duEditor),
       duPaper,
       duPaperwork,
       duPaperwork.letter.notNoted("x", false),
+      duLetters,
+      duLetters.cut(200, true, false),
+      duLetters.form.sureAbout("x"),
+      duFrame.scans.notSaved(null),
+      duRequests,
       duViewer,
+      syncing(duSync),
       duTrash,
       restoring(duTrash),
       askable(duWindow),
@@ -906,19 +1067,29 @@ it("the_formal_texts_never_say_du", () => {
       rest(formal),
       long(formal),
       formalVersions,
+      formalBills,
       formalDialogs,
+      formalExporting,
       formalFiles,
       lists(formalFiles),
       formalFrame,
       around(formalFrame),
       formalHanded,
+      formalMounts,
+      disks(formalMounts),
       formalHanded.save.again(2, "expired"),
       formalEditor,
       dialog(formalEditor),
       formalPaper,
       formalPaperwork,
       formalPaperwork.letter.notNoted("x", false),
+      formalLetters,
+      formalLetters.cut(200, true, false),
+      formalLetters.form.sureAbout("x"),
+      formalFrame.scans.notSaved(null),
+      formalRequests,
       formalViewer,
+      syncing(formalSync),
       formalTrash,
       restoring(formalTrash),
       askable(formalWindow),

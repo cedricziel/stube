@@ -10,6 +10,7 @@ import { canonicalLink } from "./link.ts";
 import { type Paperwork, decimal, isEmpty, justNoted } from "./paperwork.ts";
 import { locationOf } from "./search.ts";
 import type { FilesTexts } from "./texts/files.ts";
+import type { LettersTexts } from "./texts/letters-en.ts";
 
 export interface Filter {
   /** Four digits, or empty for all years. */
@@ -234,6 +235,7 @@ export async function tableOf(
   rows: readonly PaperworkFile[],
   spaces: readonly Space[],
   names: FilesTexts["places"],
+  head: LettersTexts["head"],
   signal: AbortSignal,
 ): Promise<string> {
   const folders = await foldersOf(ctx.api, rows, spaces, names, signal);
@@ -249,6 +251,5 @@ export async function tableOf(
       canonicalLink(ctx.api, ctx.basePath, row as Pick<FileNode, "id" | "kind">),
     ];
   });
-  const head = ["Name", "Folder", "Sender", "Date", "Amount", "Currency", "Link"];
   return `\uFEFF${[head, ...lines].map((cells) => `${cells.map(quoted).join(",")}\r\n`).join("")}`;
 }

@@ -24,7 +24,7 @@ Timeline bucket responses contain complete months and no cursor. Keep the bodies
 
 All months are one scrolling list, so finding an old photo is one drag, not one month at a time. The bucket list already has a count for every month; no server change is needed.
 
-`PhotosTimelineLayout` says where each month lies: a loaded month is measured from its day groups, an unloaded one is estimated as a month heading, one day heading and `ceil(count / columns)` rows. Day breaks are unknown until a body arrives, so heights are corrected then. The list grows both ways from an anchor at the photo the person looks at, so a correction above it does not move the view.
+`PhotosTimelineLayout` says where each month lies: a month is a month heading and `ceil(count / columns)` rows, loaded or not, because its days follow each other in the same rows. Heights change only when a body holds another number of photos than the index counted. The list grows both ways from an anchor at the photo the person looks at, so a correction above it does not move the view.
 
 While a refresh reads the index again, the list keeps the month names and counts, with no bodies, so the person keeps their place. Account change, access loss and errors drop those too.
 
@@ -46,7 +46,7 @@ The still viewer's Previous, Next and swipe follow the list's order into the nei
 
 Use the shared `StubeScaffold` and `StubeMediaGrid`. Library is the default destination, Albums is adjacent, and the trailing Account avatar opens the existing account-selection surface and has the accessible name Account. The Library has no search, backup, selection, viewer, upload, or other inactive affordance. A separate later task may reuse the still-preview flow only after mobile-apps 38.1 ships.
 
-At 390dp width, use three square columns with 20dp content insets and 4dp gutters. At 320dp width, use two square columns. Month headings may compact for short available height; day headings remain in normal content flow. Navigation controls stay reachable, and the last visible tile row remains above the app navigation bar and system insets. Use generated tokens for all presentation values; do not alter brand assets or the wording/gate in mobile-apps 38.1.
+At 390dp width, use three square columns with 20dp content insets and 4dp gutters. At 320dp width, use two square columns. Month headings may compact for short available height. There are no day headings: the first tile of each day carries a date chip, and a day heading for screen readers lies over its top corner. Navigation controls stay reachable, and the last visible tile row remains above the app navigation bar and system insets. Use generated tokens for all presentation values; do not alter brand assets or the wording/gate in mobile-apps 38.1.
 
 ## State and problem handling
 

@@ -5,6 +5,7 @@
   import { syncReport } from "./api.ts";
   import type { Formats } from "./format.ts";
   import SyncPairings from "./SyncPairings.svelte";
+  import { syncTexts } from "./texts/sync.ts";
 
   let {
     ctx,
@@ -13,6 +14,7 @@
     formats,
   }: { ctx: ModuleContext; id: string; label: string; formats: Formats } =
     $props();
+  const t = syncTexts();
   let pairings = $state<{ load: () => Promise<void> }>();
   const controller = new AbortController();
   let message = $state("");
@@ -33,20 +35,15 @@
       const report = await syncReport(ctx.api, id, signal);
       if (signal.aborted) return;
       if (!report.received_at) {
-        message = "No desktop report yet.";
+        message = t.report.none;
         return;
       }
-      const summary = {
-        checked: "Desktop reported a completed check.",
-        conflict: "Desktop reported a conflict.",
-        pending: "Desktop reported pending changes.",
-        disconnected: "Desktop reported a disconnect.",
-        unknown: "Unknown desktop state.",
-      }[report.state];
-      const at = report.received_at;
-      const detail = `${summary} Received ${formats.date(at)}.`;
+      const detail = t.report.received(
+        t.report[report.state],
+        formats.date(report.received_at),
+      );
       const stale = () => {
-        message = `Out of date. ${detail}`;
+        message = t.report.old(detail);
       };
       const { remaining } = report;
       if (report.stale || remaining <= 0) {
@@ -56,7 +53,7 @@
       message = detail;
       expiry = setTimeout(stale, remaining);
     } catch {
-      if (!signal.aborted) message = "Desktop report unavailable.";
+      if (!signal.aborted) message = t.report.unavailable;
     } finally {
       busy = false;
     }
@@ -64,7 +61,7 @@
 </script>
 
 <Button variant="secondary" disabled={busy} onclick={() => void check()}>
-  Check desktop sync
+  {t.check}
 </Button>
-<p role="status">{busy ? "Checking desktop sync…" : message}</p>
+<p role="status">{busy ? t.checking : message}</p>
 <SyncPairings bind:this={pairings} {ctx} {id} {label} />

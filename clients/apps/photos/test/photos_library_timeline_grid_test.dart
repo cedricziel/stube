@@ -297,7 +297,8 @@ void main() {
     tester,
   ) async {
     _phone(tester);
-    // Thirty days: July is thousands of pixels taller than its estimate.
+    // The month counts fewer photos than it brings: it grows by more than a
+    // thousand pixels when it arrives.
     final days = [
       for (var i = 0; i < 90; i++)
         PhotosTimelineBucketItem(
@@ -314,7 +315,7 @@ void main() {
     Widget grid({required bool loaded}) => _app(
       PhotosLibraryTimelineGrid(
         months: [
-          _month('2019-07', 90, items: loaded ? days : null),
+          _month('2019-07', 60, items: loaded ? days : null),
           _full('2019-06', 600),
         ],
       ),

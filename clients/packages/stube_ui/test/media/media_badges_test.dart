@@ -22,12 +22,13 @@ Widget _app(Widget child, {ThemeData? theme, double textScale = 1}) =>
       home: Scaffold(body: child),
     );
 
-Widget _tile(StubeMediaItem item, {VoidCallback? onOpen}) => Center(
-  child: SizedBox.square(
-    dimension: 138,
-    child: StubeMediaTile(item: item, onOpen: onOpen),
-  ),
-);
+Widget _tile(StubeMediaItem item, {VoidCallback? onOpen, String? dateChip}) =>
+    Center(
+      child: SizedBox.square(
+        dimension: 138,
+        child: StubeMediaTile(item: item, onOpen: onOpen, dateChip: dateChip),
+      ),
+    );
 
 Finder _heart(Finder within) => find.descendant(
   of: within,
@@ -343,6 +344,33 @@ void main() {
   });
 
   for (final (name, dark) in _themes) {
+    testWidgets('a_date_chip_reads_over_a_white_picture_in_$name', (
+      tester,
+    ) async {
+      final theme = _theme(dark);
+      final onMedia = Color(theme.extension<StubeTokens>()!.colors.onMedia);
+      final shot = await _render(
+        tester,
+        theme,
+        255,
+        marked: false,
+        dateChip: '5. Juli',
+      );
+
+      final text = find.text('5. Juli');
+      expect(tester.widget<Text>(text).style!.color, onMedia);
+      // The pill around the words, where no letter is drawn.
+      final words = tester.getRect(text);
+      for (final at in <Offset>[
+        words.centerLeft - const Offset(3, 0),
+        words.centerRight + const Offset(3, 0),
+      ]) {
+        expect(_contrast(onMedia, shot(at)), greaterThanOrEqualTo(4.5));
+      }
+    });
+  }
+
+  for (final (name, dark) in _themes) {
     testWidgets('rendered_marks_read_over_white_and_black_in_$name', (
       tester,
     ) async {
@@ -564,6 +592,7 @@ Future<Color Function(Offset)> _render(
   int level, {
   required bool marked,
   bool motion = false,
+  String? dateChip,
 }) async {
   final bytes = (await tester.runAsync(() => _solidPng(level)))!;
   final provider = MemoryImage(bytes);
@@ -573,6 +602,7 @@ Future<Color Function(Offset)> _render(
       RepaintBoundary(
         key: boundary,
         child: _tile(
+          dateChip: dateChip,
           StubeMediaItem(
             id: 'v',
             caption: 'Day',
