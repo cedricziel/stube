@@ -2,8 +2,6 @@
 //! real worker. The non-live fixture keeps the server's Workflows subscriber out of the
 //! way so tests control delivery and claiming themselves.
 
-#![expect(dead_code, reason = "shared fixture also serves the remaining cases")]
-
 use serde_json::json;
 use std::sync::Arc;
 use stube_sdk::db::sqlx::{self, PgPool};
