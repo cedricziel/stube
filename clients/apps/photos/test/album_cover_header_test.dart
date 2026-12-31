@@ -247,6 +247,20 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('large_text_on_a_small_phone_keeps_pictures_on_the_screen', (
+    tester,
+  ) async {
+    await open(tester, size: const Size(320, 640), textScale: 2, days: july28);
+
+    expect(picture, findsNothing);
+    expect(find.byType(StubeMediaTile), findsWidgets);
+    expect(
+      tester.getRect(find.byType(StubeMediaTile).first).top,
+      lessThan(640 - 80),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('the_bar_title_fades_in_as_the_cover_shrinks', (tester) async {
     await open(tester, days: july28);
     final scroll = tester.state<ScrollableState>(find.byType(Scrollable).first);

@@ -138,6 +138,17 @@ void main() {
     );
   });
 
+  testWidgets('large_text_on_a_small_phone_leaves_the_arch_out_of_new_album', (
+    tester,
+  ) async {
+    await openAlbums(tester, size: const Size(320, 640), textScale: 2);
+    await tester.tap(find.byTooltip('New album'));
+    await settle(tester);
+
+    expect(find.byKey(const ValueKey('new-album-preview')), findsNothing);
+    expect(find.widgetWithText(TextField, 'Album name'), findsOneWidget);
+  });
+
   testWidgets('a_wide_window_names_the_new_album_button', (tester) async {
     await openAlbums(tester, size: const Size(834, 1194));
 

@@ -33,6 +33,17 @@ class PhotosAlbumCover extends StatelessWidget {
   static double archHeightFor(double windowHeight) =>
       math.min(240, windowHeight * 0.32);
 
+  /// The arch a page has room for: large text takes the room, and where only a stamp would be
+  /// left, which would still push the pictures off the screen, there is none.
+  static double? archRoomOf(BuildContext context) {
+    final room =
+        archHeightFor(MediaQuery.sizeOf(context).height) /
+        math.max(1, MediaQuery.textScalerOf(context).scale(1));
+    return room < _smallestArch ? null : room;
+  }
+
+  static const _smallestArch = 112.0;
+
   /// Whether the cover takes its size from the space around it.
   final bool fills;
 

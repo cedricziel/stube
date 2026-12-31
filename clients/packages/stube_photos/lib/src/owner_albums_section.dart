@@ -1377,7 +1377,8 @@ class _OwnerAlbumsSectionState extends State<OwnerAlbumsSection>
           if (_creating &&
               _createdId == null &&
               widget.fillsPage &&
-              MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint)
+              MediaQuery.sizeOf(context).width < StubeScaffold.railBreakpoint &&
+              PhotosAlbumCover.archRoomOf(context) != null)
             _newAlbumPreview(),
           if ((_creating && _createdId == null) || _original != null) ...[
             TextField(

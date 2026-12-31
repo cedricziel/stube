@@ -857,6 +857,7 @@ The signed-in Photos app SHALL load album pages and thumbnails through the accou
 
 - **WHEN** a person makes a new album in a window narrower than 600
 - **THEN** an arch with the photo icon stands above the fields, with the name below it as it is typed
+- **AND** where the album page has no room for its arch at large text, neither has this page
 - **AND** it changes nothing about what is made: no cover is chosen and no name is suggested
 - **AND** a screen reader hears only the name field
 

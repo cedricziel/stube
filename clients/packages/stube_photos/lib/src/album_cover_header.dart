@@ -54,8 +54,6 @@ class AlbumCoverHeader extends StatelessWidget {
   /// Whether the album holds nothing, so the header is no higher than its words.
   final bool empty;
 
-  static const _smallestArch = 96.0;
-
   /// The height of the bar it shrinks to, on a window with [padding] at the top.
   static double barHeight(double padding) => padding + kToolbarHeight;
 
@@ -81,12 +79,10 @@ class AlbumCoverHeader extends StatelessWidget {
     final words =
         measure(title, text.headlineSmall, 2) +
         (line == null ? 0 : measure(line!, text.bodyMedium, 3));
-    // Large text needs the room, so the cover gives it up, and leaves where
-    // only a stamp would be left. An empty album without a cover has none.
-    final room =
-        PhotosAlbumCover.archHeightFor(MediaQuery.sizeOf(context).height) /
-        math.max(1, scaler.scale(1));
-    final arch = (empty && cover == null) || room < _smallestArch ? null : room;
+    // An empty album without a cover has no arch.
+    final arch = empty && cover == null
+        ? null
+        : PhotosAlbumCover.archRoomOf(context);
     return SliverPersistentHeader(
       pinned: true,
       delegate: _CoverDelegate(
