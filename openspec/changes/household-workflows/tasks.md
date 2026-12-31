@@ -91,9 +91,13 @@ Requires: structured-records group 4 ("Record mutations")
 
 - [x] 12c2b-rejoin.1 After 12c2b, retain `fresh_approval_does_not_revive_earlier_receipts`, `reader_rejoin_purges_grant_and_requires_regrant_before_fresh_approval` and `owner_rejoin_restores_access_without_reviving_old_approval`. Invalidate approval on source or access loss and membership termination. Never revive pending authority on rejoin. Exercise owner and reader rejoin, grant revocation and reconfirmation. In `expired_reader_grant_denies_idempotent_confirmation_waiting_on_approval_lock`, block a repeat confirmation on the saved approval until the direct grant expires, then verify denial without changing the saved row. Verify membership removal in both commit orders with the delivery tests in 12c2c.
 
+## 12c2c-mint. Carry a committed crossing's approval through delivery
+
+- [ ] 12c2c-mint.1 After 12c2b-rejoin, fail `match_origin_is_private_and_clone_bound` and `consumed_match_keeps_its_original_approval`. While consuming a matching crossing, retain its stamped approval, household, event and exact subscriber in the host-only match. A clone shares its mint. A structurally identical match minted independently or during redelivery cannot borrow that identity. Preserve unapproved matches as observations with no authority. A later approval must never replace a missing or stale stamp. Verify two rules on one event, rollback and delivery retry, no foreign delivery, no identifiers in debug output, no additional public payload, WIT or module access.
+
 ## 12c2c. Bind one execution to one Job
 
-- [ ] 12c2c.1 After 12c2b-rejoin, fail `approval_cannot_move_to_another_crossing` before attaching the exact event, binding, generation, row, revision and Job to a single host-issued execution in the same delivery transaction. Verify the match belongs to the current host delivery, household and subscriber. Two rules matching one event with distinct inputs cannot exchange approvals. Retry each independently. Reject a foreign household, stale or disabled generation and reused match. Prove atomic rollback, one effect on redelivery and a stable key on lost acknowledgement. Keep the Job payload limited to the run ID.
+- [ ] 12c2c.1 After 12c2c-mint, fail `approval_cannot_move_to_another_crossing` before attaching the exact event, binding, generation, row, revision and Job to a single host-issued execution in the same delivery transaction. Verify the match belongs to the current host delivery, household and subscriber. Two rules matching one event with distinct inputs cannot exchange approvals. Retry each independently. Reject a foreign household, stale or disabled generation and reused match. Prove atomic rollback, one effect on redelivery and a stable key on lost acknowledgement. Keep the Job payload limited to the run ID.
 
 ## 12c3. Authorize the claimed Job
 
