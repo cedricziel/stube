@@ -44,7 +44,7 @@ pub(super) struct PhotosPerson {
     hidden: bool,
     /// The clearest of their faces that the caller sees.
     pub(super) cover: PhotosFaceInPhoto,
-    /// Rises when the name or `hidden` changes.
+    /// Rises when the name or `hidden` changes, and when others are merged into them.
     pub(super) revision: i64,
 }
 

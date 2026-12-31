@@ -6989,7 +6989,7 @@ export interface components {
             name?: string | null;
             /**
              * Format: int64
-             * @description Rises when the name or `hidden` changes.
+             * @description Rises when the name or `hidden` changes, and when others are merged into them.
              */
             revision: number;
         };

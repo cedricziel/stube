@@ -2,7 +2,7 @@
 
 use super::*;
 
-const MODEL: &str = "faces-yunet-sface@1";
+pub(super) const MODEL: &str = "faces-yunet-sface@1";
 
 /// A face that is `cosine` like the one of Anna. Those on the same `side` are like each other.
 fn like_anna(cosine: f32, side: usize) -> Vec<f32> {
@@ -70,13 +70,13 @@ impl World {
         id
     }
 
-    async fn group(&self) {
+    pub(super) async fn group(&self) {
         let handler = cluster::Handler(self.reading.clone());
         let outcome = handler.run(self.job(CLUSTER), "{}".to_owned()).await;
         assert_eq!(outcome, JobOutcome::Done);
     }
 
-    async fn person_of(&self, face: Uuid) -> Option<(Uuid, String)> {
+    pub(super) async fn person_of(&self, face: Uuid) -> Option<(Uuid, String)> {
         let mut tx = begin(self.test_db.db(), self.home).await;
         let (person, how): (Option<Uuid>, String) =
             sqlx::query_as("SELECT person_id, assignment FROM m_photos.ml_faces WHERE id = $1")
@@ -114,7 +114,7 @@ impl World {
         self.queued_job(CLUSTER, "cluster").is_some()
     }
 
-    async fn found(&self, page: i64) -> cluster::Found {
+    pub(super) async fn found(&self, page: i64) -> cluster::Found {
         let ctx = self.reading.store.ctx().unwrap();
         let worker = self.reading.worker(Work::Faces).unwrap().unwrap();
         let limits = worker.model().thresholds.unwrap();

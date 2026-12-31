@@ -111,10 +111,14 @@ async fn an_answer_given_again_shows_a_photo_the_caller_still_sees() {
     world.hide(first, &alice).await;
     let kept = StoredResponse {
         status: 200,
-        headers: Vec::new(),
+        headers: vec![("etag".to_owned(), "\"2\"".to_owned())],
         body: named,
     };
-    let (_, _, again) = send(request(Some(kept))).await;
+    let (status, headers, again) = send(request(Some(kept))).await;
+    assert_eq!(
+        (status.as_u16(), &headers[header::ETAG]),
+        (200, &"\"2\"".parse().unwrap())
+    );
     let mut again: Value = serde_json::from_slice(&again).unwrap();
     let now = world.read(&alice, &format!("/persons/{anna}")).await;
     assert_ne!(again["cover"]["asset"], global("asset", first));

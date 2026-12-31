@@ -9026,7 +9026,7 @@
             ]
           },
           "revision": {
-            "description": "Rises when the name or `hidden` changes.",
+            "description": "Rises when the name or `hidden` changes, and when others are merged into them.",
             "format": "int64",
             "type": "integer"
           }

@@ -33,6 +33,8 @@ use crate::http::{json_response, problem_response};
 use crate::intelligence::PhotosStore;
 
 const MAX_SOURCES: usize = 50;
+/// How often a merge starts again because a face joined. The last time takes it as it is.
+const ATTEMPTS: u32 = 5;
 
 /// Who is the same person.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -93,17 +95,23 @@ async fn merge(
 ) -> Result<PhotosPerson, Problem> {
     let ctx = store.ctx()?;
     let is_on = faces_are_on(ctx, scope).await?;
-    let mut tx = ctx.begin(scope).await?;
-    gate(ctx, &mut tx, principal, "edit").await?;
-    if !is_on {
-        return Err(faces_disabled());
-    }
-    let (_, seen) = store.seen(&mut tx, principal).await?;
     let everybody: BTreeSet<Uuid> = sources.iter().copied().chain([target]).collect();
     let everybody = Vec::from_iter(everybody);
-    let names = lock(&mut tx, sources, &everybody)
-        .await
-        .map_err(|error| Problem::internal(&error))?;
+    let mut attempts = 1..=ATTEMPTS;
+    let (mut tx, names) = loop {
+        let mut tx = ctx.begin(scope).await?;
+        gate(ctx, &mut tx, principal, "edit").await?;
+        if !is_on {
+            return Err(faces_disabled());
+        }
+        let locked = lock(&mut tx, sources, &everybody).await;
+        let (names, are_all) = locked.map_err(|error| Problem::internal(&error))?;
+        if are_all || attempts.next() == Some(ATTEMPTS) {
+            break (tx, names);
+        }
+    };
+    // Read last: what the caller sees may have changed while this waited.
+    let (_, seen) = store.seen(&mut tx, principal).await?;
     let visible: i64 = sqlx::query_scalar(
         "SELECT count(DISTINCT person_id) FROM m_photos.ml_faces \
          WHERE household_id = $1 AND person_id = ANY($2) AND asset_id = ANY($3)",
@@ -143,14 +151,15 @@ async fn merge(
 }
 
 /// Locks the faces that a merge changes or that were said not to be one of `sources`, and then
-/// `everybody`, whose names it gives. In this order nobody waits for each other (D11).
+/// `everybody`, in this order (D11). Gives their names, and whether that were all faces: one may
+/// have joined while this waited. Locking that one now could end in a deadlock.
 async fn lock(
     tx: &mut HouseholdTx,
     sources: &[Uuid],
     everybody: &[Uuid],
-) -> Result<Vec<(Uuid, Option<String>)>, sqlx::Error> {
-    sqlx::query(
-        "SELECT FROM m_photos.ml_faces f WHERE household_id = $1 \
+) -> Result<(Vec<(Uuid, Option<String>)>, bool), sqlx::Error> {
+    let faces: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_photos.ml_faces f WHERE household_id = $1 \
            AND (person_id = ANY($2) OR id IN ( \
              SELECT face_id FROM m_photos.ml_face_rejections \
              WHERE household_id = $1 AND person_id = ANY($2))) \
@@ -158,16 +167,25 @@ async fn lock(
     )
     .bind(tx.household())
     .bind(sources)
-    .execute(tx.conn())
+    .fetch_all(tx.conn())
     .await?;
-    sqlx::query_as(
+    let names = sqlx::query_as(
         "SELECT id, name FROM m_photos.ml_persons \
          WHERE household_id = $1 AND id = ANY($2) ORDER BY id FOR UPDATE",
     )
     .bind(tx.household())
     .bind(everybody)
     .fetch_all(tx.conn())
-    .await
+    .await?;
+    let now: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM m_photos.ml_faces WHERE household_id = $1 AND person_id = ANY($2)",
+    )
+    .bind(tx.household())
+    .bind(sources)
+    .fetch_all(tx.conn())
+    .await?;
+    let faces: BTreeSet<Uuid> = faces.into_iter().collect();
+    Ok((names, now.iter().all(|face| faces.contains(face))))
 }
 
 async fn move_faces(
@@ -181,13 +199,16 @@ async fn move_faces(
         "DELETE FROM m_photos.ml_face_rejections r USING m_photos.ml_faces f \
          WHERE r.household_id = $1 AND r.person_id = $2 \
            AND f.household_id = r.household_id AND f.id = r.face_id AND f.person_id = ANY($3)",
-        // And who is not one of the sources is not the target either.
-        "INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
+        // And who is not one of the sources is not the target either. Changed, so that a grouping
+        // that has already chosen the target for them starts again.
+        "WITH others AS (INSERT INTO m_photos.ml_face_rejections (household_id, face_id, person_id) \
          SELECT DISTINCT r.household_id, r.face_id, $2 FROM m_photos.ml_face_rejections r \
          JOIN m_photos.ml_faces f ON f.household_id = r.household_id AND f.id = r.face_id \
          WHERE r.household_id = $1 AND r.person_id = ANY($3) \
            AND (f.person_id IS NULL OR f.person_id <> ALL($3 || $2)) \
-         ON CONFLICT DO NOTHING",
+         ON CONFLICT DO NOTHING RETURNING face_id) \
+         UPDATE m_photos.ml_faces SET settled = false, updated_at = now() \
+         WHERE household_id = $1 AND id IN (SELECT face_id FROM others)",
         "UPDATE m_photos.ml_faces SET person_id = $2, settled = false, updated_at = now() \
          WHERE household_id = $1 AND person_id = ANY($3)",
         "DELETE FROM m_photos.ml_persons WHERE household_id = $1 AND id = ANY($3) AND id <> $2",

@@ -4,6 +4,7 @@ use axum::body::Body;
 use http::Request;
 use serde_json::Value;
 
+use super::grouping::MODEL;
 use super::seeing::{global, link};
 use super::*;
 use crate::test_support::{through_album, wait_for_lock_waiter};
@@ -268,4 +269,70 @@ async fn no_empty_person_is_left_when_the_last_photo_goes_during_a_merge() {
     tokio::join!(delete(&world, &mut deletion, bens), commit);
     deletion.commit().await.unwrap();
     assert_eq!(world.persons().await, 0);
+}
+
+#[tokio::test]
+async fn a_merge_waits_for_a_photo_that_is_being_deleted() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let (anna, ben) = (
+        world.person(None, false).await,
+        world.person(None, false).await,
+    );
+    world.shows(anna, &alice).await;
+    let bens = world.shows(ben, &alice).await;
+    let mut deletion = begin(world.test_db.db(), world.home).await;
+    let people = world.reading.people_in(&mut deletion, bens).await.unwrap();
+    sqlx::query("DELETE FROM m_photos.assets WHERE id = $1")
+        .bind(bens)
+        .execute(deletion.conn())
+        .await
+        .unwrap();
+
+    let finish = async {
+        wait_for_lock_waiter(world.test_db.db(), "ml_faces").await;
+        let left = world.reading.people_left(&mut deletion, &people);
+        left.await.unwrap();
+        deletion.commit().await.unwrap();
+    };
+    let sources = into(&[ben]);
+    let (merged, ()) = tokio::join!(world.merge(&alice, anna, &sources), finish);
+    // Ben went with his last photo.
+    assert_eq!(merged.0, 404, "{}", merged.1);
+    assert_eq!(world.persons().await, 1);
+    assert_eq!(world.faces_of(anna).await, (0, 1));
+}
+
+#[tokio::test]
+async fn a_grouping_that_runs_during_a_merge_respects_what_goes_along() {
+    let world = World::with_faces_on().await;
+    let alice = world.member("owner").await;
+    let (anna, ben) = (
+        world.person(None, false).await,
+        world.person(None, false).await,
+    );
+    world.shows(anna, &alice).await;
+    world.shows(ben, &alice).await;
+    let near = |side: usize| {
+        let mut vector = vec![0.0_f32; 128];
+        vector[0] = 1.0;
+        vector[side] = 0.1;
+        vector
+    };
+    for side in 1..=3 {
+        world.face(near(side), Some(anna)).await;
+    }
+    let stranger = world.face(near(4), None).await;
+    world.sql(REJECT, stranger, ben).await;
+    let ctx = world.reading.store.ctx().unwrap();
+    let scope = world.scope();
+    let waiting = Arc::new(cluster::next(ctx, &scope, MODEL).await.unwrap());
+    let found = world.found(cluster::PAGE).await;
+
+    let merged = world.merge(&alice, anna, &into(&[ben])).await;
+    assert_eq!(merged.0, 200, "{}", merged.1);
+    cluster::write(ctx, &scope, &waiting, &found).await.unwrap();
+    assert_eq!(world.person_of(stranger).await, None);
+    world.group().await;
+    assert_eq!(world.person_of(stranger).await, None);
 }
