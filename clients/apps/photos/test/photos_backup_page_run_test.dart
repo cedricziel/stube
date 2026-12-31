@@ -19,6 +19,7 @@ import 'package:photos/backup/backup_policy.dart'
     show BackupPolicy, CellularUse, NetworkLink;
 import 'package:photos/backup/backup_registration.dart';
 import 'package:photos/backup/backup_run.dart';
+import 'package:photos/backup/backup_run_start.dart';
 import 'package:photos/backup/current_household.dart';
 import 'package:photos/backup/first_run_launcher.dart';
 import 'package:photos/backup/foreground_backup.dart';
@@ -452,6 +453,9 @@ void main() {
       expect(asked, 1);
 
       letTimePass();
+      // The first question gives up on the fake clock, which `until` moves only a frame at a
+      // time: pass its patience at once, so that the real wait covers only the work after it.
+      await tester.pump(BackupRunStart.answerWithin);
       await until(tester, () => asked > 1, 'the question to be asked again');
       expect(waiting, findsOneWidget);
 
