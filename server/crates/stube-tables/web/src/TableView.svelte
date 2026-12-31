@@ -40,6 +40,7 @@
   import RowDialog from "./RowDialog.svelte";
   import SchemaDialog from "./SchemaDialog.svelte";
   import ShareDialog from "./ShareDialog.svelte";
+  import { texts } from "./texts/index.ts";
 
   type SchemaMode =
     | { kind: "rename-table" }
@@ -73,6 +74,7 @@
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
   let rows = $state.raw<Row[]>();
   let nextCursor = $state.raw<string | null>(null);
   let rowsLoading = $state(true);
@@ -136,12 +138,12 @@
     table.fields.map((field) => ({ value: field.id, label: field.name })),
   );
   const sortOptions = $derived([
-    { value: "", label: "Default order" },
+    { value: "", label: t.filter.defaultOrder },
     ...fieldOptions,
   ]);
   const directionOptions = [
-    { value: "ascending", label: "Ascending" },
-    { value: "descending", label: "Descending" },
+    { value: "ascending", label: t.filter.ascending },
+    { value: "descending", label: t.filter.descending },
   ] as const;
   const columns = $derived<TableColumn<Row>[]>(
     table.fields.map((field, index) => ({
@@ -255,7 +257,7 @@
       if (!alive || current !== generation || ctx.signal.aborted) return;
       const next = problemFrom(
         error,
-        reset ? "Could not load rows" : "Could not load more rows",
+        reset ? t.table.loadFailed : t.table.moreFailed,
       );
       if (isDenied(next)) {
         onlost(next);
@@ -289,7 +291,7 @@
       editor = { row: data };
     } catch (error) {
       if (!alive || ctx.signal.aborted) return;
-      const next = problemFrom(error, "Could not open the row");
+      const next = problemFrom(error, t.table.openFailed);
       if (isDenied(next)) onlost(next);
       else readProblem = next.detail ?? next.title;
     } finally {
@@ -338,8 +340,7 @@
       pendingRemove = undefined;
     if (pendingRemove && tooOldToRepeat(pendingRemove.started)) {
       pendingRemove = undefined;
-      removeFailed =
-        "This removal is too old to repeat. Check the published apps before trying again.";
+      removeFailed = t.app.removeTooOld;
       return;
     }
     const request = pendingRemove ?? (pendingRemove = prepareRemove(app));
@@ -356,8 +357,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        removeFailed =
-          "Could not confirm the removal. Try again. It is removed only once.";
+        removeFailed = t.app.removeNotConfirmed;
       } else if (isDenied(problem)) {
         pendingRemove = undefined;
         onlost(problem);
@@ -367,8 +367,7 @@
         removeFailed =
           details !== "" ? details : (problem.detail ?? problem.title);
       } else {
-        removeFailed =
-          "Could not confirm the removal. Try again. It is removed only once.";
+        removeFailed = t.app.removeNotConfirmed;
       }
     } finally {
       if (alive) removing = false;
@@ -402,7 +401,7 @@
           ctx.navigate("/");
         }}
       >
-        All tables
+        {t.table.all}
       </Button>
       <h2>{table.title}</h2>
     </div>
@@ -414,7 +413,7 @@
           onrefresh();
         }}
       >
-        Refresh
+        {t.buttons.refresh}
       </Button>
       <Button
         variant="quiet"
@@ -422,7 +421,7 @@
           exporting = true;
         }}
       >
-        Export
+        {t.table.export}
       </Button>
       {#if owner && table.fields.length > 0}
         <Button
@@ -433,7 +432,7 @@
             columnsOpen = !columnsOpen;
           }}
         >
-          Columns
+          {t.table.columns}
         </Button>
       {/if}
       {#if owner}
@@ -442,31 +441,31 @@
             schema = { kind: "rename-table" };
           }}
         >
-          Rename table
+          {t.table.rename}
         </Button>
         <Button
           onclick={() => {
             sharing = true;
           }}
         >
-          Share
+          {t.buttons.share}
         </Button>
         {#if publication.kind === "unknown"}
-          <Spinner size="sm" label="Checking published apps" />
+          <Spinner size="sm" label={t.app.checking} />
         {:else if publication.kind === "failed"}
           <Button variant="quiet" onclick={onpublicationretry}>
-            Check published apps again
+            {t.app.checkAgain}
           </Button>
         {:else if publication.app}
           <Button
             variant="quiet"
-            aria-label={`Remove app “${publication.app.name}”`}
+            aria-label={t.app.removeThis(publication.app.name)}
             onclick={() => {
               removeFailed = "";
               confirmRemove = true;
             }}
           >
-            Remove app
+            {t.app.remove}
           </Button>
         {:else}
           <Button
@@ -475,7 +474,7 @@
               publishing = true;
             }}
           >
-            Publish as app
+            {t.app.publish}
           </Button>
         {/if}
       {/if}
@@ -486,7 +485,7 @@
             editor = { row: undefined };
           }}
         >
-          New row
+          {t.table.newRow}
         </Button>
       {/if}
     </div>
@@ -496,11 +495,11 @@
     <section
       class="schema"
       id="table-columns"
-      aria-label="Columns"
+      aria-label={t.table.columns}
       hidden={table.fields.length > 0 && !columnsOpen}
     >
       <div class="schema-head">
-        <h3>Columns</h3>
+        <h3>{t.table.columns}</h3>
         <Button
           size="sm"
           onclick={() => {
@@ -508,13 +507,13 @@
             schema = { kind: "add-field" };
           }}
         >
-          Add column
+          {t.table.addColumn}
         </Button>
       </div>
       {#if table.fields.length === 0}
-        <p class="muted">Add columns before entering rows.</p>
+        <p class="muted">{t.table.columnsFirst}</p>
       {:else}
-        <ul class="fields" aria-label="Table columns">
+        <ul class="fields" aria-label={t.table.columnList}>
           {#each table.fields as field (field.id)}
             <li>
               <span class="field-name">{field.name}</span>
@@ -522,12 +521,12 @@
               <Button
                 size="sm"
                 variant="quiet"
-                aria-label={`Rename ${field.name}`}
+                aria-label={t.table.renameThis(field.name)}
                 onclick={() => {
                   schema = { kind: "rename-field", field };
                 }}
               >
-                Rename
+                {t.table.renameColumn}
               </Button>
             </li>
           {/each}
@@ -537,22 +536,22 @@
   {/if}
 
   {#if table.fields.length > 0}
-    <search class="controls" aria-label="Filter and sort" role="search">
+    <search class="controls" aria-label={t.filter.label} role="search">
       <div class="filter">
         <Select
-          label="Filter column"
-          placeholder="Choose column"
+          label={t.filter.column}
+          placeholder={t.filter.chooseColumn}
           options={fieldOptions}
           value={filterFieldId || undefined}
           onchange={chooseFilterField}
         />
         <TextField
-          label="Filter value"
+          label={t.filter.value}
           bind:value={filterText}
           type={filterField?.kind === "date" ? "date" : "text"}
           inputmode={filterField?.kind === "decimal" ? "decimal" : undefined}
           placeholder={filterField?.kind === "boolean"
-            ? "true or false"
+            ? t.filter.boolean
             : undefined}
           error={filterError || undefined}
           disabled={!filterField}
@@ -567,18 +566,18 @@
             appliedFilter === null}
           onclick={clearFilter}
         >
-          Clear filter
+          {t.filter.clear}
         </Button>
       </div>
       <div class="compact-sort">
         <Select
-          label="Sort by"
+          label={t.filter.sort}
           options={sortOptions}
           value={sort?.column ?? ""}
           onchange={chooseSortColumn}
         />
         <Select
-          label="Sort direction"
+          label={t.filter.direction}
           options={directionOptions}
           value={sort?.direction ?? "ascending"}
           disabled={sort === null}
@@ -603,39 +602,37 @@
       hasMore={nextCursor !== null && !moreFailed}
       onLoadMore={() => void loadRows(false)}
       rowKey={(row: Row) => row.id}
-      actionHeader="Row"
+      actionHeader={t.table.row}
     >
       {#snippet empty()}
         <EmptyState
           icon="grid"
-          title="No rows yet"
-          description={writer
-            ? "Add a row to start this table."
-            : "This table has no rows."}
+          title={t.table.empty}
+          description={writer ? t.table.start : t.table.noRows}
         />
       {/snippet}
       {#snippet actions(row: Row)}
         <Button
           variant="quiet"
           loading={opening === row.id}
-          aria-label={`Open row ${rowSummary(row, table.fields)}`}
+          aria-label={t.table.openThis(rowSummary(row, table.fields))}
           onclick={() => void openRow(row)}
         >
-          Open
+          {t.table.open}
         </Button>
       {/snippet}
     </Table>
   {/if}
   {#if moreFailed}
     <div class="more">
-      <p role="alert">The rest of the rows could not be loaded.</p>
+      <p role="alert">{t.table.restFailed}</p>
       <Button
         onclick={() => {
           moreFailed = false;
           void loadRows(false);
         }}
       >
-        Try again
+        {t.buttons.tryAgain}
       </Button>
     </div>
   {/if}
@@ -679,8 +676,8 @@
     <Dialog
       bind:open={confirmRemove}
       locked={removing}
-      title={`Remove app “${publication.app.name}”?`}
-      description="The app disappears from launchers and its link stops working. The table and its sharing stay unchanged."
+      title={t.app.removeAsk(publication.app.name)}
+      description={t.app.aboutRemove}
       onclose={() => {
         confirmRemove = false;
       }}
@@ -693,7 +690,7 @@
             confirmRemove = false;
           }}
         >
-          Cancel
+          {t.buttons.cancel}
         </Button>
         <Button
           variant="danger"
@@ -701,7 +698,7 @@
           disabled={removing}
           onclick={() => void removeApp()}
         >
-          {pendingRemove && !removing ? "Try again" : "Remove app"}
+          {pendingRemove && !removing ? t.buttons.tryAgain : t.app.remove}
         </Button>
       {/snippet}
     </Dialog>

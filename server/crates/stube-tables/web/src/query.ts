@@ -1,6 +1,7 @@
 import type { paths } from "@stube/sdk/openapi";
 import type { TableSort } from "@stube/ui";
 import type { Field } from "./client.ts";
+import { texts } from "./texts/index.ts";
 
 export type RowParams = NonNullable<
   paths["/api/tables/v1/tables/{id}/rows"]["get"]["parameters"]["query"]
@@ -28,7 +29,7 @@ export function checkFilter(
     const lower = text.toLowerCase();
     if (lower === "true" || lower === "false")
       return { kind: "ready", filter: { field: field.id, value: lower } };
-    return { kind: "invalid", message: "Enter true or false." };
+    return { kind: "invalid", message: texts().filter.enterBoolean };
   }
   return { kind: "ready", filter: { field: field.id, value: text } };
 }

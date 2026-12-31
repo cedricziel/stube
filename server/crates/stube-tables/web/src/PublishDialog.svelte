@@ -18,6 +18,7 @@
     type HouseholdApp,
     type Table,
   } from "./client.ts";
+  import { texts } from "./texts/index.ts";
 
   let {
     ctx,
@@ -34,13 +35,14 @@
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
   const iconOptions: readonly { value: IconName; label: string }[] = [
-    { value: "grid", label: "Grid" },
-    { value: "folder", label: "Folder" },
-    { value: "list", label: "List" },
-    { value: "archive", label: "Archive" },
-    { value: "file-text", label: "Document" },
-    { value: "check", label: "Check" },
+    { value: "grid", label: t.app.icons.grid },
+    { value: "folder", label: t.app.icons.folder },
+    { value: "list", label: t.app.icons.list },
+    { value: "archive", label: t.app.icons.archive },
+    { value: "file-text", label: t.app.icons.document },
+    { value: "check", label: t.app.icons.check },
   ];
   let name = $state(untrack(() => table.title));
   let icon = $state<IconName>("grid");
@@ -70,13 +72,12 @@
     if (busy) return;
     if (pending && tooOldToRepeat(pending.started)) {
       pending = undefined;
-      failed =
-        "This publish is too old to repeat. Check the apps before trying again.";
+      failed = t.app.tooOld;
       return;
     }
     const label = name.trim();
     if (!label) {
-      failed = "Enter an app name.";
+      failed = t.app.enterName;
       return;
     }
     const request = pending ?? (pending = prepare(label, icon));
@@ -93,8 +94,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed =
-          "Could not confirm the app was published. Try again: it is made only once.";
+        failed = t.app.notConfirmed;
       } else if (isDenied(problem)) {
         pending = undefined;
         ondenied(problem);
@@ -104,8 +104,7 @@
         const details = problem.errors.map(({ detail }) => detail).join(" ");
         failed = details !== "" ? details : (problem.detail ?? problem.title);
       } else {
-        failed =
-          "Could not confirm the app was published. Try again: it is made only once.";
+        failed = t.app.notConfirmed;
       }
     } finally {
       if (alive) busy = false;
@@ -125,8 +124,8 @@
       if (!open) onclose();
     }
   }
-  title="Publish as app"
-  description="Everyone who can already see this table will find the app in their launcher. Removing the app later keeps this table and its sharing unchanged."
+  title={t.app.publish}
+  description={t.app.about}
 >
   <form
     onsubmit={(event) => {
@@ -136,26 +135,26 @@
   >
     <fieldset disabled={locked}>
       <TextField
-        label="App name"
+        label={t.app.name}
         bind:value={name}
         maxlength={80}
         autocomplete="off"
         pointer="/name"
         problem={refused}
       />
-      <Select label="Icon" options={iconOptions} bind:value={icon} />
+      <Select label={t.app.icon} options={iconOptions} bind:value={icon} />
     </fieldset>
     {#if failed}<p class="problem" role="alert">{failed}</p>{/if}
   </form>
   {#snippet actions()}
-    <Button disabled={busy} onclick={onclose}>Cancel</Button>
+    <Button disabled={busy} onclick={onclose}>{t.buttons.cancel}</Button>
     <Button
       variant="primary"
       loading={busy}
       disabled={busy}
       onclick={() => void publish()}
     >
-      {pending && !busy ? "Try again" : "Publish"}
+      {pending && !busy ? t.buttons.tryAgain : t.app.action}
     </Button>
   {/snippet}
 </Dialog>

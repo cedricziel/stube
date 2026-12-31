@@ -22,6 +22,7 @@
     type RowDone,
     type Table,
   } from "./client.ts";
+  import { texts } from "./texts/index.ts";
 
   interface FieldDraft {
     field: Field;
@@ -46,6 +47,7 @@
   } = $props();
 
   const client = untrack(() => clientOf(ctx));
+  const t = texts();
   let base = $state.raw<Row | undefined>(untrack(() => row));
   let alive = true;
   let busy = $state(false);
@@ -192,8 +194,7 @@
     }
     if (base === undefined && pending && tooOldToRepeat(pending.started)) {
       pending = undefined;
-      failed =
-        "This save is too old to repeat, and may have worked. Look at the rows before saving again.";
+      failed = t.row.tooOld;
       return;
     }
     const request = pending ?? (pending = prepare());
@@ -207,7 +208,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed = "Could not save. Check your connection and try again.";
+        failed = t.noAnswer;
       } else if (isDenied(problem)) {
         pending = undefined;
         ondenied(problem);
@@ -215,16 +216,14 @@
         pending = undefined;
         conflict = true;
         newer = {};
-        failed =
-          "Someone else changed this row. Reload the newer version to review it; your changes are still here.";
+        failed = t.row.conflict;
       } else if (!unanswered(error)) {
         pending = undefined;
         refused = problem;
         const details = problem.errors.map(({ detail }) => detail).join(" ");
         failed = details !== "" ? details : (problem.detail ?? problem.title);
       } else {
-        failed =
-          "Could not confirm the save. Try again: this change is made only once.";
+        failed = t.notConfirmed;
       }
     } finally {
       if (alive) busy = false;
@@ -243,14 +242,13 @@
         const now = checkedOf(after);
         if (item.checked === was) item.checked = now;
         else if (now !== was && item.checked !== now)
-          hints[item.field.id] = `Now ${now ? "yes" : "no"} in the saved row.`;
+          hints[item.field.id] = t.row.nowChecked(now);
       } else {
         const was = textOf(before);
         const now = textOf(after);
         if (item.text === was) item.text = now;
         else if (now !== was && item.text !== now)
-          hints[item.field.id] =
-            `Now “${now === "" ? "empty" : now}” in the saved row.`;
+          hints[item.field.id] = t.row.nowValue(now);
       }
     }
     drafts = [...drafts];
@@ -282,7 +280,7 @@
       rebase(data);
     } catch (error) {
       if (!alive || ctx.signal.aborted) return;
-      const problem = problemFrom(error, "Could not reload the row");
+      const problem = problemFrom(error, t.row.reloadFailed);
       if (isDenied(problem)) {
         ondenied(problem);
         return;
@@ -309,8 +307,7 @@
       if (!alive || ctx.signal.aborted) return;
       const problem = error instanceof ProblemError ? error : undefined;
       if (problem === undefined) {
-        failed =
-          "Could not delete the row. Check your connection and try again.";
+        failed = t.row.removeNoAnswer;
       } else if (isDenied(problem)) {
         pendingDelete = undefined;
         ondenied(problem);
@@ -319,11 +316,9 @@
         conflict = true;
         confirming = false;
         newer = {};
-        failed =
-          "Someone else changed this row. Reload the newer version before deleting it.";
+        failed = t.row.removeConflict;
       } else if (unanswered(error)) {
-        failed =
-          "Could not confirm the delete. Try again: the row is deleted only once.";
+        failed = t.row.removeNotConfirmed;
       } else {
         pendingDelete = undefined;
         failed = problem.detail ?? problem.title;
@@ -352,17 +347,17 @@
       if (!open) onclose();
     }
   }
-  title={base === undefined ? "New row" : "Row details"}
+  title={base === undefined ? t.row.create : t.row.title}
   description={!editable
     ? base === undefined
-      ? "You can no longer add rows to this table."
-      : "You can see this row, but not change it."
+      ? t.row.cannotAdd
+      : t.row.cannotChange
     : base === undefined
-      ? "Fill in the values for the new row."
-      : "Edit the values, then save."}
+      ? t.row.fillIn
+      : t.row.edit}
 >
   {#if confirming}
-    <p role="alert">Delete this row? This cannot be undone.</p>
+    <p role="alert">{t.row.removeAsk}</p>
   {:else}
     <form
       onsubmit={(event) => {
@@ -421,7 +416,7 @@
           failed = "";
         }}
       >
-        Keep row
+        {t.row.keep}
       </Button>
       <Button
         variant="danger"
@@ -429,7 +424,7 @@
         disabled={busy || reloading || conflict}
         onclick={() => void remove()}
       >
-        {pendingDelete && !removing ? "Try again" : "Delete"}
+        {pendingDelete && !removing ? t.buttons.tryAgain : t.row.removeAction}
       </Button>
     {:else}
       <Button
@@ -438,7 +433,7 @@
           onclose();
         }}
       >
-        {base !== undefined && editable ? "Cancel" : "Close"}
+        {base !== undefined && editable ? t.buttons.cancel : t.buttons.close}
       </Button>
       {#if conflict}
         <Button
@@ -447,7 +442,7 @@
           disabled={busy || removing}
           onclick={() => void reload()}
         >
-          Reload
+          {t.buttons.reload}
         </Button>
       {:else}
         {#if base !== undefined && editable}
@@ -458,7 +453,7 @@
               failed = "";
             }}
           >
-            Delete row
+            {t.row.remove}
           </Button>
         {/if}
         {#if editable}
@@ -469,10 +464,10 @@
             onclick={() => void save()}
           >
             {pending && !busy
-              ? "Try again"
+              ? t.buttons.tryAgain
               : base === undefined
-                ? "Add row"
-                : "Save"}
+                ? t.row.add
+                : t.buttons.save}
           </Button>
         {/if}
       {/if}
