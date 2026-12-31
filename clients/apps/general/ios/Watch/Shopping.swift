@@ -1,6 +1,7 @@
 import Foundation
 
 struct Shopping {
+  static let todayRoute = "today"
   static let assigned = "assigned"
 
   static func buildLabel(_ info: [String: Any]) -> String? {
@@ -44,6 +45,19 @@ struct Shopping {
     var lists: [ListInfo]
     let selected: String?
     let items: [Item]
+    struct Event: Codable {
+      let title, start: String
+
+      func time(in zone: TimeZone) -> String? {
+        guard let date = try? Date(start, strategy: .iso8601) else { return nil }
+        var style = Date.FormatStyle(date: .omitted, time: .shortened)
+        style.timeZone = zone
+        return date.formatted(style)
+      }
+    }
+    let event: Event?
+    let zone: String?
+    let calendarAvailable: Bool?
     let today: String?
     var next: String?
     var chores: [Chore]?
@@ -108,7 +122,16 @@ struct Shopping {
   var weeklyUnavailable: Bool { message == nil && page?.selected != nil && page?.chores == nil }
   var showsEmpty: Bool { message == nil && !weeklyUnavailable && page?.isEmpty == true }
   var loading: Bool { pending != nil }
-  var deadline: Date? { updated?.addingTimeInterval(300) }
+  var deadline: Date? {
+    guard let updated else { return nil }
+    let expiry = updated.addingTimeInterval(300)
+    guard selection == Self.todayRoute, let zone = TimeZone(identifier: page?.zone ?? "") else {
+      return expiry
+    }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    return min(expiry, calendar.dateInterval(of: .day, for: updated)?.end ?? expiry)
+  }
 
   func pageForList(_ id: String) -> Page? {
     page?.selected == id ? page : nil
@@ -117,7 +140,8 @@ struct Shopping {
   func isPending(_ request: Request) -> Bool { pending?.id == request.id }
 
   mutating func begin(list: String? = nil) -> Request {
-    let request = Request(context: context, list: list ?? selection)
+    let previous = selection == Self.todayRoute ? nil : selection
+    let request = Request(context: context, list: list ?? previous)
     pending = (request.id, false)
     return request
   }
@@ -172,7 +196,7 @@ struct Shopping {
     page?.chores = nil
     page?.next = nil
     page?.lists.removeAll { $0.id != selection }
-    if selection == nil || now >= (deadline ?? .distantPast) {
+    if selection == nil || selection == Self.todayRoute || now >= (deadline ?? .distantPast) {
       page = nil
       updated = nil
     }
@@ -206,16 +230,22 @@ struct Shopping {
         !incoming.context.isEmpty,
         context == nil || context == incoming.context,
         request.list == nil || request.list == incoming.selected,
+        (request.list == Self.todayRoute && incoming.selected == Self.todayRoute &&
+          incoming.zone != nil && incoming.calendarAvailable != nil) ||
         incoming.name != nil || (incoming.selected == nil && incoming.isEmpty) ||
           (incoming.selected == Self.assigned && incoming.today != nil && incoming.chores != nil)
       else {
         clear("List unavailable.")
         return false
       }
-      if let intent = completion, incoming.chores?.contains(where: intent.matches) != true {
+      if incoming.selected != Self.todayRoute, let intent = completion,
+        incoming.chores?.contains(where: intent.matches) != true
+      {
         completion = nil
       }
-      if let change = unconfirmed, !incoming.items.contains(where: change.matches) {
+      if incoming.selected != Self.todayRoute, let change = unconfirmed,
+        !incoming.items.contains(where: change.matches)
+      {
         unconfirmed = nil
       }
       if selection != incoming.selected { conflict = false }
@@ -241,11 +271,30 @@ struct ShoppingBridge {
 
   mutating func invalidate() { generation = UUID() }
 
+  static func todayWindow(at now: Date, zone: TimeZone) -> [String: String] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    guard let day = calendar.dateInterval(of: .day, for: now) else { return [:] }
+    let date = Date.ISO8601FormatStyle(timeZone: zone).year().month().day()
+    return [
+      "zone": zone.identifier, "from": day.start.formatted(date),
+      "to": day.end.formatted(date), "now": now.ISO8601Format(),
+    ]
+  }
+
   func forward(
     _ message: [String: Any], paired: Bool,
     invoke: ([String: String], UUID) -> Void
   ) -> Bool {
-    guard paired, let arguments = message as? [String: String],
+    guard paired, var arguments = message as? [String: String] else { return false }
+    if arguments["list"] == Shopping.todayRoute {
+      guard arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }),
+        arguments["context"]?.isEmpty != true else { return false }
+      arguments.merge(Self.todayWindow(at: .now, zone: .current)) { _, phone in phone }
+      invoke(arguments, generation)
+      return true
+    }
+    guard
       arguments.keys.allSatisfy({ $0 == "context" || $0 == "list" }) ||
         ((Set(arguments.keys) == ["context", "list", "item", "revision", "checked", "key"] ||
           Set(arguments.keys) == ["context", "list", "source", "chore", "due", "key"])
