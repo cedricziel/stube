@@ -1,4 +1,4 @@
-package stube:core@1.63.0;
+package stube:core@1.64.0;
 
 // Comparison authority across Records deliveries, Jobs and target actions
 // (household-workflows D7, contract 1.57). The host binds the authenticated member,
@@ -17,6 +17,12 @@ interface workflow-authority {
     target: string,
     input: string,
   }
+  record comparison-check {
+    source: comparison-source,
+    action: string,
+    target: string,
+    input: string,
+  }
   record enqueue-request {
     kind: string,
     payload: string,
@@ -26,6 +32,14 @@ interface workflow-authority {
   }
   // Confirms an approval under the authenticated member's current access.
   confirm: func(tx: borrow<household-tx>, approval: comparison-approval) -> result<_, problem>;
+  // Checks the source, action, target and input under the authenticated member's current access.
+  check: func(tx: borrow<household-tx>, check: comparison-check) -> result<_, problem>;
+  // Binds the source under the authenticated member's current access.
+  bind: func(tx: borrow<household-tx>, source: comparison-source, binding: string,
+             generation: s64, consumer: string) -> result<_, problem>;
+  // Disables a binding; also works after the member lost access to the source.
+  disable: func(tx: borrow<household-tx>, binding: string, generation: s64,
+                consumer: string) -> result<_, problem>;
   // Enqueues for a host-issued handle from the current delivery; the host checks provenance.
   enqueue-matched: func(tx: borrow<household-tx>, matched: borrow<record-match-handle>,
                           request: enqueue-request) -> result<string, problem>;
