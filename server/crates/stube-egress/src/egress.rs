@@ -1,19 +1,154 @@
-//! Request rules shared by the guarded GET client.
+//! The guarded GET client.
 
+use std::error::Error as _;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use reqwest::redirect::Policy as RedirectPolicy;
+use stube_sdk::http_outbound::{HttpOutbound, OutboundRequest, OutboundResponse};
 use stube_sdk::{EgressError, Reason};
 use url::{Host, Url};
 
 use crate::address::{AddressPolicy, PolicyError};
+use crate::resolver::{CheckedResolver, Lookup, LookupTimeout, NoAllowedAddress, SystemLookup};
 
+/// Longest a call may take.
+pub const TIMEOUT: Duration = Duration::from_secs(10);
 /// Most bytes a module-supplied `Accept` value may have.
-pub(crate) const MAX_ACCEPT_BYTES: usize = 1024;
+pub const MAX_ACCEPT_BYTES: usize = 1024;
 
-pub(crate) fn check_initial(policy: &AddressPolicy, url: &str) -> Result<(), EgressError> {
+/// The client could not be built.
+#[derive(Debug, thiserror::Error)]
+pub enum BuildError {
+    /// No usable system root certificate was found.
+    #[error("no system root certificates: {0}")]
+    NoRoots(String),
+    /// The TLS configuration is invalid.
+    #[error("cannot build the TLS configuration: {0}")]
+    Tls(String),
+    /// The HTTP client could not be built.
+    #[error("cannot build the HTTP client: {0}")]
+    Client(String),
+}
+
+/// The guarded GET client shared by core crates and modules.
+#[derive(Debug, Clone)]
+pub struct Egress {
+    client: reqwest::Client,
+    policy: Arc<AddressPolicy>,
+}
+
+/// One complete bounded answer, with the server that sent it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Answer {
+    pub(crate) status: u16,
+    pub(crate) body: Bytes,
+    pub(crate) host: String,
+}
+
+impl Egress {
+    /// A client that trusts the system's root certificates and refuses the
+    /// non-global ranges, the server's own networks and `deny`.
+    ///
+    /// # Errors
+    ///
+    /// [`BuildError`] when no root certificate loads or the client cannot be
+    /// built.
+    pub fn new(deny: Vec<ipnet::IpNet>) -> Result<Self, BuildError> {
+        let mut roots = rustls::RootCertStore::empty();
+        let loaded = rustls_native_certs::load_native_certs();
+        for cert in loaded.certs {
+            // Unparseable system certificates are skipped, as browsers do.
+            let _ = roots.add(cert);
+        }
+        if roots.is_empty() {
+            let causes: Vec<String> = loaded.errors.iter().map(ToString::to_string).collect();
+            return Err(BuildError::NoRoots(causes.join("; ")));
+        }
+        let policy = Arc::new(AddressPolicy::new(deny));
+        Self::with_policy(roots, policy, Arc::new(SystemLookup))
+    }
+
+    pub(crate) fn with_policy(
+        roots: rustls::RootCertStore,
+        policy: Arc<AddressPolicy>,
+        lookup: Arc<dyn Lookup>,
+    ) -> Result<Self, BuildError> {
+        #[expect(
+            deprecated,
+            reason = "ring, as for sqlx: aws-lc-rs needs a C toolchain"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|error| BuildError::Tls(error.to_string()))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let resolver = CheckedResolver::with_lookup(
+            Arc::clone(&policy),
+            lookup,
+            crate::resolver::lookup_timeout(),
+        );
+        let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls)
+            .no_proxy()
+            .redirect(RedirectPolicy::none())
+            .pool_max_idle_per_host(0)
+            .timeout(TIMEOUT)
+            .dns_resolver(Arc::new(resolver))
+            .user_agent(concat!("Stube/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|error| BuildError::Client(error.to_string()))?;
+        Ok(Self { client, policy })
+    }
+
+    /// Fetches one document, returning the complete answer's host.
+    pub(crate) async fn fetch(&self, req: OutboundRequest) -> Result<Answer, EgressError> {
+        validate_accept(&req.accept)?;
+        let current = parse_initial(&req.url)?;
+        check_url(&self.policy, &current, false)?;
+        let response = self
+            .client
+            .get(current.clone())
+            .header(reqwest::header::ACCEPT, req.accept.as_ref())
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .send()
+            .await
+            .map_err(|error| classify(&error))?;
+        let status = response.status().as_u16();
+        let host = host_of(&current);
+        let body = response.bytes().await.map_err(|error| classify(&error))?;
+        Ok(Answer { status, body, host })
+    }
+}
+
+impl HttpOutbound for Egress {
+    fn check(&self, url: &str) -> Result<(), EgressError> {
+        check_initial(&self.policy, url)
+    }
+
+    fn send(
+        &self,
+        req: OutboundRequest,
+    ) -> stube_sdk::BoxFuture<'_, Result<OutboundResponse, EgressError>> {
+        Box::pin(async move {
+            let answer = self.fetch(req).await?;
+            Ok(OutboundResponse::new(
+                answer.status,
+                answer.body,
+                answer.host,
+            ))
+        })
+    }
+}
+
+fn check_initial(policy: &AddressPolicy, url: &str) -> Result<(), EgressError> {
     let parsed = parse_initial(url)?;
     check_url(policy, &parsed, false)
 }
 
-pub(crate) fn validate_accept(accept: &str) -> Result<(), EgressError> {
+fn validate_accept(accept: &str) -> Result<(), EgressError> {
     if accept.len() > MAX_ACCEPT_BYTES || accept.bytes().any(|byte| !(0x20..=0x7e).contains(&byte))
     {
         return Err(EgressError::DestinationNotAllowed(Reason::Header));
@@ -21,7 +156,7 @@ pub(crate) fn validate_accept(accept: &str) -> Result<(), EgressError> {
     Ok(())
 }
 
-pub(crate) fn parse_initial(url: &str) -> Result<Url, EgressError> {
+fn parse_initial(url: &str) -> Result<Url, EgressError> {
     let parsed =
         Url::parse(url).map_err(|_| EgressError::DestinationNotAllowed(Reason::Invalid))?;
     if parsed.host_str().is_none() {
@@ -30,11 +165,7 @@ pub(crate) fn parse_initial(url: &str) -> Result<Url, EgressError> {
     Ok(parsed)
 }
 
-pub(crate) fn check_url(
-    policy: &AddressPolicy,
-    url: &Url,
-    redirect: bool,
-) -> Result<(), EgressError> {
+fn check_url(policy: &AddressPolicy, url: &Url, redirect: bool) -> Result<(), EgressError> {
     let refused = |reason: Reason| EgressError::DestinationNotAllowed(reason);
     if url.host().is_none() {
         return Err(refused(if redirect {
@@ -67,21 +198,55 @@ pub(crate) fn check_url(
     Ok(())
 }
 
+fn host_of(url: &Url) -> String {
+    match url.host() {
+        Some(Host::Domain(domain)) => domain.to_owned(),
+        Some(Host::Ipv4(ip)) => ip.to_string(),
+        Some(Host::Ipv6(ip)) => ip.to_string(),
+        None => String::new(),
+    }
+}
+
 fn policy_failure(_: PolicyError) -> EgressError {
+    EgressError::UpstreamFailed
+}
+
+fn classify(error: &reqwest::Error) -> EgressError {
+    if error.is_timeout() {
+        return EgressError::UpstreamTimeout;
+    }
+    let mut source: Option<&(dyn std::error::Error + 'static)> = error.source();
+    while let Some(cause) = source {
+        if cause.is::<NoAllowedAddress>() {
+            return EgressError::DestinationNotAllowed(Reason::Address);
+        }
+        if cause.is::<LookupTimeout>() {
+            return EgressError::UpstreamTimeout;
+        }
+        source = cause.source();
+    }
     EgressError::UpstreamFailed
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::Arc;
 
-    fn policy() -> AddressPolicy {
-        AddressPolicy::for_test(Vec::new(), &[], false)
+    use super::*;
+    use crate::address::AddressPolicy;
+    use crate::test_server::{Reply, TestLookup, TestServer, loopback_ip, roots};
+
+    fn policy(allow_loopback: bool, deny: Vec<ipnet::IpNet>) -> Arc<AddressPolicy> {
+        Arc::new(AddressPolicy::for_test(deny, &[], allow_loopback))
+    }
+
+    fn make_egress(lookup: Arc<TestLookup>, policy: Arc<AddressPolicy>) -> Egress {
+        Egress::with_policy(roots(), policy, lookup).expect("test egress")
     }
 
     #[test]
     fn only_https_on_443_without_user_name() {
-        let policy = policy();
+        let policy = policy(false, Vec::new());
         assert!(check_initial(&policy, "https://example.org/feed.ics").is_ok());
         for (url, reason) in [
             ("http://example.org/feed.ics", Reason::Scheme),
@@ -100,7 +265,7 @@ mod tests {
 
     #[test]
     fn encoded_loopback_is_refused() {
-        let policy = policy();
+        let policy = policy(false, Vec::new());
         for url in [
             "https://2130706433/",
             "https://0x7f.1/",
@@ -139,5 +304,200 @@ mod tests {
                 "{accept:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn accept_control_and_overlong_are_refused_before_lookup() {
+        let lookup = TestLookup::new().answer("lookup.example", ["127.0.1.21:443"]);
+        let egress = make_egress(lookup.clone(), policy(true, Vec::new()));
+        for accept in [
+            "text/calendar\t".to_owned(),
+            "text/calendar\r\nX-Injected: 1".to_owned(),
+            "text/cal\u{80}endar".to_owned(),
+            "text/cal\u{9f}endar".to_owned(),
+            "text/cal\u{7f}endar".to_owned(),
+            format!("text/{}", "a".repeat(MAX_ACCEPT_BYTES)),
+        ] {
+            let error = egress
+                .send(OutboundRequest::get("https://lookup.example/feed", accept))
+                .await
+                .expect_err("invalid accept");
+            assert_eq!(error, EgressError::DestinationNotAllowed(Reason::Header));
+        }
+        assert_eq!(lookup.calls("lookup.example"), 0);
+    }
+
+    #[tokio::test]
+    async fn name_in_the_home_network_is_refused_before_connect() {
+        let interface: std::net::IpAddr = "2a02:810d:1:2:aaaa:bbbb:cccc:dddd".parse().unwrap();
+        let neighbour: std::net::IpAddr = "2a02:810d:1:2::5".parse().unwrap();
+        let policy = Arc::new(AddressPolicy::for_test(
+            vec!["8.8.8.0/24".parse().expect("deny network")],
+            &[interface],
+            false,
+        ));
+        assert!(!policy.allows(neighbour).unwrap());
+        let lookup = TestLookup::new()
+            .answer("private.example", ["10.0.0.5:443"])
+            .answer("v6.example", [format!("[{neighbour}]:443")])
+            .answer("denied.example", ["8.8.8.8:443"]);
+        let egress = make_egress(lookup.clone(), policy);
+        for (url, host) in [
+            ("https://private.example/feed", "private.example"),
+            ("https://v6.example/feed", "v6.example"),
+            ("https://denied.example/feed", "denied.example"),
+        ] {
+            let error = egress
+                .send(OutboundRequest::get(url, "text/calendar"))
+                .await
+                .expect_err("private destination");
+            assert_eq!(
+                error,
+                EgressError::DestinationNotAllowed(Reason::Address),
+                "{url}"
+            );
+            assert_eq!(lookup.calls(host), 1, "{host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_checked_address_is_dialled() {
+        let first = TestServer::start(loopback_ip(1), |_| Reply::ok("first"));
+        let lookup = TestLookup::new()
+            .answer("rebind.example", [first.addr().to_string()])
+            .answer("rebind.example", ["10.0.0.5:443"]);
+        let egress = make_egress(lookup.clone(), policy(true, Vec::new()));
+        let answer = egress
+            .send(OutboundRequest::get(
+                "https://rebind.example/feed",
+                "text/calendar",
+            ))
+            .await
+            .expect("first checked answer");
+        assert_eq!(answer.body, Bytes::from_static(b"first"));
+        assert_eq!(answer.host, "rebind.example");
+        assert_eq!(first.requests().len(), 1);
+        assert_eq!(lookup.calls("rebind.example"), 1);
+    }
+
+    #[tokio::test]
+    async fn single_get_returns_status_body_and_host() {
+        let server = TestServer::start(loopback_ip(20), |_| Reply::status(404, "missing"));
+        let lookup = TestLookup::new().answer("first.example", [server.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let answer = egress
+            .send(OutboundRequest::get(
+                "https://FIRST.example/feed",
+                "text/calendar",
+            ))
+            .await
+            .expect("complete error answer");
+        assert_eq!(answer.status, 404);
+        assert_eq!(answer.body, Bytes::from_static(b"missing"));
+        assert_eq!(answer.host, "first.example");
+        let requests = server.requests();
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[0].target, "/feed");
+        assert_eq!(requests[0].headers["accept"], "text/calendar");
+        assert_eq!(requests[0].headers["accept-encoding"], "identity");
+        assert!(requests[0].headers["user-agent"].starts_with("Stube/"));
+    }
+
+    #[tokio::test]
+    async fn mixed_answers_never_fall_back_to_unchecked() {
+        let server = TestServer::start(loopback_ip(21), |_| Reply::ok("public"));
+        let lookup = TestLookup::new().answer(
+            "public.example",
+            ["10.0.0.5:443".to_owned(), server.addr().to_string()],
+        );
+        let egress = make_egress(lookup.clone(), policy(true, Vec::new()));
+        let answer = egress
+            .send(OutboundRequest::get(
+                "https://public.example/feed",
+                "text/calendar",
+            ))
+            .await
+            .expect("checked public answer");
+        assert_eq!(answer.body, Bytes::from_static(b"public"));
+        assert_eq!(lookup.calls("public.example"), 1);
+        assert_eq!(server.requests().len(), 1);
+
+        let denied = TestServer::start(loopback_ip(24), |_| Reply::ok("unchecked"));
+        let lookup = TestLookup::new().answer(
+            "blocked.example",
+            ["127.0.0.1:443".to_owned(), denied.addr().to_string()],
+        );
+        let egress = make_egress(
+            lookup.clone(),
+            policy(
+                true,
+                vec!["127.0.1.24/32".parse().expect("denied test address")],
+            ),
+        );
+        let error = egress
+            .send(OutboundRequest::get(
+                "https://blocked.example/feed",
+                "text/calendar",
+            ))
+            .await
+            .expect_err("closed checked address");
+        assert_eq!(error, EgressError::UpstreamFailed);
+        assert_eq!(lookup.calls("blocked.example"), 1);
+        assert_eq!(denied.connections(), 0);
+    }
+
+    #[tokio::test]
+    async fn proxy_variables_are_ignored() {
+        const CHILD: &str = "STUBE_EGRESS_PROXY_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().expect("test exe"))
+                .args([
+                    "egress::tests::proxy_variables_are_ignored",
+                    "--exact",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("HTTPS_PROXY", "http://127.0.0.1:9")
+                .env("HTTP_PROXY", "http://127.0.0.1:9")
+                .env("ALL_PROXY", "http://127.0.0.1:9")
+                .output()
+                .expect("child test");
+            assert!(
+                output.status.success(),
+                "child failed: {}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let server = TestServer::start(loopback_ip(17), |_| Reply::ok("direct"));
+        let lookup = TestLookup::new().answer("direct.example", [server.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let answer = egress
+            .send(OutboundRequest::get(
+                "https://direct.example/",
+                "text/calendar",
+            ))
+            .await
+            .expect("direct request");
+        assert_eq!(answer.body, Bytes::from_static(b"direct"));
+        assert_eq!(server.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn wrong_certificate_fails() {
+        let server = TestServer::start(loopback_ip(18), |_| Reply::ok("wrong name"));
+        let lookup = TestLookup::new().answer("wrong.example", [server.addr().to_string()]);
+        let egress = make_egress(lookup, policy(true, Vec::new()));
+        let error = egress
+            .send(OutboundRequest::get(
+                "https://wrong.example/",
+                "text/calendar",
+            ))
+            .await
+            .expect_err("wrong certificate");
+        assert_eq!(error, EgressError::UpstreamFailed);
+        assert_eq!(server.connections(), 1);
+        assert!(server.requests().is_empty());
     }
 }
