@@ -393,7 +393,7 @@ async fn reader_rejoin_purges_grant_and_requires_regrant_before_fresh_approval()
         .grants(&fixture.house.admin, fixture.table)
         .await
         .unwrap();
-    assert_eq!(grants, Vec::<stube_sdk::records::Grant>::new());
+    assert_eq!(grants, Vec::<Grant>::new());
     assert_hidden(confirm_with(&fixture, &actor, &approval_spec, REQUIRED).await);
     assert!(approval_row(&fixture).await.is_none());
 
