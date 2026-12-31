@@ -4,6 +4,7 @@ import axe from "axe-core";
 import { afterEach, beforeAll, expect, test } from "vitest";
 import { page } from "vitest/browser";
 import Root from "../src/Root.svelte";
+import { press as press_, offered } from "./more.ts";
 
 const account = (end: string) =>
   "stube:core:account:0193a4f2-7c1e-7b3a-9f00-4d2c1a7e5b" + end;
@@ -109,8 +110,7 @@ function start(list: object, route = "/lists/" + HOUSE) {
     },
   });
   const view = within(document.body);
-  const press = async (name: string | RegExp) =>
-    fireEvent.click(await view.findByRole("button", { name }));
+  const press = (name: string | RegExp) => press_(view, name);
   const dialog = async () => within(await view.findByRole("dialog"));
   return { view, container, state, press, dialog, ctx };
 }
@@ -176,9 +176,10 @@ test("opens without Save when I can only see it", async () => {
   view.getByText(/Weekly · Bert/);
   view.getByText("Keys");
   expect(view.queryByText(/on your phone\.$/)).toBeNull();
-  for (const name of [/^Complete/, /^Edit/, /^Undo/, "Add", "Share", "Clear completed", "Recently deleted"])
+  for (const name of [/^Complete/, /^Edit/, /^Undo/, "Add", "Share", "Clear completed"])
     expect(view.queryByRole("button", { name })).toBeNull();
   expect(view.queryByLabelText("Task")).toBeNull();
+  expect(await offered(view)).not.toContain("Recently deleted");
   await view.findByRole("button", { name: "Leave list" });
   await sound(container);
 });
@@ -190,7 +191,7 @@ test("changes tasks of others, and does not rename their list", async () => {
   view.getByText("Tick it off on your phone.");
   const icon = view.getByRole("button", { name: "Undo Van" }).querySelector("use");
   expect(icon?.getAttribute("href")).toMatch(/#icon-undo$/);
-  expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
+  expect(await offered(view)).not.toContain("Edit list");
   await press("Recently deleted");
   (await dialog()).getByText(/what was deleted since the list was shared with you/);
 });
@@ -245,7 +246,7 @@ const { owner: _, ...left } = { ...others, can_change: false, can_take_over: tru
 test("takes over a list whose owner has left", async () => {
   const { view, state, press, dialog, ctx } = start(left);
   await view.findByText(/You can only look at it\. Its owner has left\. You can take it over\./);
-  expect(view.queryByRole("button", { name: "Edit list" })).toBeNull();
+  expect(await offered(view)).not.toContain("Edit list");
   await press("Take over list");
   const asked = await dialog();
   asked.getByText(

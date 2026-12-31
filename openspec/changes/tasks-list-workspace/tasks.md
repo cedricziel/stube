@@ -9,3 +9,7 @@
 ## Browser evidence
 
 Chromium with a fresh disposable server and synthetic household at each size passed at 1250 × 840 and 390 × 844. Open Tasks from /app/tasks/shopping. Confirm the sidebar on desktop and the picker on a phone. Create Trip, add Pack, assign Water plants weekly starting January 3, rename to Summer, switch to Shopping and back, complete and undo Pack, then complete Water plants. Reload the selected list and confirm Pack is open and Water plants is due January 10. The desktop sidebar assertion failed at the original 480-pixel default width.
+
+## 2. A list at a glance
+
+- [x] 2.1 Start with "says in words and colour which tasks are due", "shows untouched first lists in German and leaves renamed ones" and "keeps the list's actions in one menu and the bottom quiet". Update the household guide and its pictures.

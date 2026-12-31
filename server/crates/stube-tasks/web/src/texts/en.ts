@@ -30,10 +30,21 @@ export const en = {
   edit: "Edit",
   editNamed: (name: string) => `Edit ${name}`,
   refresh: "Refresh",
+  /** The button that holds what is done now and then with a list. */
+  more: "More actions",
+  /** In place of the date of a task that is due around today. */
+  due: { overdue: "Overdue", today: "Today", tomorrow: "Tomorrow" },
   /** A day given as `2026-12-31`. */
   day: (stored: string) => stored,
-  /** What a list is called: the private one has its name from the server. */
-  listName: ((name) => name) as (name: string, isPrivate: boolean) => string,
+  /**
+   * What a list is called: the private one has its name from the server, and `first` says
+   * which of the first two lists it is.
+   */
+  listName: ((name) => name) as (
+    name: string,
+    isPrivate: boolean,
+    first?: string | null,
+  ) => string,
   groups: {
     you: "Only you",
     people: "Shared with some people",
@@ -107,9 +118,9 @@ export const en = {
       `Add at most 100 tasks at once. These are ${String(count)}.`,
     tooLong: (line: number, start: string) =>
       `Task ${String(line)} has more than 200 characters: “${start}…”`,
-    /** Under a weekly task; without a person in a list that only one sees. */
-    due_on: (who: string | undefined, day: string) =>
-      `Weekly · ${who === undefined ? "" : `${who} · `}${day}`,
+    /** Before the day under a weekly task; without a person in a list that only one sees. */
+    due_on: (who: string | undefined) =>
+      `Weekly · ${who === undefined ? "" : `${who} · `}`,
     saveFirst: "Save your changes before you move it.",
   },
   complete: {
