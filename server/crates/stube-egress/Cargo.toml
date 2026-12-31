@@ -21,10 +21,12 @@ rustls-native-certs.workspace = true
 stube-sdk.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros"] }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
 
 [lints]
 workspace = true
