@@ -205,7 +205,7 @@ impl Books {
     }
 
     /// Whether the caller can change what is in it, with this token.
-    fn edits(&self, place: Place) -> bool {
+    pub(crate) fn edits(&self, place: Place) -> bool {
         match place.kind {
             ContactBookKind::Added => self.row(place).is_some_and(|row| row.edits),
             // Who sees the other two can change them.
@@ -308,7 +308,12 @@ impl Books {
         self.found_place(|place| place.id.to_string() == id)
     }
 
-    /// Every request names its book through here, also one that is repeated. One that changes
+    /// The same for a phone, which gets a refusal of its own where it can only look.
+    pub(crate) fn seen(&self, id: &str) -> Option<Place> {
+        self.places().find(|place| place.id.to_string() == id)
+    }
+
+    /// Every other request names its book through here, also one that is repeated. One that changes
     /// something is refused in a book that the caller can only see.
     fn found_place(&self, is: impl Fn(&Place) -> bool) -> Result<Place, Problem> {
         let place = self.places().find(is);

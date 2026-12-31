@@ -124,7 +124,7 @@ About 400 lines. Others keep what was shared when its owner leaves.
 
 Requires: several-calendars group 10 ("Shared calendars on the phone"); several-calendars group 11 ("Shared calendars without their owner")
 
-- [ ] 13.1 Start with `can_see_is_read_only_on_the_phone` and `ended_share_leaves_the_phones_list`, for both.
+- [x] 13.1 Start with `can_see_is_read_only_on_the_phone` and `ended_share_leaves_the_phones_list`, for both.
 - [ ] 13.2 Start with `shared_one_outlives_its_owner`, `take_over_parity`, `second_take_over_conflicts` and `household_export_holds_only_what_everyone_sees`, for both, and "offers to take over" on the screens.
 
 ## 14. Show that it holds

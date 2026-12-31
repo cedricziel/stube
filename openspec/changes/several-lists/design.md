@@ -175,8 +175,9 @@ have their own words, and they do not speak of Private and Household.
   old one 412. The web gets 409 when the phone was faster, so nothing is lost silently. Only
   when the phone turns a weekly task into one to tick off, or back, the web can get 404,
   because the task then changes its table.
-- Whoever finds a list can change it. No role sees a task list only, so a phone's privileges
-  depend only on whether its password may write.
+- A phone's privileges say what the person may do: only reading when they can only see the list
+  or book, or when the password may only read. A change is then refused with 403 and
+  `need-privileges`, which names the missing right and where (RFC 3744, section 7.1.1).
 - A phone deletes as the web does, for 30 days. If it uses a name or UID of a deleted task
   again, the deleted one gets a new ID, so an undo brings it back beside the new one.
 - A phone that moves a task may delete it here and add it there. The deletion is then left out of
