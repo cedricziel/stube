@@ -9,6 +9,8 @@ Runs a disposable server and worker on free local ports, against a throwaway Pos
 
 The database comes from `STUBE_TEST_DATABASE_URL` (an admin URL; a database and role are created and dropped) when it is set, otherwise from a `pgvector/pgvector:pg16` Docker container that is removed afterwards. Either way `psql` runs inside a client that is available: the local one, or the container's. The admin connection installs pgvector in the new database first, the superuser step `core/search` needs, before the non-superuser role starts.
 
+On a host without `vips` or the photo sandbox the server does not start. The checks decode no media, so export the four `STUBE_MODULES__PHOTOS__*` placeholders from `scripts/postgres-compatibility/restore.sh` first.
+
 ```bash
 set -euo pipefail
 cargo build -q -p stube
