@@ -61,12 +61,17 @@ A principal holding `core/household#manage` SHALL be able to create a shared spa
 
 ### Requirement: Space listing
 
-`GET /api/files/v1/spaces` SHALL return the caller's home space, every shared space whose root the caller can view, and every handed-over home space the caller can view, each with `id`, `kind`, `name`, `root` and `state`. `files_list_spaces` SHALL return the same items.
+`GET /api/files/v1/spaces` SHALL return the caller's home space, every shared space whose root the caller can view, and every handed-over home space the caller can view, each with `id`, `kind`, `name`, `root`, `state` and `can_edit`, which says whether the caller holds `edit` on the root. `files_list_spaces` SHALL return the same items.
 
 #### Scenario: Guest sees only spaces open to everyone
 
 - **WHEN** a household guest lists spaces in a household with a `members` space and an `everyone` space
 - **THEN** the response contains the guest's home and the `everyone` space only
+
+#### Scenario: Viewer of a shared space
+
+- **WHEN** a member lists spaces in a household whose `everyone` space gives the role `viewer`
+- **THEN** `can_edit` is false for that space and true for the member's home
 
 #### Scenario: REST and MCP agree
 
