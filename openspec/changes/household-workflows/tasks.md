@@ -109,7 +109,7 @@ Requires: structured-records group 4 ("Record mutations")
 
 ## 12d-suspended. Stop rules of a suspended household
 
-- [ ] 12d-suspended.1 After 12c3, fail `household_suspended_after_the_claim_stops_the_action` and `lifted_suspension_never_revives_a_stopped_job` before a dispatch also requires that the household is not suspended. Answer `Stopped`, write nothing and keep the approval, so a later crossing works again once the suspension ends.
+- [x] 12d-suspended.1 After 12c3, fail `household_suspended_after_the_claim_stops_the_action` and `lifted_suspension_never_revives_a_stopped_job` before a dispatch also requires that the household is not suspended. Answer `Stopped`, write nothing and keep the approval, so a later crossing works again once the suspension ends.
 
 ## 12d-handoff. Deliver only approved crossings
 
