@@ -28,7 +28,7 @@ The sign-in can be created, listed and ended.
 
 - [ ] 4.1 Generate the read operations the package needs into `StubeAPI`, including `POST /nodes/stat`. Prove with a failing test in `clients/tools/stube_api_gen/test/swift_test.dart`.
 - [ ] 4.2 Add `clients/swift/StubeFiles` with items, listings and changes. Prove with failing Swift tests: `spacesAreTheTopLevel`, `viewerItemsAreReadOnly`, `mountedFilesAreLeftOut`, `pagesUntilTheEnd`, `changesSpanSpaces`, `lostSpaceIsDeleted`, `expiredStateListsAgain`, `deniedNodeDisappears`, `aFileMovedToAnotherSpaceStays`, `aTokenStaysShortWithManySpaces` and `aDownloadNeverMixesVersions`.
-- [ ] 4.3 Redeem, store and renew the sign-in. Prove with failing Swift tests: `redeemsOnce`, `oneRenewalAtATime`, `storesBeforeUse` and `endedSignInStopsAsking`.
+- [x] 4.3 Redeem, store and renew the sign-in. Prove with failing Swift tests: `redeemsOnce`, `oneRenewalAtATime`, `storesBeforeUse` and `endedSignInStopsAsking`.
 - [ ] 4.4 Run the package's tests in CI for changed paths, on Linux where the types allow it.
 
 This unblocks both extensions.

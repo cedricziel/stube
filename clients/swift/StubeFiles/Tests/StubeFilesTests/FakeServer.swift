@@ -39,6 +39,7 @@ final class FakeServer: @unchecked Sendable {
     private var spaces: [Space] = []
     private var nodes: [Node] = []
     private var seen: [String] = []
+    private var tokens: Set<String> = ["secret"]
 
     init(spaces: [Space], nodes: [Node] = []) {
         self.spaces = spaces
@@ -54,14 +55,19 @@ final class FakeServer: @unchecked Sendable {
         lock.withLock { edit(&spaces, &nodes) }
     }
 
-    func client() throws -> StubeClient {
+    func accept(_ tokens: Set<String>) { lock.withLock { self.tokens = tokens } }
+
+    func client(token: String = "secret") throws -> StubeClient {
         let config = URLSessionConfiguration.ephemeral
         config.protocolClasses = [Router.self]
-        return try StubeClient(origin: "https://\(host)", token: "secret", session: URLSession(configuration: config))
+        return try StubeClient(origin: "https://\(host)", token: token, session: URLSession(configuration: config))
     }
 
     fileprivate func answer(_ request: URLRequest) -> (Int, Any) {
         lock.withLock {
+            guard let token = request.value(forHTTPHeaderField: "Authorization")?.dropFirst("Bearer ".count),
+                tokens.contains(String(token))
+            else { return problem(401, "unauthenticated") }
             let url = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)!
             let query = Dictionary(uniqueKeysWithValues: (url.queryItems ?? []).map { ($0.name, $0.value ?? "") })
             let path = url.path.split(separator: "/").dropFirst(3).map(String.init)

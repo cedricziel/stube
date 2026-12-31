@@ -7,7 +7,7 @@ private let home = FakeServer.Space(id: "home")
 private let shared = FakeServer.Space(id: "shared", name: "Papers", canEdit: false)
 
 private func place(_ server: FakeServer) -> FilesPlace {
-    FilesPlace(homeName: "Home") { try server.client() }
+    FilesPlace(homeName: "Home") { _ in try server.client() }
 }
 
 private func names(_ items: [PlaceItem]) -> [String] { items.map(\.name) }
