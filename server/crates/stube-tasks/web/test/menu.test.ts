@@ -199,7 +199,7 @@ test("edits and deletes another list than the open one", async () => {
 
 test("the private list only offers to open it", async () => {
   const { ctx, view } = await start([
-    { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private" },
+    { id: "own", name: "Private", legacy: null, revision: 0, deletable: false, kind: "private", seen_by: "you" },
   ]);
   const own = () => view.getByRole("button", { name: "Private" });
   await rightClick(own());

@@ -167,6 +167,15 @@ void main() {
       ],
     ),
     (
+      'blobs:storage-unavailable',
+      'Storage is not available right now. Try again later.',
+      ['Der Speicher ist nicht verfügbar', 'Versuche es später noch einmal.'],
+      [
+        'Der Speicher ist nicht verfügbar',
+        'Versuchen Sie es später noch einmal.',
+      ],
+    ),
+    (
       'forbidden',
       'This space is private.',
       ['Das ist nicht erlaubt', 'Der Server meldet: „This space is private.“'],

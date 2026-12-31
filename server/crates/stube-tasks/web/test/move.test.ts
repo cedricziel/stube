@@ -13,6 +13,7 @@ const list = (id: string, name: string, kind = "shared") => ({
   legacy: id === "shopping" ? id : null,
   revision: 1,
   kind,
+  seen_by: kind === "private" ? "you" : "household",
 });
 const lists = [
   list("shopping", "Shopping"),

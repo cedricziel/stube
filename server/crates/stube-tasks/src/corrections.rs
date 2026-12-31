@@ -272,7 +272,7 @@ fn move_routes(out: &mut Contributions) -> Result<(), ModuleError> {
                 operation_id,
                 action,
                 title,
-                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller. What a phone added, such as notes, goes with it. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
+                description: "Move it to list_id from tasks_list_lists, using its current revision. In a shared list everyone in the household except guests sees it, in a private list only the caller, and in an added one those that its seen_by names. What a phone added, such as notes, goes with it. It gets a new ID, which the answer names, and the old one names nothing. A weekly chore whose person cannot use the new list goes to the caller. The person is asked each time.",
                 body: Some((
                     "MoveTask",
                     json!({"type":"object","additionalProperties":false,"required":["list_id","revision"],
@@ -359,7 +359,7 @@ fn deletion_routes(out: &mut Contributions) -> Result<(), ModuleError> {
             operation_id: "deleteTaskList",
             action: "delete_list",
             title: "Delete a task list",
-            description: "Delete a list using its current revision. An added one goes with its tasks, and tasks_restore_list brings both back within 30 days. One of the household has to be empty. The original lists and Private stay. The person is asked each time.",
+            description: "Delete a list using its current revision. An added one goes with its tasks for everyone who sees it, only by its owner, and tasks_restore_list brings both back for them alone within 30 days. One of the household has to be empty. The original lists and Private stay. The person is asked each time.",
             body: None,
             reply: (
                 "DeletedTaskList",

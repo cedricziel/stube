@@ -3,6 +3,7 @@
   import { onDestroy, onMount } from "svelte";
   import Mark from "./apps/Mark.svelte";
   import {
+    AwayRequest,
     BusyRequest,
     ClosedRequest,
     FullRequest,
@@ -194,7 +195,9 @@
           message =
             error instanceof BusyRequest
               ? "It is busy right now. Wait a minute, then press Send again."
-              : "The connection was lost. Check it, then press Send again.";
+              : error instanceof AwayRequest
+                ? "Storage is not available right now. Try again later."
+                : "The connection was lost. Check it, then press Send again.";
           phase = "ready";
         }
         if (!(error instanceof RejectedFile)) return;

@@ -29,7 +29,8 @@ function open(kind = "private") {
   const ctx = createTestContext({ route: "/lists/mine" });
   const state = {
     lists: [
-      { id: "mine", name: "Mine", kind, legacy: null, revision: 0, tasks: 0 },
+      { id: "mine", name: "Mine", kind, legacy: null, revision: 0, tasks: 0,
+        seen_by: kind === "private" ? "you" : "household" },
     ],
     deletions: [milk, cleared],
     rows: [] as object[],

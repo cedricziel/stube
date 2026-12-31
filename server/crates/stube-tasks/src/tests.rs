@@ -109,7 +109,7 @@ fn context_with_search(db: &TestDb, search: Arc<dyn Search>) -> ModuleCtx {
         ("tasks", &super::item_type()),
         ("tasks", &super::chores::chore_type()),
         ("tasks", &super::PRIVATE.authz_type()),
-        ("tasks", &super::store::added_type()),
+        ("tasks", &super::ADDED.authz_type()),
     ]))
     .unwrap();
     ModuleCtxBuilder::new(
@@ -325,7 +325,7 @@ async fn existing_lists_and_tasks_are_unchanged() {
         let rows: Value = sqlx::query_scalar(
             "SELECT jsonb_build_array(
                (SELECT jsonb_agg(to_jsonb(l)-'account_id'-'added'-'left_at' ORDER BY id) FROM lists l),
-               (SELECT jsonb_agg(i ORDER BY id) FROM shopping_items i))",
+               (SELECT jsonb_agg(to_jsonb(i)-'deletion_seen_by' ORDER BY id) FROM shopping_items i))",
         )
         .fetch_one(tx.conn())
         .await
@@ -354,10 +354,10 @@ async fn deleted_tasks_leave_export_and_resolution() {
     let bins = chores::bins(&ctx, &a, Uuid::now_v7()).await;
     let who = shopper(&a, Role::Member);
     let mut store = super::Store::open(&ctx, &who).await.unwrap();
-    delete(&mut store, Kind::Item, milk.uuid(), 1)
+    delete(&ctx, &mut store, (Kind::Item, milk.uuid()), 1)
         .await
         .unwrap();
-    delete(&mut store, Kind::Chore, bins.uuid(), 0)
+    delete(&ctx, &mut store, (Kind::Chore, bins.uuid()), 0)
         .await
         .unwrap();
     let trip = super::lists::create(&ctx, &who, &mut store, "Trip", None);
@@ -426,7 +426,7 @@ async fn owned_lists_stay_out_of_export_search_and_links() {
     for [list, item, chore] in owned {
         let id = |kind, id| [GlobalId::from_parts("tasks", kind, id).unwrap()];
         let found = [
-            super::lists::Resolver
+            super::lists::Resolver::ALL[0]
                 .resolve(&ctx, &a, &id("list", list))
                 .await
                 .unwrap(),
@@ -562,6 +562,29 @@ async fn shopping_cursor_is_personal() {
     assert_eq!(end.next_cursor, None);
 }
 
+mod access;
 mod chores;
 mod private;
 mod shopping_action;
+
+/// An archive of one person names who else does the weekly tasks of their shared list.
+#[tokio::test]
+async fn export_names_who_does_a_weekly_task() {
+    use std::collections::BTreeSet;
+    let (db, a, _) = fixture().await;
+    let ctx = context(&db);
+    let person = Uuid::now_v7();
+    chores::bins(&ctx, &a, person).await;
+    for (people, named) in [([person], json!(person)), ([Uuid::now_v7()], Value::Null)] {
+        let mut tx = ctx.begin(&a).await.unwrap();
+        let mut archive = Archive::default();
+        let people = Some(BTreeSet::from(people));
+        super::chores::export(&ctx, &mut tx, people, "true", &mut archive)
+            .await
+            .unwrap();
+        let tasks: Value = serde_json::from_slice(&archive.1).unwrap();
+        assert_eq!(tasks.as_array().unwrap().len(), 1);
+        // A key that is missing would read as null.
+        assert_eq!(tasks[0].get("assignee"), Some(&named));
+    }
+}

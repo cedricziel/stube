@@ -45,7 +45,7 @@ impl Store {
         list_id: Option<Uuid>,
     ) -> Result<Item, Problem> {
         let label = valid_label(label)?;
-        let list_id = self.list(list_id, Kind::Item).await?;
+        let list_id = self.list_to_change(list_id, Kind::Item).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO shopping_items (household_id, id, label,list_id) VALUES ($1, $2, $3,$4)",

@@ -112,10 +112,11 @@ impl Store {
     ) -> Result<Chore, Problem> {
         let title = valid_title(title)?;
         let due = date(due_on)?;
+        self.changeable(list_id)?;
         if !self.people(ctx, list_id).await?.contains(&assignee) {
             return Err(invalid("/assignee"));
         }
-        let list_id = self.list(list_id, Kind::Chore).await?;
+        let list_id = self.list_to_change(list_id, Kind::Chore).await?;
         let id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO chores(household_id,id,title,due_on,assignee,list_id) VALUES($1,$2,$3,$4,$5,$6)",
@@ -254,7 +255,7 @@ impl Store {
         id: Uuid,
         revision: i64,
     ) -> Result<Deletion, Problem> {
-        let deleted = deletions::delete(self, Kind::Chore, id, revision).await;
+        let deleted = deletions::delete(ctx, self, (Kind::Chore, id), revision).await;
         self.people(ctx, None).await?;
         deleted
     }
@@ -392,18 +393,20 @@ impl ObjectResolver for Resolver {
     }
 }
 
-/// Writes the chores that `filter` names. `own` is whose private list it is, if it is one.
+/// Writes the chores that `filter` names. `people` can do them, or else who can change what is
+/// the household's.
 pub(super) async fn export(
     ctx: &ModuleCtx,
     tx: &mut HouseholdTx,
-    own: Option<stube_sdk::AccountId>,
+    people: Option<BTreeSet<Uuid>>,
     filter: &str,
     out: &mut dyn ExportSink,
 ) -> Result<(), Problem> {
-    let allowed: Vec<_> = match own {
-        Some(account) => vec![account.uuid()],
-        None => editors(ctx, tx).await?.into_iter().collect(),
+    let people = match people {
+        Some(people) => people,
+        None => editors(ctx, tx).await?,
     };
+    let allowed = Vec::from_iter(people);
     let mut file = out.file("tasks/chores.json").await?;
     file.write_all(b"[")?;
     let mut rows = sqlx::query_scalar::<_, String>(AssertSqlSafe(format!(

@@ -37,6 +37,7 @@ stube-identity.workspace = true
 stube-sdk = { workspace = true, features = ["core-mint"] }
 stube-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
+tower = { workspace = true, features = ["util"] }
 
 [lints]
 workspace = true

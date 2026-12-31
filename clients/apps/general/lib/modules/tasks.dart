@@ -7,9 +7,11 @@ import 'package:stube_module/stube_module.dart' as host;
 import 'package:stube_ui/stube_ui.dart';
 
 import '../texts/hub_texts.dart';
+import '../texts/list_share_texts.dart';
 import '../texts/tasks_texts.dart';
 import 'module_status_page.dart';
 import 'task_lines.dart';
+import 'task_share.dart';
 
 /// Household shopping and weekly chores in one Hub destination.
 class TasksModule implements host.NativeModule {
@@ -41,6 +43,18 @@ typedef _ListInfo = ({
 
   /// Who sees it. Older servers have only lists of the household and send none.
   String? kind,
+
+  /// `you`, `people` or `household`. Older servers send none.
+  String? seenBy,
+
+  /// Who added it, if a person did.
+  String? owner,
+
+  /// The others who see it, unless the person may not know them.
+  List<String>? people,
+
+  /// Whether the person can change its tasks, or only look at them.
+  bool canChange,
   int tasks,
 
   /// Until when a deleted list can be restored.
@@ -55,6 +69,7 @@ enum _Edit { create, rename }
 class _TasksState extends State<_Tasks> {
   /// Kept, so an answer that arrives after the page closed can still be worded.
   late TasksTexts says;
+  late ListShareTexts share;
   final listName = TextEditingController();
   List<_ListInfo> lists = [];
   bool originalApi = false;
@@ -76,7 +91,35 @@ class _TasksState extends State<_Tasks> {
   _Undo? undo;
 
   /// Whether only this person sees the list: the private one, or one they added.
-  bool isOwn(_ListInfo list) => isFixed(list) || list.kind == 'added';
+  bool isOwn(_ListInfo list) => list.seenBy == null
+      ? isFixed(list) || list.kind == 'added'
+      : list.seenBy == 'you';
+
+  /// Whether chosen people see the list, not the whole household.
+  bool isChosen(_ListInfo list) => list.seenBy == 'people';
+
+  /// Whether somebody else added the list and lets this person use it.
+  bool ofOther(_ListInfo list) =>
+      list.kind == 'added' &&
+      list.owner != null &&
+      list.owner != widget.ctx.session.accountId;
+
+  /// Whether the person can choose who else uses it.
+  bool canShare(_ListInfo list) =>
+      list.kind == 'added' &&
+      list.seenBy != null &&
+      list.owner == widget.ctx.session.accountId;
+
+  /// The names of the others who see a list.
+  String peopleOf(_ListInfo list) {
+    final people = list.people ?? const [];
+    final known = [for (final id in people) ?names[id]].take(3).toList();
+    return share.people(known, people.length - known.length);
+  }
+
+  /// The shares that name this person, by list.
+  Map<String, String> shares = {};
+  String objectOf(_ListInfo list) => 'stube:tasks:added:${list.id}';
 
   /// What the list is called on the screen.
   String nameOf(_ListInfo list) =>
@@ -96,6 +139,13 @@ class _TasksState extends State<_Tasks> {
 
   /// Whether only this person sees the open list. Then nobody else does its tasks.
   bool get mine => lists.any((list) => list.id == selected && isOwn(list));
+
+  /// The list on the screen.
+  _ListInfo? get openList =>
+      lists.where((list) => list.id == selected).firstOrNull;
+
+  /// Whether the person can only look at the open list.
+  bool get looks => !(openList?.canChange ?? true);
 
   /// Servers with corrections say which lists can be deleted.
   bool get corrections => lists.any((list) => list.deletable != null);
@@ -142,6 +192,7 @@ class _TasksState extends State<_Tasks> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     says = HubTexts.ofScreen(context).tasksTexts;
+    share = HubTexts.ofScreen(context).listShare;
     final shown = TickerMode.valuesOf(context).enabled;
     if (shown && !visible) unawaited(refresh());
     visible = shown;
@@ -181,6 +232,10 @@ class _TasksState extends State<_Tasks> {
             revision: row['revision'] as int,
             deletable: row['deletable'] as bool?,
             kind: row['kind'] as String?,
+            seenBy: row['seen_by'] as String?,
+            owner: row['owner'] as String?,
+            people: (row['people'] as List<Object?>?)?.cast<String>(),
+            canChange: row['can_change'] as bool? ?? true,
             tasks: row['tasks'] as int? ?? 0,
             until: until == null ? null : DateTime.parse(until),
           );
@@ -309,7 +364,9 @@ class _TasksState extends State<_Tasks> {
           )
           .toList();
       if (!mounted) return;
-      final roster = mine
+      // Names are also for the lists that people share, whichever one is open.
+      final roster =
+          mine && !lists.any((list) => isChosen(list) || ofOther(list))
           ? const <HouseholdMember>[]
           : (await widget.api.get<HouseholdMembers>(
               '/api/v1/household/members',
@@ -330,8 +387,10 @@ class _TasksState extends State<_Tasks> {
               ? '${m.displayName} (${m.username})'
               : m.displayName,
       };
-      if (!names.containsKey(assignee)) assignee = null;
-      if (!names.containsKey(taskAssignee)) taskAssignee = null;
+      if (!helpers.containsKey(assignee)) assignee = null;
+      if (!helpers.containsKey(taskAssignee)) taskAssignee = null;
+      await learnShares();
+      if (!mounted) return;
       shopping = items;
       loaded = selected;
       stale = false;
@@ -373,6 +432,36 @@ class _TasksState extends State<_Tasks> {
     }
   }
 
+  /// Who can be given a weekly task of the open list.
+  Map<String, String> get helpers {
+    final list = openList;
+    if (list == null || !isChosen(list) || list.people == null) return names;
+    final users = {list.owner, widget.ctx.session.accountId, ...list.people!};
+    return {
+      for (final MapEntry(:key, :value) in names.entries)
+        if (users.contains(key)) key: value,
+    };
+  }
+
+  /// Without an answer, the page does not offer to leave a list.
+  Future<void> learnShares() async {
+    if (!lists.any(ofOther)) {
+      shares = {};
+      return;
+    }
+    try {
+      shares = {
+        await for (final share in CoreApi(
+          widget.api,
+        ).listSharesAll(subject: 'me'))
+          if (share.subject == widget.ctx.session.accountId)
+            share.object.id: share.id,
+      };
+    } on Object {
+      // The next refresh asks again.
+    }
+  }
+
   Set<String> get rows => {
     for (final item in shopping ?? const <ShoppingItem>[]) item.id,
     for (final chore in chores) chore.id,
@@ -399,6 +488,7 @@ class _TasksState extends State<_Tasks> {
     stale = false;
     chores = [];
     names = {};
+    shares = {};
     retry = null;
     clearDraft();
     return true;
@@ -471,12 +561,19 @@ class _TasksState extends State<_Tasks> {
         message = done?.call(result);
       } catch (e) {
         if (!mounted) return;
-        if (deny(e)) {
+        // A refused change can be about a list of somebody else. The next read tells.
+        final partly =
+            e is StubeProblem && e.status == 403 && lists.any(ofOther);
+        if (!partly && deny(e)) {
           setState(() => busy = false);
           return;
         }
-        // A server that does not know a path may answer 405.
-        if (e is StubeProblem && const {404, 405}.contains(e.status)) {
+        if (partly) {
+          message = share.notAllowed;
+          endTask();
+          endEdit();
+          // A server that does not know a path may answer 405.
+        } else if (e is StubeProblem && const {404, 405}.contains(e.status)) {
           message = gone ?? says.taskGone;
           endTask();
           endEdit();
@@ -486,9 +583,11 @@ class _TasksState extends State<_Tasks> {
           endEdit();
         } else if (e is StubeProblem && e.status == 400) {
           final reason = edit == null ? null : reasonOf(e);
-          message = reason == null
-              ? says.checkDetails
-              : says.nameRefused(reason);
+          message = reason != null
+              ? says.nameRefused(reason)
+              : isAbout(e, '/assignee')
+              ? share.cannotDoTask
+              : says.checkDetails;
         } else if (e is StubeProblem && e.status == 507) {
           message = says.tooManyLists;
         } else {
@@ -549,6 +648,12 @@ class _TasksState extends State<_Tasks> {
         _ => null,
       };
 
+  bool isAbout(StubeProblem problem, String field) =>
+      switch (problem.extensions['errors']) {
+        [{'pointer': final String pointer}, ...] => pointer == field,
+        _ => false,
+      };
+
   String listChanged(_ListInfo list) => says.listRenamed(list.name);
 
   String described(Object row) => row is ShoppingItem
@@ -578,7 +683,7 @@ class _TasksState extends State<_Tasks> {
       } else if (row is WeeklyChore) {
         taskName.text = row.title;
         taskDue = DateTime.parse(row.dueOn);
-        taskAssignee = mine || names.containsKey(row.assignee)
+        taskAssignee = mine || helpers.containsKey(row.assignee)
             ? row.assignee
             : null;
       }
@@ -679,7 +784,7 @@ class _TasksState extends State<_Tasks> {
     hold: true,
     controls: true,
     actions: () => [
-      if (idle) ...[
+      if (idle && !looks) ...[
         if (row is ShoppingItem) ...[
           // Its own app alone knows when it comes back.
           if (row.repeatsOnPhone != true)
@@ -696,16 +801,91 @@ class _TasksState extends State<_Tasks> {
     child: child,
   );
 
-  /// Gives the open list its menu. The private one keeps its name, so it has none.
+  /// The private list keeps its name, and one of somebody else is theirs to name.
+  bool canName(_ListInfo list) => !isFixed(list) && !ofOther(list);
+
+  Future<void> shareList(_ListInfo list) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => StubeTranslated(
+          child: TaskSharePage(
+            api: widget.api,
+            object: objectOf(list),
+            name: list.name,
+            tasks: () async {
+              final now = <_ListInfo>[];
+              await readLists(now);
+              return now.where((row) => row.id == list.id).firstOrNull?.tasks;
+            },
+            account: widget.ctx.session.accountId,
+            household: widget.ctx.session.householdId,
+          ),
+        ),
+      ),
+    );
+    if (mounted) await refresh();
+  }
+
+  /// Ends the share that names this person. Only the owner can give the list back.
+  Future<void> leaveList(_ListInfo list, String id) async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(share.leaveQuestion(list.name)),
+        content: Text(
+          share.leaveEffect(names[list.owner], keep: !isChosen(list)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(says.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(share.leave),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted || !idle) return;
+    setState(() {
+      busy = true;
+      notice = null;
+    });
+    var message = share.left(list.name);
+    try {
+      await SharingClient(widget.api).end(id);
+    } on Object {
+      message = says.unconfirmed;
+    }
+    if (!mounted) return;
+    busy = false;
+    // Its tasks go before the next read, which starts at the first list.
+    if (message != says.unconfirmed && isChosen(list) && selected == list.id) {
+      selected = null;
+      dropRows();
+    }
+    await refresh(message: message);
+  }
+
+  /// Gives the open list its menu. The private one has nothing to offer.
   Widget listMenu(_ListInfo? list, Widget child) => StubeItemMenu(
     label: says.actionsFor(list == null ? '' : nameOf(list)),
     hold: true,
     controls: true,
     actions: () => [
-      if (idle && list != null && !isFixed(list)) ...[
-        action(editListWord, () => beginEdit(_Edit.rename)),
-        if (list.deletable == true)
+      if (idle && list != null) ...[
+        if (canShare(list))
+          action(share.share, () => unawaited(shareList(list))),
+        if (canName(list)) action(editListWord, () => beginEdit(_Edit.rename)),
+        if (canName(list) && list.deletable == true)
           action(says.deleteList, () => removeList(list), destructive: true),
+        if (shares[objectOf(list)] case final id?)
+          action(
+            share.leave,
+            () => unawaited(leaveList(list, id)),
+            destructive: true,
+          ),
       ],
     ],
     child: child,
@@ -753,13 +933,17 @@ class _TasksState extends State<_Tasks> {
       title: says.moveTo,
       choices: [
         ...lists.where(isOwn),
-        ...lists.where((row) => !isOwn(row)),
-      ].where((list) => list.id != selected).toList(),
+        ...lists.where(isChosen),
+        ...lists.where((row) => !isOwn(row) && !isChosen(row)),
+      ].where((list) => list.id != selected && list.canChange).toList(),
       labelOf: nameOf,
       row: (context, list) => ListTile(
         leading: isOwn(list)
             ? StubeIcon('lock', semanticLabel: says.onlyYou)
-            : StubeIcon('household', semanticLabel: says.household),
+            : StubeIcon(
+                isChosen(list) ? 'people' : 'household',
+                semanticLabel: isChosen(list) ? peopleOf(list) : says.household,
+              ),
         title: Text(nameOf(list)),
         onTap: () => Navigator.pop(context, list),
       ),
@@ -770,17 +954,28 @@ class _TasksState extends State<_Tasks> {
     final becomesMine =
         row is WeeklyChore &&
         !mine &&
+        row.assignee != widget.ctx.session.accountId &&
         (row.assignee == null ||
-            isOwn(to) && row.assignee != widget.ctx.session.accountId);
-    if (isOwn(to) != mine || becomesMine) {
+            isOwn(to) ||
+            isChosen(to) && ![to.owner, ...?to.people].contains(row.assignee));
+    final from = openList;
+    final chosen = isChosen(to) || from != null && isChosen(from);
+    if (isOwn(to) != mine || chosen || becomesMine) {
       final agreed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(says.moveQuestion(name, nameOf(to))),
           content: Text(
             [
-              if (isOwn(to)) says.moveHides else if (mine) says.moveShows,
-              if (mine && !isOwn(to) && hasPhoneNotes(row)) says.moveNotes,
+              if (isOwn(to))
+                says.moveHides
+              else if (isChosen(to)) ...[
+                share.moveShows(peopleOf(to)),
+                if (!mine) share.moveHidesForOthers,
+              ] else if (mine || chosen)
+                to.kind == 'added' ? share.moveShows(null) : says.moveShows,
+              if ((mine || chosen) && !isOwn(to) && hasPhoneNotes(row))
+                says.moveNotes,
               if (becomesMine) says.becomesYours,
             ].join(' '),
           ),
@@ -827,12 +1022,17 @@ class _TasksState extends State<_Tasks> {
 
   /// An added list goes with its tasks, so the person agrees first.
   Future<void> removeList(_ListInfo list) async {
-    if (isOwn(list)) {
+    if (list.kind == 'added') {
       final agreed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(says.deleteListQuestion(list.name)),
-          content: Text(says.deleteListEffect(list.tasks)),
+          content: Text(
+            [
+              says.deleteListEffect(list.tasks),
+              if (!isOwn(list)) share.deleteForOthers,
+            ].join(' '),
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -993,7 +1193,7 @@ class _TasksState extends State<_Tasks> {
         endEdit();
         clearDraft();
         selected = null;
-        return says.listDeleted(list.name, restorable: isOwn(list));
+        return says.listDeleted(list.name, restorable: list.kind == 'added');
       },
     );
   }
@@ -1144,7 +1344,7 @@ class _TasksState extends State<_Tasks> {
           hint: Text(says.assignedTo),
           isExpanded: true,
           items: [
-            for (final m in names.entries)
+            for (final m in helpers.entries)
               DropdownMenuItem(
                 value: m.key,
                 child: Text(m.value, overflow: TextOverflow.ellipsis),
@@ -1166,25 +1366,50 @@ class _TasksState extends State<_Tasks> {
       ),
     );
     final own = lists.where(isOwn);
-    final shared = lists.where((row) => !isOwn(row));
+    final chosen = lists.where(isChosen);
+    final shared = lists.where((row) => !isOwn(row) && !isChosen(row));
+    final groups = own.isNotEmpty || chosen.isNotEmpty;
     return [
       if (own.isNotEmpty) heading(says.onlyYou),
       ...own.map(choice),
-      if (own.isNotEmpty && shared.isNotEmpty) heading(says.sharedLists),
+      if (chosen.isNotEmpty) heading(share.someLists),
+      ...chosen.map(choice),
+      if (groups && shared.isNotEmpty) heading(says.sharedLists),
       ...shared.map(choice),
     ];
   }
 
   Widget audience(StubeTokens tokens) {
     // An older server makes a new list for the household, whatever list is open.
-    final only = mine && editing != _Edit.create;
+    final making = editing == _Edit.create;
+    final only = mine && !making;
+    final list = making ? null : openList;
+    final all = list == null || !isChosen(list);
     return Padding(
       padding: EdgeInsets.only(bottom: tokens.space2),
       child: Row(
         children: [
-          StubeIcon(only ? 'lock' : 'household'),
+          StubeIcon(
+            only
+                ? 'lock'
+                : all
+                ? 'household'
+                : 'people',
+          ),
           SizedBox(width: tokens.space2),
-          Expanded(child: Text(says.audience(onlyYou: only))),
+          Expanded(
+            child: Text(
+              list != null && ofOther(list)
+                  ? share.sharedBy(
+                      names[list.owner],
+                      change: list.canChange,
+                      all: all,
+                    )
+                  : list != null && !only && list.kind == 'added'
+                  ? share.sharedWith(all ? null : peopleOf(list))
+                  : says.audience(onlyYou: only),
+            ),
+          ),
         ],
       ),
     );
@@ -1222,6 +1447,86 @@ class _TasksState extends State<_Tasks> {
       ),
     ],
   );
+
+  /// The field for a new task, or for several pasted ones.
+  List<Widget> addForm(
+    StubeTokens tokens,
+    bool enabled,
+    List<String> lines,
+    String? refusal,
+  ) => [
+    TextField(
+      controller: label,
+      focusNode: labelFocus,
+      enabled: enabled,
+      minLines: many ? 4 : 1,
+      maxLines: many ? 8 : null,
+      // Several lines are allowed for pasting. Enter adds a single task.
+      keyboardType: many ? TextInputType.multiline : TextInputType.text,
+      textInputAction: many ? TextInputAction.newline : TextInputAction.done,
+      inputFormatters: [
+        if (!many && !originalApi) const PastedTasksFormatter(),
+      ],
+      decoration: InputDecoration(
+        labelText: says.task(many: many),
+        errorText: refusal,
+        errorMaxLines: 3,
+      ),
+      onChanged: (text) {
+        if (many || text.contains('\n')) {
+          setState(() {
+            many = true;
+            weekly = false;
+          });
+        }
+      },
+      onEditingComplete: many ? null : () {},
+      onSubmitted: many || !idle ? null : (_) => add(),
+    ),
+    if (!many)
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: ChoiceChip(
+          label: Text(says.repeatWeekly),
+          selected: weekly,
+          onSelected: enabled
+              ? (value) => setState(() => weekly = value)
+              : null,
+        ),
+      ),
+    if (weekly && !many) ...[
+      dateButton(
+        due,
+        enabled ? () => unawaited(pickDue(due, (day) => due = day)) : null,
+        first: true,
+      ),
+      if (!mine)
+        assigneePicker(
+          assignee,
+          enabled ? (value) => setState(() => assignee = value) : null,
+        ),
+    ],
+    SizedBox(height: tokens.space2),
+    if (many)
+      Wrap(
+        spacing: tokens.space2,
+        alignment: WrapAlignment.end,
+        children: [
+          TextButton(
+            onPressed: enabled ? () => setState(clearDraft) : null,
+            child: Text(says.cancel),
+          ),
+          FilledButton(
+            onPressed: idle && lines.isNotEmpty && refusal == null
+                ? addMany
+                : null,
+            child: Text(says.add(lines.length)),
+          ),
+        ],
+      )
+    else
+      FilledButton(onPressed: idle ? add : null, child: Text(says.add())),
+  ];
 
   Widget conflictNote() => Semantics(liveRegion: true, child: Text(changed!));
 
@@ -1317,13 +1622,14 @@ class _TasksState extends State<_Tasks> {
                   ? Text(says.onPhone(done: item.checked))
                   : null,
               actions: [
-                TextButton(
-                  onPressed: idle && item.repeatsOnPhone != true
-                      ? () => check(item)
-                      : null,
-                  child: Text(checkWord(item)),
-                ),
-                if (corrections) more(item, item.label),
+                if (!looks)
+                  TextButton(
+                    onPressed: idle && item.repeatsOnPhone != true
+                        ? () => check(item)
+                        : null,
+                    child: Text(checkWord(item)),
+                  ),
+                if (corrections && !looks) more(item, item.label),
               ],
             ),
           );
@@ -1357,16 +1663,29 @@ class _TasksState extends State<_Tasks> {
           children: [
             if (items != null && !originalApi && editing == null) ...[
               // A guest makes no list for the household.
-              if (lists.any((list) => !isOwn(list)))
+              if (lists.any((list) => !isFixed(list) && list.kind != 'added'))
                 TextButton(
                   onPressed: idle ? () => beginEdit(_Edit.create) : null,
                   child: Text(says.newList),
                 ),
-              if (chosen == null || !isFixed(chosen))
+              if (chosen != null && canShare(chosen))
+                TextButton(
+                  onPressed: idle ? () => unawaited(shareList(chosen)) : null,
+                  child: Text(share.share),
+                ),
+              if (chosen == null || canName(chosen))
                 TextButton(
                   onPressed: idle ? () => beginEdit(_Edit.rename) : null,
                   child: Text(editListWord),
                 ),
+              if (chosen != null)
+                if (shares[objectOf(chosen)] case final id?)
+                  TextButton(
+                    onPressed: idle
+                        ? () => unawaited(leaveList(chosen, id))
+                        : null,
+                    child: Text(share.leave),
+                  ),
               if (deleted.isNotEmpty)
                 TextButton(
                   onPressed: idle ? () => unawaited(restoreList()) : null,
@@ -1381,7 +1700,7 @@ class _TasksState extends State<_Tasks> {
         ),
         // The form of a new list asks who sees it.
         if (items != null &&
-            lists.any(isOwn) &&
+            (lists.any(isOwn) || lists.any(isChosen)) &&
             !(adds && editing == _Edit.create))
           audience(tokens),
         if (items != null && editing != null) ...[
@@ -1420,81 +1739,7 @@ class _TasksState extends State<_Tasks> {
             ],
           ),
         ] else if (items != null) ...[
-          TextField(
-            controller: label,
-            focusNode: labelFocus,
-            enabled: enabled,
-            minLines: many ? 4 : 1,
-            maxLines: many ? 8 : null,
-            // Several lines are allowed for pasting. Enter adds a single task.
-            keyboardType: many ? TextInputType.multiline : TextInputType.text,
-            textInputAction: many
-                ? TextInputAction.newline
-                : TextInputAction.done,
-            inputFormatters: [
-              if (!many && !originalApi) const PastedTasksFormatter(),
-            ],
-            decoration: InputDecoration(
-              labelText: says.task(many: many),
-              errorText: refusal,
-              errorMaxLines: 3,
-            ),
-            onChanged: (text) {
-              if (many || text.contains('\n')) {
-                setState(() {
-                  many = true;
-                  weekly = false;
-                });
-              }
-            },
-            onEditingComplete: many ? null : () {},
-            onSubmitted: many || !idle ? null : (_) => add(),
-          ),
-          if (!many)
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: ChoiceChip(
-                label: Text(says.repeatWeekly),
-                selected: weekly,
-                onSelected: enabled
-                    ? (value) => setState(() => weekly = value)
-                    : null,
-              ),
-            ),
-          if (weekly && !many) ...[
-            dateButton(
-              due,
-              enabled
-                  ? () => unawaited(pickDue(due, (day) => due = day))
-                  : null,
-              first: true,
-            ),
-            if (!mine)
-              assigneePicker(
-                assignee,
-                enabled ? (value) => setState(() => assignee = value) : null,
-              ),
-          ],
-          SizedBox(height: tokens.space2),
-          if (many)
-            Wrap(
-              spacing: tokens.space2,
-              alignment: WrapAlignment.end,
-              children: [
-                TextButton(
-                  onPressed: enabled ? () => setState(clearDraft) : null,
-                  child: Text(says.cancel),
-                ),
-                FilledButton(
-                  onPressed: idle && lines.isNotEmpty && refusal == null
-                      ? addMany
-                      : null,
-                  child: Text(says.add(lines.length)),
-                ),
-              ],
-            )
-          else
-            FilledButton(onPressed: idle ? add : null, child: Text(says.add())),
+          if (!looks) ...addForm(tokens, enabled, lines, refusal),
           for (final item in items)
             if (!completed(item)) itemTile(item),
           for (final chore in chores)
@@ -1513,12 +1758,15 @@ class _TasksState extends State<_Tasks> {
                             ? says.day(chore.dueOn)
                             : '${names[chore.assignee] ?? says.unassigned} · ${says.day(chore.dueOn)}',
                       ),
-                      trailing: corrections ? more(chore, chore.title) : null,
+                      trailing: corrections && !looks
+                          ? more(chore, chore.title)
+                          : null,
                     ),
-                    TextButton(
-                      onPressed: idle ? () => complete(chore) : null,
-                      child: Text(completeWord(chore)),
-                    ),
+                    if (!looks)
+                      TextButton(
+                        onPressed: idle ? () => complete(chore) : null,
+                        child: Text(completeWord(chore)),
+                      ),
                   ],
                 ),
               ),
@@ -1541,7 +1789,7 @@ class _TasksState extends State<_Tasks> {
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                   ),
-                  if (corrections)
+                  if (corrections && !looks)
                     TextButton(
                       onPressed: idle ? clearCompleted : null,
                       child: Text(says.clearCompleted),
@@ -1552,7 +1800,7 @@ class _TasksState extends State<_Tasks> {
             for (final item in items)
               if (completed(item)) itemTile(item),
           ],
-          if (corrections)
+          if (corrections && !looks)
             Align(
               alignment: AlignmentDirectional.centerStart,
               child: TextButton(

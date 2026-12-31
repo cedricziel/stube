@@ -1,6 +1,8 @@
-//! Host-only comparison bindings and checks under the collection lock.
+//! Host-only comparison bindings, crossings and checks under the collection lock.
 use super::RecordStore;
-use stube_sdk::records::{Collection, ComparisonSource, FieldKind};
+use std::collections::BTreeMap;
+use stube_sdk::events::EventId;
+use stube_sdk::records::{Collection, ComparisonSource, FieldKind, Value};
 use stube_sdk::{AccountId, CoreProblem, HouseholdTx, Principal, Problem};
 use uuid::Uuid;
 
@@ -12,6 +14,24 @@ fn hidden() -> Problem {
 
 fn invalid() -> Problem {
     Problem::core(CoreProblem::Validation)
+}
+
+fn decimal(cells: &BTreeMap<Uuid, Value>, field: Uuid) -> Option<&str> {
+    let value = cells.get(&field)?;
+    if !FieldKind::Decimal.accepts(value) {
+        return None;
+    }
+    match value {
+        Value::Decimal(text) => Some(text),
+        _ => None,
+    }
+}
+
+fn bound_decimal(table: &Collection, field: Uuid) -> bool {
+    table
+        .fields
+        .iter()
+        .any(|candidate| candidate.id == field && candidate.kind == FieldKind::Decimal)
 }
 
 impl RecordStore {
@@ -292,6 +312,106 @@ impl RecordStore {
             };
         }
         tx.commit().await?;
+        Ok(())
+    }
+
+    pub(super) async fn crossing_bindings(
+        &self,
+        tx: &mut HouseholdTx,
+        table: &Collection,
+        row_id: Uuid,
+        previous: &BTreeMap<Uuid, Value>,
+        next: &BTreeMap<Uuid, Value>,
+    ) -> Result<Vec<(Uuid, i64)>, Problem> {
+        let bindings: Vec<(Uuid, i64, Uuid, Uuid)> = sqlx::query_as(
+            "SELECT binding_id, generation, stock_field_id, minimum_field_id
+             FROM core.record_comparisons
+             WHERE module = $1 AND collection_id = $2 AND row_id = $3
+             ORDER BY binding_id LIMIT $4 FOR SHARE",
+        )
+        .bind(self.module)
+        .bind(table.id)
+        .bind(row_id)
+        .bind(MAX_BINDINGS_PER_ROW)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        let mut candidates = Vec::new();
+        let mut generations = Vec::new();
+        let mut old_stock = Vec::new();
+        let mut old_minimum = Vec::new();
+        let mut new_stock = Vec::new();
+        let mut new_minimum = Vec::new();
+        for (binding, generation, stock, minimum) in bindings {
+            if !bound_decimal(table, stock) || !bound_decimal(table, minimum) {
+                continue;
+            }
+            let (Some(os), Some(om), Some(ns), Some(nm)) = (
+                decimal(previous, stock),
+                decimal(previous, minimum),
+                decimal(next, stock),
+                decimal(next, minimum),
+            ) else {
+                continue;
+            };
+            candidates.push(binding);
+            generations.push(generation);
+            old_stock.push(os.to_owned());
+            old_minimum.push(om.to_owned());
+            new_stock.push(ns.to_owned());
+            new_minimum.push(nm.to_owned());
+        }
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let matched: Vec<(Uuid, i64)> = sqlx::query_as(
+            "SELECT item.binding_id, item.generation
+             FROM unnest($1::uuid[], $2::bigint[], $3::text[], $4::text[], $5::text[], $6::text[])
+               AS item(binding_id, generation, old_stock, old_minimum, new_stock, new_minimum)
+             WHERE (item.old_stock)::numeric >= (item.old_minimum)::numeric
+               AND (item.new_stock)::numeric < (item.new_minimum)::numeric",
+        )
+        .bind(candidates)
+        .bind(generations)
+        .bind(old_stock)
+        .bind(old_minimum)
+        .bind(new_stock)
+        .bind(new_minimum)
+        .fetch_all(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
+        Ok(matched)
+    }
+
+    pub(super) async fn record_crossings(
+        &self,
+        tx: &mut HouseholdTx,
+        row_id: Uuid,
+        revision: i64,
+        event: EventId,
+        crossings: &[(Uuid, i64)],
+    ) -> Result<(), Problem> {
+        if crossings.is_empty() {
+            return Ok(());
+        }
+        let (bindings, generations): (Vec<_>, Vec<_>) = crossings.iter().copied().unzip();
+        sqlx::query(
+            "INSERT INTO core.record_crossings
+               (household_id, binding_id, generation, event_id, module, row_id, revision)
+             SELECT $1::uuid, item.binding_id, item.generation, $2::uuid, $3::text,
+                    $4::uuid, $5::bigint
+             FROM unnest($6::uuid[], $7::bigint[]) AS item(binding_id, generation)",
+        )
+        .bind(tx.household())
+        .bind(event.uuid())
+        .bind(self.module)
+        .bind(row_id)
+        .bind(revision)
+        .bind(bindings)
+        .bind(generations)
+        .execute(tx.conn())
+        .await
+        .map_err(|e| Problem::internal(&e))?;
         Ok(())
     }
 }
