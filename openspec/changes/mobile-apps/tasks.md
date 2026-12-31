@@ -722,3 +722,7 @@ Replaces the gate of 17.1b, which showed an injected flow to every signed-in ses
 ## 70. Photos app: albums under an arch (scope `app-photos`)
 
 - [x] 70.1 On a phone, an open album shows its cover as a centred arch below the bar, with the name and dates under it, and says that only the owner sees an album shared with nobody. Failing tests in `clients/apps/photos/test/album_cover_header_test.dart` and `album_page_german_test.dart`.
+
+## 72. Photos app: a refused schedule is asked for again (scope `app-photos`)
+
+- [x] 72.1 A schedule the phone refused is asked for again on the return to the app and when the Backup screen opens, which also says so after a restart. Failing tests `a_refused_schedule_is_asked_again_on_the_return` in `clients/apps/photos/test/app_root_backup_test.dart` and `a phone that refuses the schedule says so at a later opening` in `clients/apps/photos/test/photos_backup_page_run_test.dart`.

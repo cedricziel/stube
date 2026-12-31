@@ -253,6 +253,13 @@ On iOS the app SHALL transfer uploads through a background `URLSession` it owns,
 - **AND** if saving a rule fails only at scheduling, settings name the refused operation (scheduling or cancellation) without suggesting an upload is still running
 - **AND** refusing a cancellation does not prevent the app from stopping uploads or saving the off choice, and a separate failure to stop uploads stays visible alongside the scheduling problem
 
+#### Scenario: A refused schedule is asked for again without a restart
+
+- **WHEN** the phone refused the schedule, as an iPhone does while "Background App Refresh" is off, and the person returns to the app
+- **THEN** the app asks the system again, and once it takes the request the warning is gone
+- **AND** a request the system took is not asked for again on every return
+- **AND** the Backup screen says of a refusal also after the app was started again
+
 #### Scenario: A stale token in a background upload
 
 - **WHEN** a background upload reaches the server after its access token expired and the server answers `401`

@@ -1444,6 +1444,7 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       _lookAgainAtOwedImport();
       if (_page case _SignedIn(:final session)) _backUpOnOpen(session);
       unawaited(_foregroundReturn());
+      unawaited(_retrySchedule());
     }
   }
 
@@ -1656,15 +1657,8 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       final base = _services?.directories.base;
       if (identical(_scheduledFor, session) || base == null) return;
       _scheduledFor = session;
-      // Another session may show before the reads end; then this one says nothing.
-      unawaited(
-        keepScheduledFor(
-          session,
-          base,
-          tasks,
-          isCurrent: () => mounted && identical(_scheduledFor, session),
-        ),
-      );
+      _scheduleRefused = false;
+      unawaited(_scheduleFor(session, base, tasks));
     } else if ((page is _SignIn || page is _Connect) && _scheduledFor != null) {
       _scheduledFor = null;
       unawaited(tasks.cancel().then<void>((_) {}, onError: (Object _) {}));
@@ -1743,6 +1737,44 @@ class AppRootState extends State<AppRoot> with WidgetsBindingObserver {
       }
     }
     _lookForStuck(session);
+  }
+
+  // Whether the system did not take what was last asked of it for the account shown.
+  var _scheduleRefused = false;
+
+  Future<void> _scheduleFor(
+    AccountSession session,
+    Directory base,
+    BackgroundTasks tasks,
+  ) async {
+    // Another session may show before the reads end; then this one says nothing.
+    bool isCurrent() => mounted && identical(_scheduledFor, session);
+    final taken = await keepScheduledFor(
+      session,
+      base,
+      tasks,
+      isCurrent: isCurrent,
+    );
+    if (isCurrent()) _scheduleRefused = !taken;
+  }
+
+  /// Asks the system once more after it refused: the person may have allowed it since, such as
+  /// with "Background App Refresh" in the iPhone's settings. A request it took is left alone, as
+  /// asking again would put its earliest start off.
+  Future<void> _retrySchedule() async {
+    final session = _scheduledFor;
+    final tasks = _tasks;
+    final base = _services?.directories.base;
+    if (session == null || tasks == null || base == null) return;
+    final control = identical(_backupSession, session)
+        ? _backup?.automatic
+        : null;
+    if (!_scheduleRefused && control?.scheduleFailure.value == null) return;
+    if (control == null) return _scheduleFor(session, base, tasks);
+    await control.reschedule();
+    if (identical(_scheduledFor, session)) {
+      _scheduleRefused = control.scheduleFailure.value != null;
+    }
   }
 
   // The account whose opening was already backed up for.
