@@ -2,6 +2,7 @@
 //! [`ActionDescriptor`] and implements [`ActionHandler`]; the host owns validation and keys.
 
 use std::fmt;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,6 +16,7 @@ use crate::ids::HouseholdId;
 use crate::jobs::has_module_prefix;
 use crate::module::Capability;
 use crate::principal::Principal;
+use crate::scope::HouseholdTx;
 
 const SCHEMA_DRAFT: &str = "https://json-schema.org/draft/2020-12/schema";
 
@@ -109,6 +111,17 @@ pub trait ActionHandler: Send + Sync {
     ) -> BoxFuture<'a, Result<String, ActionError>>;
 }
 
+/// Runs the action bound to a trusted host job. Only the host (`core-mint`) attaches
+/// one to a [`JobCtx`](crate::jobs::JobCtx).
+pub trait ActionDispatcher: Send + Sync {
+    /// Runs the job's bound action.
+    ///
+    /// # Errors
+    ///
+    /// A safe [`ActionError`]; keep private data out of errors and logs.
+    fn dispatch(&self) -> BoxFuture<'_, Result<(), ActionError>>;
+}
+
 impl Contribution for Box<dyn ActionHandler> {
     const KIND: &'static str = "action-handler";
 
@@ -145,6 +158,7 @@ pub struct ActionCall {
     actor: Principal,
     household: HouseholdId,
     execution_key: String,
+    transaction: Option<Arc<Mutex<Option<HouseholdTx>>>>,
 }
 
 impl ActionCall {
@@ -183,6 +197,7 @@ impl ActionCall {
             actor,
             household,
             execution_key: execution_key.into(),
+            transaction: None,
         })
     }
 
@@ -214,6 +229,39 @@ impl ActionCall {
     #[must_use]
     pub fn household(&self) -> HouseholdId {
         self.household
+    }
+
+    /// Binds the host-prepared transaction to this call; host code only.
+    ///
+    /// # Errors
+    ///
+    /// [`ActionError::Forbidden`] for another household's transaction, one without a
+    /// host-stamped automation parent, or a call that already has a transaction.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    pub fn with_transaction(mut self, mut tx: HouseholdTx) -> Result<Self, ActionError> {
+        if tx.household() != self.household
+            || tx.automation_parent().is_none()
+            || self.transaction.is_some()
+        {
+            return Err(ActionError::Forbidden);
+        }
+        self.transaction = Some(Arc::new(Mutex::new(Some(tx))));
+        Ok(self)
+    }
+
+    /// Takes the host-prepared transaction once. Ordinary calls return `None` every time.
+    ///
+    /// # Errors
+    ///
+    /// [`ActionError::Forbidden`] when a bound call's transaction was already taken, and
+    /// [`ActionError::Internal`] when its shared lock was poisoned.
+    pub fn take_transaction(&self) -> Result<Option<HouseholdTx>, ActionError> {
+        let Some(transaction) = &self.transaction else {
+            return Ok(None);
+        };
+        let mut guard = transaction.lock().map_err(|_| ActionError::Internal)?;
+        guard.take().map(Some).ok_or(ActionError::Forbidden)
     }
 }
 

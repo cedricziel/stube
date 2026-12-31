@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use stube_sdk::actions::{ActionDispatcher, ActionError};
 use stube_sdk::jobs::{JobControl, JobCtx, JobError, JobId};
 use stube_sdk::{BoxFuture, HouseholdId, HouseholdTx};
-use wit_parser::{FunctionKind, Interface, PackageId, Resolve, Type, TypeDefKind};
+use wit_parser::{FunctionKind, Handle, Interface, PackageId, Resolve, Type, TypeDefKind};
 
 struct NoControl;
 
@@ -133,7 +133,7 @@ fn result_parts(resolve: &Resolve, ty: Type) -> (Option<Type>, Option<Type>) {
     let TypeDefKind::Result(result) = &resolve.types[id].kind else {
         panic!("expected a result type");
     };
-    (result.ok.clone(), result.err.clone())
+    (result.ok, result.err)
 }
 
 fn interface<'a>(resolve: &'a Resolve, package: PackageId, name: &str) -> &'a Interface {
@@ -158,10 +158,7 @@ fn action_dispatch_contract_round_trips_wit() {
     let types = interface(&resolve, package, "action-types");
     let call = types.types["action-call"];
     let error = types.types["action-error"];
-    let transaction = *types
-        .types
-        .get("action-transaction")
-        .expect("actions.wit must declare an opaque action-transaction handle");
+    let transaction = *types.types.get("action-transaction").unwrap();
     assert!(
         matches!(&resolve.types[transaction].kind, TypeDefKind::Resource),
         "action-transaction must be an opaque resource"
@@ -179,7 +176,7 @@ fn action_dispatch_contract_round_trips_wit() {
     let take = types
         .functions
         .get("[method]action-call.take-transaction")
-        .expect("action-call must declare take-transaction");
+        .unwrap();
     assert!(matches!(&take.kind, FunctionKind::Method(owner) if *owner == call));
     assert_eq!(take.params.len(), 1, "take-transaction takes only self");
     let Some(result) = take.result else {
@@ -192,10 +189,13 @@ fn action_dispatch_contract_round_trips_wit() {
     let TypeDefKind::Option(inner) = &resolve.types[option].kind else {
         panic!("take-transaction must return option<action-transaction>");
     };
+    let Type::Id(handle) = alias_target(&resolve, *inner) else {
+        panic!("take-transaction must return option<action-transaction>");
+    };
     assert_eq!(
-        alias_target(&resolve, *inner),
-        Type::Id(transaction),
-        "take-transaction returns the opaque action-transaction handle"
+        resolve.types[handle].kind,
+        TypeDefKind::Handle(Handle::Own(transaction)),
+        "take-transaction returns an owned action-transaction handle"
     );
     assert_eq!(
         err.map(|ty| alias_target(&resolve, ty)),

@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use time::OffsetDateTime;
 
 use crate::BoxFuture;
+use crate::actions::{ActionDispatcher, ActionError};
 use crate::contributions::{
     AllContributions, Contribution, ContributionError, ContributionValidator, into_result,
 };
@@ -326,6 +327,8 @@ pub struct JobCtx {
     control: Arc<dyn JobControl>,
     /// The host-stamped automation parent of this attempt, if any.
     automation_parent: Option<uuid::Uuid>,
+    /// The host dispatcher for this attempt's bound action run, if any.
+    action_dispatcher: Option<Arc<dyn ActionDispatcher>>,
 }
 
 impl JobCtx {
@@ -348,6 +351,7 @@ impl JobCtx {
             attempt,
             control,
             automation_parent: None,
+            action_dispatcher: None,
         }
     }
 
@@ -359,6 +363,31 @@ impl JobCtx {
     pub const fn with_automation_parent(mut self, parent: Option<uuid::Uuid>) -> Self {
         self.automation_parent = parent;
         self
+    }
+
+    /// Binds the host dispatcher for this attempt's bound action run; host code only.
+    #[doc(hidden)]
+    #[cfg(any(test, feature = "core-mint"))]
+    #[must_use]
+    pub fn with_action_dispatcher(mut self, dispatcher: Arc<dyn ActionDispatcher>) -> Self {
+        self.action_dispatcher = Some(dispatcher);
+        self
+    }
+
+    /// Asks the host to run the action bound to this job's run.
+    ///
+    /// # Errors
+    ///
+    /// [`ActionError::Forbidden`] unless the host bound a dispatcher, a household and a
+    /// host-stamped automation parent to this job.
+    pub fn dispatch_action(&self) -> BoxFuture<'_, Result<(), ActionError>> {
+        if self.household.is_none() || self.automation_parent.is_none() {
+            return Box::pin(async { Err(ActionError::Forbidden) });
+        }
+        let Some(dispatcher) = self.action_dispatcher.clone() else {
+            return Box::pin(async { Err(ActionError::Forbidden) });
+        };
+        Box::pin(async move { dispatcher.dispatch().await })
     }
 
     /// The job id.

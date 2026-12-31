@@ -283,22 +283,32 @@ async fn action_transaction_is_single_use() {
         "{debug}"
     );
 
-    let mut taken = clone
-        .take_transaction()
-        .unwrap()
-        .expect("the bound transaction is supplied once");
+    // An already bound call clone cannot be rebound to a fresh transaction.
+    let mut rebound_tx = h.begin(&scope).await;
+    rebound_tx.set_automation_parent(Some(parent));
+    assert!(bound.clone().with_transaction(rebound_tx).is_err());
+
+    let mut taken = clone.take_transaction().unwrap().unwrap();
     assert_eq!(taken.household(), home);
     assert_eq!(taken.automation_parent(), Some(parent));
     // A second attempt on any clone fails and never falls back to a fresh transaction.
     assert!(bound.take_transaction().is_err());
     assert!(clone.take_transaction().is_err());
-    assert!(bound.take_transaction().is_err());
     taken.rollback().await.unwrap();
 
-    // A transaction bound to another household is rejected.
+    // A parent-stamped transaction bound to another household is rejected.
     let foreign_scope = TxScope::for_job(h.f.other, "workflows.purchase");
-    let foreign_tx = h.begin(&foreign_scope).await;
-    assert!(action_call(actor).with_transaction(foreign_tx).is_err());
+    let mut foreign_tx = h.begin(&foreign_scope).await;
+    foreign_tx.set_automation_parent(Some(parent));
+    assert!(
+        action_call(actor.clone())
+            .with_transaction(foreign_tx)
+            .is_err()
+    );
+
+    // A same-household transaction without the parent stamp is rejected.
+    let unstamped_tx = h.begin(&scope).await;
+    assert!(action_call(actor).with_transaction(unstamped_tx).is_err());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
